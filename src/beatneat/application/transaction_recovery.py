@@ -1,0 +1,340 @@
+"""Startup recovery of interrupted media transactions, shared by the desktop and the servers.
+
+The desktop and automation servers run this sequence once they hold the database writer lease.
+The desktop uses the same sequence on a later takeover and reports progress between families.
+Keep the order here so a new family is recovered by every writer.
+
+Since 0.7.29 the servers also run ``recover_interrupted_jobs``, the desktop's recovery of scan
+jobs and identification research abandoned by a previous process.
+
+0.8.64: both settle the truncated-frame trims whose receipt is still pending (a stop in the middle
+of the swap): finished when the trim took the name, the original put back when it did not
+(``application/frame_trim_receipts``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from beatneat.application import kodi_playlist_recovery
+from beatneat.application import recovery_availability as availability
+from beatneat.application.album_cover_transactions import AlbumCoverTransactions
+from beatneat.application.artist_image_transactions import ArtistFolderImageTransactions
+from beatneat.application.artwork_projection import (
+    ArtworkProjectionRecoverySummary,
+    ArtworkProjectionService,
+)
+from beatneat.application.artwork_recovery import (
+    ArtworkRecoverySummary,
+    recover_artwork_transactions,
+)
+from beatneat.application.bulk_file_recovery import recover_bulk_file_transactions
+from beatneat.application.companion_creation import CompanionCreationService
+from beatneat.application.companion_removal import recover_companion_removals
+from beatneat.application.duplicate_recycle import recover_managed_removals
+from beatneat.application.file_projection import FileProjectionService
+from beatneat.application.file_recovery import (
+    FileRecoveryFailure,
+    FileRecoverySummary,
+    recover_file_transactions,
+)
+from beatneat.application.filename_playlist_recovery import (
+    recover_interrupted_filename_playlists,
+)
+from beatneat.application.format_conversion_transactions import FormatConversionTransactions
+from beatneat.application.frame_trim_receipts import (
+    FrameTrimRecovery,
+    recover_pending_frame_trims,
+)
+from beatneat.application.lossless_conversion import (
+    LosslessRecoverySummary,
+    recover_interrupted_conversions,
+)
+from beatneat.application.pending_file_recovery import remember_unsettled_changes
+from beatneat.application.playlist_recipe_files import PlaylistFileTransactions
+from beatneat.application.plex_nfo_transactions import PlexNfoTransactions
+from beatneat.application.recovery_memo import RecoveryMemo
+from beatneat.application.removal_playlists import recover_pending_removal_playlists
+from beatneat.application.sidecar_settlements import SidecarSettlements
+from beatneat.db.artwork_transaction_repository import ArtworkTransactionEventStore
+from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
+from beatneat.db.engine import SessionFactory
+from beatneat.db.file_transaction_repository import FileTransactionEventStore
+from beatneat.db.identification_repository import IdentificationWorkRepository
+from beatneat.db.lossless_conversion_repository import LosslessConversionEventStore
+from beatneat.db.repositories import ScanJobRepository
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryStepFailure:
+    """A failed check, with no paths, provider replies or other exception text."""
+
+    step: str
+    kind: str
+    error: str
+
+
+class _RecoveryChecks:
+    """Finish independent checks and preserve the first exception for the desktop."""
+
+    def __init__(self, before_part: Callable[[str], None] | None = None) -> None:
+        self.before_part = before_part
+        self.failures: list[RecoveryStepFailure] = []
+        self.first_error: Exception | None = None
+
+    @contextmanager
+    def part(self, step: str, kind: str) -> Iterator[None]:
+        # Cancellation is a request to stop, never a failed check.
+        if self.before_part is not None:
+            self.before_part(step)
+        try:
+            yield
+        except Exception as error:
+            if self.first_error is None:
+                self.first_error = error
+            self.failures.append(RecoveryStepFailure(step, kind, type(error).__name__))
+
+    def raise_if_failed(self) -> None:
+        if self.first_error is not None:
+            steps = tuple(failure.step for failure in self.failures)
+            self.first_error.add_note(f"while checking {steps[0]}")
+            self.first_error.__dict__["recovery_steps"] = steps
+            raise self.first_error
+
+
+@dataclass(frozen=True, slots=True)
+class TransactionRecoverySummary:
+    file_examined: int
+    file_recovered_committed: int
+    file_recovered_not_promoted: int
+    file_recovery_required: int
+    artwork_projections_examined: int = 0
+    artwork_projections_completed: int = 0
+    # 0.7.38: recovery-required Applies recorded as committed from their exact bytes, and the
+    # hidden rollback copies among them that were kept.
+    file_rolled_forward: int = 0
+    file_rollback_copies_kept: int = 0
+    # 0.7.39: recovery-required artwork Applies recorded as committed from their exact bytes.
+    artwork_rolled_forward: int = 0
+    # 0.7.42: interrupted lossless WAV/SHN -> FLAC conversions closed from the journal and the
+    # files, and those left for attention.
+    lossless_conversions_examined: int = 0
+    lossless_conversions_recovery_required: int = 0
+    # 0.7.51: recovery-required Applies interrupted at their intent that their files prove not
+    # promoted, those closed as superseded by a later committed write, and the incomplete staged
+    # copies of interrupted Applies moved into the recovery folder.
+    file_rechecked_not_promoted: int = 0
+    file_superseded: int = 0
+    file_interrupted_stages_set_aside: int = 0
+    # 0.7.55: the same rules for artwork (cover) Applies.
+    artwork_rechecked_not_promoted: int = 0
+    artwork_superseded: int = 0
+    artwork_interrupted_stages_set_aside: int = 0
+    # 0.7.69: recovery-required entries an earlier start judged whose journal and files are
+    # unchanged (skipped), and the ones judged in this run (application/recovery_memo).
+    judgments_remembered: int = 0
+    judged: int = 0
+    companion_creations_examined: int = 0
+    companion_removals_examined: int = 0
+    managed_removals_examined: int = 0
+    format_conversions_examined: int = 0
+    plex_nfos_examined: int = 0
+    album_covers_examined: int = 0
+    artist_folder_images_examined: int = 0
+    sidecar_settlements_examined: int = 0
+    # 0.8.64: truncated-frame trims stopped in the middle of their swap: settled (finished, or
+    # the original put back) and left pending (another file holds the name; Undo resolves it).
+    frame_trims_resolved: int = 0
+    frame_trims_unresolved: int = 0
+    # 0.8.65 (ASF3, H1): file transactions this start could not close, by their file's name.
+    # Each stays listed in Activity; the others were recovered all the same.
+    file_failures: tuple[FileRecoveryFailure, ...] = ()
+    step_failures: tuple[RecoveryStepFailure, ...] = ()
+
+
+MEDIA_RECOVERY_PARTS = 20
+
+
+def recover_media_transactions(
+    session_factory: SessionFactory,
+    *,
+    memo_path: Path | None = None,
+    before_part: Callable[[str], None] | None = None,
+    on_frame_trim_error: Callable[[Exception], None] | None = None,
+    collect_failures: bool = False,
+) -> TransactionRecoverySummary:
+    """Settle interrupted media transactions and finish pending projections.
+
+    The desktop checks for Cancel in "before_part", between complete recovery operations.
+    It reports a failed frame receipt check locally. After the last check, raise the first
+    error unless the caller collects failures for the server's status and write guard.
+
+    Never guesses or overwrites bytes: a transaction whose destination already holds the promoted
+    content is recorded as committed, one whose source is still the original as not promoted, and
+    anything else as requiring recovery (see Transaction History). Since 0.7.38 a recovery-required
+    Apply whose destination holds exactly its written bytes and whose backup holds exactly the
+    original is rolled forward too, so its projection finishes here; since 0.7.39 so is such an
+    artwork Apply (compared by content, as an SMB promotion changes the file ID and time). Since
+    0.7.51 an Apply interrupted at its intent is closed as not promoted when its files prove it
+    (its own incomplete staged copy moved into the recovery folder, never deleted), or as
+    superseded when a later committed write of its file proves it never changed the file; since
+    0.7.55 so is a cover Apply, and an Undo interrupted at its intent with its own incomplete
+    staged or safety copy, or an Apply with a partial backup, is closed as not promoted.
+
+    0.7.69: ``memo_path`` (the servers and the desktop pass the cache folder's
+    ``recovery-judgments-v1.json``) lets recovery skip the recovery-required entries an earlier
+    start judged and left as they were while their journal and files are unchanged
+    (``application/recovery_memo``: a real library re-judged 290 such entries, 61 s, every start).
+    """
+
+    checks = _RecoveryChecks(before_part)
+    availability.allow_again()
+    with availability.settling, availability.recovery_run():
+        summary = _recover_media_transactions(
+            session_factory,
+            memo_path=memo_path,
+            checks=checks,
+            on_frame_trim_error=on_frame_trim_error,
+        )
+    if not collect_failures:
+        checks.raise_if_failed()
+    return summary
+
+
+def _recover_media_transactions(
+    session_factory: SessionFactory,
+    *,
+    memo_path: Path | None,
+    checks: _RecoveryChecks,
+    on_frame_trim_error: Callable[[Exception], None] | None,
+) -> TransactionRecoverySummary:
+    memo = None if memo_path is None else RecoveryMemo(memo_path)
+    artwork_recovery = ArtworkRecoverySummary()
+    with checks.part("interrupted cover writes", "picture"):
+        artwork_recovery = recover_artwork_transactions(
+            ArtworkTransactionEventStore(session_factory), memo=memo
+        )
+    artwork = ArtworkProjectionRecoverySummary()
+    with checks.part("the covers the library shows", "picture"):
+        artwork = ArtworkProjectionService(session_factory=session_factory).recover_pending()
+    files = FileRecoverySummary()
+    with checks.part("interrupted file changes", "song"):
+        files = recover_file_transactions(FileTransactionEventStore(session_factory), memo=memo)
+    with checks.part("the files the library shows", "song"):
+        FileProjectionService(session_factory=session_factory).recover_pending()
+    with checks.part("interrupted changes to many files", "song"):
+        recover_bulk_file_transactions(
+            event_store=BulkFileTransactionEventStore(session_factory),
+            file_event_store=FileTransactionEventStore(session_factory),
+            project=FileProjectionService(session_factory=session_factory).project,
+        )
+    with checks.part("playlists affected by renaming", "playlist"):
+        recover_interrupted_filename_playlists(session_factory)
+    conversions = LosslessRecoverySummary()
+    with checks.part("interrupted conversions to FLAC", "song"):
+        conversions = recover_interrupted_conversions(LosslessConversionEventStore(session_factory))
+    format_conversions = 0
+    with checks.part("other interrupted format conversions", "song"):
+        format_conversions = FormatConversionTransactions(session_factory).recover_pending()
+    companions = 0
+    with checks.part("interrupted companion file creation", "folder file"):
+        companions = CompanionCreationService(session_factory).recover_pending()
+    companion_removals = 0
+    with checks.part("interrupted companion file removals", "folder file"):
+        companion_removals = recover_companion_removals(session_factory)
+    managed_removals = 0
+    with checks.part("playlists affected by removals", "playlist"):
+        managed_removals = recover_pending_removal_playlists(session_factory)
+    with checks.part("interrupted file removals", "song"):
+        managed_removals += recover_managed_removals(session_factory)
+    plex_nfos = 0
+    with checks.part("interrupted Plex information file changes", "folder file"):
+        plex_nfos = PlexNfoTransactions(session_factory).recover_pending()
+    album_covers = 0
+    with checks.part("interrupted album cover changes", "picture"):
+        album_covers = AlbumCoverTransactions(session_factory).recover_pending()
+    artist_folder_images = 0
+    with checks.part("interrupted artist folder image changes", "picture"):
+        artist_folder_images = ArtistFolderImageTransactions(session_factory).recover_pending()
+    with checks.part("interrupted playlist file changes", "playlist"):
+        PlaylistFileTransactions(session_factory).recover_pending()
+    with checks.part("interrupted Kodi playlist changes", "playlist"):
+        kodi_playlist_recovery.recover(session_factory)
+    settlements = 0
+    with checks.part("interrupted folder file decisions", "folder file"):
+        settlements = SidecarSettlements(session_factory).recover_pending()
+    frame_trims = FrameTrimRecovery()
+    with checks.part("interrupted frame repairs", "song"):
+        try:
+            frame_trims = recover_pending_frame_trims(session_factory)
+        except Exception as error:
+            if on_frame_trim_error is None:
+                raise
+            on_frame_trim_error(error)
+    with checks.part("unsettled file changes", "file"):
+        remember_unsettled_changes(
+            session_factory, (failure.operation_id for failure in files.failed)
+        )
+    if memo is not None:
+        memo.save()
+    return TransactionRecoverySummary(
+        file_examined=files.examined,
+        file_recovered_committed=files.recovered_committed,
+        file_recovered_not_promoted=files.recovered_not_promoted,
+        file_recovery_required=files.recovery_required,
+        artwork_projections_examined=artwork.examined,
+        artwork_projections_completed=artwork.completed,
+        file_rolled_forward=files.rolled_forward,
+        file_rollback_copies_kept=files.rollback_copies_kept,
+        artwork_rolled_forward=artwork_recovery.rolled_forward,
+        lossless_conversions_examined=conversions.examined,
+        lossless_conversions_recovery_required=conversions.recovery_required,
+        file_rechecked_not_promoted=files.rechecked_not_promoted,
+        file_superseded=files.superseded,
+        file_interrupted_stages_set_aside=files.interrupted_stages_set_aside,
+        artwork_rechecked_not_promoted=artwork_recovery.rechecked_not_promoted,
+        artwork_superseded=artwork_recovery.superseded,
+        artwork_interrupted_stages_set_aside=artwork_recovery.interrupted_stages_set_aside,
+        judgments_remembered=0 if memo is None else memo.remembered,
+        judged=0 if memo is None else memo.judged,
+        companion_creations_examined=companions,
+        companion_removals_examined=companion_removals,
+        managed_removals_examined=managed_removals,
+        format_conversions_examined=format_conversions,
+        plex_nfos_examined=plex_nfos,
+        album_covers_examined=album_covers,
+        artist_folder_images_examined=artist_folder_images,
+        sidecar_settlements_examined=settlements,
+        frame_trims_resolved=frame_trims.resolved,
+        frame_trims_unresolved=frame_trims.unresolved,
+        file_failures=files.failed,
+        step_failures=tuple(checks.failures),
+    )
+
+
+def recover_interrupted_jobs(session_factory: SessionFactory) -> int:
+    """Mark scan jobs and identification research abandoned by a previous process resumable.
+
+    The desktop app has always run this at startup; since 0.7.29 the automation API and MCP
+    servers run it too once they hold the writer lease, as no other process can then be
+    researching. Before that a server never did: after Deep Research of one track raised three
+    times, its three runs, their catalog lookups and the source stayed "running"/"querying"
+    while the server kept running. Each queued or running run fails retryably with its open
+    attempts (``recover_interrupted``), and its source shows identification "failed", so the
+    next pass researches it again.
+    """
+
+    # A failed scan query must not roll back the research repair, or vice versa.
+    checks = _RecoveryChecks()
+    timestamp = datetime.now(UTC)
+    recovered = 0
+    with checks.part("interrupted scans", "scan"), session_factory.begin() as session:
+        recovered = ScanJobRepository(session).recover_stale_running(stale_before=timestamp)
+    with checks.part("interrupted research", "research"), session_factory.begin() as session:
+        recovered += IdentificationWorkRepository(session).recover_interrupted(now=timestamp)
+    checks.raise_if_failed()
+    return recovered

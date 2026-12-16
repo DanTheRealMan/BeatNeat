@@ -1,0 +1,733 @@
+# Audio formats, conversions and repairs
+
+**[Developer reference](../developer-reference.md)** · Previous: [Scanning, inventory and paths](scanning-inventory-and-paths.md) · Next: [Identification and the MusicBrainz mirror](identification.md)
+
+The format registry (`audio/formats.py`) maps each extension to a backend with the same contract: a
+container check before staging, managed values read back and an audio digest that must not change.
+Conversions and repairs are separate journaled operations with managed recovery and Undo.
+
+## Tempo and initial key
+
+`audio/tempo_signal.py` uses local FFmpeg and optional NumPy to measure onset periodicity
+and tonal profiles. Songs of at least 45 seconds have three 15-second windows. Shorter
+songs use one or two. Unknown lengths use at most 45 seconds at the start, with a 12-second
+key estimate. Tempo and key vote independently and either may be undecided.
+
+For a three-window MP3 or FLAC batch read on Windows, a compatible FFmpeg can read three
+positions in one process. `application/windows_measurement.py` uses `ReOpenFile` for
+independent offsets. Each read-only descriptor must match the guarded file before and
+after decoding. Only those inputs and the two output pipes are inherited. Each window
+is trimmed separately before concatenation. The combined read must exit cleanly with no
+diagnostic and exactly 992,250 bytes of mono 11,025 Hz 16-bit PCM. A short or noisy read
+is discarded. Cancellation stops the read without publishing an estimate.
+
+For separate reads, one analysis thread can process the last PCM buffer while the decoder
+seeks to the next place. Each place needs at least 90% of its samples and at most one
+error line per 15 seconds. There can be at most three for the song. Decoder observations
+and the measurement checkpoint commit together. A completed failure or abstention closes
+that kind of unattended work until the size, date or decoder rule changes. A person may
+retry it. An earlier undecided field remains labelled unconfirmed and cannot propose a tag.
+
+If an initial read returns no audio, `audio/measurement_windows.py` can retry an MP3
+inside a RIFF/WAVE wrapper with a leading ID3 tag. The inspector must locate a continuous
+Layer III frame run in the declared, unclamped `data` chunk. The run must reach the end
+of that chunk with only optional padding and an ID3v1 tag after it. The retry and later
+seeks use `-skip_initial_bytes` with the verified frame offset. A scan of the whole
+wrapper cannot authorize a retry.
+
+[Beat tracking method](https://www.ee.columbia.edu/~dpwe/pubs/Ellis07-beattrack.pdf),
+[Tonal profiles](https://pubmed.ncbi.nlm.nih.gov/7134332/),
+[NumPy license](https://numpy.org/doc/stable/license.html)
+
+`library.tempo_key.measure` accepts one exact inventory path and returns its in-memory estimates.
+With `compare_tags`, it requires the same size, modification time and SHA-256 before and after
+reading the tags and audio. It rounds BPM to a whole number and converts the key to tag spelling.
+The comparison holds a field with multiple or unreadable values. The strong-evidence policy
+holds proposals until the estimator can produce a separate strength grade.
+
+The batch plan counts inventoried tracks and filters supported formats and policies in SQLite.
+Its run freezes candidate identities and checkpoints ordered results in short batches.
+Native tags rule out held fields before decoding begins. Workers follow the saved process and
+file-read limits. The run retains paged results and continues the frozen scope after a pause,
+stop or interruption. The checkpoint tables follow ordinary operation-run retention.
+With concurrent research enabled, measurement can run beside media writes. Each estimate is
+bound to the observed source identity and Preview checks the exact current bytes again.
+Tempo, key and mood recheck the worker's path and file revision after the page's reads
+settle. A detected replacement loses the new result and its decoder verdict. A disconnected
+root leaves the track pending. This check precedes the writer transaction so a slow drive
+does not hold the database lock. A replacement between that check and commit can escape
+detection if the inventory path, file size and modification time still match.
+When Continue observes that a desktop run's owner has ended, it first records that exact
+interruption. The successor then copies the original scope and committed measurements.
+
+A single-track preview measures the current bytes itself. A batch preview checks the guarded
+revision and calculates the whole-file SHA-256 before accepting any saved proposal.
+Each preview keeps the latest manifest, inventory ID,
+current values and field policies in the database for up to 20 minutes. A short SQLite
+transaction confirms that the preview is current and binds the single-use Review execution
+snapshot. The approved decision is specific to the tag write. Projection and Undo use the
+ordinary metadata transaction path.
+For tag transactions, the manifest binds the supplied integer BPM and initial-key spelling.
+`audio/musical_tags.py` verifies the staged audio payload, the unrelated tags and the exact chosen
+values using native MP3, FLAC, Ogg Vorbis, Ogg Opus and MP4 tag names.
+[ID3 frame definitions](https://id3.org/id3v2.4.0-frames),
+[Picard tag mapping](https://github.com/metabrainz/picard-docs/blob/main/tag_mapping.py)
+
+## Local mood analysis
+
+The optional `mood` extra pins CPU PyTorch, Transformers and ONNX Runtime. The guided installer
+downloads the pinned LAION CLAP checkpoint and the original Essentia ONNX files. It stages verified
+HTTPS downloads before publishing the add-on's model directory. The app loads verified local
+files and computes all results on the CPU, without a network request.
+[LAION CLAP checkpoint and licence](https://huggingface.co/laion/clap-htsat-unfused/tree/79b58ed25fc00386262a2bea4b19fd21dc4310a0)
+[Essentia model page](https://essentia.upf.edu/models.html)
+[Essentia licence file](https://essentia.upf.edu/models/LICENSE)
+
+`audio/mood_signal.py` decodes ten seconds from the track's centre as 48 kHz mono PCM. The Energy
+classifier uses five CLAP prompts per pole. The Valence classifier uses the emoMusic MusiCNN
+regressor. `audio/essentia_signal.py` resamples to 16 kHz and forms 96-bin Slaney log-mel windows
+for the Essentia heads. The MTG-Jamendo mood/theme score supplies the main four-label suggestion.
+The five binary heads can supply a suggestion if MTG-Jamendo abstains. A confident conflict yields
+Unknown. Each classifier estimates confidence from its margins and predicted pole or label, with
+a fixed 80% gate. Raw values, measured bands, confidence and reviewer-selected bands are distinct.
+
+`automation/mood_batch.py` uses bounded chunks over a frozen inventory scope. Each checkpoint
+keeps the observed source identity and commits its projection together with the measured result.
+`track_mood_observations` stores separate Energy and Valence choices for the current inventory
+source. The Review operation compares a single-use `review_id` and checks the exact source bytes
+before it changes an axis. A change to the inventory's path, size or modification time invalidates
+the projection. Verified musical-tag Apply and Undo carry it in the same source-checked transaction.
+Playlist rules read the indexed confirmed bands and include counts of otherwise eligible tracks
+with an Unknown band in their exact preview.
+
+Preview rechecks the source and requires an empty mood tag. Apply consumes the single-use
+confirmation through the existing Review execution snapshot and staged musical tag writer.
+The writer keeps the other tags and audio intact. History Undo restores the original file.
+
+### Held-out benchmark
+
+The calibration replay used the public DEAM ZIPs with the fixed artist-disjoint partition from the
+mood calibration study. It decoded 758 excerpts at 17.5 to 27.5 seconds. The fit, calibration and holdout
+contained 394, 163 and 201 excerpts. Annotations average the corresponding 2 Hz human arousal
+and valence ratings, with a neutral band of 0.10 removed. Tracks and artists are disjoint across
+partitions. The old three-prompt baseline remains reproducible with
+`scripts/evaluate_clap_reduced_mood.py`.
+
+The fit partition fixes the signed contrast thresholds by balanced accuracy. The calibration
+partition fixes the means and scales of two absolute margins and fits a regularized logistic
+correctness model with label-specific intercepts. The four matching app coefficient sets live in
+`audio/mood_profile.py`. CLAP Energy and the Essentia binary heads use the full partition.
+emoMusic Valence uses 2014 artists absent from 2013 to screen known training overlaps. MTG-Jamendo
+uses the 2013 Free Music Archive cohort for fitting and calibration. Held-out predictions
+contribute to the following evaluation only.
+[DEAM dataset and licence](https://cvml.unige.ch/databases/DEAM/)
+[DEAM methodology](https://doi.org/10.1371/journal.pone.0173392)
+
+| Measurement and cohort | Correct / accepted | Holdout | Accuracy | Coverage |
+|---|---:|---:|---:|---:|
+| Energy, full | 134 / 142 | 201 | 94.4% | 70.6% |
+| Valence, overlap-screened 2014 | 26 / 26 | 87 | 100.0% | 29.9% |
+| Four-label mood, full | 49 / 59 | 201 | 83.1% | 29.4% |
+| Four-label mood, 2013 FMA | 31 / 35 | 104 | 88.6% | 33.7% |
+| Four-label mood, overlap-screened 2014 | 11 / 16 | 87 | 68.8% | 18.4% |
+
+The replay took 498.4 seconds with one worker, about 54.8 wall-clock hours extrapolated to 300,000
+eligible tracks. Per-model CPU phase measurements put the inference projection at roughly 41
+single-core hours. Both projections are estimates and omit the inventory and full-file SHA-256 costs.
+
+<details>
+<summary><strong>MP3 duration headers and MPEG frame checksums</strong></summary>
+
+- `audio/mpeg_header_repair.py` walks complete MPEG Layer III frames. A VBRI version 1 header can
+  be patched when the existing table width, scale and frames per entry can represent the exact
+  frame boundaries. The first seek segment starts at the VBRI frame. Delay and quality fields
+  and every byte outside the counts and table stay the same.
+  [FFmpeg MP3 demuxer](https://www.ffmpeg.org/doxygen/trunk/mp3dec_8c_source.html),
+  [Android VBRI seeker](https://android.googlesource.com/platform/frameworks/av/+/22831131c9d770933ac68d83588691ff3878e33e/media/extractors/mp3/VBRISeeker.cpp)
+- The MPEG checksum covers the low 16 bits of the header and the audio frame's side information.
+  Verification checks exact before-and-after bytes outside each listed checksum. The MPEG CRC
+  uses polynomial `0x8005` and initial value `0xffff`. The LAME tag's own CRC follows a different
+  calculation.
+  [LAME MPEG checksum writer](https://android.googlesource.com/platform/external/lame/+/c4cbe47910d2ece1617411206c6b5e4ffbe09360/libmp3lame/bitstream.c)
+- `automation/audio_repair_operations.py` binds the plan to the source and stages the confirmed
+  repair. For checksum work, it requires a clean source decode and a clean staged decode with
+  ffmpeg's checksum verification enabled. It compares PCM length and SHA-256 and checks tag
+  preservation before promotion. Automatic duration header repairs leave MPEG checksums alone.
+  [FFmpeg MPEG audio decoder](https://www.ffmpeg.org/doxygen/trunk/mpegaudiodec__template_8c_source.html)
+
+</details>
+
+<details>
+<summary><strong>Lossless WAV/SHN to FLAC conversion</strong></summary>
+
+A self-contained feature behind a narrow integration surface.
+
+- `domain/lossless_conversion.py`: the rules: sources, target and staging names, sidecars, the
+  INFO-to-Vorbis mapping, lossless sample formats. 8-bit audio becomes exact 16-bit FLAC.
+- `audio/lossless_codec.py`: the ffmpeg/ffprobe adapter: argument lists, `-n` (never overwrite),
+  a bounded `run_streaming` with a watchdog, STREAMINFO / Vorbis / WAV INFO readers.
+  `FfmpegCodec.availability` resolves `ffmpeg_executable` and the ffprobe beside it, the same way
+  the fingerprint executable (fpcalc) is resolved.
+- `db/lossless_conversion_repository.py`: the append-only journal of migration
+  `0058_lossless_conversion_events`; its allowed transitions are in `TRANSITIONS` and in the SQL
+  trigger.
+- `application/lossless_conversion.py`: the service: candidates, a preview with a confirmation
+  digest, execute with verification, promotion without replacement, `_move_to_managed_recovery` of
+  `duplicate_recycle`, Undo, and `recover_interrupted_conversions` for startup.
+
+Its only couplings to the rest of the application:
+
+- `AutomationService._lossless_codec`: the codec factory that tests replace.
+- `_register_converted_file`: the one hook through which a new FLAC joins the Library, a
+  `scan(selected_files=[flac])` that inventories the FLAC through the format registry.
+- `audio.format_conversion_tags.read_conversion_tags` maps WAV ID3, missing values from INFO
+  and attached Shorten tags for both conversion paths. The preset binds `tag_plan_sha256` to
+  the confirmation, checks it before staging and before promotion, and verifies the staged
+  tags and front cover with `verify_flac_tags`. The scalar `vorbis_comments` dictionary remains
+  for existing clients. The tag plan also covers multiple values, identifiers and artwork.
+- `_retire_converted_file`.
+- The three-line WAV/SHN partitions at the top of `process_library`, `preview_full_auto` and
+  `execute_full_auto` (`_split_lossless_conversion_sources`).
+- `history`, `transaction_recovery` and the startup recovery of `ui/app.py`.
+- `diagnostics._SUPPORTED_SCHEMA_REVISIONS`.
+- The settings profile (`ffmpeg_executable` is machine-local) and Settings > Audio and formats > Formats and conversion (`ui/lossless_conversion_settings.py`). The desktop runs the
+  WAV and SHN preset through Format conversion (`ui/format_conversion_page.py`, an operation
+  run, with a durable Pause and Continue). The old Convert to FLAC window, which no menu opened
+  since 0.8.44, was removed in 0.8.62; its operations stay for HTTP, MCP, the CLI and Full Auto.
+
+</details>
+
+<details>
+<summary><strong>The format registry</strong></summary>
+
+`audio/formats.py` is the one registry of native containers (`MEDIA_FORMATS`,
+`SUPPORTED_MEDIA_SUFFIXES`, `media_format_for_path`). A `MediaFormat` carries its extensions, its
+tag system, the cover MIME types it embeds as they are, the sample rates and channel counts the
+audit treats as ordinary, the MPEG layers an MPEG format may carry, the integrity description that
+`system.media_formats` reports, and the backend module of each native container.
+
+| Format | Write path | Notes |
+| --- | --- | --- |
+| MP3 | ID3 (`audio/id3_writer.py`) | MPEG layer III; the only format that embeds WebP as is |
+| MP2 | ID3 (`audio/id3_writer.py`) | MPEG layer II or III |
+| M4A/MP4 | `mp4_writer` | `audit_structure` is `None`: the MP4 box walk stays in the audit |
+| FLAC | `flac_media` | Vorbis comments (`vorbis_comments.py`) |
+| Ogg Vorbis | `ogg_media` | Vorbis comments (`vorbis_comments.py`) |
+| Ogg Opus | `opus_media` via `ogg_media` | OpusTags (Vorbis comments and `METADATA_BLOCK_PICTURE`) |
+| APE | `ape_media` | APEv2 items |
+| WMA | `asf_media` | ASF attributes |
+| AIFF | `aiff_media` | Embedded ID3v2, with bounds and linear PCM sample counts verified |
+| WavPack | `wavpack_media` | APEv2, with block extents and sample groups verified |
+| Musepack | `musepack_media` | APEv2, with the audio boundary verified for SV7 and SV8 |
+| DSF | `dsf_media` | Embedded ID3v2 after the DSD channel blocks, with the pointer checked |
+| WAV | `wav_media` | An `id3 ` chunk and the `LIST`/`INFO` texts, with linear PCM frames verified |
+| DSDIFF | `dff_media` | An `ID3 ` chunk in the `FRM8` container, with the sound properties verified |
+| Matroska, WebM | `matroska_media` (with `matroska_layout` and `ebml`) | SimpleTags by level and `cover.jpg`/`cover.png` attachments, written by BeatNeat's own EBML writer |
+
+For Opus the staged digest binds the complete OpusHead, including pre-skip and output gain,
+audio packets with granule positions, and binary data flagged for preservation after OpusTags.
+Opus writes require one contiguous logical stream with complete pages and valid CRCs.
+[Ogg Opus encapsulation](https://www.rfc-editor.org/rfc/rfc7845.html)
+
+AIFF validates the FORM size, individual chunk bounds, and the declared sample count against the
+sound chunk. Its staged digest covers every byte outside the ID3 chunk and the FORM size field.
+AIFF-C support covers linear PCM. [Apple AIFF specification](https://mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-1.3.pdf)
+
+WavPack checks consecutive block groups, the declared sample count and whether any block is hybrid.
+Tag and cover staging hash all encoded blocks and preserve any legacy ID3 tags. Apply keeps hybrid
+files at their exact current path so their correction files stay paired through writes and Undo.
+The path-change check also holds moves and removal when it finds a correction file at the source
+or destination. FFmpeg may reject a legacy ID3v1 trailer when decoding a WavPack file.
+[WavPack block format](https://www.wavpack.com/WavPack5FileFormat.pdf) ·
+[WavPack command-line documentation](https://www.wavpack.com/wavpack_doc.html)
+
+Musepack SV8 validates the stream-header checksum, audio packet lengths and the stream end marker.
+SV7 verifies frame lengths across little-endian word boundaries, the final sample count, any
+required synthesis flush frame and the final zero padding. Files with uncertain boundaries stay
+read-only for tags and covers. The staged digest covers the full encoded stream, including its
+ReplayGain data and any SV8 seek or chapter packets.
+[Musepack SV7 reference decoder](https://www.musepack.net/index.php?pg=src)
+[Musepack SV8 specification](https://mutagen-specs.readthedocs.io/en/latest/mpc/sv8.html)
+
+DSF checks the sample count against the full DSD blocks and requires its optional ID3v2 tag to
+start exactly after the audio. Staging verifies the format header and every DSD byte. Full-decode
+measurements use 176.4 kHz PCM while the library records the original DSD rate.
+[Sony DSF file format specification](https://dsd-guide.com/sites/default/files/white-papers/DSFFileFormatSpec_E.pdf)
+
+WAV validates the RIFF size, chunk bounds and complete linear PCM frames. Tags go in the `id3 `
+chunk, written by the shared embedded ID3 writer. The writer's `after_tag_saved` hook then gives
+the `LIST`/`INFO` list the written values of the fields whose value the write changes
+(`INAM`, `IART`, `IPRD`, `ICRD`, `IGNR`, `ITRK` or `IPRT`), compared with the source's merged
+view (the hook receives the source's `inspect` metadata), and reads them back. It copies every
+other entry's bytes as stored (pad byte included) and up to 7 trailing zero bytes, removes the
+entries of a cleared field, adds new entries at the end of the list and adds a list at the end of
+the file when there is none. `ManagedID3Values.riff_info_text` (`wav_riff_info_text`) stores a
+text as Windows-1252 when every character fits and the bytes are not other UTF-8 text, else
+UTF-8; texts end with a NUL. With `riff_info` off, `write_readiness.staging_refusal` refuses at
+preview a plan that clears a field the INFO list still holds (`wav_media.kept_info_clear`).
+Remembered `audio_payload` checks of `.wav` and `.wave` files carry version 2
+(`file_checks.check_version`), so digests stored before the INFO list was left out are measured
+again. The
+reader and the tag editor take an INFO value for each field the ID3 chunk lacks; inspection
+version 5 reads WAV rows again. The tag snapshot lists each INFO entry (`INFO:<id>`), so an
+unmanaged entry that changes refuses the write. The staged digest covers every byte outside the
+ID3 chunk, the INFO lists and the RIFF size. More than one INFO list, a malformed list or one
+over 256 KiB refuses writes but not reads. `wav_riff_info_tags` reaches the writer through the
+write plan: `mutation_plan.bind_wav_riff_info` / `riff_info_choice` set
+`ManagedID3Values.riff_info` where a plan is built (the tag editor, Review's Apply on both the
+desktop and the service, and `isolated_writes`), and the manifest stores `riff_info: false` only
+when it is off. Off, the hook keeps the INFO list and refuses a clear of a field the list still
+holds. `wav_processing` = `tag_in_place` takes `.wav` out of
+`service._split_lossless_conversion_sources`, so Full Auto and `library.process` treat it as an
+ordinary track.
+[RIFF INFO list](https://www.loc.gov/preservation/digital/formats/fdd/fdd000416.shtml)
+
+DSDIFF checks the 64-bit `FRM8` size and chunk bounds, the leading `FVER`, one `PROP`/`SND `
+with `FS`, `CHNL` and `CMPR`, one sound chunk that matches the compression type, and at most one
+`ID3 ` chunk. A chunk named `id3 ` (another spelling) is kept and not read, and leaves the
+file read-only for tags and covers. Uncompressed DSD must hold complete channel bytes. The staged digest covers every
+byte outside the ID3 chunk and the container size, so `DIIN` and `COMT` are kept byte for byte.
+DST-compressed files are read; `require_writable` and both writers refuse them.
+[DSDIFF 1.5 specification](https://dsd-guide.com/sites/default/files/white-papers/DSDIFF_1.5_Spec.pdf)
+
+Matroska and WebM (0.8.62) are read and written by three modules of BeatNeat's own; nothing
+in the lockfile reads Matroska.
+
+- `ebml` reads and writes EBML elements (IDs, sizes, the unknown-size marker, Void, CRC-32)
+  from bytes in memory and raises `EbmlError` for anything it cannot bound.
+- `matroska_layout.read_layout` walks the EBML header (DocType `matroska` or `webm`,
+  DocTypeReadVersion 4 at most) and every top-level element of the Segment through a 64 KiB
+  window (`HeaderReader`, which also enforces EBMLMaxIDLength and EBMLMaxSizeLength); a Cluster
+  of unknown size is scanned child by child to its end. `quick=True` (a scan) stops at the
+  first Cluster and adds what the SeekHead names. `require_indexes` refuses a SeekHead entry
+  that names another element and a Cues position that names no Cluster. The Cues are walked by
+  offsets along the Cues tree only (Cues, CuePoint, CueTrackPositions, CueReference: a Cues
+  master anywhere else is a damaged index), one child at a time, and compared as a digest
+  (`cue_digest`). `audio_state` hashes the Tracks, the Info without its Title and every
+  Cluster's children without Void, CRC-32 and Position, and says for each Cluster whether its
+  stored Position names its place; `kept_digest` hashes the EBML header, Chapters and every
+  element BeatNeat does not know.
+- `matroska_layout.plan_relayout` gives each top-level element the Void elements after it. A
+  changed element that fits its space is written there with the rest left Void (a one-byte gap
+  is closed by a wider size field); a new Tags or Attachments element goes into a Void before
+  the first Cluster when it fits. Otherwise the space grows (Tags get 4 KiB of padding), the
+  SeekHead and Cues are regenerated with every position mapped (a position keeps its stored
+  width when the new value fits; the plan is repeated until sizes and bytes settle), and a known
+  Segment size is rewritten. A moved Cluster's Position (before its first block) is patched to
+  its new value in its own width, or replaced by a Void of the same size when the value no
+  longer fits, and the Cluster's CRC-32 is recalculated (`Plan.patches`, `_cluster_patches`).
+  `apply_plan` rewrites the staged copy in place: ranges moving towards the start first, in
+  file order, those moving towards the end in reverse order, then the new bytes and the patches.
+  The writer's verification refuses a Cluster whose Position named its place before and no
+  longer does.
+- Duplicates leaves out a Matroska or WebM file with a video track through 0.8.61's
+  `application/video_tracks`: `matroska_media.matroska_video_tracks` (the Tracks element before
+  the first Cluster, bounded; None when the tracks cannot be read) is the reader under both
+  format keys (`matroska`, `webm`) of `VIDEO_TRACK_READERS`, and `matroska_contains_video` is in
+  `VIDEO_FINDING_CODES`. Both formats are in `READ_ONLY_VIDEO_FORMATS`: under Include the index
+  still decides them (`VideoTrackIndex.leaves_any_out`, `stored_condition` in SQL) and leaves
+  their videos out.
+- `matroska_media.has_only_audio_tracks` (beside `has_video_track`, cached the same way) is
+  True when every track is audio (TrackType 2), False for any other track (video, subtitles,
+  a complex, logo, buttons, control or metadata track, or none) and None when the tracks
+  cannot be read. `automation/content_mismatch_operations` proposes the `.mka` name (kind
+  `mka_name`, `application/mka_names`) only for a True `.webm` or `.mkv` file while
+  `matroska_rename_to_mka` is on, and renames it with the content-mismatch rename (one
+  `extension_changes_plan` under `content-extension:v1`).
+- `matroska_media` parses Info, Tracks, Tags and Attachments (every CRC-32 is checked),
+  recognizes the FFmpeg tag layout (`tag_layout`: user tags only in Tags without an explicit
+  TargetTypeValue, with FFmpeg's names or an `Lavf` muxer), maps each SimpleTag to a field
+  (`field_of`) and edits Tags SimpleTag by SimpleTag: a changed value rewrites only its
+  TagString, keeping its language, default flag and nested SimpleTags; untouched Tags and
+  SimpleTags are copied as stored; a Tag written into in the Matroska layout gets an explicit
+  TargetTypeValue. Only untargeted, default-language SimpleTags are managed. The tag snapshot
+  (`tag_preservation._capture_matroska`, tag system `matroska`) lists every SimpleTag as
+  `MKV:<level>[:<targets>]:<NAME>` (nested ones under their parent), the Info Title and every
+  attachment. A staged copy is read again before promotion: the audio and kept digests, the Cues
+  (each position as its Cluster's index), the SeekHead's targets, the managed values or the
+  tag-editor patch, the MusicBrainz identifiers and the preservation snapshot.
+- `ManagedID3Values.matroska_ffmpeg_names` carries `matroska_ffmpeg_names` into the plan
+  (`mutation_plan.bind_wav_riff_info` and `matroska_choices`, at the same places as the WAV
+  choices); the manifest stores `matroska_ffmpeg_names: false` only when it is off.
+- WebM's `MediaFormat.artwork_mime_types` is empty: `artwork_mutation` refuses a WebM cover
+  before anything is staged, and the backend refuses it again by DocType.
+
+[Matroska (RFC 9559)](https://www.rfc-editor.org/rfc/rfc9559.html) ·
+[EBML (RFC 8794)](https://www.rfc-editor.org/rfc/rfc8794.html) ·
+[Matroska tagging](https://www.matroska.org/technical/tagging.html) ·
+[Matroska attachments](https://www.matroska.org/technical/attachments.html) ·
+[WebM container guidelines](https://www.webmproject.org/docs/container/)
+
+</details>
+
+<details>
+<summary><strong>Media backends</strong></summary>
+
+A backend is a `MediaBackend` (one module-level `BACKEND` per module: `mp4_writer`, `flac_media`,
+`ogg_media`, `opus_media`, `ape_media`, `asf_media`, `aiff_media`, `wav_media`, `dsf_media`,
+`dff_media`, `matroska_media`). It provides `inspect`, `read_front_cover`,
+`read_compilation_flag`, `stage_metadata_copy`, `replace_artwork_in_staged_copy`,
+`audio_payload_digest`, `audit_structure` and `require_writable` (the writer's own source
+preconditions, which write readiness asks without writing).
+
+</details>
+
+<details>
+<summary><strong>Dispatch through the registry</strong></summary>
+
+Callers never compare suffixes. `audio/media.py` (`inspect_media`,
+`read_media_embedded_front_cover`, `read_media_compilation_flag`, `media_audio_payload_digest`)
+and the transaction entry points in `audio/id3_writer.py` (`stage_id3_copy`, `stage_artwork_copy`,
+and `replace_artwork_in_staged_copy` with the reviewed `expected_media_suffix`, because staged
+artwork copies have a neutral `.stage` name) dispatch through the registry. MP3 and MP2 stay on
+the ID3 path with their MPEG layer check.
+
+`application/audio_integrity.py` runs the backend's `audit_structure` inside its identity-checked
+read, then the shared parser and the technical checks with the format's rates and channels.
+
+Shared helpers: `tag_support.py` (positions, image signatures, managed-value verification,
+staging preconditions) and `vorbis_comments.py` (FLAC and Ogg field mapping). `synthetic_media.py`
+builds byte-template fixtures for tests and for `seed-uat --format`.
+
+</details>
+
+<details>
+<summary><strong>Codec mismatches</strong></summary>
+
+`CodecMismatchError` (an `ID3WriteError`) separates "the payload is another codec" from a damaged
+structure. `_require_mpeg_payload` reads the first MiB in 64 KiB steps with a 3-byte overlap (the
+same windows always give the same verdict). A codec mismatch is diagnosed (`detected`, and
+`mpeg_frame_offset` through `audio_integrity._find_frame_run`).
+
+</details>
+
+<details>
+<summary><strong>Adding a format</strong></summary>
+
+A new format needs:
+
+- a registry entry in `audio/formats.py`;
+- a backend whose writer verifies the managed values and whose audio digest excludes every tag;
+- a call to `audio/tag_preservation.py` in its staging and artwork writers (see "Tag
+  preservation" under [The write path](the-write-path.md));
+- plain-language texts for its finding codes in `domain/source_damage.py`;
+- a synthetic builder in `synthetic_media.py`;
+- the per-format parametrizations in
+  `tests/integration/test_v0741_multiformat_file_transaction.py` and
+  `tests/unit/automation/test_v0741_multiformat_full_auto.py`.
+
+</details>
+
+<details>
+<summary><strong>Derived bit rates</strong></summary>
+
+`audio/mp4_samples.read_mp4_audio_samples` (`Mp4AudioSamples`) is a bounded walk of the first
+`soun` track (`tkhd`, `mdhd`, `stsz`/`stz2`, `stts`) and of every top-level `moof`
+(`traf`/`tfhd`/`trun` of that track, with `mvex/trex` defaults); `_Malformed` and any bound give
+`None`. `mp4_reader._technical` uses it only when Mutagen's rate or length is 0. The equivalent
+derivations for other containers are `id3_reader._audio_bytes_bitrate` (from the first frame to
+the APEv2/ID3v1 trailer) and `asf_media._data_object_bitrate`.
+
+- Fixtures: `synthetic_media.write_m4a` / `mp4_aac_bytes` (plain or fragmented; `avg_bitrate`,
+  `media_header_duration`, `padding`).
+- Tests: `tests/unit/audio/test_v0758_derived_bitrate.py`.
+
+</details>
+
+<details>
+<summary><strong>RIFF-wrapped MP3s</strong></summary>
+
+- The case: an MPEG audio stream (format tag `0x0055`) inside a RIFF/WAVE container under an
+  `.mp3` name, possibly with an ID3v2 tag before the RIFF header. ffmpeg refuses it ("invalid start
+  code ID3 in RIFF header"); `review.damaged_sources.list` lists it with `container` `wav` under
+  `.mp3`.
+- `audio/riff_mp3.py`: `inspect_riff_mp3(path)` (a `RiffMpegLayout` or None), `is_riff_wrapped_mp3`,
+  `remux_to_mp3(source, staged, layout)` (a `RemuxResult`) and `verify_remux(ffmpeg, layout,
+  result)`. The remux is lossless: the ID3v2 tag, the MPEG frames and the ID3v1 tag are copied
+  byte for byte into a plain MP3, never re-encoded.
+- `automation/riff_wrapped_mp3_operations.RiffWrappedMp3Operations`, operations
+  `library.riff_wrapped_mp3.candidates`, `.preview`, `.execute`, `.undo`, `.journal`:
+  - `candidates` (read-only) pages the damaged sources (current inventory files of the
+    `damaged_source` pipeline, by path) and lists the RIFF-wrapped ones with their layout and, with
+    `riff_wrapped_mp3_repair` = `offer` (default), the `library.riff_wrapped_mp3.preview` offer;
+    `off` lists them without an offer. `AutomationService.list_damaged_sources` carries the same
+    offer.
+  - `preview` (read-only) binds each named file's bytes (size, time, SHA-256) and its layout (the
+    frames' span and count, the ID3v2 tag's span, the ID3v1 tag) into a confirmation id; under
+    `off` the files are marked `report`.
+  - `execute` (the preview's confirmation; an operation run that stops between files) journals
+    each file in `riff_mp3_repair_events` (`db/media_repair_journal.RIFF_MP3_REPAIR_SPEC`):
+    `STARTED` (the source's size, time and SHA-256); the plain MP3 written beside the file under a
+    hidden staging name and checked (plain MPEG, the same frame count, duration and frame bytes as
+    the source stream, a clean ffmpeg decode of the expected length, the same tags): `STAGED`; the
+    original moved to managed recovery (`<backup folder>/riff-mp3-repair-recovery/<id>/<name>`,
+    `RECOVERY_NAMESPACE`: a byte-verified copy, then the source removed): `ORIGINAL_RECOVERED`;
+    the MP3 claims the original name atomically while it is free and is verified by SHA-256:
+    `REPAIRED`. The file is scanned again, audited and fingerprinted. A later failure restores the
+    original when the path is free and journals `FAILED`. A file that arrived at that path keeps
+    its bytes and the verified original remains available in recovery.
+  - `undo` puts a `REPAIRED` file back: the original's recovery copy is proven and staged beside
+    the file, then the MP3 (unchanged since, by SHA-256) goes to managed recovery and the original
+    takes the free name, verified (`automation/recovery_transaction.reinstate`, 0.8.63). An
+    interrupted `ORIGINAL_RECOVERED` entry is undone the same way (a staged copy left beside the
+    file goes to recovery too), and a `STAGED` one from the recovery copy it named. Outcomes
+    `UNDONE` or `UNDO_FAILED` (retryable).
+  - Nothing is ever deleted: the original stays in recovery after the repair, the MP3 after an
+    Undo. Bounds `MAX_PATHS` (256) and `MAX_CANDIDATES` (1,000).
+- Fixtures `tests/unit/audio/riff_fixtures.py`. Tests: `tests/unit/audio/test_v0801_riff_mp3.py`,
+  `tests/unit/automation/test_v0801_riff_wrapped_mp3.py`,
+  `tests/unit/automation/test_v0801_damaged_riff_offer.py`.
+
+</details>
+
+<details>
+<summary><strong>Counted MPEG durations</strong></summary>
+
+- `audio/mpeg_duration.py`: `parse_frame_header`, `read_vbr_header`, `count_frames` (a resync
+  needs two confirming frames), `measure_mpeg_duration` (the first 512 KB counted in full, then
+  middle and end windows of 128 KB; reasons `vbr_without_header`, `first_frame_differs`,
+  `header_disagrees`).
+- `id3_reader._read_technical_metadata` replaces the duration and bit rate when the count differs
+  from the header's estimate by 0.5 s or more, and keeps the estimate in
+  `header_duration_seconds` (`InventoryRecord.header_duration_seconds`; column added to
+  `inventory_records` by `0072_inventory_header_duration`).
+- `CURRENT_METADATA_INSPECTION_VERSION = 4` with `metadata_inspection_current`: version-3 rows of
+  non-MPEG files stay current.
+- `domain/duration.effective_local_duration(header_estimate=)` and
+  `header_duration_note(header_estimate=)` take the estimate at every call site (read through
+  `getattr`, since tests pass namespaces). `domain.duration.header_duration_is_unreliable` feeds
+  Full Auto's `header_duration_unreliable` hold.
+- `audio_integrity.audit_version_current`: a `media-structural-v4` result stays current unless
+  the file's length was counted (the counted-length audit was `media-structural-v5`; the current
+  `AUDIT_VERSION` is `media-structural-v6`). Finding
+  `fingerprint_duration_estimate`.
+- Research re-checks affected saved runs through resolver `34-counted-duration` (see the resolver
+  list).
+- Tests: `tests/unit/audio/test_v0785_counted_durations.py`,
+  `tests/unit/db/test_v0785_header_duration_migration.py`.
+
+</details>
+
+<details>
+<summary><strong>Audio-quality measurement</strong></summary>
+
+- `audio/quality_analysis.py`:
+  - `read_header`: mutagen per container; `read_lame_tag` for the Xing/Info/LAME tag (`-V n` only
+    from a genuine LAME tag); DRM from `.m4p`, the MP4 sample description or ASF
+    content-encryption objects.
+  - `decode_profile`: one ffmpeg run per window with `-af astats,ebur128` at the original rate,
+    s16le PCM on stdout capped at `MAX_PCM_BYTES`, stderr parsed into damage versus
+    non-conformant messages, and a second `-f md5` output for a FLAC. It decodes the whole file,
+    else three windows with the tail decoded past the end.
+  - `analyse_file`: statuses `analysed`, `header_only`, `decoder_missing`, `failed`; cancellable.
+- `audio/quality_metrics.py` is pure Python on 16-bit PCM (no numpy): flat runs by `bytes.find`,
+  frame energies (stride 4), the TT DR meter, completeness, the stereo side level, a packed real
+  FFT of 2048 points over 96 frames, and `spectrum_shape` (the sharpest drop above 8 kHz, found by
+  prefix sums). It costs about 1.2-1.5 s of Python per 4-minute MP3 besides ffmpeg.
+- Tests: `tests/unit/audio/test_v0788b_quality_metrics.py` (synthetic PCM),
+  `tests/unit/audio/test_v0788b_quality_analysis.py` (ffmpeg-made files: MP3 transcode, fake FLAC,
+  24-bit padding, MD5, clipping; skipped without ffmpeg).
+
+</details>
+
+<details>
+<summary><strong>The audio-quality cache</strong></summary>
+
+- Table `audio_quality_profiles` (migration `0073_audio_quality_profiles`, keyed by
+  `normalized_path`). `db/audio_quality_repository.py`: `AudioQualityStore.get_many`, `current`,
+  `put_many` (upsert), `copy`, `counts`; `profile_key` (the normalized path);
+  `StoredProfile.current_for(size, mtime_ns)`.
+- `application/audio_quality.py`: `AnalysisSettings`; `QualityProfiles`, one per audit or
+  preview: `prefetch`, then `profile(path, size, mtime)` from the cache, the process memo
+  (`MEMO_LIMIT` 50,000; tests call `clear_memo`) or by analysis as
+  `duplicate_copies_analysis_on_preview` allows (`off`, `headers` default, `decode`). In
+  `headers` mode `prefetch` reads a cluster's missing headers on `HEADER_READERS` (8) threads
+  (I/O-bound). `document()` is a result's `quality_profiles`.
+- `domain/audio_quality.ANALYSIS_VERSION` is `audio-quality-v1`. Bump it when a measurement
+  changes meaning; every cached profile is then stale.
+- Test: `tests/unit/db/test_v0788b_audio_quality_migration.py`.
+
+</details>
+
+<details>
+<summary><strong>Audio-quality analysis runs</strong></summary>
+
+- `automation/audio_quality_runs.py` `AudioQualityRuns`: `analyze`, `missing`,
+  `past_removal_files`. Chunks of `CHUNK` (64) files are admitted like
+  `library.fingerprint.missing`, as `library.audio_quality.analyze`, which is in
+  `RESEARCH_OPERATIONS`. Run spec `library.audio_quality.missing` resumes `all`.
+- `_Analyser` runs `analyse_detached` in a spawn `ProcessPoolExecutor` of
+  `duplicate_copies_analysis_workers` (1-8, default 3) processes, one pool per run, because the
+  measurements hold the GIL (three threads analyse about half as fast as three processes). With
+  one worker it runs inline through `_analyse`; the tests' fake analyser patches that path.
+- Service `analyze_audio_quality`, `audio_quality_missing`; capabilities, HTTP routes and MCP
+  tools for both.
+- Test: `tests/unit/automation/test_v0788b_audio_quality_runs.py`.
+
+</details>
+
+<details>
+<summary><strong>Content that does not match its extension</strong></summary>
+
+- `audio/media.py`: `sniff_container` / `sniff_stream` (`_signature`: `ftyp`, `fLaC`, `OggS`, the
+  ASF GUID, `MAC`, `RIFF`/`WAVE`, ADTS, MPEG; a leading ID3 tag is skipped) and
+  `content_mismatch(path)` (`ContentMismatch`: the extension's format, the content, the suggested
+  suffix, `readable_as`).
+- `inspect_media` sniffs only when the ID3 reader found no audio (no extra read of an ordinary
+  MP3) and returns the backend's result with `content_format`. `inspect_audio_integrity` sniffs
+  from its own open handle (64-byte windows) and audits the content's container.
+- `write_readiness` and the writer's MP4 guard name the rename the file needs.
+- `automation/content_mismatch_operations.ContentMismatchAudit` is `library.content_mismatch.audit`
+  (catalog, dispatch, run spec, HTTP, MCP).
+- `ContentMismatchRename` is `library.content_mismatch.rename.preview` /
+  `.execute` / `.undo` (`renamable`: never `mpeg_layer_2`, never a suffix no Library format reads).
+  Execute builds one plan with `filename_rename.extension_changes_plan` (naming template
+  `CONTENT_EXTENSION_TEMPLATE` = `content-extension:v1`; `extension_change_plan` is its one-file
+  form), runs `FilenameRenameService.execute` inside `service._plex_playlists().scope(...)`
+  (operation kind `library.content_mismatch.rename`; the rename user-data carry rides on it), then
+  `service.scan` and `service.integrity_audit` of the targets and `_automatic_plex_after_apply`.
+  Undo checks the template and calls `service.undo_filename_rename`. Setting
+  `content_mismatch_files`: `write_readiness.media_write_refusal(..., content_mismatch_files=)`
+  adds the tool's sentence and `WriteRefusal.next_step`; Full Auto's
+  `_full_auto_rename_content_mismatches` renames the preview's `not_writable_codec_mismatch`
+  refusals. Desktop: `ui/tool_catalog.ContentMismatchTool` (Tools > Audio files; `has_full_tool`
+  False hides the run page's Open the full tool). Tests:
+  `tests/unit/automation/test_v08xc_content_mismatch_rename.py`.
+
+</details>
+
+<details>
+<summary><strong>Approvals that wrote other values than their candidate</strong></summary>
+
+- `service.approve` -> `_approval_keeps_release` (automatic, `lock_album`, the candidate names
+  another album, no exact-values provider) -> `kept_release_candidates` on
+  `IdentificationReviewRepository.approve_candidates` / `renew_approved_candidates` ->
+  `_new_review_decision(kept_release=True)` records provider `KEPT_RELEASE_PROVIDER`
+  (`domain/identification.py`); a renewal without values keeps it.
+  `mark_decision_applied` marks such a decision's candidate `proposed` (`mark_candidate_applied(...,
+  status=)`).
+- `application/approval_divergence.py`: the pure classification (`classify`, `album_role`,
+  `folded`, `Policy` from the `album_choice_*` settings), the reasons and the reopen markers.
+- `automation/approval_divergence_operations.py` (`ApprovalDivergenceOperations`): `audit` (one SQL
+  read of each record's newest approval of a research candidate; `_currency` leaves out
+  `resolved_since` / `changed_since`), `preview_reopen` / `execute_reopen` (`_reopen_one`: a run
+  `approval-divergence-v1`, the candidate copied with its evidence and `why_json`, the record
+  `required`; `_before` journaled as evidence `approval_divergence_reopen`), `undo_reopen`
+  (`_undo_one`), `follow_up` (setting `kept_release_follow_up`; called by
+  `service._kept_release_follow_up` at the end of `execute_full_auto`).
+- Why rules `album.reopened_kept_compilation` and `album.reopened_kept_album`
+  (`application/why_rules.py`).
+- Tests: `tests/unit/application/test_v08xc_approval_divergence.py`,
+  `tests/unit/automation/test_v08xc_approval_divergence.py`,
+  `tests/ui/test_v08xc_values_approval_ui.py`.
+
+</details>
+
+<details>
+<summary><strong>MP2 audio under an .mp3 name</strong></summary>
+
+- Detection: `audio/media._signature` returns `mpeg_layer_2` when two Layer II headers are
+  confirmed in the sniff window; `application/audio_integrity` detects it from the prefix it
+  already reads.
+- `audio/mp2_conversion.py`: frame headers, the libmp3lame conversion, the tag copy and the
+  verification.
+- `automation/mp2_in_mp3_operations.py` (`library.mp2_in_mp3.preview` / `.execute` / `.undo` /
+  `.journal`): journal `MP2_CONTAINER_SPEC` in `db/media_repair_journal.py` (table
+  `mp2_container_events`); the original goes to the managed recovery namespace
+  `mp2-conversion-recovery`; the rename fallback goes through
+  `filename_rename.extension_change_plan`.
+- Journal states: `STARTED` (before anything changes, with the source's size, time and SHA-256)
+  -> `STAGED` (the Layer III copy encoded and verified beside it) -> `ORIGINAL_RECOVERED` (the
+  original moved to managed recovery, byte-verified) -> `CONVERTED` (the copy promoted to the
+  name, re-verified); or `STARTED` -> `RENAMED` (renamed to `.mp2`: the fallback when it cannot be
+  converted, or the setting's choice); or `FAILED` (nothing changed; after `ORIGINAL_RECOVERED`
+  the original is restored). `CONVERTED` / `RENAMED` / an interrupted `ORIGINAL_RECOVERED` ->
+  `UNDONE` or `UNDO_FAILED` (retryable).
+- Settings: `mp2_in_mp3_container`, `mp2_conversion_bitrate`. The rule registers no rule-conflict
+  pair: it concerns a container, not an album choice.
+
+</details>
+
+<details>
+<summary><strong>Duration mismatch</strong></summary>
+
+- `domain/duration.duration_mismatch`, `DURATION_MISMATCH_CODE`, `DurationKind` `"mismatch"`
+  (`review_duration_comparison`, `duration_anomaly_phrase`): the decoded audio runs far longer
+  than the header says.
+- The structural audit version is `media-structural-v6`
+  (`audit_version_current(duration_seconds=, decoded_seconds=)`).
+- Deep Research sets `self._track_state.duration_mismatch` in `_research_track` (for the length
+  comparison the header's length replaces the inventory's decoded length) and adds the marker in
+  `_finish`. Full Auto lists it in `_IDENTITY_HOLD_MARKERS` and checks the record at the top of
+  `_full_auto_release_rules_gate`.
+- Setting `duration_mismatch_hold` (desktop row in `ui/rereview_settings.py`).
+
+</details>
+
+<details>
+<summary><strong>Audio-quality reads of a changing file</strong></summary>
+
+- `audio/quality_analysis.file_state` / `changed_while_read` compare size, mtime and file id
+  (`st_ino`) before and after a read (`AudioQualityRuns._analyse`, `analyse_detached`); the stored
+  cache key stays (size, mtime).
+
+</details>
+
+<details>
+<summary><strong>Audio leveling</strong></summary>
+
+- `automation/audio_leveling_operations.py` scopes the count and measurement to indexed,
+  available Library roots. It checks the file's identity before and after a local FFmpeg
+  measurement and retains per-file checkpoints in `AudioLevelingStore`. The measurement
+  result supplies the scope for preview. Album measurements combine loudness blocks and
+  use the loudest peak across a complete album, with disc and track positions and a verified
+  membership snapshot. [FFmpeg EBU R128 filter](https://ffmpeg.org/ffmpeg-filters.html#ebur128)
+- `domain/audio_leveling.py` derives the gain from integrated loudness and bounds it by
+  **-1 dBTP** before quantization. MP3 uses steps of about 1.5 dB. For Ogg Opus at **-23 LUFS**,
+  Tags only writes the relevant signed Q7.8 `R128_TRACK_GAIN` or `R128_ALBUM_GAIN` comment
+  with the header output gain intact. The tag stage checks identical decoded PCM.
+  [Ogg Opus tag definitions](https://www.rfc-editor.org/rfc/rfc7845.html#section-5.2.1)
+- `audio/mp3_frame_gain.py` binds the eligible frame layout, exact source bytes, uniform
+  gain steps and stage hash. It verifies the complete decoded stream at the expected amplitude
+  ratio within a bounded rounding tolerance. A stage that fails the frame or decode proof is
+  refused.
+- `audio/aac_global_gain.py` does the same for AAC-LC in M4A files. `audio/mp4_samples.py`
+  (`read_mp4_audio_layout`) locates every sample of the one audio track in `mdat`. The module
+  reads the AudioSpecificConfig and parses each frame down to its Huffman codes
+  (`aac_huffman_tables`, generated from FFmpeg's `aactab.c` by
+  `scripts/aac_huffman_tables.py`, which `tests/unit/audio/test_aac_huffman_tables.py` checks)
+  without dequantising. The parse must
+  end at each frame's last byte. Then it moves every used `global_gain` by the same steps, in
+  place, so no box changes. It refuses HE-AAC (object types 5 and 29, an explicit SBR extension
+  or an SBR fill element), coupling channels, program config elements, prediction, gain control,
+  960-sample frames, a declared program reference level and a layout that doesn't match. The headroom follows every scale factor and
+  noise energy. A channel that uses no global gain keeps it. Verification checks the exact
+  staged bytes, then decodes both files with FFmpeg's AAC decoder and compares every sample with
+  `before x gain`.
+- In a lossless gain run, measurement checks every AAC frame (`AacHeadroom`, or a tags-only
+  reason). Preview takes MP3's step rule (at or below the target, within the peak ceiling) and
+  binds the current `audio_leveling_aac_gain`. A file that can't take the gain, including one
+  whose headroom is too small, gets `gain_method` `tags`, and an album with such a track goes
+  tags only as a whole.
+- Frame gain (MP3 and AAC) takes the stage's true peak from `domain/audio_leveling`
+  `frame_gain_peak_dbtp`: the measured peak of the same bytes, rounded up to the meter's three
+  decimals, times the proven gain, plus the decode-compare's tolerance. It needs no second decode.
+- `audio/format_conversion_codec.py` applies gain to decoded samples and reuses the format
+  conversion verifier. A lossless stage must match the independent gain-adjusted PCM reference.
+  A permitted lossy stage must pass format, full decode, duration and fingerprint checks. Both
+  physical methods reject a stage whose decoded true peak cannot be proven at or below
+  **-1 dBTP**. A lossy encode can produce different peaks from the preview.
+- `automation/audio_leveling_writes.py` claims the exact preview for one run, stages files
+  through `FormatConversionTransactions`, and publishes with verified backups and journal
+  receipts. Changes to gain clear stale loudness tags. Physical **Both** verifies the staged
+  album, measures the new audio and writes residual track and album tags before publication.
+  An incomplete or failed physical album is held. Continue uses the run's durable checkpoints
+  and reconciles its journal. Undo verifies the committed file and its recovery copy before
+  restoring original bytes.
+
+See the [desktop workflow](../user-guide/tools.md#audio-leveling) and the
+[automation recipe](../automation.md#level-audios-playback-loudness).
+
+</details>
+
+**[Developer reference](../developer-reference.md)** · Previous: [Scanning, inventory and paths](scanning-inventory-and-paths.md) · Next: [Identification and the MusicBrainz mirror](identification.md)

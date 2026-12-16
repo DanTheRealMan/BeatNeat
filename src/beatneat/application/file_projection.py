@@ -1,0 +1,227 @@
+"""Restart-safe projection of verified file transactions into inventory state."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from beatneat.application.metadata_mutation import (
+    MetadataMutationError,
+    _same_content,
+    capture_source_identity,
+    receipt_from_event,
+)
+from beatneat.application.playlist_audio_facts import inspect_with_playlist_tags
+from beatneat.audio.id3_reader import InspectionResult
+from beatneat.db.engine import SessionFactory
+from beatneat.db.file_transaction_repository import (
+    FileTransactionEvent,
+    FileTransactionEventStore,
+)
+from beatneat.db.identification_carry import SETTLED_IDENTIFICATION_STATES
+from beatneat.db.mood_observations import MoodObservations
+from beatneat.db.repositories import InventoryRepository
+from beatneat.db.review_repository import IdentificationReviewRepository
+
+
+class FileProjectionError(RuntimeError):
+    """Raised when a verified filesystem commit cannot be projected safely."""
+
+
+@dataclass(frozen=True, slots=True)
+class FileProjectionRecoverySummary:
+    examined: int = 0
+    completed: int = 0
+    failed: int = 0
+
+
+class FileProjectionService:
+    """Complete or resume inventory projection for one durable filesystem commit."""
+
+    def __init__(
+        self,
+        *,
+        session_factory: SessionFactory,
+        inspector: Callable[[Path], InspectionResult] = inspect_with_playlist_tags,
+    ) -> None:
+        self._session_factory = session_factory
+        self._event_store = FileTransactionEventStore(session_factory)
+        self._inspector = inspector
+
+    def project(self, operation_id: str) -> None:
+        events = self._event_store.load_transaction(operation_id)
+        if not events:
+            raise FileProjectionError("Unknown file transaction projection operation.")
+        latest = events[-1]
+        if latest.event_type == "COMMITTED":
+            return
+        if latest.event_type == "FILESYSTEM_COMMITTED":
+            latest = self._event_store.append(
+                operation_id=latest.operation_id,
+                parent_operation_id=latest.parent_operation_id,
+                transaction_kind=latest.transaction_kind,
+                event_type="PROJECTION_INTENT",
+                payload=latest.payload,
+            )
+        if latest.event_type == "PROJECTION_INTENT":
+            self._project_atomically(latest)
+            latest = self._event_store.load_transaction(operation_id)[-1]
+        if (
+            latest.event_type == "RECOVERY_REQUIRED"
+            and latest.payload.get("recovery_resolution") == "superseded"
+        ):
+            return
+        if latest.event_type == "PROJECTION_UPDATED":
+            self._event_store.append(
+                operation_id=latest.operation_id,
+                parent_operation_id=latest.parent_operation_id,
+                transaction_kind=latest.transaction_kind,
+                event_type="COMMITTED",
+                payload=latest.payload,
+            )
+            return
+        if latest.event_type != "COMMITTED":
+            raise FileProjectionError(
+                f"File transaction is not ready for projection: {latest.event_type}."
+            )
+
+    def recover_pending(self, *, limit: int = 100) -> FileProjectionRecoverySummary:
+        pending = tuple(
+            event
+            for event in self._event_store.list_incomplete(limit=limit)
+            if event.event_type
+            in {"FILESYSTEM_COMMITTED", "PROJECTION_INTENT", "PROJECTION_UPDATED"}
+        )
+        completed = failed = 0
+        for event in pending:
+            try:
+                self.project(event.operation_id)
+            except (FileProjectionError, MetadataMutationError, OSError, ValueError):
+                failed += 1
+            else:
+                completed += 1
+        return FileProjectionRecoverySummary(
+            examined=len(pending),
+            completed=completed,
+            failed=failed,
+        )
+
+    def _project_atomically(self, event: FileTransactionEvent) -> None:
+        if event.transaction_kind == "file_apply":
+            # Projection only needs to prove the committed target bytes. A backup may have been
+            # pruned after the filesystem commit; that removes Undo eligibility but must not leave
+            # an otherwise verified target permanently absent from Inventory.
+            receipt = receipt_from_event(event, verify_current_files=False)
+            inspect_path = receipt.target_path
+            source_path = receipt.source_path
+            target_path = receipt.target_path
+            expected_identity = receipt.after
+            previous_identity = receipt.before
+        else:
+            if event.parent_operation_id is None:
+                raise FileProjectionError("Undo projection has no durable Apply parent.")
+            parent_events = self._event_store.load_transaction(event.parent_operation_id)
+            if not parent_events or parent_events[-1].event_type != "COMMITTED":
+                raise FileProjectionError("Undo projection parent is not durably committed.")
+            receipt = receipt_from_event(parent_events[-1], verify_current_files=False)
+            inspect_path = receipt.source_path
+            source_path = receipt.target_path
+            target_path = receipt.source_path
+            expected_identity = receipt.before
+            previous_identity = receipt.after
+        identity = capture_source_identity(inspect_path)
+        if not _same_content(identity, expected_identity):
+            # Before 0.8.65: "Projection source bytes do not match the durable transaction
+            # identity.", which a stopped Bulk Apply showed as its reason.
+            done = "written" if event.transaction_kind == "file_apply" else "put back"
+            raise FileProjectionError(
+                f"The file changed right after it was {done}, so the Library was not updated."
+            )
+        inspection = self._inspector(inspect_path)
+        if inspection.status == "error":
+            raise FileProjectionError(inspection.error_message or "MP3 inspection failed.")
+
+        with self._session_factory.begin() as session:
+            inventory = InventoryRepository(session)
+            # 0.8.13 (part X): the identification the write keeps (db.identification_carry):
+            # identified after the Apply of an approval, otherwise the state before the write.
+            before = inventory.identification_of(source_path)
+            carried: tuple[str, datetime | None] | None = (
+                before
+                if before is not None and before[0] in SETTLED_IDENTIFICATION_STATES
+                else None
+            )
+            if event.transaction_kind == "file_apply":
+                try:
+                    if IdentificationReviewRepository(session).mark_decision_applied(
+                        source_path,
+                        decision_id=receipt.manifest.decision_id,
+                    ):
+                        carried = (
+                            "identified",
+                            before[1]
+                            if before is not None and before[0] == "identified" and before[1]
+                            else datetime.now(UTC),
+                        )
+                except ValueError:
+                    current_record = inventory.get_by_path(target_path)
+                    if (
+                        current_record is None
+                        or current_record.status == "unavailable"
+                        or current_record.size_bytes != identity.size_bytes
+                        or current_record.modified_time_ns != identity.modified_time_ns
+                    ):
+                        raise
+                    payload = dict(event.payload)
+                    payload["recovery_resolution"] = "superseded"
+                    payload["superseded_by_current_inventory"] = True
+                    self._event_store.append_in_session(
+                        session,
+                        operation_id=event.operation_id,
+                        parent_operation_id=event.parent_operation_id,
+                        transaction_kind=event.transaction_kind,
+                        event_type="RECOVERY_REQUIRED",
+                        payload=payload,
+                    )
+                    return
+            # The musical-tag staging verifier proves audio and unmanaged tags are preserved.
+            # Carry the Review facts only when the journal matches their exact previous bytes.
+            mood = MoodObservations(session)
+            previous_mood = (
+                mood.for_exact_source(previous_identity)
+                if receipt.manifest.managed_values.musical_tags is not None
+                and source_path == target_path
+                and inspection.status in {"ok", "no_id3"}
+                else None
+            )
+            inventory.project_committed_file(
+                source_path=source_path,
+                target_path=target_path,
+                size_bytes=identity.size_bytes,
+                modified_time_ns=identity.modified_time_ns,
+                status=inspection.status,
+            )
+            inventory.mark_inspected(
+                path=target_path,
+                custom_tag_values=inspection.custom_tag_values
+                if inspection.custom_tag_identity
+                == (identity.size_bytes, identity.modified_time_ns)
+                else None,
+                **inspection.to_record(),
+            )
+            if previous_mood is not None:
+                mood.carry_after_tag_write(previous_mood, identity)
+            if carried is not None:
+                inventory.carry_identification(
+                    target_path, state=carried[0], identified_at=carried[1]
+                )
+            self._event_store.append_in_session(
+                session,
+                operation_id=event.operation_id,
+                parent_operation_id=event.parent_operation_id,
+                transaction_kind=event.transaction_kind,
+                event_type="PROJECTION_UPDATED",
+                payload=event.payload,
+            )

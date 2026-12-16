@@ -1,0 +1,31 @@
+services:
+  cleaner:
+    image: beatneat-headless:local
+    platform: linux/amd64
+    pull_policy: never
+    profiles: [api]
+    command: ["api", "--host", "127.0.0.1", "--port", "18765"]
+    user: "10001:10001"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m,nosuid,nodev
+    volumes:
+      - type: volume
+        source: state
+        target: /var/lib/mp3-cleaner
+      - type: bind
+        source: ${BEATNEAT_LIBRARY_DIR:?Set BEATNEAT_LIBRARY_DIR to an existing library folder}
+        target: /library
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: recovery
+        target: /recovery
+
+volumes:
+  state:
+  recovery:

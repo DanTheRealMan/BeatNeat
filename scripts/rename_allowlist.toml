@@ -1,0 +1,495 @@
+# Paths match Git's forward-slash paths. Each regex protects only the text it spans.
+# Preserve saved identities, earlier setup proofs and guidance on replacing former inputs.
+
+[[allow]]
+category = "Python package and commands"
+reason = "The setup parser in 0.8.65 and earlier reads this second line when stdout is piped."
+review_by = "kept"
+paths = ["src/beatneat/cli.py"]
+pattern = 'print\(f"MP3 Cleaner \{__version__\}"\)'
+
+[[allow]]
+category = "Data and environment"
+reason = "Identify an obsolete bootstrap override and stop before running or fetching another installer."
+review_by = "kept"
+paths = ["install.sh", "install.ps1"]
+pattern = '\bMP3_CLEANER_SETUP_UV_INSTALLER\b'
+
+[[allow]]
+category = "Data and environment"
+reason = "Name the unchanged prefix in the refusal, the sandbox filter and the upgrade instructions."
+review_by = "kept"
+paths = ["src/beatneat/environment_names.py", "docs/development.md", "docs/beatneat-upgrade.md"]
+pattern = '\bMP3_CLEANER_(?:WORKER_PROCESSES_CAP)?\b'
+
+[[allow]]
+category = "Data and environment"
+reason = "The example builder names the replacement when it finds the previous tools setting."
+review_by = "kept"
+paths = ["scripts/plugin_examples.py"]
+pattern = '\bMP3_CLEANER_PLUGIN_TOOLS\b'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Explain which previous command setup removes before asking the person to continue."
+review_by = "kept"
+paths = ["packaging/windows/beatneat.iss"]
+pattern = 'removes its old mp3-cleaner\.exe command'
+
+[[allow]]
+
+category = "Python package and commands"
+reason = "Shipped migrations and old guides require the earlier source paths."
+review_by = "kept"
+paths = ["*.py", "*.toml", "*.md", "*.yml", "*.yaml", "*.spec", "*.ts"]
+pattern = '\b(?:import |from )mp3_cleaner\b|\bmp3_cleaner(?=[./\\])|(?<=-m )mp3_cleaner\b'
+
+[[allow]]
+category = "Media and provider identities"
+reason = "A ReplayGain tag in existing files records which songs contributed to the album gain."
+review_by = "kept"
+paths = ["src/beatneat/domain/loudness.py"]
+pattern = '\bMP3_CLEANER_REPLAYGAIN_ALBUM_MEMBERSHIP\b'
+
+[[allow]]
+category = "Data and environment"
+reason = "Strip the old sandbox root from child environments and keep earlier setup sandboxes isolated."
+review_by = "kept"
+paths = ["src/beatneat/installer/environment.py", "src/beatneat/installer/sandbox/*.py"]
+pattern = '\bMP3_CLEANER_SANDBOX_ROOT\b'
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "Test isolation, local fixture locations and synthetic earlier inputs have their own controls."
+review_by = "kept"
+paths = ["tests/*", "scripts/fetch_matroska_test_files.py", "pyproject.toml", "docs/testing-ci-release.md"]
+pattern = '\bMP3_CLEANER_(?:[A-Z0-9_]+\b)?'
+
+[[allow]]
+category = "Data and environment"
+reason = "The legacy data family identifies existing installations independently of the display name."
+review_by = "kept"
+paths = ["src/beatneat/__init__.py"]
+pattern = '^DATA_FOLDER_NAME\s*=\s*"MP3 Cleaner"'
+
+[[allow]]
+category = "Data and environment"
+reason = "Keep the existing recovery directory for old receipts. Guide readers may encounter either physical name."
+review_by = "kept"
+paths = ["src/beatneat/application/recovery_root_names.py", "src/beatneat/application/recovery_copy_search.py", "src/beatneat/application/replacement_copies.py", "docs/beatneat-upgrade.md", "tests/*"]
+pattern = '(?i)\bmp3 cleaner recovery\b'
+
+[[allow]]
+category = "Data and environment"
+reason = "Discover the prior data family and installation root before switching paths."
+review_by = "kept"
+paths = ["src/beatneat/automation/access.py", "src/beatneat/automation/playback_bridge.py", "src/beatneat/installer/environment.py", "src/beatneat/installer/layout.py", "src/beatneat/audio/mood_detector.py"]
+pattern = '(?i)DanTheRealMan[/\\]+mp3 cleaner\b|["\x27]DanTheRealMan["\x27]\s*/\s*["\x27]mp3 cleaner["\x27]|/\s*["\x27]mp3 cleaner["\x27]|(?<=INSTALL_FOLDER_NAME: Final = ")mp3-cleaner\b|\.mp3-cleaner-install-root\b|\bmp3-cleaner-mood-models\b'
+
+[[allow]]
+category = "Credentials and discovery"
+reason = "Read credentials by their existing keyring service and stored reference."
+review_by = "kept"
+paths = ["*"]
+pattern = '\bkeyring:mp3-cleaner/|\bmp3-cleaner/automation-api-(?:playback-)?token\b'
+
+[[allow]]
+category = "Credentials and discovery"
+reason = "Preserve the keyring service identity for API authentication and plugin signing."
+review_by = "kept"
+paths = ["src/beatneat/automation/access.py", "src/beatneat/application/plugin_signing.py", "docs/privacy.md", "docs/data-model/outside-the-database.md"]
+pattern = '\bKEYRING_SERVICE: Final = "(?:mp3-cleaner|MP3 Cleaner plugin signing)"|service `{0,2}mp3-cleaner\b|\bMP3 Cleaner plugin signing\b'
+
+[[allow]]
+category = "Credentials and discovery"
+reason = "Existing desktop, CLI and writer clients read the same connection, token and restart documents."
+review_by = "kept"
+paths = ["*"]
+pattern = '\bmp3-cleaner-(?:automation-connection-v1|server-restart(?:-pending)?-v1)\b|\bautomation-api(?:-playback)?-token\.txt\b|\bautomation-api\.json\b'
+
+[[allow]]
+category = "Persisted schemas"
+reason = "Settings exports and existing importers use the same versioned profile family."
+review_by = "kept"
+paths = ["*"]
+pattern = '\bmp3-cleaner-settings-profile-v(?:\d+|\{[^}]+\})\b'
+
+[[allow]]
+category = "Persisted schemas"
+reason = "Previously written plans, journals, manifests, bootstrap and update state have stable schema names."
+review_by = "kept"
+paths = ["*"]
+pattern = '\bmp3-cleaner-(?:ape-audio|asf-audio|backup-compare|database-retention-plan|flac-audio|genre-repair|installation|manifest-check-state|matroska-(?:audio|cues|kept)|ogg-audio|overnight-measure-state|paths-check|plex-split-albums|recovery-judgments|sqlite-library|sqlite-update-state|update-check-state)-v1\b|\bmp3-cleaner-(?:library-manifest|manifest-check)\b|\bMP3 Cleaner duplicate patterns 1\b'
+
+[[allow]]
+category = "Media and provider identities"
+reason = "Plex installations recognize the existing client ID. Changing the wire identity requires separate approval."
+review_by = "kept"
+paths = ["*"]
+pattern = '\bmp3-cleaner-desktop-v1\b'
+
+[[allow]]
+category = "Media and provider identities"
+reason = "Existing lyrics use the old USLT descriptor. A name change must preserve managed lyrics and custom frames."
+review_by = "kept"
+paths = ["src/beatneat/audio/tag_editor.py", "src/beatneat/domain/tag_editor.py", "tests/*", "docs/*"]
+pattern = '\[None, "MP3 Cleaner", "Translation"\]|\bUSLT:MP3 Cleaner(?=[:`"\x27]|$)|["\x27]mp3cleaner["\x27]'
+
+[[allow]]
+category = "Media and provider identities"
+reason = "Keep hash and signature domains so content identities, pinned cover keys and browser sessions still verify."
+review_by = "kept"
+paths = ["*"]
+pattern = '\bmp3-cleaner-(?:matroska-cover|larger-rendition)(?=[:\x22\x27])|\bmp3-cleaner-review(?:-generation)?(?=\\x00)'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Keep the taskbar and installer identities so Windows can find existing pins and installations."
+review_by = "kept"
+paths = ["*"]
+pattern = '\bDanTheRealMan\.MP3Cleaner\b|5F0549C5-7E3A-4E79-9D79-9A862553A4E7'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Keep publisher and repository identity stable. The repository move and provider contact changes are coordinated separately."
+review_by = "kept"
+paths = ["*"]
+pattern = '\bDanTheRealMan(?:/mp3-cleaner)?\b'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "The cutover must find the existing server launch entry to pause and restore it as needed."
+review_by = "kept"
+paths = ["src/beatneat/installer/planner.py", "packaging/*"]
+pattern = '\bMP3 Cleaner automation server\b'
+
+[[allow]]
+category = "Plugin and MCP contracts"
+reason = "Existing plugin packages and Windows profiles use the published SDK, world and AppContainer identities."
+review_by = "kept"
+paths = ["*"]
+pattern = '(?i)\bmp3cleaner\.(?:test\.)?pluginhost\b|\bmp3c_plugin\b|\bmp3-cleaner:plugin@'
+
+[[allow]]
+category = "Plugin and MCP contracts"
+reason = "Recognize existing MCP registrations and standalone playback bridge names."
+review_by = "kept"
+paths = ["src/beatneat/automation/*", "src/beatneat/installer/system.py", "docs/*", "tests/*"]
+pattern = '\b(?:mp3-cleaner-playback(?:-bridge)?|mp3_cleaner_playback_bridge)\b|\bname="mp3-cleaner"|\bMCP_SERVER_NAME: Final = "mp3-cleaner"'
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "The released archive records the names and artifacts from those releases. Dated sections in the main changelog receive the same treatment."
+review_by = "kept"
+paths = ["docs/changelog/*", "docs/release-notes/0.8.64.md"]
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "Preserve recorded inputs, sample bytes and the old spellings used to test this checker."
+review_by = "kept"
+paths = ["tests/unit/test_v0866_review_b_texts.py", "tests/fixtures/*", "tests/unit/audio/fixtures/*", "tests/unit/test_rename_tooling.py", "scripts/rename_allowlist.toml"]
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "Keep dated design sources, the comparison snapshot, released notes and CI timing evidence as recorded."
+review_by = "kept"
+paths = ["docs/ui/*", "docs/competitor-parity.md", "docs/release-notes/0.8.65.md", ".github/ci-test-durations.json"]
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "Never edit the shipped migration sequence or its embedded SQL and diagnostic text."
+review_by = "kept"
+paths = ["src/beatneat/db/migrations/versions/*"]
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "This checker must still recognize every earlier spelling."
+review_by = "kept"
+paths = ["scripts/rename_tooling.py"]
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "Preserve the synthetic artist, format vendors, reference audio bytes and existing evidence."
+review_by = "kept"
+paths = ["src/beatneat/application/uat_seed.py", "src/beatneat/audio/synthetic_media.py", "tests/*", "scripts/smoke_headless_docker.py", "docs/testing-ci-release.md", ".github/workflows/docker-headless-smoke.yml"]
+pattern = '(?i)\bmp3 cleaner (?:UAT|U\.A\.T\.|Ensemble|synthetic)|mp3cleaneruat|MP3-CLEANER-(?:UAT|SYNTHETIC-AUDIO-PAYLOAD)'
+
+[[allow]]
+category = "Python package and commands"
+reason = "Source imports, SQL functions, trigger expressions, binary package names and internal variable identifiers are stable."
+review_by = "kept"
+paths = ["src/*", "tests/*", "scripts/*", ".github/*", "packaging/*", "docs/*", "README.md", ".gitignore", "pyproject.toml"]
+pattern = 'mp3_cleaner(?!_readiness\b)(?:_[a-zA-Z0-9_]+|(?=[./\\-]|\b)|_)'
+
+[[allow]]
+category = "Data and environment"
+reason = "Keep the physical legacy data location visible when naming an existing file or folder."
+review_by = "kept"
+paths = ["tests/*", "README.md", "docs/beatneat-upgrade.md", "docs/developer-guide.md", "docs/automation.md", "docs/automation/servers-clients-and-runs.md", "docs/user-guide/automation-server.md", "docs/privacy.md", "docs/business-logic/settings/automation.md", "src/beatneat/ui/setting_details/integrations_artists.py", "docs/testing-ci-release.md"]
+pattern = 'DanTheRealMan[/\\]+MP3 Cleaner\b'
+
+[[allow]]
+category = "Data and environment"
+reason = "Synthetic runs and destructive-test safeguards are bound to these exact path prefixes."
+review_by = "kept"
+paths = ["tests/*", "scripts/*", "src/*", "docs/*", "README.md", ".github/*"]
+pattern = 'mp3-cleaner-(?:uat-|synthetic-uat|test-|no-such-program)'
+
+[[allow]]
+category = "Data and environment"
+reason = "These exact identifiers name diagnostic files, setup wrappers, installation markers, packaging recipes and existing rollback assets."
+review_by = "kept"
+paths = ["src/*", "tests/*", "scripts/*", "docs/*", "README.md", ".github/*", "install.*"]
+pattern = '\bmp3-cleaner(?:-setup\b|-install-root\b|-addons\b|[.](?:exe|cmd|lnk|desktop|jsonl|iss|spec|command|app|ps1|sh|bat|log|png|sqlite3)\b)'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "The artifact verifier and tests reject retired icons. Explain how to replace them."
+review_by = "kept"
+paths = ["scripts/verify_release_artifacts.py", "tests/unit/test_v0866_brand_assets.py", "tests/unit/test_release_artifact_verifier.py", "tests/unit/installer/test_windows_brand_upgrade.py", "docs/beatneat-upgrade.md"]
+pattern = '\bmp3-cleaner[.](?:ico|svg)\b'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Guided setup must recognize the previous version's icon names for rollback."
+review_by = "kept"
+paths = ["src/beatneat/installer/planner.py", "src/beatneat/installer/steps.py", "tests/installer_fixtures.py", "tests/unit/installer/test_guided_names.py"]
+pattern = '\bmp3-cleaner[.](?:ico|svg)\b'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Recognize an installation made by the earlier guided or native setup, and support rollback."
+review_by = "kept"
+paths = ["packaging/windows/brand-upgrade.ps1", "tests/*installer*", "tests/*/*installer*", "tests/*/installer/*", "tests/*/test_windows_brand_upgrade.py"]
+pattern = '(?i)\bmp3 cleaner(?=["\x27 .\\/]|$)|\\nMP3 Cleaner \d+\.\d+|(?<!\$State\.New \x27)\bmp3-cleaner\b|X-MP3-Cleaner-Setup'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Synthetic paths cover old installations, percent encoding, case, and read-only data discovery."
+review_by = "kept"
+paths = ["tests/platform_path_isolation.py", "tests/unit/test_platform_path_isolation.py", "tests/unit/test_data_cutover_paths.py", "tests/unit/test_beatneat_identity.py", "tests/unit/test_config_logging.py", "tests/unit/test_v0866*", "tests/unit/automation/test_v0866_bridge_discovery.py", "tests/*/test_v0783_network_database_paths.py", "tests/*/test_v0753_multi_client_access.py", "tests/*/test_mp4_media.py", "scripts/ui_sweep.py"]
+pattern = '(?i)mp3(?: |%20)cleaner\b'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Keep the existing dynamic Qt property names and theme stylesheet marker."
+review_by = "kept"
+paths = ["src/beatneat/ui/*", "tests/ui/*"]
+pattern = 'mp3Cleaner(?:KeyControl|KeysLocked|StartedAt)|mp3-cleaner: keyed theme'
+
+[[allow]]
+category = "Media and provider identities"
+reason = "The Plex product and client identity are a pair. Do not generate a second client on upgrade."
+review_by = "kept"
+paths = ["src/beatneat/application/plex_integration.py", "tests/*"]
+pattern = '"X-Plex-Product": "MP3 Cleaner"'
+
+[[allow]]
+category = "Media and provider identities"
+reason = "Existing artwork payloads, plugin user agents, and writer negotiation headers must compare byte for byte."
+review_by = "kept"
+paths = ["src/*", "tests/*"]
+pattern = 'MP3 Cleaner (?:Attribution)|MP3-Cleaner-plugin/|X-MP3-Cleaner-Desktop-Writer'
+
+[[allow]]
+category = "Credentials and discovery"
+reason = "The service name in keyring commands and references identifies already stored credentials."
+review_by = "kept"
+paths = ["src/*", "tests/*", "README.md", "docs/*", "SECURITY.md"]
+pattern = '(?:keyring(?: set| get| delete|:)|service) ?[\x60"]?mp3-cleaner\b|\bmp3-cleaner(?:/|\s+)(?:github|acoustid(?:-user)?|musicbrainz|discogs|lastfm|openai|anthropic|gemini|plex|spotify)\b'
+
+[[allow]]
+category = "Persisted schemas"
+reason = "Internal worker names, persistent file prefixes, analysis jobs and proof schemas are consumed by existing tools and diagnostics."
+review_by = "kept"
+paths = ["src/*", "tests/*", "scripts/*", "docs/*", ".github/*", "packaging/*"]
+pattern = '\bmp3-cleaner-(?:accuracy|album|bench|cache|ci|clear|container|cover|coverage|credit|csv|data|database|decoded|deep|desktop|diagnostics|downloads|fingerprint|genre|headless|installation|intake|library|linux|macos|md5|media|musicbrainz|original|overnight|parent|playlist|plex|provider|recovery|removed|removing|research|responsiveness|run|sqlite|stop|swap|unify|update|various|verify|volume|writer)-'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Warn about known shortcut and sign-in files left by earlier versions before moving a library."
+review_by = "kept"
+paths = ["src/beatneat/application/data_move_starters.py", "tests/ui/test_v0867_data_move_dialog.py"]
+pattern = '"(?:MP3 Cleaner(?:/|" / ")?)?MP3 Cleaner(?: \(guided install\)| automation server)?\.(?:lnk|command)"|"mp3-cleaner-automation-server\.desktop"|"io\.github\.danthereaman\.mp3-cleaner\.server\.plist"'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Recognize numbered legacy pins and desktop shortcuts in the native upgrade plan."
+review_by = "kept"
+paths = ["packaging/windows/brand-upgrade.ps1"]
+pattern = 'MP3 Cleaner(?=\(\?:|\*)'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Locate and identify the previous Windows executable before replacing its shortcuts."
+review_by = "kept"
+paths = ["packaging/windows/beatneat.iss"]
+pattern = '\\MP3 Cleaner\.exe\b'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Release asset names and the legacy package are checked by deployed update clients."
+review_by = "kept"
+paths = ["src/beatneat/application/update*.py", "src/beatneat/installation_guard.py", "packaging/*", "scripts/*", "docs/*", "tests/*"]
+pattern = 'mp3-cleaner-(?:\{[^}]+\}|[\d.]+|<version>)-setup|\bdistribution\("mp3-cleaner"\)|mp3-cleaner/releases/|mp3-cleaner/v\d'
+
+[[allow]]
+category = "Python package and commands"
+reason = "Older build names and integration fixtures are intentionally exercised with both spellings."
+review_by = "kept"
+paths = ["scripts/generate_release_evidence.py", "packaging/*.spec", "packaging/*/*.spec", "tests/*"]
+pattern = '(?<![\w-])mp3-cleaner(?![\w-])'
+
+[[allow]]
+category = "Python package and commands"
+reason = "The bootstrappers invoke the installed Python package and its existing setup wrapper."
+review_by = "kept"
+paths = ["install.sh", "install.ps1"]
+pattern = '\bmp3_cleaner\.installer\.cli'
+
+[[allow]]
+category = "Python package and commands"
+reason = "Repository clone directory examples and legacy launcher paths identify real installations."
+review_by = "kept"
+paths = ["docs/*", "README.md"]
+pattern = 'cd mp3-cleaner\b|[/\\]+mp3-cleaner\b'
+
+[[allow]]
+category = "Python package and commands"
+reason = "The existing container user, mount layout, image and command are part of the published container contract."
+review_by = "kept"
+paths = ["packaging/*", ".github/workflows/*", "scripts/smoke_headless_docker.py", "docs/*", "tests/*"]
+pattern = '/var/lib/mp3-cleaner|/opt/mp3-cleaner|mp3-cleaner-(?:container|headless)\b'
+
+[[allow]]
+category = "Python package and commands"
+reason = "The existing runtime user and Docker entrypoint are verified by the headless container smoke check."
+review_by = "kept"
+paths = ["packaging/*Dockerfile", "scripts/smoke_headless_docker.py"]
+pattern = '\bmp3-cleaner\b'
+
+[[allow]]
+category = "Plugin and MCP contracts"
+reason = "Keep bridge identities and MCP registration names used by earlier clients."
+review_by = "kept"
+paths = ["src/beatneat/cli.py", "src/beatneat/automation/*", "src/beatneat/ui/documentation_ai_examples.py", "docs/*"]
+pattern = 'mp3-cleaner-playback\b|mcp add --scope user mp3-cleaner\b|"mp3-cleaner": \{'
+
+[[allow]]
+category = "Credentials and discovery"
+reason = "The keyring account is a service/name pair and cannot follow a display rename."
+review_by = "kept"
+paths = ["docs/data-model/outside-the-database.md"]
+pattern = '\x60mp3-cleaner\x60 and a name such as'
+
+[[allow]]
+category = "Persisted schemas"
+reason = "Maintenance identities use a stable UUID namespace and previous divergence records identify the same source."
+review_by = "kept"
+paths = ["src/beatneat/application/maintenance_activity.py", "src/beatneat/automation/approval_divergence_operations.py"]
+pattern = 'mp3-cleaner:reported-maintenance:|source="mp3-cleaner"'
+
+[[allow]]
+category = "Persisted schemas"
+reason = "Thread labels remain searchable across releases."
+review_by = "kept"
+paths = ["src/beatneat/automation/service.py", "src/beatneat/audio/playback.py"]
+pattern = 'name="mp3-cleaner-(?:intake|playback)"'
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "Keep test payloads, sample file names and proof identifiers used across releases."
+review_by = "kept"
+paths = ["tests/*", "scripts/*"]
+pattern = 'MP3-CLEANER-(?:TEST|SYNTHETIC-AUDIO)|mp3-cleaner-(?:\*-|test:|fixture:|recovery:|v[\d]+:|mpeg-|pytest-|no-such-platform|settings-profile-|ui\.html)'
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "Synthetic browser measurements share the versioned from_base layout across releases."
+review_by = "kept"
+paths = ["scripts/browser_review_scale.py"]
+pattern = '/ "MP3 Cleaner" /'
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "This fragment still addresses the original heading in the dated comparison."
+review_by = "kept"
+paths = ["docs/project-status.md"]
+pattern = 'competitor-parity\.md#where-mp3-cleaner-trails'
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "Existing links from the changelog and saved bookmarks must still reach the renamed heading."
+review_by = "kept"
+paths = ["docs/user-guide/the-desktop-app.md"]
+pattern = '<a id="starting-mp3-cleaner"></a>'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Give the exact legacy executable and alias to people updating shortcuts or returning to the prior program."
+review_by = "kept"
+paths = ["docs/beatneat-upgrade.md"]
+pattern = '\x60(?:mp3-cleaner|MP3 Cleaner\.exe)\x60'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Refuse a second sign-in entry when the earlier Windows server shortcut still exists."
+review_by = "kept"
+paths = ["src/beatneat/installer/native_status.py"]
+pattern = 'folder / "MP3 Cleaner automation server\.lnk"'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Read prior manifests, .65 version output and shortcut metadata, and construct the previous name for rollback."
+review_by = "kept"
+paths = ["src/beatneat/installer/app.py", "src/beatneat/installer/guided_names.py", "src/beatneat/installer/layout.py", "src/beatneat/installer/native_receipt.py", "src/beatneat/installer/native_sign_in.py", "src/beatneat/installer/planner.py", "src/beatneat/installer/steps.py", "src/beatneat/installer/system.py", "src/beatneat/installer/user_commands.py"]
+pattern = 'for prefix in \("BeatNeat ", "MP3 Cleaner "\)|"mp3 cleaner" in name or "mp3-cleaner" in name|with_name\("mp3-cleaner"\)|"MP3 Cleaner\.exe" not in files|startup / "MP3 Cleaner automation server\.lnk"|programs / "MP3 Cleaner"|if branded else "MP3 Cleaner"|if branded else "mp3-cleaner"|in \{"MP3 Cleaner", "BeatNeat"\}|data\.get\("name", "MP3 Cleaner"\)|X-MP3-Cleaner-Setup=1|path\.name == "MP3 Cleaner\.command"|"# MP3 Cleaner setup:"|for product in \("MP3 Cleaner", "BeatNeat"\)'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Keep the guided product identifier, setup log filename and checks for previously installed wrappers."
+review_by = "kept"
+paths = ["src/beatneat/installer/__init__.py", "src/beatneat/installer/user_commands.py", "src/beatneat/installer/steps.py"]
+pattern = 'PRODUCT: Final = "mp3-cleaner"|f"mp3-cleaner-\{ctx\.log\.path\.name\}"|name == "mp3-cleaner"|if name in \{"beatneat", "mp3-cleaner"\}'
+
+[[allow]]
+category = "Plugin and MCP contracts"
+reason = "Setup and Settings must still recognize earlier MCP commands to offer a confirmed change."
+review_by = "kept"
+paths = ["src/beatneat/installer/ai_apps.py"]
+pattern = 'startswith\(\("mp3-cleaner", "mp3_cleaner"\)\)|mp3-cleaner(?=\(\?:\\\.exe)'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Setup and the desktop explain the replacement before the old command goes."
+review_by = "kept"
+paths = ["src/beatneat/installer/flows.py", "src/beatneat/ui/install_offers.py"]
+pattern = 'Replace mp3-cleaner with beatneat|Use beatneat instead of mp3-cleaner'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Verify the marker, old wrapper bytes and per-user command when retiring an earlier setup."
+review_by = "kept"
+paths = ["src/beatneat/installer/steps.py", "src/beatneat/installer/guided_names.py", "src/beatneat/installer/user_commands.py"]
+pattern = 'This folder is an MP3 Cleaner installation|old = name\.replace\("beatneat", "mp3-cleaner"\)|user_bin / "mp3-cleaner"|command_scripts\(folder, "mp3-cleaner"\)|_PREVIOUS_COMMANDS: Final = \("mp3-cleaner", \*COMMANDS\)|^            "mp3-cleaner",$'
+
+[[allow]]
+category = "Operating system and installer"
+reason = "Retarget the exact recorded setup link on repair before the optional shortcut rename."
+review_by = "kept"
+paths = ["src/beatneat/installer/planner.py"]
+pattern = '"MP3 Cleaner setup\.lnk"|menu / "MP3 Cleaner" /'
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "Prove an earlier readiness request is neither advertised nor dispatched."
+review_by = "kept"
+paths = ["tests/unit/automation/test_t1083_mcp.py"]
+pattern = '\bmp3_cleaner_readiness\b'
+
+[[allow]]
+category = "Historical material and fixtures"
+reason = "The synthetic metadata must prove that a second console entry point fails verification."
+review_by = "kept"
+paths = ["tests/unit/test_release_artifact_verifier.py"]
+pattern = 'mp3-cleaner ='

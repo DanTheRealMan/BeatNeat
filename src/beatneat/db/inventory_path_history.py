@@ -1,0 +1,153 @@
+"""Where a track's inventory record used to be (0.7.70, migration ``0066_reviewer_decisions``).
+
+The inventory is keyed by path, and a write that renames or moves a file moves its record to the
+new path (the record's id stays). ``inventory_path_history`` keeps every path a record left, so
+a caller holding an older path (a selection made before a Full Auto rename) reaches the record
+that now holds the file, instead of keeping its own old-to-new path map. The history is
+append-only; a path another file holds now always resolves to that file.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Final, Literal
+
+import sqlalchemy as sa
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from beatneat.db.models import InventoryRecordModel
+
+type PathHistoryReason = Literal[
+    "apply", "filename_rename", "artwork", "superseded_row", "backfill"
+]
+
+_METADATA: Final = sa.MetaData()
+inventory_path_history: Final = sa.Table(
+    "inventory_path_history",
+    _METADATA,
+    sa.Column("sequence", sa.Integer(), primary_key=True, autoincrement=True),
+    sa.Column("inventory_record_id", sa.Integer(), nullable=False),
+    sa.Column("normalized_path", sa.Text(), nullable=False),
+    sa.Column("path", sa.Text(), nullable=False),
+    sa.Column("reason", sa.String(32), nullable=False),
+    sa.Column("operation_id", sa.String(64)),
+    sa.Column("recorded_at", sa.DateTime(timezone=True), nullable=False),
+)
+# A record followed through more than this many history rows is refused (a corrupt cycle).
+_MAXIMUM_HOPS: Final = 64
+
+
+def _normalize(path: str | Path) -> str:
+    # The inventory key (``db.repositories.normalize_path``), without importing that module.
+    return os.path.normcase(os.path.abspath(os.fspath(path)))
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedInventoryPath:
+    """A requested path and the inventory record that holds that file now."""
+
+    requested: Path
+    path: Path
+    inventory_record_id: int
+    followed: bool
+    status: str
+
+    def document(self) -> dict[str, object]:
+        return {
+            "requested": str(self.requested),
+            "path": str(self.path),
+            "inventory_record_id": self.inventory_record_id,
+            "followed": self.followed,
+            "status": self.status,
+        }
+
+
+def record_path_left(
+    session: Session,
+    *,
+    inventory_record_id: int,
+    path: str,
+    reason: PathHistoryReason,
+    operation_id: str | None = None,
+) -> None:
+    """Remember that ``inventory_record_id`` left ``path`` (called before the record moves)."""
+
+    session.execute(
+        inventory_path_history.insert().values(
+            inventory_record_id=inventory_record_id,
+            normalized_path=_normalize(path),
+            path=str(path),
+            reason=reason,
+            operation_id=operation_id,
+            recorded_at=datetime.now(UTC),
+        )
+    )
+
+
+def resolve_inventory_path(session: Session, path: Path) -> ResolvedInventoryPath | None:
+    """The inventory record that holds the file a current or former ``path`` names.
+
+    A record at exactly this path that is available wins. Otherwise the newest record that left
+    this path and is still available (wherever it is now) is followed. A record at this path that
+    is unavailable is returned last, as it is; ``None`` when nothing ever held the path.
+    """
+
+    key = _normalize(path)
+    current = session.scalar(
+        select(InventoryRecordModel).where(InventoryRecordModel.normalized_path == key)
+    )
+    if current is not None and current.status != "unavailable":
+        return _resolved(path, current, followed=False)
+    record_ids = session.scalars(
+        select(inventory_path_history.c.inventory_record_id)
+        .where(inventory_path_history.c.normalized_path == key)
+        .order_by(inventory_path_history.c.sequence.desc())
+        .limit(_MAXIMUM_HOPS)
+    ).all()
+    for record_id in dict.fromkeys(int(value) for value in record_ids):
+        record = session.get(InventoryRecordModel, record_id)
+        if record is not None and record.status != "unavailable" and record.normalized_path != key:
+            return _resolved(path, record, followed=True)
+    if current is not None:
+        return _resolved(path, current, followed=False)
+    return None
+
+
+def former_paths(session: Session, inventory_record_id: int, *, limit: int = 20) -> list[str]:
+    """The paths a record left, newest first (at most ``limit``)."""
+
+    return [
+        str(value)
+        for value in session.scalars(
+            select(inventory_path_history.c.path)
+            .where(inventory_path_history.c.inventory_record_id == inventory_record_id)
+            .order_by(inventory_path_history.c.sequence.desc())
+            .limit(limit)
+        )
+    ]
+
+
+def _resolved(
+    requested: Path, record: InventoryRecordModel, *, followed: bool
+) -> ResolvedInventoryPath:
+    return ResolvedInventoryPath(
+        requested=requested,
+        path=Path(record.path),
+        inventory_record_id=int(record.id),
+        followed=followed,
+        status=str(record.status),
+    )
+
+
+__all__ = [
+    "PathHistoryReason",
+    "ResolvedInventoryPath",
+    "former_paths",
+    "inventory_path_history",
+    "record_path_left",
+    "resolve_inventory_path",
+]

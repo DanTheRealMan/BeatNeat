@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 508" width="960" height="508" role="img">
+<title>Parallelism by stage</title>
+<desc>Horizontal bar chart of concurrent lanes: Full Auto decisions and track writes 1, fingerprint 3, identify and research 3, Deep Research catalogs 4, album-cohort artwork writers 4, Deep Research lanes 6, artwork discovery lanes 6, artwork sources per search 6 (setting 1 to 8), Plex reads 8 and Plex writes up to 8 with adaptive halving.</desc>
+<rect x="0.5" y="0.5" width="959.0" height="507.0" rx="14" fill="#182031" stroke="#242D3F" stroke-width="1"/>
+<text x="24.0" y="34.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#E8ECF4">Parallelism by stage</text>
+<text x="24.0" y="56.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#A5AFC2">Evidence work fans out; Full Auto decisions and per-track writes stay serialized in selection order.</text>
+<path d="M255.9 98.0 L255.9 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="255.9" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">0</text>
+<path d="M330.0 98.0 L330.0 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="330.0" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">1</text>
+<path d="M404.1 98.0 L404.1 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="404.1" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">2</text>
+<path d="M478.1 98.0 L478.1 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="478.1" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">3</text>
+<path d="M552.2 98.0 L552.2 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="552.2" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">4</text>
+<path d="M626.2 98.0 L626.2 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="626.2" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">5</text>
+<path d="M700.3 98.0 L700.3 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="700.3" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">6</text>
+<path d="M774.4 98.0 L774.4 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="774.4" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">7</text>
+<path d="M848.4 98.0 L848.4 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="848.4" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">8</text>
+<text x="552.2" y="442.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#A5AFC2">concurrent lanes</text>
+<text x="243.9" y="123.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Full Auto decisions and track writes</text>
+<path d="M255.9 110.0 H326.0 Q330.0 110.0 330.0 114.0 V124.0 Q330.0 128.0 326.0 128.0 H255.9 Z" fill="#7C8CF8"/>
+<text x="338.0" y="123.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">1 (serialized)</text>
+<text x="243.9" y="153.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Fingerprint lanes</text>
+<path d="M255.9 140.0 H474.1 Q478.1 140.0 478.1 144.0 V154.0 Q478.1 158.0 474.1 158.0 H255.9 Z" fill="#7C8CF8"/>
+<text x="486.1" y="153.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">3 tracks</text>
+<text x="243.9" y="183.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Identify &amp; research lanes</text>
+<path d="M255.9 170.0 H474.1 Q478.1 170.0 478.1 174.0 V184.0 Q478.1 188.0 474.1 188.0 H255.9 Z" fill="#7C8CF8"/>
+<text x="486.1" y="183.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">3 tracks</text>
+<text x="243.9" y="213.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Deep Research original-album catalogs</text>
+<path d="M255.9 200.0 H548.2 Q552.2 200.0 552.2 204.0 V214.0 Q552.2 218.0 548.2 218.0 H255.9 Z" fill="#7C8CF8"/>
+<text x="560.2" y="213.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">4 catalogs</text>
+<text x="243.9" y="243.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Album-cohort artwork embedding</text>
+<path d="M255.9 230.0 H548.2 Q552.2 230.0 552.2 234.0 V244.0 Q552.2 248.0 548.2 248.0 H255.9 Z" fill="#7C8CF8"/>
+<text x="560.2" y="243.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">4 files</text>
+<text x="243.9" y="273.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Deep Research lanes</text>
+<path d="M255.9 260.0 H696.3 Q700.3 260.0 700.3 264.0 V274.0 Q700.3 278.0 696.3 278.0 H255.9 Z" fill="#7C8CF8"/>
+<text x="708.3" y="273.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">6 tracks</text>
+<text x="243.9" y="303.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Artwork discovery lanes</text>
+<path d="M255.9 290.0 H696.3 Q700.3 290.0 700.3 294.0 V304.0 Q700.3 308.0 696.3 308.0 H255.9 Z" fill="#7C8CF8"/>
+<text x="708.3" y="303.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">6 tracks</text>
+<text x="243.9" y="333.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Artwork sources per search (setting 1–8)</text>
+<path d="M255.9 320.0 H696.3 Q700.3 320.0 700.3 324.0 V334.0 Q700.3 338.0 696.3 338.0 H255.9 Z" fill="#7C8CF8"/>
+<text x="708.3" y="333.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">6 sources</text>
+<text x="243.9" y="363.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Plex path and rating-key reads</text>
+<path d="M255.9 350.0 H844.4 Q848.4 350.0 848.4 354.0 V364.0 Q848.4 368.0 844.4 368.0 H255.9 Z" fill="#7C8CF8"/>
+<text x="856.4" y="363.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">8 queries</text>
+<text x="243.9" y="393.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Plex metadata writes (adaptive ceiling)</text>
+<path d="M255.9 380.0 H844.4 Q848.4 380.0 848.4 384.0 V394.0 Q848.4 398.0 844.4 398.0 H255.9 Z" fill="#7C8CF8"/>
+<text x="856.4" y="393.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">≤ 8 requests</text>
+<path d="M255.9 98.0 L255.9 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="28.0" y="488.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#8C97AC">Only Artwork › Parallel source limit is adjustable; provider rate limits still apply across every lane.</text>
+</svg>

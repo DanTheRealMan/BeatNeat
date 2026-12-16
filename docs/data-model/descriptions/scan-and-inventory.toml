@@ -1,0 +1,381 @@
+[area]
+title = "Scan and inventory"
+order = 10
+summary = "The library folders, the scans that read them, and one row per audio file with its tags, audio facts and pipeline states."
+introduction = """
+A scan walks the library folders saved in `scan_roots`, records its progress in `scan_jobs` and keeps one row per audio file in `inventory_records`. That row holds what the scan read from the file (tags, length, bit rate) and the states every later step adds: fingerprinting, identification, Review and the audio checks. Every other area refers to a track by this row's `id` or by its path.
+
+The other tables keep what a scan sees around the library: the paths a track left (`inventory_path_history`), the audio files BeatNeat cannot read (`unsupported_media_files`), the intake inbox's verdicts (`intake_entries`), custom tag text (`inventory_custom_tag_values`) and the statistics history (`library_statistics_snapshots`). Two small counter tables (`data_generations`, `saved_view_custom_generation`) let the app tell cheaply whether anything it remembered has changed.
+
+The Review indexes require the application's spelling functions. A plain SQLite connection
+needs them for `integrity_check`, `VACUUM`, `REINDEX` and writes to the indexed inventory fields.
+The application backup checks its snapshot, and database compaction registers the functions.
+The writer verifies all spelling groups on start. The stored rules stamp contains both the
+spelling-rules version and Python's Unicode-data version.
+"""
+
+[[area.links]]
+parent = "scan_roots"
+child = "inventory_records"
+label = "folder holds"
+
+[[area.links]]
+parent = "inventory_records"
+child = "inventory_path_history"
+label = "earlier paths"
+
+[[area.links]]
+parent = "inventory_records"
+child = "intake_entries"
+label = "same path"
+
+[[area.links]]
+parent = "scan_jobs"
+child = "unsupported_media_files"
+label = "last seen by"
+
+[[area.links]]
+parent = "data_generations"
+child = "inventory_records"
+label = "counts changes"
+
+[[area.links]]
+parent = "saved_view_custom_generation"
+child = "inventory_custom_tag_values"
+label = "counts changes"
+
+[tables.scan_roots]
+purpose = """
+One row per library folder you added to the scan scope, with whether its subfolders are included. A scan reads these folders, and most Library views, the Albums view and the check-up limit themselves to the files under them.
+"""
+details = [
+    "The folder is unique by its normalized path, so adding the same folder twice updates the row.",
+    "Adding, removing or changing a folder bumps the `inventory` counter in `data_generations` and tells the check-up to read cover facts again.",
+]
+written_by = ["scan"]
+read_by = ["library-views", "analytics", "cover-facts", "checkup", "custom-tags"]
+retention = "Kept until you remove the folder from the scan scope. Removing it deletes the row, but no file and no inventory row."
+
+[tables.scan_roots.columns]
+id = "Row number of the folder."
+path = 'The folder as you chose it, for example `D:\Music`.'
+normalized_path = "The folder as a lookup key: absolute, with letter case and separators folded the way the operating system compares paths (lower case on Windows)."
+recursive = "`1` when the scan includes every subfolder, `0` when it reads only the files directly in the folder."
+available = "`1` when the folder could be reached at the last check, `0` when it was missing or offline (a disconnected drive or share)."
+last_scan_started_at = "When the last scan of this folder started (UTC). Empty until the first scan."
+last_scan_finished_at = "When the last scan of this folder finished (UTC). Empty until a scan has finished."
+last_error = "Why the folder could not be read at the last scan, in words. Empty when it was read."
+
+[tables.scan_jobs]
+purpose = """
+One row per scan you started: the folders and files it covers, its state and its counters. The row lets a stopped or interrupted scan be continued, and shows recent scans in the job list and in Activity.
+"""
+details = [
+    "A scan still marked running when the app stopped is marked `interrupted` at the next start, keeping its counters, so Continue can pick it up.",
+]
+written_by = ["scan"]
+read_by = ["history", "analytics", "library-views"]
+retention = "Kept for good; finished scans are not removed."
+
+[tables.scan_jobs.columns]
+id = "The scan's identifier, a UUID."
+scope_snapshot = "What the scan covers, fixed when it was queued: a JSON object with the folders (each with whether its subfolders are included) and any single files chosen."
+status = "Where the scan is: `queued` (waiting), `running`, `completed`, `cancelled` (stopped for good), `interrupted` (stopped between batches or by a closed app; Continue resumes it) or `failed` (an error ended it)."
+files_seen = "How many audio files the scan has found so far."
+files_completed = "How many of them it has finished reading."
+error_count = "How many files could not be read."
+created_at = "When the scan was queued (UTC)."
+updated_at = "When the scan last saved its progress (UTC). A running scan whose time is old is treated as stale."
+started_at = "When the scan last started or resumed running (UTC). Empty while it is still queued."
+finished_at = "When the scan ended (UTC). Empty while it is queued or running."
+last_error = "The last error the scan met, in words. Empty when there was none."
+
+[tables.scan_jobs.documents.scope_snapshot]
+roots = "The folders the scan covers, in order."
+"roots.path" = "One folder's path as chosen."
+"roots.recursive" = "Whether that folder's subfolders are included."
+selected_files = "Single files chosen in addition to the folders (their paths); an empty list when none were chosen."
+
+[tables.inventory_records]
+purpose = """
+One row per audio file BeatNeat knows, keyed by its path. It holds what the scan read from the file (tags, length, format facts), the file's identity (size and modification time), and the state of every later step: fingerprinting, identification, Review and the audio checks. Almost every other table refers to a track through this row's `id`.
+"""
+details = [
+    "A file that changed on disk (another size or modification time) loses its current fingerprint, identification and audio check, which describe the old bytes. The history tables keep them.",
+    "When a write renames or moves the file, the row moves to the new path and keeps its `id`; the path it left is added to `inventory_path_history`.",
+    "The row cannot be deleted while identification history refers to it (a trigger refuses). A file that is gone is marked `unavailable` instead.",
+    "Triggers raise the change counters in `data_generations`, mark the file's cover facts stale and drop its mood estimate when the file changes, and tell the check-up which files changed.",
+]
+written_by = ["scan", "fingerprinting", "audio-checks", "identification", "deep-research", "review", "full-auto", "apply", "artwork", "renames", "undo", "recovery", "duplicates", "repairs", "conversions"]
+read_by = ["library-views", "analytics", "checkup", "intake", "cover-facts", "custom-tags", "reviewer-decisions", "tranche", "history", "re-audit", "leveling", "tempo-key", "mood", "plex-sync", "playlists", "retention", "ai-evidence", "recognition", "acoustid-submissions"]
+retention = "Kept for good. A file a completed rescan no longer finds, or one removed to managed recovery, stays as an `unavailable` row with its history. A removed copy's row may move to a retired key, so that a current file can take its path."
+
+[tables.inventory_records.columns]
+id = "Row number of the track. It stays the same when BeatNeat renames or moves the file."
+path = "The file's full path as last seen, for example `D:\\Music\\Artist\\Album\\01 Title.mp3`."
+normalized_path = "The path as a lookup key: absolute, with letter case and separators folded the way the operating system compares paths. A removed copy whose path another file took holds a retired key instead: the old key followed by `|retired|` and the row's `id`."
+filename = "The file's name without its folder."
+size_bytes = "The file's size in bytes when it was last read. With the modification time it is the file's identity: when either changes, the file is read again."
+modified_time_ns = "The file's last-modified time when it was last read, in nanoseconds since 1970-01-01 UTC."
+status = "What reading the file gave: `pending` (found, not read yet), `ok` (tags read), `no_id3` (an MP3 with no ID3 tag), `no_tags` (another format with no tags), `error` (the file could not be read) or `unavailable` (the file is gone, retired or was removed to managed recovery)."
+error_message = "Why the file could not be read, or why it became unavailable, in words. Empty when it was read."
+discovered_at = "When a scan first found the file (UTC)."
+inspected_at = "When the file's tags were last read (UTC). Empty until it has been read."
+title = "The title tag."
+artist = "The artist tag."
+album_artist = "The album artist tag."
+album = "The album tag."
+track_number = "The track number from the tag (the part before `/` in `3/12`)."
+track_total = "The number of tracks on the disc, from the tag (the part after `/`)."
+disc_number = "The disc number from the tag."
+disc_total = "The number of discs, from the tag."
+year = "The year: the first four digits of the date tag."
+date = "The date tag as written, for example `1971` or `1971-11-08`."
+genre = "The first genre in the tag."
+artwork_count = "How many pictures the tag embeds; `0` when none."
+duration_seconds = "The track's length in seconds. For an MP3 whose header gives only an estimate, it is counted from the audio frames."
+bitrate = "The bit rate in bits per second (for example `320000`)."
+sample_rate = "The sample rate in hertz (for example `44100`)."
+channels = "The number of audio channels (`2` for stereo)."
+metadata_state = "Whether the tags have been read: `pending`, `reading`, `read` or `failed`. Reading tags is never taken as proof that the track was fingerprinted or identified."
+fingerprint_state = "Where fingerprinting is: `not_started`, `queued`, `running`, `ready` (a fingerprint is stored), `blocked` (a prerequisite is missing, such as fpcalc), `failed` or `too_short` (under 3 seconds, too short to fingerprint; research then works from the tags)."
+fingerprint = "The file's acoustic fingerprint (Chromaprint, as fpcalc gives it). Empty when there is none, or when it is stored only once, in the current `fingerprints` row (see `fingerprint_shared`)."
+fingerprint_duration_seconds = "The length fpcalc reported with the fingerprint, in seconds."
+fingerprinted_at = "When the current fingerprint was made (UTC)."
+identification_state = "Where identification is: `not_started`, `queued`, `querying`, `identified` (one recording and release stand out), `ambiguous` (several candidates remain), `unresolved` (no candidate fits, or you kept the tags as they are), `blocked` (a prerequisite is missing) or `failed`."
+confidence_score = "How sure identification is of the recording, from `0` to `1`. Empty before identification."
+review_state = "Where the track is in Review: `not_ready` (no proposal waits), `required` (a proposal waits for you), `approved` (a proposal was approved) or `rejected` (you kept the tags as they are: the Kept list)."
+unresolved_reason = "Why identification did not settle on one answer, or the reason you gave when you kept the track as it is. Empty otherwise."
+candidate_count = "How many candidate releases the current identification found."
+identified_at = "When the current identification finished (UTC). Empty before identification, or after the track was kept as it is."
+provider_lookup_state = "Where the online lookups are: `not_started`, `queued`, `running`, `completed`, `partial` (some lookups answered), `no_match`, `blocked` (a prerequisite is missing), `failed_retryable` (asked again later) or `failed_terminal`."
+current_fingerprint_id = "The `fingerprints` row of the file's current fingerprint. Empty when the file has none, or after it changed."
+current_identification_run_id = "The identification run that is current for this file. Empty before identification, or after the file changed."
+recording_confidence_band = "The recording confidence in words: `certain`, `likely`, `review` (worth checking) or `unmatched`."
+release_confidence_score = "How sure identification is of the release (the album edition), on its own narrower scale from `0` to about `0.49`. Empty before identification."
+release_confidence_band = "The release confidence in words: `certain`, `likely`, `review` or `unmatched`."
+pipeline_updated_at = "When any of the pipeline states above last changed (UTC)."
+audio_integrity_state = "The result of the audio integrity check: `not_checked`, `pass`, `attention` (worth a look, such as a video track in an MP4) or `fail` (damaged, unreadable or no audio)."
+audio_integrity_summary = "The integrity check's result in a sentence or two. Empty when not checked."
+audio_integrity_findings = "The integrity check's findings, a JSON array. Empty when not checked; `[]` when the check found nothing."
+audio_integrity_version = "The version of the integrity checker that made the result. A result from an older checker is checked again where the rules changed for that kind of file."
+audio_integrity_checked_at = "When the integrity check ran (UTC)."
+metadata_inspection_version = "The version of the tag reader that last read the file. A row read by an older reader is read again by the next scan where the newer reader reads more (for example an MP3's counted length)."
+composer = "The composer tag."
+producer = "The producer tag."
+publisher = "The publisher (label) tag."
+header_duration_seconds = "The length the file's header claims, in seconds, kept when `duration_seconds` was counted from the frames because the header gave only an estimate. Empty when the header's length stands."
+fingerprint_engine_version = "The version of the fingerprinting method used at the last attempt. Failures from an older method are tried again once, as **Settings > Identification and research > Fingerprints > Fingerprint failures from an older version** decides. Empty for attempts made before versions were recorded."
+fingerprint_failure_kind = "Why a failed file's audio is unreadable: `drm_protected`, `audio_all_zero`, `not_audio`, `mostly_undecodable` or `damaged_frames`. Empty when fingerprinting did not fail for a reason in the audio."
+fingerprint_decoded_share = "How much of the track's length an error-tolerant decode could read, from `0` to `1`. Empty when no such decode was needed."
+fingerprint_shared = "`1` when the fingerprint is stored only once, in the current `fingerprints` row (to save space), so `fingerprint` here is empty. Storing a copy here again, or clearing the current fingerprint, sets it back to `0`."
+genres = "Every genre the file's tag holds, in order, as a JSON array (`[]` when it has none). Empty for a file not read since multiple genres were recorded, or one that could not be read."
+playlist_audio_ready = "`1` when the tempo, key and mood tags were read in one stable read of the current file, so playlist rules can trust the three columns below; `0` when they were not read, or the read was not consistent."
+playlist_bpm = "The tempo tag in beats per minute, when the file has exactly one usable value. Empty otherwise."
+playlist_musical_key = "The musical key tag, folded for comparison (lower case, `♯` as `#` and `♭` as `b`), when the file has exactly one. Empty otherwise."
+playlist_moods = "The mood tags, folded for comparison, as a JSON array without repeats. Empty when not read."
+outside_change_observed_at_ns = "When a scan saw that this already known file had changed outside BeatNeat, in nanoseconds since 1970-01-01 UTC. The Library's recently changed list uses it when **Settings > Library and scanning > Folders and scanning > Changes made outside BeatNeat** is on. Cleared when BeatNeat itself writes the file."
+
+[tables.inventory_records.documents.audio_integrity_findings]
+code = "What was found, as a short code, for example `zero_length`, `duration_mismatch`, `drm_protected` or `not_audio`."
+severity = "How serious it is: `attention` or `fail`."
+summary = "The finding in words, without any path."
+
+[tables.inventory_path_history]
+purpose = """
+One row per path a track's inventory row left when BeatNeat moved or renamed its file. With it, a selection or an older reference made by path still reaches the row that holds the file now.
+"""
+details = [
+    "The table is append-only: triggers refuse updates and deletions.",
+    "A path that another current file holds now always resolves to that file, not through this history.",
+]
+written_by = ["apply", "renames", "artwork"]
+read_by = ["library-views", "history", "re-audit", "deep-research", "audio-checks"]
+retention = "Kept for good (append-only)."
+
+[tables.inventory_path_history.columns]
+sequence = "Order of the entries; a higher number is newer."
+inventory_record_id = "The `inventory_records` row that left the path. There is no foreign key: the history outlives any change to the row."
+normalized_path = "The path it left, as a lookup key (case and separators folded)."
+path = "The path it left, as it was spelled."
+reason = "Why the row moved: `apply` (a tag write moved the file), `filename_rename` (a rename or move), `artwork` (a cover write changed its path spelling), `superseded_row` (another row took over the file, or a removed copy's row gave up the path) or `backfill` (rebuilt from earlier journals when this history was introduced)."
+operation_id = "The write that moved it, when known (filled for the rebuilt entries). Empty otherwise."
+recorded_at = "When the path was left (UTC)."
+
+[tables.unsupported_media_files]
+purpose = """
+One row per audio file a scan found but BeatNeat does not read, such as Shorten, DSD or Matroska audio, with its size and what its first bytes hold. The list shows lost audio of any extension (an empty or all-zero file), even though such files never enter the inventory.
+"""
+details = [
+    "The list is kept only while **Settings > Audio and formats > Damaged and unsupported files > Unsupported audio files** asks for it.",
+    "Rows are updated in place; the files themselves are never changed.",
+]
+written_by = ["scan"]
+read_by = ["library-views", "analytics"]
+retention = "Kept and refreshed by each scan. A file that a completed scan of its folder no longer finds is marked `gone`, not deleted."
+
+[tables.unsupported_media_files.columns]
+id = "Row number of the file."
+path = "The file's full path as found."
+normalized_path = "The path as a lookup key (case and separators folded); one row per file."
+suffix = "The file's extension in lower case, for example `.shn` or `.dff`; `.` when it has none."
+size_bytes = "The file's size in bytes; `0` for an empty file."
+modified_time_ns = "The file's last-modified time, in nanoseconds since 1970-01-01 UTC."
+content = "What the first 4 KiB hold, as a short code: `empty` (no bytes), `zeros` (only zero bytes), a container such as `wav`, `flac`, `mp4`, `ogg`, `matroska` or `shn`, or `unknown`. Empty when the file could not be read."
+status = "`present` while the last scan of its folder found it, `gone` after a completed scan did not."
+first_seen_at = "When a scan first listed the file (UTC, ISO 8601 text)."
+last_seen_at = "When a scan last saw the file, or marked it gone (UTC, ISO 8601 text)."
+scan_job_id = "The `scan_jobs` scan that last saw it (no foreign key)."
+
+[tables.file_check_memory]
+purpose = """
+What the duplicates comparison measured from a file, remembered by the file's identity: its whole-file and audio digests, a fingerprint, or the result of a structural check. A later comparison, the re-audit or the next start reuses a result instead of reading the file again, as long as the file has not changed.
+"""
+details = [
+    "One row per file and kind of check. A result is reused only while the file still has the same path, size and modification time, and the checker the same version.",
+    "Only a process that may write the database stores results, and never a failure. A removal's preview and execute never use them.",
+]
+written_by = ["duplicates", "re-audit", "audio-checks"]
+read_by = ["duplicates", "re-audit", "audio-checks"]
+retention = "Derived data: a row is replaced when the file is measured again after it changed. Rows of files that left the library are not removed automatically."
+
+[tables.file_check_memory.columns]
+normalized_path = "The file's path as a lookup key (case and separators folded)."
+check_kind = "What was measured: `file_sha256` (the SHA-256 of the whole file, and optionally of its audio span), `audio_payload` (the SHA-256 of the audio alone, without tags), `fingerprint` (an fpcalc fingerprint) or `integrity` (the bounded structural check)."
+size_bytes = "The file's size in bytes when it was measured."
+modified_time_ns = "The file's last-modified time when it was measured, in nanoseconds since 1970-01-01 UTC."
+check_version = "The version of the checker. A result of another version is measured again."
+result = "The measurement, a JSON object whose fields depend on the kind (see below)."
+checked_at = "When it was measured (UTC, ISO 8601 text)."
+
+[tables.file_check_memory.documents.result]
+whole = "For `file_sha256`: the SHA-256 of the whole file, in hexadecimal."
+span = "For `file_sha256`: the start and end byte offsets of an MP3's audio (after its ID3v2 tag, before an ID3v1 trailer) that were also hashed; empty when none."
+part = "For `file_sha256`: the SHA-256 of that span; empty when none."
+digest = "For `audio_payload`: the SHA-256 of the audio data without its tags."
+fingerprint = "For `fingerprint`: the fpcalc fingerprint text."
+state = "For `integrity`: the check's verdict (`pass`, `attention` or `fail`)."
+findings = "For `integrity`: the check's findings, as stored in `inventory_records.audio_integrity_findings`."
+checked_at = "For `integrity`: when the check ran."
+backup_original_facts = "For `integrity` of a backup copy: the copy's length, bit rate, sample rate and channels, used when library files are compared with backup copies."
+
+[tables.intake_entries]
+purpose = """
+One row per file found in an intake folder, the inbox for new music set in **Settings > Library and scanning > Folders and scanning > Intake folders**. It records that the file arrived through intake and, once the file is compared with the library, the verdict: new, a duplicate, a better copy or uncertain.
+"""
+details = [
+    "A verdict belongs to the file's size and modification time when it was compared. A changed file loses its verdict and is compared again.",
+    "Membership stays when you later remove the folder from the intake list, so Full Auto still treats the file as an intake file.",
+]
+written_by = ["intake"]
+read_by = ["analytics", "full-auto"]
+retention = "Kept for good: one row per file path, updated when the file changes."
+
+[tables.intake_entries.columns]
+normalized_path = "The file's path as a lookup key (case and separators folded); it matches `inventory_records.normalized_path`."
+size_bytes = "The file's size in bytes when it was recorded or compared."
+modified_time_ns = "The file's last-modified time when it was recorded or compared, in nanoseconds since 1970-01-01 UTC."
+verdict = "The comparison with the library: `new` (no matching recording), `duplicate` (a matching copy is already in the library), `better_copy` (it is better than the matching library copy) or `uncertain` (the comparison could not be made, for example without a fingerprint). Empty until compared."
+library_path = "The matching library copy's path, for `duplicate` and `better_copy`. Empty otherwise."
+
+[tables.inventory_custom_tag_values]
+purpose = """
+The text of each track's custom tags, the ones with no column of their own (for example a catalog number in a user-defined frame), as read from the file. Library columns, filters, saved views and exports show these values without opening the files.
+"""
+details = [
+    "A row is used only while its path, size and modification time match the track's current row; otherwise the track counts as not read.",
+    "Every change raises the counter in `saved_view_custom_generation`.",
+]
+written_by = ["scan", "custom-tags"]
+read_by = ["library-views"]
+retention = "One row per track, replaced when the file is read again, and deleted with its inventory row."
+
+[tables.inventory_custom_tag_values.columns]
+inventory_record_id = "The track's `inventory_records` row."
+normalized_path = "The file's path as a lookup key when the tags were read."
+size_bytes = "The file's size in bytes when the tags were read."
+modified_time_ns = "The file's last-modified time when the tags were read, in nanoseconds since 1970-01-01 UTC."
+document = "The custom tags, a JSON object of at most 64 KiB (see below)."
+
+[tables.inventory_custom_tag_values.documents.document]
+"(tag name)" = "Each key is a custom tag's name as the file names it: at most 128 characters, and at most 256 tags a track."
+"(its value)" = "The tag's text values, as a list; `null` when the values were too long to keep (the Library shows *Too long to show*)."
+
+[tables.saved_view_custom_generation]
+purpose = """
+A single counter that rises whenever any stored custom tag text changes. A saved view's export compares it before and after, so an export that shows custom tag columns can tell that the values changed while it ran.
+"""
+details = [
+    "Exactly one row (`id` 1). Only triggers on `inventory_custom_tag_values` change it.",
+]
+written_by = ["scan", "custom-tags"]
+read_by = ["library-views"]
+retention = "One row, kept for good."
+
+[tables.saved_view_custom_generation.columns]
+id = "Always `1`: the table has one row."
+generation = "How many times the stored custom tag text has changed; it only rises."
+
+[tables.data_generations]
+purpose = """
+One counter per kind of change, raised by triggers in the same transaction as the change. A view that remembers what it read (the Albums view, the duplicates comparison, saved view exports, the Library's counts) reads the counters first, and reads its data again only when one moved.
+"""
+details = [
+    "`inventory` counts changes to `inventory_records`, `scan_roots` and `inventory_path_history`; `identification` to candidates, Review decisions and provider results; `cover_journal` to cover writes, reviewer decisions and the pending reviewed-cover retries; `cover_facts` to `cover_facts`; `audio_quality` to `audio_quality_profiles`; `measurements` (0.8.64) to `track_measurements`, so the Genre explorer reads measured tempo and key again only after a change.",
+    "Nothing in the app writes the counters directly; only the triggers do, whenever one of those tables changes.",
+]
+written_by = ["scan", "identification", "review", "reviewer-decisions", "artwork", "cover-facts", "audio-checks"]
+read_by = ["library-views", "duplicates"]
+retention = "One row per counter, kept for good."
+
+[tables.data_generations.columns]
+name = "Which kind of change the counter follows: `inventory`, `identification`, `cover_journal`, `cover_facts`, `audio_quality` or `measurements`."
+generation = "How many changes of that kind there have been; it only rises."
+
+[tables.library_statistics_snapshots]
+purpose = """
+One row per snapshot of the Library's aggregate statistics, taken over time for the trend charts on Home and in Analytics. A snapshot holds counts and totals only, never a file path, title or artist.
+"""
+details = [
+    "The process that holds the writer lease takes one the first time each local day, after a completed scan, after a burst of applied changes has gone quiet, and on request.",
+    "The `changes` and `totals` in the payload are counted from the write journals, between the previous snapshot's marks and this one's.",
+]
+written_by = ["analytics"]
+read_by = ["analytics"]
+retention = "Thinned after each snapshot, as **Settings > Library and scanning > Folders and scanning > Statistics history** decides. By default every snapshot is kept for 90 days, then the last of each day for two years, then the last of each week; *Keep all* keeps every one."
+
+[tables.library_statistics_snapshots.columns]
+id = "Row number of the snapshot; a higher number is newer."
+taken_at = "When the snapshot was taken (UTC, ISO 8601 text with microseconds)."
+local_date = "The computer's local date when it was taken, as `YYYY-MM-DD`. Retention keeps the last snapshot of such a day."
+utc_offset_minutes = "The local time zone's offset from UTC at that moment, in minutes (for example `-300`)."
+trigger_kind = "Why it was taken: `daily` (the first time that local day), `after_scan` (a scan finished), `after_apply` (applied changes went quiet) or `manual` (on request)."
+schema_version = "The version of the payload's layout; it equals the payload's own `schema_version`."
+track_count = "How many tracks the Library listed."
+album_count = "How many albums, counted by album artist and album title."
+artist_count = "How many artists."
+total_bytes = "The total size of the tracks, in bytes."
+total_duration_seconds = "The total length of the tracks, in seconds."
+compute_milliseconds = "How long computing the snapshot took, in milliseconds."
+payload_document = "The full figures, a JSON object (see below)."
+
+[tables.library_statistics_snapshots.documents.payload_document]
+schema_version = "The layout version, the same as the column."
+metrics = "The figures: tracks, albums, artists and album artists; sizes and lengths; and counts by format, bit-rate band, length band, identification state, covers, genre, year, decade, Review state, outstanding duplicates, integrity verdict, tag status and unsupported audio."
+"metrics.formats" = "Tracks and bytes per file format."
+"metrics.identification" = "How many tracks are fingerprinted, identified and unidentified, and the count of every identification state."
+changes = "What was applied since the previous snapshot, by kind (`tags`, `moves_renames`, `covers`, `removals`, `restores` and `undos`), with `since_snapshot_id` and `since`. Empty for the first snapshot, or after a database restore moved a journal back."
+totals = "The same kinds added up since the first snapshot, so the changes between any two kept snapshots are the difference of their totals."
+marks = "Each write journal's last entry number at this snapshot, and the time of the last completed scan; the next snapshot counts its changes from here."
+previous_id = "The previous snapshot's `id`; empty for the first."
+marks_reset = "`true` when a journal had moved back since the previous snapshot (a database restore), so no changes were counted this time."
+
+[tables.review_spelling_rules]
+purpose = "Record which spelling rules and Unicode data produced the Review expression indexes."
+retention = "One row for the active index definitions. The writer replaces its stamp in the same transaction as an index rebuild."
+written_by = ["review"]
+read_by = ["review"]
+
+[tables.review_spelling_rules.columns]
+id = "Fixed value 1 for the single stamp."
+rules_stamp = "The spelling-rule version and the Unicode data version, joined with a colon."

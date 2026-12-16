@@ -1,0 +1,383 @@
+"""Rewrite only exact local path entries in supported text playlists.
+
+0.8.64: a playlist whose entries name files in another program's path form (Kodi's, by its
+folder mappings) is read and rewritten through an :class:`EntryForm`: it turns an entry into
+this computer's path, spells a new path in the entry's own form and says when an entry it
+cannot read may name a changed file. Everything else, every other byte included, is the same.
+"""
+
+from __future__ import annotations
+
+import locale
+import os
+import re
+from codecs import BOM_UTF8, BOM_UTF16_BE, BOM_UTF16_LE
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
+from pathlib import Path, PureWindowsPath
+from typing import Protocol
+from urllib.parse import unquote, urlsplit
+
+PLAYLIST_SUFFIXES = frozenset({".m3u", ".m3u8"})
+_RECORD = re.compile(r"([^\r\n]*)(\r\n|\r|\n|$)")
+_SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:")
+_TRACK_DIRECTIVES = ("#EXTINF:", "#EXTVLCOPT:", "#EXTGRP:")
+
+
+class PlaylistFormatError(ValueError):
+    """A playlist cannot be read or edited safely for the reviewed path change."""
+
+
+@dataclass(frozen=True, slots=True)
+class PlaylistEntryChange:
+    """One occurrence identified by its original one-based line number."""
+
+    line: int
+    before: str
+    after: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PlaylistRewrite:
+    data: bytes
+    entries: tuple[PlaylistEntryChange, ...]
+
+
+class EntryForm(Protocol):
+    """0.8.64: how a playlist names files when that is not this computer's path form."""
+
+    def local_path(self, line: str) -> Path | None:
+        """The file an entry names, as this computer reaches it (None: no file it can name)."""
+        ...
+
+    def spell(self, line: str, source: Path, target: Path) -> str:
+        """``target`` in the form ``line`` names ``source``; :class:`PlaylistFormatError` when
+        it has none."""
+        ...
+
+    def unsupported(self, line: str, keys: Collection[str], names: Collection[str]) -> str | None:
+        """Why an entry :meth:`local_path` cannot read may still name a changed file (its path
+        key in ``keys`` or its file name, folded, in ``names``); None when it cannot."""
+        ...
+
+    def refusal(self, line: str) -> str | None:
+        """Why a playlist that holds this entry is never edited at all (None: it may be)."""
+        ...
+
+
+def playlist_entry_source_key(
+    playlist: Path, entry: PlaylistEntryChange, form: EntryForm | None = None
+) -> str | None:
+    before = _entry_path(playlist, entry.before, form)
+    return None if before is None else _path_key(before)
+
+
+def playlist_entry_matches_change(
+    playlist: Path,
+    entry: PlaylistEntryChange,
+    source: Path,
+    target: Path | None,
+    form: EntryForm | None = None,
+) -> bool:
+    """Validate a serialized edit's local paths against its parent track change."""
+    if playlist_entry_source_key(playlist, entry, form) != _path_key(source):
+        return False
+    if entry.after is None or target is None:
+        return entry.after is None and target is None
+    after = _entry_path(playlist, entry.after, form)
+    return after is not None and _path_key(after) == _path_key(target)
+
+
+def _entry_path(playlist: Path, line: str, form: EntryForm | None) -> Path | None:
+    return _local_path(playlist.parent, line) if form is None else form.local_path(line)
+
+
+def rewrite_playlist(
+    playlist: Path,
+    data: bytes,
+    changes: Mapping[Path, Path | None],
+    *,
+    report_unsupported: bool = False,
+    form: EntryForm | None = None,
+) -> PlaylistRewrite | None:
+    """Return exact replacement bytes, reporting unsupported entries during preview.
+
+    0.8.64: with ``form``, entries are read and spelled in that form (Kodi's path form)."""
+    if not changes or playlist.suffix.casefold() not in PLAYLIST_SUFFIXES:
+        return None
+    decoded = _decode(playlist, data)
+    if decoded is None:
+        if report_unsupported:
+            reason = (
+                "M3U8 playlists need valid UTF-8 text."
+                if playlist.suffix.casefold() == ".m3u8"
+                else "The playlist needs a supported text encoding."
+            )
+            raise PlaylistFormatError(reason)
+        return None
+    bom, encoding, text = decoded
+    if "\x00" in text:
+        if report_unsupported:
+            reason = "The playlist contains null bytes."
+            if not bom:
+                reason += " UTF-16 playlists need a byte-order mark."
+            raise PlaylistFormatError(reason)
+        return None
+    records = [(line, ending) for line, ending in _RECORD.findall(text) if line or ending]
+    hls = any(line.upper().startswith("#EXT-X-") for line, _ in records)
+    if hls and not report_unsupported:
+        return None
+
+    replacements = {_path_key(path): target for path, target in changes.items()}
+    sources = {_path_key(path): path for path in changes}
+    if form is not None:
+        # Any changed file's name: an entry in another form can name a file on any drive.
+        drive_filenames = (
+            {path.name.casefold() for path in changes} if report_unsupported else set()
+        )
+    else:
+        drive_filenames = (
+            {path.name.casefold() for path in changes if path.drive.endswith(":")}
+            if report_unsupported and os.name == "nt"
+            else set()
+        )
+    rewritten = [line + ending for line, ending in records]
+    entries: list[PlaylistEntryChange] = []
+    track_directives: list[int] = []
+    for index, (line, ending) in enumerate(records):
+        if not line or line.startswith("#"):
+            if line.upper().startswith(_TRACK_DIRECTIVES):
+                track_directives.append(index)
+            continue
+        path = _entry_path(playlist, line, form)
+        key = None if path is None else _path_key(path)
+        if key is not None and key in replacements:
+            if hls:
+                raise PlaylistFormatError("HLS playlist entries need manual review.")
+            target = replacements[key]
+            if target is None:
+                for directive_index in track_directives:
+                    rewritten[directive_index] = ""
+                rewritten[index] = ""
+                entries.append(PlaylistEntryChange(index + 1, line, None))
+            else:
+                replacement = (
+                    _spell_destination(line, target, parent=playlist.parent)
+                    if form is None
+                    else form.spell(line, sources[key], target)
+                )
+                if replacement != line:
+                    rewritten[index] = replacement + ending
+                    entries.append(PlaylistEntryChange(index + 1, line, replacement))
+        elif report_unsupported:
+            unsupported = (
+                _unsupported_path(playlist.parent, line, replacements, drive_filenames)
+                if form is None
+                else form.unsupported(line, replacements, drive_filenames)
+            )
+            if unsupported is not None:
+                raise PlaylistFormatError(unsupported)
+        track_directives.clear()
+
+    if not entries:
+        return None
+    if form is not None:
+        for line, _ending in records:
+            refusal = None if not line or line.startswith("#") else form.refusal(line)
+            if refusal is not None:
+                if report_unsupported:
+                    raise PlaylistFormatError(refusal)
+                return None
+    try:
+        if text.encode(encoding) != data[len(bom) :]:
+            raise PlaylistFormatError("The existing playlist bytes cannot be preserved.")
+        updated_text = "".join(rewritten)
+        updated = updated_text.encode(encoding)
+        if updated.decode(encoding) != updated_text:
+            raise PlaylistFormatError("The new path cannot use the existing playlist encoding.")
+        return PlaylistRewrite(bom + updated, tuple(entries))
+    except UnicodeEncodeError as exc:
+        raise PlaylistFormatError(
+            "The new path cannot use the existing playlist encoding."
+        ) from exc
+
+
+def mapped_playlist_entries(
+    playlist: Path, data: bytes, form: EntryForm, *, limit: int
+) -> tuple[tuple[int, Path | None], ...]:
+    """Find mapped music entries without retaining the original URI of an unmapped line."""
+    decoded = _decode(playlist, data)
+    if decoded is None:
+        raise PlaylistFormatError("The playlist needs a supported text encoding.")
+    _bom, _encoding, content = decoded
+    if "\x00" in content:
+        raise PlaylistFormatError("The playlist contains null bytes.")
+    entries: list[tuple[int, Path | None]] = []
+    for number, match in enumerate(_RECORD.finditer(content), start=1):
+        line = match[1]
+        stripped = line.lstrip()
+        if stripped.upper().startswith("#EXT-X-"):
+            raise PlaylistFormatError("HLS playlist entries need manual review.")
+        if not stripped or stripped.startswith("#"):
+            continue
+        refusal = form.refusal(stripped)
+        if refusal is not None:
+            raise PlaylistFormatError(refusal)
+        if len(entries) >= limit:
+            raise PlaylistFormatError("The playlist exceeds the remaining entry-check limit.")
+        entries.append((number, form.local_path(line)))
+    return tuple(entries)
+
+
+@dataclass(frozen=True, slots=True)
+class PlaylistEntryKeys:
+    """0.8.61: what the playlist index keeps of one playlist, read as :func:`rewrite_playlist`
+    reads it. ``readable`` false: the playlist cannot be matched entry by entry (no supported
+    encoding, null bytes), so every review reads it again and reports it. ``paths`` are the
+    path keys of its local entries (relative ones under the playlist's folder), ``file_uris``
+    the path keys of its ``file:`` entries and ``unc_names`` the file names of its UNC entries:
+    the three ways an entry can match a change or make the review report it."""
+
+    readable: bool
+    paths: frozenset[str] = frozenset()
+    file_uris: frozenset[str] = frozenset()
+    unc_names: frozenset[str] = frozenset()
+
+
+def playlist_entry_keys(playlist: Path, data: bytes) -> PlaylistEntryKeys | None:
+    """0.8.61: every key by which :func:`rewrite_playlist` could change ``playlist`` or report
+    it, for the playlist index (None: not a supported playlist). A playlist whose keys hold none
+    of a change's keys is one :func:`rewrite_playlist` leaves unchanged and does not report."""
+
+    if playlist.suffix.casefold() not in PLAYLIST_SUFFIXES:
+        return None
+    decoded = _decode(playlist, data)
+    if decoded is None:
+        return PlaylistEntryKeys(readable=False)
+    _bom, _encoding, text = decoded
+    if "\x00" in text:
+        return PlaylistEntryKeys(readable=False)
+    paths: set[str] = set()
+    file_uris: set[str] = set()
+    unc_names: set[str] = set()
+    for line, _ending in _RECORD.findall(text):
+        if not line or line.startswith("#"):
+            continue
+        path = _local_path(playlist.parent, line)
+        if path is not None:
+            paths.add(_path_key(path))
+        if line[:5].casefold() == "file:":
+            uri_path = _file_uri_local_path(playlist.parent, line)
+            if uri_path is not None:
+                file_uris.add(_path_key(uri_path))
+        if line.startswith(("\\\\", "//")):
+            candidate = PureWindowsPath(line)
+            if candidate.drive.startswith("\\\\") and not candidate.drive.startswith(
+                ("\\\\?\\", "\\\\.\\")
+            ):
+                unc_names.add(candidate.name.casefold())
+    return PlaylistEntryKeys(True, frozenset(paths), frozenset(file_uris), frozenset(unc_names))
+
+
+def playlist_change_keys(
+    changes: Mapping[Path, Path | None],
+) -> tuple[frozenset[str], frozenset[str]]:
+    """0.8.61: the path keys of the changed files, as :func:`rewrite_playlist` compares them, and
+    (Windows) the file names of the changed drive-letter files a UNC entry may also name."""
+
+    keys = frozenset(_path_key(path) for path in changes)
+    names = (
+        frozenset(path.name.casefold() for path in changes if path.drive.endswith(":"))
+        if os.name == "nt"
+        else frozenset()
+    )
+    return keys, names
+
+
+def _decode(playlist: Path, data: bytes) -> tuple[bytes, str, str] | None:
+    choices: tuple[tuple[bytes, str], ...]
+    if data.startswith(BOM_UTF8):
+        choices = ((BOM_UTF8, "utf-8"),)
+    elif playlist.suffix.casefold() == ".m3u8":
+        choices = ((b"", "utf-8"),)
+    elif data.startswith(BOM_UTF16_LE):
+        choices = ((BOM_UTF16_LE, "utf-16-le"),)
+    elif data.startswith(BOM_UTF16_BE):
+        choices = ((BOM_UTF16_BE, "utf-16-be"),)
+    elif data.isascii():
+        choices = ((b"", locale.getencoding() if os.name == "nt" else "ascii"),)
+    else:
+        choices = ((b"", "utf-8"), (b"", locale.getencoding() if os.name == "nt" else "cp1252"))
+    for bom, encoding in choices:
+        try:
+            return bom, encoding, data[len(bom) :].decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return None
+
+
+def _path_key(path: Path) -> str:
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _unsupported_path(
+    parent: Path,
+    line: str,
+    replacements: Mapping[str, Path | None],
+    drive_filenames: set[str],
+) -> str | None:
+    if line[:5].casefold() == "file:":
+        path = _file_uri_local_path(parent, line)
+        if path is not None and _path_key(path) in replacements:
+            return "The matching entry uses a file URI and needs manual review."
+    if drive_filenames and line.startswith(("\\\\", "//")):
+        candidate = PureWindowsPath(line)
+        if (
+            candidate.drive.startswith("\\\\")
+            and not candidate.drive.startswith(("\\\\?\\", "\\\\.\\"))
+            and candidate.name.casefold() in drive_filenames
+        ):
+            return "A UNC entry may refer to the selected drive-letter file."
+    return None
+
+
+def _file_uri_local_path(parent: Path, uri: str) -> Path | None:
+    """Read a local file URI's spelling for diagnostics without opening or resolving it."""
+    try:
+        parsed = urlsplit(uri)
+        if parsed.netloc.casefold() not in {"", "localhost"}:
+            return None
+        path = unquote(parsed.path, errors="strict")
+    except (ValueError, UnicodeError):
+        return None
+    if os.name == "nt" and path.startswith("/") and path[2:3] == ":":
+        path = path[1:]
+    return _local_path(parent, path) if path else None
+
+
+def _local_path(parent: Path, line: str) -> Path | None:
+    windows = PureWindowsPath(line)
+    if line.startswith(("\\\\?\\", "\\\\.\\", "//?/", "//./")) or (
+        _SCHEME.match(line) is not None
+        and not (windows.is_absolute() and windows.drive.endswith(":"))
+    ):
+        return None
+    if os.name != "nt" and (windows.drive or line.startswith("\\")):
+        return None
+    path = Path(line.replace("\\", os.sep))
+    return path if path.is_absolute() else parent / path
+
+
+def _spell_destination(line: str, target: Path, *, parent: Path) -> str:
+    relative = not Path(line.replace("\\", os.sep)).is_absolute()
+    try:
+        result = os.path.relpath(target, parent) if relative else str(target)
+    except ValueError as exc:
+        raise PlaylistFormatError("The new path cannot stay relative to this playlist.") from exc
+    separator = "\\" if line.rfind("\\") > line.rfind("/") else "/" if "/" in line else os.sep
+    result = result.replace(os.sep, separator)
+    if relative and (line.startswith(("./", ".\\")) or result.startswith("#")):
+        result = "." + separator + result
+    if any(character in result for character in "\r\n\x00"):
+        raise PlaylistFormatError("The new path cannot be represented on one playlist line.")
+    return result

@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en" data-theme="$theme" data-mode="$mode">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="mp3c-bootstrap" content="$nonce">
+<meta name="mp3c-version" content="$version">
+<title>Review · BeatNeat</title>
+<link rel="icon" href="/review/assets/$icon" type="image/svg+xml">
+<link rel="stylesheet" href="/review/assets/$css">
+<script src="/review/assets/$js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#queue-region">Skip to the queue</a>
+<header class="topbar" role="banner">
+  <h1 class="brand">Review <span class="brand-sub">BeatNeat</span></h1>
+  <p id="writer-status" class="writer-status" role="status" hidden></p>
+  <div class="topbar-actions">
+    <span id="session-status" class="session-status"></span>
+    <button type="button" id="sign-out" class="button quiet" hidden>Sign out</button>
+  </div>
+</header>
+
+<main id="review" class="review" hidden>
+  <nav class="states" aria-label="Review state">
+    <div role="tablist" id="state-tabs" aria-label="Review state">
+      <button type="button" role="tab" data-state="decide" aria-selected="true">To decide <span class="count" data-count="state:decide"></span></button>
+      <button type="button" role="tab" data-state="approved" aria-selected="false">Approved <span class="count" data-count="state:approved"></span></button>
+      <button type="button" role="tab" data-state="applied" aria-selected="false">Applied <span class="count" data-count="state:applied"></span></button>
+      <button type="button" role="tab" data-state="kept" aria-selected="false">Kept <span class="count" data-count="state:kept"></span></button>
+      <button type="button" role="tab" data-state="skipped" aria-selected="false">Skipped <span class="count" data-count="state:skipped"></span></button>
+      <button type="button" role="tab" data-state="all" aria-selected="false">All <span class="count" data-count="state:all"></span></button>
+    </div>
+    <form class="search" role="search" id="search-form">
+      <label for="search">Search</label>
+      <input type="search" id="search" name="q" maxlength="300" autocomplete="off" spellcheck="false">
+      <label for="sort">Order</label>
+      <select id="sort" name="sort">
+        <option value="queue">Queue order</option>
+        <option value="confidence">Confidence</option>
+        <option value="file">File</option>
+        <option value="artist">Artist</option>
+        <option value="title">Title</option>
+        <option value="album">Album</option>
+      </select>
+      <label class="check"><input type="checkbox" id="descending"> Reverse</label>
+    </form>
+  </nav>
+
+  <aside class="rail" aria-labelledby="rail-title">
+    <h2 id="rail-title" class="rail-title">Filters</h2>
+    <p class="rail-note" id="rail-note" role="status">Counting the queue…</p>
+    <div id="rail-groups"></div>
+    <button type="button" class="button quiet" id="clear-filters">Clear filters</button>
+  </aside>
+
+  <section class="queue" id="queue-region" aria-labelledby="queue-title" tabindex="-1">
+    <div class="queue-head">
+      <h2 id="queue-title">To decide</h2>
+      <p id="queue-summary" class="muted"></p>
+    </div>
+    <div class="bulk" id="bulk-bar" role="toolbar" aria-label="Selected rows" hidden>
+      <span id="bulk-count">0 selected</span>
+      <button type="button" class="button decide" data-bulk="approve">Approve selected</button>
+      <button type="button" class="button" data-bulk="keep">Keep selected as is</button>
+      <button type="button" class="button" data-bulk="skip">Skip selected</button>
+      <button type="button" class="button" id="apply-selected" hidden>Preview Apply</button>
+      <button type="button" class="button quiet" id="bulk-clear">Clear selection</button>
+    </div>
+    <p id="apply-selection-note" class="muted" role="status" hidden></p>
+    <p id="updated-banner" class="banner" role="status" hidden>
+      Review changed. <button type="button" class="button quiet" id="refresh-queue">Show the update</button>
+    </p>
+    <div class="table-wrap">
+      <table class="queue-table" id="queue-table" aria-describedby="queue-summary">
+        <caption class="visually-hidden">Proposals</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="col-check"><input type="checkbox" id="check-page" aria-label="Select every row on this page"></th>
+            <th scope="col">File</th>
+            <th scope="col">Artist</th>
+            <th scope="col">Title</th>
+            <th scope="col">Album</th>
+            <th scope="col" class="num">Confidence</th>
+            <th scope="col">Integrity</th>
+            <th scope="col">State</th>
+            <th scope="col">Changes</th>
+          </tr>
+        </thead>
+        <tbody id="queue-rows"></tbody>
+      </table>
+    </div>
+    <p id="queue-empty" class="empty" hidden></p>
+    <div class="more">
+      <button type="button" class="button" id="load-more" hidden>Show the next rows</button>
+    </div>
+  </section>
+
+  <section class="inspector" id="inspector" aria-labelledby="inspector-title" tabindex="-1">
+    <button type="button" class="button quiet back" id="back-to-queue">Back to queue</button>
+    <h2 id="inspector-title">Proposal</h2>
+    <p id="inspector-empty" class="muted">Select a proposal to read it.</p>
+    <div id="inspector-body" hidden>
+      <div class="inspector-head">
+        <img id="cover" class="cover" alt="" width="96" height="96" hidden>
+        <div>
+          <p class="file mono" id="detail-file"></p>
+          <p id="detail-state" class="state-word"></p>
+          <p id="detail-confidence" class="muted"></p>
+          <p id="detail-cover" class="muted"></p>
+        </div>
+      </div>
+      <ul id="detail-warnings" class="warnings"></ul>
+      <table class="compare" aria-label="Now and proposed values">
+        <thead><tr><th scope="col">Field</th><th scope="col">Now</th><th scope="col">Proposed</th><th scope="col">Keep now</th></tr></thead>
+        <tbody id="detail-fields"></tbody>
+      </table>
+      <p id="detail-filename" class="muted"></p>
+      <div class="actions" role="toolbar" aria-label="Decide this proposal">
+        <button type="button" class="button decide" data-action="approve" aria-keyshortcuts="A"><span id="approve-action-label">Approve</span> <kbd>A</kbd></button>
+        <button type="button" class="button" data-action="keep" aria-keyshortcuts="K">Keep as is <kbd>K</kbd></button>
+        <button type="button" class="button" data-action="skip" aria-keyshortcuts="S">Skip <kbd>S</kbd></button>
+        <button type="button" class="button" data-action="undo" aria-keyshortcuts="U">Undo decision <kbd>U</kbd></button>
+        <button type="button" class="button quiet" data-action="previous" aria-keyshortcuts="P">Previous <kbd>P</kbd></button>
+        <button type="button" class="button quiet" data-action="next" aria-keyshortcuts="J">Next <kbd>J</kbd></button>
+      </div>
+      <p id="decide-note" class="muted"></p>
+      <button type="button" class="button" id="apply-current" hidden>Preview Apply</button>
+      <p id="apply-current-note" class="muted" role="status" hidden></p>
+      <p class="muted" id="desktop-note"></p>
+      <section class="why" aria-labelledby="why-title">
+        <h3 id="why-title">Why this proposal</h3>
+        <p id="why-verdict" class="verdict"></p>
+        <div id="why-meters" class="meters"></div>
+        <ol id="why-steps" class="steps"></ol>
+        <h4>Sources</h4>
+        <ul id="why-sources" class="sources"></ul>
+        <ul id="why-reasons" class="reasons"></ul>
+      </section>
+    </div>
+  </section>
+
+  <section class="jobs" aria-labelledby="jobs-title">
+    <h2 id="jobs-title">Jobs on the automation server</h2>
+    <p id="apply-result" role="status" tabindex="-1"></p>
+    <p id="jobs-note" class="muted"></p>
+    <ul id="jobs-list" class="jobs-list"></ul>
+  </section>
+</main>
+
+<section class="signin" id="signin" aria-labelledby="signin-title">
+  <h1 id="signin-title">Review in a browser</h1>
+  <p id="signin-message">Open Review from BeatNeat to sign in.</p>
+  <button type="button" class="button decide" id="signin-button" hidden>Open Review</button>
+</section>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <h2 id="confirm-title">Confirm</h2>
+    <p id="confirm-text"></p>
+    <ul id="confirm-list" class="confirm-list"></ul>
+    <p id="confirm-excluded" class="muted"></p>
+    <div class="dialog-actions">
+      <button type="submit" value="cancel" class="button quiet" id="confirm-cancel">Cancel</button>
+      <button type="submit" value="ok" class="button decide" id="confirm-ok">Confirm</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="apply-dialog" aria-labelledby="apply-title">
+  <h2 id="apply-title" tabindex="-1">Apply approved tracks</h2>
+  <p id="apply-backup"></p>
+  <div id="apply-tracks" class="apply-tracks" role="region" aria-label="Files and exact changes" tabindex="0"></div>
+  <label class="check" id="apply-retire-note" hidden>
+    <input type="checkbox" id="apply-retire"> Retire the originals at their current locations after the new files are verified.
+  </label>
+  <p id="apply-message" role="status"></p>
+  <div class="dialog-actions">
+    <button type="button" class="button quiet" id="apply-close">Close preview</button>
+    <button type="button" class="button" id="apply-verify">Verify in BeatNeat</button>
+    <button type="button" class="button" id="apply-check" hidden>Check Apply status</button>
+    <button type="button" class="button writes" id="apply-accept" disabled>Confirm and apply</button>
+  </div>
+</dialog>
+
+<div id="live" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+<footer class="footer">
+  <span>BeatNeat $version</span>
+  <span>Fonts under the SIL Open Font License:
+    <a href="/review/assets/$ofl_barlow">Barlow</a> ·
+    <a href="/review/assets/$ofl_sans">IBM Plex Sans</a> ·
+    <a href="/review/assets/$ofl_mono">IBM Plex Mono</a></span>
+</footer>
+</body>
+</html>

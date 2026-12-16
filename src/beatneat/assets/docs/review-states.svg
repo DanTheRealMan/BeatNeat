@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960.0 434.5" width="960.0" height="434.5" role="img">
+<title>From proposal to applied</title>
+<desc>A proposal (Ready) is approved with A, which freezes its values and writes nothing; U undoes the decision. Approved changes, or Approve and apply now, go through one confirmation that lists every change with problems first, then a verified write (backup, staged copy, verification, promotion). The track is then Applied, listed in Activity, where Undo restores it from the backup. Keep as is leaves the track Unresolved with its current tags.</desc>
+<rect x="0.5" y="0.5" width="959.0" height="433.5" rx="14" fill="#182031" stroke="#242D3F" stroke-width="1"/>
+<text x="24.0" y="34.0" font-family="Barlow" font-size="16" font-weight="600" fill="#E8ECF4">From proposal to applied</text>
+<text x="24.0" y="56.0" font-family="IBM Plex Sans" font-size="12" fill="#A5AFC2">Approving records a decision; only Apply writes, and Undo restores the backup.</text>
+<path d="M79.5 214.0 L79.5 160.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M79.5 152.0 L83.7 160.0 L75.3 160.0 Z" fill="#A5AFC2"/>
+<path d="M139.5 150.0 L139.5 204.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M139.5 212.0 L135.3 204.0 L143.7 204.0 Z" fill="#A5AFC2"/>
+<path d="M195.0 251.0 L261.0 251.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M269.0 251.0 L261.0 255.2 L261.0 246.8 Z" fill="#A5AFC2"/>
+<path d="M195.0 113.0 L356.5 113.0 L356.5 204.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M356.5 212.0 L352.3 204.0 L360.7 204.0 Z" fill="#A5AFC2"/>
+<path d="M442.0 251.0 L508.0 251.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M516.0 251.0 L508.0 255.2 L508.0 246.8 Z" fill="#A5AFC2"/>
+<path d="M689.0 251.0 L755.0 251.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M763.0 251.0 L755.0 255.2 L755.0 246.8 Z" fill="#A5AFC2"/>
+<path d="M850.5 288.0 L850.5 342.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M850.5 350.0 L846.3 342.0 L854.7 342.0 Z" fill="#A5AFC2"/>
+<path d="M109.5 288.0 L109.5 342.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M109.5 350.0 L105.3 342.0 L113.7 342.0 Z" fill="#A5AFC2"/>
+<rect x="24.0" y="214.0" width="171.0" height="74.0" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="36.0" y="236.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Proposal</text>
+<text x="36.0" y="254.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Ready: waiting for your</text>
+<text x="36.0" y="270.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">decision</text>
+<rect x="24.0" y="76.0" width="171.0" height="74.0" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="36.0" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Approved</text>
+<text x="36.0" y="116.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Values frozen; nothing</text>
+<text x="36.0" y="132.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">written yet</text>
+<rect x="271.0" y="214.0" width="171.0" height="74.0" rx="10" fill="#8C97AC" fill-opacity="0.12" stroke="#8C97AC" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="283.0" y="236.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">One confirmation</text>
+<text x="283.0" y="254.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Every change, problems</text>
+<text x="283.0" y="270.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">first</text>
+<rect x="518.0" y="214.0" width="171.0" height="74.0" rx="10" fill="#E9A94C" fill-opacity="0.12" stroke="#E9A94C" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="530.0" y="236.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Verified write</text>
+<text x="530.0" y="254.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Backup, stage, verify,</text>
+<text x="530.0" y="270.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">promote</text>
+<rect x="765.0" y="214.0" width="171.0" height="74.0" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="777.0" y="236.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Applied</text>
+<text x="777.0" y="254.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Listed in Activity, with</text>
+<text x="777.0" y="270.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Undo</text>
+<rect x="765.0" y="352.0" width="171.0" height="58.5" rx="10" fill="#8C97AC" fill-opacity="0.12" stroke="#8C97AC" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="777.0" y="374.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Restored</text>
+<text x="777.0" y="392.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">From the backup</text>
+<rect x="24.0" y="352.0" width="171.0" height="58.5" rx="10" fill="#8C97AC" fill-opacity="0.12" stroke="#8C97AC" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="36.0" y="374.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Unresolved</text>
+<text x="36.0" y="392.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Current tags kept</text>
+<rect x="-0.1" y="174.2" width="74.6" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="71.5" y="185.2" font-family="IBM Plex Sans" font-size="11.0" text-anchor="end" fill="#A5AFC2">Approve (A)</text>
+<rect x="144.5" y="174.2" width="135.1" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="147.5" y="185.2" font-family="IBM Plex Sans" font-size="11.0" text-anchor="start" fill="#A5AFC2">Undo the decision (U)</text>
+<rect x="195.7" y="218.0" width="74.6" height="29.0" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="233.0" y="229.0" font-family="IBM Plex Sans" font-size="11.0" text-anchor="middle" fill="#A5AFC2">Approve and</text>
+<text x="233.0" y="242.5" font-family="IBM Plex Sans" font-size="11.0" text-anchor="middle" fill="#A5AFC2">apply now</text>
+<rect x="205.2" y="93.5" width="141.1" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="275.8" y="104.5" font-family="IBM Plex Sans" font-size="11.0" text-anchor="middle" fill="#A5AFC2">Apply bar (Ctrl+Enter)</text>
+<rect x="855.5" y="312.2" width="32.2" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="858.5" y="323.2" font-family="IBM Plex Sans" font-size="11.0" text-anchor="start" fill="#A5AFC2">Undo</text>
+<rect x="114.5" y="312.2" width="68.5" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="117.5" y="323.2" font-family="IBM Plex Sans" font-size="11.0" text-anchor="start" fill="#A5AFC2">Keep as is</text>
+</svg>

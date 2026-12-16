@@ -1,0 +1,376 @@
+[area]
+title = "Audio analysis and check-up"
+order = 80
+summary = "What the read-only analyses measured in the files (full decode checks, audio origin, embedded covers, mood, tempo and key) and the counters that keep the Library check-up current."
+introduction = """
+These tables hold measurements taken from the files themselves. Each result is tied to the file it was measured on by the file's size and modification time (and for mood, the SHA-256 of its bytes), so a file written since then counts as changed, never as checked. None of them is a write authority: they feed Review's damaged sources, Home's health, Analytics, the Albums view, duplicate ranking and playlists.
+
+The Library check-up tables are counters that database triggers keep up to date whenever the inventory, the cover facts, the fingerprints or the library folders change. They let the check-up recount only what changed since its last run. The counts each check found are kept in the settings table.
+"""
+
+[[area.links]]
+parent = "inventory_records"
+child = "decode_verifications"
+label = "same path"
+
+[[area.links]]
+parent = "inventory_records"
+child = "lossy_origin_results"
+label = "same path"
+
+[[area.links]]
+parent = "inventory_records"
+child = "tempo_key_batch_tracks"
+label = "frozen track"
+
+[[area.links]]
+parent = "inventory_records"
+child = "track_measurements"
+label = "measured track"
+
+[[area.links]]
+parent = "inventory_records"
+child = "measurement_decoder_evidence"
+label = "decoder observations"
+
+[[area.links]]
+parent = "inventory_records"
+child = "library_checkup_changed_files"
+label = "changed file"
+
+[[area.links]]
+parent = "library_checkup_generations"
+child = "library_checkup_ranges"
+label = "per check"
+
+[[area.links]]
+parent = "library_checkup_file_clock"
+child = "library_checkup_changed_files"
+label = "clock generation"
+
+[tables.decode_verifications]
+purpose = """
+One row per Library file that the full decode check verified: what decoding it from its first frame to its last measured (errors, dropouts, a FLAC's MD5, how much shorter it played than its header says) and the verdict. It finds damage inside the audio frames while a good copy may still exist elsewhere.
+"""
+details = [
+  "A result is current only while the file's size and modification time and the check's version are the recorded ones.",
+  "The verdict is stored with the sensitivity it was judged under. After **Full decode check: sensitivity** changes, the stored measurements are judged again without decoding anything.",
+  "Under **Full decode check: damaged files** set to hold (the default), a damaged file is held from automatic writes and listed in Review's damaged sources.",
+]
+written_by = ["audio-checks"]
+read_by = ["audio-checks", "review", "full-auto", "analytics", "checkup", "repairs"]
+retention = "Replaced when the file is verified again. The next full decode audit removes the results of files no longer in the Library; such a file is verified again if it comes back."
+
+[tables.decode_verifications.columns]
+normalized_path = "The file's normalized path, as the inventory's: the key that joins a result to its Library track."
+path = 'The path of the file as it was verified, for example `D:\Music\Artist\Album\01 Title.flac`.'
+size_bytes = "The file's size in bytes when it was verified."
+modified_time_ns = "The file's modification time when it was verified, in nanoseconds since 1970 (UTC)."
+verify_version = "The version of the check that measured it. A newer version makes older results not current."
+status = "The verdict: `verified` (nothing found), `attention` (worth a look), `damaged`, `undecodable` (ffmpeg could not decode it) or `decoder_missing` (a file an earlier release checked without ffmpeg: no result, and not stored any more)."
+rules = "The sensitivity the verdict was judged under: `strict`, `standard` or `lenient` (**Full decode check: sensitivity**)."
+header_wrong = "True when the integrity audit found the file's header gives a wrong length, so a decode shorter than the header is the header's fault and only worth a look."
+measurement_document = "What the decode measured, as a JSON object (at most 16 KB)."
+findings_document = "The findings behind the verdict, as a JSON list of `code`, `severity` (`damage` or `attention`) and `text` in plain words."
+verified_at = "When the file was verified (UTC, ISO 8601 text)."
+verify_seconds = "How long the decode took, in seconds."
+
+[tables.decode_verifications.documents.measurement_document]
+status = "`decoded` or `undecodable` (earlier releases also stored `decoder_missing`)."
+codec = "The codec ffmpeg decoded."
+header_seconds = "The length the file's header claims, in seconds."
+decoded_seconds = "The length that actually decoded, in seconds."
+short_seconds = "How much shorter the decode is than the header, in seconds (0 when it is not)."
+decode_errors = "Errors the decoder reported (a missing frame header, a failed frame, a CRC mismatch)."
+decode_warnings = "Warnings the decoder reported."
+errors_per_minute = "Decode errors per minute of audio."
+error_messages = "The decoder's first messages, trimmed."
+md5 = "For FLAC: `match`, `mismatch` (the audio no longer matches its stored MD5) or `absent`; `not_flac` otherwise."
+dropouts = "Sudden drops to silence inside the audio."
+zero_runs = "Runs of exact digital silence inside the audio."
+longest_zero_run_ms = "The longest of those runs, in milliseconds."
+sample_rate = "The decoded sample rate in hertz."
+channels = "The decoded channel count."
+
+[tables.lossy_origin_results]
+purpose = """
+One row per lossless Library file that the audio origin audit judged: whether it is genuine lossless, probably made from a lossy file, upsampled or padded to a higher bit depth, with the measurements behind the verdict. The verdict is conservative: `uncertain` when the audio says too little.
+"""
+details = [
+  "A result is current only while the file's size and modification time and the analysis version are the recorded ones; a result is stored only when the file still matches its Library row.",
+  "With **Duplicate quality from audio origin** on, the duplicate quality model uses these measurements too.",
+]
+written_by = ["audio-checks"]
+read_by = ["audio-checks", "analytics", "duplicates"]
+retention = "Replaced when the file is audited again. A result whose file changed or left the Library is no longer current and is ignored; it is not removed."
+
+[tables.lossy_origin_results.columns]
+normalized_path = "The file's normalized path, as the inventory's: the key that joins a result to its Library track."
+size_bytes = "The file's size in bytes when it was analysed."
+modified_time_ns = "The file's modification time when it was analysed, in nanoseconds since 1970 (UTC)."
+analysis_version = "The version of the audio quality analysis that measured it. A newer version makes older results not current."
+sensitivity = "The transcode sensitivity the verdict was judged under: `off`, `conservative`, `balanced` or `aggressive` (**Settings > Duplicates > Audio quality > Duplicate quality: transcode sensitivity**)."
+verdict = "The judgement: `genuine_lossless`, `probably_lossy_origin` (the spectrum stops where a lossy encoder cuts it), `upsampled` (the sample rate is higher than the content), `padded_bit_depth` (fewer real bits than the container holds) or `uncertain`."
+confidence = "How sure the verdict is: `high`, `moderate` or `low`."
+cutoff_hz = "Where the measured spectrum stops, in hertz; empty when it could not be measured."
+evidence = "One plain sentence saying why, at most 500 characters."
+profile_document = "The full audio quality measurement the verdict was judged from, as a JSON object."
+
+[tables.lossy_origin_results.documents.profile_document]
+version = "The analysis version."
+status = "`analysed`, `header_only`, `decoder_missing` or `failed`."
+analysis_seconds = "How long the analysis took, in seconds."
+"header.codec" = "The codec the header names."
+"header.lossless" = "Whether the codec is lossless."
+"header.sample_rate" = "The header's sample rate in hertz."
+"header.bits_per_sample" = "The header's bit depth."
+"decoded.seconds" = "How many seconds of audio were analysed."
+"decoded.cutoff_hz" = "The measured spectral cutoff in hertz."
+"decoded.cutoff_sharpness_db" = "How sharply the spectrum falls at the cutoff, in decibels; a sharp fall points to a lossy encoder."
+"decoded.effective_bits" = "How many bits of the samples actually carry audio."
+"decoded.decode_errors" = "Errors the decoder reported during the analysis."
+"decoded.md5_ok" = "For FLAC, whether the decoded samples match the stored MD5."
+"decoded.spectrum_db" = "The measured spectrum, in decibels per band."
+
+[tables.cover_facts]
+purpose = """
+One row per Library track: what its embedded front cover is (its pixel size, its byte size and type, the SHA-256 of its bytes and a difference hash of the image), read from the file's tags on this computer. The Albums view uses it to flag small and mixed covers, and cover reading finds a picture by its digest. No picture is copied or sent anywhere.
+"""
+details = [
+  "A row is current exactly while `stale_at` is empty and its `facts_version` is today's. When the file's size or modification time changes, a trigger on the inventory marks the row stale (and clears the mark if the old identity comes back).",
+  "A row is stored only when the track's size and modification time are still the ones it was read from.",
+  "**Cover facts during scans** records them while a scan reads the tags, and **Cover facts after writes** reads them again after each write.",
+]
+written_by = ["cover-facts", "scan", "apply", "artwork"]
+read_by = ["cover-facts", "library-views", "analytics", "checkup", "ai-evidence"]
+retention = "One row per track, replaced by the next read. A stale row stays until the track is read again, and the row goes with its inventory record."
+
+[tables.cover_facts.columns]
+inventory_record_id = "The Library track these facts belong to."
+size_bytes = "The file's size in bytes when its cover was read."
+modified_time_ns = "The file's modification time when its cover was read, in nanoseconds since 1970 (UTC)."
+facts_version = "The version of the reader. A change to what or how facts are read raises it, and older rows are read again."
+status = "What was found: `picture` (a cover that reads), `no_picture`, `picture_unreadable` (a picture whose image does not decode) or `tag_unreadable` (the file's tags could not be read)."
+width = "The picture's width in pixels; empty unless a picture reads."
+height = "The picture's height in pixels; empty unless a picture reads."
+byte_count = "The picture's size in bytes."
+mime_type = "The picture's type as the tag declares it, such as `image/jpeg`."
+sha256 = "The SHA-256 of the picture's bytes (64 hexadecimal digits). Two tracks with the same digest carry the same picture."
+fingerprint = "The picture's 64-bit difference hash (16 hexadecimal digits). Pictures whose hashes differ in at most 8 bits count as the same picture re-encoded or resized."
+source = "How the facts were read: `scan` (during a scan's tag read) or `read` (by Read cover facts or after a write)."
+read_at = "When the facts were read (UTC, fixed-width ISO 8601 text)."
+stale_at = "When the file changed after its facts were read (UTC); empty while the row is current."
+
+[tables.track_mood_observations]
+purpose = """
+One row per Library track whose mood was measured on this computer: its energy and valence scores, the bands they fall in when the model is confident, a mood label, and the bands you confirmed in Mood Review. Playlists by mood and energy read it; nothing is sent anywhere.
+"""
+details = [
+  "A trigger refuses a row whose size and modification time are not the track's current ones, so a measurement is always of the current file.",
+  "A band or a mood label is stored only when its confidence is at least 0.8; a lower-confidence score stays raw for Mood Review.",
+  "Your confirmations are cleared when the file's audio (its SHA-256) changes. After a tag write that keeps the audio, the measurement and the confirmations move to the new file identity.",
+]
+written_by = ["mood", "apply"]
+read_by = ["mood", "playlists"]
+retention = "One row per track, replaced by the next measurement; removed with its inventory record."
+
+[tables.track_mood_observations.columns]
+track_id = "The Library track measured."
+size_bytes = "The file's size in bytes when it was measured."
+modified_time_ns = "The file's modification time when it was measured, in nanoseconds since 1970 (UTC)."
+sha256 = "The SHA-256 of the file's bytes when it was measured (64 hexadecimal digits)."
+review_id = "A random 32-digit hexadecimal id, renewed at each measurement and each confirmation. A confirmation made from an older review is refused."
+profile = "The name and version of the measurement method. Playlists use only readings of the current method."
+energy_raw = "The model's energy score, unscaled; empty when it was not measured."
+energy_band = "`Low` or `High` when the energy confidence is at least 0.8; empty otherwise."
+energy_confidence = "How sure the energy reading is, from 0 to 1."
+valence_raw = "The model's valence (how positive the music sounds) score, unscaled; empty when it was not measured."
+valence_band = "`Negative` or `Positive` when the valence confidence is at least 0.8; empty otherwise."
+valence_confidence = "How sure the valence reading is, from 0 to 1."
+mood = "A mood label (`Upbeat`, `Tense`, `Calm` or `Melancholy`) when its confidence is at least 0.8; empty otherwise."
+mood_confidence = "How sure the mood label is, from 0 to 1."
+confirmed_energy = "The energy band you confirmed in Mood Review (`Low` or `High`); empty when not confirmed or confirmed as unknown."
+confirmed_valence = "The valence band you confirmed in Mood Review (`Negative` or `Positive`); empty when not confirmed or confirmed as unknown."
+
+[tables.track_measurements]
+purpose = """
+One row per Library track and measurement (tempo and key, or mood) that a batch measurement reached: the file's size and date when it was measured, and the outcome. It remembers which tracks are measured after the run that measured them is removed, so the overnight measurement goes on with only the tracks still to measure. For tempo and key it keeps the measured BPM and key, which the Genre explorer and the playlist rules use, marked as measured, when the file has no tag.
+"""
+details = [
+  "A trigger refuses a row whose size and modification time are not the track's current ones. When the inventory records a new size, date or path for the track, its rows are removed, so a changed file counts as not measured.",
+  "Read and decode failures leave the previous measurement intact. The run keeps its own result. The separate decoder observations distinguish a file that cannot be measured from a temporary interruption.",
+  "The upgrade to 0.8.64 filled it from the batch measurements already made: the latest result of each track and kind whose file had not moved or changed since.",
+  "Every change of a row moves the `measurements` counter in `data_generations`.",
+  "Nothing here is written to the files: BPM, key and mood tags change only after a preview and your confirmation.",
+]
+written_by = ["tempo-key", "mood"]
+read_by = ["tempo-key", "mood", "analytics", "playlists"]
+retention = "One row per track and measurement, replaced by the next one; removed when the file changes or with its inventory record."
+
+[tables.track_measurements.columns]
+track_id = "The Library track measured."
+kind = "What was measured: `tempo_key` (tempo and key) or `mood`."
+size_bytes = "The file's size in bytes when it was measured."
+modified_time_ns = "The file's modification time when it was measured, in nanoseconds since 1970 (UTC); negative for a file dated before 1970."
+outcome = "How the measurement ended, such as `measured`, `abstained` (no confident answer), `insufficient_signal`, `held_by_policy` (the BPM and key policies keep the file's tags), `existing_mood` or `unsupported_format`."
+bpm = "The measured tempo in beats per minute (tempo and key, `measured` only); empty otherwise."
+initial_key = "The measured opening key as a tag would hold it, such as `F#m` (tempo and key, `measured` only); empty otherwise."
+has_suggestion = "True when the measurement proposed a tag value for the file (only for `measured`)."
+run_id = "The operation run that measured it (no foreign key: runs are removed after Run retention)."
+measured_at = "When the track was measured (UTC)."
+algorithm_version = "Which measurement rule produced the current result. Version 1 is the earlier tempo and key rule or a mood measurement. The overnight tempo run revisits earlier results while their values remain available."
+windows_measured = "How many audio windows contributed to the tempo and key vote, from one to three. Empty for an earlier result or for mood."
+bpm_windows_agreeing = "How many windows supported the BPM result. Zero when the vote returned no BPM. Empty for an earlier result or for mood."
+key_windows_agreeing = "How many windows supported the key result. Zero when the vote returned no key. Empty for an earlier result or for mood."
+retained_bpm = "Earlier BPM on the same file revision when the new method could not confirm it. Shown as unconfirmed and excluded from tag suggestions."
+retained_initial_key = "Earlier key on the same file revision. It stays unconfirmed until a positive vote replaces it or the file changes."
+
+[tables.measurement_decoder_evidence]
+purpose = """
+The last batch decoder observations for one track and kind. They distinguish failed reads that may work next time from audio the decoder rejected. They can coexist with an earlier measurement that is still useful.
+"""
+details = [
+  "Only unattended runs skip a stable failure. A new file revision, a change to the decoder rule or a measurement you start lets the decoder try again.",
+  "A trigger checks the inventory size and date, the evidence format and the absence of timeouts or interrupted reads in stable failures. A path, size or date change removes the observations.",
+  "The table starts empty. Older failures lacked the information needed to decide whether to try again.",
+]
+written_by = ["tempo-key", "mood"]
+read_by = ["tempo-key", "mood"]
+retention = "One row per track and kind, replaced on a later attempt and removed when the file changes or leaves the inventory."
+
+[tables.measurement_decoder_evidence.columns]
+track_id = "The Library track measured."
+kind = "The measurement that ran, either `tempo_key` or `mood`."
+size_bytes = "The file size in bytes at measurement."
+modified_time_ns = "The modification time in nanoseconds since 1970 (UTC) at measurement."
+rule_version = "The decoder acceptance rule that evaluated the samples."
+windows_json = "Per place, the start, requested and received sample counts, share received before any padding, decoder error lines, eligibility, explicit MP3 reader use and interruption flags. No audio is saved here."
+stable_failure = "True for a complete decoder rejection, missing audio, undecided field or abstention with no interruption."
+failure_kind = "The unresolved result, including an interruption, missing audio, decoder error or abstention for tempo, key, both or mood. Empty after success."
+
+[tables.tempo_key_batches]
+purpose = """
+One row per batch measurement run of tempo and key, or of mood: how many tracks its frozen scope held and how many of them it measures. It belongs to an operation run, so the run's Pause and Continue resume exactly the tracks it froze.
+"""
+details = [
+  "Continue copies the interrupted run's row and its tracks to the new run, so measured tracks are not measured again.",
+]
+written_by = ["tempo-key", "mood"]
+read_by = ["tempo-key", "mood"]
+retention = "Removed with its operation run, which **Settings > Automation > Batches and runs > Advanced > Run retention** keeps for 30 days by default after it finishes."
+
+[tables.tempo_key_batches.columns]
+run_id = "The operation run that measures this batch."
+scope_count = "How many Library tracks the scope held when the run started."
+candidate_count = "How many of them the run measures: the tracks whose format and the tag policy allow a suggestion, one track row each."
+
+[tables.tempo_key_batch_tracks]
+purpose = """
+One row per track of a batch measurement run: the track as it was when the run froze its scope, and once measured, the outcome and what was measured. The batch's suggestions are written to the files later, only after a preview and your confirmation.
+"""
+details = [
+  "Tracks are numbered in order of their normalized path, and the run measures them in that order.",
+  "A track whose file changed since the scope was frozen is not measured (`source_changed`).",
+]
+written_by = ["tempo-key", "mood"]
+read_by = ["tempo-key", "mood"]
+retention = "Removed with its batch, and so with its operation run (Run retention)."
+
+[tables.tempo_key_batch_tracks.columns]
+run_id = "The batch (operation run) the track belongs to."
+ordinal = "The track's position in the frozen scope, from 1."
+inventory_id = "The Library track's inventory id when the scope was frozen (no foreign key: the track may have left the Library since)."
+normalized_path = "The track's normalized path when the scope was frozen."
+path = 'The path of the track when the scope was frozen, for example `D:\Music\Artist\Album\01 Title.mp3`.'
+size_bytes = "The file's size in bytes when the scope was frozen."
+modified_time_ns = "The file's modification time when the scope was frozen, in nanoseconds since 1970 (UTC)."
+outcome = "How the track's measurement ended, such as `measured`, `abstained` (no confident answer), `existing_mood` (it already has one), `source_changed`, `read_failed`, `unsupported_format` or `held_by_policy`; empty until the track is measured."
+measurement_document = "What was measured and the tag comparison, as a JSON object; empty until the track is measured."
+has_suggestion = "True when the measurement proposes a tag value for the file (only for `measured`)."
+
+[tables.tempo_key_batch_tracks.documents.measurement_document]
+decoder_windows = "What each decode delivered, with sample counts, the share received, error line counts and the decision for each place."
+decoder_note = "A note when the decoder skipped a faulty spot."
+retained_bpm = "The previous tempo that this measurement could not confirm, when available."
+retained_initial_key = "The previous key that this measurement could not confirm, when available."
+path = "The file measured."
+status = "The outcome, as in `outcome`."
+bpm = "The measured tempo in beats per minute (tempo and key)."
+initial_key = "The measured musical key (tempo and key)."
+analysed_seconds = "How many seconds of audio were analysed (tempo and key)."
+energy = "The energy reading: its raw score, band and confidence (mood)."
+valence = "The valence reading: its raw score, band and confidence (mood)."
+mood = "The mood label, when confident (mood)."
+"tag_comparison.current" = "The file's current tag values."
+"tag_comparison.proposed" = "The tag values the measurement proposes, if any."
+
+[tables.library_checkup_changed_files]
+purpose = """
+One row per Library track that changed since the last completed check-up: added, removed, moved, renamed, rewritten, or newly available or unavailable. The count tells Tools how many files changed since the check-up last ran.
+"""
+details = [
+  "Triggers on the inventory add or refresh the row in the same transaction as the change, so nothing is missed. A removed track still counts once until a later check-up covers it.",
+]
+written_by = ["scan", "apply", "renames", "duplicates", "checkup"]
+read_by = ["checkup"]
+retention = "A completed check-up removes the rows its run covered."
+
+[tables.library_checkup_changed_files.columns]
+inventory_id = "The changed track's inventory id (the track may have been removed since)."
+generation = "The file clock's generation at the track's latest change."
+
+[tables.library_checkup_file_clock]
+purpose = """
+A single row: a counter of every file change in the Library and what the last completed check-up covered (when it ran, how many checks and tracks, and how long it took). The check-up is due again whenever the counter has moved past what it covered.
+"""
+details = [
+  "Inventory triggers raise the counter and stamp the time of the change; only a newer completed check-up may replace what the last one covered.",
+]
+written_by = ["scan", "apply", "renames", "duplicates", "checkup"]
+read_by = ["checkup"]
+retention = "Always exactly one row, updated in place."
+
+[tables.library_checkup_file_clock.columns]
+singleton = "Always 1: the table holds one row."
+generation = "How many file changes the Library has seen; raised by every change."
+changed_at = "When the last file change happened (UTC, ISO 8601 text); empty before any change."
+checked_generation = "The counter value the last completed check-up covered; empty before the first one."
+checked_at = "When the last completed check-up finished (UTC, ISO 8601 text)."
+checked_scope_generation = "The library-folders counter the last completed check-up covered; a change to the library folders moves it on."
+checks = "How many checks the last completed check-up ran."
+scope_tracks = "How many tracks were in the last completed check-up's scope."
+elapsed_seconds = "How long the last completed check-up took, in seconds."
+
+[tables.library_checkup_generations]
+purpose = """
+One row per counted check of the Library check-up (`look_alikes`, `integrity`, `genres` and `cover_facts`): a counter that triggers raise whenever something the check counts changes. A check's saved count is current while the counter still equals the value it was counted at.
+"""
+details = [
+  "The checks: `look_alikes` (groups of tracks that share a fingerprint), `integrity` (tracks the integrity audit found damaged), `genres` (scanned tracks without a genre) and `cover_facts` (tracks whose current cover facts are not read yet).",
+]
+written_by = ["scan", "fingerprinting", "cover-facts", "apply", "renames", "duplicates"]
+read_by = ["checkup"]
+retention = "Always one row per check, updated in place."
+
+[tables.library_checkup_generations.columns]
+tool = "The check: `look_alikes`, `integrity`, `genres` or `cover_facts`."
+generation = "How many relevant changes the check has seen; raised by every one."
+scope_generation = "How many times the check's whole scope changed (today raised when a library folder is added, removed or changed, for `cover_facts`)."
+
+[tables.library_checkup_ranges]
+purpose = """
+The check-up's counts, split into ranges of 1,024 consecutive ids: how many findings each range held at the last count, and whether something in the range changed since. The next check-up recounts only the changed ranges, so it stays fast on a large library.
+"""
+details = [
+  "A range is the track's inventory id divided by 1,024, or the fingerprint's id for `look_alikes`.",
+  "Triggers mark a range changed in the same transaction as the change. When more than 32 ranges changed, the check counts everything again instead.",
+]
+written_by = ["checkup", "scan", "fingerprinting", "cover-facts", "apply", "renames", "duplicates"]
+read_by = ["checkup"]
+retention = "Rewritten by each count: a range with no findings is removed, and a full recount replaces all of a check's ranges."
+
+[tables.library_checkup_ranges.columns]
+tool = "The check the range belongs to: `look_alikes`, `integrity`, `genres` or `cover_facts`."
+partition = "The range number: the id divided by 1,024, rounded down (inventory ids, or fingerprint ids for `look_alikes`)."
+found = "How many findings the range held at its last count."
+dirty = "1 when something in the range changed since its last count, so the next check-up recounts it; 0 when its count is current."

@@ -1,0 +1,1150 @@
+"""Rebuild an MP3's playing-time header without touching its audio (0.8.x, part D1).
+
+Readers take an MP3's length and bit rate from the first frame. With a Xing/Info (or VBRI) header
+there, they read its frame count; without one they estimate from the first frame's bit rate,
+which for a variable-bit-rate stream can be several times wrong. Plex, ffmpeg and fpcalc estimate
+too. Damaged-looking files in one library were five kinds of the same problem:
+
+* a VBR stream with no VBR header (the iPod "Guess Who Greatest Hits" rips): Mutagen estimated
+  126.95 s, ffmpeg 157.27 s, and the 6,789 frames play 177.35 s;
+* a first frame LAME reserved for its header but never filled ("LAME3.96U" where "Xing" belongs,
+  at 32 kb/s): Mutagen estimated 1,355.67 s for 339.15 s of audio;
+* a Xing header whose frame count is 0 (no playing time could be read) or whose byte count is 0
+  (no bit rate could be read);
+* 46 KB of bytes that are not frames between the ID3 tag and the first frame, where Mutagen found
+  a false 11.025 kHz frame header.
+
+This module reads the stream (:func:`read_layout`), says what is wrong (:func:`diagnose`) and
+builds the repaired bytes (:func:`rebuild`): the ID3v2 tag (with any TLEN frame set to the decoded
+length), one new Xing (or Info, for a constant bit rate) frame with the counted frames, bytes and a
+seek table, then every audio frame byte for byte, any bytes after them and the trailer tags. A VBR
+frame decoders already skip is replaced; any other first frame is kept (decoders play it) and the
+new header goes in front. A VBR frame with a LAME/Lavf gapless tag or a supported VBRI layout is
+patched in place. The manual repair can also correct a complete frame's two-byte MPEG checksum.
+The caller proves by decoding both files that the audio is identical. Nothing here reads or
+writes a file.
+"""
+
+from __future__ import annotations
+
+import io
+import struct
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from typing import Any, Final, Literal, cast
+
+from beatneat.audio.mpeg_duration import FrameHeader, parse_frame_header
+
+# A sync point counts after this many consecutive frames of one stream (or a shorter run that
+# ends exactly at the audio end), so tag or picture bytes are never mistaken for audio.
+_CONFIRMED_FRAMES: Final = 4
+# The new header's fields: frames, bytes and a 100-entry seek table.
+_XING_FLAGS: Final = 0x0000_0007
+_TOC_ENTRIES: Final = 100
+# The readers' tolerance: a header length within this of the frames' length is right.
+LENGTH_TOLERANCE_SECONDS: Final = 1.0
+# A TLEN frame this far from the decoded length (milliseconds) is rewritten.
+TLEN_TOLERANCE_MS: Final = 1_000
+# A VBR header's byte count this far from the stream's describes another stream.
+CLAIM_TOLERANCE: Final = 0.10
+_GAPLESS_ENCODERS: Final = (b"LAME", b"Lavf", b"Lavc")
+_BITRATE_INDEXES: Final = range(1, 15)
+_VBRI_OFFSET: Final = 36
+_VBRI_COUNTS: Final = _VBRI_OFFSET + 10
+_VBRI_TABLE: Final = _VBRI_OFFSET + 26
+_MPEG_CHECKSUM_PROBLEM: Final = "mpeg_crc_mismatch"
+
+Problem = Literal[
+    "vbr_header_missing",
+    "vbr_header_incomplete",
+    "vbr_header_frames_wrong",
+    "vbr_header_bytes_wrong",
+    "leading_junk",
+    "header_misread",
+    "tlen_wrong",
+    "vbri_seek_table_wrong",
+    "mpeg_crc_mismatch",
+]
+Refusal = Literal[
+    "not_mpeg_layer_3",
+    "no_frame_stream",
+    "header_claims_longer_stream",
+    "header_claims_shorter_stream",
+    "gapless_frame_count",
+    "vbr_header_layout",
+    "vbri_layout",
+    "vbri_incomplete_stream",
+    "mpeg_crc_incomplete_stream",
+    "tag_block_before_audio",
+]
+
+PROBLEM_TEXT: Final[dict[str, str]] = {
+    "vbr_header_missing": "The stream changes bit rate but has no VBR header, so players "
+    "estimate its length.",
+    "vbr_header_incomplete": "The VBR header has no frame count or no byte count.",
+    "vbr_header_frames_wrong": "The VBR header's frame count is not the stream's.",
+    "vbr_header_bytes_wrong": "The VBR header's byte count is not the stream's.",
+    "leading_junk": "There are stray bytes between the ID3 tag and the first MPEG frame.",
+    "header_misread": "Readers take a wrong length, bit rate or sample rate from the start of "
+    "the file.",
+    "tlen_wrong": "The ID3 length frame (TLEN) gives another playing time.",
+    "vbri_seek_table_wrong": "The VBRI seek table does not match the MPEG frame positions.",
+    "mpeg_crc_mismatch": "One or more MPEG frame checksums do not match their frame headers.",
+}
+REFUSAL_TEXT: Final[dict[str, str]] = {
+    "not_mpeg_layer_3": "Not an MPEG Layer III stream.",
+    "no_frame_stream": "No confirmed run of MPEG frames was found.",
+    "header_claims_longer_stream": "The VBR header describes a longer stream than the file "
+    "holds: the file may be cut short. Replace it from a backup copy instead.",
+    "header_claims_shorter_stream": "The VBR header describes a shorter stream than the file "
+    "holds: several recordings may be joined. Listen to it first.",
+    "gapless_frame_count": "The header's gapless (LAME) data depends on its frame count, so a "
+    "rewrite would change how players trim the end.",
+    "vbr_header_layout": "The VBR header lacks the fields a gapless tag needs; it is not "
+    "rewritten.",
+    "vbri_layout": "The VBRI header or its seek table cannot be rebuilt within the original frame.",
+    "vbri_incomplete_stream": "The VBRI repair needs complete, consecutive audio frames.",
+    "mpeg_crc_incomplete_stream": "The MPEG checksum repair needs complete, consecutive frames.",
+    "tag_block_before_audio": "A tag block lies between the ID3 tag and the first frame; it is "
+    "not removed.",
+}
+
+
+class HeaderRepairError(ValueError):
+    """The header cannot be rebuilt safely; the file is unchanged."""
+
+    def __init__(self, message: str, *, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass(frozen=True, slots=True)
+class VbriSeekTable:
+    entries: int
+    scale: int
+    width: int
+    frames_per_entry: int
+    data: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class VbrFrame:
+    """The first frame's Xing/Info or VBRI header."""
+
+    offset: int
+    length: int
+    kind: Literal["Xing", "Info", "VBRI"]
+    frames: int | None
+    byte_count: int | None
+    flags: int | None
+    # A LAME/Lavf/Lavc tag follows: decoders trim the start by its encoder delay.
+    gapless: bool
+    # ffmpeg skips the frame (a frame or byte count is set); otherwise it decodes it as audio.
+    skipped_by_decoders: bool
+    vbri_seek: VbriSeekTable | None = None
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "offset": self.offset,
+            "length": self.length,
+            "kind": self.kind,
+            "frames": self.frames,
+            "bytes": self.byte_count,
+            "gapless": self.gapless,
+            "skipped_by_decoders": self.skipped_by_decoders,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class TlenFrame:
+    """An ID3v2.3/2.4 TLEN frame: where it is and the milliseconds it gives (None: unreadable)."""
+
+    offset: int
+    size: int
+    milliseconds: int | None
+    patchable: bool
+    # Where the tag's frames end (its zero padding follows, up to the tag's end).
+    frames_end: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class MpegStreamLayout:
+    """Where the tags, any VBR header and every audio frame of one MP3 are."""
+
+    size: int
+    audio_start: int
+    audio_end: int
+    first_frame: int
+    vbr: VbrFrame | None
+    frames_start: int
+    frames_end: int
+    frame_offsets: tuple[int, ...]
+    samples_per_frame: int
+    sample_rate: int
+    channel_mode: int
+    bitrates: frozenset[int]
+    gap_bytes: int
+    header_bytes: bytes
+    lame_leftover: bool
+    truncated_final_frame: bool
+    tlen: TlenFrame | None = None
+    leading_tag_block: bool = False
+    leading_junk_nonzero: bool = False
+    mpeg_crc_patches: tuple[tuple[int, bytes], ...] = ()
+
+    @property
+    def frame_count(self) -> int:
+        return len(self.frame_offsets)
+
+    @property
+    def samples(self) -> int:
+        return self.frame_count * self.samples_per_frame
+
+    @property
+    def seconds(self) -> float:
+        return self.samples / self.sample_rate if self.sample_rate else 0.0
+
+    @property
+    def leading_junk(self) -> int:
+        return self.first_frame - self.audio_start
+
+    @property
+    def trailing_bytes(self) -> int:
+        return self.audio_end - self.frames_end
+
+    @property
+    def variable_bitrate(self) -> bool:
+        return len(self.bitrates) > 1
+
+    @property
+    def complete_stream(self) -> bool:
+        return not (self.gap_bytes or self.trailing_bytes or self.truncated_final_frame)
+
+    @property
+    def stream_bytes(self) -> int:
+        """The bytes a VBR header counts: its own frame onward, up to the trailer tags."""
+
+        start = self.vbr.offset if self.vbr is not None else self.first_frame
+        return self.audio_end - start
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "audio_start": self.audio_start,
+            "audio_end": self.audio_end,
+            "first_frame": self.first_frame,
+            "leading_junk_bytes": self.leading_junk,
+            "vbr_header": None if self.vbr is None else self.vbr.document(),
+            "frames": self.frame_count,
+            "seconds": round(self.seconds, 3),
+            "sample_rate": self.sample_rate,
+            "bitrates_kbps": sorted(self.bitrates),
+            "variable_bitrate": self.variable_bitrate,
+            "gap_bytes": self.gap_bytes,
+            "trailing_bytes": self.trailing_bytes,
+            "truncated_final_frame": self.truncated_final_frame,
+            "lame_leftover_frame": self.lame_leftover,
+            "tlen_ms": None if self.tlen is None else self.tlen.milliseconds,
+            "mpeg_checksum_mismatches": len(self.mpeg_crc_patches),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ReaderView:
+    """What a header reader (Mutagen) takes from the file's start."""
+
+    seconds: float | None
+    bitrate: int | None
+    sample_rate: int | None
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "seconds": None if self.seconds is None else round(self.seconds, 3),
+            "bitrate": self.bitrate,
+            "sample_rate": self.sample_rate,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Diagnosis:
+    """What is wrong with the header, or why it is not rebuilt."""
+
+    problems: tuple[str, ...] = ()
+    refusal: str | None = None
+    reader: ReaderView | None = None
+
+    @property
+    def repairable(self) -> bool:
+        return bool(self.problems) and self.refusal is None
+
+    def messages(self) -> list[str]:
+        texts = [PROBLEM_TEXT.get(code, code) for code in self.problems]
+        if self.refusal:
+            texts.append(REFUSAL_TEXT.get(self.refusal, self.refusal))
+        return texts
+
+
+@dataclass(frozen=True, slots=True)
+class Rebuild:
+    """The repaired bytes and what changed."""
+
+    data: bytes
+    header_kind: Literal["Xing", "Info", "VBRI"] | None
+    header_action: Literal["inserted", "replaced", "patched", "unchanged"]
+    header_frames: int
+    header_bytes: int
+    dropped_leading_bytes: int
+    tlen_before_ms: int | None
+    tlen_after_ms: int | None
+    # Where corresponding audio and trailers begin. Only listed MPEG checksum fields can differ.
+    source_audio_from: int
+    result_audio_from: int
+    notes: tuple[str, ...] = field(default_factory=tuple)
+    mpeg_checksums_repaired: int = 0
+
+    def document(self) -> dict[str, Any]:
+        return {
+            "header": self.header_kind,
+            "action": self.header_action,
+            "frames": self.header_frames,
+            "bytes": self.header_bytes,
+            "dropped_leading_bytes": self.dropped_leading_bytes,
+            "tlen_before_ms": self.tlen_before_ms,
+            "tlen_after_ms": self.tlen_after_ms,
+            "size_bytes": len(self.data),
+            "notes": list(self.notes),
+            "mpeg_checksums_repaired": self.mpeg_checksums_repaired,
+        }
+
+
+# -- reading ---------------------------------------------------------------------------------
+
+
+def id3v2_end(data: bytes) -> int:
+    """Where the audio region starts: after an ID3v2 tag (and its footer), else 0."""
+
+    if len(data) < 10 or not data.startswith(b"ID3") or any(b & 0x80 for b in data[6:10]):
+        return 0
+    size = (data[6] << 21) | (data[7] << 14) | (data[8] << 7) | data[9]
+    end = 10 + size + (10 if data[5] & 0x10 else 0)
+    return end if end <= len(data) else 0
+
+
+def trailer_start(data: bytes) -> int:
+    """Where the audio region ends: before an ID3v1 trailer and an APEv2 tag before it."""
+
+    end = len(data)
+    if end >= 128 and data[end - 128 : end - 125] == b"TAG":
+        end -= 128
+    if end >= 32 and data[end - 32 : end - 24] == b"APETAGEX":
+        size = int.from_bytes(data[end - 20 : end - 16], "little")
+        flags = int.from_bytes(data[end - 12 : end - 8], "little")
+        total = size + (32 if flags & (1 << 31) else 0)
+        if 32 <= total <= end:
+            end -= total
+    return end
+
+
+def _side_info_size(header: FrameHeader) -> int:
+    mono = header.channel_mode == 3
+    if header.version_bits == 3:
+        return 17 if mono else 32
+    return 9 if mono else 17
+
+
+def _layer_iii(header: FrameHeader | None) -> bool:
+    return header is not None and header.layer == 3
+
+
+def _confirmed_sync(
+    data: bytes, start: int, end: int, *, signature: tuple[int, int, int] | None = None
+) -> int | None:
+    """The first position where a confirmed run of same-stream Layer III frames begins."""
+
+    candidate = data.find(b"\xff", start, max(start, end - 3))
+    while candidate != -1:
+        first = parse_frame_header(data, candidate)
+        if _layer_iii(first) and first is not None:
+            wanted = signature or first.signature
+            position = candidate
+            frames = 0
+            while frames < _CONFIRMED_FRAMES and position + 4 <= end:
+                header = parse_frame_header(data, position)
+                if (
+                    header is None
+                    or header.signature != wanted
+                    or header.layer != 3
+                    or position + header.length > end
+                ):
+                    break
+                frames += 1
+                position += header.length
+            if frames >= _CONFIRMED_FRAMES or (frames >= 2 and position == end):
+                return candidate
+        candidate = data.find(b"\xff", candidate + 1, max(candidate + 1, end - 3))
+    return None
+
+
+def _vbr_frame(data: bytes, offset: int, header: FrameHeader) -> VbrFrame | None:
+    frame = data[offset : offset + header.length]
+    xing = 4 + _side_info_size(header)
+    tag = frame[xing : xing + 4]
+    if tag in {b"Xing", b"Info"} and len(frame) >= xing + 8:
+        flags = int.from_bytes(frame[xing + 4 : xing + 8], "big")
+        position = xing + 8
+        frames = byte_count = None
+        if flags & 0x1 and len(frame) >= position + 4:
+            frames = int.from_bytes(frame[position : position + 4], "big")
+            position += 4
+        if flags & 0x2 and len(frame) >= position + 4:
+            byte_count = int.from_bytes(frame[position : position + 4], "big")
+            position += 4
+        if flags & 0x4:
+            position += _TOC_ENTRIES
+        if flags & 0x8:
+            position += 4
+        gapless = frame[position : position + 4] in _GAPLESS_ENCODERS
+        return VbrFrame(
+            offset=offset,
+            length=header.length,
+            kind="Xing" if tag == b"Xing" else "Info",
+            frames=frames,
+            byte_count=byte_count,
+            flags=flags,
+            gapless=gapless,
+            skipped_by_decoders=bool(frames) or bool(byte_count),
+        )
+    if frame[_VBRI_OFFSET : _VBRI_OFFSET + 4] == b"VBRI":
+        version_one = frame[40:42] == b"\x00\x01"
+        byte_count, frames = (
+            struct.unpack_from(">II", frame, _VBRI_COUNTS)
+            if len(frame) >= _VBRI_COUNTS + 8
+            else (0, 0)
+        )
+        return VbrFrame(
+            offset=offset,
+            length=header.length,
+            kind="VBRI",
+            frames=frames,
+            byte_count=byte_count,
+            flags=None,
+            gapless=False,
+            skipped_by_decoders=version_one and bool(frames or byte_count),
+            vbri_seek=_read_vbri_table(frame) if version_one else None,
+        )
+    return None
+
+
+def _read_vbri_table(frame: bytes) -> VbriSeekTable | None:
+    if len(frame) < _VBRI_TABLE:
+        return None
+    entries, scale, width, frames_per_entry = struct.unpack_from(">4H", frame, 54)
+    end = _VBRI_TABLE + entries * width
+    if not entries or not scale or not frames_per_entry or not 1 <= width <= 4 or end > len(frame):
+        return None
+    return VbriSeekTable(entries, scale, width, frames_per_entry, frame[_VBRI_TABLE:end])
+
+
+def _updated_vbri_table(layout: MpegStreamLayout, table: VbriSeekTable) -> bytes | None:
+    """Each entry spans consecutive audio frames, from the VBRI frame for the first entry."""
+    step = table.frames_per_entry
+    if table.entries != (layout.frame_count + step - 1) // step:
+        return None
+    start = layout.first_frame
+    result = bytearray()
+    for index in range(step, layout.frame_count + step, step):
+        end = layout.frame_offsets[index] if index < layout.frame_count else layout.frames_end
+        scaled, remainder = divmod(end - start, table.scale)
+        if remainder or not 0 < scaled < 1 << (8 * table.width):
+            return None
+        result.extend(scaled.to_bytes(table.width, "big"))
+        start = end
+    return bytes(result)
+
+
+def find_tlen(data: bytes, audio_start: int) -> TlenFrame | None:
+    """The ID3v2.3/2.4 TLEN frame of the tag in front of the audio, if any."""
+
+    if audio_start < 10 or not data.startswith(b"ID3"):
+        return None
+    major, flags = data[3], data[5]
+    if major not in {3, 4}:
+        return None
+    position = 10
+    tag_end = 10 + ((data[6] << 21) | (data[7] << 14) | (data[8] << 7) | data[9])
+    patchable_tag = not flags & 0x80 and not flags & 0x10
+    if flags & 0x40:  # an extended header
+        if position + 4 > tag_end:
+            return None
+        raw = data[position : position + 4]
+        extended = (
+            (raw[0] << 21) | (raw[1] << 14) | (raw[2] << 7) | raw[3]
+            if major == 4
+            else int.from_bytes(raw, "big") + 4
+        )
+        position += extended
+    found: TlenFrame | None = None
+    while position + 10 <= tag_end:
+        frame_id = data[position : position + 4]
+        if not frame_id.strip(b"\x00"):
+            break  # the padding
+        if not all(48 <= c <= 57 or 65 <= c <= 90 for c in frame_id):
+            return None
+        raw_size = data[position + 4 : position + 8]
+        size = (
+            (raw_size[0] << 21) | (raw_size[1] << 14) | (raw_size[2] << 7) | raw_size[3]
+            if major == 4
+            else int.from_bytes(raw_size, "big")
+        )
+        if size <= 0 or position + 10 + size > tag_end:
+            return None
+        if frame_id == b"TLEN" and found is None:
+            frame_flags = data[position + 8 : position + 10]
+            body = data[position + 10 : position + 10 + size]
+            found = TlenFrame(
+                offset=position,
+                size=10 + size,
+                milliseconds=_tlen_value(body),
+                patchable=patchable_tag and frame_flags == b"\x00\x00",
+            )
+        position += 10 + size
+    if found is None:
+        return None
+    padding_is_zero = not data[position:tag_end].strip(b"\x00")
+    return TlenFrame(
+        offset=found.offset,
+        size=found.size,
+        milliseconds=found.milliseconds,
+        patchable=found.patchable and padding_is_zero,
+        frames_end=position,
+    )
+
+
+def _tlen_value(body: bytes) -> int | None:
+    if not body:
+        return None
+    encoding, text = body[0], body[1:]
+    try:
+        if encoding in {1, 2}:
+            value = text.decode("utf-16" if encoding == 1 else "utf-16-be")
+        else:
+            value = text.decode("latin-1")
+    except UnicodeDecodeError:
+        return None
+    digits = value.strip("\x00").strip()
+    return int(digits) if digits.isdigit() else None
+
+
+def read_layout(data: bytes) -> MpegStreamLayout | None:
+    """Walk the stream: tags, junk, the VBR frame and every complete audio frame (or None)."""
+
+    audio_start = id3v2_end(data)
+    audio_end = trailer_start(data)
+    if audio_end <= audio_start:
+        return None
+    first = _confirmed_sync(data, audio_start, audio_end)
+    if first is None:
+        return None
+    header = parse_frame_header(data, first)
+    if header is None or header.layer != 3:
+        return None
+    vbr = _vbr_frame(data, first, header)
+    frames_start = first + header.length if vbr is not None and vbr.skipped_by_decoders else first
+    signature = header.signature
+    offsets: list[int] = []
+    crc_patches: list[tuple[int, bytes]] = []
+    bitrates: set[int] = set()
+    gap = 0
+    position = frames_start
+    truncated = False
+    while position + 4 <= audio_end:
+        current = parse_frame_header(data, position)
+        if (
+            current is not None
+            and current.signature == signature
+            and current.layer == 3
+            and position + current.length <= audio_end
+        ):
+            offsets.append(position)
+            bitrates.add(current.kbps)
+            if not data[position + 1] & 1:
+                side_end = position + 6 + _side_info_size(current)
+                if side_end > position + current.length:
+                    return None
+                checksum = _mpeg_checksum(
+                    data[position + 2 : position + 4] + data[position + 6 : side_end]
+                )
+                if data[position + 4 : position + 6] != checksum:
+                    crc_patches.append((position + 4, checksum))
+            position += current.length
+            continue
+        resume = _confirmed_sync(data, position + 1, audio_end, signature=signature)
+        if resume is None:
+            truncated = (
+                current is not None
+                and current.signature == signature
+                and position + current.length > audio_end
+            )
+            break
+        gap += resume - position
+        position = resume
+    if len(offsets) < 2:
+        return None
+    first_audio = parse_frame_header(data, offsets[0])
+    xing = 4 + _side_info_size(header)
+    lame_leftover = vbr is None and data[first + xing : first + xing + 4] in _GAPLESS_ENCODERS
+    junk = data[audio_start:first]
+    return MpegStreamLayout(
+        size=len(data),
+        audio_start=audio_start,
+        audio_end=audio_end,
+        first_frame=first,
+        vbr=vbr,
+        frames_start=frames_start,
+        frames_end=position,
+        frame_offsets=tuple(offsets),
+        samples_per_frame=header.samples,
+        sample_rate=header.sample_rate,
+        channel_mode=header.channel_mode,
+        bitrates=frozenset(bitrates),
+        gap_bytes=gap,
+        header_bytes=bytes(data[offsets[0] : offsets[0] + 4])
+        if first_audio is not None
+        else bytes(data[first : first + 4]),
+        lame_leftover=lame_leftover,
+        truncated_final_frame=truncated,
+        tlen=find_tlen(data, audio_start),
+        leading_tag_block=any(marker in junk for marker in (b"ID3", b"APETAGEX", b"TAG")),
+        leading_junk_nonzero=any(junk),
+        mpeg_crc_patches=tuple(crc_patches),
+    )
+
+
+def reader_view(data: bytes) -> ReaderView:
+    """What Mutagen reads from the bytes (length, bit rate, sample rate); None where it cannot."""
+
+    from mutagen.mp3 import MP3
+
+    try:
+        info = cast(Any, MP3)(fileobj=io.BytesIO(data)).info
+    except Exception:
+        return ReaderView(None, None, None)
+    length = float(getattr(info, "length", 0) or 0)
+    bitrate = int(getattr(info, "bitrate", 0) or 0)
+    rate = int(getattr(info, "sample_rate", 0) or 0)
+    return ReaderView(length or None, bitrate or None, rate or None)
+
+
+# -- diagnosis -------------------------------------------------------------------------------
+
+
+def diagnose(
+    layout: MpegStreamLayout,
+    reader: ReaderView,
+    *,
+    decoded_seconds: float | None = None,
+    repair_checksums: bool = True,
+) -> Diagnosis:
+    """What is wrong with the header (``problems``) or why it is left alone (``refusal``).
+
+    ``decoded_seconds`` (the decoded length, when known) settles the TLEN check; otherwise the
+    counted frames do.
+    """
+
+    problems: list[str] = []
+    counted = layout.seconds
+    vbr = layout.vbr
+    complete_stream = layout.complete_stream
+    if complete_stream and layout.audio_start and layout.leading_junk_nonzero:
+        problems.append("leading_junk")
+    if vbr is None or not vbr.skipped_by_decoders:
+        if layout.variable_bitrate:
+            problems.append("vbr_header_missing")
+        if vbr is not None:
+            problems.append("vbr_header_incomplete")
+    else:
+        if not vbr.frames or not vbr.byte_count:
+            problems.append("vbr_header_incomplete")
+        if vbr.frames and abs(vbr.frames - layout.frame_count) > (0 if vbr.kind == "VBRI" else 1):
+            problems.append("vbr_header_frames_wrong")
+        if vbr.byte_count:
+            stream_bytes = layout.stream_bytes
+            if complete_stream and vbr.kind in {"Xing", "Info"}:
+                # Accept byte counts starting at the header frame or at the first audio frame.
+                wrong_bytes = vbr.byte_count not in (stream_bytes, stream_bytes - vbr.length)
+            elif vbr.kind == "VBRI":
+                wrong_bytes = vbr.byte_count != stream_bytes
+            else:
+                wrong_bytes = abs(vbr.byte_count - stream_bytes) > max(4096, stream_bytes // 100)
+            if wrong_bytes:
+                problems.append("vbr_header_bytes_wrong")
+    if vbr is not None and vbr.kind == "VBRI":
+        table = vbr.vbri_seek
+        if table is None or table.data != _updated_vbri_table(layout, table):
+            problems.append("vbri_seek_table_wrong")
+    if (
+        reader.seconds is None
+        or abs(reader.seconds - counted) > LENGTH_TOLERANCE_SECONDS
+        or not reader.bitrate
+        or reader.sample_rate != layout.sample_rate
+    ):
+        problems.append("header_misread")
+    length_ms = round((decoded_seconds if decoded_seconds else counted) * 1000)
+    if layout.tlen is not None and (
+        layout.tlen.milliseconds is None
+        or abs(layout.tlen.milliseconds - length_ms) > TLEN_TOLERANCE_MS
+    ):
+        problems.append("tlen_wrong")
+    if repair_checksums and layout.mpeg_crc_patches:
+        problems.append(_MPEG_CHECKSUM_PROBLEM)
+    refusal = _refusal(layout, repair_checksums=repair_checksums)
+    return Diagnosis(problems=tuple(dict.fromkeys(problems)), refusal=refusal, reader=reader)
+
+
+def _refusal(layout: MpegStreamLayout, *, repair_checksums: bool) -> str | None:
+    vbr = layout.vbr
+    if layout.leading_tag_block:
+        return "tag_block_before_audio"
+    if vbr is not None and vbr.kind == "VBRI":
+        if not layout.complete_stream:
+            return "vbri_incomplete_stream"
+        if (
+            not vbr.skipped_by_decoders
+            or vbr.vbri_seek is None
+            or _updated_vbri_table(layout, vbr.vbri_seek) is None
+            or layout.stream_bytes > 0xFFFF_FFFF
+        ):
+            return "vbri_layout"
+    if repair_checksums and layout.mpeg_crc_patches and not layout.complete_stream:
+        return "mpeg_crc_incomplete_stream"
+    if vbr is None or not vbr.skipped_by_decoders:
+        return None
+    actual = layout.stream_bytes
+    if vbr.byte_count and not (vbr.kind == "VBRI" and vbr.byte_count == actual - vbr.length):
+        if vbr.byte_count > actual * (1 + CLAIM_TOLERANCE):
+            return "header_claims_longer_stream"
+        if vbr.byte_count < actual * (1 - CLAIM_TOLERANCE):
+            return "header_claims_shorter_stream"
+    if vbr.frames and (not vbr.byte_count or vbr.kind == "VBRI"):
+        drift = layout.frame_count * CLAIM_TOLERANCE
+        if vbr.kind == "VBRI":
+            drift = max(1, drift)
+        if vbr.frames > layout.frame_count + drift:
+            return "header_claims_longer_stream"
+        if vbr.frames < layout.frame_count - drift:
+            return "header_claims_shorter_stream"
+    if vbr.gapless:
+        if vbr.frames is not None and vbr.frames != layout.frame_count:
+            return "gapless_frame_count"
+        if vbr.kind == "VBRI" or vbr.flags is None or vbr.flags & 0x3 != 0x3:
+            return "vbr_header_layout"
+    return None
+
+
+# -- rebuilding ------------------------------------------------------------------------------
+
+
+def _frame_length(version_bits: int, kbps: int, sample_rate: int) -> int:
+    mpeg1 = version_bits == 3
+    return (144 if mpeg1 else 72) * kbps * 1000 // sample_rate
+
+
+def _bitrate_table(version_bits: int) -> tuple[int, ...]:
+    if version_bits == 3:
+        return (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+    return (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+
+
+def seek_table(offsets: Sequence[int], total_bytes: int) -> bytes:
+    """The Xing seek table: for each percent of the frames, its byte position out of 256."""
+
+    count = len(offsets)
+    table = bytearray()
+    previous = 0
+    for percent in range(_TOC_ENTRIES):
+        index = min(count - 1, percent * count // _TOC_ENTRIES)
+        value = min(255, offsets[index] * 256 // max(1, total_bytes))
+        value = max(value, previous)
+        table.append(value)
+        previous = value
+    return bytes(table)
+
+
+def build_xing_frame(
+    header_bytes: bytes,
+    *,
+    kind: Literal["Xing", "Info"],
+    frames: int,
+    stream_bytes_after: int,
+    audio_offsets: Sequence[int],
+) -> bytes:
+    """A silent Layer III frame carrying a Xing/Info header with frames, bytes and a seek table.
+
+    ``header_bytes`` is the first audio frame's header (its version, sample rate and channel
+    mode are kept); ``stream_bytes_after`` the bytes from the first audio frame to the trailer
+    tags; ``audio_offsets`` each audio frame's position relative to the first one.
+    """
+
+    header = parse_frame_header(header_bytes, 0)
+    if header is None or header.layer != 3:
+        raise HeaderRepairError("The stream's first frame is not Layer III.", code="not_layer_3")
+    side = _side_info_size(header)
+    needed = 4 + side + 8 + 8 + _TOC_ENTRIES
+    table = _bitrate_table(header.version_bits)
+    index = next(
+        (
+            position
+            for position in _BITRATE_INDEXES
+            if _frame_length(header.version_bits, table[position - 1], header.sample_rate) >= needed
+        ),
+        None,
+    )
+    if index is None:  # pragma: no cover - every sample rate fits a 160 kb/s frame
+        raise HeaderRepairError("No frame size fits the header.", code="no_frame_size")
+    length = _frame_length(header.version_bits, table[index - 1], header.sample_rate)
+    second = 0xE0 | (header.version_bits << 3) | (0b01 << 1) | 0x01  # Layer III, no CRC
+    sample_index = (header_bytes[2] >> 2) & 0x03
+    third = (index << 4) | (sample_index << 2)
+    fourth = (header_bytes[3] & 0xC0) | (header_bytes[3] & 0x0F)  # mode, no mode extension
+    total = length + stream_bytes_after
+    toc = seek_table([length + offset for offset in audio_offsets], total)
+    body = bytearray(length)
+    body[0:4] = bytes((0xFF, second, third, fourth))
+    position = 4 + side
+    body[position : position + 4] = kind.encode("ascii")
+    body[position + 4 : position + 8] = _XING_FLAGS.to_bytes(4, "big")
+    body[position + 8 : position + 12] = frames.to_bytes(4, "big")
+    body[position + 12 : position + 16] = total.to_bytes(4, "big")
+    body[position + 16 : position + 16 + _TOC_ENTRIES] = toc
+    return bytes(body)
+
+
+def _crc16_arc(data: bytes) -> int:
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc >> 1) ^ 0xA001 if crc & 1 else crc >> 1
+    return crc
+
+
+def _mpeg_crc_table() -> tuple[int, ...]:
+    table = []
+    for byte in range(256):
+        crc = byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ (0x8005 if crc & 0x8000 else 0)) & 0xFFFF
+        table.append(crc)
+    return tuple(table)
+
+
+_MPEG_CRC_TABLE: Final = _mpeg_crc_table()
+
+
+def _mpeg_checksum(header_and_side_info: bytes) -> bytes:
+    """Unreflected MPEG CRC-16, distinct from the LAME tag's reflected CRC."""
+    crc = 0xFFFF
+    for byte in header_and_side_info:
+        crc = ((crc << 8) & 0xFFFF) ^ _MPEG_CRC_TABLE[(crc >> 8) ^ byte]
+    return crc.to_bytes(2, "big")
+
+
+def _patch_vbri_frame(data: bytes, layout: MpegStreamLayout, vbr: VbrFrame) -> bytes:
+    table = vbr.vbri_seek
+    if table is None or (new_table := _updated_vbri_table(layout, table)) is None:
+        raise HeaderRepairError(REFUSAL_TEXT["vbri_layout"], code="vbri_layout")
+    frame = bytearray(data[vbr.offset : vbr.offset + vbr.length])
+    struct.pack_into(">II", frame, _VBRI_COUNTS, layout.stream_bytes, layout.frame_count)
+    frame[_VBRI_TABLE : _VBRI_TABLE + len(new_table)] = new_table
+    return bytes(frame)
+
+
+def patch_vbr_frame(
+    frame: bytes,
+    header: FrameHeader,
+    *,
+    frames: int,
+    total_bytes: int,
+    toc: bytes,
+) -> bytes:
+    """Set an existing Xing/Info frame's frame count, byte count and seek table in place.
+
+    The LAME tag keeps its bytes; its CRC (over the frame up to the CRC) is recomputed when it
+    was valid before.
+    """
+
+    xing = 4 + _side_info_size(header)
+    flags = int.from_bytes(frame[xing + 4 : xing + 8], "big")
+    if flags & 0x3 != 0x3:
+        raise HeaderRepairError("The VBR header lacks frame or byte fields.", code="vbr_layout")
+    patched = bytearray(frame)
+    position = xing + 8
+    patched[position : position + 4] = frames.to_bytes(4, "big")
+    patched[position + 4 : position + 8] = total_bytes.to_bytes(4, "big")
+    position += 8
+    if flags & 0x4:
+        patched[position : position + _TOC_ENTRIES] = toc
+        position += _TOC_ENTRIES
+    if flags & 0x8:
+        position += 4
+    lame = position
+    crc_at = lame + 34
+    if frame[lame : lame + 4] in _GAPLESS_ENCODERS and crc_at + 2 <= len(frame):
+        stored = int.from_bytes(frame[crc_at : crc_at + 2], "big")
+        if _crc16_arc(frame[:crc_at]) == stored:
+            patched[crc_at : crc_at + 2] = _crc16_arc(bytes(patched[:crc_at])).to_bytes(2, "big")
+    return bytes(patched)
+
+
+def _patched_tag(data: bytes, layout: MpegStreamLayout, milliseconds: int) -> bytes:
+    """The ID3v2 tag with its TLEN frame set to ``milliseconds`` (same total size when the
+    padding allows; otherwise the tag grows)."""
+
+    tlen = layout.tlen
+    tag = data[: layout.audio_start]
+    if tlen is None or not tlen.patchable:
+        return tag
+    major = data[3]
+    text = str(milliseconds).encode("latin-1")
+    body = b"\x00" + text
+    size = len(body)
+    size_field = (
+        bytes(((size >> 21) & 0x7F, (size >> 14) & 0x7F, (size >> 7) & 0x7F, size & 0x7F))
+        if major == 4
+        else size.to_bytes(4, "big")
+    )
+    frame = b"TLEN" + size_field + b"\x00\x00" + body
+    before = tag[: tlen.offset]
+    frames_after = tag[tlen.offset + tlen.size : tlen.frames_end]
+    padding = len(tag) - tlen.frames_end
+    delta = len(frame) - tlen.size
+    if delta <= padding:
+        return before + frame + frames_after + b"\x00" * (padding - delta)
+    rebuilt_body = (before + frame + frames_after)[10:]
+    new_size = len(rebuilt_body)
+    header = bytearray(tag[:10])
+    header[6:10] = bytes(
+        ((new_size >> 21) & 0x7F, (new_size >> 14) & 0x7F, (new_size >> 7) & 0x7F, new_size & 0x7F)
+    )
+    return bytes(header) + rebuilt_body
+
+
+def rebuild(
+    data: bytes,
+    layout: MpegStreamLayout,
+    *,
+    decoded_seconds: float | None = None,
+    repair_checksums: bool = True,
+) -> Rebuild:
+    """The repaired bytes (see the module); raises ``HeaderRepairError`` for a refused file."""
+
+    refusal = _refusal(layout, repair_checksums=repair_checksums)
+    if refusal is not None:
+        raise HeaderRepairError(REFUSAL_TEXT[refusal], code=refusal)
+    checksums = layout.mpeg_crc_patches if repair_checksums else ()
+    if checksums and diagnose(
+        layout, reader_view(data), decoded_seconds=decoded_seconds
+    ).problems == (_MPEG_CHECKSUM_PROBLEM,):
+        vbr = layout.vbr
+        tlen = None if layout.tlen is None else layout.tlen.milliseconds
+        rebuilt = Rebuild(
+            data=data,
+            header_kind=vbr.kind if vbr is not None else None,
+            header_action="unchanged",
+            header_frames=layout.frame_count,
+            header_bytes=layout.stream_bytes,
+            dropped_leading_bytes=0,
+            tlen_before_ms=tlen,
+            tlen_after_ms=tlen,
+            source_audio_from=layout.frames_start,
+            result_audio_from=layout.frames_start,
+        )
+    else:
+        rebuilt = _rebuild_duration(data, layout, decoded_seconds=decoded_seconds)
+    if not checksums:
+        return rebuilt
+    patched = bytearray(rebuilt.data)
+    shift = rebuilt.result_audio_from - rebuilt.source_audio_from
+    for offset, value in checksums:
+        patched[offset + shift : offset + shift + 2] = value
+    return replace(rebuilt, data=bytes(patched), mpeg_checksums_repaired=len(checksums))
+
+
+def _rebuild_duration(
+    data: bytes, layout: MpegStreamLayout, *, decoded_seconds: float | None
+) -> Rebuild:
+    frames = layout.frame_count
+    xing_kind: Literal["Xing", "Info"] = "Xing" if layout.variable_bitrate else "Info"
+    kind: Literal["Xing", "Info", "VBRI"] = xing_kind
+    length_ms = round((decoded_seconds if decoded_seconds else layout.seconds) * 1000)
+    tlen_before = None if layout.tlen is None else layout.tlen.milliseconds
+    tag = data[: layout.audio_start]
+    tlen_after = tlen_before
+    notes: list[str] = []
+    if layout.tlen is not None and (
+        tlen_before is None or abs(tlen_before - length_ms) > TLEN_TOLERANCE_MS
+    ):
+        if layout.tlen.patchable:
+            tag = _patched_tag(data, layout, length_ms)
+            tlen_after = length_ms
+        else:
+            notes.append("The TLEN frame uses frame flags or an unsynchronised tag; it is kept.")
+    vbr = layout.vbr
+    first_audio = layout.frame_offsets[0]
+    if vbr is not None and vbr.kind == "VBRI":
+        frame = _patch_vbri_frame(data, layout, vbr)
+        source_from = vbr.offset + vbr.length
+        result = tag + frame + data[source_from:]
+        action: Literal["inserted", "replaced", "patched"] = "patched"
+        header_bytes_total = layout.stream_bytes
+        kind = vbr.kind
+    elif vbr is not None and vbr.skipped_by_decoders and vbr.gapless:
+        header = parse_frame_header(data, vbr.offset)
+        if header is None:  # pragma: no cover - read_layout parsed it
+            raise HeaderRepairError("The VBR frame no longer parses.", code="vbr_layout")
+        total = layout.audio_end - vbr.offset
+        toc = seek_table([offset - vbr.offset for offset in layout.frame_offsets], total)
+        frame = patch_vbr_frame(
+            data[vbr.offset : vbr.offset + vbr.length],
+            header,
+            frames=frames,
+            total_bytes=total,
+            toc=toc,
+        )
+        result = tag + frame + data[vbr.offset + vbr.length :]
+        action = "patched"
+        source_from = vbr.offset + vbr.length
+        header_bytes_total = total
+        kind = vbr.kind
+    else:
+        source_from = (
+            vbr.offset + vbr.length
+            if vbr is not None and vbr.skipped_by_decoders
+            else layout.first_frame
+        )
+        if source_from != first_audio:
+            # Only possible when the kept first frame is not the first audio frame.
+            raise HeaderRepairError(
+                "The audio does not start where the header would go.", code="vbr_layout"
+            )
+        frame = build_xing_frame(
+            layout.header_bytes,
+            kind=xing_kind,
+            frames=frames,
+            stream_bytes_after=layout.audio_end - source_from,
+            audio_offsets=[offset - source_from for offset in layout.frame_offsets],
+        )
+        result = tag + frame + data[source_from:]
+        action = "replaced" if vbr is not None and vbr.skipped_by_decoders else "inserted"
+        header_bytes_total = len(frame) + layout.audio_end - source_from
+    dropped = layout.leading_junk
+    return Rebuild(
+        data=result,
+        header_kind=kind,
+        header_action=action,
+        header_frames=frames,
+        header_bytes=header_bytes_total,
+        dropped_leading_bytes=dropped,
+        tlen_before_ms=tlen_before,
+        tlen_after_ms=tlen_after,
+        source_audio_from=source_from,
+        result_audio_from=len(tag) + len(frame),
+        notes=tuple(notes),
+    )
+
+
+def verify_rebuild(source: bytes, layout: MpegStreamLayout, rebuilt: Rebuild) -> dict[str, Any]:
+    """Verify audio bytes outside the planned checksums, counts and resulting reader length."""
+
+    checks: dict[str, bool] = {}
+    data = rebuilt.data
+    after = read_layout(data)
+    checks["layout_reads"] = after is not None
+    if rebuilt.mpeg_checksums_repaired:
+        checks["audio_bytes_except_checksums_identical"] = _verify_checksum_patches(
+            source, layout, rebuilt
+        )
+        checks["mpeg_checksums_match"] = after is not None and not after.mpeg_crc_patches
+    else:
+        checks["audio_bytes_identical"] = (
+            source[rebuilt.source_audio_from :] == data[rebuilt.result_audio_from :]
+        )
+    if after is not None:
+        checks["same_frames"] = after.frame_count == layout.frame_count
+        checks["audio_start_verified"] = (
+            rebuilt.source_audio_from == layout.frames_start
+            and rebuilt.result_audio_from == after.frames_start
+        )
+        if rebuilt.header_action == "unchanged":
+            checks["prefix_identical"] = source[: layout.frames_start] == data[: after.frames_start]
+        else:
+            checks["header_counts_frames"] = (
+                after.vbr is not None
+                and after.vbr.skipped_by_decoders
+                and after.vbr.frames == layout.frame_count
+            )
+            checks["header_counts_bytes"] = (
+                after.vbr is not None and after.vbr.byte_count == rebuilt.header_bytes
+            )
+            checks["leading_junk_removed"] = after.leading_junk == 0
+            if (vbr := layout.vbr) is not None and vbr.kind == "VBRI":
+                checks["vbri_frame_verified"] = (
+                    after.vbr is not None
+                    and after.vbr.kind == "VBRI"
+                    and data[after.vbr.offset : after.frames_start]
+                    == _patch_vbri_frame(source, layout, vbr)
+                )
+    reader = reader_view(data)
+    checks["reader_length"] = (
+        reader.seconds is not None
+        and abs(reader.seconds - layout.seconds) <= LENGTH_TOLERANCE_SECONDS
+    )
+    checks["reader_bitrate"] = bool(reader.bitrate)
+    checks["reader_sample_rate"] = reader.sample_rate == layout.sample_rate
+    return {
+        "verified": all(checks.values()),
+        "checks": checks,
+        "reader_after": reader.document(),
+    }
+
+
+def _verify_checksum_patches(source: bytes, layout: MpegStreamLayout, rebuilt: Rebuild) -> bool:
+    if rebuilt.mpeg_checksums_repaired != len(layout.mpeg_crc_patches):
+        return False
+    before = memoryview(source)
+    after = memoryview(rebuilt.data)
+    position = rebuilt.source_audio_from
+    shift = rebuilt.result_audio_from - position
+    for offset, checksum in layout.mpeg_crc_patches:
+        if offset < position or before[position:offset] != after[position + shift : offset + shift]:
+            return False
+        if after[offset + shift : offset + shift + 2] != checksum:
+            return False
+        position = offset + 2
+    return before[position:] == after[position + shift :]
+
+
+__all__ = [
+    "CLAIM_TOLERANCE",
+    "LENGTH_TOLERANCE_SECONDS",
+    "PROBLEM_TEXT",
+    "REFUSAL_TEXT",
+    "TLEN_TOLERANCE_MS",
+    "Diagnosis",
+    "HeaderRepairError",
+    "MpegStreamLayout",
+    "ReaderView",
+    "Rebuild",
+    "TlenFrame",
+    "VbrFrame",
+    "build_xing_frame",
+    "diagnose",
+    "find_tlen",
+    "id3v2_end",
+    "patch_vbr_frame",
+    "read_layout",
+    "reader_view",
+    "rebuild",
+    "seek_table",
+    "trailer_start",
+    "verify_rebuild",
+]

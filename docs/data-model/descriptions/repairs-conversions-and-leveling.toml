@@ -1,0 +1,437 @@
+[area]
+title = "Repairs, conversions and leveling"
+order = 70
+summary = "The journals, plans and receipts of audio repairs, format conversions and audio leveling, with what Undo needs for each."
+introduction = """
+These tables record the tools that change a file's audio or container rather than its tags: repairs of damaged or wrongly wrapped files, conversions between formats, and audio leveling. They share one pattern. A preview binds the exact plan to a confirmation id, and then each file becomes an entry of append-only events, from the intent to the published file, with the original kept in managed recovery for Undo.
+
+When a converted file is named in an `.m3u` or `.m3u8` playlist inside the library, a playlist checkpoint stores the exact playlist edits before the original leaves its name, so a crash can be finished or reversed. The truncated-frame repair keeps a receipt instead of events, holding the few bytes it trimmed.
+"""
+
+[[area.links]]
+parent = "operation_runs"
+child = "format_conversion_events"
+label = "run_id"
+
+[[area.links]]
+parent = "format_conversion_plans"
+child = "format_conversion_events"
+label = "claimed_run"
+
+[[area.links]]
+parent = "audio_leveling_album_batches"
+child = "format_conversion_events"
+label = "operation_ids"
+
+[[area.links]]
+parent = "audio_leveling_plans"
+child = "audio_leveling_album_batches"
+label = "claimed_run"
+
+[[area.links]]
+parent = "operation_runs"
+child = "audio_repair_events"
+label = "run_id"
+
+[[area.links]]
+parent = "inventory_records"
+child = "audio_repair_receipts"
+label = "inventory_record_id"
+
+# ---- audio repairs ----
+
+[tables.audio_repair_events]
+purpose = """
+One row per step of a lossless audio repair: a corrected MP3 duration header, a rebuilt FLAC, or a file's audio taken from a better backup copy under its own tags. Each repaired file is one entry of several events, from `STARTED` to `REPAIRED` or `FAILED`, and an Undo adds `UNDONE`.
+"""
+details = [
+    "Append-only: triggers refuse every update and delete, and an insert that skips a number, changes the entry's run or path, or makes a step the repair does not allow.",
+    "The repaired copy is written and verified beside the original first; the original then moves to managed recovery, byte-verified, and is never deleted.",
+    "When the repaired file cannot take the name and the original cannot go back either (another file holds the name), a second `ORIGINAL_RECOVERED` says why in plain words. The entry stays open, and Undo puts the original back once the name is free.",
+    "Undo puts the original back and moves the repaired file, unchanged since, to managed recovery. A failed Undo can be tried again.",
+]
+written_by = ["repairs", "full-auto", "undo"]
+read_by = ["history", "undo", "library-views", "playlists", "plex-sync"]
+retention = "Kept for good: the journal is append-only, and an entry's Undo needs its events."
+
+[tables.audio_repair_events.columns]
+sequence = "The event's number in the whole journal, rising with every event; it orders the events of all repairs."
+repair_id = "The repair's id (32 hexadecimal characters), shared by every event of one file's repair and its Undo."
+event_index = "The event's position within its repair: 1, 2, 3 with no gaps. The first event is always `STARTED`."
+event_type = "The step: `STARTED` (the intent, with the source's size, time and SHA-256), `STAGED` (the repaired copy written beside the original and verified), `ORIGINAL_RECOVERED` (the original in managed recovery, byte-verified; a second one says why it stays there), `REPAIRED` (the repaired file has the name), `FAILED` (nothing changed; a moved original was put back), `UNDONE` (the original is back) or `UNDO_FAILED` (the Undo failed and can be tried again)."
+run_id = "The operation run that made the repair (32 hexadecimal characters); every event of one repair has the same run."
+source_path = "The file's full path when the repair started; the same for every event of the repair."
+payload_document = "The event's message and details, as a JSON object."
+occurred_at = "When the event was recorded, in UTC."
+
+[tables.audio_repair_events.documents.payload_document]
+message = "A short sentence for History, at most 4,096 characters."
+"details.kind" = "On `STARTED`: `duration_header` (a corrected MP3 length header), `flac_rebuild` (a FLAC decoded and encoded again) or `backup_replacement` (the audio of a better backup copy)."
+"details.size_bytes" = "On `STARTED`, the source's size in bytes; on `REPAIRED`, the repaired file's."
+"details.modified_time_ns" = "On `STARTED`, the source's modification time in nanoseconds since 1970."
+"details.sha256" = "On `STARTED`, the SHA-256 of the source's bytes; on `REPAIRED`, of the repaired file's."
+"details.plan" = "On `STARTED`, the previewed plan for this file."
+"details.recovery_root" = "On `STARTED`, the managed recovery folder for this kind of repair."
+"details.staged_path" = "The repaired copy's hidden name beside the original, with `details.staged_sha256` and `details.staged_size_bytes`."
+"details.recovery_path" = "Where the original is in managed recovery, with `details.recovery_sha256`, its verified SHA-256."
+"details.original_sha256" = "On `REPAIRED`, the SHA-256 the original had."
+"details.registration" = "On `REPAIRED`, how the Library row was updated: the track keeps its row, evidence and decisions, and its facts and fingerprint are read again."
+"details.code" = "On `FAILED`, why: for example `source_changed` (the file changed after the preview) or `verification_failed`."
+"details.kept_in_recovery" = "On the second `ORIGINAL_RECOVERED`, why the original stays in recovery: `name_taken` (another file holds the name) or `restore_failed` (it could not be put back at its free name). `details.problem` holds the technical words and `details.rollback` what the put-back attempt found."
+"details.restored_path" = "On `UNDONE`, the path the original was restored to, with `details.restored_sha256`."
+
+[tables.audio_repair_receipts]
+purpose = """
+One row per truncated final frame repair: an MP3 whose last MPEG frame was cut short (at most one frame, about 26 ms of sound no player could play) had that partial frame trimmed. The receipt holds the file's exact identity before and after, and what Undo needs to put the original back.
+"""
+details = [
+    "`removed_data` keeps only the trimmed bytes: at most 8,192, one partial frame, never a track's audio. Undo rebuilds the original from the repaired file and these bytes, checked against both SHA-256 values, whatever **Backup strategy** says.",
+    "Older receipts, from before the trimmed bytes were kept, have no `removed_data` and need their kept full-file backup for Undo.",
+    "The receipt is written before the trim moves anything, as `pending`, and finished after the swap. A stop in the middle leaves it pending; the next start (Recover interrupted work) or Undo settles it from its own evidence: finished when the repaired bytes are at the name, rolled back when the original is there (put back first from the private folder when the name is free). When that proves neither, it stays pending. An Undo's own swap is recorded the same way, as `undo_pending`.",
+    "One receipt of a file is open (`pending` or `undo_pending`) at a time, and a swap belongs to one receipt: when another finished repair made it, a trim that can't show it moved the original aside is rolled back.",
+    "`projection_pending` marks a settled receipt whose Library row has not followed the file. The next start retries it: the row keeps its evidence only when the file's bytes are the receipt's, the name still holds that very file, and the row still knows the file the receipt recorded; the backup is released only after an audit that judged the file. When the row knows another file, the backup stays.",
+    "A row changes only as its state moves on: an open receipt is finished, rolled back or undone, its projection is done, its backup reference is cleared when the backup is released, and Undo sets `undone_at`.",
+    "Readers of finished repairs (History, the repair chain of an Apply, the tranche checks) read `done` receipts only.",
+]
+written_by = ["repairs", "full-auto", "duplicates", "undo"]
+read_by = ["undo", "history", "identification", "tranche", "plex-sync", "library-views", "playlists"]
+retention = "Kept for good: nothing removes a receipt. An undone repair keeps its receipt with `undone_at` set. A downgrade below this version deletes rolled-back receipts (they changed nothing) and refuses while one is open or owes its projection."
+
+[tables.audio_repair_receipts.columns]
+operation_id = "The repair's id (32 hexadecimal characters); it also names the repair's backup folder."
+inventory_record_id = "The Library track the file belonged to when it was repaired; empty when the file had no Library row. There is no foreign key, so the receipt outlives the row."
+path = "The file's full path when it was repaired."
+repair_kind = "What was repaired. Only `truncated_final_frame`, a partial last MPEG frame, today."
+removed_bytes = "How many bytes were trimmed from the end of the audio, before any ID3v1 or APEv2 tag at the end of the file."
+before_size = "The original file's size in bytes."
+before_sha256 = "The SHA-256 of the original file's bytes, as 64 hexadecimal characters."
+after_size = "The repaired file's size in bytes."
+after_sha256 = "The SHA-256 of the repaired file's bytes. Undo refuses when the file no longer has them."
+backup_path = "The full-file backup kept for Undo when **Backup strategy** is *Full file backup*; empty under *Database history only*, once the backup was released, and after Undo. A pending receipt always names its backup; a rolled-back one keeps it only when the file at the name is not proven to be the original."
+created_at = "When the repair was recorded, as ISO 8601 text in UTC."
+undone_at = "When the repair was undone (or, for a rolled-back receipt, settled), as ISO 8601 text in UTC; empty while the repair is in effect or pending."
+removed_offset = "Where the trimmed bytes began in the original file, as a byte offset; empty on older receipts."
+removed_data = "The trimmed bytes themselves (at most 8,192, one partial frame), so Undo can put them back; empty on older receipts."
+state = "Where the repair is: `pending` (recorded before the swap; it may or may not have taken the name), `done` (finished; every receipt from before 0.8.64), `rolled_back` (settled without the trim: the original is at its name, or the file the swap moved aside is back there; `undone_at` is set too) or `undo_pending` (an Undo's swap began; the repaired file or the original has the name)."
+projection_pending = "1 while the settled repair or Undo still owes its Library step (the row follows the file and the file is audited again), the deletion of the original its swap moved aside, or the release of its backup; else 0. The next start retries it."
+before_modified_time_ns = "The file's modification time before the trim, in nanoseconds since 1970; empty on receipts from before 0.8.64."
+after_modified_time_ns = "The repaired file's modification time before its last Undo began, in nanoseconds since 1970; empty until an Undo began."
+scan_generation = "The latest completed trim or Undo on this receipt, numbered across all receipts. Navidrome checks the index for changes since its last proven scan. Zero means no change since numbering began."
+
+[tables.riff_mp3_repair_events]
+purpose = """
+One row per step of repairing an MP3 whose audio sits inside a RIFF/WAVE container (a WAV wrapper) under an `.mp3` name, which players and ffmpeg refuse. The repair copies the ID3 tags and the MPEG frames byte for byte into a plain MP3, with no re-encoding. It is offered when **Damaged sources: RIFF-wrapped MP3s** allows it.
+"""
+details = [
+    "Append-only, with the same steps and guards as the audio repair journal: `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `REPAIRED`, or `FAILED`; Undo adds `UNDONE` or `UNDO_FAILED`. A second `ORIGINAL_RECOVERED` says why an original stays in recovery.",
+    "The staged MP3 must have the same frame count, duration, frame bytes and tags as the wrapped stream, and decode cleanly, before the original moves to managed recovery.",
+]
+written_by = ["repairs", "undo"]
+read_by = ["history", "undo", "library-views", "playlists", "plex-sync"]
+retention = "Kept for good: the journal is append-only, and an entry's Undo needs its events."
+
+[tables.riff_mp3_repair_events.columns]
+sequence = "The event's number in the whole journal, rising with every event."
+repair_id = "The repair's id (32 hexadecimal characters), shared by every event of one file's repair and its Undo."
+event_index = "The event's position within its repair: 1, 2, 3 with no gaps, starting with `STARTED`."
+event_type = "The step: `STARTED` (the intent, with the source's identity and layout), `STAGED` (the plain MP3 written beside it and checked), `ORIGINAL_RECOVERED` (the original in managed recovery), `REPAIRED` (the plain MP3 has the name), `FAILED` (nothing changed), `UNDONE` or `UNDO_FAILED` (can be tried again)."
+run_id = "The operation run that made the repair (32 hexadecimal characters)."
+source_path = "The file's full path when the repair started; the same for every event of the repair."
+payload_document = "The event's message and details, as a JSON object."
+occurred_at = "When the event was recorded, in UTC."
+
+[tables.riff_mp3_repair_events.documents.payload_document]
+message = "A short sentence for History, at most 4,096 characters."
+"details.size_bytes" = "On `STARTED`, the source's size in bytes, with `details.modified_time_ns` (nanoseconds since 1970) and `details.sha256`."
+"details.layout_key" = "On `STARTED`, the file's layout inside the wrapper: where the MPEG frames and the carried ID3v2 tag sit, and how many frames there are. It is checked again before the remux."
+"details.stream" = "On `STARTED`, the MPEG stream's facts: version, layer, sample rate and bit rate."
+"details.frame_count" = "On `STARTED`, how many MPEG frames the wrapped stream holds."
+"details.tags" = "On `STARTED`, the tags the file carries, which the plain MP3 must keep."
+"details.recovery_root" = "On `STARTED`, the managed recovery folder for these repairs."
+"details.staged_path" = "The plain MP3's hidden name beside the original, with its SHA-256."
+"details.recovery_path" = "Where the original is in managed recovery, with its verified SHA-256."
+"details.registration" = "On `REPAIRED`, how the Library row was updated; the track keeps its row and decisions."
+
+[tables.mp2_container_events]
+purpose = """
+One row per step of fixing an MPEG Layer II file that has an `.mp3` name, which the MP3 tag writer refuses. As **MPEG Layer II under .mp3** says, the file is converted to a real MP3 (Layer III) or, when that cannot be done, renamed to `.mp2`.
+"""
+details = [
+    "Append-only, with transition guards. A conversion goes `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `CONVERTED`; a rename goes `STARTED`, `RENAMED`. Either may end in `FAILED`, and Undo adds `UNDONE` or `UNDO_FAILED`. A second `ORIGINAL_RECOVERED` says why an original stays in recovery.",
+    "A rename is carried out by the file rename transaction, with its own journal entry, backup and playlist carry; this journal names that entry.",
+]
+written_by = ["repairs", "undo"]
+read_by = ["history", "undo", "library-views", "playlists", "plex-sync"]
+retention = "Kept for good: the journal is append-only, and an entry's Undo needs its events."
+
+[tables.mp2_container_events.columns]
+sequence = "The event's number in the whole journal, rising with every event."
+conversion_id = "The fix's id (32 hexadecimal characters), shared by every event of one file's conversion or rename and its Undo."
+event_index = "The event's position within its fix: 1, 2, 3 with no gaps, starting with `STARTED`."
+event_type = "The step: `STARTED`, `STAGED` (the Layer III copy encoded beside the file, with the same tag frames, and checked), `ORIGINAL_RECOVERED` (the original in managed recovery), `CONVERTED` (the MP3 has the name), `RENAMED` (the file was renamed to `.mp2` instead), `FAILED` (nothing changed), `UNDONE` or `UNDO_FAILED` (can be tried again)."
+run_id = "The operation run that made the fix (32 hexadecimal characters)."
+source_path = "The file's full path when the fix started; the same for every event of the fix."
+payload_document = "The event's message and details, as a JSON object."
+occurred_at = "When the event was recorded, in UTC."
+
+[tables.mp2_container_events.documents.payload_document]
+message = "A short sentence for History, at most 4,096 characters."
+"details.action" = "On `STARTED`: `convert` (to a real MP3) or `rename` (to `.mp2`)."
+"details.size_bytes" = "On `STARTED`, the source's size in bytes, with `details.modified_time_ns` (nanoseconds since 1970) and `details.sha256`."
+"details.stream" = "On `STARTED`, the Layer II stream's facts: version, layer, sample rate, channel mode and bit rate."
+"details.layer3" = "On `STARTED`, the planned MP3 encoding, such as its bit rate; empty for a rename."
+"details.rename_target" = "On `STARTED`, the `.mp2` name a rename gives the file."
+"details.recovery_root" = "On `STARTED`, the managed recovery folder for these conversions."
+"details.recovery_path" = "Where the original is in managed recovery, with its verified SHA-256."
+"details.filename_operation_id" = "On `RENAMED`, the file rename transaction's entry that renamed the file, with `details.fallback_reason` when a conversion was not possible."
+"details.registration" = "On `CONVERTED`, how the Library row was updated; the track keeps its row, path and decisions."
+
+# ---- lossless conversion ----
+
+[tables.lossless_conversion_events]
+purpose = """
+One row per step of converting a WAV or SHN file to FLAC, proven lossless: the FLAC must decode to exactly the same samples as the original. It runs from **Convert WAV and SHN to FLAC** in the Library, and Full Auto converts such files first when **Lossless conversion** is on. With **Converted originals** set to replace them, the original moves to managed recovery.
+"""
+details = [
+    "Append-only: triggers refuse updates and deletes, and an insert that breaks the allowed order of steps. An entry begins with `STARTED`, or with `BLOCKED` when nothing could start.",
+    "Startup recovery finishes a conversion that a crash stopped between two steps: it removes a staging copy, records a promotion that happened, or finds a recovery move that completed. An interrupted Undo becomes `UNDO_FAILED`, so it can be tried again.",
+    "When the conversion edits playlist files, a trigger refuses to retire the original, or to finish an Undo, without its playlist checkpoint.",
+]
+written_by = ["conversions", "full-auto", "undo", "recovery"]
+read_by = ["history", "undo", "recovery", "library-views", "playlists", "plex-sync"]
+retention = "Kept for good: the journal is append-only, and a conversion's Undo needs its events."
+
+[tables.lossless_conversion_events.columns]
+sequence = "The event's number in the whole journal, rising with every event; playlist checkpoints refer to it."
+operation_id = "The conversion's id (32 hexadecimal characters), shared by every event of one file's conversion and its Undo."
+event_index = "The event's position within its conversion: 1, 2, 3 with no gaps."
+event_type = "The step: `STARTED` (the intent), `BLOCKED` (not started: the file changed after the preview, or a file already has the FLAC name), `VERIFIED` (the staged FLAC decodes to the same audio, by MD5 and length, with the same rate, channels and bit depth), `PROMOTED` (the FLAC has its final name, verified again), `ORIGINAL_RECOVERY_INTENT` and `ORIGINAL_RECOVERED` (the original moving to, then in, managed recovery), `COMPLETED` (done; Undo available) or `FAILED` (the original is unchanged). Undo adds `UNDO_STARTED`, `ORIGINAL_RESTORED`, `FLAC_RECOVERED` (the FLAC moved to recovery), `UNDONE`, or `UNDO_FAILED` (can be tried again)."
+source_path = "The WAV or SHN file's full path; the same for every event of the conversion."
+payload_document = "The event's message and details, as a JSON object."
+occurred_at = "When the event was recorded, in UTC."
+
+[tables.lossless_conversion_events.documents.payload_document]
+message = "A short sentence for History, at most 4,096 characters."
+"details.target_path" = "The FLAC file's path, beside the original."
+"details.staging_path" = "On `STARTED`, the hidden name the FLAC is written under before it is verified."
+"details.format" = "On `STARTED`, the source format: `wav` or `shn`."
+"details.size_bytes" = "On `STARTED`, the source's size in bytes, with `details.modified_time_ns` (nanoseconds since 1970)."
+"details.sample_rate" = "On `STARTED`, the source's sample rate in hertz, with `details.channels`, `details.sample_bits` and `details.flac_bits` (the FLAC's bit depth)."
+"details.compression_level" = "On `STARTED`, the FLAC compression level used."
+"details.replace_originals" = "On `STARTED`, whether the original moves to managed recovery after the conversion."
+"details.recovery_directory" = "On `STARTED`, the managed recovery folder; empty when none is set."
+"details.vorbis_comments" = "On `STARTED`, the scalar title, artist, album, genre, date and track fields selected for the FLAC. Older entries record only the WAV INFO mapping. The original INFO values are in `details.info_tags`."
+"details.tags_to_copy" = "On `STARTED`, names of fields selected for transfer, including a front cover when present. Absent from older entries."
+"details.tag_plan_sha256" = "On `STARTED`, the digest of the confirmed mapping, including artwork and omissions. Absent from older entries."
+"details.playlist_source_sha256" = "On `STARTED`, present when playlist files that name the original will be edited: the SHA-256 the original must still have."
+"details.flac_sha256" = "On `PROMOTED`, the FLAC's SHA-256 at its final name, with `details.flac_size_bytes`."
+"details.recovery_path" = "Where the original is in managed recovery, with `details.recovery_sha256`."
+"details.outcome" = "On `BLOCKED`, `FAILED` and `COMPLETED`: what happened, such as `changed`, `collision`, `damaged_source`, `verification_failed` or `converted`."
+"details.recovered" = "True when startup recovery recorded the step after an interruption."
+
+[tables.lossless_conversion_playlist_checkpoints]
+purpose = """
+The exact playlist file edits that go with one lossless conversion, stored before the original leaves its name or before an Undo starts. When a converted file is listed in `.m3u` or `.m3u8` playlists inside the library, their entries are rewritten to the FLAC's name; this evidence lets the edits be finished or reversed after a crash.
+"""
+details = [
+    "Append-only: triggers refuse updates and deletes, and a checkpoint that does not match its conversion event.",
+    "A later conversion refuses a playlist that an unfinished conversion still holds evidence for.",
+]
+written_by = ["conversions", "undo", "playlists"]
+read_by = ["recovery", "undo", "conversions"]
+retention = "Kept for good, beside the conversion events it belongs to."
+
+[tables.lossless_conversion_playlist_checkpoints.columns]
+lossless_event_sequence = "The conversion event this evidence belongs to: its `ORIGINAL_RECOVERY_INTENT` or `UNDO_STARTED` event. One checkpoint per event."
+operation_id = "The conversion's id, as in `lossless_conversion_events.operation_id`."
+phase = "`ORIGINAL_RECOVERY_INTENT`: the edits that point the playlists at the FLAC; `UNDO_STARTED`: the edits that point them back at the original."
+evidence_document = "The playlist edits and their staged files, as a JSON object of at most 256 KiB."
+
+[tables.lossless_conversion_playlist_checkpoints.documents.evidence_document]
+edits = "One entry per playlist file to edit."
+"edits[].library_root" = "The library folder the playlist file is in, or the Kodi playlist folder that holds it directly; edits never reach outside it."
+"edits[].original.identity" = "The playlist file as it was: `path`, `size_bytes`, `modified_time_ns` and `sha256_hex`."
+"edits[].original.device" = "The playlist file's device and `inode` numbers, so a different file under the same name is refused."
+"edits[].updated_size" = "The edited playlist's size in bytes, with `updated_sha256`, as the preview showed them."
+"edits[].entries" = "The changed lines: each `line` number, the entry `before` and the entry `after`."
+"edits[].kodi" = "Only for a playlist in a Kodi device's playlist folder: the device (`device`) and its folder `mappings` (`local_root`, `server_root`), so its entries are read in Kodi's path form exactly as the preview read them. Never a user name or password."
+"swaps.operation_id" = "The conversion the staged playlist files belong to."
+"swaps.files" = "Per playlist file, the `before`, `staged` and `rollback` snapshots: the original, the edited copy waiting to replace it, and the copy that puts it back."
+
+# ---- format conversion ----
+
+[tables.format_conversion_events]
+purpose = """
+One row per step of the **Format conversion** tool converting a file (to FLAC, ALAC, WAV, AIFF, MP3, AAC, Opus or Ogg Vorbis), and of **Audio leveling** when it changes the audio itself. Each file is one entry: `STARTED`, `STAGED` (the new file written and verified, with a verified copy of the original in managed recovery), then `COMMITTED` when it is published.
+"""
+details = [
+    "Append-only: triggers refuse updates and deletes, and an insert that skips a number, changes the entry's run or path, or makes a step that is not allowed.",
+    "A conversion can place the new file beside the original, in a mirrored folder tree, in its place (the original then leaves the library for managed recovery) or outside the library as an export.",
+    "Startup recovery settles an entry a crash left at `STARTED` or `STAGED`, and an interrupted Undo; what it cannot settle safely becomes `RECOVERY_REQUIRED` and waits for you.",
+    "When the conversion edits playlist files, a trigger refuses to publish it, or to finish its Undo, without its playlist checkpoint.",
+]
+written_by = ["conversions", "leveling", "undo", "recovery"]
+read_by = ["history", "undo", "recovery", "scan", "library-views", "playlists", "plex-sync"]
+retention = "Kept for good: the journal is append-only, and an entry's Undo needs its events."
+
+[tables.format_conversion_events.columns]
+sequence = "The event's number in the whole journal, rising with every event; playlist checkpoints refer to it."
+conversion_id = "The entry's id (32 hexadecimal characters), shared by every event of one file's conversion or leveling write and its Undo."
+event_index = "The event's position within its entry: 1, 2, 3 with no gaps, starting with `STARTED`."
+event_type = "The step: `STARTED` (the intent), `STAGED` (the new file and the original's recovery copy written and verified), `COMMITTED` (published), `FAILED` (nothing published), `RECOVERY_REQUIRED` (an interruption that could not be settled safely), then for Undo `UNDO_STARTED`, `UNDONE`, or `UNDO_FAILED` (can be tried again)."
+run_id = "The operation run that wrote the entry (32 hexadecimal characters): the run that claimed the conversion or leveling plan."
+source_path = "The source file's full path; the same for every event of the entry."
+payload_document = "The event's message and details, as a JSON object."
+occurred_at = "When the event was recorded, in UTC."
+
+[tables.format_conversion_events.documents.payload_document]
+message = "A short sentence for History, at most 4,096 characters."
+"details.target" = "On `STARTED`, the new file's path."
+"details.recovery_root" = "On `STARTED`, the managed recovery folder."
+"details.backup" = "On `STARTED`, where the verified copy of the original goes in managed recovery; Undo restores from it."
+"details.retire_source" = "On `STARTED`, true when the new file takes the original's place and the original leaves the library."
+"details.enter_library" = "On `STARTED`, false for an export outside the library; true when the new file becomes a Library track."
+"details.source_bytes" = "On `STARTED`, the original's `size` in bytes and `sha256`."
+"details.write_kind" = "On `STARTED`, `audio_leveling` for an Audio leveling write; absent for a conversion."
+"details.playlist_bound" = "On `STARTED`, true when playlist files that name the original are edited with this conversion."
+"details.sha256" = "On `STAGED` and `COMMITTED`, the new file's proof: `sha256`, `size`, `modified_time_ns`, `device` and `inode`."
+"details.verification" = "On `STAGED` and `COMMITTED`, how the new file's audio was verified against the original, with `details.output_pcm_sha256`, the digest of its decoded audio."
+"details.output_true_peak_dbtp" = "On `STAGED` and `COMMITTED` of a leveling write, the leveled file's measured true peak in dBTP."
+"details.companions" = "On `STAGED` and `COMMITTED`, the proofs of companion files moved or copied with the track, such as its lyrics."
+
+[tables.format_conversion_plans]
+purpose = """
+One row per **Format conversion** preview you can confirm: the exact plan you saw, bound to a confirmation id. Running the conversion claims the plan once, so a preview cannot run twice or change after you confirmed it.
+"""
+details = [
+    "A trigger refuses every change except the one claim: the id, the plan and its time never change, and a claimed plan never passes to another run.",
+]
+written_by = ["conversions"]
+read_by = ["conversions"]
+retention = "An unclaimed plan older than one hour is removed the next time a preview is kept. A claimed plan is kept for good as the record of what its run was allowed to do."
+
+[tables.format_conversion_plans.columns]
+confirmation_id = "The confirmation id the preview returned (64 hexadecimal characters); running the conversion names it."
+plan_document = "The bound plan, as a JSON object of at most about 16 MB: the options, every previewed file with its target, the recovery folder, the tools and the playlist edits."
+created_at = "When the preview was kept, in whole seconds since 1970 (UTC). An unclaimed plan expires one hour later."
+claimed_run = "The operation run that used the plan (32 hexadecimal characters); empty until the conversion runs."
+
+[tables.format_conversion_plans.documents.plan_document]
+"options.target" = "The format to convert to: `flac`, `alac`, `wav`, `aiff`, `mp3`, `aac`, `opus` or `ogg_vorbis`."
+"options.quality" = "The encoder quality, with `options.bitrate_kbps` (kilobits per second) and `options.mp3_preset` where the format uses them."
+"options.sample_rate_cap_hz" = "The highest sample rate to keep, in hertz, with `options.sample_bits_cap`, the highest bit depth; empty keeps the source's."
+"preview.items" = "Every previewed file: its `source`, `target`, `status` and `reason`, its `source_identity`, the audio plan, and whether it will `enter_library`, `retire_source` or replace the file in place."
+"preview.album_copies" = "The album folder companions (such as covers) copied once for all the tracks of an album folder."
+recovery_root = "The managed recovery folder the run uses."
+ffmpeg_executable = "The ffmpeg program the preview checked, with `fpcalc_executable`, the fingerprint program."
+cover_max_dimension = "The largest side of an embedded cover in the converted files, in pixels, from **Maximum converted cover size**; 0 keeps covers at their size."
+loudness_reference_lufs = "The loudness reference, in LUFS, for the loudness tags the converted files get."
+playlist_edits = "The playlist file edits the preview showed, bound with the plan."
+playlist_problems = "The playlists the preview could not edit safely, and why."
+
+[tables.format_conversion_playlist_checkpoints]
+purpose = """
+The exact playlist file edits that go with one format conversion, stored with its `STAGED` event or when its Undo starts. When a converted file is listed in `.m3u` or `.m3u8` playlists inside the library, their entries are rewritten to the new name; this evidence lets the edits be finished or reversed after a crash.
+"""
+details = [
+    "Append-only: triggers refuse updates and deletes, and a checkpoint that does not match its conversion event.",
+    "Only a conversion that replaces its original can edit playlists; an Audio leveling write never does.",
+]
+written_by = ["conversions", "undo", "playlists"]
+read_by = ["recovery", "undo", "conversions"]
+retention = "Kept for good, beside the conversion events it belongs to."
+
+[tables.format_conversion_playlist_checkpoints.columns]
+conversion_event_sequence = "The conversion event this evidence belongs to: its `STAGED` or `UNDO_STARTED` event. One checkpoint per event."
+conversion_id = "The conversion's id, as in `format_conversion_events.conversion_id`."
+phase = "`STAGED`: the edits that point the playlists at the new file; `UNDO_STARTED`: the edits that point them back at the original."
+evidence_document = "The playlist edits and their staged files, as a JSON object of at most 256 KiB, in the same shape as a lossless conversion's checkpoint."
+
+[tables.format_conversion_playlist_checkpoints.documents.evidence_document]
+edits = "One entry per playlist file to edit."
+"edits[].library_root" = "The library folder the playlist file is in, or the Kodi playlist folder that holds it directly; edits never reach outside it."
+"edits[].original.identity" = "The playlist file as it was: `path`, `size_bytes`, `modified_time_ns` and `sha256_hex`, with its `device` and `inode` numbers."
+"edits[].updated_size" = "The edited playlist's size in bytes, with `updated_sha256`, as the preview showed them."
+"edits[].entries" = "The changed lines: each `line` number, the entry `before` and the entry `after`."
+"edits[].kodi" = "Only for a playlist in a Kodi device's playlist folder: the device (`device`) and its folder `mappings` (`local_root`, `server_root`), so its entries are read in Kodi's path form exactly as the preview read them. Never a user name or password."
+"swaps.files" = "Per playlist file, the `before`, `staged` and `rollback` snapshots: the original, the edited copy waiting to replace it, and the copy that puts it back."
+
+# ---- audio leveling ----
+
+[tables.audio_leveling_plans]
+purpose = """
+One row per **Audio leveling** preview you can confirm: the exact gain changes you saw, bound to a confirmation id that the apply run claims once.
+"""
+details = [
+    "A trigger refuses changing the id, the plan or its time, and a claim once it is set.",
+]
+written_by = ["leveling"]
+read_by = ["leveling"]
+retention = "An unclaimed plan older than one hour is removed the next time a preview is kept. A claimed plan is kept for good as the record of what its run was allowed to do."
+
+[tables.audio_leveling_plans.columns]
+confirmation_id = "The confirmation id the preview returned (64 hexadecimal characters); applying the leveling names it."
+plan_document = "The bound plan, as a JSON object: the options, every ready file with its gain, the recovery folder and the tools."
+created_at = "When the preview was kept, in whole seconds since 1970 (UTC). An unclaimed plan expires one hour later."
+claimed_run = "The operation run that applied the plan (32 hexadecimal characters); empty until it runs."
+
+[tables.audio_leveling_plans.documents.plan_document]
+"options.method" = "How to level: `tags` (loudness tags only), `mp3` (lossless MP3 frame gain) or `reencode` (encode the audio again with the gain)."
+"options.mode" = "`track`, `album` or `both`: which gain is applied or written."
+"options.target_lufs" = "The loudness to aim for, in LUFS: -18, -14, -16 or -23."
+"options.missing_only" = "Whether tracks that already have loudness tags are skipped (**Skip tracks with loudness tags**)."
+"options.allow_lossy_reencode" = "Whether a lossy file may be encoded again to apply gain."
+"options.physical_both" = "With gain applied to the audio in `both` mode: `album_and_tags` or `tags_only`."
+"items[].source" = "A file to level, with its `target` path, `status`, `reason` and exact `identity`."
+"items[].track_gain_db" = "The file's track gain in dB, with `album_gain_db`, `applied_gain_db` (the gain the audio receives) and `mp3_steps` (MP3 frame gain steps)."
+"items[].true_peak_dbtp" = "The file's projected true peak after the gain, in dBTP, with `track_peak` and `album_peak` (linear peaks)."
+recovery_root = "The managed recovery folder the run uses."
+ffmpeg = "The ffmpeg program the preview checked, with `fpcalc`, the fingerprint program."
+
+[tables.audio_leveling_measurements]
+purpose = """
+One row per file an **Audio leveling** measurement run measured: its loudness, its peak and what leveling could do for it. The run keeps each result as it goes, so Pause and Continue never measure a file twice, and the preview reads them.
+"""
+details = [
+    "Measuring reads the audio only: nothing is written to the file.",
+]
+written_by = ["leveling"]
+read_by = ["leveling"]
+retention = "Removed with its operation run, which **Run retention** removes after the run finished (30 days by default)."
+
+[tables.audio_leveling_measurements.columns]
+run_id = "The measurement run (an operation run) the result belongs to."
+source_path = "The file's normalized path, the form BeatNeat compares paths in; one result per file per run."
+measurement_document = "The measured result, as a JSON object."
+
+[tables.audio_leveling_measurements.documents.measurement_document]
+source = "The file's path."
+status = "`measured`, `blocked` (it cannot be leveled, see `reason`) or `skipped`."
+reason = "Why the file is blocked or skipped."
+identity = "The file as it was measured: `path`, `size_bytes`, `modified_time_ns` and `sha256_hex`."
+album_key = "The album the file belongs to, for album gain."
+"loudness.blocks" = "The momentary loudness histogram: pairs of a loudness in thousandths of a LUFS and how many 400 ms readings (one every 100 ms) had it."
+"loudness.peak" = "The highest sample peak, as a linear amplitude."
+reencode_target = "The format the file would be encoded to when the gain needs a re-encode."
+source_audio = "The source's audio facts: sample rate, channels, bit depth and whether it is lossless."
+existing_tags = "The loudness tags the file already has."
+native_r128 = "True for an Opus file leveled to -23 LUFS, whose gain goes in its own R128 tags."
+
+[tables.audio_leveling_album_batches]
+purpose = """
+One row per album that **Audio leveling** writes as one unit: the album's per-track audio writes, each an entry of `format_conversion_events`, which must all be published together or all be put back. A track is never left leveled differently from the rest of its album.
+"""
+details = [
+    "Triggers accept a new row only as `pending`, with distinct entries of this run that were started as leveling writes, are still `STARTED` or `STAGED`, and belong to no other open album.",
+    "The state only moves forward: `pending` to `complete` (every track committed) or to `aborting`, and `aborting` to `aborted` (every track failed, needs recovery or was undone). A row is never deleted.",
+    "Startup recovery settles every `pending` or `aborting` album: a complete one is kept, an interrupted one is put back.",
+]
+written_by = ["leveling", "recovery"]
+read_by = ["leveling", "recovery", "history", "plex-sync"]
+retention = "Kept for good: a row is never deleted."
+
+[tables.audio_leveling_album_batches.columns]
+album_id = "The album batch's id: the entry id of its first track's write (32 hexadecimal characters)."
+run_id = "The apply run that wrote the album (32 hexadecimal characters)."
+operation_ids = "The album's track writes: a JSON array of 2 to 256 entry ids of `format_conversion_events`."
+state = "`pending` (the tracks are being written), `complete` (every track is committed), `aborting` (an interrupted album is being put back) or `aborted` (every track is back as it was)."

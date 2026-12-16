@@ -1,0 +1,356 @@
+"""What the desktop says about the lossless audio repairs (0.8.x, part D).
+
+Library's "Check and repair files" actions (the selection toolbar, its More menu and the track
+menu) run three repairs on the selected files, each as a preview, the one structured write
+confirmation and an execute (``AudioToolsController``):
+
+* **Repair duration header…** (``audio.repair_duration_header``): repairs playing-time headers
+  and mismatched MPEG frame checksums with identical decoded audio.
+* **Repair FLAC…** (``audio.rebuild_flac``): a FLAC whose frames don't verify; a forgotten
+  padding block is joined to the tags (nothing re-encoded), anything else is encoded again with
+  the same rate, depth and channels.
+* **Take audio from a backup copy…** (``audio.replace_from_backup``): the audio of a copy in a
+  mirror folder that decodes with fewer errors, under the file's own tags.
+* **Repair MP4 containers** (0.8.63, ``audio.repair_mp4_container``; Tools > Audio files): an
+  M4A or MP4 whose media-data size still counts a video track a downloader removed. Only that
+  size field changes; every sample, tag and cover stays and both files decode identically.
+
+This module builds the confirmation from a preview and words the outcome; it holds no widget.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import PureWindowsPath
+from typing import Any, Final
+
+from beatneat.ui.home_workspace import plural
+from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
+
+
+@dataclass(frozen=True, slots=True)
+class RepairAction:
+    """One repair's words."""
+
+    kind: str
+    noun: str
+    title: str
+    running: str
+    nothing: str
+
+
+ACTIONS: Final[dict[str, RepairAction]] = {
+    "duration_header": RepairAction(
+        "duration_header",
+        "header",
+        "Repair duration headers",
+        "Repairing duration headers",
+        "None of the selected files needs a duration header or frame checksum repair.",
+    ),
+    "flac_rebuild": RepairAction(
+        "flac_rebuild",
+        "FLAC file",
+        "Repair FLAC files",
+        "Repairing FLAC files",
+        "None of the selected FLAC files needs a repair.",
+    ),
+    "backup_replacement": RepairAction(
+        "backup_replacement",
+        "file",
+        "Take audio from backup copies",
+        "Taking audio from backup copies",
+        "No selected file has a backup copy that decodes better.",
+    ),
+    # 0.8.63: the MP4 container's media-data size.
+    "mp4_container": RepairAction(
+        "mp4_container",
+        "MP4 file",
+        "Repair MP4 containers",
+        "Repairing MP4 containers",
+        "None of the selected files has an MP4 container size to correct.",
+    ),
+}
+# Why a file was left out of a preview, in plain words.
+REASONS: Final[dict[str, str]] = {
+    "header_matches_audio": "its header already gives the right playing time",
+    "not_an_mp3": "not an MP3",
+    "not_a_flac": "not a FLAC file",
+    "frames_verify": "its frames verify",
+    "no_copy_found": "no copy in the mirror folders",
+    "copies_not_cleaner": "the backup copies decode no better",
+    "identical_to_library": "the backup copy holds the same bytes",
+    "other_recording": "the backup copy is another recording",
+    "no_mirror_folders": (
+        "no mirror folder is set (Settings > Tags and names > Genres > Genre repair: mirror "
+        "folders)"
+    ),
+    "no_backup_directory": "no backup folder is set (Settings > Backups and recovery)",
+    "ffmpeg_unavailable": "ffmpeg is not available",
+    "header_claims_longer_stream": "its header describes a longer file: it may be cut short",
+    "header_claims_shorter_stream": "its header describes a shorter file: listen to it first",
+    "gapless_frame_count": "its gapless information would change",
+    "vbri_layout": "the VBRI header or its seek table cannot be rebuilt safely",
+    "vbri_incomplete_stream": "the VBRI repair needs complete, consecutive audio frames",
+    "mpeg_crc_incomplete_stream": "the checksum repair needs complete, consecutive audio frames",
+    "tag_block_before_audio": "a tag block sits before its audio",
+    "no_frame_stream": "no MPEG audio found",
+    "unsupported_format": "only MP3 and FLAC files are repaired",
+    "unreadable": "the file could not be read",
+    # 0.8.63: the MP4 container repair's.
+    "not_an_mp4": "not an M4A or MP4 file",
+    "not_mp4": "the file is not an MP4 container",
+    "sizes_match": "its container size already matches the file",
+    "samples_missing": (
+        "audio samples lie past the end of the file: the copy is cut short and its audio is lost"
+    ),
+    "samples_not_counted": "its audio samples could not be counted",
+    "box_truncated": "a container box other than the media data is cut short",
+    "changed_while_read": "the file changed while it was read",
+}
+
+
+def _name(path: str) -> str:
+    return PureWindowsPath(path).name
+
+
+def left_out(items: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
+    """The files a preview left out, each with its reason."""
+
+    found: list[str] = []
+    for item in items:
+        if item.get("status") == "ready":
+            continue
+        reason = str(item.get("reason"))
+        found.append(f"{_name(str(item['path']))}: {REASONS.get(reason, reason)}")
+    return tuple(found)
+
+
+def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...]:
+    rows: list[ChangeRow] = []
+    for item in items:
+        name = _name(str(item["path"]))
+        plan = item.get("plan") or {}
+        if kind == "duration_header":
+            before = item.get("reader_before") or {}
+            after = item.get("reader_after") or {}
+            if plan.get("action") != "unchanged":
+                rows.append(
+                    ChangeRow(
+                        name,
+                        "Playing time",
+                        _seconds(before.get("seconds")),
+                        _seconds(after.get("seconds")),
+                        str(item["path"]),
+                    )
+                )
+                if plan.get("header") == "VBRI":
+                    rows.append(
+                        ChangeRow(
+                            name,
+                            "VBRI header",
+                            "Existing counts and seek table",
+                            f"{plan['frames']:,} frames, {plan['bytes']:,} bytes "
+                            "and rebuilt seek table",
+                            str(item["path"]),
+                        )
+                    )
+            if checksums := int(plan.get("mpeg_checksums_repaired") or 0):
+                rows.append(
+                    ChangeRow(
+                        name,
+                        "Frame checksums",
+                        plural(checksums, "mismatch", "mismatches"),
+                        plural(checksums, "checksum recalculated", "checksums recalculated"),
+                        str(item["path"]),
+                    )
+                )
+        elif kind == "flac_rebuild":
+            method = plan.get("method")
+            rows.append(
+                ChangeRow(
+                    name,
+                    "FLAC",
+                    "frames don't verify",
+                    "padding joined to the tags"
+                    if method == "metadata_block_repair"
+                    else f"encoded again · {int(plan.get('dropped_samples') or 0):,} samples lost",
+                    str(item["path"]),
+                )
+            )
+        elif kind == "mp4_container":
+            rows.append(
+                ChangeRow(
+                    name,
+                    "MP4 container size",
+                    f"{int(plan.get('declared_bytes') or 0):,} bytes declared",
+                    f"{int(plan.get('corrected_bytes') or 0):,} bytes, what the file holds",
+                    str(item["path"]),
+                )
+            )
+        else:
+            rows.append(
+                ChangeRow(
+                    name,
+                    "Audio",
+                    f"{plan.get('errors_before')} decode errors",
+                    f"the backup copy's audio · {plan.get('errors_after')} errors",
+                    str(plan.get("copy") or item["path"]),
+                )
+            )
+    return tuple(rows)
+
+
+def _seconds(value: object) -> str:
+    if not isinstance(value, (int, float)) or value <= 0:
+        return "none"
+    minutes, seconds = divmod(round(float(value)), 60)
+    return f"{minutes}:{seconds:02d}"
+
+
+def confirmation(kind: str, preview: Mapping[str, Any]) -> WriteConfirmationSpec:
+    """The one structured confirmation of a repair preview's ready files."""
+
+    items = list(preview.get("items") or [])
+    ready = [item for item in items if item.get("status") == "ready"]
+    count = len(ready)
+    if kind == "duration_header":
+        if any((item.get("plan") or {}).get("mpeg_checksums_repaired") for item in ready):
+            title = f"Repair {plural(count, 'MP3 file', 'MP3 files')}"
+            summary = (
+                "Recalculate the listed frame checksums and apply any listed playing-time "
+                "repairs. Encoded audio is preserved and both files must decode to identical sound."
+            )
+        else:
+            title = f"Repair {plural(count, 'duration header', 'duration headers')}"
+            summary = (
+                f"{plural(count, 'file gets', 'files get')} a header that gives the right playing "
+                "time. Every audio frame stays byte for byte and both files must decode to "
+                "identical audio. Any length tag is set to the real length."
+            )
+        unchanged: tuple[str, ...] = ("the audio", "other tags", "file names")
+    elif kind == "flac_rebuild":
+        joined = sum(
+            1 for item in ready if (item.get("plan") or {}).get("method") == "metadata_block_repair"
+        )
+        title = f"Repair {plural(count, 'FLAC file', 'FLAC files')}"
+        summary = (
+            (
+                f"{plural(joined, 'file has', 'files have')} a forgotten padding block between "
+                "the tags and the audio: it is joined to the tags, nothing is re-encoded and no "
+                "sample is lost. "
+                if joined
+                else ""
+            )
+            + (
+                f"{plural(count - joined, 'file is', 'files are')} encoded again with the same "
+                "sample rate, bit depth and channels; the decoded audio is checked to match. "
+                if count - joined
+                else ""
+            )
+            + "Vorbis comments and pictures stay."
+        )
+        unchanged = ("tags and pictures", "file names")
+    elif kind == "mp4_container":
+        title = f"Repair {plural(count, 'MP4 container', 'MP4 containers')}"
+        summary = (
+            f"{plural(count, 'file declares', 'files declare')} more media data than "
+            f"{'it holds' if count == 1 else 'they hold'}, often the size of a video track a "
+            "downloader removed. Only that size field is corrected: every audio sample, tag "
+            "and cover stays byte for byte, and both files must decode to identical audio."
+        )
+        unchanged = ("every audio sample", "tags and covers", "file names")
+    else:
+        title = f"Take audio from {plural(count, 'backup copy', 'backup copies')}"
+        summary = (
+            f"{plural(count, 'file gets', 'files get')} the audio of a backup copy that is the "
+            "same recording and decodes with fewer errors; each file keeps its own tags and "
+            "cover. The backup copies are only read."
+        )
+        unchanged = ("tags and covers", "file names", "the backup copies")
+    return WriteConfirmationSpec(
+        title=title,
+        summary=summary,
+        rows=_rows(kind, ready),
+        steps=(
+            "Check each file is exactly as it was in the preview.",
+            "Write the repaired file beside it and verify it (decoding both files).",
+            "Move the original to managed recovery, byte-verified, then give the repaired file "
+            "its name.",
+            "Record the repair so Activity can undo it, and audit the file again.",
+        ),
+        problems=left_out(items),
+        unchanged=unchanged,
+        reversibility="Undo in Activity puts the original back from managed recovery.",
+        confirm_label=title,
+    )
+
+
+def outcome_text(kind: str, result: Mapping[str, Any]) -> str:
+    """The status line after an execute."""
+
+    repaired = int(result.get("repaired_count") or 0)
+    failed = int(result.get("failed_count") or 0)
+    words = {
+        "duration_header": "Duration header repair complete",
+        "flac_rebuild": "FLAC repair complete",
+        "backup_replacement": "Audio from backup copies complete",
+        "mp4_container": "MP4 container repair complete",
+    }[kind]
+    if kind == "duration_header" and _applied_checksums(result):
+        words = "MP3 repair complete"
+    text = f"{words} · {repaired} repaired"
+    if failed:
+        text += f", {failed} refused (unchanged)"
+    # 0.8.63: an original kept in recovery because another file took its name.
+    kept = int(result.get("kept_in_recovery_count") or 0)
+    if kept:
+        text += f", {kept} kept in recovery (another file holds the name)"
+    return text + " · Undo is in Activity" if repaired or kept else text
+
+
+def completion(kind: str, result: Mapping[str, Any]) -> tuple[str, str]:
+    """The completion message after an execute that repaired something (else empty)."""
+
+    repaired = int(result.get("repaired_count") or 0)
+    if not repaired:
+        return "", ""
+    failed = int(result.get("failed_count") or 0)
+    title = {
+        "duration_header": f"Repaired {plural(repaired, 'duration header', 'duration headers')}.",
+        "flac_rebuild": f"Repaired {plural(repaired, 'FLAC file', 'FLAC files')}.",
+        "backup_replacement": f"Took the audio of {plural(repaired, 'file', 'files')} from "
+        "backup copies.",
+        "mp4_container": f"Repaired {plural(repaired, 'MP4 container', 'MP4 containers')}.",
+    }[kind]
+    if kind == "duration_header" and _applied_checksums(result):
+        title = f"Repaired {plural(repaired, 'MP3 file', 'MP3 files')}."
+    detail = "Every file verified; the originals are in managed recovery and Undo is in Activity."
+    if failed:
+        detail += f" {plural(failed, 'file was', 'files were')} refused and left unchanged."
+    kept = int(result.get("kept_in_recovery_count") or 0)
+    if kept:
+        detail += (
+            f" {plural(kept, 'original is', 'originals are')} kept in recovery because another "
+            "file took the name; Undo in Activity puts it back once the name is free."
+        )
+    return title, detail
+
+
+def _applied_checksums(result: Mapping[str, Any]) -> bool:
+    return any(
+        item.get("state") == "REPAIRED"
+        and item.get("details", {}).get("plan", {}).get("mpeg_checksums_repaired")
+        for item in result.get("results", ())
+    )
+
+
+__all__ = [
+    "ACTIONS",
+    "REASONS",
+    "RepairAction",
+    "completion",
+    "confirmation",
+    "left_out",
+    "outcome_text",
+]

@@ -1,0 +1,413 @@
+[area]
+title = "Identification and research"
+order = 20
+summary = "Fingerprints, research runs and the candidates and evidence they found, with the confidence calibration, paid recognition receipts, AcoustID contributions and preferred artist spellings."
+introduction = """
+Identification works out which recording a file holds and which release it belongs to. Each research pass over a track is one row of `identification_runs`, standing on the track's row in `fingerprints`. The candidates a run proposes are rows of `identification_candidates`, each with its sourced facts in `candidate_evidence`; Review shows them, and Apply marks the one it wrote.
+
+Research history is kept. Guard triggers refuse to delete a run, a candidate or its evidence unless database retention first logged the run in `research_retention_log`. Around the research sit the confidence calibration (`evidence_confidence_models`, `accuracy_reports`), the receipts of the optional paid recognition, the optional AcoustID contributions and the preferred spelling of each artist's name with its journal.
+"""
+
+[[area.links]]
+parent = "inventory_records"
+child = "track_recognition_attempts"
+label = "track_id"
+
+[[area.links]]
+parent = "identification_runs"
+child = "research_retention_log"
+label = "run_id"
+
+[[area.links]]
+parent = "review_decisions"
+child = "acoustid_contribution_previews"
+label = "decision_id"
+
+[[area.links]]
+parent = "evidence_confidence_models"
+child = "accuracy_reports"
+label = "model"
+
+[[area.links]]
+parent = "artist_name_events"
+child = "artist_name_authority"
+label = "operation_id"
+
+[tables.fingerprints]
+purpose = """
+One acoustic fingerprint, stored once however many files share the same audio. A track points at its current row from `inventory_records.current_fingerprint_id`, and every research run names the row it stood on.
+"""
+details = [
+  "Besides real Chromaprint fingerprints, two kinds of anchor rows let research run without one: `unavailable` for a file fpcalc could not decode, and `manual` for a track whose reviewer-supplied values were approved before it was ever fingerprinted.",
+  "The same algorithm, version, length and digest are one row (a unique constraint), so a repeated fingerprint reuses the existing row.",
+  "A trigger refuses every delete. Other triggers tell the library check-up which look-alike ranges to check again when a row changes.",
+]
+written_by = ["fingerprinting", "review"]
+read_by = ["fingerprinting", "identification", "deep-research", "duplicates", "re-audit", "acoustid-submissions", "reviewer-decisions", "checkup", "analytics"]
+retention = "Kept for good: a trigger refuses every delete. A file that changes or leaves the library only stops pointing at the row."
+
+[tables.fingerprints.columns]
+id = "Row number, referred to by tracks, research runs and provider lookups."
+algorithm = "What made the fingerprint: `chromaprint` (fpcalc), or an anchor row: `unavailable` (fpcalc could not decode the file) or `manual` (values approved without a fingerprint)."
+algorithm_version = "The algorithm's version: `2` for today's Chromaprint fingerprints (early releases stored `1`); `1` for both anchor kinds."
+duration_ms = "The audio length the fingerprint covers, in milliseconds (rounded). An anchor row carries the file's length, or `0` when it is not known."
+fingerprint_payload = "The fingerprint itself as fpcalc prints it (compressed Chromaprint text, at most 1,000,000 characters). When database compression is on, the track's own copy in `inventory_records` is left out and this row is read instead. An anchor row holds a short text naming the track's file snapshot and why it has no fingerprint."
+fingerprint_digest = "SHA-256 of the payload text, as 64 lowercase hex digits: the quick way to find the same fingerprint again."
+generated_at = "When this fingerprint was first stored, in UTC."
+
+[tables.identification_runs]
+purpose = """
+One research pass over one exact file snapshot: the track, the fingerprint it stood on, the file's size and modification time, the research engine's versions, and how it ended. The track's current run is `inventory_records.current_identification_run_id`.
+"""
+details = [
+  "A run whose size, time or fingerprint no longer matches the file is no longer current; a completed run of the current snapshot under today's engine versions is not researched again.",
+  "Its provider requests and their outcomes are the rows of `provider_lookup_attempts` and `provider_results` that name it.",
+  "A trigger refuses to delete a run unless database retention logged it as `removed` first.",
+]
+written_by = ["identification", "deep-research", "review", "retention"]
+read_by = ["identification", "deep-research", "review", "full-auto", "reviewer-decisions", "accuracy", "acoustid-submissions", "re-audit", "retention"]
+retention = "Added by each research pass, then finished once. Removed only by database retention, for a superseded run it logged as `removed` first; a thinned run stays. Otherwise kept for good."
+
+[tables.identification_runs.columns]
+id = "The run's identity, a UUID."
+inventory_record_id = "The track researched."
+fingerprint_id = "The fingerprint row the research stood on: the track's Chromaprint fingerprint, or an `unavailable` or `manual` anchor."
+source_size_bytes = "The researched file's size, in bytes, when the run started."
+source_modified_time_ns = "The researched file's modification time when the run started, in nanoseconds since 1970 (UTC). With the size, it says which version of the file the evidence belongs to."
+resolver_version = "The version of the research engine that ran (identification, Deep Research, reviewer-supplied values or a carried write each name their own)."
+scoring_policy_version = "The version of the scoring and album-choice policy the run used. A finished run under today's engine and policy for the same file is the answer, not a reason to research again."
+status = "Where the run stands: `queued`, `running`, `completed`, `blocked` (a provider could not be asked, such as a missing or refused key, or the run was cancelled), `failed`, or `superseded` (the file changed while it ran)."
+final_disposition = "How a finished run ended: `review_required` (proposals wait in Review), `unresolved` (no candidate was good enough), `current_metadata` (the tags are already right), `manual_values` (a reviewer's own values were recorded without research), `reopened_for_review`, `failed_retryable` (asked again later), `failed_terminal`, `blocked`, `cancelled` or `stale_source` (the file changed). Empty while the run is open."
+summary = "A short plain account of the outcome (at most 1,000 characters), shown beside the track. It never holds a key or a response body."
+settled_values_json = "The compared tag values when research settled the track. Review reopens the track after a change to those values or a new research result."
+created_at = "When the run was recorded, in UTC."
+started_at = "When the run began asking providers, in UTC; empty while it waits in the queue."
+completed_at = "When the run finished, in UTC; empty while it is open. Database retention only handles finished runs."
+
+[tables.identification_candidates]
+purpose = """
+One proposed identity for a track: a recording and release with the tag values research would write, its scores and its rank among the run's candidates. Review lists them; approving one selects it, and Apply marks it applied once it is written.
+"""
+details = [
+  "A candidate moves from `proposed` to `selected` when it is approved (the others of that track become `rejected`), then to `applied` when its file write is reconciled.",
+  "A run's candidates are never replaced: new research stores a new run with new candidates. A trigger refuses to delete a run's candidate unless database retention logged the run as `removed`.",
+  "Triggers count every change in `data_generations`, so the Albums view and Duplicates know when to read again.",
+]
+written_by = ["identification", "deep-research", "review", "full-auto", "apply", "accuracy", "retention"]
+read_by = ["review", "full-auto", "apply", "reviewer-decisions", "duplicates", "artwork", "library-views", "analytics", "accuracy", "acoustid-submissions", "ai-evidence", "plex-repairs", "retention"]
+retention = "Kept with its run. Removed only with a run database retention logged as `removed`; a selected or applied candidate, or one a decision names, keeps its run whole."
+
+[tables.identification_candidates.columns]
+id = "The candidate's identity, a UUID. Review decisions, execution snapshots and cover authorizations name it."
+inventory_record_id = "The track the candidate is for."
+provider = "Which research path proposed it: for example `acoustid+musicbrainz` (a fingerprint match), `musicbrainz-deep-research`, `manual-values` (a reviewer's own values), `written-twin` (values carried from a file BeatNeat wrote with identical audio), a catalog's original-album proof, or a filename fallback."
+provider_recording_id = "The MusicBrainz recording (the performance) this candidate names, as a UUID; empty when the path found none."
+provider_release_id = "The MusicBrainz release (the album edition) this candidate names, as a UUID; empty when the album came from another catalog or none was chosen."
+title = "The proposed title."
+artist = "The proposed artist credit."
+album = "The proposed album title; empty when no album was proposed."
+release_group_id = "The MusicBrainz release group: the album across all its editions. Applied candidates of one group share one album spelling."
+release_date = "The proposed release's date as text: a year, year and month, or a full date."
+original_release_date = "The earliest known release date of the recording's album, when research found one."
+edition = "A short label of the release edition: its country and status, such as `GB · Official`."
+source_url = "A link to the candidate's page at its source, such as the MusicBrainz release."
+confidence_score = "Research's overall score for the candidate, from 0 to 1."
+rank = "The candidate's place among the run's candidates: `1` is the best."
+status = "`proposed` (waiting in Review), `selected` (approved, waiting for Apply), `applied` (written to the file) or `rejected` (another candidate was approved, or it no longer applies)."
+query_summary = "The engine's explanation of why it proposed this candidate, as one text; Review's **Why this proposal** reads its reasons."
+retrieved_at = "When the evidence behind the candidate was fetched, in UTC."
+identification_run_id = "The research run that proposed it; empty for a candidate stored outside a research run."
+recording_confidence_score = "How sure research is that the recording (the song) is right, from 0 to 1."
+recording_confidence_band = "The recording score in words: `certain` (0.95 or more), `likely` (0.80 or more), `review` (0.55 or more) or `unmatched`."
+release_confidence_score = "How sure research is of the release (album) choice, on the release policy's narrow scale, which stops just under 0.5."
+release_confidence_band = "The release score in words: `certain` (0.48 or more), `likely` (0.44 or more), `review` (0.33 or more) or `unmatched`."
+genre = "The proposed genre; empty when none."
+composer = "The proposed composer; empty when none."
+producer = "The proposed producer; empty when none."
+publisher = "The proposed publisher or label; empty when none."
+release_track_number = "The track's number on the proposed release."
+release_track_total = "How many tracks the proposed release's disc has."
+release_disc_number = "The disc the track is on in the proposed release."
+release_disc_total = "How many discs the proposed release has."
+album_artist = "The proposed album artist (for example `Various Artists` on a compilation); empty when it follows the artist."
+why_json = "The structured reasons recorded with the proposal, rendered into words when Review reads them; empty for candidates proposed before it was recorded."
+evidence_confidence = "The whole proposal's evidence confidence, from 0 to 1: the share of such proposals reviewers kept. Empty until it is worked out."
+evidence_confidence_json = "The evidence confidence per field (song, album, date), with the kinds of evidence behind each. Empty until it is worked out."
+
+[tables.identification_candidates.documents.why_json]
+v = "The record's format version."
+rules = "The reasons, as reason identifiers, each with its detail when it has one."
+base = "The facts of the explanation's opening sentence."
+review = "Review flags as a number: 1 means Review is required, 2 that it is mandatory (both can be set)."
+notes = "Notes the engine attached to the proposal."
+versions = "The engine parts and their versions, as name and version pairs."
+reviewer = "For a reviewer's values: the note, the fields set and the fields cleared."
+"file.path" = "The file's path when the proposal was made."
+"file.title" = "The file's title tag then; `file.artist`, `file.album`, `file.album_artist`, `file.date` and `file.genre` hold the other tags the same way."
+
+[tables.identification_candidates.documents.evidence_confidence_json]
+v = "The document's format version (1)."
+model = "The name of the confidence model that worked it out."
+"values.song" = "The confidence of the title and artist, from 0 to 1; `values.album` and `values.date` give the album's and the date's, each at most the one before."
+"supports.song" = "The kinds of evidence that support the song (such as `fingerprint`, `musicbrainz`, `discogs`); `supports.album` and `supports.date` likewise."
+"contradicts.song" = "The kinds of evidence that contradict the song, when any; likewise for the album and the date."
+confident = "The fields that count as confident: a value of 0.95 or more backed by at least two independent kinds of evidence."
+
+[tables.candidate_evidence]
+purpose = """
+One sourced fact for or against a candidate: who said it, what kind of fact it is, how strongly it counts and a sentence for Review. Review's evidence and the confidence model read these rows.
+"""
+details = [
+  "Rows are stored with their candidate and never changed. A trigger refuses to delete the evidence of a run's candidate unless database retention logged the run as `removed`.",
+  "A partial index serves the one kind of evidence that reopens an approved copy for review.",
+]
+written_by = ["identification", "deep-research", "review", "retention"]
+read_by = ["review", "full-auto", "accuracy", "acoustid-submissions", "ai-evidence", "retention"]
+retention = "Kept with its candidate; removed only with a run database retention logged as `removed`."
+
+[tables.candidate_evidence.columns]
+id = "Row number."
+candidate_id = "The candidate the fact is about."
+source = "Who said it, in words: for example `AcoustID`, `MusicBrainz`, `Discogs`, `Wikidata`, `Apple Music catalog`, `Existing tags`, `Filename` or `reviewer`."
+kind = "What kind of fact it is: for example `fingerprint`, `recording`, `release_chronology`, `duration_integrity`, `metadata_similarity` or `filename_identity`."
+supports = "Whether the fact supports the candidate (true) or contradicts it (false)."
+weight = "How strongly the fact counts, from 0 to 1; for a fingerprint match, AcoustID's match score."
+summary = "The fact in one plain sentence, as Review shows it."
+source_url = "A link to where the fact can be checked, such as the MusicBrainz recording page; empty when there is none."
+retrieved_at = "When the fact was fetched, in UTC."
+
+[tables.evidence_confidence_models]
+purpose = """
+The confidence models a refit of the evidence confidence made from your decisions: the one waiting for a confirmed apply, the one research uses now and the ones it replaced. With no active row, research uses the model that ships with the app.
+"""
+details = [
+  "At most one model is `active` (a unique partial index) and one preview waits at a time: a new preview replaces an earlier one not applied.",
+  "A preview expires after seven days. Applying needs its confirmation and makes the previous active model `retired`; Undo marks the applied model `undone` and makes the one before it active again.",
+]
+written_by = ["accuracy"]
+read_by = ["accuracy", "identification", "deep-research"]
+retention = "A waiting preview is replaced by the next preview. Applied, retired and undone models are kept for good, so Undo can always go back."
+
+[tables.evidence_confidence_models.columns]
+id = "The model's identity, 32 lowercase hex digits; also the preview's confirmation."
+name = "The model's internal name, which candidates' confidence documents record. No screen shows it."
+status = "`previewed` (fitted, waiting for a confirmed apply), `active` (research uses it), `retired` (a later apply replaced it) or `undone` (its apply was undone)."
+based_on = "The name of the model it was compared with: the one active when the preview was made."
+previous_id = "The refitted model that was active before this one, which Undo makes active again; empty when it was the shipped model."
+examples = "How many decided proposals the model was fitted on."
+document = "The fitted model: its weights and calibration per field."
+metrics = "The preview's measures before and after: per field, how well each model ranks right answers above wrong ones, its calibration error and how often its confident answers were right."
+created_at = "When the preview was made, as ISO 8601 text in UTC."
+applied_at = "When the model was applied, as ISO 8601 text in UTC; empty while it is a preview."
+operation_id = "The apply's operation identity (32 hex digits), which Undo names; empty while it is a preview."
+undone_at = "When its apply was undone, as ISO 8601 text in UTC; set only for `undone`."
+
+[tables.evidence_confidence_models.documents.document]
+name = "The model's name."
+fitted_on = "What the model was fitted on, in words."
+weights = "Per field (song, album, date), the weight of each kind of evidence and proposal shape."
+calibration = "Per field, the blocks that turn a raw score into the share of proposals reviewers kept."
+
+[tables.evidence_confidence_models.documents.metrics]
+before = "The model active at the preview, measured on the decided proposals: per field, `auc`, `calibration_error` and the `confident` share with how often it was right."
+after = "The new model, measured the same way by cross-validation (each proposal scored by a model fitted without it)."
+folds = "How many cross-validation folds the measures used."
+examples = "How many decided proposals took part."
+
+[tables.accuracy_reports]
+purpose = """
+One accuracy report: over a window of recent decisions, how often the proposals shown as confident were accepted as right, by field and by kind of evidence. A report only reads decisions; it never authorizes a write.
+"""
+details = [
+  "The automation server makes one each month by default (**Settings > Identification and research > Research > Accuracy report**), as an operation run with Pause, Continue and Cancel.",
+  "When the confident band falls behind its target, the report suggests a refit; the refit itself always waits for a confirmed apply.",
+]
+written_by = ["accuracy"]
+read_by = ["accuracy"]
+retention = "Kept for good; a report is one small row. Its history lists the newest first."
+
+[tables.accuracy_reports.columns]
+id = "The report's identity, 32 lowercase hex digits."
+created_at = "When the report was made, as ISO 8601 text in UTC."
+window_days = "How many days of decisions the report measured (1 to 3,650)."
+model = "The name of the confidence model the report measured."
+confident_count = "How many decided proposals were shown as confident."
+confident_right = "How many of those were accepted as right."
+falls_behind = "1 when the confident band fell behind the target precision, else 0."
+refit_suggested = "1 when the report suggests a refit of the confidence model, else 0."
+document = "The whole report, as one JSON document."
+
+[tables.accuracy_reports.documents.document]
+since = "The start of the decision window, as ISO 8601 text; `until` is its end."
+target = "The target precision the confident band is measured against, as a share (0.95 by default)."
+threshold_percent = "The confidence threshold in use, in percent."
+minimum_sample = "The fewest decisions a band needs before the report judges it."
+"decisions.total" = "The decisions in the window; `decisions.judged`, `decisions.accepted`, `decisions.kept`, `decisions.corrected` and `decisions.held` split them by outcome."
+confident = "The confident band: `count`, `right`, `accuracy`, the 95 % interval as `low` and `high`, and `status` (`too_few`, `behind`, `near` or `on_target`)."
+not_confident = "The same measures for the proposals not shown as confident."
+fields = "The same measures per field: title, artist, album, date and genre."
+kinds = "The same measures per kind of evidence that supported the proposals."
+"refit.suggested" = "Whether a refit is suggested; `refit.reason` says why in words."
+
+[tables.research_retention_log]
+purpose = """
+One research run that database retention removed or thinned, recorded before its rows go. The research tables' guard triggers let a run's rows be deleted only once it is logged here.
+"""
+details = [
+  "Its insert trigger refuses a run that is unfinished, current or its track's newest, one with a selected or applied candidate, one whose candidate a decision or snapshot names and, for `removed`, one holding AcoustID fingerprint matches.",
+  "Append-only: triggers refuse every update and delete.",
+]
+written_by = ["retention"]
+read_by = ["retention"]
+retention = "Kept for good: it is the record of what retention removed."
+
+[tables.research_retention_log.columns]
+sequence = "The entry's place in the log, counting up."
+run_id = "The research run handled. The run itself may be gone."
+action = "`removed` (the run, its candidates, evidence, provider results and attempts were deleted) or `thinned` (the run and its candidates stay; only its other provider results and attempts went)."
+inventory_record_id = "The track the run belonged to."
+run_created_at = "When the run was recorded, copied from the run; the insert trigger checks it matches."
+plan_id = "The retention preview's confirmation, 64 lowercase hex digits: which previewed plan handled the run."
+pruned_at = "When the run was handled, in UTC."
+
+[tables.track_recognition_attempts]
+purpose = """
+The receipt of one paid audio-recognition attempt, reserved before anything is sent: the exact file and excerpt, the provider, the quoted price and the spending limit at the time. Each track gets at most one attempt, and only a track research left unresolved with no candidate.
+"""
+details = [
+  "The insert trigger refuses a second attempt for the track or for the same file content, a file that changed since it was indexed, and an attempt that would pass the spending limit together with every charged or uncertain attempt.",
+  "Receipts are immutable: triggers refuse every update and delete. Removing the track from the inventory keeps its receipt.",
+]
+written_by = ["recognition"]
+read_by = ["recognition", "library-views"]
+retention = "Kept for good: the receipts are the record of what was spent."
+
+[tables.track_recognition_attempts.columns]
+track_id = "The track's inventory row number when the attempt was reserved."
+track_discovered_at = "When that inventory row was first found, in UTC. With the row number, it names one track even if a later row reuses the number."
+source_path = "The file's full path when the attempt was reserved."
+source_size_bytes = "The file's size, in bytes."
+source_modified_time_ns = "The file's modification time, in nanoseconds since 1970 (UTC)."
+source_sha256 = "SHA-256 of the whole file, as 64 lowercase hex digits; the same content can never be sent twice."
+clip_sha256 = "SHA-256 of the excerpt that was played to you and sent, as 64 lowercase hex digits."
+provider = "The recognition service and plan, such as `audd_prepaid`."
+cost_microunits = "The quoted price of this attempt, in millionths of the currency (5,000 is half a US cent)."
+cost_cap_microunits = "The spending limit in force when it was reserved, in millionths of the currency (**Settings > Identification and research > Research > Spending limit for paid recognition**)."
+currency = "The three-letter currency code, such as `USD`."
+terms_version = "The version of the provider's terms the attempt was made under."
+quote_source = "Where the price came from: the provider's published price page, or your prepaid invoice."
+quote_date = "The date of the published quote (YYYY-MM-DD); empty for an invoice price."
+reserved_at = "When the attempt was reserved, in UTC."
+
+[tables.track_recognition_results]
+purpose = """
+The one outcome of a reserved recognition attempt: matched (with the title and artist the service named), no match, not enough credit, or unavailable, and whether it was charged.
+"""
+details = [
+  "A result needs its reserved attempt, and a track gets one result. Results are immutable: triggers refuse every update and delete.",
+  "An uncharged outcome frees its quoted price for the spending limit; a charged or unknown one keeps counting.",
+]
+written_by = ["recognition"]
+read_by = ["recognition", "library-views"]
+retention = "Kept for good with its receipt."
+
+[tables.track_recognition_results.columns]
+track_id = "The track's inventory row number, as on its attempt."
+track_discovered_at = "When that inventory row was first found, as on its attempt."
+state = "`matched` (the service named a recording), `no_match`, `insufficient_credit` (the prepaid balance was too low) or `unavailable` (no usable answer, or nothing was sent)."
+charged = "Whether the attempt was charged: 1 yes, 0 no, empty when it is not known (some unavailable answers)."
+title = "The title the service named; set only when `matched`."
+artist = "The artist the service named; set only when `matched`."
+
+[tables.acoustid_contribution_previews]
+purpose = """
+A short-lived preview of one AcoustID contribution: the exact fingerprint link an approved, strongly proven match would send, waiting for your separate confirmation. Offered only when **Settings > Identification and research > Online sources > AcoustID contributions** is on.
+"""
+details = [
+  "A preview is valid for ten minutes, and at most 128 unsent previews wait at a time; unsent ones older than that are removed when the next preview is made.",
+  "A preview cannot be changed, and one that a submission event names cannot be deleted.",
+]
+written_by = ["acoustid-submissions"]
+read_by = ["acoustid-submissions"]
+retention = "An unsent preview is removed when a later preview finds it expired. A preview that was confirmed is kept for good with its submission events."
+
+[tables.acoustid_contribution_previews.columns]
+confirmation_id = "The preview's confirmation, 32 lowercase hex digits, which confirming must quote."
+plan_digest = "SHA-256 of everything the plan rests on (the file's path, size, time and content digest, the decision, the candidate, the run and the fingerprint), as 64 hex digits. Confirming refuses if it changed."
+payload_digest = "SHA-256 of exactly what would be sent (the fingerprint, the length and the recording), as 64 hex digits. The same payload is never sent twice unless AcoustID rejected it."
+decision_id = "The approved Review decision whose match is contributed."
+duration_seconds = "The audio length sent with the fingerprint, in whole seconds."
+recording_id = "The MusicBrainz recording the fingerprint is linked to, as a UUID."
+created_at_ms = "When the preview was made, in milliseconds since 1970 (UTC)."
+
+[tables.acoustid_submission_events]
+purpose = """
+The journal of each confirmed AcoustID contribution: the intent recorded just before sending, then how AcoustID answered.
+"""
+details = [
+  "Append-only: an event per confirmation and kind at most, and triggers refuse every update and delete.",
+  "An intent needs a preview made within the last ten minutes, refuses a payload already sent (unless it was rejected) and keeps sends at least 350 milliseconds apart; an answer needs an open intent.",
+]
+written_by = ["acoustid-submissions"]
+read_by = ["acoustid-submissions"]
+retention = "Kept for good."
+
+[tables.acoustid_submission_events.columns]
+confirmation_id = "The preview this event belongs to."
+event = "`intent` (about to send), `queued` (AcoustID accepted it into its queue), `rejected` (AcoustID refused it) or `unknown` (no clear answer: it may have reached AcoustID)."
+happened_at_ms = "When it happened, in milliseconds since 1970 (UTC)."
+submission_id = "AcoustID's submission number; set only for `queued`."
+
+[tables.artist_name_authority]
+purpose = """
+The preferred exact spelling of each artist, keyed by a folded spelling key that ignores case, look-alike characters, dashes, a leading "The", "&" or "and" and spacing. Normal tag writes use it, so a spelling that folds to a known key is written the preferred way.
+"""
+details = [
+  "A spelling is either your own override, set in **Tools > Artist names**, or the spelling a confirmed unification wrote, with the source that chose it.",
+  "A unification never replaces an override, and undoing a unification removes only the spellings it recorded.",
+]
+written_by = ["artist-names"]
+read_by = ["artist-names", "apply", "review"]
+retention = "Kept until you remove an override or a unification that recorded the spelling is undone; a later unification or override of the same key updates the row."
+
+[tables.artist_name_authority.columns]
+spelling_key = "The artist's folded spelling key: its letters (accents kept) and digits in lower case, with a leading or trailing \"The\" dropped, `&` read as `and`, and no punctuation or spaces, so that `The Example Band` and `Example Band, The` share one key."
+canonical_name = "The exact preferred spelling, trimmed."
+source = "What chose it: `user_override` (you did), `plex` (the Plex artist's name), `musicbrainz` (the MusicBrainz artist's name) or `majority` (the spelling most of the library's files use)."
+musicbrainz_artist_id = "The MusicBrainz artist behind the spelling, when known."
+plex_guid = "The Plex artist's identifier behind the spelling, when known."
+note = "Your note on an override (at most 1,000 characters); empty for a unification's spelling."
+operation_id = "The unification that recorded this spelling (32 hex digits), which its Undo uses; empty for an override."
+updated_at = "When the spelling was last set, in UTC."
+
+[tables.artist_name_events]
+purpose = """
+The append-only journal of artist-name work: unifications of spellings across files, their Undo, Plex artist merges done with them, and override changes. History shows these entries.
+"""
+details = [
+  "Each operation's events are numbered from 1 without gaps, and a trigger allows only the legal steps: a unification goes `STARTED`, then `WRITTEN` or `FAILED`, then `COMPLETED`; its Undo `STARTED`, then `COMPLETED` or `FAILED`; a Plex artist merge `STARTED`, then `MERGED` or `FAILED`, then `VERIFIED` or `UNVERIFIED`; an override change is one `SET` or `REMOVED` event.",
+  "Append-only: triggers refuse every update and delete.",
+]
+written_by = ["artist-names"]
+read_by = ["artist-names", "history", "undo"]
+retention = "Kept for good."
+
+[tables.artist_name_events.columns]
+sequence = "The event's place in the journal, counting up."
+operation_id = "The operation the event belongs to, 32 lowercase hex digits."
+event_index = "The event's number within its operation, from 1."
+operation_kind = "`unify` (spellings unified across files), `unify_undo`, `plex_artist_merge` or `override` (a preferred spelling set or removed)."
+event_type = "The step this event records. `WRITTEN` means the files were written, `MERGED` that Plex merged the artists, `VERIFIED` or `UNVERIFIED` whether Plex then showed the merge; the steps allowed after each other depend on the operation kind."
+subject = "What the operation is about: the spelling key of an override, or a unification's file count and artist keys. It stays the same across the operation's events."
+payload_document = "The event's message and details, as one JSON object."
+occurred_at = "When the event was recorded, in UTC."
+
+[tables.artist_name_events.documents.payload_document]
+message = "The event in one plain sentence, as History shows it."
+"details.identities" = "For a unification: the artist identities it unified."
+"details.files" = "For a unification: each file's planned change."
+"details.decisions" = "For a unification: the spelling chosen for each identity and why."
+"details.confirmation_id" = "For a unification: the preview it was confirmed from."
+"details.canonical" = "For an override: the spelling set; `details.previous` holds the entry it replaced."
+"details.removed" = "For a removed override: the entry removed."
+"details.error" = "For a failure: what went wrong."

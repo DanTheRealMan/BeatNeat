@@ -1,0 +1,54 @@
+name: Native macOS smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.10"
+          architecture: arm64
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.1"
+          enable-cache: false
+      - name: Verify the installed desktop and native path behavior
+        shell: bash
+        run: |
+          test "$(uname -m)" = arm64
+          smoke_dir="$(mktemp -d "$RUNNER_TEMP/mp3-cleaner-macos-smoke.XXXXXXXX")"
+          trap 'rm -rf -- "$smoke_dir"' EXIT
+          mkdir "$smoke_dir/tmp"
+          : > "$smoke_dir/netrc"
+          smoke_env=(
+            env -i "PATH=$PATH" "PYTHONUTF8=1" "TMPDIR=$smoke_dir/tmp"
+            "NETRC=$smoke_dir/netrc" "UV_CREDENTIALS_DIR=$smoke_dir/uv-credentials"
+            "UV_CACHE_DIR=$smoke_dir/uv-cache" "UV_PROJECT_ENVIRONMENT=$smoke_dir/venv"
+            "UV_NO_CONFIG=1" "UV_PYTHON_DOWNLOADS=never" "QT_QPA_PLATFORM=offscreen"
+          )
+          "${smoke_env[@]}" uv sync --frozen --all-groups --python 3.12.10
+          "${smoke_env[@]}" uv run --no-sync --offline --no-env-file python -I \
+            -m beatneat.installation_stamp --commit "$GITHUB_SHA"
+          "${smoke_env[@]}" uv run --no-sync --offline --no-env-file python \
+            scripts/installed_desktop_smoke.py --temporary-root "$smoke_dir"
+          "${smoke_env[@]}" uv run --no-sync --offline --no-env-file pytest -q -p no:cacheprovider \
+            tests/test_bootstrap.py \
+            tests/unit/db/test_writer_lease.py \
+            tests/unit/application/test_linux_recovery_retirement.py \
+            tests/unit/test_v0719_plex_path_identity.py \
+            tests/unit/installer/test_installer_bootstrap_scripts.py \
+            tests/unit/installer/test_installer_flows.py \
+            tests/ui/test_v0835a_page_builds.py

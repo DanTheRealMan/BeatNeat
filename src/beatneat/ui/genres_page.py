@@ -1,0 +1,1304 @@
+"""Tools > Tags and names > Genres: audit, review, preview, apply and undo.
+
+* **Audit** reads the plan off the GUI thread (``library.genres.repair.plan``): the counts
+  by reason (junk genre, no genre, minority spelling, merged name, several genres in one value,
+  descriptor, Holiday) and by source (MusicBrainz, the earliest backup, a mirror copy, ...), the
+  files no source can fill, the tracks that get several genres, and the space the backups need
+  in the recovery folder; then a table of path, current genres, proposed genres, source and
+  evidence (MusicBrainz rows name their release), filtered by reason and source.
+* **Choose genres…** (0.8.36 part LM; or a double-click on a track) is the pre-review's pick:
+  a list of the track's proposed genres (ticked) and the other genres its evidence names
+  (unticked); the preview binds the ticked ones (``genre_choices``). Under Genres per track =
+  One genre, one is picked.
+* **Preview** checks the writable rows. **Apply…** shows the one write confirmation:
+  the counts, a sample of each source and the backups' size. Confirming runs
+  ``.execute`` in batches with a progress line ("31,700 of 85,738 files done · 37% · about 1 h
+  20 min left · done around 15:40", the share of the whole repair counted before it starts, the
+  time left from the measured rate with paused time left out), **Pause** (0.8.61: ends after
+  the batch being written and keeps the rest of the confirmed repair, so the repair lets go of
+  the Library), **Continue** (repairs the rest with the same confirmation) and **Cancel** (asks
+  first; ends after the batch being written and forgets the rest; what was written stays, with
+  its Undo). There is no Stop.
+
+0.8.22: the repair is a ``WindowJob`` (key ``genre_repair``) with the shared controls
+(``ui/job_controls.py``: Pause, Continue and Cancel, the same words and tooltips as every long
+job),
+its line comes from the shared model (``application/job_progress.py``), and it joins the main
+window's activity strip (``MainWindow.register_tool_job``). The repair keeps running while the
+user browses other tools. Every batch uses the existing metadata transaction with verified backup,
+journal and Undo.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
+from pathlib import PureWindowsPath
+from typing import TYPE_CHECKING, Any, Final
+
+from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QProgressBar,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from beatneat.application.job_progress import (
+    ESTIMATING_TEXT,
+    ETA_MIN_FRACTION,
+    ETA_MIN_ITEMS,
+    duration_left_text,
+    eta_text,
+)
+from beatneat.application.job_progress import progress_text as shared_progress_text
+from beatneat.db.engine import SessionFactory
+from beatneat.domain.genre_hierarchy import HIERARCHY_REASON, HIERARCHY_SOURCE
+from beatneat.domain.genre_restore import REASON_LABELS, SOURCE_LABELS
+from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
+from beatneat.ui.job_choices import guard_start
+from beatneat.ui.job_controls import JobControlBar
+from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.table_fit import TableFit, fit_table
+from beatneat.ui.table_widgets import remember_table_layout
+from beatneat.ui.theme_restyle import restyle
+from beatneat.ui.tool_run import (
+    STEP_APPLY,
+    STEP_AUDIT,
+    STEP_PREVIEW,
+    STEP_REVIEW,
+    STEP_UNDO,
+    StepIndicator,
+)
+from beatneat.ui.window_jobs import JobControls, WindowJob
+from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
+
+if TYPE_CHECKING:
+    from beatneat.automation.service import AutomationService
+
+PAGE_ROWS: Final = 500
+SAMPLE_ROWS: Final = 6
+HIERARCHY_HOLDS: Final = {
+    "content_label": "This track has a protected content label.",
+    "genre_rules": "The existing genre rules hold this track.",
+    "one_genre": "Genres per track is set to One genre.",
+}
+COLUMNS: Final = ("File", "Current genres", "Proposed genres", "Source", "Evidence")
+RESULTS_FIT: Final = TableFit(
+    elastic={0: 12, 1: 10, 2: 12, 3: 10, 4: 16},
+    weights={0: 2.0, 2: 2.0, 4: 3.0},
+)
+# 0.8.36 part LM: how a list of genres reads in the window.
+GENRE_JOINER: Final = " · "
+WHAT_IT_DOES: Final = (
+    "Finds every track whose genre is junk (such as BadMusic), missing, spelled differently "
+    "from its most common spelling, a merged name, several genres in one value, a descriptor or "
+    "a Holiday whose holiday is clear, and the real genre from MusicBrainz, the earliest backup "
+    "or a mirror copy. Planning reads only; repairing writes the genre alone, with a backup and "
+    "Undo."
+)
+
+
+def duration_text(seconds: float) -> str:
+    """'1 h 20 min', '12 min', 'under a minute' (the shared words without "about … left")."""
+
+    if seconds < 30:
+        return "under a minute"
+    text = duration_left_text(max(60.0, seconds))
+    return text.removeprefix("about ").removesuffix(" left")
+
+
+def progress_text(
+    done: int,
+    total: int,
+    active_seconds: float,
+    *,
+    noun: str = "files",
+    now: datetime | None = None,
+) -> str:
+    """'31,700 of 85,738 files done · 37% · about 1 h 20 min left · done around 15:40'.
+
+    The share is of the whole scope counted before the work started; the time left is
+    ``active_seconds`` (elapsed, paused time left out) / share done x share left, and
+    "Estimating…" until about 3% or 20 items are done (0.8.61, the shared rule)."""
+
+    if total <= 0:
+        return f"0 of 0 {noun}"
+    fraction = min(max(done / total, 0.0), 1.0)
+    text = shared_progress_text(done, total, noun)
+    if 0 < fraction < 1 and active_seconds > 0:
+        if fraction < ETA_MIN_FRACTION and done < ETA_MIN_ITEMS:
+            return f"{text} · {ESTIMATING_TEXT}"
+        left = active_seconds / fraction * (1 - fraction)
+        text += f" · {eta_text(left, now=now)}"
+    elif fraction < 1:
+        text += f" · {ESTIMATING_TEXT}"
+    return text
+
+
+def evidence_text(row: Mapping[str, Any]) -> str:
+    """One line of a row's evidence: the release a MusicBrainz genre comes from, the mirror copy
+    or backup a genre was read from, the rule behind a merge or spelling."""
+
+    evidence = row.get("evidence") or {}
+    if not isinstance(evidence, Mapping):
+        return ""
+    source = row.get("source")
+    if source == "musicbrainz":
+        release = evidence.get("release") or "the identified recording"
+        date = evidence.get("release_date")
+        return f"MusicBrainz: {release}" + (f" ({str(date)[:4]})" if date else "")
+    if source == "mirrors":
+        return f"Mirror copy in {evidence.get('mirror') or evidence.get('path') or ''}"
+    if source == "backups":
+        if evidence.get("kind") == "lost":
+            # 0.8.37 part QX: genres an older write lost.
+            lost = ", ".join(str(item) for item in evidence.get("lost") or ())
+            when = str(evidence.get("occurred_at") or "")[:10]
+            return f"Lost by a write{f' on {when}' if when else ''}: {lost}"
+        if evidence.get("kind") == "journal":
+            return "The tags recorded from the file's first backup"
+        return f"Backup file: {evidence.get('backup') or ''}"
+    if evidence.get("kind") == "most_applicable":
+        order = ", ".join(str(item) for item in evidence.get("order") or ())
+        return f"Most applicable first: {order}"
+    note = str(evidence.get("note") or "")
+    return note[:1].upper() + note[1:]
+
+
+def counts_text(counts: Mapping[str, Any]) -> str:
+    """The plan's counts in plain words."""
+
+    files = int(counts.get("files") or 0)
+    if not files:
+        return "Every genre already follows the rules; nothing to repair."
+    reasons = ", ".join(
+        f"{REASON_LABELS.get(key, key)} {value:,}"
+        for key, value in (counts.get("by_reason") or {}).items()
+    )
+    sources = ", ".join(
+        f"{SOURCE_LABELS.get(key, key)} {value:,}"
+        for key, value in (counts.get("by_source") or {}).items()
+    )
+    lines = [
+        f"{files:,} tracks to look at: {reasons}.",
+        f"Where the genres come from: {sources}.",
+    ]
+    parts = [f"{int(counts.get('fillable') or 0):,} can be repaired now."]
+    several = int(counts.get("several") or 0)
+    if several:
+        parts.append(f"{several:,} get several genres, written as separate genres.")
+    refused = int(counts.get("refused") or 0)
+    if refused:
+        parts.append(
+            f"{refused:,} are left alone because the rules would change their letters or digits "
+            "(listed under Refused)."
+        )
+    replaced = int(counts.get("replaced") or 0)
+    if replaced:
+        parts.append(
+            f"{replaced:,} lost genres to an older write but their first genre changed since; "
+            "they are listed, not repaired (Genre repair: genres an older write lost)."
+        )
+    more = int(counts.get("more_genres_possible") or 0)
+    if more:
+        parts.append(
+            f"{more:,} get their most applicable genre; their evidence names more, which Choose "
+            "genres… adds."
+        )
+    lines.append(" ".join(parts))
+    return "\n".join(lines)
+
+
+def recovery_text(recovery: Mapping[str, Any] | None) -> str:
+    """The backups' space in the recovery folder."""
+
+    if not recovery:
+        return ""
+    needed = int(recovery.get("backup_bytes_needed") or 0)
+    text = f"Backups need {needed / 1e9:,.1f} GB in the recovery folder"
+    if recovery.get("folder_bytes_now") is not None:
+        text += f" (it holds {int(recovery['folder_bytes_now']) / 1e9:,.1f} GB now"
+        limit = recovery.get("limit_bytes")
+        if limit:
+            text += f", limit {int(limit) / 1e9:,.0f} GB"
+        free = recovery.get("volume_free_bytes")
+        if free is not None:
+            text += f", {int(free) / 1e9:,.0f} GB free on its drive"
+        text += ")"
+    if recovery.get("fits") is False:
+        return text + ". They do not fit: the repair stops at the first batch that cannot be held."
+    return text + "."
+
+
+class PauseToken:
+    """The repair's pause and end, shared with its thread (thread-safe), with the time paused."""
+
+    def __init__(self) -> None:
+        self._stop = threading.Event()
+        self._running = threading.Event()
+        self._running.set()
+        self._lock = threading.Lock()
+        self._paused_at: float | None = None
+        self.paused_seconds = 0.0
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.resume()
+
+    def stopped(self) -> bool:
+        return self._stop.is_set()
+
+    def pause(self) -> None:
+        if self._stop.is_set():
+            return
+        with self._lock:
+            if self._paused_at is None:
+                self._paused_at = time.monotonic()
+        self._running.clear()
+
+    def resume(self) -> None:
+        with self._lock:
+            if self._paused_at is not None:
+                self.paused_seconds += time.monotonic() - self._paused_at
+                self._paused_at = None
+        self._running.set()
+
+    @property
+    def paused(self) -> bool:
+        return not self._running.is_set() and not self._stop.is_set()
+
+    def is_cancelled(self) -> bool:
+        """Between batches: wait while paused; True when the repair should stop."""
+
+        while not self._running.wait(0.1):
+            if self._stop.is_set():
+                return True
+        return self._stop.is_set()
+
+
+class GenresPage(QWidget):
+    """The five-step genre repair tool."""
+
+    back_requested = Signal()
+    help_requested = Signal(str)
+    wrote = Signal()
+
+    def __init__(
+        self,
+        service_factory: Callable[[], AutomationService],
+        *,
+        register_job: Callable[[WindowJob[QObject]], None] | None = None,
+        parent: QWidget | None = None,
+        session_factory: SessionFactory | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("genresToolPage")
+        self._service_factory = service_factory
+        self._session_factory = session_factory
+        self._plan: Mapping[str, Any] | None = None
+        self._preview: Mapping[str, Any] | None = None
+        self._undo_ids: list[str] = []
+        self._continuation: tuple[str, int, bool] | None = None
+        self._execution: tuple[str, int, bool] | None = None
+        self._write_blocker: Callable[[], str | None] = lambda: None
+        self._token: PauseToken | None = None
+        self._started_at = 0.0
+        self._closed = False
+        self._runner = TaskRunner(self)
+        self._runner.succeeded.connect(self._on_succeeded)
+        self._runner.failed.connect(self._on_failed)
+        self._runner.progress.connect(self._on_progress)
+        # 0.8.22: the repair as a job with the shared controls and progress line. 0.8.61:
+        # Pause ends after the batch being written and keeps the rest of the confirmed repair
+        # (the repair lets go of the Library); Continue repairs the rest; Cancel forgets it.
+        self.job: WindowJob[QObject] = WindowJob(
+            "genre_repair",
+            label="Repairing genres",
+            controls=JobControls(
+                pause=True,
+                stop=True,
+                continue_after_stop=True,
+                pause_note=(
+                    "Pause after the batch being written: what was written stays, and Continue "
+                    "repairs the rest with the same confirmation."
+                ),
+                stop_note=(
+                    "End after the batch being written and forget the rest of the repair; it "
+                    "asks first. What was written stays and can be undone."
+                ),
+                continue_note="Go on from where the repair paused, with the same confirmation.",
+                writes_files=True,
+            ),
+            busy=lambda: (
+                self.running
+                and (
+                    self._runner.phase in {"plan", "execute"}
+                    or (self._runner.phase == "preview" and self._hierarchy_plan)
+                )
+            ),
+            on_stop=self.stop,
+            on_continue=self._continue_repair,
+            continue_ready=lambda: self._continuation is not None and not self.running,
+            on_state=self._job_state_changed,
+            on_cancel=self._cancel_token,
+            on_discard=self._forget_continuation,
+        )
+        register = register_job or getattr(parent, "register_tool_job", None)
+        if callable(register):
+            register(self.job)
+
+        heading = QLabel("Genres")
+        heading.setObjectName("toolRunTitle")
+        what = QLabel(WHAT_IT_DOES)
+        what.setObjectName("genresWhatLabel")
+        what.setWordWrap(True)
+        self.counts_label = QLabel("Plan the genres to see what would change.")
+        self.counts_label.setObjectName("genresCountsLabel")
+        self.counts_label.setProperty("typeStyle", "bodyStrong")
+        self.counts_label.setWordWrap(True)
+        self.recovery_label = QLabel("")
+        self.recovery_label.setObjectName("genresRecoveryLabel")
+        self.recovery_label.setProperty("typeStyle", "caption")
+        self.recovery_label.setWordWrap(True)
+        self.reason_filter = QComboBox()
+        self.reason_filter.setObjectName("genresReasonFilter")
+        self.reason_filter.setAccessibleName("Show the tracks of one reason")
+        self.source_filter = QComboBox()
+        self.source_filter.setObjectName("genresSourceFilter")
+        self.source_filter.setAccessibleName("Show the tracks of one source")
+        self._set_audit_filters(hierarchy=False)
+        self.reason_filter.currentIndexChanged.connect(self._filter_changed)
+        self.source_filter.currentIndexChanged.connect(self._filter_changed)
+        self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setObjectName("genresPlanTable")
+        self.table.setAccessibleName("Tracks the genre repair would change")
+        self.table.setHorizontalHeaderLabels(list(COLUMNS))
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.verticalHeader().setVisible(False)
+        self.table.cellDoubleClicked.connect(lambda row, _column: self.choose_genres(row))
+        self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        fit_table(self.table, RESULTS_FIT, default_widths=(220, 160, 220, 140, 280))
+        remember_table_layout(self.table, self._session_factory, "genre-repair-results")
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setObjectName("genresProgressBar")
+        self.progress_bar.setAccessibleName("Genre repair progress")
+        self.progress_bar.setVisible(False)
+        self.status_label = QLabel("")
+        self.status_label.setObjectName("genresStatusLabel")
+        self.status_label.setProperty("typeStyle", "caption")
+        self.status_label.setWordWrap(True)
+        self.status_label.setAccessibleName("Genre repair status")
+        self.preview_label = QLabel()
+        self.preview_label.setObjectName("genresPreviewDetails")
+        self.preview_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.preview_label.setWordWrap(True)
+        self.preview_label.setAccessibleName("Previewed genre changes")
+        self.preview_label.hide()
+
+        self.steps = StepIndicator(write_step="Apply")
+        self.plan_button = QPushButton("Audit")
+        self.plan_button.setObjectName("genresPlanButton")
+        self.plan_button.setToolTip("Read every track's genre and its sources; nothing changes.")
+        self.plan_button.clicked.connect(lambda: self.start_plan())
+        self.order_audit_button = QPushButton("Audit genre order")
+        self.order_audit_button.setObjectName("genresOrderAuditButton")
+        self.order_audit_button.setToolTip(
+            "Compare the order of stored genres using MusicBrainz relationships."
+        )
+        self.order_audit_button.clicked.connect(lambda: self.start_plan(compare_hierarchy=True))
+        self.preview_button = QPushButton("Preview")
+        self.preview_button.setObjectName("genresPreviewButton")
+        self.preview_button.setToolTip("Check the genre changes for the tracks the filters show.")
+        self.preview_button.clicked.connect(self.start_preview)
+        self.repair_button = QPushButton("Apply…")
+        self.repair_button.setObjectName("genresRepairButton")
+        self.repair_button.setProperty("kind", "write")
+        self.repair_button.setToolTip("Confirm and write the previewed genre changes.")
+        self.repair_button.clicked.connect(self.apply_preview)
+        self.undo_button = QPushButton("Undo last batch…")
+        self.undo_button.setObjectName("genresUndoButton")
+        self.undo_button.setProperty("kind", "write")
+        self.undo_button.clicked.connect(self.undo_last_batch)
+        # 0.8.36 part LM: the pre-review's pick of a track's genres.
+        self.choose_button = QPushButton("Choose genres…")
+        self.choose_button.setObjectName("genresChooseButton")
+        self.choose_button.setToolTip(
+            "Pick the genres the selected track gets: its proposed genres and the others its "
+            "evidence names. Nothing is written until you repair."
+        )
+        self.choose_button.clicked.connect(lambda: self.choose_genres(self.table.currentRow()))
+        self._choices: dict[str, list[str]] = {}
+        # 0.8.36 part LM: rows read before 0.8.36 hold their first genre only.
+        self.read_button = QPushButton("Read every genre")
+        self.read_button.setObjectName("genresReadButton")
+        self.read_button.setToolTip(
+            "Read the genres of the tracks scanned before this version, which list only their "
+            "first genre. Only the genre tag is read; no file changes."
+        )
+        self.read_button.clicked.connect(self.start_read)
+        # 0.8.22: the shared controls (genresPauseButton, genresContinueButton,
+        # genresCancelButton); the status line below shows the progress.
+        self.controls_bar = JobControlBar("genres", lambda: [self.job], show_line=False)
+        self.pause_button = self.controls_bar.pause_button
+        self.continue_button = self.controls_bar.continue_button
+        self.cancel_button = self.controls_bar.cancel_button
+        back = QPushButton("Back to Tools")
+        back.setObjectName("genresBackButton")
+        back.setProperty("kind", "quiet")
+        back.clicked.connect(self.back_requested)
+        help_button = QPushButton("More about this tool")
+        help_button.setObjectName("genresHelpButton")
+        help_button.setProperty("kind", "quiet")
+        help_button.clicked.connect(lambda: self.help_requested.emit("tool-genres"))
+
+        filters = QHBoxLayout()
+        filters.addWidget(QLabel("Show"))
+        filters.addWidget(self.reason_filter)
+        filters.addWidget(self.source_filter)
+        filters.addStretch(1)
+        filters.addWidget(self.order_audit_button)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.read_button)
+        buttons.addWidget(self.plan_button)
+        buttons.addWidget(self.choose_button)
+        buttons.addWidget(self.preview_button)
+        buttons.addWidget(self.repair_button)
+        buttons.addWidget(self.undo_button)
+        buttons.addWidget(self.controls_bar)
+        buttons.addStretch(1)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        header_row = QHBoxLayout()
+        header_row.addWidget(back)
+        header_row.addStretch(1)
+        header_row.addWidget(help_button)
+        layout.addLayout(header_row)
+        layout.addWidget(heading)
+        layout.addWidget(what)
+        layout.addWidget(self.steps)
+        layout.addWidget(self.counts_label)
+        layout.addWidget(self.recovery_label)
+        layout.addLayout(filters)
+        layout.addWidget(self.table, 1)
+        layout.addWidget(self.preview_label)
+        layout.addWidget(self.progress_bar)
+        layout.addWidget(self.status_label)
+        layout.addLayout(buttons)
+        self._update_buttons()
+
+    # -- state ---------------------------------------------------------------------------------
+
+    @property
+    def running(self) -> bool:
+        return self._runner.busy
+
+    @property
+    def writing(self) -> bool:
+        return self.running and self._runner.phase in {"execute", "undo"}
+
+    @property
+    def paused(self) -> bool:
+        return self._token is not None and self._token.paused
+
+    @property
+    def _hierarchy_plan(self) -> bool:
+        return (self._plan or {}).get("kind") == "hierarchy"
+
+    def _busy_reason(self) -> str:
+        if not self.running:
+            return ""
+        name = {
+            "plan": "the genre audit",
+            "read": "the genre read",
+            "preview": "the genre repair preview",
+            "execute": "the genre repair",
+            "undo": "the genre repair Undo",
+        }.get(self._runner.phase, "the current genre job")
+        return waits_for(name)
+
+    def _update_buttons(self) -> None:
+        running = self.running
+        wait = self._busy_reason()
+        fillable = int((self._plan or {}).get("counts", {}).get("fillable") or 0)
+        set_action_blocker(self.plan_button, wait, enabled=not self._closed)
+        self.plan_button.setText(
+            "Audit again" if self._plan is not None and not self._hierarchy_plan else "Audit"
+        )
+        set_action_blocker(self.order_audit_button, wait, enabled=not self._closed)
+        set_action_blocker(self.read_button, wait, enabled=not self._closed)
+        review_ready = not running and not self._closed
+        set_action_blocker(
+            self.choose_button,
+            wait,
+            enabled=review_ready and self._plan is not None and not self._hierarchy_plan,
+        )
+        audit_finished = not self._hierarchy_plan or (self._plan or {}).get("status") != "stopped"
+        set_action_blocker(
+            self.preview_button, wait, enabled=review_ready and fillable > 0 and audit_finished
+        )
+        self.repair_button.setEnabled(
+            review_ready and bool((self._preview or {}).get("confirmation_id"))
+        )
+        phase = self._runner.phase if running else ""
+        if phase == "execute" or self._continuation is not None:
+            step = STEP_APPLY
+        elif phase == "preview" or self._preview is not None:
+            step = STEP_PREVIEW
+        elif phase == "undo" or self._undo_ids:
+            step = STEP_UNDO
+        elif phase in {"plan", "read"}:
+            step = STEP_AUDIT
+        else:
+            step = STEP_REVIEW if self._plan is not None else STEP_AUDIT
+        if self.steps.current != step:
+            self.steps.set_current(step)
+        self.preview_button.setVisible(step != STEP_AUDIT)
+        self.repair_button.setVisible(bool((self._preview or {}).get("confirmation_id")))
+        self.undo_button.setVisible(step == STEP_UNDO and bool(self._undo_ids))
+        set_action_blocker(self.undo_button, wait, enabled=bool(self._undo_ids))
+        for button, primary in (
+            (self.plan_button, step == STEP_AUDIT),
+            (self.preview_button, step == STEP_REVIEW),
+        ):
+            kind = "primary" if primary else "quiet"
+            if button.property("kind") != kind:
+                button.setProperty("kind", kind)
+                restyle(button)
+        self.controls_bar.refresh()
+        self.controls_bar.setVisible(True)
+        self.reason_filter.setEnabled(self._plan is not None and not running)
+        self.source_filter.setEnabled(self._plan is not None and not running)
+
+    def _set_audit_filters(self, *, hierarchy: bool) -> None:
+        for combo, all_label, options in (
+            (self.reason_filter, "Every reason", HIERARCHY_REASON if hierarchy else REASON_LABELS),
+            (self.source_filter, "Every source", HIERARCHY_SOURCE if hierarchy else SOURCE_LABELS),
+        ):
+            was_blocked = combo.blockSignals(True)
+            try:
+                combo.clear()
+                combo.addItem(all_label, "")
+                for key, label in options.items():
+                    combo.addItem(label, key)
+            finally:
+                combo.blockSignals(was_blocked)
+
+    def _filters(self) -> tuple[list[str] | None, list[str] | None]:
+        reason = str(self.reason_filter.currentData() or "")
+        source = str(self.source_filter.currentData() or "")
+        return ([reason] if reason else None, [source] if source else None)
+
+    # -- plan ----------------------------------------------------------------------------------
+
+    def start_plan(self, plan_id: str | None = None, *, compare_hierarchy: bool = False) -> bool:
+        """Plan (or page a kept plan) off the GUI thread."""
+
+        if self._closed or report_blocker(self._busy_reason(), self.status_label.setText):
+            return False
+        self._discard_preview()
+        factory = self._service_factory
+        reasons, sources = self._filters() if plan_id else (None, None)
+        token = PauseToken()
+        self._token = token
+
+        def work(progress: Callable[[int, int, str], None]) -> object:
+            service = factory()
+            if compare_hierarchy:
+                return service.plan_genre_repair(
+                    compare_hierarchy=True,
+                    limit=PAGE_ROWS,
+                    is_cancelled=token.is_cancelled,
+                    progress=progress,
+                )
+            return service.plan_genre_repair(
+                plan_id=plan_id,
+                reasons=reasons,
+                sources=sources,
+                limit=PAGE_ROWS,
+                is_cancelled=token.stopped,
+                progress=progress,
+            )
+
+        started = self._runner.start("plan", work)
+        if started:
+            self._started_at = time.monotonic()
+            self.progress_bar.setRange(0, 0)
+            self.progress_bar.setVisible(not plan_id)
+            status = (
+                "Comparing the order of stored genres…"
+                if compare_hierarchy
+                else ("Reading the tracks' genres and their sources…")
+            )
+            self.status_label.setText(status if not plan_id else "")
+        self._update_buttons()
+        return started
+
+    def start_read(self) -> bool:
+        """Read the genres of the rows read before 0.8.36, off the GUI thread."""
+
+        if self._closed or report_blocker(self._busy_reason(), self.status_label.setText):
+            return False
+        self._discard_preview()
+        factory = self._service_factory
+        token = PauseToken()
+        self._token = token
+
+        def work(progress: Callable[[int, int, str], None]) -> object:
+            return factory().read_genres(is_cancelled=token.stopped, progress=progress)
+
+        started = self._runner.start("read", work)
+        if started:
+            self._started_at = time.monotonic()
+            self.progress_bar.setRange(0, 0)
+            self.progress_bar.setVisible(True)
+            self.status_label.setText("Reading the genres of the tracks scanned earlier…")
+        self._update_buttons()
+        return started
+
+    @Slot(int)
+    def _filter_changed(self, _index: int) -> None:
+        if self._plan is not None and not self.running:
+            self.start_plan(str(self._plan["plan_id"]))
+
+    def show_plan(self, plan: Mapping[str, Any]) -> None:
+        if self._plan is None or self._plan.get("plan_id") != plan.get("plan_id"):
+            self._choices = {}
+        hierarchy = plan.get("kind") == "hierarchy"
+        if hierarchy != self._hierarchy_plan:
+            self._set_audit_filters(hierarchy=hierarchy)
+        self._plan = plan
+        counts = plan.get("counts") or {}
+        if hierarchy:
+            stats = plan.get("stats") or {}
+            examined = int(stats.get("examined") or 0)
+            total = int(stats.get("total") or 0)
+            read_required = int(stats.get("read_required") or 0)
+            suggested = int(counts.get("fillable") or 0)
+            summary = (
+                f"Checked {examined:,} of {total:,} tracks. {suggested:,} have a suggested order."
+            )
+            if read_required:
+                summary += f" {read_required:,} need Read every genre."
+            self.counts_label.setText(summary)
+            self.recovery_label.clear()
+        else:
+            self.counts_label.setText(counts_text(counts))
+            self.recovery_label.setText(recovery_text(plan.get("recovery")))
+        rows: Sequence[Mapping[str, Any]] = plan.get("rows") or ()
+        self.table.setRowCount(len(rows))
+        for index, row in enumerate(rows):
+            held = row.get("held")
+            picked = self._choices.get(str(row.get("record_id")))
+            proposed = GENRE_JOINER.join(str(v) for v in picked or row.get("values") or ()) or "—"
+            if picked is not None:
+                proposed += " (your choice)"
+            elif row.get("choices"):
+                proposed += f" (+{len(row['choices'])} possible)"
+            if held == "refused":
+                proposed = "Left alone (the rules would change its letters)"
+            elif held == "replaced":
+                # 0.8.37 part QX: lost genres of a file whose first genre changed since.
+                proposed = f"Listed only (would be {proposed}; its first genre changed since)"
+            current = GENRE_JOINER.join(
+                str(value) for value in row.get("current_genres") or ()
+            ) or str(row.get("current") or "No genre")
+            source = str(row.get("source"))
+            details = evidence_text(row)
+            if hierarchy and (hold := HIERARCHY_HOLDS.get(str(held))):
+                details = " ".join(part for part in (hold, details) if part)
+            cells = (
+                PureWindowsPath(str(row.get("path") or "")).name,
+                current,
+                proposed if hierarchy or row.get("proposed") or held == "refused" else "No source",
+                (HIERARCHY_SOURCE if hierarchy else SOURCE_LABELS).get(source, source),
+                details,
+            )
+            for column, text in enumerate(cells):
+                item = QTableWidgetItem(text)
+                if column == 0:
+                    item.setToolTip(str(row.get("path") or ""))
+                elif column == 4:
+                    evidence = row.get("evidence") or {}
+                    item.setToolTip(str(evidence.get("path") or evidence.get("backup") or text))
+                self.table.setItem(index, column, item)
+        total = int(plan.get("rows_total") or 0)
+        if total > len(rows):
+            self.status_label.setText(f"Showing the first {len(rows):,} of {total:,} tracks.")
+        self._update_buttons()
+
+    # -- the pre-review's pick (0.8.36 part LM) -------------------------------------------------
+
+    def genre_options(self, index: int) -> tuple[str, list[tuple[str, bool]]] | None:
+        """The record id and the genres a row offers (ticked: what it writes now)."""
+
+        if self._plan is None or self._hierarchy_plan:
+            return None
+        rows: Sequence[Mapping[str, Any]] = self._plan.get("rows") or ()
+        if not 0 <= index < len(rows):
+            return None
+        row = rows[index]
+        if not row.get("proposed") or row.get("held"):
+            return None
+        record = str(row.get("record_id"))
+        values = [str(value) for value in row.get("values") or ()]
+        choices = [str(value) for value in row.get("choices") or ()]
+        ticked = set(self._choices.get(record, values))
+        offered = list(dict.fromkeys([*values, *choices]))
+        return record, [(name, name in ticked) for name in offered]
+
+    def set_choice(self, record: str, genres: Sequence[str]) -> None:
+        """Keep the user's pick for a row (an empty pick restores the row's own genres)."""
+
+        self._discard_preview()
+        if genres:
+            self._choices[record] = list(genres)
+        else:
+            self._choices.pop(record, None)
+        if self._plan is not None:
+            self.show_plan(self._plan)
+
+    def choose_genres(self, index: int) -> bool:
+        """Open the pick for one row; True when the user changed it."""
+
+        if report_blocker(self._busy_reason(), self.status_label.setText):
+            return False
+        found = self.genre_options(index)
+        if found is None:
+            self.status_label.setText("Select a track with genres you can choose.")
+            return False
+        record, options = found
+        single = (
+            self._plan is not None
+            and (self._plan.get("settings") or {}).get("genre_values") == "single"
+        )
+        dialog = QDialog(self)
+        dialog.setObjectName("genresChooseDialog")
+        dialog.setWindowTitle("Choose genres")
+        listing = QListWidget(dialog)
+        listing.setObjectName("genresChooseList")
+        listing.setAccessibleName("The genres this track gets")
+        for name, ticked in options:
+            item = QListWidgetItem(name)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked)
+            listing.addItem(item)
+        hint = QLabel(
+            "Tick the one genre this track gets (Genres per track is One genre)."
+            if single
+            else "Tick the genres this track gets, in this order; the first is its main genre."
+        )
+        hint.setWordWrap(True)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(hint)
+        layout.addWidget(listing)
+        layout.addWidget(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return False
+        picked = [
+            listing.item(position).text()
+            for position in range(listing.count())
+            if listing.item(position).checkState() == Qt.CheckState.Checked
+        ]
+        if single and len(picked) > 1:
+            picked = picked[:1]
+        self.set_choice(record, picked)
+        return True
+
+    # -- preview and repair --------------------------------------------------------------------
+
+    def start_preview(self) -> bool:
+        if (
+            self._closed
+            or report_blocker(self._busy_reason(), self.status_label.setText)
+            or self._plan is None
+            or (self._hierarchy_plan and self._plan.get("status") == "stopped")
+        ):
+            return False
+        # 0.8.61: a paused repair asks first: Continue it, or Start over (it is forgotten).
+        if self._continuation is not None and not guard_start(self, self.job):
+            return False
+        self._discard_preview()
+        factory = self._service_factory
+        plan_id = str(self._plan["plan_id"])
+        reasons, sources = self._filters()
+
+        shown = {str(row.get("record_id")) for row in self._plan.get("rows") or ()}
+        choices = {key: value for key, value in self._choices.items() if key in shown} or None
+
+        token = PauseToken() if self._hierarchy_plan else None
+
+        def work(progress: Callable[[int, int, str], None]) -> object:
+            service = factory()
+            if token is not None:
+                return service.preview_genre_repair(
+                    plan_id=plan_id,
+                    reasons=reasons,
+                    sources=sources,
+                    is_cancelled=token.stopped,
+                    progress=progress,
+                )
+            return service.preview_genre_repair(
+                plan_id=plan_id, reasons=reasons, sources=sources, genre_choices=choices
+            )
+
+        started = self._runner.start("preview", work)
+        if started:
+            if token is not None:
+                self._token = token
+                self._started_at = time.monotonic()
+                self.progress_bar.setRange(0, 0)
+                self.progress_bar.show()
+            self.status_label.setText("Checking the tracks again before the repair…")
+        self._update_buttons()
+        return started
+
+    def _discard_preview(self) -> None:
+        self._preview = None
+        self._continuation = None
+        self.preview_label.clear()
+        self.preview_label.hide()
+
+    def apply_preview(self) -> None:
+        if self._preview is not None:
+            self.confirm_preview(self._preview)
+
+    def confirmation_spec(
+        self,
+        preview: Mapping[str, Any],
+        *,
+        exact_paths: bool = False,
+        synchronize_plex: bool = True,
+    ) -> WriteConfirmationSpec:
+        """The one write confirmation: the counts, a sample of each source, the backups."""
+
+        count = int(preview.get("file_count") or 0)
+        rows: list[ChangeRow] = []
+        source_labels = HIERARCHY_SOURCE if preview.get("kind") == "hierarchy" else SOURCE_LABELS
+        for source, samples in (preview.get("samples") or {}).items():
+            for sample in samples if exact_paths else list(samples)[:SAMPLE_ROWS]:
+                path = str(sample.get("path") or "")
+                rows.append(
+                    ChangeRow(
+                        PureWindowsPath(path).name,
+                        f"Genre · {source_labels.get(str(source), str(source))}",
+                        GENRE_JOINER.join(sample.get("current_genres") or ())
+                        or sample.get("current")
+                        or None,
+                        GENRE_JOINER.join(sample.get("values") or ())
+                        or sample.get("proposed")
+                        or None,
+                        tooltip=f"{path}\n{evidence_text(sample)}"
+                        if exact_paths
+                        else evidence_text(sample),
+                    )
+                )
+        sources = ", ".join(
+            f"{source_labels.get(key, key)} {value:,}"
+            for key, value in (preview.get("by_source") or {}).items()
+        )
+        problems: list[str] = []
+        recovery = preview.get("recovery") or {}
+        if recovery.get("fits") is False:
+            problems.append(recovery_text(recovery))
+        held_orders = int(preview.get("hierarchy_held_count") or 0)
+        if held_orders:
+            problems.append(f"{held_orders:,} tracks were held by the genre order checks.")
+        changed = int(preview.get("changed_since_plan") or 0)
+        if changed:
+            problems.append(f"{changed:,} tracks changed since the plan and are left out.")
+        # 0.8.x (unreleased; over_long_paths): paths too long to keep, found before any write.
+        fitted = list(preview.get("renamed_to_fit") or [])
+        for item in fitted[:SAMPLE_ROWS]:
+            rows.append(
+                ChangeRow(
+                    str(item.get("from") or ""),
+                    "Renamed to fit",
+                    str(item.get("from") or "") or None,
+                    str(item.get("to") or "") or None,
+                    tooltip=f"{item.get('path')} → {item.get('target_path')}",
+                )
+            )
+        for item in list(preview.get("path_skipped") or [])[:SAMPLE_ROWS]:
+            name = PureWindowsPath(str(item.get("path") or "")).name
+            problems.append(f"{name} left out: {item.get('message') or item.get('reason')}")
+        skipped = int(preview.get("path_skipped_count") or 0)
+        if skipped > SAMPLE_ROWS:
+            problems.append(f"And {skipped - SAMPLE_ROWS:,} more left out for their path.")
+        fitted_count = int(preview.get("renamed_to_fit_count") or 0)
+        renamed = (
+            (
+                " 1 track is renamed to fit: its path is too long to keep. "
+                if fitted_count == 1
+                else f" {fitted_count:,} tracks are renamed to fit: their paths are too long "
+                "to keep. "
+            )
+            + str(preview.get("rename_note") or "")
+            if fitted_count
+            else ""
+        )
+        kept = (
+            "Only the genre changes; every other tag, the file name and the audio stay."
+            if not fitted_count
+            else "Only the genre changes, and the name of a track whose path is too long; every "
+            "other tag and the audio stay."
+        )
+        return WriteConfirmationSpec(
+            title=f"Repair the genres of {count:,} tracks",
+            summary=(
+                f"{kept} Where the genres come from: {sources}. {recovery_text(recovery)}{renamed}"
+            ),
+            rows=tuple(rows),
+            steps=(
+                "Write in batches; each file is read again and left alone if it changed.",
+                "Keep each file's verified backup, write the genre, verify it, record the journal.",
+                "Synchronize each batch with Plex; each batch is one Activity row with Undo."
+                if synchronize_plex
+                else "Record each batch in Activity with its Undo.",
+            ),
+            confirm_label=f"Repair {count:,} genres",
+            problems=tuple(problems),
+            unchanged=(
+                ("other tags", "file names", "audio")
+                if not fitted_count
+                else ("other tags", "the other tracks' file names", "audio")
+            ),
+            reversibility="Each batch can be undone from Activity (its verified backups).",
+        )
+
+    def confirm_preview(
+        self,
+        preview: Mapping[str, Any],
+        *,
+        exact_paths: bool = False,
+        synchronize_plex: bool = True,
+        write_blocker: Callable[[], str | None] = lambda: None,
+    ) -> bool:
+        if self._closed or self.running:
+            return False
+        confirmation = preview.get("confirmation_id")
+        if not confirmation:
+            self.status_label.setText("Nothing to repair among the tracks shown.")
+            return False
+        if reason := write_blocker():
+            self.status_label.setText(reason)
+            return False
+        page_preview = preview is self._preview
+        if not confirm_write(
+            self,
+            self.confirmation_spec(
+                preview, exact_paths=exact_paths, synchronize_plex=synchronize_plex
+            ),
+        ):
+            self.status_label.setText("Nothing was written.")
+            return False
+        if page_preview and self._preview is not preview:
+            self.status_label.setText("The selections changed. Preview the changes again.")
+            return False
+        if reason := write_blocker():
+            self.status_label.setText(reason)
+            return False
+        self._write_blocker = write_blocker
+        return self.start_execute(
+            str(confirmation),
+            int(preview.get("file_count") or 0),
+            synchronize_plex=synchronize_plex,
+        )
+
+    def start_execute(
+        self,
+        confirmation_id: str,
+        total: int,
+        *,
+        synchronize_plex: bool = True,
+        continuing: bool = False,
+    ) -> bool:
+        if self._closed or self.running:
+            return False
+        factory = self._service_factory
+        token = PauseToken()
+        self._token = token
+        self._execution = (confirmation_id, total, synchronize_plex)
+
+        def work(progress: Callable[[int, int, str], None]) -> object:
+            return factory().execute_genre_repair(
+                confirmation_id=confirmation_id,
+                synchronize_plex=synchronize_plex,
+                is_cancelled=token.is_cancelled,
+                progress=progress,
+            )
+
+        started = self._runner.start("execute", work)
+        if started:
+            self._discard_preview()
+            already_done = min(total, self.job.progress.done) if continuing else 0
+            self.job.begin(total, done=already_done)
+            self._started_at = time.monotonic()
+            self.progress_bar.setRange(0, max(1, total))
+            self.progress_bar.setValue(already_done)
+            self.progress_bar.setVisible(True)
+            self.status_label.setText(self.job.line())
+        self._update_buttons()
+        return started
+
+    def _continue_repair(self) -> bool:
+        if self._continuation is None:
+            return False
+        if reason := self._write_blocker():
+            self.status_label.setText(reason)
+            return False
+        confirmation, total, sync = self._continuation
+        return self.start_execute(confirmation, total, synchronize_plex=sync, continuing=True)
+
+    def undo_last_batch(self) -> None:
+        if report_blocker(self._busy_reason(), self.status_label.setText):
+            return
+        if not self._undo_ids:
+            self.status_label.setText("There is no genre repair batch to undo.")
+            return
+        spec = WriteConfirmationSpec(
+            title="Undo the last genre repair batch",
+            summary="Restore this batch from its verified backups.",
+            rows=(),
+            steps=("Verify the recovery copies and restore the batch.",),
+            confirm_label="Undo batch",
+        )
+        operation_id = self._undo_ids[-1]
+        if confirm_write(self, spec) and not self.running and self._undo_ids[-1:] == [operation_id]:
+            self._discard_preview()
+            factory = self._service_factory
+            self._runner.start("undo", lambda _progress: factory().undo_genre_repair(operation_id))
+            self._update_buttons()
+
+    def toggle_pause(self) -> None:
+        """Pause, or Continue while paused (the shared job controls)."""
+
+        if self.job.state in {"stopped", "paused"} and not self.running:
+            self.job.continue_()
+        elif self._token is not None and self.running:
+            self.job.pause()
+        self._update_buttons()
+
+    def _job_state_changed(self, state: str) -> None:
+        if state == "stopping":
+            self.status_label.setText(
+                "Pausing after the batch being written; what was written stays."
+            )
+        elif state == "cancelling":
+            self.status_label.setText(
+                "Cancelling after the batch being written; what was written stays, with its Undo."
+            )
+        elif state == "running":
+            self.status_label.setText("Continuing…")
+        self._update_buttons()
+
+    def stop(self) -> None:
+        """End after the batch being written, keeping the rest for Continue (0.8.61: what
+        Pause does; the window closing too)."""
+
+        if self._token is not None and self.running:
+            self._token.stop()
+            if self.job.state == "running":
+                self.job.state = "stopping"
+                self._job_state_changed("stopping")
+        self._update_buttons()
+
+    def _cancel_token(self) -> None:
+        """0.8.61: Cancel (asked first): end after the batch being written."""
+
+        if self._token is not None and self.running:
+            self._token.stop()
+
+    def _forget_continuation(self) -> None:
+        """0.8.61: after a Cancel nothing is left to continue."""
+
+        self._continuation = None
+        if not self.running:
+            self._update_buttons()
+
+    # -- results -------------------------------------------------------------------------------
+
+    def _active_seconds(self) -> float:
+        paused = self._token.paused_seconds if self._token is not None else 0.0
+        return max(0.0, time.monotonic() - self._started_at - paused)
+
+    @Slot(str, int, int, str)
+    def _on_progress(self, phase: str, done: int, total: int, text: str) -> None:
+        if self._closed:
+            return
+        if total > 0:
+            if phase == "execute":
+                done = max(self.job.progress.done, done)
+                self.job.advance(done, total)
+            self.progress_bar.setRange(0, total)
+            self.progress_bar.setValue(done)
+        if self.paused:
+            return
+        if phase == "execute":
+            # The shared line: the share of the whole repair and the smoothed time left.
+            self.status_label.setText(self.job.line())
+        elif phase in {"plan", "preview"} and total > 0:
+            noun = "tracks planned" if phase == "plan" else "tracks checked"
+            self.status_label.setText(progress_text(done, total, self._active_seconds(), noun=noun))
+        else:
+            self.status_label.setText(text)
+
+    @Slot(str, object)
+    def _on_succeeded(self, phase: str, result: object) -> None:
+        if phase == "execute":
+            document = result if isinstance(result, Mapping) else {}
+            stopped = document.get("status") == "stopped"
+            cancelled = self.job.cancel_requested
+            self._continuation = (
+                self._execution if stopped and document.get("resume") and not cancelled else None
+            )
+            self._execution = None
+            self.job.state = "finished" if cancelled or not stopped else "stopped"
+            self.job.progress.pause()
+        self._token = None
+        if self._closed:
+            return
+        self.progress_bar.setVisible(False)
+        document = result if isinstance(result, Mapping) else {}
+        if phase == "plan":
+            self.status_label.setText("Planned." if document.get("status") == "planned" else "")
+            self.show_plan(document)
+        elif phase == "preview":
+            self._preview = document
+            if document.get("confirmation_id"):
+                count = int(document.get("file_count") or 0)
+                spec = self.confirmation_spec(document)
+                self.preview_label.setText("\n".join((spec.summary, *spec.problems)))
+                self.preview_label.show()
+                self.status_label.setText(
+                    f"{count:,} ready to repair. Review the changes and apply."
+                )
+            else:
+                held = int(document.get("hierarchy_held_count") or 0)
+                self.status_label.setText(
+                    f"{held:,} checked tracks were held. Run the audit again after resolving them."
+                    if held
+                    else "Nothing to repair among the tracks shown."
+                )
+        elif phase == "execute":
+            self.status_label.setText(result_text(document, cancelled=self._continuation is None))
+            undo = document.get("undo") or {}
+            if undo.get("available"):
+                self._undo_ids.extend(str(key) for key in undo.get("operation_ids") or ())
+            if document.get("written"):
+                self.wrote.emit()
+        elif phase == "read":
+            self.status_label.setText(read_text(document))
+        elif phase == "undo":
+            self._undo_ids.pop()
+            count = int(document.get("restored_count") or 0)
+            self.status_label.setText(f"Restored {count:,} tracks from the last batch.")
+            self.wrote.emit()
+        self._update_buttons()
+
+    @Slot(str, str)
+    def _on_failed(self, phase: str, message: str) -> None:
+        if phase == "execute":
+            self._execution = None
+            self.job.state = "stopped"
+            self.job.progress.pause()
+        self._token = None
+        if self._closed:
+            return
+        self.progress_bar.setVisible(False)
+        verb = {"plan": "plan", "preview": "preview", "execute": "repair"}.get(phase, phase)
+        self.status_label.setText(f"The {verb} stopped: {message}")
+        self._update_buttons()
+
+    def shutdown(self) -> None:
+        """The main window is closing: stop the repair; later results go nowhere."""
+
+        self._closed = True
+        if self._token is not None:
+            self._token.stop()
+        self._runner.discard()
+        self.hide()
+
+
+def read_text(result: Mapping[str, Any]) -> str:
+    """0.8.36 part LM: what Read every genre found, in plain words."""
+
+    stored = int(result.get("stored") or 0)
+    several = int(result.get("several_genres") or 0)
+    remaining = int(result.get("remaining") or 0)
+    if not int(result.get("selected") or 0):
+        return "Every track's genres are read already."
+    text = f"Read the genres of {stored:,} tracks; {several:,} have several genres."
+    if remaining:
+        text += (
+            f" {remaining:,} are left (paused, changed or unreadable); Read every genre "
+            "reads them later."
+        )
+    return text + " Plan genres again to use them."
+
+
+def result_text(result: Mapping[str, Any], *, cancelled: bool = False) -> str:
+    """The finished line of a repair (``cancelled``: a Cancel ended it, so nothing is left to
+    continue)."""
+
+    written = int(result.get("written") or 0)
+    remaining = int(result.get("remaining") or 0)
+    text = f"Repaired the genres of {written:,} tracks."
+    outcomes = result.get("outcomes") or {}
+    changed = int(outcomes.get("changed_since_preview") or 0)
+    if changed:
+        text += f" {changed:,} changed since the preview and were left alone."
+    failed = int(outcomes.get("failed") or 0)
+    if failed:
+        text += f" {failed:,} could not be written."
+    # 0.8.x (unreleased; over_long_paths): renamed to fit, and left out with a reason.
+    fitted = int(result.get("renamed_to_fit_count") or 0)
+    if fitted:
+        text += f" {fitted:,} renamed to fit (their path was too long)."
+    refused = int(result.get("refused_count") or 0) - changed
+    if refused > 0:
+        text += f" {refused:,} left out (listed in Activity with their reasons)."
+    if result.get("status") == "stopped" and cancelled and result.get("resume"):
+        text += (
+            f" Cancelled with {remaining:,} left; the files already written stay written, "
+            "with their Undo."
+        )
+    elif result.get("status") == "stopped":
+        text += f" Paused with {remaining:,} left. Choose Continue to repair those tracks."
+        if result.get("stop_reason") == "recovery_capacity":
+            text += " The recovery folder cannot hold the next batch's backups."
+    return text + " Each batch can be undone from Activity."
+
+
+__all__ = [
+    "GenresPage",
+    "PauseToken",
+    "counts_text",
+    "duration_text",
+    "evidence_text",
+    "progress_text",
+    "recovery_text",
+    "result_text",
+]

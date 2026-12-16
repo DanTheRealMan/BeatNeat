@@ -1,0 +1,293 @@
+[area]
+title = "Provider lookups, cache and AI evidence"
+order = 30
+summary = "Every request to an online catalog (queued, attempted, answered and cached), the artist names catalogs return, and the optional AI answers with their spend."
+introduction = """
+Identification and Deep Research never call a catalog straight from a track. Each request becomes one lookup job per provider, kind of lookup and piece of audio (`provider_lookup_jobs`). Every research run records its own attempt of that job (`provider_lookup_attempts`), and the normalized facts an answer held are stored for the run (`provider_results`). The provider cache (`provider_cache_entries`) keeps normalized answers for reuse, so asking the same question again costs no request.
+
+The AI tables are separate and hold evidence only. A research report answers one hard track, a cover reading describes one embedded picture, and every request sent is counted in `ai_evidence_spend` for the monthly and per-run budgets. No AI answer is ever allowed to write: Review shows it, and research may weigh it.
+"""
+
+[[area.links]]
+parent = "provider_results"
+child = "provider_artist_aliases"
+label = "artist names from"
+
+[[area.links]]
+parent = "cover_facts"
+child = "ai_cover_readings"
+label = "same picture"
+
+[[area.links]]
+parent = "operation_runs"
+child = "ai_research_reports"
+label = "run that asked"
+
+[[area.links]]
+parent = "operation_runs"
+child = "ai_cover_readings"
+label = "run that asked"
+
+[[area.links]]
+parent = "operation_runs"
+child = "ai_evidence_spend"
+label = "run spend"
+
+[tables.provider_lookup_jobs]
+purpose = """
+One row per distinct request to an online catalog about one piece of audio: AcoustID's fingerprint lookup, a MusicBrainz recording lookup or search, an original-album search and so on. The same request for the same audio is one job however many files and research runs ask it, so its back-off and its last outcome are shared.
+"""
+details = [
+  "The combination of provider, lookup kind and lookup key is unique: asking again re-queues the existing job instead of adding one.",
+  "A failed request that may succeed later waits with an exponential back-off (30 seconds, doubling to at most 6 hours, with a small fixed jitter per job).",
+  "A guard trigger refuses to delete a job while any attempt or result still names it.",
+]
+written_by = ["identification", "deep-research", "provider-cache", "recovery"]
+read_by = ["identification", "deep-research", "provider-cache"]
+retention = "Kept for good: Database retention never removes a job. A queued retry that no current file needs any more is marked `superseded` instead of being deleted. A job goes only with its fingerprint, and only once no attempt or result names it."
+
+[tables.provider_lookup_jobs.columns]
+id = "The job's identifier, a random UUID."
+fingerprint_id = "The fingerprint (the audio) the request is about."
+provider = "The catalog asked, such as `acoustid`, `musicbrainz`, `wikidata` or `original-album-catalog` (the combined original-album search)."
+lookup_kind = "What kind of request it is: `fingerprint` (AcoustID), `recording` (a MusicBrainz recording by its id), `recording_search`, `original_album_search`, `original_release_group_search`, `single_release_group_search` or `proposed_album_classification`."
+lookup_key = "A SHA-256 (64 hexadecimal digits) of the provider, the lookup kind, the fingerprint's identity and the request's own identity (a recording id or a search cue). It makes the same request for the same audio one job."
+request_summary = "A short plain description of the request for History and diagnostics, such as an AcoustID fingerprint lookup. It never holds a key or a token."
+status = "Where the job stands: `queued` or `running` while open; then `succeeded` (an answer with facts), `no_match` (the catalog knew nothing), `failed_retryable` (asked again after the back-off), `failed_terminal` (not asked again), `blocked` (a key was missing or refused) or `superseded` (a queued retry that no current file needs)."
+attempt_count = "How many times the request finished, successfully or not. It sets the back-off before the next retry."
+next_attempt_at = "When a `failed_retryable` job may be asked again (UTC). Empty when no retry is due."
+lease_owner = "Reserved for a worker lease on the job. Today's code always leaves it empty."
+lease_expires_at = "Reserved for that worker lease's expiry (UTC). Today's code always leaves it empty."
+last_http_status = "The HTTP status of the last finished request, when the provider answered with one."
+last_error = "The last failure in plain words, at most 500 characters; empty after a success. A key the provider refused is marked `[credential]` at the end; the key itself is never stored."
+cache_entry_id = "Reserved link to the provider cache entry that answered the job; empty in today's code. It becomes empty when that cache entry is removed."
+created_at = "When the job was first created (UTC)."
+updated_at = "When the job last changed state (UTC)."
+
+[tables.provider_lookup_attempts]
+purpose = """
+One row per research run's attempt of a lookup job: which run asked, how it ended and when. Every research run asks its jobs afresh, so a job asked by ten runs has ten attempts, while the job itself keeps only the latest outcome.
+"""
+details = [
+  "A guard trigger refuses to delete an attempt unless Database retention logged its research run first.",
+  "When two open attempts share one job, the second to finish records its own outcome and leaves the job's outcome as it is.",
+  "At the next start, startup recovery closes an attempt a crash left open as `failed_retryable`, due again at once.",
+]
+written_by = ["identification", "deep-research", "recovery"]
+read_by = ["identification", "deep-research", "retention"]
+retention = "Kept with its research run. Database retention, after a preview, removes the attempts of superseded research runs older than the chosen age; attempts also go when their research run is removed."
+
+[tables.provider_lookup_attempts.columns]
+id = "The attempt's identifier, a random UUID."
+identification_run_id = "The research run that made this attempt."
+provider_lookup_job_id = "The lookup job this attempt asked."
+status = "How the attempt stands: `queued`, `running`, then its outcome (`succeeded`, `no_match`, `failed_retryable`, `failed_terminal` or `blocked`), with the same meanings as the job's."
+http_status = "The HTTP status the provider answered with, when there was one."
+error = "The failure in plain words, at most 500 characters; empty after a success."
+created_at = "When the attempt was queued (UTC)."
+completed_at = "When the attempt finished (UTC); empty while it is open."
+
+[tables.provider_results]
+purpose = """
+The normalized facts one research run took from one provider answer: an AcoustID match, a MusicBrainz recording with its releases, a search hit or an original-album match. Candidates and their evidence are built from these rows, and later features (the release identity of a write, the artist-alias check, the retention rules) read them again.
+"""
+details = [
+  "One row per run, provider, result kind and external id (unique): the same fact asked twice in one run is stored once.",
+  "Only parsed facts are kept, never the provider's raw response, and a payload that holds anything looking like a credential is refused.",
+  "A guard trigger refuses a delete unless Database retention logged the run, and the AcoustID matches of a thinned run always stay.",
+]
+written_by = ["identification", "deep-research"]
+read_by = ["identification", "deep-research", "review", "apply", "retention"]
+retention = "Kept with its research run. Database retention, after a preview, removes the results of superseded research runs older than the chosen age, or thins them: the rows later research still reads, such as fingerprint matches and the newest result of each recording, stay."
+
+[tables.provider_results.columns]
+id = "The result's identifier, a random UUID."
+identification_run_id = "The research run the fact belongs to."
+provider_lookup_job_id = "The lookup job whose answer held the fact; empty when the fact is tied to no job."
+provider = "The catalog the fact came from, such as `acoustid`, `musicbrainz`, `discogs`, `itunes`, `deezer` or `wikidata`."
+result_kind = "What kind of fact it is: `fingerprint_match` (an AcoustID match), `recording` (a MusicBrainz recording and its releases), `recording_search_hit`, `original_album_match`, `original_release_group_match`, `single_release_group_match` or `proposed_album_classification`."
+external_id = "The provider's identifier of the fact (an AcoustID track id, a MusicBrainz recording or release group id, a catalog album id), at most 128 characters."
+payload = "The normalized facts as a JSON object; its fields depend on the result kind. Stored compressed when long."
+from_cache = "True when the facts came from the provider cache instead of a new request."
+retrieved_at = "When the provider (or the cache entry used) produced the facts (UTC)."
+
+[tables.provider_results.documents.payload]
+score = "An AcoustID match's score, from 0 to 1 (`fingerprint_match`)."
+recording_ids = "The MusicBrainz recordings an AcoustID match names (`fingerprint_match`)."
+recording_id = "The MusicBrainz recording id (`recording`)."
+title = "The recording's title as the catalog spells it."
+artist_credit = "The recording's artist credit as one display string."
+artist_identities = "The credited artists, each with its `artist_id`, `credited_name`, `canonical_name`, `sort_name` and `aliases`. The artist-name aliases are taken from here."
+duration_ms = "The recording's length in milliseconds, when the catalog has one."
+releases = "The releases that carry the recording, each with `release_id`, `title`, `date`, `country`, `status`, `release_group_id`, `release_group_title`, `release_group_first_release_date`, `primary_type` and `secondary_types`."
+"releases.artist_credit" = "A release's own artist credit, when the catalog has one (for example a soundtrack credited to Various Artists)."
+"releases.disambiguation" = "A release's disambiguation comment, when the catalog has one."
+
+[tables.provider_cache_entries]
+purpose = """
+The provider cache: one normalized answer per provider and cache key, reused until it expires so the same question is not asked twice. Besides catalog answers it keeps a few small records of the app's own: a provider outage's cool-down, a provider's refusal of a stored key (when and why, never the key), and short-lived previews and checkpoints of some tools.
+"""
+details = [
+  "The pair of provider and cache key is unique; a new answer replaces the old one in place.",
+  "A cache key names the question and its format version (for example a recording by its id), so a changed format asks again instead of reading an older shape.",
+  "Payloads are validated JSON objects, and a payload that holds anything looking like a credential is refused. No raw provider response is kept.",
+]
+written_by = ["provider-cache", "identification", "deep-research", "artwork"]
+read_by = ["provider-cache", "identification", "deep-research", "artwork", "retention"]
+retention = "Each entry expires after **Settings > Library and scanning > Disk space and cache > Cache retention** (30 days by default); MusicBrainz lookups by a fixed id follow **MusicBrainz id lookups kept** (180 days by default). An expired entry is no longer used, Database retention removes expired entries, and shortening Cache retention removes the older entries at once."
+
+[tables.provider_cache_entries.columns]
+id = "The entry's row number."
+provider = "Whom the entry belongs to: a catalog (`musicbrainz`, `acoustid`, `discogs`, `itunes`, `deezer`, `wikidata`, `coverartarchive` and others) or one of the app's own records, such as `provider-outage` or `provider-credential`."
+cache_key = "The question the entry answers, with its format version: for example a recording by its id, or a digest of a fingerprint and its duration. At most 512 characters."
+payload = "The normalized answer as a JSON object; its fields depend on the provider and the key. Stored compressed when long."
+retrieved_at = "When the answer was fetched (UTC). Shortening Cache retention removes the entries fetched before the new limit."
+expires_at = "When the entry stops being used (UTC); empty means it never expires (Cache retention set to Unlimited)."
+
+[tables.provider_cache_entries.documents.payload]
+status = "An AcoustID fingerprint answer's status (`ok`)."
+results = "An AcoustID fingerprint answer's matches, each with its `id`, `score` and `recordings`."
+recording_id = "A MusicBrainz recording answer's recording id."
+releases = "A MusicBrainz recording answer's releases, as in the provider results."
+state = "A provider outage record: `open` during the provider's cool-down, `closed` once it answers again."
+genres = "A MusicBrainz release group's genres."
+editions = "A MusicBrainz release group's editions."
+
+[tables.provider_artist_aliases]
+purpose = """
+The names a catalog knows for one artist identity: the credited name, the canonical name, the sort name and the aliases, each tied to the artist's stable catalog id. They let BeatNeat recognise two spellings as one artist, and find an artist's id from a known name, but only when exactly one identity carries that name.
+"""
+details = [
+  "One row per provider, artist id and folded name (unique). A newer answer refreshes the spelling and the time; an older one changes nothing.",
+  "Names are folded for matching, so case, `&`, `+` and punctuation do not matter.",
+]
+written_by = ["identification", "deep-research"]
+read_by = ["artist-names", "identification", "deep-research", "full-auto", "plex-repairs"]
+retention = "Kept for good. Rows are refreshed when a newer answer names the artist again and are never removed."
+
+[tables.provider_artist_aliases.columns]
+provider = "The catalog the names come from (today `musicbrainz`)."
+provider_artist_id = "The artist's stable id in that catalog, such as a MusicBrainz artist id."
+normalized_alias = "The name folded for matching: lower case, `&` and `+` read as `and`, and only letters and digits kept."
+alias = "The name as the catalog spells it, with its spaces tidied."
+retrieved_at = "When the catalog last returned this name for this artist (UTC)."
+
+[tables.ai_research_reports]
+purpose = """
+One AI research report about one hard track: what the chosen AI provider found when asked which recording and release the track is. The answer is cached by the track's identity, so copies of a track share one answer and a later run (or a Continue) sends nothing for it again.
+"""
+details = [
+  "One row per track key, provider, model and prompt version (unique). A `failed` row is asked again by the next run; an answered one only when a refresh is asked for.",
+  "The exact text sent is kept beside the answer, so you can see what left the computer.",
+  "Evidence only: Review's Why area shows the answer, and research may weigh it when **AI answers in research** is on. It never writes a file.",
+]
+written_by = ["ai-evidence"]
+read_by = ["ai-evidence", "review", "deep-research"]
+retention = "Kept for good. A row is replaced only by a new answer to the same question; a newer prompt version asks again and keeps the older answer as history. When the asking track leaves the Library, `inventory_record_id` becomes empty and the report stays."
+
+[tables.ai_research_reports.columns]
+id = "The report's row number."
+track_key = "The identity the answer is cached by: what was sent (`tags` or `tags_and_names`) and a SHA-256 of the folded tag values, the length to the second and, when sent, the file name and its two parent folder names."
+provider = "The AI provider that answered: `claude`, `ollama`, `openai`, `xai` (Grok), `lm_studio` or `openai_compatible` (a custom endpoint)."
+model = "The model that answered, as the provider names it."
+prompt_version = "The version of the question and its parser. A new version asks every track again."
+inventory_record_id = "The Library track that asked; empty once that track has left the Library."
+status = "How the request ended: `answered` (a readable answer), `unreadable` (an answer that could not be read), `refused` (the provider declined to answer) or `failed` (no answer; asked again by the next run)."
+dossier = "The exact text sent to the provider, at most 20,000 characters: tag values, the length, research's own findings and, only when **AI report sends** allows it, the file and folder names. Never a drive, a share or a full path."
+document = "The parsed answer as a JSON object."
+error = "Why the request failed, in plain words, at most 2,000 characters; empty when it was answered."
+input_tokens = "Tokens sent, as the provider counted them."
+output_tokens = "Tokens answered, as the provider counted them."
+web_searches = "Web searches the provider ran for the answer."
+cost_microusd = "What the request cost, in millionths of a US dollar (0 for a model on this computer)."
+run_id = "The operation run that asked, when the question came from a run."
+created_at = "When the answer was stored (UTC, ISO 8601 text)."
+
+[tables.ai_research_reports.documents.document]
+summary = "Two or three plain sentences: what the model found and how sure it is."
+candidates = "Up to five candidate releases, the most likely first, each with `artist`, `title`, `album`, `album_artist`, `date`, `release_kind`, `note`, `confidence` (0 to 1) and `sources`."
+"candidates.sources" = "The web addresses that support the candidate. Only an `https://` address the provider's own search returned in the same answer is kept."
+"candidates.dropped_sources" = "Addresses the model cited that were not kept, and why."
+not_found = "True when the model found nothing that fits."
+readable = "False when the answer could not be read as a report."
+searched_sources = "Every address the provider's search returned for the answer."
+searches = "The searches the provider ran."
+stop = "Why the provider stopped answering, such as a normal end or a refusal."
+
+[tables.ai_cover_readings]
+purpose = """
+One AI reading of one embedded cover picture: the album title, the artist and the other text a vision model read on it, and whether it looks like a generic sleeve. The reading is cached by the picture's SHA-256, so every track that carries the same picture shares it.
+"""
+details = [
+  "One row per picture digest, provider, model and prompt version (unique). A `failed` reading is asked again by the next run.",
+  "Evidence only: it is compared with the proposal Review shows, and it never writes a file.",
+]
+written_by = ["ai-evidence"]
+read_by = ["ai-evidence", "review", "deep-research"]
+retention = "Kept for good. A row is replaced only by a new reading of the same picture with the same provider, model and prompt version."
+
+[tables.ai_cover_readings.columns]
+id = "The reading's row number."
+image_sha256 = "The SHA-256 of the picture's bytes (64 hexadecimal digits), as the cover facts record it."
+provider = "The vision provider that read it: `ollama`, `claude`, `openai`, `xai` (Grok), `gemini`, `lm_studio` or `openai_compatible`."
+model = "The model that read it, as the provider names it."
+prompt_version = "The version of the question and its parser. A new version reads every picture again."
+width = "The picture's width in pixels, when known."
+height = "The picture's height in pixels, when known."
+status = "How the request ended: `answered`, `unreadable`, `refused` or `failed` (asked again by the next run)."
+document = "The parsed reading as a JSON object."
+error = "Why the request failed, in plain words, at most 2,000 characters."
+input_tokens = "Tokens sent (the picture counts as tokens), as the provider counted them."
+output_tokens = "Tokens answered."
+cost_microusd = "What the request cost, in millionths of a US dollar (0 for a model on this computer)."
+run_id = "The operation run that asked, when there was one."
+created_at = "When the reading was stored (UTC, ISO 8601 text)."
+
+[tables.ai_cover_readings.documents.document]
+album_title = "The album title read on the cover; empty when none is legible."
+artist = "The artist name read on the cover."
+other_text = "Other lines of text on the cover."
+catalogue_marks = "Catalogue numbers and label marks read on the cover."
+disc_labels = "Disc labels, such as Disc 2."
+is_generic_sleeve = "True when the picture is a plain, generic sleeve that says nothing about the album."
+is_cover_art = "False when the picture is not cover art at all."
+confidence = "How sure the model is, from 0 to 1."
+readable = "False when the answer could not be read."
+
+[tables.ai_evidence_spend]
+purpose = """
+One row per AI evidence request sent, paid or local: its tokens, its web searches and its cost. Before each paid request the monthly and per-run budgets are summed from these rows, and the spend summary reads them.
+"""
+details = [
+  "Rows are only ever added: asking a stored question again adds a new row for the new request.",
+  "A paid request is sent only while both the run's and the month's remaining budgets still cover its per-item cap.",
+]
+written_by = ["ai-evidence"]
+read_by = ["ai-evidence"]
+retention = "Kept for good; rows are never changed or removed."
+
+[tables.ai_evidence_spend.columns]
+id = "The row number."
+feature = "Which feature sent the request: `research_report` or `cover_reading`."
+provider = "The provider the request went to."
+model = "The model asked."
+run_id = "The operation run that sent the request, when there was one; the per-run budget sums by it."
+input_tokens = "Tokens sent."
+output_tokens = "Tokens answered."
+web_searches = "Web searches the provider ran."
+cost_microusd = "The cost in millionths of a US dollar (0 for a model on this computer)."
+month = "The UTC calendar month of the request, as `YYYY-MM`; the monthly budgets sum by it."
+recorded_at = "When the request was recorded (UTC, ISO 8601 text)."
+
+[tables.review_release_projections]
+purpose = "MusicBrainz recording credits and one release's comparison fields for Review, derived from the matching provider result and a current candidate."
+retention = "Changing, deleting or replacing a provider result removes its projections in the same transaction. A replacement run removes the previous run's projections. Missing or outdated projections can be rebuilt from the original recording document."
+written_by = ["review"]
+read_by = ["review"]
+
+[tables.review_release_projections.columns]
+provider_result_id = "The MusicBrainz recording result whose payload supplies this row."
+release_id = "The exact release a candidate in the current identification run compares."
+rules_version = "Version of the rules that select and shape the comparison fields."
+payload_digest = "SHA-256 bytes of the exact stored provider payload, including its compression marker when present. The writer checks this digest when repairing a projection."
+document = "JSON with the recording credits and the exact release title, credit and type. Null means the exact release could not be read from the recording document."

@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 722" width="960" height="722" role="img">
+<title>Artwork discovery</title>
+<desc>Wave one queries every enabled independent source in parallel, up to the parallel source limit. When fewer than three structured covers are found, the search widens through known editions, a MusicBrainz album match, other editions of the release group and exact Discogs links; Brave image search runs only when nothing was found. Candidates are ranked by cross-provider agreement and validated before preview.</desc>
+<rect x="0.5" y="0.5" width="959.0" height="721.0" rx="14" fill="#182031" stroke="#242D3F" stroke-width="1"/>
+<text x="24.0" y="34.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#E8ECF4">Artwork discovery</text>
+<text x="24.0" y="56.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#A5AFC2">One shared 55 s deadline; each request has a 12 s ceiling; the desktop stops interactive discovery at 90 s.</text>
+<rect x="28.0" y="104.0" width="420.0" height="416.0" rx="10" fill="#7C8CF8" fill-opacity="0.08" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<text x="44.0" y="130.0" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Wave 1 · parallel</text>
+<text x="44.0" y="148.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Up to Artwork › Parallel source limit (default 6, 1–8)</text>
+<rect x="44.0" y="162.0" width="388.0" height="30.0" rx="7" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="60.0" cy="177.0" r="4" fill="#7C8CF8"/>
+<text x="72.0" y="181.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#E8ECF4">Cover Art Archive · exact release</text>
+<rect x="44.0" y="198.0" width="388.0" height="30.0" rx="7" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="60.0" cy="213.0" r="4" fill="#7C8CF8"/>
+<text x="72.0" y="217.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#E8ECF4">Cover Art Archive · album group</text>
+<rect x="297.0" y="202.5" width="127.0" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="309.0" cy="212.8" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M309.0 208.9 L309.0 207.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M309.0 216.6 L309.0 218.2" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M305.1 212.8 L303.6 212.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M312.9 212.8 L314.4 212.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="319.0" y="216.5" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Exact album source</text>
+<rect x="44.0" y="234.0" width="388.0" height="30.0" rx="7" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="60.0" cy="249.0" r="4" fill="#7C8CF8"/>
+<text x="72.0" y="253.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#E8ECF4">Apple iTunes catalog</text>
+<rect x="44.0" y="270.0" width="388.0" height="30.0" rx="7" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="60.0" cy="285.0" r="4" fill="#7C8CF8"/>
+<text x="72.0" y="289.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#E8ECF4">Deezer catalog</text>
+<rect x="44.0" y="306.0" width="388.0" height="30.0" rx="7" fill="#8C97AC" fill-opacity="0.14" stroke="#8C97AC" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="60.0" cy="321.0" r="4" fill="#8C97AC"/>
+<text x="72.0" y="325.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#E8ECF4">Fanart.tv</text>
+<rect x="328.9" y="310.5" width="95.1" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="340.9" cy="320.8" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M340.9 316.9 L340.9 315.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M340.9 324.6 L340.9 326.1" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M337.1 320.8 L335.5 320.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M344.8 320.8 L346.3 320.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="350.9" y="324.5" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Fanart.tv key</text>
+<rect x="44.0" y="342.0" width="388.0" height="30.0" rx="7" fill="#8C97AC" fill-opacity="0.14" stroke="#8C97AC" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="60.0" cy="357.0" r="4" fill="#8C97AC"/>
+<text x="72.0" y="361.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#E8ECF4">TheAudioDB</text>
+<rect x="310.3" y="346.5" width="113.7" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="322.3" cy="356.8" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M322.3 352.9 L322.3 351.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M322.3 360.6 L322.3 362.1" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M318.4 356.8 L316.9 356.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M326.2 356.8 L327.7 356.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="332.3" y="360.5" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">TheAudioDB key</text>
+<rect x="44.0" y="378.0" width="388.0" height="30.0" rx="7" fill="#8C97AC" fill-opacity="0.14" stroke="#8C97AC" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="60.0" cy="393.0" r="4" fill="#8C97AC"/>
+<text x="72.0" y="397.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#E8ECF4">Last.fm</text>
+<rect x="336.8" y="382.5" width="87.2" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="348.8" cy="392.8" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M348.8 388.9 L348.8 387.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M348.8 396.6 L348.8 398.1" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M345.0 392.8 L343.4 392.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M352.7 392.8 L354.2 392.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="358.8" y="396.5" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Last.fm key</text>
+<rect x="44.0" y="414.0" width="388.0" height="30.0" rx="7" fill="#43C79B" fill-opacity="0.14" stroke="#43C79B" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="60.0" cy="429.0" r="4" fill="#43C79B"/>
+<text x="72.0" y="433.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#E8ECF4">Folder images · sibling tracks</text>
+<rect x="332.3" y="418.5" width="91.7" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="344.3" cy="428.8" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M344.3 424.9 L344.3 423.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M344.3 432.6 L344.3 434.1" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M340.4 428.8 L338.9 428.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M348.2 428.8 L349.7 428.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="354.3" y="432.5" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Local source</text>
+<rect x="44.0" y="450.0" width="388.0" height="30.0" rx="7" fill="#43C79B" fill-opacity="0.14" stroke="#43C79B" stroke-width="1" stroke-opacity="0.45"/>
+<circle cx="60.0" cy="465.0" r="4" fill="#43C79B"/>
+<text x="72.0" y="469.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" font-weight="600" fill="#E8ECF4">Path-matched Plex artwork</text>
+<rect x="336.9" y="454.5" width="87.1" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="348.9" cy="464.8" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M348.9 460.9 L348.9 459.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M348.9 468.6 L348.9 470.1" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M345.1 464.8 L343.5 464.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M352.8 464.8 L354.3 464.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="358.9" y="468.5" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Plex source</text>
+<text x="44.0" y="506.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#8C97AC">Keys are Windows credential references; Apple, Deezer and CAA need none.</text>
+<text x="508.0" y="118.0" font-family="Segoe UI, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#7C8CF8">While fewer than 3 structured covers, widen in order</text>
+<path d="M450.0 158.0 L499.4 158.0" fill="none" stroke="#7C8CF8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M505.0 158.0 L498.0 154.2 L498.0 161.8 Z" fill="#7C8CF8"/>
+<rect x="508.0" y="134.0" width="424.0" height="61.6" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.55"/>
+<text x="520.0" y="158.8" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Known sibling editions</text>
+<text x="520.0" y="178.9" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Up to 8 other known editions of the same album.</text>
+<path d="M532.0 196.7 L532.0 201.8" fill="none" stroke="#7C8CF8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M532.0 206.7 L535.3 200.7 L528.7 200.7 Z" fill="#7C8CF8"/>
+<rect x="508.0" y="207.7" width="424.0" height="61.6" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.55"/>
+<text x="520.0" y="232.5" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">MusicBrainz album match</text>
+<text x="520.0" y="252.6" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Exact artist + album resolves a non-collection release group.</text>
+<path d="M532.0 270.3 L532.0 275.5" fill="none" stroke="#7C8CF8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M532.0 280.3 L535.3 274.3 L528.7 274.3 Z" fill="#7C8CF8"/>
+<rect x="508.0" y="281.3" width="424.0" height="61.6" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.55"/>
+<text x="520.0" y="306.1" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Other editions of the group</text>
+<text x="520.0" y="326.2" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Cover Art Archive covers of up to 8 releases.</text>
+<path d="M532.0 343.9 L532.0 349.1" fill="none" stroke="#7C8CF8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M532.0 353.9 L535.3 347.9 L528.7 347.9 Z" fill="#7C8CF8"/>
+<rect x="508.0" y="355.0" width="424.0" height="61.6" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.55"/>
+<text x="520.0" y="379.8" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Exact Discogs release link</text>
+<text x="520.0" y="399.9" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Up to 3 MusicBrainz → Discogs links; token optional.</text>
+<path d="M532.0 417.6 L532.0 422.8" fill="none" stroke="#7C8CF8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M532.0 427.6 L535.3 421.6 L528.7 421.6 Z" fill="#7C8CF8"/>
+<rect x="508.0" y="428.6" width="424.0" height="61.6" rx="10" fill="#EE7B73" fill-opacity="0.12" stroke="#EE7B73" stroke-width="1" stroke-opacity="0.55"/>
+<text x="520.0" y="453.4" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Brave Image Search</text>
+<text x="520.0" y="473.5" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Only when nothing else was found; manual Review by default.</text>
+<rect x="28.0" y="554.0" width="442.0" height="112.0" rx="10" fill="#7C8CF8" fill-opacity="0.1" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.55"/>
+<text x="44.0" y="580.0" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Rank candidates</text>
+<circle cx="48.0" cy="600.0" r="3" fill="#7C8CF8"/>
+<text x="58.0" y="604.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Cross-provider agreement first (perceptual dHash distance ≤ 12)</text>
+<circle cx="48.0" cy="620.0" r="3" fill="#7C8CF8"/>
+<text x="58.0" y="624.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">More agreeing providers, then non-tiny (≥ 400 px) and store masters</text>
+<circle cx="48.0" cy="640.0" r="3" fill="#7C8CF8"/>
+<text x="58.0" y="644.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Cover Art Archive, then catalogs, then local and Plex; front covers first</text>
+<rect x="490.0" y="554.0" width="442.0" height="112.0" rx="10" fill="#43C79B" fill-opacity="0.1" stroke="#43C79B" stroke-width="1" stroke-opacity="0.55"/>
+<text x="506.0" y="580.0" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Validate before preview</text>
+<circle cx="510.0" cy="600.0" r="3" fill="#43C79B"/>
+<text x="520.0" y="604.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">JPEG, PNG or WebP only; ≤ 16,384 px edge and 40 megapixels</text>
+<circle cx="510.0" cy="620.0" r="3" fill="#43C79B"/>
+<text x="520.0" y="624.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Previews ≤ 3 MB each within a 12 MB budget; full image ≤ 25 MB</text>
+<circle cx="510.0" cy="640.0" r="3" fill="#43C79B"/>
+<text x="520.0" y="644.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Embedding scales to Artwork › Maximum dimension (default 3,000 px)</text>
+<text x="28.0" y="700.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#8C97AC">Full Auto embeds only allowlisted catalog sources (never Brave, local or Plex) and only when the file has no cover or its album changes.</text>
+</svg>

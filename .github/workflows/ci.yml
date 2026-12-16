@@ -1,0 +1,638 @@
+name: CI
+
+on:
+  push:
+    # Branch pushes only. A release tag points at a commit that already passed CI on its
+    # branch, so its run was a duplicate that competed with the next run for the eight runners.
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per self-hosted pool at a time (0.8.62): two runs on one pool at once exhausted that
+# PC's WSL VM and every job of both was abandoned. The group is the pool the jobs' runs-on
+# choose, so a run waits for the one before it on that pool and never cancels it. GitHub keeps
+# one waiting run per group: a newer run replaces a run still waiting there, from any branch.
+# A job-level group would serialize the eight shards of one run, so the group is the
+# workflow's. In a public repository (GitHub-hosted runners) a newer run of the same branch or
+# pull request still cancels the superseded one.
+concurrency:
+  group: >-
+    ${{ github.event.repository.visibility == 'private' &&
+    contains(fromJSON('["docker","docker-laptop","both"]'), vars.CI_RUNNER_POOL) &&
+    toJSON(github.event.repository.fork) == 'false' &&
+    (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+    format('tests-{0}', vars.CI_RUNNER_POOL == 'both' && ((endsWith(github.run_number, '0') ||
+    endsWith(github.run_number, '2') || endsWith(github.run_number, '4') ||
+    endsWith(github.run_number, '6') || endsWith(github.run_number, '8')) && 'docker' ||
+    'docker-laptop') || vars.CI_RUNNER_POOL) ||
+    format('mp3-cleaner-ci-{0}-{1}', github.workflow, github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: >-
+    ${{ !(github.event.repository.visibility == 'private' &&
+    contains(fromJSON('["docker","docker-laptop","both"]'), vars.CI_RUNNER_POOL) &&
+    toJSON(github.event.repository.fork) == 'false' &&
+    (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) }}
+
+# GitHub-hosted Ubuntu is the default. A private, non-fork repository can opt into its own
+# runners for pushes, manual runs and same-repository pull requests. The Linux
+# desktop smoke runs only on the self-hosted runners. The test lanes install the
+# system libraries the self-hosted image carries when they run on a GitHub-hosted runner, where
+# they pass evidence to the quality job as artifacts.
+#
+# Two self-hosted pools, one per PC: label "docker" (the primary PC) and "docker-laptop" (the second PC).
+# A whole run stays in one pool, because its lanes hand evidence to the quality job through that
+# PC's ci-evidence volume. The repository variable CI_RUNNER_POOL picks the pool:
+# "docker" keeps every run on the primary PC, "docker-laptop" moves them to the second PC, and "both"
+# alternates by run number (even run numbers on "docker", odd on "docker-laptop"; a rerun keeps its run's pool).
+# Change it only between runs.
+env:
+  # Each pool's runners (eight containers on one PC) share that PC's Docker volume ci-evidence
+  # at this path. The test lanes hand their evidence to the quality job through it rather than
+  # through GitHub's artifact storage, whose monthly 0.5 GB this plan used up in November 2026.
+  # A runner without the volume falls back to an artifact.
+  CI_EVIDENCE_ROOT: /ci-evidence
+
+jobs:
+  already-tested:
+    name: Already tested on another branch
+    # A push to the default branch fast-forwards it to a commit that normally passed CI on its
+    # own branch first, so a second full run only competed with the next one for the eight
+    # runners. This job finds such an earlier passing run of this workflow for the same commit;
+    # when there is none, or the check itself fails, the test jobs run as usual.
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: &ci-runner >-
+      ${{ github.event.repository.visibility == 'private' &&
+      contains(fromJSON('["docker","docker-laptop","both"]'), vars.CI_RUNNER_POOL) &&
+      toJSON(github.event.repository.fork) == 'false' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      fromJSON(format('["self-hosted", "Linux", "X64", "{0}"]',
+      vars.CI_RUNNER_POOL == 'both' && ((endsWith(github.run_number, '0') ||
+      endsWith(github.run_number, '2') || endsWith(github.run_number, '4') ||
+      endsWith(github.run_number, '6') || endsWith(github.run_number, '8')) && 'docker' ||
+      'docker-laptop') || vars.CI_RUNNER_POOL)) || 'ubuntu-22.04' }}
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      tested: ${{ steps.check.outputs.tested }}
+    steps:
+      - name: Find an earlier passing run for this commit
+        id: check
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tested = "false"
+          try {
+            $headers = @{
+              Authorization = "Bearer $env:GH_TOKEN"
+              Accept = "application/vnd.github+json"
+              "X-GitHub-Api-Version" = "2022-11-28"
+            }
+            $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" +
+              "?head_sha=$env:GITHUB_SHA&status=success&per_page=100"
+            $runs = @((Invoke-RestMethod -Uri $uri -Headers $headers -TimeoutSec 60).workflow_runs)
+            # Only full runs count: a branch push or manual run on another branch (a run on this
+            # branch may itself have skipped its tests, and a fork's pull request skips them).
+            $prior = @($runs | Where-Object {
+              $_.id -ne [long]$env:GITHUB_RUN_ID -and
+              $_.head_branch -ne $env:GITHUB_REF_NAME -and
+              $_.event -in @("push", "workflow_dispatch") -and
+              $_.conclusion -eq "success"
+            })
+            if ($prior.Count -gt 0) {
+              $tested = "true"
+              Write-Host "Already tested: run $($prior[0].id) on $($prior[0].head_branch) passed for $env:GITHUB_SHA."
+            } else {
+              Write-Host "No earlier passing run for $env:GITHUB_SHA; the test jobs run."
+            }
+          } catch {
+            Write-Host "::warning title=Already tested::The check failed ($($_.Exception.Message)); the test jobs run."
+          }
+          "tested=$tested" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+  test-shards:
+    name: Tests (${{ matrix.shard }})
+    needs: already-tested
+    # Self-hosted runners: a pull request runs these jobs only when it comes from this
+    # repository, never from a fork (pushes and manual runs are unaffected). In a public
+    # repository the jobs run on GitHub-hosted runners, so a fork's pull request runs them too.
+    # `!cancelled()` lets them run when already-tested is skipped (every push but the default
+    # branch's).
+    if: &run-shard >-
+      !cancelled() && needs.already-tested.outputs.tested != 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository ||
+      github.event.repository.visibility == 'public')
+    runs-on: *ci-runner
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      # Integration and Qt start with unit. The two jobs below reuse these exact steps.
+      max-parallel: 8
+      matrix:
+        include:
+          - shard: integration
+            lane: parallel-integration
+            workers: 4
+            shard_index: 0
+            shard_count: 1
+          - shard: qt-1
+            lane: serial-qt
+            workers: 0
+            shard_index: 0
+            shard_count: 4
+          - shard: qt-2
+            lane: serial-qt
+            workers: 0
+            shard_index: 1
+            shard_count: 4
+          - shard: qt-3
+            lane: serial-qt
+            workers: 0
+            shard_index: 2
+            shard_count: 4
+          - shard: qt-4
+            lane: serial-qt
+            workers: 0
+            shard_index: 3
+            shard_count: 4
+    env: &shard-env
+      COVERAGE_FILE: .coverage.${{ matrix.shard }}
+      QT_QPA_PLATFORM: offscreen
+      # 0.7.95: the tests run on the bundled SQLite (pysqlite3), the library production runs on
+      # (db/sqlite_library); the step "Python's own SQLite (fallback floor)" covers the fallback.
+      BEATNEAT_SQLITE_LIBRARY: bundled
+
+    steps: &shard-steps
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.1"
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.10"
+      - name: Install the system libraries (GitHub-hosted runner)
+        # The self-hosted image carries these (ffmpeg for the audio tests, eatmydata, and the
+        # shared libraries Qt 6 links at import time even with QT_QPA_PLATFORM=offscreen); a
+        # GitHub-hosted ubuntu-22.04 runner installs the same list here.
+        if: runner.environment == 'github-hosted'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            ffmpeg eatmydata libgl1 libegl1 libopengl0 libxkbcommon0 libxkbcommon-x11-0 \
+            libfontconfig1 libfreetype6 libdbus-1-3 libglib2.0-0 libx11-6 libxext6 libxrender1 \
+            libxi6 libxrandr2 libxtst6 libxcomposite1 libxcursor1 libxdamage1 libsm6 libice6 \
+            libnss3 libxcb1 libxcb-cursor0 libxcb-glx0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render0 libxcb-render-util0 libxcb-shape0 \
+            libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1
+      - name: Install dependencies
+        # The plugins add-on (wasmtime) too, so the WebAssembly host's tests run instead of
+        # skipping (tests/unit/application/test_plugin_wasm.py).
+        run: uv sync --frozen --all-groups --extra plugins
+      - name: Install libeatmydata (the test processes skip fsync)
+        # 0.7.95: the eight runners share one Docker Desktop disk image, where a single fsync
+        # waited minutes behind the other shards' flushes (every 180 s timeout of v0.7.94's run
+        # was inside os.fsync). Durability across an operating-system crash is never under test
+        # (tests/conftest.py already runs SQLite with synchronous=OFF); the code still calls
+        # os.fsync, which returns at once. See docs/testing-ci-release.md, "Linux CI runners".
+        shell: bash
+        run: |
+          if ! ls /usr/lib/x86_64-linux-gnu/libeatmydata.so* >/dev/null 2>&1; then
+            sudo_cmd=""
+            if [ "$(id -u)" != "0" ]; then sudo_cmd="sudo -n"; fi
+            if ! { timeout 300 $sudo_cmd apt-get update -qq \
+                && timeout 300 $sudo_cmd env DEBIAN_FRONTEND=noninteractive \
+                  apt-get install -y -qq --no-install-recommends eatmydata; }; then
+              echo "::warning title=fsync::eatmydata could not be installed; the tests run with real fsync"
+            fi
+          fi
+          ls -l /usr/lib/x86_64-linux-gnu/libeatmydata.so* || true
+      - name: Install MKVToolNix (the Matroska tool checks)
+        # 0.8.62: the Matroska and WebM writer's independent checks read every written file with
+        # mkvinfo and mkvextract as well as ffprobe (tests/unit/audio/test_v0862_matroska_*,
+        # all in the unit shard). The runner image stays as it is: the tools are installed for
+        # the job when missing, and the checks skip (never fail) when they cannot be.
+        if: matrix.shard == 'unit'
+        shell: bash
+        run: |
+          if ! command -v mkvinfo >/dev/null 2>&1; then
+            sudo_cmd=""
+            if [ "$(id -u)" != "0" ]; then sudo_cmd="sudo -n"; fi
+            if ! { timeout 300 $sudo_cmd apt-get update -qq                 && timeout 300 $sudo_cmd env DEBIAN_FRONTEND=noninteractive                   apt-get install -y -qq --no-install-recommends mkvtoolnix; }; then
+              echo "::warning title=mkvtoolnix::MKVToolNix could not be installed; the mkvinfo checks skip"
+            fi
+          fi
+          mkvinfo --version || true
+      - name: Report the SQLite library
+        # 0.7.94: the schema must work on the oldest SQLite the project supports
+        # (db/engine.MINIMUM_SQLITE_VERSION); this Python links the runner's libsqlite3.
+        # 0.7.95: the tests run on the bundled SQLite; both versions are printed.
+        run: >-
+          uv run python -c "import sqlite3; from beatneat.db import sqlite_library as s;
+          st = s.activate(); print('Python SQLite', sqlite3.sqlite_version, '| active', st.active,
+          st.sqlite_version, st.module, st.package_version, '| fallback', st.fallback_reason)"
+      - name: Python's own SQLite (fallback floor)
+        # 0.7.95: sqlite_library = python (and the fallback when the bundled SQLite fails its
+        # self-test) runs on this Python's SQLite (3.37.2 on the runners): the migration chain,
+        # the portability scan and the library tests run on it once, in the unit shard.
+        # Like the test lane, its processes skip fsync when libeatmydata is installed.
+        if: matrix.shard == 'unit'
+        shell: bash
+        env:
+          BEATNEAT_SQLITE_LIBRARY: python
+        run: |
+          eatmydata="$(ls /usr/lib/x86_64-linux-gnu/libeatmydata.so* 2>/dev/null | head -n 1 || true)"
+          if [ -n "$eatmydata" ]; then export LD_PRELOAD="$eatmydata"; fi
+          uv run pytest -q -p no:cacheprovider --timeout=480 \
+            tests/unit/db/test_v0794_sqlite_portability.py \
+            tests/unit/db/test_v0794_portable_guards_indexes.py \
+            tests/unit/db/test_v0795_sqlite_library.py
+      - name: Verify exhaustive test plan
+        run: uv run python scripts/ci_test_plan.py --check --summary
+      - name: Run test lane with timings, timeout, and branch coverage
+        shell: pwsh
+        run: |
+          $eatmydata = Get-ChildItem /usr/lib/x86_64-linux-gnu/libeatmydata.so* -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if ($eatmydata) {
+            $env:LD_PRELOAD = $eatmydata.FullName
+            Write-Host "fsync skipped in the test processes: LD_PRELOAD=$env:LD_PRELOAD"
+          }
+          uv run python scripts/ci_test_plan.py --lane "${{ matrix.lane }}" | Set-Content test-files.txt
+          $common = @(
+            "@test-files.txt",
+            "--timeout=180",
+            "--durations=50",
+            "--durations-min=0.10",
+            "--junitxml=junit-${{ matrix.shard }}.xml",
+            "--cov=beatneat",
+            "--cov-branch",
+            "--cov-report=",
+            "-p",
+            "scripts.ci_shard_plugin",
+            "--ci-shard-index=${{ matrix.shard_index }}",
+            "--ci-shard-count=${{ matrix.shard_count }}",
+            "--ci-shard-durations=.github/ci-test-durations.json"
+          )
+          if ([int]"${{ matrix.workers }}" -gt 0) {
+            uv run pytest @common -n "${{ matrix.workers }}" --dist worksteal
+          } else {
+            uv run pytest @common
+          }
+      - name: Keep per-test timings and shard coverage on the runners' shared volume
+        id: keep
+        if: always()
+        # A failure here never fails the lane: the upload below takes over.
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if (-not (Test-Path $env:CI_EVIDENCE_ROOT -PathType Container)) {
+            Write-Host "No $env:CI_EVIDENCE_ROOT volume on this runner: the evidence goes up as an artifact."
+            "volume=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          # A rerun of this lane replaces its earlier evidence; the quality job reads every lane.
+          $dir = "$env:CI_EVIDENCE_ROOT/$env:GITHUB_REPOSITORY_ID/$env:GITHUB_RUN_ID/shards/${{ matrix.shard }}"
+          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          foreach ($file in @("junit-${{ matrix.shard }}.xml", ".coverage.${{ matrix.shard }}")) {
+            if (Test-Path $file) { Copy-Item -Force -Path $file -Destination $dir }
+            else { Write-Warning "No $file to keep." }
+          }
+          "volume=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Upload per-test timings and shard coverage
+        # Only when the shared volume is missing (or keeping the files there failed).
+        if: always() && steps.keep.outputs.volume != 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: test-evidence-${{ matrix.shard }}
+          path: |
+            junit-${{ matrix.shard }}.xml
+            .coverage.${{ matrix.shard }}
+          include-hidden-files: true
+          if-no-files-found: warn
+          # Only the quality job of the same run reads these. Artifacts count against the
+          # account's Actions storage (0.5 GB on this plan), and 90 days of them held 2.2 GB.
+          retention-days: 3
+
+  test-unit:
+    name: Tests (${{ matrix.shard }})
+    needs: already-tested
+    if: *run-shard
+    runs-on: *ci-runner
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: unit
+            lane: parallel-unit
+            workers: 6
+            shard_index: 0
+            shard_count: 1
+    env: *shard-env
+    steps: *shard-steps
+
+  test-stateful:
+    name: Tests (${{ matrix.shard }})
+    # Keep timing tests clear of unit's six workers. The shared !cancelled() condition
+    # lets them start after a failed unit run while retaining the tested-commit check.
+    needs: [already-tested, test-unit]
+    if: *run-shard
+    runs-on: *ci-runner
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: stateful-1
+            lane: serial-stateful
+            workers: 0
+            shard_index: 0
+            shard_count: 2
+          - shard: stateful-2
+            lane: serial-stateful
+            workers: 0
+            shard_index: 1
+            shard_count: 2
+    env: *shard-env
+    steps: *shard-steps
+
+  linux-desktop-smoke:
+    name: Linux desktop and installer smoke (private runner pool only)
+    needs: [test-shards, test-unit, test-stateful]
+    if: >-
+      !cancelled() && needs.test-shards.result == 'success' &&
+      needs.test-unit.result == 'success' && needs.test-stateful.result == 'success' &&
+      github.event.repository.visibility == 'private' &&
+      contains(fromJSON('["docker","docker-laptop","both"]'), vars.CI_RUNNER_POOL) &&
+      toJSON(github.event.repository.fork) == 'false' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: >-
+      ${{ fromJSON(format('["self-hosted", "Linux", "X64", "{0}"]',
+      vars.CI_RUNNER_POOL == 'both' && ((endsWith(github.run_number, '0') ||
+      endsWith(github.run_number, '2') || endsWith(github.run_number, '4') ||
+      endsWith(github.run_number, '6') || endsWith(github.run_number, '8')) && 'docker' ||
+      'docker-laptop') || vars.CI_RUNNER_POOL)) }}
+    timeout-minutes: 18
+    permissions:
+      contents: read
+    env:
+      CI_EVIDENCE_ROOT: ""
+      QT_QPA_PLATFORM: offscreen
+      BEATNEAT_SQLITE_LIBRARY: bundled
+      UV_PYTHON_DOWNLOADS: never
+      UV_NO_CONFIG: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.1"
+          enable-cache: false
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.10"
+      - name: Install and launch the desktop in an offscreen sandbox
+        shell: bash
+        run: |
+          smoke_dir="$(mktemp -d /tmp/mp3-cleaner-linux-smoke.XXXXXXXX)"
+          trap 'rm -rf -- "$smoke_dir"' EXIT
+          : > "$smoke_dir/netrc"
+          smoke_env=(
+            env -i "PATH=$PATH" "LC_ALL=C.UTF-8"
+            "NETRC=$smoke_dir/netrc" "UV_CREDENTIALS_DIR=$smoke_dir/uv-credentials"
+            "UV_CACHE_DIR=$smoke_dir/uv-cache" "UV_PROJECT_ENVIRONMENT=$smoke_dir/venv"
+            "UV_NO_CONFIG=$UV_NO_CONFIG" "UV_PYTHON_DOWNLOADS=$UV_PYTHON_DOWNLOADS"
+            "QT_QPA_PLATFORM=$QT_QPA_PLATFORM" "BEATNEAT_SQLITE_LIBRARY=$BEATNEAT_SQLITE_LIBRARY"
+          )
+          "${smoke_env[@]}" uv sync --frozen --all-groups --python 3.12.10
+          "${smoke_env[@]}" uv run --no-sync --offline --no-env-file python -I \
+            -m beatneat.installation_stamp --commit "$GITHUB_SHA"
+          "${smoke_env[@]}" uv run --no-sync --offline --no-env-file python \
+            scripts/installed_desktop_smoke.py --temporary-root "$smoke_dir"
+
+  quality:
+    name: Combined coverage, quality, security, and artifacts
+    needs: [test-shards, test-unit, test-stateful]
+    # Self-hosted runners: a pull request runs these jobs only when it comes from this
+    # repository, never from a fork (pushes and manual runs are unaffected); in a public
+    # repository (GitHub-hosted runners) a fork's pull request runs them too.
+    # `!cancelled()`: already-tested is skipped on every push but the default branch's, and
+    # GitHub skips every job downstream of a skipped one unless its condition has a status
+    # check (0.8.15 to 0.8.17's first runs skipped this job so). It runs only when every shard
+    # passed; on a default-branch push of a commit already tested, the shards and it are skipped.
+    if: >-
+      !cancelled() && needs.test-shards.result == 'success' &&
+      needs.test-unit.result == 'success' && needs.test-stateful.result == 'success' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository ||
+      github.event.repository.visibility == 'public')
+    runs-on: *ci-runner
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.1"
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.10"
+      - name: Install dependencies
+        run: uv sync --frozen --all-groups
+      - name: The bundled SQLite package is current
+        # 0.7.95: warns (does not fail) when uv.lock's pysqlite3 is behind PyPI's newest
+        # release; the Windows build upgrades it itself (scripts/check_sqlite_package.py).
+        run: uv run python scripts/check_sqlite_package.py --check --warn-only
+      - name: Collect shard evidence from the runners' shared volume
+        id: evidence
+        shell: pwsh
+        run: |
+          # Keep CI-only evidence outside the checkout so hatchling cannot
+          # mistake JUnit files for release payload.
+          $testEvidence = Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence"
+          New-Item -ItemType Directory -Force -Path $testEvidence | Out-Null
+          $lanes = @(Select-String -Path .github/workflows/ci.yml -Pattern '^\s+- shard: (\S+)\s*$' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value })
+          $shards = "$env:CI_EVIDENCE_ROOT/$env:GITHUB_REPOSITORY_ID/$env:GITHUB_RUN_ID/shards"
+          $missing = @()
+          foreach ($lane in $lanes) {
+            if (Test-Path "$shards/$lane" -PathType Container) {
+              Get-ChildItem "$shards/$lane" -File -Force | Copy-Item -Force -Destination $testEvidence
+            } else {
+              $missing += $lane
+            }
+          }
+          Write-Host "Lanes on the shared volume: $($lanes.Count - $missing.Count) of $($lanes.Count)"
+          if ($missing) { Write-Host "Lanes to download as artifacts: $($missing -join ', ')" }
+          "missing=$($missing -join ' ')" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Download shard evidence
+        # Only the lanes whose runner had no shared volume uploaded an artifact.
+        if: steps.evidence.outputs.missing != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: test-evidence-*
+          path: ${{ runner.temp }}/mp3-cleaner-test-evidence
+          merge-multiple: true
+      - name: Every lane's evidence is here
+        shell: pwsh
+        run: |
+          # A missing lane would lower the combined coverage without failing its gate.
+          $testEvidence = Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence"
+          $lanes = @(Select-String -Path .github/workflows/ci.yml -Pattern '^\s+- shard: (\S+)\s*$' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value })
+          $absent = @(foreach ($lane in $lanes) {
+            foreach ($file in @("junit-$lane.xml", ".coverage.$lane")) {
+              if (-not (Test-Path (Join-Path $testEvidence $file))) { $file }
+            }
+          })
+          if ($absent) { throw "Missing shard evidence: $($absent -join ', ')" }
+          Write-Host "All $($lanes.Count) lanes' JUnit and coverage files are here."
+      - name: Combine and enforce coverage
+        shell: pwsh
+        run: |
+          $env:COVERAGE_FILE = ".coverage"
+          $testEvidence = Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence"
+          uv run coverage combine --keep $testEvidence
+          uv run coverage report --show-missing
+          uv run coverage json -o coverage.json
+          uv run python scripts/verify_coverage.py coverage.json
+      - name: Produce the next timing-balanced shard baseline
+        shell: pwsh
+        run: |
+          $testEvidence = Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence"
+          $junitFiles = Get-ChildItem $testEvidence/junit-*.xml | ForEach-Object FullName
+          $nextDurations = Join-Path $env:RUNNER_TEMP "ci-test-durations-next.json"
+          uv run python scripts/ci_test_timings.py @junitFiles `
+            --previous .github/ci-test-durations.json `
+            --output $nextDurations `
+            --source "GitHub Actions run $env:GITHUB_RUN_ID"
+      - name: Keep combined coverage and timing evidence on the runners' shared volume
+        id: keep_combined
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          if (-not (Test-Path $env:CI_EVIDENCE_ROOT -PathType Container)) {
+            "volume=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          $repo = "$env:CI_EVIDENCE_ROOT/$env:GITHUB_REPOSITORY_ID"
+          $dir = "$repo/$env:GITHUB_RUN_ID/combined"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item -Force -Path coverage.json, (Join-Path $env:RUNNER_TEMP "ci-test-durations-next.json") -Destination $dir
+          Copy-Item -Force -Path (Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence/junit-*.xml") -Destination $dir
+          Write-Host "Kept in the ci-evidence volume at $dir"
+          # A week of runs, as the artifact kept; the shard baseline comes from the local release matrix.
+          Get-ChildItem $repo -Directory | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-7) } |
+            Remove-Item -Recurse -Force
+          "volume=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+      - name: Upload combined coverage and timing evidence
+        # Only when the shared volume is missing (or keeping the files there failed).
+        if: steps.keep_combined.outputs.volume != 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: combined-test-evidence
+          path: |
+            coverage.json
+            ${{ runner.temp }}/ci-test-durations-next.json
+            ${{ runner.temp }}/mp3-cleaner-test-evidence/junit-*.xml
+          if-no-files-found: error
+          # Kept a week for a look at a run's coverage or timings; the shard baseline is refreshed
+          # from the local release matrix (Actions storage is 0.5 GB on this plan).
+          retention-days: 7
+      - name: Ruff check
+        run: uv run ruff check .
+      - name: Ruff format check
+        run: uv run ruff format --check .
+      - name: Mypy
+        run: uv run mypy src
+      - name: Audit production dependencies
+        run: |
+          $auditRequirements = Join-Path $env:RUNNER_TEMP "audit-requirements.txt"
+          uv export --frozen --no-dev --no-emit-project --format requirements-txt --output-file $auditRequirements
+          uv run pip-audit -r $auditRequirements
+        shell: pwsh
+      - name: Bandit source scan
+        run: uv run bandit -q -r src
+      - name: Build release artifacts
+        run: |
+          Remove-Item -Recurse -Force dist -ErrorAction SilentlyContinue
+          uv build --no-build-isolation --wheel --sdist
+        shell: pwsh
+      - name: Verify release artifacts are byte-bound to HEAD
+        run: |
+          $wheel = Get-ChildItem dist/*.whl | Select-Object -First 1
+          $sdist = Get-ChildItem dist/*.tar.gz | Select-Object -First 1
+          uv run python scripts/verify_release_artifacts.py --tree HEAD --wheel $wheel.FullName --sdist $sdist.FullName
+        shell: pwsh
+      - name: Generate checksums, CycloneDX SBOM, and local provenance
+        run: |
+          $wheel = Get-ChildItem dist/*.whl | Select-Object -First 1
+          $sdist = Get-ChildItem dist/*.tar.gz | Select-Object -First 1
+          uv run python scripts/generate_release_evidence.py `
+            --artifact $wheel.FullName `
+            --artifact $sdist.FullName `
+            --output-dir dist/release-evidence
+        shell: pwsh
+      - name: Isolated wheel install smoke test
+        run: |
+          $wheel = Get-ChildItem dist/*.whl | Select-Object -First 1
+          uv venv wheel-smoke
+          $python = "wheel-smoke/bin/python"
+          uv pip install --python $python $wheel.FullName
+          & $python -m beatneat --version
+        shell: pwsh
+      - name: Pass the verified distribution to the attestation job
+        if: &public-push >-
+          github.event_name == 'push' && github.event.repository.visibility == 'public' &&
+          toJSON(github.event.repository.fork) == 'false' &&
+          github.repository == 'DanTheRealMan/BeatNeat'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: verified-distribution
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  attest:
+    name: Attest verified artifacts on a public push
+    needs: quality
+    if: *public-push
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the verified distribution from this run
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: verified-distribution
+          path: dist/
+      - name: Attest release artifacts and SBOM
+        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/release-evidence/*
+          sbom-path: dist/release-evidence/bom.cdx.json

@@ -1,0 +1,282 @@
+"""The figures and configuration facts on the Home dashboard (0.8.59: the Waiting for you
+strip of decision shortcuts is gone; Your decisions carries them).
+
+0.8.59: the Configuration and health card itself is ``ui/home_configuration_panel.py``. 0.8.62:
+Home's "needs you" badges are gone; the other workspaces'
+title rows have the Needs you button (``ui/needs_you.py``)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Literal
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QShowEvent
+from PySide6.QtWidgets import (
+    QGridLayout,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from beatneat.application.library_analytics import HomeHealth
+from beatneat.ui.charts import format_percent
+from beatneat.ui.deferred_layout import deferred_layout_timer
+from beatneat.ui.home_health import trend_text
+
+Tone = Literal["neutral", "ok", "attention"]
+
+
+# The groups of Configuration and health's checks, in their order (0.8.59).
+STATUS_GROUPS: tuple[str, ...] = (
+    "Library & storage",
+    "Identification",
+    "Media servers",
+    "This computer",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class StatusRow:
+    label: str
+    detail: str
+    state: str
+    tone: Tone = "neutral"
+    checked_at: datetime | None = None
+    destination: str = ""
+    # What the user needs to do or know, as a short sentence without a full stop
+    # ("Database backup is overdue"). Home's needs strip and the Needs you list show it, not the
+    # label.
+    need: str = ""
+    # 0.8.59 (Configuration and health, needs first then grouped). The need's second line, in
+    # full sentences: what happened or why it matters.
+    why: str = ""
+    # The need's age or deadline ("9 days old", "36 days left", "since 09:12"), a quieter line
+    # under it ("due since 24 Nov"), and when it fell or falls due (it orders the needs, and
+    # picks a calendar for a deadline still ahead or a clock for an age).
+    due: str = ""
+    due_note: str = ""
+    due_at: datetime | None = None
+    # The Fix button's words ("Create backup…"); the button opens ``destination``.
+    action: str = ""
+    # A check that fails (it did not answer), rather than one that waits on you: it leads the
+    # needs with a solid red tile and a cross.
+    failing: bool = False
+    # Where the check is listed (one of STATUS_GROUPS; "" is This computer) and its icon
+    # (ui/home_health_icons.ICON_SHAPES).
+    group: str = ""
+    icon: str = ""
+    # A neutral check that is off or not checked yet (a muted dash), rather than one shown
+    # for information (an accent "i").
+    off: bool = False
+    # A share of a limit drawn as a small meter after the detail (0 to 100), and a short
+    # accent tag after it ("3 updates waiting").
+    share: float | None = None
+    tag: str = ""
+    # 0.8.62: the key of the notice (``ui/shell_banners``) the row stands for on Home ("" for a
+    # check of its own). The Needs you list shows that notice itself, with its actions.
+    banner: str = ""
+
+
+def ordered_needs(rows: tuple[StatusRow, ...]) -> tuple[StatusRow, ...]:
+    """The rows that need the user, in the order Home lists them: failing checks first, then the
+    most overdue or the soonest deadline, then the rest in their list order."""
+
+    far = datetime.max.replace(tzinfo=UTC)
+    needs = [row for row in rows if row.tone == "attention"]
+    return tuple(
+        sorted(
+            needs,
+            key=lambda row: (not row.failing, row.due_at is None, row.due_at or far),
+        )
+    )
+
+
+def freshness(checked_at: datetime, *, now: datetime | None = None) -> str:
+    elapsed = max(0, int(((now or datetime.now(UTC)) - checked_at).total_seconds()))
+    if elapsed < 60:
+        return "Just now"
+    if elapsed < 3600:
+        return f"{elapsed // 60} min ago"
+    if elapsed < 86400:
+        return f"{elapsed // 3600} h ago"
+    days = elapsed // 86400
+    return f"{days} day{'s' if days != 1 else ''} ago"
+
+
+class FigureCard(QPushButton):
+    def __init__(self, key: str, title: str, *, has_share: bool) -> None:
+        super().__init__()
+        self.setProperty("homeFigure", True)
+        self.setProperty("actionIcon", "none")
+        self.setAccessibleName(title)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(4)
+        self.name = QLabel(title)
+        self.name.setObjectName(f"homeFigureName{key.title()}")
+        layout.addWidget(self.name)
+        self.figure = QLabel("—")
+        self.figure.setObjectName("homeFigureNumber")
+        layout.addWidget(self.figure)
+        # Parented at once (0.8.61): shown without a parent, the bar was a window for a moment.
+        self.bar = QProgressBar(self)
+        self.bar.setObjectName("homeFigureProgress")
+        self.bar.setRange(0, 1000)
+        self.bar.setTextVisible(False)
+        self.bar.setVisible(has_share)
+        self.bar.setAccessibleName(f"{title} share")
+        layout.addWidget(self.bar)
+        self.detail = QLabel("Reading…")
+        self.detail.setObjectName("homeFigureDetail")
+        self.detail.setWordWrap(True)
+        self.detail.setTextFormat(Qt.TextFormat.PlainText)
+        layout.addWidget(self.detail)
+
+    def set_figure(self, figure: str, detail: str, *, percent: float | None = None) -> None:
+        self.figure.setText(figure)
+        self.detail.setText(detail)
+        self.bar.setValue(round((percent or 0) * 10))
+        self.setAccessibleName(f"{self.name.text()}. {figure}. {detail}")
+        self.setToolTip(f"{self.name.text()} · {figure} · {detail}")
+
+
+class LibraryFigures(QWidget):
+    activated = Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("homeLibraryFigures")
+        self.setAccessibleName("Library figures")
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setSpacing(8)
+        self._cards: dict[str, FigureCard] = {}
+        self._columns = 0
+        self._tracks: tuple[int, int] | None = None
+        self._health: HomeHealth | None = None
+        self._received_health = False
+        self._pending_render = False
+        # 0.8.60: the cards a hidden Home deferred are built after the show event (a layout
+        # change inside it can re-enter the parent layout).
+        self._render_timer = deferred_layout_timer(self, self._render_pending)
+        self._loading = QLabel("Reading library figures…")
+        self._loading.setObjectName("homeFigureDetail")
+        self._grid.addWidget(self._loading, 0, 0)
+        self.arrange(3)
+
+    def _ensure_cards(self) -> None:
+        if self._cards:
+            return
+        self._grid.removeWidget(self._loading)
+        self._loading.hide()
+        for key, label, share in (
+            ("library", "Tracks", False),
+            ("identified", "Identified", True),
+            ("with_cover", "With a cover", True),
+            ("fingerprinted", "Fingerprinted", True),
+            ("lossless", "Lossless", True),
+            ("changes", "Changes written", False),
+        ):
+            card = FigureCard(key, label, has_share=share)
+            card.clicked.connect(lambda _checked=False, k=key: self.activated.emit(k))
+            self._cards[key] = card
+        columns, self._columns = self._columns, 0
+        self.arrange(columns or 3)
+
+    def arrange(self, columns: int) -> None:
+        if columns == self._columns:
+            return
+        self._columns = columns
+        for index, card in enumerate(self._cards.values()):
+            self._grid.removeWidget(card)
+            self._grid.addWidget(card, index // columns, index % columns)
+        for index in range(len(self._cards)):
+            self._grid.setColumnStretch(index, int(index < columns))
+
+    def set_tracks(self, count: int, intake: int) -> None:
+        self._tracks = (count, intake)
+        if not self._defer_render():
+            self._render_tracks()
+
+    def _defer_render(self) -> bool:
+        if self.window().isVisible() and not self.isVisible():
+            self._pending_render = True
+            return True
+        return False
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self._pending_render:
+            self._render_timer.start()
+
+    def _render_pending(self) -> None:
+        if not self._pending_render or not self.isVisible():
+            return
+        self._pending_render = False
+        if self._received_health:
+            self._render_health()
+        else:
+            self._render_tracks()
+
+    def _render_tracks(self) -> None:
+        if self._tracks is None:
+            return
+        self._ensure_cards()
+        count, intake = self._tracks
+        detail = f"{intake:,} in intake" if intake else "Indexed tracks"
+        health = self._health
+        if health is not None and health.baseline_tracks is not None:
+            change = health.tracks - health.baseline_tracks
+            if change:
+                span = (
+                    f"in {health.trend_days} days"
+                    if health.baseline_complete
+                    else "since the oldest snapshot"
+                )
+                detail = f"{change:+,} {span}" + (f" · {intake:,} in intake" if intake else "")
+        self._cards["library"].set_figure(f"{count:,}", detail)
+
+    def set_health(self, health: HomeHealth | None) -> None:
+        self._health = health
+        self._received_health = True
+        if not self._defer_render():
+            self._render_health()
+
+    def _render_health(self) -> None:
+        health = self._health
+        self._ensure_cards()
+        self._render_tracks()
+        if health is None or not health.has_snapshot:
+            for key in ("identified", "with_cover", "fingerprinted", "lossless"):
+                self._cards[key].set_figure("—", "Waiting for a snapshot")
+        if health is None:
+            self._cards["changes"].set_figure("—", "Could not read the journals")
+            return
+        for share in health.shares:
+            percent = share.percent
+            self._cards[share.key].set_figure(
+                "—" if percent is None else format_percent(percent),
+                trend_text(share, health) or "Snapshot",
+                percent=percent,
+            )
+        if health.has_snapshot:
+            lossless = health.lossless_share
+            percent = None if lossless is None else lossless.percent
+            self._cards["lossless"].set_figure(
+                "—" if percent is None else format_percent(percent),
+                trend_text(lossless, health) if lossless is not None else "Snapshot unavailable",
+                percent=percent,
+            )
+        if health.recent_changes is not None:
+            self._cards["changes"].set_figure(
+                f"{health.recent_changes:,}", f"In the last {health.trend_days} days"
+            )
+        else:
+            count = health.weekly_changes[-1][1] if health.weekly_changes else 0
+            self._cards["changes"].set_figure(f"{count:,}", "This week")

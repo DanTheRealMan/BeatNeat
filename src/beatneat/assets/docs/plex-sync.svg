@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 557.5" width="960" height="557.5" role="img">
+<title>Plex synchronization</title>
+<desc>Plex synchronization resolves exact physical paths, compares every field and the cover, previews the differences, then updates and locks changed fields, uploads covers to the album parent, verifies convergence with bounded retries and scans only affected folders. Blank media values follow the empty-field policy.</desc>
+<rect x="0.5" y="0.5" width="959.0" height="556.5" rx="14" fill="#182031" stroke="#242D3F" stroke-width="1"/>
+<text x="24.0" y="34.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#E8ECF4">Plex synchronization</text>
+<text x="24.0" y="56.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#A5AFC2">Manual by default; Automatic runs after every committed Apply and Full Auto write. A Plex failure never rolls back a media write.</text>
+<rect x="28.0" y="100.0" width="288.0" height="107.8" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="50.0" cy="121.0" r="11" fill="#7C8CF8"/>
+<text x="50.0" y="125.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">1</text>
+<text x="68.0" y="124.8" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Resolve exact paths</text>
+<text x="40.0" y="144.9" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">64-path waves, 8 parallel reads; 30-day identity</text>
+<text x="40.0" y="161.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">cache, fresh metadata every time.</text>
+<rect x="40.0" y="171.0" width="133.1" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="52.0" cy="181.3" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M52.0 177.4 L52.0 175.9" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M52.0 185.2 L52.0 186.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M48.1 181.3 L46.6 181.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M55.9 181.3 L57.4 181.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="62.0" y="185.1" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Windows music root</text>
+<rect x="336.0" y="100.0" width="288.0" height="107.8" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="358.0" cy="121.0" r="11" fill="#7C8CF8"/>
+<text x="358.0" y="125.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">2</text>
+<text x="376.0" y="124.8" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Compare</text>
+<text x="348.0" y="144.9" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Title, artist, album artist, album, date and a</text>
+<text x="348.0" y="161.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">perceptual cover fingerprint.</text>
+<rect x="348.0" y="171.0" width="134.8" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="360.0" cy="181.3" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M360.0 177.4 L360.0 175.9" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M360.0 185.2 L360.0 186.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M356.1 181.3 L354.6 181.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M363.9 181.3 L365.4 181.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="370.0" y="185.1" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">When media is blank</text>
+<path d="M319.0 121.0 L327.4 121.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M333.0 121.0 L326.0 117.2 L326.0 124.8 Z" fill="#A5AFC2"/>
+<rect x="644.0" y="100.0" width="288.0" height="107.8" rx="10" fill="#E9A94C" fill-opacity="0.12" stroke="#E9A94C" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="666.0" cy="121.0" r="11" fill="#E9A94C"/>
+<text x="666.0" y="125.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">3</text>
+<text x="684.0" y="124.8" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Preview + confirm</text>
+<text x="656.0" y="144.9" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Sortable difference table; the confirmed preview</text>
+<text x="656.0" y="161.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">is reused for 5 minutes.</text>
+<rect x="656.0" y="171.0" width="98.3" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="668.0" cy="181.3" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M668.0 177.4 L668.0 175.9" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M668.0 185.2 L668.0 186.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M664.1 181.3 L662.6 181.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M671.9 181.3 L673.4 181.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="678.0" y="185.1" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Update mode</text>
+<path d="M627.0 121.0 L635.4 121.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M641.0 121.0 L634.0 117.2 L634.0 124.8 Z" fill="#A5AFC2"/>
+<rect x="28.0" y="249.8" width="288.0" height="107.8" rx="10" fill="#E9A94C" fill-opacity="0.12" stroke="#E9A94C" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="50.0" cy="270.8" r="11" fill="#E9A94C"/>
+<text x="50.0" y="274.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">4</text>
+<text x="68.0" y="274.6" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Update and lock</text>
+<text x="40.0" y="294.7" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Changed fields locked; album artist + album</text>
+<text x="40.0" y="310.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">re-parented together; ≤ 8 adaptive writes.</text>
+<rect x="40.0" y="320.8" width="100.8" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="52.0" cy="331.0" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M52.0 327.1 L52.0 325.6" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M52.0 334.9 L52.0 336.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M48.1 331.0 L46.6 331.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M55.9 331.0 L57.4 331.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="62.0" y="334.8" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Reconciliation</text>
+<rect x="336.0" y="249.8" width="288.0" height="107.8" rx="10" fill="#E9A94C" fill-opacity="0.12" stroke="#E9A94C" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="358.0" cy="270.8" r="11" fill="#E9A94C"/>
+<text x="358.0" y="274.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">5</text>
+<text x="376.0" y="274.6" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Upload covers</text>
+<text x="348.0" y="294.7" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">One best cover per album parent; reduced below</text>
+<text x="348.0" y="310.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Plex&#x27;s 10 MB ceiling.</text>
+<path d="M319.0 270.8 L327.4 270.8" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M333.0 270.8 L326.0 266.9 L326.0 274.6 Z" fill="#A5AFC2"/>
+<rect x="644.0" y="249.8" width="288.0" height="107.8" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="666.0" cy="270.8" r="11" fill="#43C79B"/>
+<text x="666.0" y="274.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">6</text>
+<text x="684.0" y="274.6" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Verify + scan</text>
+<text x="656.0" y="294.7" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Poll 0.5 → 4 s, one bounded retry; scan only</text>
+<text x="656.0" y="310.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">affected roots (300 s wait).</text>
+<path d="M627.0 270.8 L635.4 270.8" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M641.0 270.8 L634.0 266.9 L634.0 274.6 Z" fill="#A5AFC2"/>
+<path d="M788.0 209.8 L788.0 228.8 L172.0 228.8 L172.0 241.2" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M172.0 246.8 L175.8 239.8 L168.2 239.8 Z" fill="#A5AFC2"/>
+<text x="28.0" y="393.5" font-family="Segoe UI, Arial, sans-serif" font-size="12.5" font-weight="600" fill="#A5AFC2">When media is blank</text>
+<rect x="28.0" y="405.5" width="288.0" height="92.0" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1" stroke-opacity="0.55"/>
+<text x="40.0" y="430.3" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Preserve Plex value</text>
+<text x="40.0" y="450.4" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Default: a blank media field keeps the Plex value.</text>
+<rect x="336.0" y="405.5" width="288.0" height="92.0" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.55"/>
+<text x="348.0" y="430.3" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Flag for review</text>
+<text x="348.0" y="450.4" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">The Plex value becomes a suggestion; that field is</text>
+<text x="348.0" y="466.5" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">not updated.</text>
+<rect x="644.0" y="405.5" width="288.0" height="92.0" rx="10" fill="#EE7B73" fill-opacity="0.12" stroke="#EE7B73" stroke-width="1" stroke-opacity="0.55"/>
+<text x="656.0" y="430.3" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Clear Album / Date</text>
+<text x="656.0" y="450.4" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Only Album and Date can be cleared; never Title,</text>
+<text x="656.0" y="466.5" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Artist or covers.</text>
+<text x="28.0" y="535.5" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#8C97AC">Plex tokens stay in Windows credential storage (keyring:mp3-cleaner/plex); Sync Plex stays disabled until Test &amp; Discover passes.</text>
+</svg>

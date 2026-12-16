@@ -1,0 +1,670 @@
+"""Publish and undo exact Plex sidecars without modifying any audio file."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Literal, Protocol
+
+from beatneat import platform_paths
+from beatneat.application import recovery_availability as availability
+from beatneat.application.companion_files import CompanionFileError, path_present
+from beatneat.application.filename_rename import (
+    FilenameRenameError,
+    _publish_without_replace,
+    _remove_verified_source,
+)
+from beatneat.application.metadata_mutation import (
+    MetadataMutationError,
+    _assert_no_reparse_components,
+)
+from beatneat.application.path_readiness import PlannedPath, write_path_violations
+from beatneat.application.plex_nfo_planning import (
+    NfoFileSnapshot,
+    PlexNfoPlan,
+    SidecarReadLimitError,
+    plan_plex_nfo,
+    read_sidecar_file,
+)
+from beatneat.application.sidecar_streams import require_safe_streams
+from beatneat.db.engine import SessionFactory
+from beatneat.db.plex_nfo_repository import PlexNfoEvent, PlexNfoEventStore, PlexNfoPhase
+from beatneat.domain.path_limits import bounded_operation_name
+
+_FILE_ERRORS = (CompanionFileError, FilenameRenameError, MetadataMutationError, OSError, ValueError)
+
+
+class ReviewedSidecarPlan(Protocol):
+    @property
+    def target(self) -> Path: ...
+    @property
+    def backup_root(self) -> Path: ...
+    @property
+    def existing(self) -> NfoFileSnapshot | None: ...
+    @property
+    def target_key(self) -> str: ...
+    @property
+    def stage_prefix(self) -> str: ...
+
+    def current_target(self) -> NfoFileSnapshot | None: ...
+    def backup_path(self, operation_id: str, name: str) -> Path: ...
+    def document(self) -> dict[str, object]: ...
+    def serialize(self) -> str: ...
+
+
+def active_backup_path(plan: ReviewedSidecarPlan, recorded: Path) -> Path:
+    """Use only the admitted backup root. Keep the exact journal name below it.
+
+    Resolve the root as a unit so a link below it cannot send us back to a
+    second, old folder. File readers and writers reject linked components.
+    """
+    return platform_paths.managed_path(plan.backup_root) / recorded.relative_to(plan.backup_root)
+
+
+def _stage_collision(error: Exception, stage: Path) -> bool:
+    """A failed exclusive create proves that this writer never owned the file."""
+    return isinstance(error, FileExistsError) and (
+        error.filename is None or Path(os.fsdecode(error.filename)) == stage
+    )
+
+
+def _collision_message(stage: Path) -> str:
+    return f"A file already exists at {stage}. It was left in place. Check Activity."
+
+
+class ReviewedSidecarTransactions[Plan: ReviewedSidecarPlan]:
+    """Publish verified sidecar bytes with one preview and exact backup, recovery and Undo."""
+
+    def __init__(
+        self,
+        store: PlexNfoEventStore,
+        *,
+        deserialize: Callable[[str], Plan],
+        require_current: Callable[[Plan], None],
+        preview_again: str,
+        label: str,
+        accepts_event: Callable[[PlexNfoEvent], bool] | None = None,
+        before_target_change: Callable[[], None] | None = None,
+    ) -> None:
+        self.store = store
+        self._deserialize = deserialize
+        self._require_current = require_current
+        self._preview_again = preview_again
+        self._label = label
+        self._accepts_event = accepts_event
+        self._before_target_change = before_target_change
+
+    def preview(
+        self, plan: Plan, *, replace_existing: bool, max_path: int | None = None
+    ) -> PlexNfoEvent:
+        self.validate_preview(plan, replace_existing=replace_existing, max_path=max_path)
+        return self.store.preview(plan.target_key, plan.serialize())
+
+    def validate_preview(
+        self, plan: Plan, *, replace_existing: bool, max_path: int | None = None
+    ) -> None:
+        """Check a plan before recording it alone or with the rest of a selection."""
+        if plan.existing is not None:
+            document = plan.document()
+            identity = plan.existing.identity
+            if (identity.size_bytes, identity.sha256_hex) == (
+                document["size_bytes"],
+                document["sha256"],
+            ):
+                raise CompanionFileError("This sidecar already contains the proposed bytes.")
+            if not replace_existing:
+                raise CompanionFileError(
+                    f"An {self._label} already exists. "
+                    "Open a replacement preview to review that file."
+                )
+            require_safe_streams(plan.target)
+        self._require_current(plan)
+        _require_paths(plan, "0" * 32, max_path)
+
+    def execute(
+        self,
+        plan: Plan,
+        confirmation_id: str,
+        *,
+        data: bytes,
+        max_path: int | None = None,
+    ) -> PlexNfoEvent:
+        events = self.store.transaction(confirmation_id)
+        if (
+            len(events) != 1
+            or events[0].phase != "PREVIEWED"
+            or events[0].plan_document != plan.serialize()
+        ):
+            raise CompanionFileError(self._preview_again)
+        document = plan.document()
+        if (len(data), hashlib.sha256(data).hexdigest()) != (
+            document["size_bytes"],
+            document["sha256"],
+        ):
+            raise CompanionFileError(self._preview_again)
+        self._guard(plan)
+        if plan.existing is not None:
+            require_safe_streams(plan.target)
+        self._require_current(plan)
+        _require_paths(plan, confirmation_id, max_path)
+        stage_path = _stage_path(plan, confirmation_id, "stage")
+        if path_present(stage_path):
+            raise CompanionFileError("The sidecar staging name is already occupied.")
+        event = self._advance(events[0], "INTENT_RECORDED")
+        try:
+            if plan.existing is not None:
+                recorded = _original_backup(plan, event.operation_id)
+                _copy_exact(plan.existing, active_backup_path(plan, recorded))
+            staged = _write_new(stage_path, data)
+            event = self._advance(event, "PREPARED", {"stage": staged.document()})
+            self._require_current(plan)
+            if plan.existing is not None:
+                _require_original_backup(plan, event.operation_id)
+                if self._before_target_change is not None:
+                    self._before_target_change()
+                _retire(plan.existing, event.operation_id)
+            if self._before_target_change is not None:
+                self._before_target_change()
+            _publish(plan, staged)
+        except _FILE_ERRORS as exc:
+            occupied = event.phase == "INTENT_RECORDED" and _stage_collision(exc, stage_path)
+            receipt = self._settle(event, plan, events, occupied=stage_path if occupied else None)
+            if occupied:
+                raise CompanionFileError(_collision_message(stage_path)) from exc
+            if receipt.phase == "COMMITTED":
+                return receipt
+            if receipt.phase == "RECOVERY_REQUIRED":
+                raise CompanionFileError(
+                    f"The {self._label} publication needs recovery. Review its receipt."
+                ) from exc
+            raise CompanionFileError(self._preview_again) from exc
+
+        receipt = self._settle(event, plan, events)
+        if receipt.phase != "COMMITTED":
+            raise CompanionFileError(
+                f"The {self._label} publication needs recovery. Review its receipt."
+            )
+        return receipt
+
+    def validate_undo(
+        self, events: tuple[PlexNfoEvent, ...], *, max_path: int | None = None
+    ) -> tuple[Plan, NfoFileSnapshot, NfoFileSnapshot | None]:
+        """Inspect the exact receipt without authorizing any file change."""
+        if not events or events[-1].phase not in {"COMMITTED", "UNDO_ABORTED"}:
+            raise CompanionFileError(f"Select a committed {self._label} receipt to undo.")
+        operation_id = events[-1].operation_id
+        plan = self._deserialize(events[-1].plan_document)
+        self._guard(plan)
+        published = _published(events, plan)
+        if plan.current_target() != published:
+            raise CompanionFileError(f"The published {self._label} changed after the write.")
+        require_safe_streams(plan.target)
+        original = _require_original_backup(plan, operation_id)
+        _require_paths(plan, operation_id, max_path, undo_index=events[-1].event_index + 1)
+        return plan, published, original
+
+    def undo(self, operation_id: str, *, max_path: int | None = None) -> PlexNfoEvent:
+        events = self.store.transaction(operation_id)
+        plan, published, original = self.validate_undo(events, max_path=max_path)
+        event = self._advance(events[-1], "UNDO_INTENT")
+        try:
+            recorded = _undo_safety_path(plan, event)
+            safety = _copy_exact(published, active_backup_path(plan, recorded))
+            restore = (
+                None
+                if original is None
+                else _restore_copy(plan, original, _undo_stage_path(plan, event))
+            )
+            event = self._advance(
+                event,
+                "UNDO_PREPARED",
+                {
+                    "safety": _at(safety, recorded).document(),
+                    "restore": None if restore is None else restore.document(),
+                },
+            )
+            _require_undo_safety(event, plan, published)
+            if plan.current_target() != published:
+                raise CompanionFileError(f"The published {self._label} changed before Undo.")
+            if self._before_target_change is not None:
+                self._before_target_change()
+            _retire(published, operation_id)
+            if restore is not None:
+                if self._before_target_change is not None:
+                    self._before_target_change()
+                _publish(plan, restore)
+        except _FILE_ERRORS as exc:
+            stage = _undo_stage_path(plan, event)
+            occupied = event.phase == "UNDO_INTENT" and _stage_collision(exc, stage)
+            receipt = self._settle(event, plan, events, occupied=stage if occupied else None)
+            if occupied:
+                raise CompanionFileError(_collision_message(stage)) from exc
+            if receipt.phase == "UNDONE":
+                return receipt
+            if receipt.phase == "RECOVERY_REQUIRED":
+                raise CompanionFileError(
+                    f"{self._label} Undo needs recovery. Review its receipt."
+                ) from exc
+            raise CompanionFileError(
+                f"{self._label} Undo stopped before the sidecar changed."
+            ) from exc
+
+        receipt = self._settle(event, plan, events)
+        if receipt.phase != "UNDONE":
+            raise CompanionFileError(f"{self._label} Undo needs recovery. Review its receipt.")
+        return receipt
+
+    def committed_plan(self, operation_id: str) -> Plan:
+        """Return retained receipt evidence only while the exact written file is present."""
+
+        events = self.store.transaction(operation_id)
+        if not events or events[-1].phase not in {"COMMITTED", "UNDO_ABORTED"}:
+            raise CompanionFileError(f"Select a committed {self._label} receipt to check.")
+        plan = self._deserialize(events[-1].plan_document)
+        if plan.current_target() != _published(events, plan):
+            raise CompanionFileError(f"The written {self._label} changed after the write.")
+        return plan
+
+    def recover_pending(self) -> int:
+        """Reconcile open intents at startup, under the database writer lease."""
+
+        pending = tuple(
+            event
+            for event in self.store.pending()
+            if self._accepts_event is None or self._accepts_event(event)
+        )
+        for event in pending:
+            self.recover_event(event)
+        return len(pending)
+
+    def _guard(self, plan: Plan) -> None:
+        from beatneat.application.pending_file_recovery import guard_file_paths
+
+        guard_file_paths(self.store.session_factory, (plan.target,), CompanionFileError)
+
+    def recovery_paths(self, event: PlexNfoEvent) -> list[Path]:
+        return _recovery_paths(self._deserialize(event.plan_document), event)
+
+    def conflict_plan(self, event: PlexNfoEvent) -> Plan:
+        """Bind settlement to the local plan that actually ended in a conflict."""
+        if event.phase != "RECOVERY_REQUIRED" or (
+            self._accepts_event is not None and not self._accepts_event(event)
+        ):
+            raise ValueError("Choose an unresolved local sidecar in Activity.")
+        plan = self._deserialize(event.plan_document)
+        if plan.target_key != event.target_key:
+            raise ValueError("The sidecar no longer matches this receipt.")
+        return plan
+
+    def _wait(self, event: PlexNfoEvent, plan: Plan) -> PlexNfoEvent:
+        family = self.store.recovery_family
+        if family is None:
+            # Playlist recovery reads its own pending heads on the next start.
+            return event
+        availability.defer(
+            self.store.session_factory,
+            family,
+            event.operation_id,
+            event.sequence,
+            _recovery_paths(plan, event),
+        )
+        return event
+
+    def recover_event(self, event: PlexNfoEvent, *, deadline: float | None = None) -> PlexNfoEvent:
+        """An unavailable drive supplies no evidence about the result of a publication."""
+        if self._accepts_event is not None and not self._accepts_event(event):
+            raise CompanionFileError("This entry is not a local sidecar change.")
+        past = self.store.transaction(event.operation_id)
+        if (
+            not past
+            or past[-1] != event
+            or event.phase not in {"INTENT_RECORDED", "PREPARED", "UNDO_INTENT", "UNDO_PREPARED"}
+        ):
+            raise CompanionFileError("This sidecar operation is no longer waiting.")
+        try:
+            plan = self._deserialize(event.plan_document)
+        except CompanionFileError:
+            return self._advance(event, "RECOVERY_REQUIRED")
+        # A new file can reach PREPARED without creating a backup folder. Only
+        # probe a root which the operation must already have used successfully.
+        folders = [plan.target.parent]
+        if event.phase == "UNDO_PREPARED" or (
+            plan.existing is not None and event.phase != "INTENT_RECORDED"
+        ):
+            folders.append(platform_paths.managed_path(plan.backup_root))
+        if not availability.accessible(
+            _recovery_paths(plan, event), folders=folders, deadline=deadline
+        ):
+            return self._wait(event, plan)
+        with availability.checking_files():
+            return self._settle(event, plan, past)
+
+    def _advance(
+        self, event: PlexNfoEvent, phase: PlexNfoPhase, details: dict[str, object] | None = None
+    ) -> PlexNfoEvent:
+        try:
+            return self.store.advance(event, phase, details)
+        except ValueError as exc:
+            raise CompanionFileError(str(exc)) from exc
+
+    def _settle(
+        self,
+        event: PlexNfoEvent,
+        plan: Plan,
+        past: tuple[PlexNfoEvent, ...],
+        *,
+        occupied: Path | None = None,
+    ) -> PlexNfoEvent:
+        details: dict[str, object] = {"kept_stage": str(occupied)} if occupied else {}
+        try:
+            if event.phase in {"INTENT_RECORDED", "PREPARED"}:
+                phase: PlexNfoPhase = _settle_write(event, plan, details)
+            elif event.phase in {"UNDO_INTENT", "UNDO_PREPARED"}:
+                phase = _settle_undo(event, plan, published=_published(past, plan))
+            else:
+                raise CompanionFileError("The NFO intent could not be located.")
+        except (*_FILE_ERRORS, availability.RecoveryUnavailable) as error:
+            # A deferred intent would lose the evidence of a live collision.
+            if occupied is None and availability.unavailable(error):
+                return self._wait(event, plan)
+            phase = "RECOVERY_REQUIRED"
+        return self._advance(event, phase, details)
+
+
+class PlexNfoTransactions(ReviewedSidecarTransactions[PlexNfoPlan]):
+    """Use the reviewed sidecar transaction for NFOs."""
+
+    def __init__(self, factory: SessionFactory) -> None:
+        super().__init__(
+            PlexNfoEventStore(factory),
+            deserialize=PlexNfoPlan.deserialize,
+            require_current=self._require_nfo_current,
+            preview_again="Preview this NFO again to confirm the current files.",
+            label="NFO",
+        )
+        self._factory = factory
+
+    def execute(
+        self,
+        plan: PlexNfoPlan,
+        confirmation_id: str,
+        *,
+        data: bytes | None = None,
+        max_path: int | None = None,
+    ) -> PlexNfoEvent:
+        return super().execute(
+            plan, confirmation_id, data=plan.payload.to_bytes(), max_path=max_path
+        )
+
+    def _require_nfo_current(self, plan: PlexNfoPlan) -> None:
+        fresh = plan_plex_nfo(
+            self._factory, plan.owner.path, plan.library_root, plan.backup_root, plan.kind
+        )
+        if fresh != plan:
+            raise CompanionFileError(self._preview_again)
+
+
+def _recovery_paths(plan: ReviewedSidecarPlan, event: PlexNfoEvent) -> list[Path]:
+    paths = [plan.target, active_backup_path(plan, _original_backup(plan, event.operation_id))]
+    if event.phase in {"UNDO_INTENT", "UNDO_PREPARED"}:
+        paths.append(active_backup_path(plan, _undo_safety_path(plan, event)))
+        paths.append(_undo_stage_path(plan, event))
+    else:
+        paths.append(_stage_path(plan, event.operation_id, "stage"))
+    return paths
+
+
+def _settle_write(
+    event: PlexNfoEvent, plan: ReviewedSidecarPlan, details: dict[str, object]
+) -> Literal["COMMITTED", "ABORTED", "RECOVERY_REQUIRED"]:
+    operation_id = event.operation_id
+    stage_path = _stage_path(plan, operation_id, "stage")
+    if event.phase == "INTENT_RECORDED":
+        # No publication was allowed before PREPARED. Never infer ownership from
+        # the staging name alone, even when the old sidecar is still intact.
+        if plan.current_target() != plan.existing:
+            return "RECOVERY_REQUIRED"
+        if "kept_stage" not in details and path_present(stage_path):
+            expected = plan.document()
+            size = expected["size_bytes"]
+            if type(size) is not int or size < 1:
+                raise CompanionFileError("Invalid planned sidecar length.")
+            try:
+                stage, _ = read_sidecar_file(stage_path, maximum_bytes=size)
+            except SidecarReadLimitError:
+                details["kept_stage"] = str(stage_path)
+            else:
+                if _content(stage) == (size, expected["sha256"]):
+                    _discard_exact_stage(stage, operation_id)
+                else:
+                    details["kept_stage"] = str(stage_path)
+        return "ABORTED" if plan.current_target() == plan.existing else "RECOVERY_REQUIRED"
+
+    current = plan.current_target()
+    staged = _proof(event, "stage", stage_path)
+    if current == _at(staged, plan.target):
+        _require_original_backup(plan, operation_id)
+        _discard_exact_stage(staged, operation_id)
+        return "COMMITTED"
+    if current is None and plan.existing is not None:
+        original = _require_original_backup(plan, operation_id)
+        if original is None:
+            return "RECOVERY_REQUIRED"
+        # A second interruption can leave all or part of a rollback copy here. There is
+        # no journal proof for it. Leave it untouched and stage a fresh verified copy.
+        # Each fallback marker fits the same path budget as "rollback".
+        for attempt in range(32):
+            marker = "rollback" if not attempt else f"retry-{attempt:02d}"
+            restore_path = _stage_path(plan, operation_id, marker)
+            if not path_present(restore_path):
+                break
+        else:
+            return "RECOVERY_REQUIRED"
+        restored = _restore_copy(plan, original, restore_path)
+        _publish(plan, restored)
+        if plan.current_target() != _at(restored, plan.target):
+            return "RECOVERY_REQUIRED"
+        _discard_exact_stage(restored, operation_id)
+    elif current != plan.existing:
+        if current is None or plan.existing is None or _content(current) != _content(plan.existing):
+            return "RECOVERY_REQUIRED"
+    _discard_exact_stage(staged, operation_id)
+    return "ABORTED"
+
+
+def _settle_undo(
+    event: PlexNfoEvent, plan: ReviewedSidecarPlan, *, published: NfoFileSnapshot
+) -> Literal["UNDONE", "UNDO_ABORTED", "RECOVERY_REQUIRED"]:
+    current = plan.current_target()
+    restore_path = _undo_stage_path(plan, event)
+    if event.phase == "UNDO_INTENT":
+        if current != published:
+            return "RECOVERY_REQUIRED"
+        # No retirement until UNDO_PREPARED. Verify both sides of a retry and leave any
+        # unproved stage alone. The next Undo has its own event index and staging name.
+        _require_original_backup(plan, event.operation_id)
+        return "UNDO_ABORTED"
+
+    _require_undo_safety(event, plan, published)
+    restore = None if plan.existing is None else _proof(event, "restore", restore_path)
+    if current == published:
+        if restore is not None:
+            _discard_exact_stage(restore, event.operation_id)
+        return "UNDO_ABORTED"
+    if restore is None:
+        return "UNDONE" if current is None else "RECOVERY_REQUIRED"
+    if current is None:
+        _publish(plan, restore)
+        current = plan.current_target()
+    if current != _at(restore, plan.target):
+        return "RECOVERY_REQUIRED"
+    _discard_exact_stage(restore, event.operation_id)
+    return "UNDONE"
+
+
+def _published(events: tuple[PlexNfoEvent, ...], plan: ReviewedSidecarPlan) -> NfoFileSnapshot:
+    for event in events:
+        if event.phase == "PREPARED":
+            stage_path = _stage_path(plan, event.operation_id, "stage")
+            return _at(_proof(event, "stage", stage_path), plan.target)
+    raise CompanionFileError("The NFO receipt has no published file proof.")
+
+
+def _proof(event: PlexNfoEvent, key: str, expected_path: Path) -> NfoFileSnapshot:
+    proof = NfoFileSnapshot.from_document(event.details.get(key))
+    if proof.identity.path != expected_path:
+        raise CompanionFileError("The NFO receipt's file proof is incomplete.")
+    return proof
+
+
+def _publish(plan: ReviewedSidecarPlan, staged: NfoFileSnapshot) -> None:
+    if plan.current_target() is not None:
+        raise CompanionFileError("A sidecar already exists at the destination.")
+    if _read_exact(staged)[0] != staged:
+        raise CompanionFileError("The staged sidecar changed before publication.")
+    _publish_without_replace(staged.identity.path, plan.target)
+
+
+def _retire(expected: NfoFileSnapshot, operation_id: str) -> None:
+    identity = expected.identity
+    if _read_exact(expected)[0] != expected:
+        raise CompanionFileError("The exact sidecar changed before it could be retired.")
+    observed = identity.path.lstat()
+    if (observed.st_dev, observed.st_ino) != (expected.device, expected.inode):
+        raise CompanionFileError("The exact sidecar changed before it could be retired.")
+    _remove_verified_source(
+        identity.path, identity, observed, operation_id=operation_id, protect_streams=True
+    )
+
+
+def _discard_exact_stage(staged: NfoFileSnapshot, operation_id: str) -> None:
+    if path_present(staged.identity.path):
+        _retire(staged, operation_id)
+
+
+def _restore_copy(
+    plan: ReviewedSidecarPlan, source: NfoFileSnapshot, destination: Path
+) -> NfoFileSnapshot:
+    attributes = plan.document().get("original_attributes", 0)
+    if type(attributes) is not int:
+        raise CompanionFileError("The original picture attributes are invalid.")
+    if attributes:
+        return _copy_exact(source, destination, attributes=attributes)
+    return _copy_exact(source, destination)
+
+
+def _copy_exact(
+    source: NfoFileSnapshot, destination: Path, *, attributes: int = 0
+) -> NfoFileSnapshot:
+    current, data = _read_exact(source)
+    if current != source:
+        raise CompanionFileError("The exact sidecar changed before it could be saved.")
+    _assert_no_reparse_components(destination.parent)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if attributes:
+        return _write_new(destination, data, attributes=attributes)
+    return _write_new(destination, data)
+
+
+def _read_exact(expected: NfoFileSnapshot) -> tuple[NfoFileSnapshot, bytes]:
+    return read_sidecar_file(expected.identity.path, maximum_bytes=expected.identity.size_bytes)
+
+
+def _write_new(path: Path, data: bytes, *, attributes: int = 0) -> NfoFileSnapshot:
+    _assert_no_reparse_components(path)
+    with path.open("xb") as stream:
+        stream.write(data)
+        stream.flush()
+        if attributes:
+            from beatneat.application.filesystem_safety import restore_windows_picture_attributes
+
+            restore_windows_picture_attributes(stream.fileno(), attributes)
+        os.fsync(stream.fileno())
+        written = os.fstat(stream.fileno())
+    checked, check_data = read_sidecar_file(path, maximum_bytes=len(data))
+    if check_data != data or (checked.device, checked.inode) != (written.st_dev, written.st_ino):
+        raise CompanionFileError("The saved NFO bytes could not be verified.")
+    return checked
+
+
+def _require_original_backup(
+    plan: ReviewedSidecarPlan, operation_id: str
+) -> NfoFileSnapshot | None:
+    if plan.existing is None:
+        return None
+    try:
+        backup = read_sidecar_file(
+            active_backup_path(plan, _original_backup(plan, operation_id)),
+            maximum_bytes=plan.existing.identity.size_bytes,
+        )[0]
+        if _content(backup) == _content(plan.existing):
+            return backup
+    except _FILE_ERRORS as exc:
+        raise CompanionFileError("The original NFO recovery copy could not be verified.") from exc
+    raise CompanionFileError("The original NFO recovery copy could not be verified.")
+
+
+def _require_undo_safety(
+    event: PlexNfoEvent, plan: ReviewedSidecarPlan, published: NfoFileSnapshot
+) -> None:
+    recorded = _undo_safety_path(plan, event)
+    expected = _at(_proof(event, "safety", recorded), active_backup_path(plan, recorded))
+    if _read_exact(expected)[0] != expected or _content(expected) != _content(published):
+        raise CompanionFileError("The NFO Undo recovery copy could not be verified.")
+    _require_original_backup(plan, event.operation_id)
+
+
+def _content(snapshot: NfoFileSnapshot) -> tuple[int, str]:
+    return snapshot.identity.size_bytes, snapshot.identity.sha256_hex
+
+
+def _at(snapshot: NfoFileSnapshot, path: Path) -> NfoFileSnapshot:
+    return replace(snapshot, identity=replace(snapshot.identity, path=path))
+
+
+def _stage_path(plan: ReviewedSidecarPlan, operation_id: str, marker: str) -> Path:
+    return plan.target.parent / bounded_operation_name(
+        stem=plan.target.stem,
+        token=operation_id,
+        marker=f"{plan.stage_prefix}-{marker}",
+        parent=plan.target.parent,
+    )
+
+
+def _original_backup(plan: ReviewedSidecarPlan, operation_id: str) -> Path:
+    return plan.backup_path(operation_id, "original")
+
+
+def _undo_index(event: PlexNfoEvent) -> int:
+    return event.event_index - 1 if event.phase == "UNDO_PREPARED" else event.event_index
+
+
+def _undo_safety_path(plan: ReviewedSidecarPlan, event: PlexNfoEvent) -> Path:
+    return plan.backup_path(event.operation_id, f"undo-{_undo_index(event)}")
+
+
+def _undo_stage_path(plan: ReviewedSidecarPlan, event: PlexNfoEvent) -> Path:
+    return _stage_path(plan, event.operation_id, f"restore-{_undo_index(event)}")
+
+
+def _require_paths(
+    plan: ReviewedSidecarPlan, operation_id: str, max_path: int | None, *, undo_index: int = 5
+) -> None:
+    original = active_backup_path(plan, _original_backup(plan, operation_id))
+    fields = (
+        PlannedPath("sidecar", plan.target),
+        PlannedPath("staging file", _stage_path(plan, operation_id, "stage")),
+        PlannedPath("rollback file", _stage_path(plan, operation_id, "rollback")),
+        PlannedPath("restore file", _stage_path(plan, operation_id, f"restore-{undo_index}")),
+        PlannedPath("recovery folder", original.parent, directory=True),
+        PlannedPath("original backup", original),
+        PlannedPath(
+            "Undo recovery copy",
+            active_backup_path(plan, plan.backup_path(operation_id, f"undo-{undo_index}")),
+        ),
+    )
+    if violations := write_path_violations(fields, max_path=max_path):
+        raise CompanionFileError(f"The NFO {violations[0].role} exceeds the supported path length.")

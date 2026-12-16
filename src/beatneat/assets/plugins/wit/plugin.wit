@@ -1,0 +1,17 @@
+package beatneat:plugin@1.0.0;
+
+/// The plugin world of BeatNeat's plugin API 1.0.
+///
+/// One call each way, each carrying one JSON frame (at most 1 MiB; a fetch answer at most
+/// 6 MiB). The host calls `handle` with `initialize`, `run_batch`, `finish` or `shutdown`, and
+/// the plugin answers `ready`, `results` or `ok`. The plugin calls `host` with `fetch`, `log`,
+/// `store_get`, `store_set` or `progress`, and the host answers `fetched`, `failed`, `ok`,
+/// `value` or `refused`. A plugin has no files, no sockets and no processes; the WASI 0.2
+/// imports a Python component needs exist with nothing behind them.
+world plugin {
+  /// The plugin asks the host: fetch, log, store_get, store_set or progress.
+  import host: func(frame: string) -> string;
+
+  /// The host asks the plugin: initialize, run_batch, finish or shutdown.
+  export handle: func(frame: string) -> string;
+}
