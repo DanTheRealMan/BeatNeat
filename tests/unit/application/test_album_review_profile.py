@@ -1,0 +1,55 @@
+"""Album mode is opt-in and portable, including imports from the preceding profile."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from beatneat.application.settings_profile import (
+    PROFILE_SCHEMA,
+    V0858_PROFILE_FIELDS,
+    V0859_PROFILE_FIELDS,
+    V0860_PROFILE_FIELDS,
+    V0861_PROFILE_FIELDS,
+    V0862_PROFILE_FIELDS,
+    V0863_PROFILE_FIELDS,
+    V0864_PROFILE_FIELDS,
+    V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
+    SettingsProfileService,
+)
+from beatneat.config import UserSettings
+
+
+def test_album_review_mode_round_trips_and_v98_preserves_the_current_value(tmp_path: Path) -> None:
+    assert UserSettings().review_album_mode == "off"
+    service = SettingsProfileService()
+    path = tmp_path / "profile.json"
+    service.export(UserSettings(review_album_mode="on"), path)
+    content = json.loads(path.read_text(encoding="utf-8"))
+    assert content["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v108"
+    assert service.preview_import(path, UserSettings()).settings.review_album_mode == "on"
+
+    content["schema"] = "mp3-cleaner-settings-profile-v98"
+    content["preserved_on_import"] = [  # before v101: no Mood review switch
+        field for field in content["preserved_on_import"] if field != "mood_review_low_confidence"
+    ]
+    del content["settings"]["review_album_mode"]
+    del content["settings"]["library_checkup_deep_schedule"]
+    for field in (
+        V0858_PROFILE_FIELDS
+        | V0859_PROFILE_FIELDS
+        | V0860_PROFILE_FIELDS
+        | V0861_PROFILE_FIELDS
+        | V0862_PROFILE_FIELDS
+        | V0863_PROFILE_FIELDS
+        | V0864_PROFILE_FIELDS
+        | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+    ):
+        del content["settings"][field]
+    path.write_text(json.dumps(content), encoding="utf-8")
+    assert (
+        service.preview_import(
+            path, UserSettings(review_album_mode="on")
+        ).settings.review_album_mode
+        == "on"
+    )

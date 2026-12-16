@@ -1,0 +1,1386 @@
+{
+  "schema": 1,
+  "about": "The major genre families of Genres over time and how genre names map to them. Curated for BeatNeat. Names are placed in groups (placements, nodes, discogs_styles, keywords name groups); each family takes one or more groups, so a different set of families is a change to the families list alone. The MusicBrainz genre names come from the bundled MusicBrainz tree (CC0-1.0). The style lists follow the names of the Discogs genres and styles, regrouped; they are not a Discogs data export.",
+  "families": [
+    {
+      "id": "rock",
+      "label": "Rock",
+      "description": "Rock music, from rock and roll to classic, alternative and punk rock.",
+      "groups": [
+        "rock"
+      ]
+    },
+    {
+      "id": "metal",
+      "label": "Metal",
+      "description": "Heavy metal and its kinds, from thrash to nu metal.",
+      "groups": [
+        "metal"
+      ]
+    },
+    {
+      "id": "pop",
+      "label": "Pop",
+      "description": "Pop music, from vocal pop and easy listening to dance-pop and synth-pop.",
+      "groups": [
+        "pop"
+      ]
+    },
+    {
+      "id": "electronic",
+      "label": "Electronic",
+      "description": "Electronic and dance music, disco, house, techno, ambient and new age.",
+      "groups": [
+        "electronic"
+      ]
+    },
+    {
+      "id": "hiphop",
+      "label": "Hip hop",
+      "description": "Hip hop and rap.",
+      "groups": [
+        "hiphop"
+      ]
+    },
+    {
+      "id": "soul",
+      "label": "Soul & R&B",
+      "description": "Soul, R&B, funk and gospel.",
+      "groups": [
+        "soul"
+      ]
+    },
+    {
+      "id": "jazz",
+      "label": "Jazz & blues",
+      "description": "Jazz, from swing and big band to fusion, and the blues.",
+      "groups": [
+        "jazz",
+        "blues"
+      ]
+    },
+    {
+      "id": "folk",
+      "label": "Folk & country",
+      "description": "Folk and Celtic music, country, bluegrass and Americana.",
+      "groups": [
+        "folk",
+        "country"
+      ]
+    },
+    {
+      "id": "classical",
+      "label": "Classical",
+      "description": "Classical music and opera, film scores, soundtracks and musicals.",
+      "groups": [
+        "classical"
+      ]
+    },
+    {
+      "id": "world",
+      "label": "Latin & world",
+      "description": "Latin music, reggae and ska, and music from around the world.",
+      "groups": [
+        "world"
+      ]
+    },
+    {
+      "id": "other",
+      "label": "Other",
+      "description": "Genres outside the families: comedy and spoken word, holiday and children's music, and descriptors such as Live Performance.",
+      "groups": [
+        "spoken",
+        "other"
+      ]
+    },
+    {
+      "id": "none",
+      "label": "No genre",
+      "description": "Tracks without a real genre (none, or only junk genres).",
+      "groups": []
+    }
+  ],
+  "groups": [
+    {
+      "id": "rock",
+      "label": "Rock",
+      "roots": [
+        "rock",
+        "rock and roll",
+        "punk"
+      ]
+    },
+    {
+      "id": "metal",
+      "label": "Metal",
+      "roots": [
+        "metal"
+      ]
+    },
+    {
+      "id": "pop",
+      "label": "Pop",
+      "roots": [
+        "pop"
+      ]
+    },
+    {
+      "id": "country",
+      "label": "Country",
+      "roots": [
+        "country"
+      ]
+    },
+    {
+      "id": "folk",
+      "label": "Folk",
+      "roots": [
+        "folk"
+      ]
+    },
+    {
+      "id": "world",
+      "label": "Latin and world",
+      "roots": [
+        "latin",
+        "reggae"
+      ]
+    },
+    {
+      "id": "blues",
+      "label": "Blues",
+      "roots": [
+        "blues"
+      ]
+    },
+    {
+      "id": "jazz",
+      "label": "Jazz",
+      "roots": [
+        "jazz"
+      ]
+    },
+    {
+      "id": "soul",
+      "label": "R&B and Soul",
+      "roots": [
+        "r&b",
+        "soul",
+        "funk",
+        "gospel"
+      ]
+    },
+    {
+      "id": "hiphop",
+      "label": "Hip-Hop",
+      "roots": [
+        "hip hop"
+      ]
+    },
+    {
+      "id": "electronic",
+      "label": "Electronic and Dance",
+      "roots": [
+        "electronic",
+        "dance",
+        "disco"
+      ]
+    },
+    {
+      "id": "classical",
+      "label": "Classical and Soundtrack",
+      "roots": [
+        "classical",
+        "western classical"
+      ]
+    },
+    {
+      "id": "spoken",
+      "label": "Comedy and Spoken Word",
+      "roots": [
+        "comedy",
+        "spoken word"
+      ]
+    },
+    {
+      "id": "other",
+      "label": "Other",
+      "roots": []
+    }
+  ],
+  "placements": {
+    "rock": [
+      "rock",
+      "rock and roll",
+      "punk",
+      "pop rock",
+      "blues rock",
+      "country rock",
+      "funk rock",
+      "electronic rock",
+      "psychedelic",
+      "rap rock",
+      "industrial rock",
+      "space rock revival",
+      "ska punk",
+      "emo pop",
+      "dark wave",
+      "garage punk",
+      "glam",
+      "glam punk",
+      "gothic",
+      "surf",
+      "rockabilly",
+      "christian rock",
+      "jam band",
+      "beat music",
+      "britpop",
+      "post-punk",
+      "pub rock",
+      "rock opera",
+      "psychobilly",
+      "geek rock",
+      "zolo",
+      "math rock",
+      "post-rock",
+      "emo",
+      "shoegaze",
+      "noise rock",
+      "stoner rock",
+      "krautrock",
+      "art rock",
+      "comedy rock",
+      "beat music",
+      "neo-progressive rock",
+      "noise rock"
+    ],
+    "metal": [
+      "metal",
+      "heavy metal",
+      "metalcore",
+      "industrial metal",
+      "funk metal",
+      "rapcore",
+      "rap metal",
+      "nu metal",
+      "grindcore",
+      "deathcore",
+      "crossover thrash",
+      "deathgrind",
+      "electronicore",
+      "crunkcore",
+      "blackgaze",
+      "alternative metal",
+      "glam metal"
+    ],
+    "pop": [
+      "pop",
+      "easy listening",
+      "ballad",
+      "dance-pop",
+      "synth-pop",
+      "europop",
+      "schlager",
+      "j-pop",
+      "k-pop",
+      "c-pop",
+      "city pop",
+      "bubblegum pop",
+      "teen pop",
+      "traditional pop",
+      "vocal jazz",
+      "chanson",
+      "bitpop",
+      "emo rap",
+      "pop rap",
+      "contemporary christian",
+      "christian pop"
+    ],
+    "country": [
+      "country",
+      "americana",
+      "country pop",
+      "country folk",
+      "bluegrass",
+      "country and irish",
+      "country soul",
+      "cajun",
+      "honky tonk",
+      "western swing",
+      "outlaw country",
+      "alt-country"
+    ],
+    "folk": [
+      "folk",
+      "celtic",
+      "polka",
+      "singer-songwriter",
+      "folk pop",
+      "music hall"
+    ],
+    "blues": [
+      "blues",
+      "jazz blues"
+    ],
+    "jazz": [
+      "jazz",
+      "acid jazz",
+      "swing",
+      "big band",
+      "flamenco jazz",
+      "electro swing",
+      "jazz fusion",
+      "smooth jazz",
+      "bebop",
+      "hard bop",
+      "cool jazz",
+      "free jazz",
+      "dixieland",
+      "ragtime"
+    ],
+    "soul": [
+      "r&b",
+      "soul",
+      "funk",
+      "gospel",
+      "pop soul",
+      "contemporary r&b",
+      "doo-wop",
+      "new jack swing",
+      "neo soul",
+      "motown",
+      "gospel hymn",
+      "church music",
+      "funk brasileiro",
+      "brega funk"
+    ],
+    "hiphop": [
+      "hip hop",
+      "country rap",
+      "folkhop",
+      "glitch hop",
+      "gangsta rap",
+      "trap",
+      "jazz rap",
+      "crunk"
+    ],
+    "electronic": [
+      "electronic",
+      "dance",
+      "disco",
+      "edm",
+      "industrial",
+      "ambient",
+      "new age",
+      "breaks",
+      "alternative dance",
+      "dark ambient",
+      "drone",
+      "chillout",
+      "hauntology",
+      "digital hardcore",
+      "electrotango",
+      "bubbling house",
+      "disco polo",
+      "digital cumbia",
+      "eurodance",
+      "house",
+      "techno",
+      "trance",
+      "trip hop",
+      "downtempo",
+      "synthwave"
+    ],
+    "classical": [
+      "classical",
+      "western classical",
+      "orchestral",
+      "musical",
+      "opera",
+      "contenance angloise",
+      "change ringing",
+      "marching band",
+      "chinese literati music",
+      "baroque",
+      "choral",
+      "chamber music"
+    ],
+    "spoken": [
+      "comedy",
+      "spoken word",
+      "audio drama",
+      "audio documentary",
+      "asmr",
+      "football chant",
+      "kabarett",
+      "dark cabaret",
+      "poetry",
+      "stand-up comedy"
+    ],
+    "other": [
+      "christmas music",
+      "children's music",
+      "instrumental",
+      "experimental",
+      "avant-garde",
+      "field recording",
+      "sound effects",
+      "a cappella",
+      "mantra",
+      "free improvisation",
+      "cyberpunk",
+      "hopepunk",
+      "steampunk"
+    ],
+    "world": [
+      "latin",
+      "reggae",
+      "ska",
+      "worldbeat",
+      "afrobeat",
+      "afrobeats",
+      "calypso",
+      "samba",
+      "chanson française",
+      "flamenco",
+      "fado",
+      "klezmer",
+      "highlife",
+      "bossa nova",
+      "salsa",
+      "tango",
+      "cumbia",
+      "merengue",
+      "bolero",
+      "mambo",
+      "zouk",
+      "soca",
+      "dancehall",
+      "dub",
+      "mpb",
+      "enka",
+      "laiko",
+      "kizomba",
+      "desert blues",
+      "reggaeton",
+      "rumba",
+      "tropical",
+      "mpb",
+      "bachata",
+      "vallenato",
+      "ranchera",
+      "mariachi",
+      "norteño",
+      "tejano"
+    ]
+  },
+  "aliases": {
+    "alternative": "alternative rock",
+    "alt": "alternative rock",
+    "alt. rock": "alternative rock",
+    "alt rock": "alternative rock",
+    "alternate": "alternative rock",
+    "indie": "indie rock",
+    "rock - indie": "indie rock",
+    "college rock": "alternative rock",
+    "hip-hop/rap": "hip hop",
+    "hip-hop": "hip hop",
+    "hip hop/rap": "hip hop",
+    "rap & hip-hop": "hip hop",
+    "rap & hip hop": "hip hop",
+    "rap/hip hop": "hip hop",
+    "rap": "hip hop",
+    "rapping": "hip hop",
+    "rock & roll": "rock and roll",
+    "rock 'n' roll": "rock and roll",
+    "rock'n'roll": "rock and roll",
+    "rock n roll": "rock and roll",
+    "rocknroll": "rock and roll",
+    "christmas": "christmas music",
+    "xmas": "christmas music",
+    "children": "children's music",
+    "children's": "children's music",
+    "kids": "children's music",
+    "soul and r&b": "soul",
+    "r&b/soul": "soul",
+    "rhythm & blues": "r&b",
+    "rnb": "r&b",
+    "traditional heavy metal": "heavy metal",
+    "hair metal": "glam metal",
+    "thrash": "thrash metal",
+    "thrashmetal": "thrash metal",
+    "prog rock": "progressive rock",
+    "classic prog": "progressive rock",
+    "psych-rock": "psychedelic rock",
+    "pop-punk": "pop punk",
+    "folk-rock": "folk rock",
+    "blues-rock": "blues rock",
+    "british blues rock": "blues rock",
+    "pop-folk": "folk pop",
+    "singer/songwriter": "singer-songwriter",
+    "world": "worldbeat",
+    "world music": "worldbeat",
+    "worldwide": "worldbeat",
+    "newage": "new age",
+    "new age : acoustic guitar": "new age",
+    "meditative": "new age",
+    "electronica": "electronic",
+    "electronic dance": "edm",
+    "club dance": "dance",
+    "club": "dance",
+    "trip-hop": "trip hop",
+    "jazz hard bop": "hard bop",
+    "jazz post bop": "post-bop",
+    "post bop": "post-bop",
+    "dixieland jazz": "dixieland",
+    "jazz vocals": "vocal jazz",
+    "fusion": "jazz fusion",
+    "jazz - crossover": "jazz fusion",
+    "a capella": "a cappella",
+    "showtunes": "show tunes",
+    "contemporary christian music": "contemporary christian",
+    "christian": "contemporary christian",
+    "techno industrial": "industrial",
+    "techno-industrial": "industrial",
+    "dream pop & shoegazer": "dream pop",
+    "ethnic electronica": "worldbeat",
+    "pop electronica": "synth-pop",
+    "eurodisco": "euro-disco",
+    "jam bands": "jam band",
+    "garage": "garage rock",
+    "chamber": "chamber music",
+    "musicals": "musical",
+    "jamband": "jam band",
+    "alternrock": "alternative rock",
+    "adult alternative": "alternative rock",
+    "neo-prog": "neo-progressive rock",
+    "heavy-psych": "psychedelic rock",
+    "acapella": "a cappella",
+    "christmas music": "christmas music",
+    "brazilian": "mpb",
+    "urbano latino": "reggaeton",
+    "música tropical": "tropical",
+    "new flamenco": "flamenco",
+    "british invasion": "beat music",
+    "big beats": "big beat",
+    "crunk&b": "crunk"
+  },
+  "nodes": {
+    "Soundtrack": "classical",
+    "Soundtracks": "classical",
+    "Sountrack": "classical",
+    "Film Score": "classical",
+    "Score": "classical",
+    "Show Tunes": "classical",
+    "Stage & Screen": "classical",
+    "Pop Soundtracks & Film Scores": "classical",
+    "Symphonic": "classical",
+    "Classic": "classical",
+    "Holiday": "other",
+    "Halloween": "other",
+    "Christmas Comedy": "spoken",
+    "Comedy Album": "spoken",
+    "Comedy Film": "spoken",
+    "Humour": "spoken",
+    "Humor": "spoken",
+    "Novelty": "spoken",
+    "Parody": "spoken",
+    "Spoken": "spoken",
+    "Spoken & Audio": "spoken",
+    "Books & Spoken": "spoken",
+    "Audiobook": "spoken",
+    "Audio Book (Unabridged)": "spoken",
+    "Religious Talks": "spoken",
+    "Radio Promos": "spoken",
+    "Radio": "spoken",
+    "Science Fiction": "spoken",
+    "Classic Rock": "rock",
+    "Melodic Classic Rock": "rock",
+    "AOR Classic Rock": "rock",
+    "Classic Hard Rock": "rock",
+    "Arena Rock": "rock",
+    "AOR": "rock",
+    "Instrumental Rock": "rock",
+    "Shock Rock": "rock",
+    "Acoustic Rock": "rock",
+    "Slow Rock": "rock",
+    "Melodic Rock": "rock",
+    "Island Rock": "rock",
+    "Adult Contemporary": "pop",
+    "Vocal": "pop",
+    "Popular": "pop",
+    "European Pop": "pop",
+    "Scandinavian Pop": "pop",
+    "Music Of Sweden": "pop",
+    "Power Ballad": "pop",
+    "Oldies": "pop",
+    "Beach": "pop",
+    "Bubblegum": "pop",
+    "Disney": "other",
+    "Anime": "other",
+    "Acoustic": "folk",
+    "International": "world",
+    "National": "world",
+    "Music Of Latin America": "world",
+    "Traditional Folk": "folk",
+    "Contemporary U.S. Folk": "folk",
+    "Celtic Fusion": "folk",
+    "Tribal": "world",
+    "Reggae Fusion": "world",
+    "Neotraditional Country": "country",
+    "Ctry": "country",
+    "Contemporary Blues": "blues",
+    "Acoustic Blues": "blues",
+    "Religious": "other",
+    "Gospel & Religious": "soul",
+    "Philadelphia Soul": "soul",
+    "Hip-Hop Soul": "soul",
+    "Alternative Hip-Hop": "hiphop",
+    "East Coast Hip-Hop": "hiphop",
+    "West Coast Hip-Hop": "hiphop",
+    "Southern Hip-Hop": "hiphop",
+    "Golden Age Hip-Hop": "hiphop",
+    "Hardcore Hip-Hop": "hiphop",
+    "Conscious Hip-Hop": "hiphop",
+    "Political Hip-Hop": "hiphop",
+    "Progressive Rap": "hiphop",
+    "Dirty Rap": "hiphop",
+    "Southern Rap": "hiphop",
+    "Acid": "electronic",
+    "Ambient Alternative": "electronic",
+    "Hardcore Metal": "metal",
+    "Live Performance": "other",
+    "Ballad": "pop",
+    "Audio Test": "other",
+    "Sound Effects": "other",
+    "Religious/Nature": "other",
+    "Crossover": "other",
+    "Cult": "other",
+    "Billboard": "other",
+    "Rare": "other",
+    "Set": "other",
+    "Chant": "other",
+    "Hit Single": "other",
+    "Beat": "rock",
+    "Revival": "other",
+    "Music": "other",
+    "Top 40": "pop",
+    "Slow Jam": "soul",
+    "Urban Contemporary": "soul",
+    "Urban Crossover": "soul",
+    "Groove": "soul",
+    "Mellow": "pop",
+    "Retro": "other",
+    "Underground": "other",
+    "Remix": "other",
+    "Tribute": "other",
+    "Commercials": "spoken",
+    "Sound Clip": "other",
+    "Encore": "other",
+    "Personal": "other",
+    "Unknown Genre": "other",
+    "Stupid Fun Songs": "spoken",
+    "Action Film": "classical",
+    "Adventure Film": "classical",
+    "Fantasy Film": "classical",
+    "Vers.Instrumentales": "other",
+    "Islamic": "other",
+    "Classic Christian": "pop"
+  },
+  "discogs_styles": {
+    "blues": [
+      "Blues",
+      "Boogie Woogie",
+      "Chicago Blues",
+      "Country Blues",
+      "Delta Blues",
+      "East Coast Blues",
+      "Electric Blues",
+      "Harmonica Blues",
+      "Jump Blues",
+      "Louisiana Blues",
+      "Modern Electric Blues",
+      "Piano Blues",
+      "Piedmont Blues",
+      "Texas Blues"
+    ],
+    "classical": [
+      "Classical",
+      "Baroque",
+      "Choral",
+      "Contemporary",
+      "Impressionist",
+      "Medieval",
+      "Modern",
+      "Neo-Classical",
+      "Neo-Romantic",
+      "Opera",
+      "Post-Modern",
+      "Renaissance",
+      "Romantic",
+      "Serial",
+      "Twelve-tone",
+      "Stage & Screen",
+      "Musical",
+      "Score",
+      "Soundtrack",
+      "Theme",
+      "Brass & Military",
+      "Brass Band",
+      "Marches",
+      "Military",
+      "Pipe & Drum"
+    ],
+    "electronic": [
+      "Electronic",
+      "Abstract",
+      "Acid House",
+      "Ambient",
+      "Big Beat",
+      "Breakbeat",
+      "Breakcore",
+      "Breaks",
+      "Chillwave",
+      "Dark Ambient",
+      "Darkwave",
+      "Deep House",
+      "Deep Techno",
+      "Disco",
+      "Downtempo",
+      "Drone",
+      "Drum n Bass",
+      "Dub Techno",
+      "Dubstep",
+      "EBM",
+      "Electro",
+      "Electro House",
+      "Electroclash",
+      "Euro House",
+      "Euro-Disco",
+      "Eurobeat",
+      "Eurodance",
+      "Freestyle",
+      "Future Jazz",
+      "Gabber",
+      "Garage House",
+      "Glitch",
+      "Goa Trance",
+      "Hard House",
+      "Hard Trance",
+      "Hardstyle",
+      "Hi NRG",
+      "House",
+      "IDM",
+      "Illbient",
+      "Italo-Disco",
+      "Italo House",
+      "Juke",
+      "Jungle",
+      "Leftfield",
+      "Minimal",
+      "Minimal Techno",
+      "New Age",
+      "New Beat",
+      "Nu-Disco",
+      "Progressive Breaks",
+      "Progressive House",
+      "Progressive Trance",
+      "Psy-Trance",
+      "Tech House",
+      "Tech Trance",
+      "Techno",
+      "Trance",
+      "Tribal House",
+      "Trip Hop",
+      "UK Garage",
+      "Vaporwave"
+    ],
+    "folk": [
+      "Folk, World, & Country",
+      "Folk",
+      "Celtic",
+      "Nordic",
+      "Polka",
+      "Volksmusik",
+      "Neofolk"
+    ],
+    "country": [
+      "Country",
+      "Bluegrass",
+      "Cajun",
+      "Hillbilly",
+      "Honky Tonk"
+    ],
+    "soul": [
+      "Funk / Soul",
+      "Boogie",
+      "Contemporary R&B",
+      "Free Funk",
+      "Funk",
+      "Gospel",
+      "Neo Soul",
+      "New Jack Swing",
+      "P.Funk",
+      "Rhythm & Blues",
+      "Soul",
+      "Swingbeat",
+      "UK Street Soul",
+      "Doo Wop"
+    ],
+    "hiphop": [
+      "Hip Hop",
+      "Bass Music",
+      "Boom Bap",
+      "Bounce",
+      "Britcore",
+      "Cloud Rap",
+      "Conscious",
+      "Crunk",
+      "Cut-up/DJ",
+      "Favela Funk",
+      "G-Funk",
+      "Gangsta",
+      "Grime",
+      "Hardcore Hip-Hop",
+      "Horrorcore",
+      "Jazzy Hip-Hop",
+      "Miami Bass",
+      "Pop Rap",
+      "Ragga HipHop",
+      "RnB/Swing",
+      "Screw",
+      "Thug Rap",
+      "Trap",
+      "Turntablism"
+    ],
+    "jazz": [
+      "Jazz",
+      "Afro-Cuban Jazz",
+      "Avant-garde Jazz",
+      "Big Band",
+      "Bop",
+      "Bossa Nova",
+      "Contemporary Jazz",
+      "Cool Jazz",
+      "Dixieland",
+      "Free Jazz",
+      "Fusion",
+      "Gypsy Jazz",
+      "Hard Bop",
+      "Jazz-Funk",
+      "Jazz-Rock",
+      "Latin Jazz",
+      "Modal",
+      "Post Bop",
+      "Ragtime",
+      "Smooth Jazz",
+      "Soul-Jazz",
+      "Space-Age",
+      "Swing"
+    ],
+    "pop": [
+      "Pop",
+      "Ballad",
+      "Bollywood",
+      "Bubblegum",
+      "Chanson",
+      "City Pop",
+      "Europop",
+      "Indie Pop",
+      "J-pop",
+      "K-pop",
+      "Kayōkyoku",
+      "Light Music",
+      "Music Hall",
+      "Parlour",
+      "Schlager",
+      "Vocal",
+      "Easy Listening",
+      "Lounge",
+      "Synth-pop",
+      "Dance-pop",
+      "Brit Pop",
+      "Power Pop",
+      "Dream Pop"
+    ],
+    "rock": [
+      "Rock",
+      "Acid Rock",
+      "Alternative Rock",
+      "AOR",
+      "Arena Rock",
+      "Art Rock",
+      "Avantgarde",
+      "Beat",
+      "Blues Rock",
+      "Classic Rock",
+      "Coldwave",
+      "Country Rock",
+      "Crust",
+      "Deathrock",
+      "Emo",
+      "Ethereal",
+      "Folk Rock",
+      "Garage Rock",
+      "Glam",
+      "Goth Rock",
+      "Grunge",
+      "Hard Rock",
+      "Hardcore",
+      "Indie Rock",
+      "Krautrock",
+      "Lo-Fi",
+      "Math Rock",
+      "Melodic Hardcore",
+      "Mod",
+      "New Wave",
+      "No Wave",
+      "Noise",
+      "Oi",
+      "Pop Punk",
+      "Pop Rock",
+      "Post Rock",
+      "Post-Hardcore",
+      "Post-Punk",
+      "Prog Rock",
+      "Psychedelic Rock",
+      "Psychobilly",
+      "Pub Rock",
+      "Punk",
+      "Rock & Roll",
+      "Rockabilly",
+      "Shoegaze",
+      "Soft Rock",
+      "Southern Rock",
+      "Space Rock",
+      "Stoner Rock",
+      "Surf",
+      "Symphonic Rock",
+      "Twist",
+      "Yé-Yé"
+    ],
+    "metal": [
+      "Atmospheric Black Metal",
+      "Black Metal",
+      "Death Metal",
+      "Deathcore",
+      "Depressive Black Metal",
+      "Doom Metal",
+      "Folk Metal",
+      "Funeral Doom Metal",
+      "Funk Metal",
+      "Goregrind",
+      "Gothic Metal",
+      "Grindcore",
+      "Heavy Metal",
+      "Melodic Death Metal",
+      "Metalcore",
+      "Noisecore",
+      "Nu Metal",
+      "Post-Metal",
+      "Power Metal",
+      "Progressive Metal",
+      "Sludge Metal",
+      "Speed Metal",
+      "Technical Death Metal",
+      "Thrash",
+      "Viking Metal"
+    ],
+    "spoken": [
+      "Non-Music",
+      "Audiobook",
+      "Comedy",
+      "Dialogue",
+      "Interview",
+      "Monolog",
+      "Poetry",
+      "Radioplay",
+      "Sermon",
+      "Speech",
+      "Spoken Word"
+    ],
+    "other": [
+      "Children's",
+      "Educational",
+      "Nursery Rhymes",
+      "Story",
+      "Field Recording",
+      "Sound Art",
+      "Sound Collage",
+      "Experimental",
+      "Religious",
+      "Promotional",
+      "Technical",
+      "Therapy",
+      "Education",
+      "Political"
+    ],
+    "world": [
+      "African",
+      "Aboriginal",
+      "Canzone Napoletana",
+      "Fado",
+      "Flamenco",
+      "Highlife",
+      "Hindustani",
+      "Indian Classical",
+      "Laïkó",
+      "Pacific",
+      "Raï",
+      "Romani",
+      "Soukous",
+      "Séga",
+      "Zouk",
+      "Latin",
+      "Afro-Cuban",
+      "Bachata",
+      "Baião",
+      "Batucada",
+      "Beguine",
+      "Bolero",
+      "Boogaloo",
+      "Bossanova",
+      "Cha-Cha",
+      "Charanga",
+      "Compas",
+      "Cubano",
+      "Cumbia",
+      "Descarga",
+      "Forró",
+      "Guaguancó",
+      "Guajira",
+      "Guaracha",
+      "MPB",
+      "Mambo",
+      "Mariachi",
+      "Merengue",
+      "Norteño",
+      "Nueva Cancion",
+      "Pachanga",
+      "Porro",
+      "Ranchera",
+      "Reggaeton",
+      "Rumba",
+      "Salsa",
+      "Samba",
+      "Son",
+      "Son Montuno",
+      "Tango",
+      "Tejano",
+      "Vallenato",
+      "Reggae",
+      "Calypso",
+      "Dancehall",
+      "Dub",
+      "Lovers Rock",
+      "Ragga",
+      "Reggae-Pop",
+      "Rocksteady",
+      "Roots Reggae",
+      "Ska",
+      "Soca"
+    ]
+  },
+  "keywords": [
+    [
+      "metal",
+      "metal"
+    ],
+    [
+      "grindcore",
+      "metal"
+    ],
+    [
+      "hip-hop",
+      "hiphop"
+    ],
+    [
+      "hip hop",
+      "hiphop"
+    ],
+    [
+      "hiphop",
+      "hiphop"
+    ],
+    [
+      "rap",
+      "hiphop"
+    ],
+    [
+      "gangsta",
+      "hiphop"
+    ],
+    [
+      "r&b",
+      "soul"
+    ],
+    [
+      "rnb",
+      "soul"
+    ],
+    [
+      "soul",
+      "soul"
+    ],
+    [
+      "funk",
+      "soul"
+    ],
+    [
+      "gospel",
+      "soul"
+    ],
+    [
+      "motown",
+      "soul"
+    ],
+    [
+      "doo-wop",
+      "soul"
+    ],
+    [
+      "doo wop",
+      "soul"
+    ],
+    [
+      "bluegrass",
+      "country"
+    ],
+    [
+      "country",
+      "country"
+    ],
+    [
+      "americana",
+      "country"
+    ],
+    [
+      "honky",
+      "country"
+    ],
+    [
+      "jazz",
+      "jazz"
+    ],
+    [
+      "swing",
+      "jazz"
+    ],
+    [
+      "bebop",
+      "jazz"
+    ],
+    [
+      "bop",
+      "jazz"
+    ],
+    [
+      "blues",
+      "blues"
+    ],
+    [
+      "punk",
+      "rock"
+    ],
+    [
+      "grunge",
+      "rock"
+    ],
+    [
+      "rock",
+      "rock"
+    ],
+    [
+      "christmas",
+      "other"
+    ],
+    [
+      "xmas",
+      "other"
+    ],
+    [
+      "holiday",
+      "other"
+    ],
+    [
+      "halloween",
+      "other"
+    ],
+    [
+      "children*",
+      "other"
+    ],
+    [
+      "soundtrack",
+      "classical"
+    ],
+    [
+      "score",
+      "classical"
+    ],
+    [
+      "classical",
+      "classical"
+    ],
+    [
+      "symphon*",
+      "classical"
+    ],
+    [
+      "orchestra*",
+      "classical"
+    ],
+    [
+      "opera",
+      "classical"
+    ],
+    [
+      "musical",
+      "classical"
+    ],
+    [
+      "broadway",
+      "classical"
+    ],
+    [
+      "comedy",
+      "spoken"
+    ],
+    [
+      "comedian",
+      "spoken"
+    ],
+    [
+      "humo*",
+      "spoken"
+    ],
+    [
+      "spoken",
+      "spoken"
+    ],
+    [
+      "audiobook",
+      "spoken"
+    ],
+    [
+      "audio book",
+      "spoken"
+    ],
+    [
+      "poetry",
+      "spoken"
+    ],
+    [
+      "sermon",
+      "spoken"
+    ],
+    [
+      "new age",
+      "electronic"
+    ],
+    [
+      "ambient",
+      "electronic"
+    ],
+    [
+      "electro*",
+      "electronic"
+    ],
+    [
+      "techno",
+      "electronic"
+    ],
+    [
+      "house",
+      "electronic"
+    ],
+    [
+      "trance",
+      "electronic"
+    ],
+    [
+      "disco",
+      "electronic"
+    ],
+    [
+      "dance",
+      "electronic"
+    ],
+    [
+      "edm",
+      "electronic"
+    ],
+    [
+      "dubstep",
+      "electronic"
+    ],
+    [
+      "industrial",
+      "electronic"
+    ],
+    [
+      "reggae",
+      "world"
+    ],
+    [
+      "ska",
+      "world"
+    ],
+    [
+      "latin",
+      "world"
+    ],
+    [
+      "celtic",
+      "folk"
+    ],
+    [
+      "irish",
+      "folk"
+    ],
+    [
+      "folk",
+      "folk"
+    ],
+    [
+      "world",
+      "world"
+    ],
+    [
+      "salsa",
+      "world"
+    ],
+    [
+      "tango",
+      "world"
+    ],
+    [
+      "polka",
+      "folk"
+    ],
+    [
+      "pop",
+      "pop"
+    ],
+    [
+      "easy listening",
+      "pop"
+    ],
+    [
+      "vocal",
+      "pop"
+    ],
+    [
+      "ballad",
+      "pop"
+    ],
+    [
+      "oldies",
+      "pop"
+    ],
+    [
+      "lounge",
+      "pop"
+    ]
+  ]
+}

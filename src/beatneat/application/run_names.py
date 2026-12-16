@@ -1,0 +1,396 @@
+"""Plain names, units and icons for the operations that run as operation runs (0.8.59).
+
+Home's Running and next card names a server run by what it does ("Re-auditing past removals",
+"Embedding covers") and counts it in its own unit (files, tracks, albums), never by its operation
+id ("library.duplicates.reaudit.execute") or a generic "items". The same words go to
+``system.status`` (``home.runtime.runs[].name`` and ``unit``), so the API and Home agree.
+
+Each entry is ``RunKind``:
+
+* ``name``: what the job is doing, for a running or paused job ("Fingerprinting").
+* ``title``: what the job is, for a finished one or a schedule ("Intake check"); the name when
+  not given.
+* ``unit``: what its count counts ("files", "tracks", "albums").
+* ``icon``: its drawn icon key (``ui/action_icons.py``).
+* ``writes``: whether it changes music files (the amber edge and "Changes files"); it matches
+  the capability catalog's ``mutates_media`` (a test checks every entry).
+
+Every operation of ``automation.runs.RUN_SPECS`` has an entry (a test checks it); an unknown
+operation is "A job on the automation server", never its id. Qt-free and import-light.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Final
+
+
+@dataclass(frozen=True, slots=True)
+class RunKind:
+    name: str
+    unit: str = "files"
+    icon: str = "sync"
+    writes: bool = False
+    title: str = ""
+
+    @property
+    def done_title(self) -> str:
+        return self.title or self.name
+
+
+UNKNOWN_RUN: Final = RunKind("A job on the automation server", "items", "sync")
+
+RUN_KINDS: Final[dict[str, RunKind]] = {
+    "maintenance.interrupted_stage.clear": RunKind(
+        "Clearing interrupted copies", "folders", "delete", False
+    ),
+    "library.full_auto.execute": RunKind(
+        "Running Full Auto", "tracks", "spark", True, title="Full Auto"
+    ),
+    "library.full_auto.album_undo.execute": RunKind(
+        "Undoing a Full Auto album move", "files", "undo", True
+    ),
+    "review.stopped_batch_undo.execute": RunKind("Undoing Review changes", "files", "undo", True),
+    "library.process": RunKind("Processing to approval", "tracks", "cohort", False),
+    "library.intake.run": RunKind(
+        "Checking the intake folders", "files", "folder", False, title="Intake check"
+    ),
+    "library.lyrics.batch.lookup": RunKind("Finding lyrics", "tracks", "search", False),
+    "library.tempo_key.batch.measure": RunKind("Measuring BPM and key", "tracks", "chart", False),
+    "library.duplicates.plex_facts.refresh": RunKind(
+        "Reading Plex ratings and plays", "files", "plex", False
+    ),
+    "plex.playlists.recipes.preview": RunKind(
+        "Preparing a Plex playlist preview", "tracks", "plex"
+    ),
+    # 0.8.67: a recipe can also write a playlist file.
+    "plex.playlists.recipes.execute": RunKind("Writing a playlist", "tracks", "plex", True),
+    "plex.playlists.recipes.undo": RunKind("Undoing a playlist change", "tracks", "undo", True),
+    "plex.playlists.recipes.delete.preview": RunKind(
+        "Preparing to delete a Plex playlist recipe", "recipes", "plex"
+    ),
+    "plex.playlists.recipes.delete": RunKind(
+        "Deleting a Plex playlist recipe", "recipes", "delete"
+    ),
+    "plex.playlists.tags.read": RunKind("Reading BPM, key and mood tags", "files", "scan", False),
+    "library.mood.batch.measure": RunKind("Measuring mood", "tracks", "chart", False),
+    "library.tempo_key.batch.execute": RunKind("Writing BPM and key tags", "files", "apply", True),
+    # 0.8.58's large tag edits (the tag editor's Unlimited batches), planned and written in chunks.
+    "library.tags.batch.preview": RunKind(
+        "Planning a tag edit", "tracks", "scan", False, title="Tag edit preview"
+    ),
+    "library.tags.batch.apply": RunKind(
+        "Writing a tag edit", "tracks", "apply", True, title="Tag edit"
+    ),
+    # 0.8.59 (T0934, T0909): the custom tag index of existing tracks and a Saved View's CSV
+    # export (it writes a report, never a music file).
+    "library.tags.custom.index": RunKind(
+        "Indexing custom tags", "tracks", "scan", False, title="Custom tag index"
+    ),
+    "library.saved_views.export": RunKind(
+        "Exporting a saved view", "tracks", "export", False, title="Saved view export"
+    ),
+    "library.leveling.measure": RunKind("Measuring loudness", "tracks", "chart", False),
+    "library.leveling.execute": RunKind("Leveling audio", "files", "apply", True),
+    "library.convert_formats.execute": RunKind("Converting formats", "files", "export", True),
+    "artwork.cover_only_batch.execute": RunKind("Embedding covers", "albums", "artwork", True),
+    "library.loudness_tags.audit": RunKind("Checking ReplayGain tags", "files", "check", False),
+    "library.loudness_tags.preview": RunKind("Measuring ReplayGain", "files", "chart", False),
+    "library.loudness_tags.execute": RunKind("Writing ReplayGain tags", "files", "apply", True),
+    "library.lossy_origin.audit": RunKind("Checking for lossy sources", "files", "check", False),
+    "library.deep_research": RunKind("Deep research", "tracks", "research", False),
+    "library.identify": RunKind("Identifying tracks", "tracks", "identify", False),
+    "plex.sync.preview": RunKind("Previewing a Plex sync", "files", "plex", False),
+    "plex.folder_sync.preview": RunKind("Previewing a Plex folder sync", "files", "plex", False),
+    "plex.folder_sync.execute": RunKind(
+        "Syncing Plex folders", "files", "plex", False, title="Plex folder sync"
+    ),
+    "plex.sync.execute": RunKind("Syncing Plex", "files", "plex", False, title="Plex sync"),
+    "duplicates.auto_deduplicate.execute": RunKind(
+        "Removing duplicate copies", "files", "duplicate", True
+    ),
+    "library.duplicates.remove.execute": RunKind(
+        "Removing duplicate copies", "files", "duplicate", True
+    ),
+    "library.artist_names.unify.execute": RunKind("Unifying artist names", "files", "rename", True),
+    "library.release_ids.repair.execute": RunKind("Repairing release IDs", "files", "apply", True),
+    "library.genres.repair.plan": RunKind("Planning the genre repair", "files", "filter", False),
+    "library.genres.repair.preview": RunKind(
+        "Previewing the genre repair", "files", "filter", False
+    ),
+    "library.genres.repair.execute": RunKind(
+        "Repairing genres", "files", "apply", True, title="Genre repair"
+    ),
+    "plex.artists.agent_mismatch.file_ids.execute": RunKind(
+        "Writing Plex match IDs", "files", "apply", True
+    ),
+    "library.joint_credit_ids.execute": RunKind("Writing joint-credit IDs", "files", "apply", True),
+    "library.manifest.export": RunKind("Writing a library manifest", "files", "export", False),
+    "library.manifest.verify": RunKind("Verifying a manifest", "files", "shield", False),
+    "library.manifest.check": RunKind(
+        "Checking the library manifest", "files", "shield", False, title="Library manifest check"
+    ),
+    "library.backup_compare.audit": RunKind(
+        "Comparing with backup copies", "files", "shield", False
+    ),
+    "library.genres.loss_audit": RunKind("Finding lost genres", "files", "search", False),
+    "library.credits.repair.execute": RunKind("Repairing credits", "files", "apply", True),
+    "plex.artists.merge.execute": RunKind("Merging Plex artists", "artists", "plex", False),
+    "plex.regroup.execute": RunKind("Regrouping Plex albums", "albums", "plex", False),
+    "library.albums.mixed_covers.preview": RunKind(
+        "Previewing album covers", "albums", "artwork", False
+    ),
+    "library.albums.mixed_covers.execute": RunKind(
+        "Writing album covers", "albums", "artwork", True
+    ),
+    "library.delete.execute": RunKind("Moving files to recovery", "files", "delete", True),
+    "plex.artists.various.consolidate.execute": RunKind(
+        "Merging Various Artists in Plex", "items", "plex", False
+    ),
+    "maintenance.database.prune": RunKind("Pruning the database", "rows", "settings", False),
+    "maintenance.database.compress.execute": RunKind(
+        "Compressing the database", "rows", "settings", False
+    ),
+    "library.full_auto.plan": RunKind("Planning Full Auto", "tracks", "spark", False),
+    "library.tranche.execute": RunKind("Running a reviewed tranche", "tracks", "cohort", True),
+    "plex.check": RunKind("Checking files in Plex", "files", "plex", False, title="Plex check"),
+    "plex.check.resync.preview": RunKind("Previewing a Plex resync", "files", "plex", False),
+    "plex.check.resync.execute": RunKind("Resyncing Plex", "files", "plex", False),
+    "library.duplicates.remove.batches.preview": RunKind(
+        "Planning duplicate removal", "files", "duplicate", False
+    ),
+    "library.duplicates.remove.batches.execute": RunKind(
+        "Removing duplicate copies", "files", "duplicate", True
+    ),
+    "library.fingerprint.missing": RunKind("Fingerprinting", "files", "fingerprint", False),
+    "library.checkup.run": RunKind(
+        "Checking the library", "checks", "check", False, title="Library check-up"
+    ),
+    "library.coverage.audit": RunKind("Checking library coverage", "folders", "folder", False),
+    # 0.8.63: JRiver Media Center.
+    "media_servers.jriver.check": RunKind(
+        "Checking JRiver", "folders", "check", False, title="JRiver check"
+    ),
+    "media_servers.navidrome.scan": RunKind(
+        "Waiting for Navidrome", "scans", "sync", False, title="Navidrome scan"
+    ),
+    "media_servers.waiting.send": RunKind(
+        "Updating media servers", "entries", "sync", False, title="Media server changes sent"
+    ),
+    "history.recovery_attention": RunKind(
+        "Checking earlier failures", "files", "check", False, title="Earlier failures check"
+    ),
+    "media_servers.history_copy": RunKind(
+        "Copying ratings and plays", "folders", "sync", False, title="Copy of ratings and plays"
+    ),
+    # 0.8.64: JRiver playlist repair.
+    "media_servers.jriver.playlists.repair.preview": RunKind(
+        "Planning JRiver playlist repairs", "steps", "sync", False, title="JRiver playlists"
+    ),
+    "media_servers.jriver.playlists.repair.execute": RunKind(
+        "Repairing JRiver playlists",
+        "playlists",
+        "sync",
+        False,
+        title="JRiver playlists repaired",
+    ),
+    # 0.8.63: Kodi.
+    "media_servers.kodi.check": RunKind(
+        "Checking Kodi", "songs", "check", False, title="Kodi check"
+    ),
+    "media_servers.kodi.album_covers.check": RunKind(
+        "Checking Kodi album covers", "covers", "check", False, title="Kodi album covers"
+    ),
+    "media_servers.kodi.album_covers.group.preview": RunKind(
+        "Previewing Kodi album covers", "folders", "check", False, title="Kodi album cover preview"
+    ),
+    "media_servers.kodi.album_covers.group.execute": RunKind(
+        "Saving Kodi album covers", "covers", "artwork", True, title="Kodi album covers saved"
+    ),
+    "media_servers.kodi.album_covers.group.undo.preview": RunKind(
+        "Checking Kodi album covers before Undo",
+        "covers",
+        "check",
+        False,
+        title="Kodi album cover Undo preview",
+    ),
+    "media_servers.kodi.album_covers.group.undo.execute": RunKind(
+        "Moving Kodi album covers to recovery",
+        "covers",
+        "undo",
+        True,
+        title="Kodi album cover Undo",
+    ),
+    "media_servers.kodi.clean": RunKind(
+        "Cleaning Kodi's library", "songs", "sync", False, title="Kodi library clean"
+    ),
+    "media_servers.kodi.covers.refresh": RunKind(
+        "Refreshing Kodi's covers", "covers", "sync", False, title="Kodi covers refreshed"
+    ),
+    "media_servers.kodi.album_covers.scan": RunKind(
+        "Scanning folders in Kodi", "folders", "sync", False, title="Kodi album folders scanned"
+    ),
+    "library.content_mismatch.audit": RunKind(
+        "Finding files named as another format", "files", "search", False
+    ),
+    "library.approved_contradictions.audit": RunKind(
+        "Finding contradicting approvals", "files", "conflict", False
+    ),
+    "library.approved_placeholders.audit": RunKind(
+        "Finding placeholder values", "files", "search", False
+    ),
+    "library.deep_research.deferred": RunKind(
+        "Listing deferred research", "tracks", "research", False
+    ),
+    "library.approved_contradictions.rewrite.execute": RunKind(
+        "Rewriting contradicting approvals", "files", "apply", True
+    ),
+    "library.spelling_splits.audit": RunKind("Finding spelling splits", "files", "search", False),
+    "library.mp2_in_mp3.execute": RunKind("Converting MP2 files", "files", "export", True),
+    "library.content_mismatch.rename.execute": RunKind(
+        "Renaming files to their format", "files", "rename", True
+    ),
+    "review.album.apply.execute": RunKind("Applying album changes", "tracks", "apply", True),
+    "review.apply.execute": RunKind(
+        "Applying Review changes", "tracks", "apply", True, title="Apply"
+    ),
+    "review.approve_all.confirmed": RunKind(
+        "Approving Review proposals", "tracks", "check", False, title="Approve all"
+    ),
+    "review.undo": RunKind("Restoring a Review Apply", "tracks", "undo", True, title="Undo Apply"),
+    "review.bulk_undo": RunKind(
+        "Restoring a Bulk Apply", "tracks", "undo", True, title="Undo Bulk Apply"
+    ),
+    # 0.8.61 (repair before Apply): Bulk Apply runs as an operation run, its repairs first.
+    "review.apply.bulk_execute": RunKind(
+        "Applying approved changes", "tracks", "apply", True, title="Bulk Apply"
+    ),
+    # 0.8.65 verification: Approve N as is through the server, and the saved covers an Apply
+    # confirmed, written after the server's recovery check.
+    "review.approve_as_is": RunKind(
+        "Approving tracks as they are", "tracks", "check", False, title="Approve as is"
+    ),
+    "review.saved_covers.catch_up": RunKind(
+        "Writing confirmed saved covers", "files", "artwork", True, title="Saved covers"
+    ),
+    "review.approval_divergence.audit": RunKind(
+        "Checking approvals against writes", "files", "conflict", False
+    ),
+    "review.approval_divergence.reopen.execute": RunKind(
+        "Sending files back to Review", "files", "undo", False
+    ),
+    "library.riff_wrapped_mp3.execute": RunKind(
+        "Remuxing wrapped MP3 files", "files", "apply", True
+    ),
+    "audio.repair_duration_header.execute": RunKind(
+        "Repairing duration headers", "files", "apply", True
+    ),
+    "audio.rebuild_flac.execute": RunKind("Rebuilding FLAC files", "files", "apply", True),
+    "audio.replace_from_backup.execute": RunKind(
+        "Replacing files from backup", "files", "apply", True
+    ),
+    "audio.repair_mp4_container.execute": RunKind(
+        "Repairing MP4 containers", "files", "apply", True
+    ),
+    "library.unreadable.recycle.execute": RunKind(
+        "Removing unreadable files", "files", "delete", True
+    ),
+    "plex.posters.audit": RunKind("Checking Plex posters", "albums", "plex", False),
+    "plex.posters.misidentified.audit": RunKind(
+        "Finding misidentified albums", "albums", "plex", False
+    ),
+    "plex.posters.repair.execute": RunKind("Uploading Plex posters", "albums", "plex", False),
+    "library.stale_frames.rewrite.execute": RunKind(
+        "Rewriting stale album frames", "files", "apply", True
+    ),
+    "library.spelling_splits.rewrite.execute": RunKind(
+        "Rewriting spellings", "files", "apply", True
+    ),
+    "library.audio_quality.missing": RunKind("Analysing audio quality", "files", "chart", False),
+    "library.decode_verify.audit": RunKind(
+        "Decoding every file", "files", "shield", False, title="Full decode check"
+    ),
+    "library.genres.read": RunKind("Reading genres", "files", "scan", False),
+    "library.evidence_confidence.refresh": RunKind(
+        "Updating evidence confidence", "candidates", "chart", False
+    ),
+    "library.accuracy_report.run": RunKind(
+        "Measuring accuracy", "decisions", "chart", False, title="Monthly accuracy report"
+    ),
+    "library.evidence_confidence.refit.preview": RunKind(
+        "Previewing a refit", "fits", "chart", False
+    ),
+    "library.cover_facts.read": RunKind("Reading cover facts", "files", "artwork", False),
+    # 0.8.63: the files an older version of the integrity audit checked.
+    "library.integrity_recheck.run": RunKind(
+        "Checking files again", "files", "shield", False, title="Check files again"
+    ),
+    "library.duplicates.reaudit.execute": RunKind(
+        "Re-auditing past removals", "files", "duplicate", True
+    ),
+    "library.duplicates.reaudit.propose": RunKind(
+        "Ranking past removals again", "removals", "duplicate", False
+    ),
+    "plex.various_artists_splits.audit": RunKind(
+        "Finding Various Artists splits", "albums", "plex", False
+    ),
+    "plex.various_artists_splits.repair.preview": RunKind(
+        "Previewing Various Artists repairs", "albums", "plex", False
+    ),
+    "plex.various_artists_splits.repair.execute": RunKind(
+        "Repairing Various Artists splits", "folders", "plex", False
+    ),
+    "library.duplicates.user_data.audit": RunKind(
+        "Finding lost ratings and plays", "files", "plex", False
+    ),
+    "library.duplicates.user_data.restore.preview": RunKind(
+        "Planning a ratings and plays restore", "files", "plex", False
+    ),
+    "library.duplicates.user_data.restore.execute": RunKind(
+        "Restoring ratings and plays", "files", "plex", True
+    ),
+    "plex.playlists.duplicate_removals.audit": RunKind(
+        "Finding stale playlist entries", "entries", "plex", False
+    ),
+    "plex.playlists.duplicate_removals.repair.preview": RunKind(
+        "Planning playlist repairs", "entries", "plex", False
+    ),
+    "plex.playlists.duplicate_removals.repair.execute": RunKind(
+        "Repairing playlist entries", "entries", "plex", False
+    ),
+    # 0.8.60: removing repeated tracks inside one Plex playlist.
+    "plex.playlists.repeats.execute": RunKind(
+        "Removing repeated playlist entries", "entries", "plex", False
+    ),
+    "library.full_auto.batches.preview": RunKind(
+        "Planning Full Auto batches", "files", "spark", False
+    ),
+    "library.full_auto.batches.execute": RunKind(
+        "Running Full Auto", "files", "spark", True, title="Full Auto"
+    ),
+    "library.recovery.restore.execute": RunKind("Restoring removed files", "files", "undo", True),
+    "library.ai_research_report.run": RunKind(
+        "Asking AI for research reports", "tracks", "assistant", False
+    ),
+    "library.cover_reading.run": RunKind("Reading covers with AI", "tracks", "assistant", False),
+    # 0.8.61: an artist's discography read from MusicBrainz, and the re-check of matched tracks
+    # (its differences wait in Review; neither changes a file).
+    "library.missing_albums.report": RunKind(
+        "Finding missing albums", "release groups", "search", False
+    ),
+    "library.musicbrainz_recheck.start": RunKind(
+        "Checking matched tracks against MusicBrainz", "tracks", "research", False
+    ),
+    # 0.8.62: a plugin's check, source or report (its findings and proposals wait in Review;
+    # it never changes a file).
+    "library.plugins.run": RunKind("Running a plugin", "tracks", "research", False),
+}
+
+
+def run_kind(operation: str) -> RunKind:
+    """The plain name, unit and icon of one run's operation (``UNKNOWN_RUN`` when unknown)."""
+
+    return RUN_KINDS.get(operation, UNKNOWN_RUN)
+
+
+__all__ = ["RUN_KINDS", "UNKNOWN_RUN", "RunKind", "run_kind"]

@@ -1,0 +1,780 @@
+# Project status
+
+This page describes the features implemented for BeatNeat 0.9.0 beta, their
+[known limitations](project-status/known-limitations.md) and the work still planned.
+For installation, see [Upgrading to BeatNeat](beatneat-upgrade.md). For earlier versions,
+see the [changelog](../CHANGELOG.md).
+
+Back to the [documentation index](README.md).
+
+## Contents
+
+- [Overview and status at a glance](#overview-and-status-at-a-glance)
+  - [Changes in 0.9.0](#changes-in-090)
+  - [Changes in 0.8.69](#changes-in-0869)
+  - [Changes in 0.8.68](#changes-in-0868)
+  - [Changes in 0.8.67](#changes-in-0867)
+- [Current capabilities](#current-capabilities)
+  - [Guided installer](user-guide.md#install-with-the-guided-installer)
+  - [Mood analysis and Review](user-guide/tools.md#mood)
+  - [Library and scanning](project-status/library-and-scanning.md)
+  - [Formats, conversions and repairs](project-status/formats-conversions-and-repairs.md)
+  - [Playback loudness and ReplayGain](user-guide/scanning-and-the-library.md#playback-loudness-tags)
+  - [Identification](project-status/identification.md)
+  - [Deep Research and the release engine](project-status/deep-research.md)
+  - [Review and History](project-status/review-and-history.md)
+  - [Full Auto, tranches and operation runs](project-status/full-auto-and-runs.md)
+  - [The write path and recovery](project-status/the-write-path-and-recovery.md)
+  - [Artwork](project-status/artwork.md)
+  - [Duplicates](project-status/duplicates.md)
+  - [Plex](project-status/plex.md)
+  - [Navidrome, Kodi and other media servers](user-guide/media-servers.md)
+  - [Library audits](project-status/library-audits.md)
+  - [Settings, curation rules and profiles](project-status/settings-and-rules.md)
+  - [Automation interfaces](project-status/automation-interfaces.md)
+  - [Desktop](project-status/desktop.md)
+  - [Database](project-status/database.md)
+  - [Providers](project-status/providers.md)
+  - [Packaging and CI](project-status/packaging-and-ci.md)
+- [Security and transaction behavior](#security-and-transaction-behavior)
+- [Known limitations and caveats](project-status/known-limitations.md)
+- [Roadmap and backlog](#roadmap-and-backlog)
+  - [Released milestones](#released-milestones)
+  - [0.8.67](#0867)
+  - [0.8.68](#0868)
+  - [0.8.69](#0869)
+  - [0.9.0 beta](#090-beta)
+  - [Approved and scheduled](#approved-and-scheduled)
+  - [Proposed and decided](#proposed-and-decided)
+- [Version history](#version-history)
+
+## Overview and status at a glance
+
+| Item | Current state |
+|---|---|
+| Current development version | `0.9.0` (beta) |
+| Previous tag | `v0.8.69` |
+| Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
+| Windows installer | The per-user build is unsigned. Get Chromaprint during first run or in Settings. |
+| Guided installer | [Review the installation](user-guide.md#install-with-the-guided-installer), choose external programs and AI apps, and manage add-ons, repairs, updates and rollback. |
+| Python | 3.12 or newer. CI uses 3.12.10. |
+| Schema head | `0186_album_cover_groups` (154 Alembic revisions) |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v108` |
+| Deep Research resolver | `42-identification-fixes` |
+| Integrity audit version | `media-structural-v9` |
+| Automation operations | 581 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
+| SQLite | Minimum 3.37.2; the bundled pysqlite3 0.6.1 (SQLite 3.53.4) is the default library, Python's own `sqlite3` the self-tested fallback |
+| Version history | [`CHANGELOG.md`](../CHANGELOG.md) |
+
+| Scope | Areas |
+|---|---|
+| Core workflows | Scan, fingerprint, identify, research, review and apply changes. Check History, recover interrupted work, export results and share settings profiles. |
+| Read-only views | Home's library health, Albums, Analytics, the Review hover card and Why this proposal |
+| [Help and the full guide](user-guide/the-desktop-app.md) | Grouped links to settings with saved values. Identifying details show only Set or Not set. |
+| Audio origin audit | Measures signs of lossy origin, upsampling and sample-depth padding. Analytics reports current results. The detailed duplicate ranking uses audit evidence only when enabled. |
+| Opt-in, write-capable | Full Auto (off by default, marked as a write action), tranche jobs, planned Full Auto and duplicates batches, duplicate removal (always recoverable), conversions and repairs, Free recovery space and Make the database smaller (each previewed and confirmed), Plex integration (fail-closed until configured) |
+| Opt-in Assistant | Choose a local or cloud model. The [Assistant](user-guide/the-assistant.md#preview-file-changes) can offer Deep Research and preview approved tags, a saved cover, genre repair or approved duplicate swaps. You confirm writes in the desktop. |
+| Opt-in intake inbox | The API server prepares Review proposals for configured folders and compares them with current Library fingerprints. The check leaves media as it is. |
+| Opt-in Review in a browser | The automation API server serves Review to a browser on this computer, on its own loopback port: the queue, filters, Proposal, Why, decisions (Approve, Keep as is, Skip, Undo decision, up to 50 together) and the jobs, with one-time sign-in and no API token in the browser. Apply in the browser uses a separate opt-in setting and presents a fresh confirmation. |
+| Opt-in Gemini research in Review | A one-time browser view for the selected proposal shows the grounded answer, sources and Google Search Suggestions. Only numeric usage is kept. |
+| Experimental or limited | The Windows installer (unsigned), the speech-recognition add-on, representative and generated covers (reviewed pins only by default), the self-hosted MusicBrainz mirror, the Plex log fallback for database-backup health (inferred patterns), the playback bridge, Linux and macOS (tests run on Linux CI; the application is validated only on Windows) |
+| Opt-in plugins | [Reviewed plugins](plugins.md) run in a sandbox and can offer proposals in Review. They cannot write media. |
+| Not available | Power-tagging scripts, telemetry, cloud accounts, unattended watch-folder writes |
+
+**Library · Prepare** counts scanned, fingerprinted and identified tracks and those
+ready for Review. **Review · Decide & Apply** shows how many decisions you have made.
+Approval saves your choice. Apply shows what will change and asks for confirmation.
+
+```mermaid
+flowchart LR
+  subgraph prepare["Library · Prepare"]
+    scan["Scan"] --> fingerprint["Fingerprint"] --> identify["Identify"]
+  end
+  subgraph decide["Review · Decide & Apply"]
+    review["Review"] --> apply["Apply"] --> applied["Applied"]
+  end
+  identify --> review
+  identify -. "unresolved or risky" .-> deep["Deep Research"]
+  deep --> review
+  fullauto["Full Auto (opt-in)"] -. "approves proven proposals" .-> apply
+  applied --> plex["Plex sync and check"]
+  applied --> history["History and Undo"]
+```
+
+> [!IMPORTANT]
+> A confirmed write takes and checks a backup first. **Full file backup** keeps the
+> original for Undo. **Database history only** can release it after a verified write,
+> leaving a record of the change without a file to restore.
+> See [backup retention and cleanup](user-guide/activity-undo-and-recovery.md#backup-retention-and-cleanup).
+
+### Changes in 0.9.0
+
+- **First public release, marked beta.** The source, the [guide website](testing-ci-release.md#release-process)
+  and the unsigned Windows installer are public on GitHub.
+- **Related settings in Help** show each setting's current value and open its control.
+  Private values such as server addresses show only **Set** or **Not set**.
+- **Update checks** find 0.9.0 with either choice of **Update releases**, because it is a
+  final GitHub release.
+
+### Changes in 0.8.69
+
+- [Review warns about changes in Jellyfin and Emby](user-guide/media-servers.md#before-a-song-moves-or-its-tags-change).
+  Full Auto leaves affected songs for you by default.
+- [Connect your AcoustID account](user-guide/providers-and-accounts.md#acoustid) during
+  setup, in Settings or from the terminal. The HTTP API and MCP also support browser approval.
+  The application key resource starts empty. Builds that include a valid key can skip
+  registration. A stored application reference takes precedence.
+- [Get Chromaprint](user-guide/fingerprinting.md#install-fpcalc) during first run or in Settings
+  on Windows. **Get FFmpeg** in Settings offers the same checks for the optional audio tool.
+  The desktop checks the download and tries the tool before offering to save its path.
+- The [status panel](user-guide/automation-server.md#see-what-is-running) shows
+  waiting work and offers controls for the current job. Health and logs shows
+  disk space, backups, startup checks and recent diagnostic summaries.
+- [Check earlier failures](user-guide/activity-undo-and-recovery.md#check-earlier-failures)
+  in Activity to see which files match the recorded evidence. The check leaves
+  your music and the original records alone.
+- [Check your commands and setting names](beatneat-upgrade.md#commands-and-ai-apps)
+  before upgrading. Windows setup can repair a missing Installed apps entry.
+
+### Changes in 0.8.68
+
+- The optional [status icon](user-guide/automation-server.md#see-what-is-running)
+  shows the local server and the job in progress. You can wait for the job to finish
+  or pause it at a safe point before stopping the server.
+- The desktop, installers and commands use the BeatNeat name. The
+  [upgrade guide](beatneat-upgrade.md) explains how to update from 0.8.67 and
+  change older commands. Windows setup checks for running programs before updating.
+- Preview new Kodi album pictures for one device together. Activity lets you
+  [undo the group or one picture](user-guide/activity-undo-and-recovery.md#undo-album-pictures).
+  If Kodi ignores `FOLDER.JPG`, BeatNeat can save a new `cover.jpg` beside it
+  when that name is free. [Replacing an existing picture](user-guide/media-servers.md#save-a-shared-album-cover)
+  such as `thumb.jpg` requires a separate comparison.
+- Apply and Undo use an existing index to check file history. See the
+  [Navidrome timings](../CHANGELOG.md#apply-and-undo-with-navidrome).
+- If a reader process fails twice, one helper checks the unfinished groups in
+  order and divides only the ones that fail. Completed results stay available.
+- Duplicates updates the comparison after removal or Undo. Tools counts tracks
+  with missing covers separately from albums with small covers.
+
+### Changes in 0.8.67
+
+- **Updating and moving.** An update leaves the library where it is. The desktop can
+  later offer to [move one library's data](beatneat-upgrade.md#move-your-librarys-data)
+  on the same drive. **Move back** returns the same library with later changes.
+  Going back to an older program requires a backup from before the update.
+- **Saved plays.** BeatNeat checks a copy of earlier Plex plays and keeps the original
+  in the old cache. Both moves and **Back up first** include the
+  [saved plays](user-guide/genre-explorer.md#moving-or-backing-up-the-plays).
+- **Review.** A read-only desktop can use the verified local automation server for
+  [Approve all, Apply, Bulk Apply and Undo](user-guide/review-and-apply.md#deciding-and-applying).
+  Activity keeps the result if you close the window. A queued job keeps the backup
+  protection you confirmed.
+- **Recovery.** Browse while BeatNeat checks interrupted changes. **Home** lists
+  [changes waiting for a drive](user-guide/activity-undo-and-recovery.md#when-a-drive-is-unavailable).
+  **Activity** lets you undo a group of writes or
+  [settle a conflict](user-guide/activity-undo-and-recovery.md#settle-a-folder-file)
+  involving a local album cover, artist picture or Plex NFO file.
+- **Navidrome.** On mapped folders, Apply can let Navidrome
+  [read new tags before moving a song](user-guide/media-servers.md#new-tags-first-then-the-move)
+  to help preserve plays and ratings. If the song moved first, you can
+  [leave it out of a tag edit](user-guide/media-servers.md#editing-a-song-you-just-moved)
+  until Navidrome reads the move. Use a [saved playlist recipe](user-guide/plex.md#rule-based-plex-playlists)
+  to write a local M3U file and undo the change.
+- **Kodi.** Preview a [shared album cover](user-guide/media-servers.md#save-a-shared-album-cover)
+  or [repair a saved playlist](user-guide/media-servers.md#repair-saved-kodi-playlists)
+  using verified path history. Both work on local files while Kodi is offline.
+  Scan the album folder for a new picture or refresh a picture you replaced.
+- **Analytics.** [Genre explorer](user-guide/genre-explorer.md) compares artists by
+  shared styles, maps mood against tempo and shows musical keys by tempo. **Owned &
+  played** compares your collection with listening by period and release year.
+- **Measurements.** [BPM and key](user-guide/tools.md#tempo-and-initial-key-estimates)
+  compares several parts of a song when its length allows. Home distinguishes readings
+  still to do from songs the overnight job couldn't measure.
+- **AI.** [First-run setup](user-guide/the-desktop-app.md#first-run-setup) offers an
+  optional Assistant test. A separate [AI apps choice](ai-and-cli-examples.md#what-a-connected-app-may-do)
+  controls whether connected apps can apply changes. New libraries start with this off.
+  An existing connection or earlier MCP job in a library already in use keeps access on.
+
+## Current capabilities
+
+Each topic lists what the software does now. Setting defaults are given in parentheses or after `=`;
+"machine-local" settings are never exported in settings profiles. The [business logic
+reference](business-logic.md) explains every setting in detail,
+[album-choice-rules.md](album-choice-rules.md) every release rule with examples, and
+[automation.md](automation.md) every operation's arguments.
+
+- [Mood analysis and Review](user-guide/tools.md#mood) measures independent Energy and Valence,
+  estimates four broad mood labels, and lets reviewers confirm indexed bands for Plex recipes.
+- [Library and scanning](project-status/library-and-scanning.md)
+- [Formats, conversions and repairs](project-status/formats-conversions-and-repairs.md)
+- [Playback loudness audit and ReplayGain writes](user-guide/scanning-and-the-library.md#playback-loudness-tags)
+- [Identification](project-status/identification.md)
+- [Deep Research and the release engine](project-status/deep-research.md)
+- [Review and History](project-status/review-and-history.md)
+- [Full Auto, tranches and operation runs](project-status/full-auto-and-runs.md)
+- [The write path and recovery](project-status/the-write-path-and-recovery.md)
+- [Artwork](project-status/artwork.md)
+- [Duplicates](project-status/duplicates.md)
+- [Plex](project-status/plex.md)
+- [Navidrome, Kodi and other media servers](user-guide/media-servers.md)
+- [Library audits](project-status/library-audits.md)
+- [Settings, curation rules and profiles](project-status/settings-and-rules.md)
+- [Automation interfaces](project-status/automation-interfaces.md)
+- [Desktop](project-status/desktop.md)
+- [Database](project-status/database.md)
+- [Providers](project-status/providers.md)
+- [Packaging and CI](project-status/packaging-and-ci.md)
+
+## Security and transaction behavior
+
+The detailed contract is in [data-safety.md](data-safety.md) and [providers.md](providers.md). The
+implemented properties:
+
+- Source media is read-only outside separately confirmed Apply, artwork, conversion, repair and
+  removal operations.
+- Review approval is not execution authority.
+- Execution authority is exact, current, parent-bound and single-use.
+- Durable intent precedes every fallible or irreversible filesystem effect.
+- Backup, staged and promoted bytes and source and path identities are verified.
+- Promotion never overwrites an occupied path; an occupied standardized target is reported and its
+  rename skipped, while the approved metadata stays applicable at the current path.
+- Cleanup preserves unauthorized concurrent pathname replacements.
+- Projection and recovery are idempotent and journaled, and ambiguous states fail closed.
+- Older failures can be checked again for tags, covers and groups of tag changes.
+  After the server is ready it counts older conversion, companion file and removal
+  failures from the journal. [Activity checks files on request](user-guide/activity-undo-and-recovery.md#check-earlier-failures).
+  The original change, date, outcome and file appear beside the current finding.
+  Cancel keeps the results already shown. The check cannot authorize a retry.
+- A database backup includes committed changes in SQLite's write-ahead log (WAL).
+  It does not include the separate Plex plays file.
+- SQLite triggers reject malformed raw-SQL event children and any mutation of append-only history.
+- Network body, header, DNS, retry, redirect and time limits are finite and fail closed.
+- DNS-classified public addresses are pinned to the connection while hostname, TLS and SNI
+  validation remain.
+- Cancellation keeps ownership of bounded helper work and closes late responses.
+- Credentials are resolved from the OS keyring and recursively excluded from caches and logs;
+  automation tokens live in Windows Credential Manager and user-only files.
+- Removals default to verified managed recovery, with batch Undo from History. Windows Recycle
+  Bin is an optional local destination. Shares always use managed recovery.
+
+## Roadmap and backlog
+
+GitHub Issues is the live tracker for assignments and discussion; this section is the prioritized
+architectural summary. Items move to [current capabilities](#current-capabilities) only with code,
+tests and documentation.
+
+### Released milestones
+
+These releases include work from the November 2026 [competitor comparison](competitor-parity.md).
+The [changelog](../CHANGELOG.md) lists all changes.
+
+**0.8.37**
+
+- **Field write policies.** Per managed field: propose changes (today's behavior), fill only if
+  empty, change only on strong evidence, or never change; Review, approvals, Full Auto, tranches
+  and the automation operations all honor them, and the rule-conflict detector covers them.
+- **Full-decode verification audit.** A read-only, resumable job that decodes every file (FLAC
+  checksums, decoder errors, dropouts, decoded length against the header) and feeds Damaged sources,
+  Unreadable files, Home and Analytics; a re-run decodes only changed files.
+
+**0.8.39**
+
+- **Intake inbox, review only.** New files in chosen intake folders are scanned, fingerprinted and
+  researched into Review on a schedule, and compared with the copies already in the library;
+  nothing is written until an approval. Full Auto on inbox items is a setting, off by default.
+- **Lossy-origin and fake hi-res audit.** Library-wide verdicts (genuine lossless, probably lossy
+  origin, upsampled, padded bit depth, uncertain) with the measured cut-off, and a spectrogram on
+  demand.
+- **Album completeness.** Which albums lack tracks or discs of their chosen release, from the cached
+  tracklists; an Incomplete filter and a "12 of 14" column in the Albums view.
+
+**0.8.40**
+
+- **Loudness tags.** A read-only audit of ReplayGain and an opt-in, undoable write for measured
+  track and album gain and peak.
+- **Reviewed lyrics.** Opt-in LRCLIB lookup and a confirmed, undoable write to an empty lyrics tag.
+- **Contributing to AcoustID.** Opt-in submissions of approved, strong fingerprint links with your
+  own AcoustID user API key; the preview lists exactly what is sent.
+- **Cover search and originals.** Choose the Apple storefront. An optional check requires a
+  verified full-size Folder image before embedding a smaller cover.
+- **Assistant Apply previews.** The Assistant prepares a tag-only preview for an approved track.
+  The desktop confirmation shows the exact changes before writing.
+- **Exact-edition matching.** Barcodes, catalog numbers, existing release IDs and disc IDs can
+  corroborate edition evidence in Review.
+- **Classical work and movement tags.** Confirmed manual Apply can write the work, movement name
+  and movement number from cached MusicBrainz recording evidence when the option is enabled.
+- **Ogg Opus.** Scan, fingerprint, decode and write verified tags and covers for `.opus` files.
+- **More MP3 stream repairs.** Repair duration header handles stray bytes after ID3 and Xing/Info
+  count mismatches in complete streams. The confirmed repair verifies identical decoded audio
+  and supports Undo.
+
+**0.8.41**
+
+- **More Assistant previews.** Named-file genre repairs, reviewed covers and approved duplicate
+  swaps open exact confirmation dialogs from the Assistant.
+- **More audio formats.** Inventory, fingerprinting and full decode for AIFF, WavPack, Musepack
+  and DSF, with verified tag and cover writes for self-contained WavPack and Musepack SV8.
+- **Journaled companion files.** Rename previews matching lyrics and album images and carries
+  them with the audio. Reviewed lyrics and cover writes can create optional companion files.
+- **Stopped Bulk Apply.** Completed changes keep their individual receipts and reach Plex and the
+  other configured media servers. Activity shows whether the problem file still needs recovery.
+- **Companion files in Apply and removal recovery.** Single and Bulk Apply and confirmed
+  Full Auto previews can carry exact companion files. Duplicate and Unreadable removals
+  include eligible companions in recoverable removal.
+
+**0.8.42**
+
+- **Exact source editions from CD rips and Discogs.** Deep Research can corroborate the source
+  pressing using a disc ID derived from a complete CUE sheet or rip log, or an embedded Discogs
+  release link with authenticated lookup enabled.
+- **MP3 stream repairs.** Repair duration header can correct counts and seek entries in verified
+  VBRI headers. Manual repair also offers to correct frame checksums. Both require matching
+  decoded audio and keep a verified backup for Undo.
+- **Hybrid WavPack and Musepack SV7.** Confirmed tag and cover writes keep hybrid WavPack at its
+  current path with any correction file beside it. Musepack SV7 writes verify the full audio
+  boundary first. Both preserve the encoded audio and support Undo.
+- **Confidence refit tooling.** The evaluator compares the current model with a refit on held-out
+  proposals and supports exact-edition keys, eligible cited reports and lyrics. The shipped model
+  stays in use pending a refit on reviewer decisions.
+- [**Full Auto album move Undo.**](user-guide/full-auto.md#full-auto-process) Opt in to verify and
+  restore a completed, confirmed whole-album move with one confirmation.
+
+**0.8.43**
+
+- **Review at scale.** After a write, the longest window pause on the 300,000-track benchmark
+  fell from about 1.2 seconds to 35–43 milliseconds. Row order and state were preserved.
+- **Smoother table drags.** Drag times fell by 25–48% in measured Library and Review window-edge
+  drags, with the same table appearance.
+- **Shared album image copies.** Rename, Apply, Bulk Apply and Full Auto can preview and copy
+  shared images when part of an album moves to another folder for the same album. Copies are
+  enabled by default, preserve existing images and support Undo.
+- **Deterministic tests.** Timing-sensitive checks now use timer, worker and journal milestones.
+  The Linux guide-height test measures the opened section.
+
+**0.8.44**
+
+- **Format conversion.** A tool converts tracks between FLAC, ALAC, WAV, AIFF, MP3, AAC, Opus and
+  Ogg Vorbis. Output goes beside the original by default, to a mirror tree, in place of the
+  original with Undo, or as an export. Every output is verified by decoding.
+- **Review proposal pane.** Now, Proposed and Keep side by side per field, a one-sentence
+  summary, and current and proposed covers side by side.
+- **Safer artwork windows.** Folder artwork and Write a cover fixes, including skipping
+  identical covers and keeping a larger existing cover unless chosen otherwise.
+
+**0.8.45**
+
+- **Audio leveling.** The [leveling tool](user-guide/tools.md#audio-leveling) uses loudness tags by
+  default and offers verified MP3 frame gain and opt-in lossy re-encoding. AAC frame gain is
+  unavailable because its decode proof is missing. Targets are -18 LUFS (the default,
+  ReplayGain 2.0), -14, -16 and -23 LUFS.
+
+**0.8.46**
+
+- **Tool pages, stage 3.** [Tools stage 3](user-guide/tools.md) brings Folder artwork, Write a cover,
+  Genres, fingerprint look-alikes and Research onto tool pages. Artwork previews name each file
+  that will be written and keep a receipt for Undo. Help documentation uses the available width
+  and prepares its new layout off the GUI thread.
+
+**0.8.47**
+
+- **Genre tree and Discogs styles.** Genre repairs prefer the specific genre using a bundled
+  MusicBrainz CC0 genre hierarchy. Review shows Discogs styles as evidence, with an explicit,
+  previewed offer to add the matching MusicBrainz genre.
+
+**0.8.48**
+
+- **Other media servers.** [BeatNeat](user-guide/media-servers.md) requests refreshes for
+  Jellyfin, Emby and Navidrome after verified writes and warns when Lidarr can retag shared files.
+
+**0.8.49**
+
+- **BPM and key.** Local BPM and opening key estimates with resumable measurement and verified tag
+  writes.
+- **Initial Mood pilot.** Added experimental CLAP mood measurement and exact writes to empty tags.
+
+**0.8.50**
+
+- **Plex NFO sidecars.** [BeatNeat](user-guide/plex.md#plex-music-sidecars) previews
+  and writes artist and album NFO files with verified recovery and Undo.
+
+**0.8.51**
+
+- **Portability.** Compatibility, installation and feature parity across Windows, Linux, macOS and
+  Docker.
+
+**0.8.52**
+
+- **Tools and Home redesigns.** Tools opens on a Library check-up that ranks what each tool found,
+  with every tool on one five-step page. Home is a dashboard of library figures, quality,
+  configuration and health, running and scheduled jobs, and recent activity.
+- **AcoustID user API keys.** Lookups use your own key before the 1 January 2027 change, and system
+  status reports the Chromaprint version.
+- **Also:** lyrics for an album or the library; mood from a local model as an experimental,
+  off-by-default add-on; optional add-ons in the guided installer; local duplicate removals to the
+  recovery folder with one Undo; plain names in Settings; clean rounded corners.
+
+**0.8.53**
+
+- **Tag editing.** [Edit tags](user-guide/scanning-and-the-library.md#edit-tags) for selected
+  Library tracks, or import them from a spreadsheet, as one previewed batch with one Undo. Both
+  are off until you turn them on.
+- **Duplicates and Settings redesigns.** Duplicates opens on patterns, with saved comparisons,
+  waveforms and Step through. Settings has a category rail, a details pane and named profiles.
+- **Also:** the guided installer checks that a rolled-back first install removed its new database.
+
+**0.8.54**
+
+- **Album mode in Review.** [Review an album](user-guide/review-and-apply.md#review-an-album)'s
+  proposals together, approve the agreeing tracks as one batch with one Undo, and leave the
+  disagreeing ones for individual Review.
+- **Repeated tracks in Plex playlists.** The [repeat tool](user-guide/plex.md#repeated-tracks-in-plex-playlists)
+  reports song names and positions for repeated occurrences, with exact Plex IDs in the details.
+  Opt in before the supervised scratch check and confirmed removal. Removal and Undo require
+  separately approved scratch playlist verification on the current Plex server version.
+- **Plex playlists from saved rules.** [Create or refresh](user-guide/plex.md#rule-based-plex-playlists)
+  a playlist from a genre branch, key, mood, decade, BPM range or recently fixed tracks, with an
+  exact before-and-after order and Undo.
+- **Artist images.** A [gallery](user-guide/review-and-apply.md#artist-images) of licensed photos
+  for matched artists, saved to the artist folder or set as the Plex poster.
+
+**0.8.55**
+
+- **Artist images without a stated licence.** They can be saved with no extra check.
+  A setting keeps them discovery-only.
+
+**0.8.56**
+
+- **Desktop tools on the automation server.** A read-only desktop runs Plex Sync, Check again
+  and the tool pages' Apply and Undo on the automation server that holds the writer lease.
+
+**0.8.57**
+
+- **Tools check-up as designed.** A ranked grid of findings (option C), with every tool in
+  search and a collapsed list.
+- **Also:** complete right-click menus that work in a read-only window, Settings text that
+  wraps, Recent activity under Your decisions, and the fixes from the design-choice audit.
+
+**0.8.58**
+
+- **Mood as a normal add-on.** Energy and Valence measured locally, confirmation in Review, and
+  bands or numeric ranges in playlist rules.
+- **Review redesigned.** A filters rail with counts, the Proposal and Why cards, a floating bulk
+  bar, and A, K, S, P keys.
+- **Also:** the guided installer, a monthly accuracy report with a confirmed refit, Settings in
+  two resizable columns, unlimited tag editor batches, Open the full guide from every Help page,
+  and the design-audit fixes.
+
+**0.8.59**
+
+- **Home redesigned.** Library quality, Configuration and health, Your decisions, Recent activity,
+  and Running and next put what needs you first; every job has Pause, Continue and Cancel.
+- **The Help card, answer first.** Each page starts with its answer, with grouped search and a
+  drag edge.
+- **Tags and views.** Custom text tag fields,
+  [tags from file and folder names](user-guide/scanning-and-the-library.md#tags-from-names),
+  saved Tracks views with resumable CSV exports, and Plex playlist order by key and energy.
+- **Also:** the re-audit of past removals with your backup copies and originals, Intake folders
+  that decide the hand-managed folders, handing writing to the automation server, a Settings
+  names column fitted to the descriptions, and the design-audit fixes.
+
+**0.8.60**
+
+- **The Library redesigned.** [Counted views](user-guide/scanning-and-the-library.md#browse-and-select-tracks),
+  filter chips, covers, a details pane, album cards and Recently changed.
+- **Playlists.** Local playlist files follow confirmed moves and removals, and
+  [repeated tracks](user-guide/plex.md#repeated-tracks-in-plex-playlists) come out of Plex
+  playlists, opt-in and supervised.
+- **Evidence.** Wikidata release evidence in Review (in place of store catalogs, whose terms rule
+  them out), Last.fm tags for personal use, show posters for live recordings, and an AudD paid
+  recognition pilot, off by default. Only registered sources count as evidence.
+- **Also:** the last tool windows on the Tools page, Settings groups, setup downloads that pause
+  and continue, Review, Full Auto and repairs on the verified automation writer, and layouts
+  that change after a resize, which fixes a crash.
+
+**0.8.61**
+
+- **Long jobs.** [Start, Pause, Continue and Cancel](user-guide/the-desktop-app.md#long-jobs-start-pause-continue-and-cancel)
+  for every long job, with no Stop and never Restart, and one progress line with the time left.
+- **A MusicBrainz round trip.** Matched tracks checked against MusicBrainz's current data, the
+  missing albums of an artist, and an unknown album added to MusicBrainz from its reviewed tags.
+- **Formats and files.** Verified tags for WAV and DSDIFF, lossless AAC gain for leveling, files
+  with a video track left out of Duplicates, and damaged approved files repaired before Apply.
+- **Also:** Duplicates comparisons that continue where they paused, a playlist index that finds
+  a moving file's playlists in seconds, checks before an Apply that show progress and can be
+  cancelled, interrupted changes you can check and resolve, Back and Forward, Documentation in
+  the menu, a Test button beside every stored key, and a quicker start-up and resize.
+
+**0.8.62**
+
+- **Review in a browser on this computer.** Read Review and, if you choose, decide it in a web
+  browser, with the automation server's jobs and their Pause, Continue and Cancel; Apply from
+  browser Review sits behind its own setting that starts off, with a fresh check in BeatNeat,
+  an exact preview and a separate confirmation.
+- **Plugins that propose but never write.** Reviewed plugins in a sandbox of their own, whose
+  proposals wait in Review and are never approved automatically.
+- **Matroska and WebM tags** with BeatNeat's own writer, and the .mka name media servers
+  import.
+- **Also:** a Pause that survives closing the window or a restart for every long job, quicker
+  Review opens and selections over thousands of rows, a stopped Apply that names the file and
+  why, a one-row Home header with Needs you in every title row and a short corner message for a
+  new failure, and Settings groups that show their first controls at once.
+
+**0.8.63**
+
+- **JRiver Media Center keeps up with moves** (phase 1): built and tested against a fake Media
+  Network server, then checked on the laptop's real MC 34.0.71, which is the one build cleared
+  for field changes (one field per change). BeatNeat never asks JRiver to re-read a folder.
+- **Kodi keeps up with moves** (phase 1): the same journal, tested against a fake Kodi server.
+  Both send on request by default; JRiver's With each Apply works on the cleared build, and
+  Kodi's waits for its own real-install check.
+- **The Genre explorer** in Analytics: how the library's genres changed over the years, how
+  artists moved between ten families, and what you own against what you play.
+- **Safer Apply and repairs.** Convert MPEG Layer II files first if you choose, repairs whose
+  Undo checks the original before anything moves, the recovery folder counted faster and kept
+  within its limit, and Bulk Apply checked again just before each write.
+- **Also:** approvals a failed Apply marked as used can be given back, verdicts of an older
+  integrity audit are shown apart and can be checked again, and files Apply wrongly called
+  damaged are recognised.
+
+**0.8.64**
+
+- **Playlists checked in the background.** The playlist index checks the whole library in the
+  background (or before each Apply, once at start-up, or only after scans and when asked), so a
+  move or rename Apply checks only the moving songs' folders. A folder the search can't look in
+  no longer holds an Apply, and a playlist it missed is offered later to catch up.
+- **The Genre explorer** zooms into a range of years, fills the window's height, says why a
+  greyed-out choice can't be used, and counts your Plex plays again: everyone in your Plex Home
+  or one account, by the year each play happened, with Read all plays again every month by
+  default.
+- **Overnight measurement** of mood, tempo and key, a few hours each night, until the whole
+  Library is measured.
+- **The Full decode check** finds MP3s that play with glitches, and can check them for glitches
+  alone, without a decode.
+- **Duplicates removes a copy and JRiver and Kodi follow:** the kept copy gets its ratings,
+  plays and JRiver playlist places, and gets them back if you restore it. Kodi's playlist files
+  follow changes (Kodi phase 2), and Kodi 22's Check and Clean check its music sources.
+- **Also:** a startup screen that appears at once with every step and Cancel, Duplicates' panes
+  that fill the height, Review ready right after a scan, settings changed elsewhere kept when
+  the desktop takes over writing, and repairs that check an outdated audio finding again first.
+
+**0.8.65**
+
+- **Review shows every difference** between the file and the proposal, down to an apostrophe or a
+  capital letter, keeps what you choose to keep, and proposes the most accurate date the evidence
+  supports. A song can be approved as it is, alone or many at once.
+- **The Apply window starts with a summary** of what will change, and lists every change with a
+  search. When a Bulk Apply stops, the finished files stay written and can be undone together.
+- **The cover you choose is the cover that is written,** with its approval, its place in the
+  confirmation and its Undo.
+- **Plex follows every Apply.** Updates scan the changed folders first, wait for Plex after an
+  outage and continue after a restart. Plex playlists can be built from Library and Review, also
+  while the server holds writing.
+- **Maintenance you can follow.** Backups and restores show their progress, and a restore that
+  can't finish leaves the database whole.
+- **Measuring goes on past damaged files,** and **Unreadable files** lists only files that can't
+  be played.
+- **Also:** tables that remember their layout, Duplicates with the ranking beside the copies,
+  blocked actions that say what they wait for, and a crash after a narrow Settings window fixed.
+
+**0.8.66**
+
+- **The app is called BeatNeat,** with its own icon and artwork: the desktop, the browser Review
+  page, the commands, both setups and the guides.
+- **Your library stays in its folder.** If an older program made a second one, the desktop asks
+  which library to open and leaves the other as it is. A library on a drive that isn't connected
+  is named, and never replaced by a new, empty one.
+- **Desktop and server of different versions** can read together, but only matching versions write.
+- **Safer packages:** certifi, urllib3, msgpack and Mako are newer. None of their known
+  weaknesses could be reached through the app.
+
+### 0.8.67
+
+The [changes in 0.8.67](#changes-in-0867) include server-backed Review, recovery when a
+drive returns, AI app setup and the optional library folder move. The player tools can
+write a playlist file for Navidrome, save a shared cover and repair saved Kodi playlists.
+
+Home and Tools check shared fingerprints when counting duplicate groups. Recovery reads
+the latest steps of file, cover and batch changes before it loads the records it needs.
+Analytics uses two new indexes to count provider requests and cached answers.
+
+### 0.8.68
+
+The [changes in 0.8.68](#changes-in-0868) include server controls, grouped picture
+Undo, faster file history checks and updates to the desktop and installers.
+
+### 0.8.69
+
+- **Server controls.** The [status panel](user-guide/automation-server.md#see-what-is-running)
+  shows local work, the safe stop choice, the selected MusicBrainz copy, updates and
+  database backup information. It offers Pause, Continue and Cancel for an eligible
+  local job and opens backup settings. **Health and logs** shows the latest checks
+  and can test access to saved music folders on request. **Logs** shows recent local
+  diagnostic summaries with filters and a copy button. You can preview a report for
+  help and save a new local text file.
+- **Earlier names.** Setup removes its verified old commands. BeatNeat checks old
+  settings before startup and offers to [review earlier AI commands](beatneat-upgrade.md#commands-and-ai-apps).
+  MCP clients use the current resource addresses.
+- **Media servers.** [Previews warn about playlist entries, play counts and favourites](user-guide/media-servers.md#before-a-song-moves-or-its-tags-change)
+  in mapped Jellyfin and Emby folders. Full Auto leaves affected songs for Review by default.
+- **Distribution.** A [manual GitHub build](testing-ci-release.md#building-setup-files-on-github)
+  for the unsigned Windows installer and guided setup archive, and a
+  [code signing policy](code-signing-policy.md).
+- **Windows setup.** In-place repair can [restore a missing Installed apps
+  entry](beatneat-upgrade.md#missing-from-installed-apps) after an upgrade when
+  setup verifies the original program folder and its shortcuts.
+
+### 0.9.0 beta
+
+The first public release. Help lists related settings with their values. GitHub builds the
+unsigned Windows installer, publishes the guide website and records how each file was built.
+
+### Approved and scheduled
+
+After the 0.9.0 beta: further work on Jellyfin, then Emby. Localisation follows the public
+release. A request for free code signing follows the first public release.
+
+**Other planned work**
+
+- **MP3 stream repair.** Extend coverage to malformed VBRI layouts, broken leading
+  frames and damage beyond the checksum field.
+- **Full Auto.** Add confirmation for companion destinations first determined during
+  processing. Consider other companion types such as `.cue`.
+
+### Proposed and decided
+
+The [competitor comparison](competitor-parity.md#where-beatneat-trails) led to
+the following implemented features. See [earlier milestones](#released-milestones)
+for when each became available.
+
+| Area | What you can do |
+|---|---|
+| Library | Define [custom text fields](user-guide/scanning-and-the-library.md#custom-text-fields), save views and export selected columns. |
+| MusicBrainz | [Recheck matched tracks](user-guide/tools.md#check-matched-tracks-against-musicbrainz), [find missing albums](user-guide/tools.md#missing-albums) or open an Add Release form with reviewed album details. |
+| Last.fm | [Covers](user-guide/providers-and-accounts.md#lastfm-covers) default to off and require desktop confirmation to turn on. [Genre evidence](user-guide/tools.md#lastfm-genre-evidence) stays off pending approval of its attribution. |
+| Playlists | Keep local playlists in step with confirmed moves and removals. Order [Plex playlists](user-guide/plex.md#rule-based-plex-playlists) by key, energy and tempo. |
+| Formats | Review [tag support and limits](user-guide/scanning-and-the-library.md#supported-formats) for WAV, DSDIFF, Matroska and WebM audio. |
+
+### P0: validation and defect capture
+
+- Confirm the artwork commit-and-projection recovery on a controlled writable SMB test file: the
+  case where the media write commits but the inventory projection fails.
+- Run and record manual confirmation wording, keyboard, focus and screen-reader checks with the
+  synthetic sandbox before each release. Automated seed-to-UI tests already cover Keep current
+  Apply/Undo, rename and move Apply/Undo, artwork embed and Undo, restart-safe Undo and occupied
+  destinations.
+- Extend the synthetic seed and executable UAT matrix whenever a writable-workflow defect is found;
+  never replace its service-driven Review proposal with raw SQL authority.
+- Continue read-only library UAT for navigation, pagination, filtering, fingerprint and provider
+  truthfulness, accessibility and provider failure and cancellation handling.
+- Run `smb-check` against controlled writable and read-only test shares and record normal, latency,
+  reconnect, unavailable, long-path, case-collision and changing-identity cases.
+- Convert every UAT defect into a minimal regression test and a GitHub Issue before implementation.
+- Re-run approved live-provider checks against current terms and quotas without storing raw payloads
+  or keys.
+
+### P1: distribution, operations and maintainability
+
+- Code-sign and qualify the per-user Windows installer on a clean VM without Python: first install,
+  same-version repair, upgrade, uninstall and the retained-user-data policy; verify the checksum,
+  SBOM, provenance, attestation, signature and update-check eligibility for the same bytes. `fpcalc`
+  stays separately installed.
+- Evaluate independently installable add-ons for the frozen Windows distribution. The guided
+  uv installer currently provides the optional packages.
+- Prototype a durable exact-evidence reuse key (audio fingerprint, duration and variant constraints,
+  provider request identity, provenance version) so research is reused across sequential duplicate
+  and backup copies; cached evidence must never cross conflicting versions or relax automatic
+  confidence gates.
+- Drain the durable provider-retry queue in a separately bounded healthy-circuit lane and report
+  cohort yield without replaying completed media writes.
+- Read the backup and staged copy once per write and verify from memory, bound to the staged copy's
+  SHA-256.
+- Continue behavior-preserving decomposition: move individual Settings tab constructors behind the
+  extracted `SettingsWorkspace` shell, keeping object names, accessibility, worker ownership,
+  color-independent state, 24 x 24 targets and the bounded Bulk Apply/Undo and Research boundaries;
+  split `tests/ui/test_main_window.py`.
+- Reduce window pauses during large reads. Library, History and Activity read on workers
+  that still share the interpreter with the window.
+- Keep coverage, security checks, isolated wheel tests and verification of the exact
+  build intact when tuning parallel CI jobs.
+- A covering index for Library state counts remains an option. Weigh the cost of storing
+  it and updating it on every state change against the benefit for the header and pages.
+- Large duplicate comparisons can still require many integrity checks, full-file
+  hashes and fingerprints across a share. Reuse [verified checks of unchanged
+  files](project-status/duplicates.md) without relaxing the checks before removal.
+
+### P2: workflow depth
+
+- Extend multi-file Apply/Undo field-pilot evidence and richer album-level review and cohort
+  workflows on the existing Keep current snapshots, without broadening authority.
+- Expand provider adapters only behind capability, terms, quota, provenance and privacy manifests,
+  with the Wikidata adapter as the reference boundary; give Deep Research explicit visible query
+  budgets and artwork-thumbnail persistence.
+- Add an optional, separately confirmed AAC/ADTS-to-M4A lossless remux on the conversion framework.
+- Make recording decisions in chunks under one session; persist artwork discovery outcomes; add an
+  adaptive provider-recovery probe and a dedicated stability check for optional fields (date, genre,
+  credits).
+- Run staged local, USB and SMB media pilots.
+- Include interrupted Plex album merges, artist merges and artist-name unifications in startup
+  recovery and History > Recovery attention.
+
+### P3: optional future architecture
+
+- Optional OCR and perceptual artwork analysis and additional governed providers.
+- Saved collections and broader reporting, beyond the saved views and custom columns of 0.8.59.
+
+### Deferred or prohibited without redesign
+
+- unattended watch-folder auto-apply;
+- automatic duplicate deletion (removal stays confirmed and recoverable);
+- arbitrary Python/eval-based templates or action scripts;
+- provider or plugin bypass of Review and transaction authority;
+- implicit whole-library destructive scope;
+- full-song upload or undisclosed paid recognition;
+- unsafe or private-network HTTP destinations or ambient proxy re-resolution;
+- silent backup pruning;
+- telemetry, cloud accounts or remote control.
+
+### Backlog maintenance rules
+
+- GitHub Issues is the active assignment and discussion system; this page is the architectural
+  status summary.
+- Move an item to implemented only with code, tests and documentation.
+- Add newly accepted work to one priority with explicit safety and verification criteria.
+- Remove obsolete work rather than leaving contradictory status in several documents.
+- Re-check provider terms, dependency support, Python and Windows support and security assumptions
+  before each release.
+
+## Version history
+
+The [changelog](../CHANGELOG.md) records additions, fixes and upgrade details by version.
+The latest tag before this development version is `v0.8.68`. See the
+[release history](https://github.com/DanTheRealMan/beatneat/releases) for available builds.
+
+<details>
+<summary>Rejected release identities (kept to prevent reuse of audit evidence)</summary>
+
+These trees must never be tagged or published as the v0.2.0 final candidate:
+
+| Tree | Reason it was rejected |
+|---|---|
+| `21fcc714ac519e68e54862762c60619dea56820b` | Provider cancellation and resource defects and a destructive staged-cleanup race |
+| `4cad8cc166e93e738860deb61f0c196ee9c73426` | The Graphify corpus omitted the package manifest and source node |
+| `9d0e38ffef60b75f732d1869167bff96637718d7` | Raw-SQL child events could consume parent Undo authority, parent derivation was incomplete, and recovery cleanup could remove a concurrent replacement |
+
+The initially published commit `7cdbe0ce1b97bbf41dadaa80549bc59f52617f07` (tree
+`e4c6903340620f5a352f5c6fe9445bbb578a1b9c`) is superseded. Commit
+`414487eeff04cf8d9e06c2e43ed6b97709bd2d49` (tree `7c5c3159ca098b48b97c762d400589bd9e379d9c`)
+remediated cancellation ownership, network bounds, CI pinning and pointer-target findings and is the
+`v0.2.0` release.
+
+Audit and test output is valid only for the exact tree it inspected. A timed-out, killed,
+output-less, failed, safety-filtered or obsolete-tree process is not release evidence.
+
+</details>
+
+## See also
+
+- [User guide](user-guide.md): every capability above, step by step in the app.
+- [CHANGELOG](../CHANGELOG.md): what changed in each version, with its measurements.
+- [Testing, CI and release](testing-ci-release.md): the gates a capability passes before it is
+  listed here.

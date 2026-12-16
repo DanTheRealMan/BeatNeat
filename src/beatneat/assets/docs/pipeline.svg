@@ -1,0 +1,217 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 741.25" width="960" height="741.25" role="img">
+<title>Processing pipeline</title>
+<desc>Scan, audit, fingerprint, identify, Deep Research and artwork discovery are read-only evidence stages. Only Review approval or Full Auto can authorize the verified write transaction, which is followed by optional Plex synchronization and recorded in History for Undo.</desc>
+<rect x="0.5" y="0.5" width="959.0" height="740.2" rx="14" fill="#182031" stroke="#242D3F" stroke-width="1"/>
+<text x="24.0" y="34.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#E8ECF4">Processing pipeline</text>
+<text x="24.0" y="56.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#A5AFC2">Evidence stages never modify media; only the amber write boundary can.</text>
+<rect x="16.0" y="80.0" width="928.0" height="373.5" rx="12" fill="#43C79B" fill-opacity="0.05" stroke="#43C79B" stroke-width="1" stroke-opacity="0.35" stroke-dasharray="5 4"/>
+<text x="28.0" y="100.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#43C79B">READ-ONLY EVIDENCE  ·  never changes a media file</text>
+<rect x="16.0" y="513.5" width="928.0" height="181.8" rx="12" fill="#E9A94C" fill-opacity="0.05" stroke="#E9A94C" stroke-width="1" stroke-opacity="0.45" stroke-dasharray="5 4"/>
+<text x="28.0" y="533.5" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="700" fill="#E9A94C">WRITE BOUNDARY  ·  explicit authority, verified backup, durable journal, Undo</text>
+<rect x="28.0" y="112.0" width="288.0" height="133.8" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="50.0" cy="133.0" r="11" fill="#43C79B"/>
+<text x="50.0" y="137.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">1</text>
+<text x="68.0" y="136.8" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Scan &amp; inspect</text>
+<text x="40.0" y="156.9" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Discover MP3, M4A and audio-MP4 and read</text>
+<text x="40.0" y="173.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">tags. Rescans skip unchanged files.</text>
+<rect x="40.0" y="183.0" width="128.8" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="52.0" cy="193.3" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M52.0 189.4 L52.0 187.9" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M52.0 197.2 L52.0 198.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M48.1 193.3 L46.6 193.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M55.9 193.3 L57.4 193.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="62.0" y="197.1" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Database batch size</text>
+<rect x="174.8" y="183.0" width="116.8" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="186.8" cy="193.3" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M186.8 189.4 L186.8 187.9" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M186.8 197.2 L186.8 198.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M182.9 193.3 L181.4 193.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M190.7 193.3 L192.2 193.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="196.8" y="197.1" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Default recursion</text>
+<rect x="336.0" y="112.0" width="288.0" height="133.8" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="358.0" cy="133.0" r="11" fill="#43C79B"/>
+<text x="358.0" y="137.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">2</text>
+<text x="376.0" y="136.8" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Integrity audit</text>
+<text x="348.0" y="156.9" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Bounded structural and technical checks: Pass,</text>
+<text x="348.0" y="173.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Attention or Fail.</text>
+<rect x="348.0" y="183.0" width="163.9" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="360.0" cy="193.3" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M360.0 189.4 L360.0 187.9" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M360.0 197.2 L360.0 198.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M356.1 193.3 L354.6 193.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M363.9 193.3 L365.4 193.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="370.0" y="197.1" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Truncated final MP3 frame</text>
+<path d="M319.0 133.0 L327.4 133.0" fill="none" stroke="#43C79B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M333.0 133.0 L326.0 129.2 L326.0 136.8 Z" fill="#43C79B"/>
+<rect x="644.0" y="112.0" width="288.0" height="133.8" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="666.0" cy="133.0" r="11" fill="#43C79B"/>
+<text x="666.0" y="137.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">3</text>
+<text x="684.0" y="136.8" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Fingerprint</text>
+<text x="656.0" y="156.9" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Local Chromaprint via fpcalc in 3 lanes. No audio</text>
+<text x="656.0" y="173.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">leaves the machine.</text>
+<rect x="656.0" y="183.0" width="116.9" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="668.0" cy="193.3" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M668.0 189.4 L668.0 187.9" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M668.0 197.2 L668.0 198.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M664.1 193.3 L662.6 193.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M671.9 193.3 L673.4 193.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="678.0" y="197.1" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">fpcalc executable</text>
+<rect x="656.0" y="209.0" width="156.4" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="668.0" cy="219.3" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M668.0 215.4 L668.0 213.9" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M668.0 223.2 L668.0 224.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M664.1 219.3 L662.6 219.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M671.9 219.3 L673.4 219.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="678.0" y="223.1" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Automatic fingerprinting</text>
+<path d="M627.0 133.0 L635.4 133.0" fill="none" stroke="#43C79B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M641.0 133.0 L634.0 129.2 L634.0 136.8 Z" fill="#43C79B"/>
+<rect x="28.0" y="303.8" width="288.0" height="133.8" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="50.0" cy="324.8" r="11" fill="#43C79B"/>
+<text x="50.0" y="328.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">4</text>
+<text x="68.0" y="328.6" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Identify</text>
+<text x="40.0" y="348.7" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">AcoustID + MusicBrainz candidates behind</text>
+<text x="40.0" y="364.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">filename and duration guards. 3 lanes.</text>
+<rect x="40.0" y="374.8" width="75.8" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="52.0" cy="385.0" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M52.0 381.1 L52.0 379.6" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M52.0 388.9 L52.0 390.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M48.1 385.0 L46.6 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M55.9 385.0 L57.4 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="62.0" y="388.8" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">AcoustID</text>
+<rect x="121.8" y="374.8" width="91.0" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="133.8" cy="385.0" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M133.8 381.1 L133.8 379.6" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M133.8 388.9 L133.8 390.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M129.9 385.0 L128.4 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M137.7 385.0 L139.2 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="143.8" y="388.8" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">MusicBrainz</text>
+<rect x="40.0" y="400.8" width="132.7" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="52.0" cy="411.0" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M52.0 407.1 L52.0 405.6" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M52.0 414.9 L52.0 416.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M48.1 411.0 L46.6 411.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M55.9 411.0 L57.4 411.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="62.0" y="414.8" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Requests per second</text>
+<rect x="336.0" y="303.8" width="288.0" height="133.8" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="358.0" cy="324.8" r="11" fill="#43C79B"/>
+<text x="358.0" y="328.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">5</text>
+<text x="376.0" y="328.6" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Deep Research</text>
+<text x="348.0" y="348.7" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Only for weak results: filename/tag cues, catalogs</text>
+<text x="348.0" y="364.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">and chronology. 6 lanes.</text>
+<rect x="348.0" y="374.8" width="139.3" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="360.0" cy="385.0" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M360.0 381.1 L360.0 379.6" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M360.0 388.9 L360.0 390.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M356.1 385.0 L354.6 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M363.9 385.0 L365.4 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="370.0" y="388.8" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Original-album policy</text>
+<rect x="493.3" y="374.8" width="108.5" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="505.3" cy="385.0" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M505.3 381.1 L505.3 379.6" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M505.3 388.9 L505.3 390.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M501.5 385.0 L499.9 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M509.2 385.0 L510.7 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="515.3" y="388.8" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Discogs catalog</text>
+<path d="M319.0 324.8 L327.4 324.8" fill="none" stroke="#43C79B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M333.0 324.8 L326.0 320.9 L326.0 328.6 Z" fill="#43C79B"/>
+<rect x="644.0" y="303.8" width="288.0" height="133.8" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="666.0" cy="324.8" r="11" fill="#43C79B"/>
+<text x="666.0" y="328.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">6</text>
+<text x="684.0" y="328.6" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Artwork discovery</text>
+<text x="656.0" y="348.7" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Parallel sources inside a 55 s deadline, ranked by</text>
+<text x="656.0" y="364.8" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">cross-provider consensus.</text>
+<rect x="656.0" y="374.8" width="128.7" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="668.0" cy="385.0" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M668.0 381.1 L668.0 379.6" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M668.0 388.9 L668.0 390.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M664.1 385.0 L662.6 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M671.9 385.0 L673.4 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="678.0" y="388.8" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Parallel source limit</text>
+<rect x="790.7" y="374.8" width="127.0" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="802.7" cy="385.0" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M802.7 381.1 L802.7 379.6" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M802.7 388.9 L802.7 390.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M798.8 385.0 L797.3 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M806.6 385.0 L808.1 385.0" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="812.7" y="388.8" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Exact album source</text>
+<path d="M627.0 324.8 L635.4 324.8" fill="none" stroke="#43C79B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M641.0 324.8 L634.0 320.9 L634.0 328.6 Z" fill="#43C79B"/>
+<rect x="28.0" y="545.5" width="211.0" height="133.8" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="50.0" cy="566.5" r="11" fill="#7C8CF8"/>
+<text x="50.0" y="570.5" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">7</text>
+<text x="68.0" y="570.3" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Decide</text>
+<text x="40.0" y="590.4" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Human Review approval, or Full</text>
+<text x="40.0" y="606.5" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Auto gates.</text>
+<rect x="40.0" y="616.5" width="116.3" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="52.0" cy="626.8" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M52.0 622.9 L52.0 621.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M52.0 630.7 L52.0 632.2" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M48.1 626.8 L46.6 626.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M55.9 626.8 L57.4 626.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="62.0" y="630.6" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Full Auto Process</text>
+<rect x="40.0" y="642.5" width="126.4" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="52.0" cy="652.8" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M52.0 648.9 L52.0 647.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M52.0 656.7 L52.0 658.2" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M48.1 652.8 L46.6 652.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M55.9 652.8 L57.4 652.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="62.0" y="656.6" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Moderate evidence</text>
+<rect x="259.0" y="545.5" width="211.0" height="133.8" rx="10" fill="#E9A94C" fill-opacity="0.12" stroke="#E9A94C" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="281.0" cy="566.5" r="11" fill="#E9A94C"/>
+<text x="281.0" y="570.5" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">8</text>
+<text x="299.0" y="570.3" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Apply</text>
+<text x="271.0" y="590.4" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Backup, stage, guard, promote,</text>
+<text x="271.0" y="606.5" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">verify.</text>
+<rect x="271.0" y="616.5" width="110.9" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="283.0" cy="626.8" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M283.0 622.9 L283.0 621.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M283.0 630.7 L283.0 632.2" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M279.1 626.8 L277.6 626.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M286.9 626.8 L288.4 626.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="293.0" y="630.6" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Backup strategy</text>
+<rect x="271.0" y="642.5" width="100.6" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="283.0" cy="652.8" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M283.0 648.9 L283.0 647.4" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M283.0 656.7 L283.0 658.2" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M279.1 652.8 L277.6 652.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M286.9 652.8 L288.4 652.8" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="293.0" y="656.6" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Path template</text>
+<path d="M242.0 566.5 L250.4 566.5" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M256.0 566.5 L249.0 562.6 L249.0 570.4 Z" fill="#A5AFC2"/>
+<rect x="490.0" y="545.5" width="211.0" height="133.8" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="512.0" cy="566.5" r="11" fill="#7C8CF8"/>
+<text x="512.0" y="570.5" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">9</text>
+<text x="530.0" y="570.3" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Plex sync</text>
+<text x="502.0" y="590.4" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Compare, update, lock, verify.</text>
+<rect x="502.0" y="600.4" width="98.3" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="514.0" cy="610.7" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M514.0 606.8 L514.0 605.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M514.0 614.6 L514.0 616.1" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M510.1 610.7 L508.6 610.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M517.9 610.7 L519.4 610.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="524.0" y="614.5" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Update mode</text>
+<path d="M473.0 566.5 L481.4 566.5" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M487.0 566.5 L480.0 562.6 L480.0 570.4 Z" fill="#A5AFC2"/>
+<rect x="721.0" y="545.5" width="211.0" height="133.8" rx="10" fill="#8C97AC" fill-opacity="0.12" stroke="#8C97AC" stroke-width="1" stroke-opacity="0.55"/>
+<circle cx="743.0" cy="566.5" r="11" fill="#7C8CF8"/>
+<text x="743.0" y="570.5" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="700" text-anchor="middle" fill="#080A10">10</text>
+<text x="761.0" y="570.3" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">History &amp; Undo</text>
+<text x="733.0" y="590.4" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Append-only journal and Undo.</text>
+<rect x="733.0" y="600.4" width="112.7" height="20.5" rx="10.25" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<circle cx="745.0" cy="610.7" r="3.2" fill="none" stroke="#9AA6FF" stroke-width="1.6"/>
+<path d="M745.0 606.8 L745.0 605.3" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M745.0 614.6 L745.0 616.1" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M741.1 610.7 L739.6 610.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M748.9 610.7 L750.4 610.7" fill="none" stroke="#9AA6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="755.0" y="614.5" font-family="Segoe UI, Arial, sans-serif" font-size="10.5" font-weight="600" fill="#9AA6FF">Retention (days)</text>
+<path d="M704.0 566.5 L712.4 566.5" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M718.0 566.5 L711.0 562.6 L711.0 570.4 Z" fill="#A5AFC2"/>
+<path d="M788.0 247.8 L788.0 274.8 L172.0 274.8 L172.0 295.1" fill="none" stroke="#43C79B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M172.0 300.8 L175.8 293.8 L168.2 293.8 Z" fill="#43C79B"/>
+<path d="M788.0 439.5 L788.0 483.5 L133.5 483.5 L133.5 536.9" fill="none" stroke="#7C8CF8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M133.5 542.5 L137.3 535.5 L129.7 535.5 Z" fill="#7C8CF8"/>
+<rect x="356.5" y="473.0" width="273.0" height="21.0" rx="10.5" fill="#182031"/>
+<rect x="356.5" y="473.0" width="273.0" height="21.0" rx="10.5" fill="#7C8CF8" fill-opacity="0.14" stroke="#7C8CF8" stroke-width="1" stroke-opacity="0.5"/>
+<text x="364.5" y="487.5" font-family="Segoe UI, Arial, sans-serif" font-size="11" font-weight="600" fill="#9AA6FF">Review proposals · evidence · retained artwork</text>
+<text x="28.0" y="719.2" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#8C97AC">Tags name the Settings controls that govern each stage.</text>
+</svg>

@@ -1,0 +1,234 @@
+"""Explanations of four settings on three Settings tabs: what a generated text cover shows
+(Settings > Artwork), the research share of the shared provider rate limiters (Settings >
+Providers), a tagger's identity that the file's own names contradict (Settings > Naming, beside
+the accuracy engine) and the spelling approved credits are written in (Settings > Naming, beside
+the artist-name source).
+"""
+
+from __future__ import annotations
+
+from beatneat.ui.setting_details.model import SettingDetails, choice, level
+
+DETAILS: dict[str, SettingDetails] = {
+    "representative_generated_cover_text": SettingDetails(
+        decides=(
+            "What the locally generated text cover shows when Find a Representative Image "
+            "offers one (Write a cover > Find a Representative Image, and Full Auto under "
+            "Representative covers in Full Auto set to Automatically when no original "
+            "exists). The cover is drawn from text: the headline large, a rule, then the "
+            "artist line. The texts the reviewer passes (`reviewer_values`) win over the "
+            "file's tags: an ASCII spelling of the act the reviewer typed is drawn, not the "
+            "file's accented one. Find a Representative Image takes `generated_text` to "
+            "choose per call."
+        ),
+        options=(
+            choice(
+                "album_and_artist",
+                "The album and the artist · Recommended",
+                "The album (else the track's title) as the headline, the album artist (else the "
+                "artist) and the year below.",
+            ),
+            choice(
+                "artist_only",
+                "The artist alone",
+                "The act's name as the headline and nothing else: one cover an act's loose "
+                "tracks can share (the file's title is never used, and no year: they are of "
+                "different years). Without an artist the album is the headline.",
+            ),
+            choice(
+                "album_only",
+                "The album alone",
+                "The album (else the title) and its year, without the artist line.",
+            ),
+        ),
+        default=(
+            "The album and the artist: a cover names the release it stands in for. The two "
+            "other choices serve a cover that stands in for more than one track: a cover shared "
+            "by an act's loose tracks cannot carry one track's title."
+        ),
+        example=(
+            'A loose track "Values Song" by "Values Artist" without an album: the album and '
+            'the artist draws "Values Song" over "Values Artist"; the artist alone draws '
+            '"Values Artist", the same cover for every loose track of the act. Letters '
+            "Pillow's bundled font lacks (é, ö, Cyrillic, Greek, CJK) are drawn with an "
+            "installed font (Segoe UI, Arial, Microsoft YaHei on Windows; DejaVu or Noto on "
+            "Linux), not as empty boxes."
+        ),
+        interactions=(
+            "Representative covers: generated text cover decides whether a generated cover is "
+            "offered at all; the kinds and their order (Representative covers: kinds) decide "
+            "what is offered before it. A cover a reviewer pinned keeps the text it was drawn "
+            "with: its address is its text."
+        ),
+        when_to_change=(
+            "Choose the artist alone before pinning one cover for many loose tracks of one act; "
+            "the album alone for a release whose artist line would only repeat the album title."
+        ),
+        safety=(
+            "A generated cover is always marked representative and generated, never claimed as "
+            "the release's front; every cover write's checks, backup, journal and Undo apply."
+        ),
+    ),
+    "provider_rate_research_share": SettingDetails(
+        decides=(
+            "While research and other callers wait on one limiter, such as MusicBrainz's one a "
+            "second, 50 % gives them alternate turns, and 80 % gives research four turns in five "
+            "so a chunk slows less. The split applies to every provider limited by a process-wide "
+            "rate. Batch research is Process To Approval, Deep Research and identification (Full "
+            "Auto's research included); the others are artwork discovery (the batch cover search, "
+            "Full Auto's and the tranche's cover searches), representative and cover-upgrade "
+            "searches and every other operation. A single search a person waits for (the desktop's "
+            "artwork search, one the cover search or Find a Representative Image call) always goes "
+            "first. Activity reports each limiter's requests and waits by caller "
+            "(`provider_limiters`)."
+        ),
+        options=(
+            level(
+                "50 %",
+                "Research and the others take turns while both wait: neither waits for the "
+                "other's whole queue.",
+            ),
+            level(
+                "51-90 %",
+                "Research gets that share of the turns while both wait (80: four requests in "
+                "five), so a research chunk slows less while discovery runs.",
+            ),
+            level(
+                "10-49 %",
+                "The others get the larger share (20: discovery four requests in five), for "
+                "cover work that should not wait behind a long research run.",
+            ),
+        ),
+        default=(
+            "50 %: when the waiting threads win the limiter in no particular order, a Deep "
+            "Research chunk can take two or more times as long while artwork discovery runs, "
+            "with limiter waits of many minutes per chunk; turns in equal share bound each "
+            "side's wait."
+        ),
+        interactions=(
+            "Each provider's own rate (MusicBrainz requests per second, Requests per second "
+            "...) still decides how many requests a second there are; this setting only "
+            "decides whose turn the next one is. When only one kind waits it gets every turn. "
+            "Research beside writes is about media writes, not provider requests."
+        ),
+        when_to_change=(
+            "Raise it while a large research run matters most and discovery can wait; lower it "
+            "while reviewers are choosing covers during a research run."
+        ),
+        safety=(
+            "No provider is asked faster than its rate whatever the value; the circuit breakers, "
+            "the cache and the request coalescing are unchanged."
+        ),
+        example=(
+            "At 50 percent, when a batch and an interactive lookup both need the same provider, "
+            "each can use about half its request capacity."
+        ),
+    ),
+    "research_embedded_identity_conflict": SettingDetails(
+        decides=(
+            "Whether Deep Research trusts a file's tags when an automatic tagger wrote them (the "
+            "file carries AcoustID or MusicBrainz ids: Windows Media Center's or Picard's "
+            "lookup) while the file name and folders name another song and another act or "
+            "album. Research searches the tags it finds, so without this check it repeats such "
+            "tags as high-confidence proposals."
+        ),
+        options=(
+            choice(
+                "review",
+                "Hold them for Review · Recommended",
+                "A proposal that only repeats those tags gets a recording confidence of at most "
+                '0.70, the marker "embedded tagger identity conflicts with the file and folder '
+                'names" and evidence naming the conflict; Full Auto holds it on every route, '
+                "and research never settles the track as already correct. A file name of no "
+                'evidence ("Track 03", only digits) and generic folders (Music, CD1, a letter '
+                "range, and your Library container folders and intake folders) never count as a "
+                "conflict.",
+            ),
+            choice(
+                "off",
+                "Trust the tags",
+                "Such proposals keep the confidence research gave them.",
+            ),
+        ),
+        default=(
+            "Hold them for Review: an automatic tagger's lookup can name an entirely different "
+            "recording (a song tagged as a language lesson, folk tracks tagged as unrelated "
+            "acts), and research would repeat that identity at high confidence."
+        ),
+        example=(
+            'A Sediment House song, "01 Heel.mp3" in the folder "Sediment House - Life, Love and '
+            'the Pur$uit of Poverty", carries an AcoustID id and a MusicBrainz release id whose '
+            'tags name the Pimsleur lesson "French 2A Reading Lesson 16": the Pimsleur proposal '
+            "drops from 0.95 to 0.70 and waits for Review, while a Sediment House proposal "
+            'research also found keeps its own confidence. Folk tracks of "A\' The Best" tagged '
+            'Casual and Aimee Mann, and "Sesame Street-Big Bird-Kermit Stoned" tagged The House '
+            "of Commons, are held the same way."
+        ),
+        interactions=(
+            "Fingerprint against the file name is the opposite case: the file's own "
+            "fingerprint agrees with the tags; a tagger's ids are not a fingerprint of this "
+            "file's audio. Research already finished is not redone by a change: research the "
+            "track again (Deep Research)."
+        ),
+        when_to_change=(
+            "Turn it off for a library whose file names are arbitrary while its tags were set "
+            "by a trusted tagger."
+        ),
+        safety=("Research writes no file whatever the value; Review and Apply decide every write."),
+    ),
+    "approved_credit_spelling": SettingDetails(
+        decides=(
+            "The exact spelling an approval writes for the artist and album artist (Review "
+            "approvals, Full Auto, the tranche jobs, and the Apply manifest of the desktop and "
+            "every interface). Plex files albums and artists by the exact album-artist string, "
+            "so a write that spells an act differently from the rest of the Library makes it a "
+            "second Plex artist."
+        ),
+        options=(
+            choice(
+                "library",
+                "The Library's spelling · Recommended",
+                "The artist-name authority's recorded spelling (Library > Artist Names); else "
+                "the spelling the Library already uses most for that act, album-artist tags "
+                'first (the same act: case, "The", "&"/"and", typographic marks, spacing); else '
+                'the act without a quoted nickname (Missy "Misdemeanor" Elliott -> Missy '
+                "Elliott); else the one Library act that differs only by the diacritics a "
+                "provider dropped (Zhane -> Zhané; never the reverse); else a MusicBrainz alias "
+                "of the artist the Library knows. A featured credit converges its primary act; "
+                "several acts in one tag stay as they are.",
+            ),
+            choice(
+                "as_researched",
+                "As researched",
+                "The candidate's spelling, unless the artist-name authority recorded one.",
+            ),
+        ),
+        default=(
+            "The Library's spelling: research candidates often spell an act otherwise than the "
+            'Library and Plex already do (Missy "Misdemeanor" Elliott, Zhane, Tony Toni Tone, '
+            'T\'Pau with a straight apostrophe, "Miracles", Bruce Hornsby and the Range and '
+            "Louis Jordan and His Tympany Five, where the Library has Missy Elliott, Zhané, "
+            "Tony! Toni! Toné!, T'Pau with a typographic apostrophe, The Miracles, Bruce "
+            "Hornsby & The Range and Louis Jordan & His Tympany Five), and each such write "
+            "would make a second Plex artist."
+        ),
+        interactions=(
+            "Artist name spelling decides the spellings Library > Artist Names records; a "
+            "recorded spelling wins here too. A Review lock on the artist keeps the file's "
+            "own spelling. The Library's spellings are read once and kept five minutes."
+        ),
+        when_to_change=(
+            "Choose As researched while you are deliberately moving an act to MusicBrainz's "
+            "spelling across the Library (Library > Artist Names is the tool for that)."
+        ),
+        safety=(
+            "Only the spelling of the same act changes; another act is never chosen (a nickname, "
+            "a diacritic or an alias counts only when exactly one Library act matches). The "
+            "write's preview, backup, verification and Undo are unchanged."
+        ),
+        example=(
+            "Your Library already uses Alder Lane and the candidate says ALDER LANE. The "
+            "Library's spelling keeps the approved credit consistent."
+        ),
+    ),
+}

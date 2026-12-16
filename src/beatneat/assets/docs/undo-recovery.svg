@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960.0 491.0" width="960.0" height="491.0" role="img">
+<title>Backups, Undo and recovery</title>
+<desc>Every write (an Apply, Full Auto, a cover, a repair or a rename) first copies the original and verifies the copy, then records each step in the journal; Activity lists the change. Under Full file backup, the default, the backup is kept, and Undo in Activity checks that the file is still the one written, asks you to confirm and restores it, itself a verified, journaled write that marks the change Undone. Under Database history only, the backup is released after the commit and the journal still records what changed, but the file cannot be undone. A write a crash interrupted is completed at the next start only when its bytes prove it finished; anything else waits in Recovery attention with its backup untouched.</desc>
+<rect x="0.5" y="0.5" width="959.0" height="490.0" rx="14" fill="#182031" stroke="#242D3F" stroke-width="1"/>
+<text x="24.0" y="34.0" font-family="Barlow" font-size="16" font-weight="600" fill="#E8ECF4">Backups, Undo and recovery</text>
+<text x="24.0" y="56.0" font-family="IBM Plex Sans" font-size="12" fill="#A5AFC2">Every write keeps a way back; the backup strategy decides how long.</text>
+<path d="M174.4 121.5 L204.4 121.5" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M212.4 121.5 L204.4 125.7 L204.4 117.3 Z" fill="#A5AFC2"/>
+<path d="M364.8 121.5 L394.8 121.5" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M402.8 121.5 L394.8 125.7 L394.8 117.3 Z" fill="#A5AFC2"/>
+<path d="M555.2 121.5 L585.2 121.5" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M593.2 121.5 L585.2 125.7 L585.2 117.3 Z" fill="#A5AFC2"/>
+<path d="M745.6 121.5 L775.6 121.5" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M783.6 121.5 L775.6 125.7 L775.6 117.3 Z" fill="#A5AFC2"/>
+<path d="M670.4 167.0 L670.4 209.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M670.4 217.0 L666.2 209.0 L674.6 209.0 Z" fill="#A5AFC2"/>
+<path d="M860.8 167.0 L860.8 209.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M860.8 217.0 L856.6 209.0 L865.0 209.0 Z" fill="#A5AFC2"/>
+<path d="M860.8 341.0 L860.8 383.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M860.8 391.0 L856.6 383.0 L865.0 383.0 Z" fill="#A5AFC2"/>
+<path d="M99.2 167.0 L99.2 209.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4"/>
+<path d="M99.2 217.0 L95.0 209.0 L103.4 209.0 Z" fill="#A5AFC2"/>
+<rect x="24.0" y="76.0" width="150.4" height="91.0" rx="10" fill="#E9A94C" fill-opacity="0.12" stroke="#E9A94C" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="36.0" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">A write</text>
+<text x="36.0" y="116.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Apply, Full Auto, a</text>
+<text x="36.0" y="132.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">cover, a repair, a</text>
+<text x="36.0" y="147.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">rename</text>
+<rect x="214.4" y="76.0" width="150.4" height="91.0" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="226.4" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Verified backup</text>
+<text x="226.4" y="116.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">The original copied</text>
+<text x="226.4" y="132.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">and checked first</text>
+<rect x="404.8" y="76.0" width="150.4" height="91.0" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="416.8" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Journal</text>
+<text x="416.8" y="116.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Every step recorded;</text>
+<text x="416.8" y="132.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Activity lists the</text>
+<text x="416.8" y="147.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">change</text>
+<rect x="595.2" y="76.0" width="150.4" height="91.0" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1.2" stroke-opacity="0.7" stroke-dasharray="6 4"/>
+<path d="M614.2 86.0 L621.2 93.0 L614.2 100.0 L607.2 93.0 Z" fill="#7C8CF8"/>
+<text x="627.2" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Backup</text>
+<text x="627.2" y="115.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">strategy?</text>
+<text x="607.2" y="133.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Settings &gt; Backups</text>
+<text x="607.2" y="149.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">and recovery</text>
+<rect x="785.6" y="76.0" width="150.4" height="91.0" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="797.6" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Backup kept</text>
+<text x="797.6" y="116.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Full file backup, the</text>
+<text x="797.6" y="132.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">default</text>
+<rect x="595.2" y="219.0" width="150.4" height="122.0" rx="10" fill="#8C97AC" fill-opacity="0.12" stroke="#8C97AC" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="607.2" y="241.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Backup released</text>
+<text x="607.2" y="259.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Database history</text>
+<text x="607.2" y="275.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">only: the journal</text>
+<text x="607.2" y="290.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">keeps what changed;</text>
+<text x="607.2" y="306.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">no file Undo</text>
+<rect x="785.6" y="219.0" width="150.4" height="122.0" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="797.6" y="241.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Undo in Activity</text>
+<text x="797.6" y="259.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Checks the file is</text>
+<text x="797.6" y="275.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">still the one written</text>
+<rect x="785.6" y="393.0" width="150.4" height="74.0" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="797.6" y="415.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Restored</text>
+<text x="797.6" y="433.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">A verified, journaled</text>
+<text x="797.6" y="449.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">write; marked Undone</text>
+<rect x="24.0" y="219.0" width="150.4" height="122.0" rx="10" fill="#EE7B73" fill-opacity="0.12" stroke="#EE7B73" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="36.0" y="241.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Interrupted by a</text>
+<text x="36.0" y="258.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">crash</text>
+<text x="36.0" y="276.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Completed at the next</text>
+<text x="36.0" y="292.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">start only if its</text>
+<text x="36.0" y="307.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">bytes prove it; else</text>
+<text x="36.0" y="323.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Recovery attention</text>
+<rect x="675.4" y="185.2" width="80.6" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="678.4" y="196.2" font-family="IBM Plex Sans" font-size="11.0" text-anchor="start" fill="#A5AFC2">history only</text>
+<rect x="865.8" y="185.2" width="32.2" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="868.8" y="196.2" font-family="IBM Plex Sans" font-size="11.0" text-anchor="start" fill="#A5AFC2">Undo</text>
+<rect x="865.8" y="359.2" width="74.6" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="868.8" y="370.2" font-family="IBM Plex Sans" font-size="11.0" text-anchor="start" fill="#A5AFC2">you confirm</text>
+<rect x="104.2" y="185.2" width="50.4" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="107.2" y="196.2" font-family="IBM Plex Sans" font-size="11.0" text-anchor="start" fill="#A5AFC2">a crash</text>
+</svg>

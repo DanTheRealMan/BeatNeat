@@ -1,0 +1,680 @@
+[area]
+title = "Plex and playlists"
+order = 90
+summary = "The journals of every change BeatNeat makes on a Plex server: album merges, artist and poster repairs, agent matches, NFO files, and the playlist entries it keeps, repairs and builds; and the follow-ups and ratings-and-plays copies of JRiver and Kodi."
+introduction = """
+These tables record what BeatNeat changed on your Plex server and its playlists, and keep the saved playlist recipes. The file journals keep evidence for reviewed artist and album NFO sidecars and UTF-8 M3U playlists in mapped library folders.
+
+Every change on the Plex server is journaled like a file write: an entry starts with what Plex showed before anything changed, then records the outcome and, where the tool offers one, the Undo. The journals are append-only, and their triggers refuse an event out of order. The Plex token is never stored here: the settings keep only a reference to it in the credential store.
+
+JRiver Media Center and Kodi have their own journal, `media_server_follow_up_events`, built the same way, and a daily read-only copy of their ratings and plays (`media_server_history_copies` and `media_server_history_entries`).
+"""
+
+[[area.links]]
+parent = "inventory_records"
+child = "plex_playlist_carry_events"
+label = "moved file"
+
+[[area.links]]
+parent = "inventory_records"
+child = "plex_various_artists_split_events"
+label = "track path"
+
+[[area.links]]
+parent = "inventory_records"
+child = "plex_nfo_events"
+label = "owner track"
+
+[[area.links]]
+parent = "duplicate_recovery_events"
+child = "plex_playlist_repair_events"
+label = "removed copy"
+
+[[area.links]]
+parent = "plex_playlist_recipes"
+child = "plex_playlist_recipe_events"
+label = "recipe applied"
+
+[[area.links]]
+parent = "plex_playlist_recipes"
+child = "playlist_file_events"
+label = "recipe applied to file"
+
+[[area.links]]
+parent = "plex_playlist_repeat_confirmations"
+child = "plex_playlist_repeat_events"
+label = "confirmation used"
+
+[tables.plex_agent_match_events]
+purpose = """
+The journal of agent-match fixes. Plex sometimes matches a local artist to another act of the same name, and then shows that act's biography, photo and similar artists; a fix unmatches the artist, or matches it to the catalog entry whose MusicBrainz id the files carry. One entry is one fixed Plex artist, recorded as a series of events.
+"""
+details = [
+    "An entry starts with `STARTED`, then `FIXED` (read back and confirmed), `UNVERIFIED` (Plex accepted it but the check could not confirm it) or `FAILED` (Plex refused).",
+    "A fixed or unverified entry can be undone: `UNDONE`, or `UNDO_FAILED`, which may be retried.",
+    "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.",
+]
+written_by = ["plex-repairs"]
+read_by = ["plex-repairs", "analytics"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.plex_agent_match_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+fix_id = "The entry: one fix of one Plex artist, 32 hexadecimal characters. Every event of the fix carries it."
+event_index = "The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps."
+event_type = "What happened at this step. `FIXED`: the artist was unmatched or matched to the right catalog entry and read back. `UNVERIFIED`: Plex accepted the change but the check could not confirm it. `FAILED`: Plex refused. `UNDONE` and `UNDO_FAILED` record an Undo."
+run_id = "The batch the fix belongs to: one execution of the fix, 32 hexadecimal characters. Every entry of one batch carries the same value."
+artist_rating_key = "The Plex rating key of the artist: the number Plex gives the artist item on this server. It never changes within an entry."
+payload_document = "The event's message and details as JSON. The `STARTED` event holds what an Undo needs: the agent id and the MusicBrainz ids the artist had."
+occurred_at = "When the event was written, as UTC date and time text, for example `2026-01-31 18:04:05.123456+00:00`."
+
+[tables.plex_agent_match_events.documents.payload_document]
+message = "A one-line account of the event, at most 4,096 characters."
+"details.title" = "The artist's name in Plex when the fix started."
+"details.previous_guid" = "The agent id Plex had matched the artist to, which an Undo matches it to again."
+"details.previous_musicbrainz_ids" = "The MusicBrainz artist ids of that agent match."
+"details.files_musicbrainz_id" = "The MusicBrainz artist id the artist's files carry in their tags."
+"details.action" = "The planned fix: match the artist to another catalog entry, or unmatch it."
+"details.target_guid" = "The agent id of the catalog entry the artist is matched to; empty for an unmatch."
+"details.target_name" = "The name of that catalog entry."
+"details.chosen_by" = "How the target was chosen: found by its MusicBrainz id, or picked by hand."
+"details.contradicting_files" = "How many of the artist's files name a different MusicBrainz artist."
+"details.verified" = "On the outcome event: whether reading Plex back confirmed the change."
+
+[tables.plex_album_merge_events]
+purpose = """
+The journal of Plex album merges. When Plex shows one album as several album items (duplicate containers), BeatNeat merges them into one, and the journal keeps everything a later split or a manual repair needs. One entry is one merged group of album items.
+"""
+details = [
+    "An entry starts with `STARTED`, written before the merge request, then `MERGED` when Plex accepts it and `VERIFIED` or `UNVERIFIED` after the check; `FAILED` records a refused request.",
+    "An entry still at `STARTED` or `MERGED` after a stop is reported as interrupted: what Plex did is unknown until the group is checked again.",
+    "Merges come from the duplicate-album tool, from a Plex sync that repairs an album it split, and from the artist-name unification.",
+    "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.",
+]
+written_by = ["plex-repairs", "plex-sync", "artist-names"]
+read_by = ["plex-repairs", "history", "analytics"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.plex_album_merge_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+operation_id = "The entry: one merge of one group, 32 hexadecimal characters. Every event of the merge carries it."
+event_index = "The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps."
+event_type = "What happened at this step. `MERGED`: Plex accepted the merge. `VERIFIED` or `UNVERIFIED`: the check afterwards found every track in the kept album, or could not confirm it. `FAILED`: Plex refused the request."
+group_id = "The group of album items merged: the Plex rating key of their artist and the album title folded for comparison, joined by a colon. It never changes within an entry."
+payload_document = "The event's message and details as JSON. The `STARTED` event holds every album item of the group as it was."
+occurred_at = "When the event was written, as UTC date and time text, for example `2026-01-31 18:04:05.123456+00:00`."
+
+[tables.plex_album_merge_events.documents.payload_document]
+message = "A one-line account of the event, at most 4,096 characters."
+"details.batch_id" = "The batch of merges this one belongs to."
+"details.library_key" = "The Plex music library the albums are in."
+"details.artist" = "The artist's name in Plex."
+"details.title" = "The album's title."
+"details.primary_rating_key" = "The album item that is kept: the others are merged into it."
+"details.duplicate_rating_keys" = "The album items merged into the kept one."
+"details.expected_track_count" = "How many tracks the kept album holds once the merge is done."
+"details.containers" = "Every album item as it was: its role, rating key, title, year, agent id, date added, plays, rating, folders and exact track rating keys."
+"details.origin" = "What started the merge, when it was not the duplicate-album tool: a Plex sync or the artist-name unification."
+"details.folder" = "For an album split inside one folder, that folder."
+"details.verification" = "On the outcome event: what the check found."
+
+[tables.plex_artist_repair_events]
+purpose = """
+The journal of Plex artist repairs. A repair makes a Plex artist item agree with its tracks' tags: it can remove a contradicting agent match, set the artist's preferred spelling as its title and sort title, and move tracks to the artist their tags name. One entry is one repaired artist item.
+"""
+details = [
+    "An entry starts with `STARTED`, written before any Plex request, then one `STEP` per change on Plex, then `VERIFIED`, `UNVERIFIED` or `FAILED`.",
+    "An Undo adds `UNDO_STARTED`, then `UNDONE` or `UNDO_FAILED` (which may be tried again). It puts back the title, sort title, locks and agent match; moved tracks stay where their tags put them.",
+    "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.",
+]
+written_by = ["plex-repairs"]
+read_by = ["plex-repairs", "history", "analytics"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.plex_artist_repair_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+operation_id = "The entry: one repair of one artist item, 32 hexadecimal characters. Every event of the repair carries it."
+event_index = "The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps."
+event_type = "What happened at this step. `STEP`: one change on Plex (unmatch, retitle or move tracks), with what Plex showed before and after. `VERIFIED` or `UNVERIFIED`: reading Plex again confirmed the repair, or could not. `FAILED`: Plex refused. `UNDO_STARTED`, `UNDONE` and `UNDO_FAILED` record an Undo."
+artist_rating_key = "The Plex rating key of the artist item: the number Plex gives the item on this server. It never changes within an entry."
+payload_document = "The event's message and details as JSON. The `STARTED` event holds what an Undo or a manual repair needs."
+occurred_at = "When the event was written, as UTC date and time text, for example `2026-01-31 18:04:05.123456+00:00`."
+
+[tables.plex_artist_repair_events.documents.payload_document]
+message = "A one-line account of the event, at most 4,096 characters."
+"details.batch_id" = "The batch of repairs this one belongs to."
+"details.library_key" = "The Plex music library the artist is in."
+"details.class" = "What the check found wrong with the item, for example a title that differs from the preferred spelling, or tracks of unrelated artists."
+"details.before" = "The item as it was: its title, sort title, agent id and field locks."
+"details.track_rating_keys" = "The exact tracks the item held."
+"details.steps" = "The planned changes, in order."
+"details.identities" = "The artists the tracks' tags name, with their preferred spellings and track counts."
+"details.settings" = "The repair settings in force when it started."
+"details.step" = "On a `STEP` event: the change made, with what Plex showed before and after."
+"details.verification" = "On the outcome event: what reading Plex again found."
+
+[tables.plex_nfo_events]
+purpose = """
+The journal of the artist and album NFO files BeatNeat writes for Plex. An NFO file (`artist.nfo` or `album.nfo`) is a small XML file in the library folder that Plex can read for the artist's or album's details; it is built from the current tags of the folder's tracks. One entry is one publication of one NFO file, from its preview to its Undo.
+"""
+details = [
+    "An entry starts with `PREVIEWED`. The confirmation must arrive within 20 minutes (`INTENT_RECORDED`); then the file is staged (`PREPARED`) and published (`COMMITTED`), or the change is `ABORTED`.",
+    "An Undo goes `UNDO_INTENT`, `UNDO_PREPARED`, then `UNDONE` (or `UNDO_ABORTED`): it puts back the earlier file from its backup in managed recovery, or removes the new file when there was none.",
+    "Startup recovery marks an entry that a stop left half done as `RECOVERY_REQUIRED`.",
+    "Every event repeats the entry's plan unchanged: triggers refuse a changed plan, an event out of order, an update or a delete.",
+]
+written_by = ["plex-repairs", "undo", "recovery"]
+read_by = ["plex-repairs", "history", "recovery"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.plex_nfo_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+operation_id = "The entry: one publication of one NFO file, 32 hexadecimal characters. It is also the confirmation and receipt id the interfaces show."
+target_key = "The NFO file's full path in its normalized form (case and separators folded), so two spellings of one file compare equal. It never changes within an entry."
+event_index = "The event's place in its entry: 1 for `PREVIEWED`, then 2, 3 and so on without gaps, at most 64."
+phase = "Where the publication stands. `INTENT_RECORDED`: confirmed. `PREPARED`: the new file is staged with its exact size and digest. `COMMITTED`: published. `ABORTED`: stopped with nothing changed. The `UNDO_` phases and `UNDONE` record an Undo; `RECOVERY_REQUIRED` marks one a stop interrupted."
+plan_document = "The plan, as JSON, copied unchanged into every event of the entry: which file is written where, from which track, and its exact bytes."
+details_document = "What this step proved, as JSON: for example the staged file's size, digest and file identity, or the file an Undo puts back. An empty object on the preview."
+occurred_at = "When the event was written, in seconds since 1 January 1970 (UTC)."
+
+[tables.plex_nfo_events.documents.plan_document]
+version = "The plan format's version, `1`."
+kind = "`artist` for `artist.nfo` in the artist's folder, `album` for `album.nfo` in the album's folder."
+owner = "The identity of the scanned track the NFO is built from: its path, size, modification time and digest."
+owner_count = "How many tracks of the folder the NFO describes."
+owners_sha256 = "A digest of those tracks, so a change to any of them makes the plan stale."
+target = "The NFO file's full path."
+target_key = "The same path, normalized; it equals the row's `target_key`."
+library_root = "The library folder the NFO file is under."
+backup_root = "The managed recovery folder that keeps the earlier file for Undo."
+payload = "The fields written into the NFO file."
+existing = "The NFO file already there before the change, with its identity; empty when there was none."
+size_bytes = "The new file's size in bytes, at most 16,384."
+sha256 = "The SHA-256 digest of the new file's bytes."
+
+[tables.plex_nfo_events.documents.details_document]
+stage = "On `PREPARED`: the staged file's size, digest and file identity."
+safety = "On `UNDO_PREPARED`: the copy of the published file kept before the Undo."
+restore = "On `UNDO_PREPARED`: the earlier file the Undo puts back, or empty when there was none."
+
+[tables.plex_poster_repair_events]
+purpose = """
+The journal of Plex album poster repairs. Plex can lose an album's poster (its link answers "not found", or it has none) while the album's files embed a good cover; the repair uploads that cover as the album's poster. One entry is one repaired album.
+"""
+details = [
+    "An entry starts with `STARTED`, then `REPAIRED` (the new poster read back and equal to the cover), `UNVERIFIED` or `FAILED`.",
+    "A repaired or unverified entry can be undone: `UNDONE`, or `UNDO_FAILED`, which may be retried.",
+    "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.",
+]
+written_by = ["plex-repairs"]
+read_by = ["plex-repairs", "analytics"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.plex_poster_repair_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+repair_id = "The entry: one poster repair of one album, 32 hexadecimal characters. Every event of the repair carries it."
+event_index = "The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps."
+event_type = "What happened at this step. `REPAIRED`: the uploaded poster was read back and matches the cover. `UNVERIFIED`: Plex accepted it but the check could not confirm it. `FAILED`: Plex refused. `UNDONE` and `UNDO_FAILED` record an Undo."
+run_id = "The batch the repair belongs to: one execution of the repair, 32 hexadecimal characters."
+album_rating_key = "The Plex rating key of the album: the number Plex gives the album item on this server. It never changes within an entry."
+payload_document = "The event's message and details as JSON. The `STARTED` event holds the poster Plex had and the cover chosen."
+occurred_at = "When the event was written, as UTC date and time text, for example `2026-01-31 18:04:05.123456+00:00`."
+
+[tables.plex_poster_repair_events.documents.payload_document]
+message = "A one-line account of the event, at most 4,096 characters."
+"details.album_rating_key" = "The album repaired."
+"details.title" = "The album's title in Plex."
+"details.artist" = "The album's artist in Plex."
+"details.poster_reference" = "The poster link Plex had for the album."
+"details.poster_state" = "What the audit found: the poster missing, or no poster at all."
+"details.posters" = "The posters Plex listed for the album, at most a few."
+"details.selected_poster" = "The poster Plex had selected, which an Undo selects again."
+"details.cover" = "The embedded cover uploaded: its SHA-256 digest, image type, width and height."
+"details.upload_plan" = "How the cover is uploaded, for example a smaller re-encoded copy of a very large image."
+"details.track_rating_keys" = "The album's tracks, at most 200."
+
+[tables.plex_regroup_events]
+purpose = """
+The journal of Plex regroups. After a tag write, Plex can keep an album's tracks in several album items; a regroup merges every item that holds only that album's tracks into the one titled as the tags' album. One entry is one regrouped album.
+"""
+details = [
+    "An entry starts with `STARTED`, written before the merge with every album item's rating key, title, artist, year, agent id and tracks; then `MERGED`, `UNVERIFIED` or `FAILED`.",
+    "A merged or unverified entry can be undone: `UNDONE`, or `UNDO_FAILED`, which may be retried.",
+    "Regroups run from the tool, or after a write under **Plex regroup after writes**.",
+    "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.",
+]
+written_by = ["plex-repairs", "plex-sync"]
+read_by = ["plex-repairs", "analytics"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.plex_regroup_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+regroup_id = "The entry: one regroup of one album, 32 hexadecimal characters. Every event of the regroup carries it."
+event_index = "The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps."
+event_type = "What happened at this step. `MERGED`: the kept album holds every track and the check no longer finds a split. `UNVERIFIED`: the check still finds one. `FAILED`: Plex refused. `UNDONE` and `UNDO_FAILED` record an Undo."
+run_id = "The batch the regroup belongs to: one execution of the regroup, 32 hexadecimal characters."
+album_key = "The album the tags name: its folder (or `*` when every folder counts), its folded title and its album artist, joined by `|`. It never changes within an entry."
+payload_document = "The event's message and details as JSON. The `STARTED` event holds every album item as it was."
+occurred_at = "When the event was written, as UTC date and time text, for example `2026-01-31 18:04:05.123456+00:00`."
+
+[tables.plex_regroup_events.documents.payload_document]
+message = "A one-line account of the event, at most 4,096 characters."
+"details.origin" = "What started the regroup: the regroup tool or a write's follow-up."
+"details.album" = "The album title the tags name."
+"details.album_artist" = "The album artist the tags name."
+"details.folder" = "The album's folder, when the regroup is limited to one folder."
+"details.target" = "The album item the tracks are merged into."
+"details.merge" = "The album items merged into it, with their titles, artists, years, agent ids and tracks."
+"details.moves" = "Tracks whose tags Plex had not taken, with what Plex showed for them."
+"details.paths" = "The album's files, at most 200."
+"details.library_key" = "The Plex music library."
+"details.verified" = "On the outcome event: whether the check confirmed the regroup."
+
+[tables.plex_various_artists_split_events]
+purpose = """
+The journal of Various Artists split repairs. Plex can file the tracks of a Various Artists album under each track's own artist; the repair syncs those tracks again so Plex files them under Various Artists. One entry is one repaired track.
+"""
+details = [
+    "An entry starts with `STARTED`, written before the track's batch is synced again, with what Plex showed; then `REPAIRED`, `UNVERIFIED` or `FAILED`.",
+    "This repair has no Undo: the album merges it causes are kept in the album merge journal.",
+    "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.",
+]
+written_by = ["plex-repairs", "plex-sync"]
+read_by = ["plex-repairs", "analytics"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.plex_various_artists_split_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+repair_id = "The entry: one repair of one track, 32 hexadecimal characters. Every event of the repair carries it."
+event_index = "The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps."
+event_type = "What happened at this step. `REPAIRED`: the check afterwards finds the track under Various Artists. `UNVERIFIED`: it could not confirm it. `FAILED`: the sync failed."
+run_id = "The batch the repair belongs to: one execution of the repair, 32 hexadecimal characters."
+path = "The track's file path in the library. It never changes within an entry."
+payload_document = "The event's message and details as JSON. The `STARTED` event holds what Plex showed for the track."
+occurred_at = "When the event was written, as UTC date and time text, for example `2026-01-31 18:04:05.123456+00:00`."
+
+[tables.plex_various_artists_split_events.documents.payload_document]
+message = "A one-line account of the event, at most 4,096 characters."
+"details.rating_key" = "The track's Plex rating key."
+"details.plex" = "What Plex showed for the track: its album, album artist and artist."
+"details.album" = "The folder album the track belongs to."
+"details.tags" = "What the file's tags say: album, album artist and compilation flag."
+"details.batch" = "The batch of whole folders the track was synced in."
+
+[tables.plex_playlist_carry_events]
+purpose = """
+The journal of playlist carries. Renaming a file, replacing it with a converted copy or removing a duplicate copy makes Plex delete the old item at its next scan and drop its playlist entries; a carry records each entry first, then gives its place to the file that took over. One entry is one captured playlist entry.
+"""
+details = [
+    "An entry starts with `CAPTURED` before the file moves; `RETARGETED` names (or changes) the successor file; `CARRIED` records how the successor took the entry's place; `FAILED` is a failure a later try can fix; `ABANDONED` is a file that did not move or a carry you dismissed.",
+    "A carry finishes once the successor is in Plex, often during the next Plex sync. No playlist ever gets a second copy of an item, and smart playlists are never edited.",
+    "Carries happen under **Keep playlist entries when files are renamed, replaced or removed**.",
+    "Rows are only ever added: triggers refuse an update, a delete, an event out of order or a `CARRIED` event without its successor.",
+]
+written_by = ["playlists", "plex-sync", "apply", "renames", "duplicates", "conversions", "repairs", "leveling", "removals"]
+read_by = ["playlists", "plex-sync", "analytics"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.plex_playlist_carry_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+carry_id = "The entry: one carry of one playlist entry, 32 hexadecimal characters. Every event of the carry carries it."
+event_index = "The event's place in its entry: 1 for `CAPTURED`, then 2, 3 and so on without gaps."
+event_type = "What happened at this step. `CAPTURED`: the entry was recorded before the file moved. `RETARGETED`: the successor file was named. `CARRIED`: the successor took the entry's place. `FAILED`: a try failed and may be repeated. `ABANDONED`: nothing to carry, or dismissed."
+source_path = "The path of the file that was moving, as it was before the move. It never changes within an entry."
+successor_path = "The path of the file that takes over the entry: the renamed file, the converted copy or the kept duplicate. Empty until the successor is named; required on `CARRIED`."
+playlist_key = "The Plex rating key of the playlist the entry is in: the number Plex gives the playlist on this server. It never changes within an entry."
+payload_document = "The event's message and details as JSON. The `CAPTURED` event holds where the entry stood; `CARRIED` holds how it was put back."
+occurred_at = "When the event was written, as UTC date and time text, for example `2026-01-31 18:04:05.123456+00:00`."
+
+[tables.plex_playlist_carry_events.documents.payload_document]
+message = "A one-line account of the event, at most 4,096 characters."
+"details.membership.playlist_title" = "The playlist's title."
+"details.membership.playlist_item_id" = "The entry's own id in the playlist."
+"details.membership.position" = "The entry's position in the playlist, counting from 1."
+"details.membership.rating_key" = "The Plex item the entry pointed to."
+"details.membership.guid" = "That item's agent id, when it had one."
+"details.membership.before_item_ids" = "The entries just before it, so the successor goes back next to its nearest surviving neighbour."
+"details.membership.after_item_ids" = "The entries just after it."
+"details.operation_kind" = "The kind of change that moved the file, such as a write, a rename, a conversion or a duplicate removal."
+"details.batch_id" = "The batch of file changes the carry belongs to."
+"details.action" = "On `CARRIED` or `FAILED`: what was done, for example the successor added and moved into place, or the playlist left as it was because it already held the successor."
+"details.new_playlist_item_id" = "On `CARRIED`: the successor's new entry in the playlist."
+
+[tables.plex_playlist_repair_events]
+purpose = """
+The journal of playlist repairs after duplicate removals. A playlist entry can still point to a duplicate copy that a removal moved to managed recovery; the repair points it to the copy that was kept, at the same position. One entry is one repaired playlist entry.
+"""
+details = [
+    "An entry starts with `STARTED` before the playlist changes, then `EDITED` (read back) or `FAILED`.",
+    "An edited entry can be undone: `UNDONE`, or `UNDO_FAILED`, which may be retried.",
+    "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.",
+]
+written_by = ["playlists"]
+read_by = ["playlists", "analytics"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.plex_playlist_repair_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+edit_id = "The entry: one repair of one playlist entry, 32 hexadecimal characters. Every event of the repair carries it."
+event_index = "The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps."
+event_type = "What happened at this step. `EDITED`: the kept copy took the entry's place and the playlist was read back. `FAILED`: Plex refused. `UNDONE` and `UNDO_FAILED` record an Undo."
+run_id = "The batch the repair belongs to: one execution of the repair, 32 hexadecimal characters. An Undo names it to undo the whole batch."
+playlist_key = "The Plex rating key of the playlist: the number Plex gives the playlist on this server. It never changes within an entry."
+payload_document = "The event's message and details as JSON. The `STARTED` event holds the entry as it was and the copy it goes to."
+occurred_at = "When the event was written, as UTC date and time text, for example `2026-01-31 18:04:05.123456+00:00`."
+
+[tables.plex_playlist_repair_events.documents.payload_document]
+message = "A one-line account of the event, at most 4,096 characters."
+"details.playlist_title" = "The playlist's title."
+"details.position" = "The entry's position in the playlist, counting from 1."
+"details.playlist_item_id" = "The stale entry's own id in the playlist."
+"details.stale_rating_key" = "The Plex item of the removed copy the entry pointed to."
+"details.removed_path" = "The removed copy's path in the library."
+"details.removal_operation_id" = "The removal that moved that copy, in the duplicate recovery journal."
+"details.target_path" = "The kept copy the entry now points to."
+"details.target_rating_key" = "The kept copy's Plex item."
+"details.action" = "`replace` (the kept copy takes the entry's place) or `remove_stale` (the playlist already held the kept copy, so only the stale entry goes)."
+"details.before_item_ids" = "The entries just before it, to put it back on Undo."
+"details.after_item_ids" = "The entries just after it."
+
+[tables.plex_playlist_recipes]
+purpose = """
+Saved playlist recipes. A recipe is a named definition of a static Plex playlist: either rules (genre, decade, tempo, key, mood, energy, recently fixed tracks) or an ordered list of Library tracks. Applying a recipe after its preview builds or refreshes the playlist on Plex.
+"""
+details = [
+    "Saving changes only this table; Plex changes only when you apply a recipe, and that change is journaled in `plex_playlist_recipe_events`.",
+    "Names are unique, ignoring case and character forms.",
+    "A recipe that built a playlist remembers it, so the next apply refreshes that playlist. A playlist you made in Plex yourself is refreshed only under **Let a recipe refresh a playlist you made in Plex**.",
+]
+written_by = ["playlists"]
+read_by = ["playlists"]
+retention = "Kept until you delete the recipe, after its own preview; deleting it removes its pending preview too."
+
+[tables.plex_playlist_recipes.columns]
+recipe_id = "The recipe's id, 32 hexadecimal characters."
+name = "The recipe's name, which is also the playlist's title on Plex, 1 to 120 characters."
+name_key = "The name folded for comparison (character forms and case), so two recipes cannot share a name."
+recipe_document = "The recipe as JSON: its name, its rules or its track list, and the playlist it last built."
+updated_at = "When the recipe was last saved or bound to a playlist, as UTC date and time text."
+
+[tables.plex_playlist_recipes.documents.recipe_document]
+name = "The playlist's title."
+rule = "The rules, when the recipe selects by rules; empty when it holds a track list."
+"rule.genre_branch" = "The genre, with the genres under it."
+"rule.decade" = "The decade, for example `1980`."
+"rule.bpm_min" = "The lowest tempo, in beats per minute."
+"rule.bpm_max" = "The highest tempo, in beats per minute."
+"rule.musical_key" = "The musical key."
+"rule.mood" = "The mood."
+"rule.energy" = "The energy band; `rule.energy_range` gives a range of measured scores instead."
+"rule.recently_fixed" = "Only tracks BeatNeat fixed in the last `rule.fixed_days` days."
+"rule.order" = "`as_listed`, or `key_and_energy` to order the tracks by key and energy."
+track_ids = "The ordered Library tracks, by their inventory row ids, at most 500; empty when the recipe uses rules."
+playlist_key = "The Plex rating key of the playlist the recipe last built or refreshed; empty before its first apply."
+file_path = "Optional absolute M3U destination within the mapped Navidrome library. Omitted in Plex recipes."
+
+[tables.plex_playlist_previews]
+purpose = """
+The pending confirmation of each recipe's latest preview. A preview of an apply or of a delete issues a confirmation id; the action is allowed only with that exact id, while the recipe is unchanged and before the id expires.
+"""
+details = [
+    "One row per recipe: a newer preview replaces the older one.",
+    "The row is removed when its action uses it, so a confirmation works once.",
+]
+written_by = ["playlists"]
+read_by = ["playlists"]
+retention = "Removed when the confirmation is used or the recipe is deleted; it expires one hour after the preview."
+
+[tables.plex_playlist_previews.columns]
+recipe_id = "The recipe the preview is for."
+confirmation_id = "The confirmation id: a 32-character random part, a dot and a 64-character digest of exactly what was previewed (97 characters). The random part becomes the change's id in the journal."
+expires_at = "When the confirmation expires, in seconds since 1 January 1970 (UTC): one hour after the preview."
+
+[tables.playlist_file_events]
+purpose = "Append-only evidence for writing an M3U file from a saved playlist rule."
+details = [
+    "The latest exact preview allows one write within 20 minutes.",
+    "Apply verifies any original backup and the staged and published bytes. Undo verifies the exact published file and its retained backup before changing the destination.",
+    "Recipe deletion leaves the playlist and its journal available.",
+]
+written_by = ["playlists"]
+read_by = ["playlists"]
+retention = "Kept for good. Downgrade past 0179 is refused once a write intent has been recorded."
+
+[tables.playlist_file_events.columns]
+sequence = "The event number across the journal."
+operation_id = "The 32-character hexadecimal ID shared by a preview, confirmed write and its Undo."
+target_key = "Normalized path to the M3U file, prefixed with playlist:."
+event_index = "The event number within the operation, starting at one."
+phase = "The exact preview, staging, publication, recovery or Undo step recorded by this row."
+plan_document = "Canonical JSON with the recipe hash, file paths, prior identity and proposed file hash and size."
+details_document = "Stage and Undo file evidence for the current event, as JSON."
+occurred_at = "When the event was written, in whole UTC epoch seconds."
+
+[tables.playlist_file_events.documents.plan_document]
+recipe_id = "The saved recipe's ID. It is retained after deletion."
+recipe_sha256 = "SHA-256 of the exact saved recipe."
+target = "The exact confirmed M3U destination."
+library_root = "The local mapped library root used to validate the playlist and its entries."
+backup_root = "The configured recovery folder."
+existing = "Exact identity of the file being replaced, when the recipe owns that file."
+sha256 = "SHA-256 of the proposed M3U file."
+size_bytes = "Exact size of the proposed M3U file."
+
+[tables.plex_playlist_recipe_events]
+purpose = """
+The journal of playlist changes made from recipes. One entry is one apply of a recipe to one Plex server: creating the playlist when needed, then putting its tracks in the planned order. Its Undo restores the order the playlist had, or removes a playlist the apply created.
+"""
+details = [
+    "An entry starts with `STARTED` (the order before and the planned order), then `CREATED` for a new playlist, `EDIT_STEP` for each change and `EDITED` when done, or `ABANDONED`.",
+    "An Undo adds `UNDO_STARTED`, `UNDO_STEP` and `UNDONE`.",
+    "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.",
+]
+written_by = ["playlists"]
+read_by = ["playlists"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.plex_playlist_recipe_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+edit_id = "The entry: one apply of one recipe, 32 hexadecimal characters, taken from the preview's confirmation id."
+event_index = "The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps."
+event_type = "What happened at this step. `CREATED`: a new playlist was made. `EDIT_STEP`: one change to the playlist. `EDITED`: the playlist holds the planned order. `ABANDONED`: the change stopped. `UNDO_STARTED`, `UNDO_STEP` and `UNDONE` record an Undo."
+run_id = "Always the same as `edit_id`: each apply is its own batch."
+server_scope = "Which Plex server the change was made on: a 64-character digest of the server's identity and address, so a change is never undone on another server."
+payload_document = "The event's message and details as JSON."
+occurred_at = "When the event was written, as UTC date and time text, for example `2026-01-31 18:04:05.123456+00:00`."
+
+[tables.plex_playlist_recipe_events.documents.payload_document]
+message = "A one-line account of the event, at most 4,096 characters."
+"details.recipe_id" = "The recipe applied."
+"details.playlist_key" = "The playlist's Plex rating key; empty on `STARTED` when the playlist is new."
+"details.title" = "The playlist's title."
+"details.before_order" = "The playlist's tracks before the change, as Plex rating keys in order."
+"details.before_digest" = "A digest of that order, to check the playlist did not change before an Undo."
+"details.after_order" = "The planned tracks, in order."
+"details.created" = "Whether the apply creates the playlist."
+"details.plan_digest" = "The digest of the preview that was confirmed."
+"details.after_digest" = "On `EDITED`: a digest of the order Plex now has."
+
+[tables.plex_playlist_repeat_confirmations]
+purpose = """
+The pending confirmations of playlist-repeat actions. A repeat is the same track listed more than once in a static Plex playlist; removing repeats, and the check that this Plex server restores a repeat's position, each need a confirmation from their preview.
+"""
+details = [
+    "One row per action, server and playlist: a newer preview replaces the older one.",
+    "The row is removed when its action uses it, and expired rows are cleared at the next preview.",
+    "Removing repeats needs **Allow removing repeats from Plex playlists** and a passed server check.",
+]
+written_by = ["playlists"]
+read_by = ["playlists"]
+retention = "Removed when the confirmation is used; it expires one hour after the preview and is cleared at the next preview."
+
+[tables.plex_playlist_repeat_confirmations.columns]
+kind = "Which action the confirmation allows: `remove` (remove repeats from the playlist) or `verify` (check, on a scratch playlist, that re-adding a repeat restores its position)."
+server_scope = "Which Plex server: a 64-character digest of the server's identity and address."
+playlist_key = "The Plex rating key of the playlist: the number Plex gives the playlist on this server."
+confirmation_id = "The confirmation id: a 32-character random part, a dot and a 64-character digest of the plan (97 characters). The random part becomes the change's id in the journal."
+expires_at = "When the confirmation expires, in seconds since 1 January 1970 (UTC): one hour after the preview."
+
+[tables.plex_playlist_repeat_events]
+purpose = """
+The journal of playlist-repeat changes and of the server check that allows them. One entry is either a check (`verify`: a scratch playlist is made, a repeat re-added, its position compared and the scratch playlist deleted) or a removal of repeats from one playlist (`remove`), with its Undo.
+"""
+details = [
+    "A check goes `STARTED`, `SCRATCH_CREATED`, `VERIFY_STEP`, `SCRATCH_DELETE`, then `VERIFIED` or `VERIFY_FAILED`. Only the latest check of a server counts, and only when it restored the order and deleted its scratch playlist.",
+    "A removal goes `STARTED`, `EDIT_STEP` for each entry removed, then `EDITED`; its Undo adds `UNDO_STARTED`, `UNDO_STEP` and `UNDONE`.",
+    "Rows are only ever added: triggers refuse an update, a delete, an event out of order, and a check's event in a removal or the reverse.",
+]
+written_by = ["playlists"]
+read_by = ["playlists"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.plex_playlist_repeat_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+edit_id = "The entry: one check or one removal, 32 hexadecimal characters, taken from the confirmation id."
+event_index = "The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps."
+event_type = "What happened at this step. The check's steps are `SCRATCH_CREATED`, `VERIFY_STEP`, `SCRATCH_DELETE`, `VERIFIED` and `VERIFY_FAILED`; a removal's are `EDIT_STEP` and `EDITED`; `UNDO_STARTED`, `UNDO_STEP` and `UNDONE` record an Undo."
+run_id = "Always the same as `edit_id`: each check or removal is its own batch."
+server_scope = "Which Plex server: a 64-character digest of the server's identity and address, so a check or an Undo applies only to that server."
+payload_document = "The event's message and details as JSON. The `STARTED` event names the kind, `verify` or `remove`."
+occurred_at = "When the event was written, as UTC date and time text, for example `2026-01-31 18:04:05.123456+00:00`."
+
+[tables.plex_playlist_repeat_events.documents.payload_document]
+message = "A one-line account of the event, at most 4,096 characters."
+"details.kind" = "`verify` for a server check, `remove` for a removal of repeats."
+"details.fingerprint" = "A digest of the server, its version and the check method, so a server update needs a new check."
+"details.playlist_key" = "For a removal: the playlist's Plex rating key."
+"details.title" = "For a removal: the playlist's title."
+"details.before" = "For a removal: the playlist's entries before the change, in order."
+"details.removed" = "For a removal: the entries removed."
+"details.source_playlist_key" = "For a check: the playlist whose tracks the scratch playlist copies."
+"details.scratch_title" = "For a check: the scratch playlist's title."
+"details.track_rating_keys" = "For a check: the tracks put in the scratch playlist."
+"details.order_restored" = "On `VERIFIED`: re-adding the repeat put it back at its position."
+"details.scratch_deleted" = "On `VERIFIED`: the scratch playlist was deleted."
+
+[tables.navidrome_scan_state]
+purpose = """
+One row per Navidrome connection records which file journal positions a completed whole-library scan covered. The login and folder mappings can change without changing the server's identity.
+"""
+details = [
+    "A missing row or a row with no proof needs a baseline scan. Acceptance of a request alone cannot cover a write.",
+    "Each journal uses its own sequence. A selective scan alone cannot prove that the whole library was scanned.",
+    "The problem is a fixed category. This table holds no address, user name, folder, sign-in details or raw server reply.",
+]
+written_by = ["media-servers"]
+read_by = ["media-servers"]
+retention = "The next proof replaces the previous one. A downgrade below 0178 drops this derived state and leaves the original file journals intact."
+
+[tables.navidrome_scan_state.columns]
+server_scope = "Digest of the program and normalized server address, as 64 lowercase hexadecimal characters."
+revision = "The version of this row. A scan cannot save an answer if its connection or previous result changed in the meantime."
+starting_positions = "The journal positions when this server was first connected. Switching it off and back on keeps these positions. The first whole scan still needs proof."
+covered_positions = "A JSON object mapping each file journal to the last sequence covered, or empty until the first proof."
+proven_at = "When the whole scan was proven, in UTC seconds since 1970."
+proof_kind = "The proven whole-library scan type, quick or full."
+reread_started_at = "When the writer asked for a full scan of restored folders, in UTC seconds since 1970. A new writer checks for a scan still running before a move. The time expires after ten minutes."
+problem = "The latest reason for waiting, such as a busy server or a scan error."
+next_attempt_at = "Earliest retry time in UTC seconds since 1970."
+
+[tables.media_server_follow_up_events]
+purpose = """
+The journal of follow-ups on JRiver Media Center and Kodi. After BeatNeat renames, moves or rewrites a file, a follow-up brings each connected program's library along: JRiver's entry is pointed at the new file name, or the written file alone is read again, and Kodi scans the new folder and gives the song its rating, plays and last played back. One entry is one follow-up, a batch of at most 25 changes on one program, recorded as a series of events with the exact preview, the values each library entry held just before its change, and the Undo. In 0.8.64 a follow-up also carries a removed duplicate copy's JRiver history to the kept copy, gives it the copy's playlist places, and can remove the copy's old entry.
+"""
+details = [
+    "An entry starts with `STARTED` (the changes waiting, with the file write receipts they follow), then `PREVIEWED` (the exact lines and each entry's values now, under one confirmation).",
+    "Each library entry then gets `ENTRY_BACKUP` (its values read just before the change, read back from here) and `ENTRY_APPLIED`, `ENTRY_REFUSED` or `ENTRY_FAILED`. `STOPPED` marks a pause or a dropped connection; Continue picks up at the first unfinished entry under the same confirmation. `COMPLETED` ends the batch and `CANCELLED` discards what was not sent.",
+    "Undo adds `UNDO_STARTED`, then `ENTRY_UNDONE` or `ENTRY_UNDO_SKIPPED` (the entry was changed in the program since) for each entry, then `UNDONE`.",
+    "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index`, a first event that is not a valid `STARTED` for `jriver` or `kodi`, and a transition the journal does not allow.",
+    "It holds no password or token: the connection is named by a digest of its program and address.",
+]
+written_by = ["media-servers"]
+read_by = ["media-servers", "runs"]
+retention = "Kept for good: the journal is append-only. While a database holds one, it cannot be downgraded below migration 0150."
+
+[tables.media_server_follow_up_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+follow_up_id = "The entry: one follow-up on one program, 32 hexadecimal characters. Every event of the follow-up carries it."
+event_index = "The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps."
+event_type = "What happened at this step: `STARTED`, `PREVIEWED`, `ENTRY_BACKUP`, `ENTRY_APPLIED`, `ENTRY_REFUSED`, `ENTRY_FAILED`, `STOPPED`, `COMPLETED` or `CANCELLED`; `UNDO_STARTED`, `ENTRY_UNDONE`, `ENTRY_UNDO_SKIPPED` and `UNDONE` record an Undo."
+run_id = "Always the same as `follow_up_id`: each follow-up is its own batch."
+server_scope = "Which connection: a 64-character digest of the program (`jriver` or `kodi`) and its address, so a send or an Undo applies only to that library."
+payload_document = "The event's message and details as JSON, at most 64 KB. The `STARTED` event names the program and the waiting changes, `PREVIEWED` holds the exact lines, and each `ENTRY_BACKUP` holds the entry's saved values."
+occurred_at = "When the event was written, as UTC date and time text, for example `2026-01-31 18:04:05.123456+00:00`."
+
+[tables.media_server_follow_up_events.documents.payload_document]
+message = "A one-line account of the event, at most 4,096 characters."
+"details.server" = "On `STARTED`: the program, `jriver` or `kodi`."
+"details.receipts" = "On `STARTED`: the file write receipts the changes follow."
+"details.changes" = "On `STARTED`: the waiting changes, each a moved, renamed or rewritten file."
+"details.confirmation_id" = "On `PREVIEWED`: the confirmation the preview was made under; a send and a Continue must carry the same one."
+"details.expires_at" = "On `PREVIEWED`: when the preview stops being valid for a first send."
+"details.lines" = "On `PREVIEWED`: the exact lines, each naming the file, the library entry, the field, its value now and its new value."
+"details.version" = "On `PREVIEWED`: the program's version and what it supports, as read at the preview."
+
+[tables.media_server_history_copies]
+purpose = """
+One row per read-only copy of a program's ratings and plays: the daily copy (03:00 by default) of JRiver's or a Kodi device's rating, play count and last played for the files in the mapped folders. A carry uses it when the program's own entry is already gone, and the Genre explorer counts plays from it per program.
+"""
+details = [
+    "A copy is `running` while it reads, `stopped` when paused (Continue goes on from its saved position), then `completed` or `failed`.",
+    "A copy belongs to one connection and its ordered file scope; a changed connection or mapping needs a fresh copy.",
+]
+written_by = ["media-servers"]
+read_by = ["media-servers", "analytics"]
+retention = "The newest two completed copies of each connection are kept. When a copy completes, the older completed copies and the failed ones of that connection are removed with their entries; running and paused copies stay."
+
+[tables.media_server_history_copies.columns]
+copy_id = "The copy, 32 hexadecimal characters."
+server = "The program: `jriver` or `kodi`."
+server_scope = "Which connection: a 64-character digest of the program and its address."
+status = "`running`, `stopped` (paused), `completed` or `failed`."
+started_at = "When the copy started, as UTC date and time text."
+finished_at = "When it last ended or paused, as UTC date and time text; empty while it runs."
+entry_count = "How many files the copy holds, counted when it ends."
+library_identity = "JRiver only (0.8.64): the library the copy was taken in, its name and path; a removed copy's carry never uses a copy taken in another library. Empty for Kodi and for copies made before 0.8.64."
+
+[tables.media_server_history_entries]
+purpose = """
+One row per file in a history copy: the program's rating, play count and last played for one file in a mapped folder, with the file's path on this computer and in the program. Files outside the mapped folders are never copied.
+"""
+details = [
+    "A rating is in points from 1 to 10, two per star; an unrated file has none.",
+    "A row goes with its copy (`ON DELETE CASCADE`).",
+]
+written_by = ["media-servers"]
+read_by = ["media-servers", "analytics"]
+retention = "Removed with its copy."
+
+[tables.media_server_history_entries.columns]
+copy_id = "The copy the row belongs to."
+path_key = "The file's path on this computer, normalized for comparison (case and separators); the copy is looked up by it."
+local_path = "The file's path on this computer, through the folder mapping."
+server_path = "The file's path as the program names it, such as a Windows path or an `smb://` address."
+entry_key = "The program's own id for the file: JRiver's file key or Kodi's song id."
+rating = "The rating in points, 1 to 10 (two per star); empty when unrated."
+plays = "How many times the program has played the file."
+last_played = "When the program last played it, as Unix seconds; empty when never."
+
+[tables.media_server_playlist_snapshots]
+purpose = """
+The full order of a JRiver static playlist just before BeatNeat changes it (0.8.64): one row per playlist a follow-up or a playlist repair changes. The list is read back before the change is sent, and Undo rebuilds the playlist exactly from it. The follow-up journal names each row by its id and digest.
+"""
+details = [
+    "A playlist is changed only after its row is written and read back; the row holds the entry keys in order, duplicates included.",
+    "Rows are only ever added: triggers refuse an update or a delete. A downgrade is refused while a row exists.",
+]
+written_by = ["media-servers"]
+read_by = ["media-servers"]
+retention = "Kept for good: Undo needs it."
+
+[tables.media_server_playlist_snapshots.columns]
+snapshot_id = "The row: 32 hexadecimal characters."
+follow_up_id = "The follow-up whose change it backs up (`media_server_follow_up_events`)."
+server_scope = "Which JRiver connection: the same 64-character digest the follow-up journal uses."
+playlist_id = "JRiver's ID of the static playlist."
+playlist_name = "The playlist's name when it was read, at most 1,024 characters."
+key_count = "How many entries the playlist held."
+keys_sha256 = "The SHA-256 digest of the keys in order, checked whenever the list is read."
+keys_document = "The playlist's entry keys in order, as a JSON array of whole numbers."
+taken_at = "When the order was read, as UTC date and time text."

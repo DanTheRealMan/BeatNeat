@@ -1,0 +1,913 @@
+{
+ "source": "provider_cache_entries (provider discogs) of a library database, read-only; the Discogs catalog search's answers (original-album-master-search:v2) and the 0.7.11 master tracklists (master-tracklist:v1). Public catalog data; no credential.",
+ "master_searches": {
+  "patti_page_tennessee_waltz": {
+   "retrieved_at": "2026-09-30 23:06:13.991208",
+   "matches": [
+    {
+     "album": "The Tennessee Waltz / All My Love",
+     "album_id": "discogs-master-1471463",
+     "artist": "Patti Page",
+     "date": "1950",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-1471463-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/1471463",
+     "verified": false
+    },
+    {
+     "album": "Boogie Woogie Santa Claus / The Tennessee Waltz",
+     "album_id": "discogs-master-275578",
+     "artist": "Patti Page",
+     "date": "1950",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-275578-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/275578",
+     "verified": false
+    },
+    {
+     "album": "The Tennessee Waltz / Long Long Ago",
+     "album_id": "discogs-master-410932",
+     "artist": "Patti Page",
+     "date": "1950",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-410932-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/410932",
+     "verified": false
+    },
+    {
+     "album": "The Tennessee Waltz",
+     "album_id": "discogs-master-566910",
+     "artist": "Patti Page",
+     "date": "1952",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-566910-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/566910",
+     "verified": false
+    },
+    {
+     "album": "That Singing Rage",
+     "album_id": "discogs-master-1764556",
+     "artist": "Patti Page",
+     "date": "1956",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-1764556-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/1764556",
+     "verified": false
+    },
+    {
+     "album": "Tennessee Waltz",
+     "album_id": "discogs-master-3765645",
+     "artist": "Patti Page",
+     "date": "1966",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-3765645-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/3765645",
+     "verified": false
+    },
+    {
+     "album": "Tennessee Waltz",
+     "album_id": "discogs-master-1711568",
+     "artist": "Patti Page",
+     "date": "1967",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-1711568-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/1711568",
+     "verified": false
+    },
+    {
+     "album": "Tennessee Waltz",
+     "album_id": "discogs-master-3981025",
+     "artist": "Patti Page",
+     "date": "1968",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-3981025-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/3981025",
+     "verified": false
+    },
+    {
+     "album": "Changing Partners / The Tennessee Waltz",
+     "album_id": "discogs-master-3537197",
+     "artist": "Patti Page",
+     "date": "1980",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-3537197-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/3537197",
+     "verified": false
+    },
+    {
+     "album": "Tennessee Waltz / My Man Friday",
+     "album_id": "discogs-master-1101787",
+     "artist": "Patti Page",
+     "date": "1982",
+     "duration": null,
+     "kind": "single",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-1101787-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/1101787",
+     "verified": false
+    },
+    {
+     "album": "Brand New Tennessee Waltz",
+     "album_id": "discogs-master-2596574",
+     "artist": "Patti Page",
+     "date": "2000",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-2596574-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/2596574",
+     "verified": false
+    },
+    {
+     "album": "The Tennessee Waltz / I Went To Your Wedding",
+     "album_id": "discogs-master-1075803",
+     "artist": "Patti Page",
+     "date": null,
+     "duration": null,
+     "kind": "single",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-1075803-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/1075803",
+     "verified": false
+    },
+    {
+     "album": "The Tennessee Waltz / With My Eyes Wide Open I'm Dreaming",
+     "album_id": "discogs-master-572427",
+     "artist": "Patti Page",
+     "date": null,
+     "duration": null,
+     "kind": "single",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-572427-tennessee waltz",
+     "title": "Tennessee Waltz",
+     "url": "https://www.discogs.com/master/572427",
+     "verified": false
+    }
+   ]
+  },
+  "little_willie_foster_crying_the_blues": {
+   "retrieved_at": "2026-09-30 11:18:58.826460",
+   "matches": [
+    {
+     "album": "Crying The Blues / Little Girl",
+     "album_id": "discogs-master-1324501",
+     "artist": "Little Willie Foster",
+     "date": "1957",
+     "duration": 160000,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-track-1324501-a",
+     "title": "Crying the Blues",
+     "url": "https://www.discogs.com/master/1324501",
+     "verified": true
+    }
+   ]
+  },
+  "june_valli_crying_in_the_chapel": {
+   "retrieved_at": "2026-10-01 09:05:51.319289",
+   "matches": [
+    {
+     "album": "Crying In The Chapel / Love Every Moment You Live",
+     "album_id": "discogs-master-1069271",
+     "artist": "June Valli",
+     "date": "1953",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-track-1069271-a",
+     "title": "Crying in the Chapel",
+     "url": "https://www.discogs.com/master/1069271",
+     "verified": true
+    }
+   ]
+  },
+  "johnnie_ray_cry": {
+   "retrieved_at": "2026-09-30 23:35:19.057945",
+   "matches": [
+    {
+     "album": "Cry / The Little White Cloud That Cried",
+     "album_id": "discogs-master-1386725",
+     "artist": "Johnnie Ray",
+     "date": "1954",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-track-1386725-a1",
+     "title": "Cry",
+     "url": "https://www.discogs.com/master/1386725",
+     "verified": true
+    },
+    {
+     "album": "Walking And Crying",
+     "album_id": "discogs-master-516829",
+     "artist": "Johnnie Ray",
+     "date": "1957",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-track-516829-b1",
+     "title": "Cry",
+     "url": "https://www.discogs.com/master/516829",
+     "verified": true
+    },
+    {
+     "album": "Mr Emotion",
+     "album_id": "discogs-master-2081206",
+     "artist": "Johnnie Ray",
+     "date": "1957",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-2081206-cry",
+     "title": "Cry",
+     "url": "https://www.discogs.com/master/2081206",
+     "verified": false
+    },
+    {
+     "album": "Cry",
+     "album_id": "discogs-master-728150",
+     "artist": "Johnnie Ray",
+     "date": "1962",
+     "duration": null,
+     "kind": "single",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-728150-cry",
+     "title": "Cry",
+     "url": "https://www.discogs.com/master/728150",
+     "verified": false
+    },
+    {
+     "album": "Cry",
+     "album_id": "discogs-master-728136",
+     "artist": "Johnnie Ray",
+     "date": "1981",
+     "duration": null,
+     "kind": "single",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-728136-cry",
+     "title": "Cry",
+     "url": "https://www.discogs.com/master/728136",
+     "verified": false
+    },
+    {
+     "album": "Yesterday, Today & Tomorrow",
+     "album_id": "discogs-master-1106276",
+     "artist": "Johnnie Ray",
+     "date": null,
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-1106276-cry",
+     "title": "Cry",
+     "url": "https://www.discogs.com/master/1106276",
+     "verified": false
+    }
+   ]
+  },
+  "patti_page_old_cape_cod": {
+   "retrieved_at": "2026-09-30 05:27:20.690066",
+   "matches": [
+    {
+     "album": "Old Cape Cod / Wondering",
+     "album_id": "discogs-master-239326",
+     "artist": "Patti Page",
+     "date": "1957",
+     "duration": null,
+     "kind": "single",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-239326-old cape cod",
+     "title": "Old Cape Cod",
+     "url": "https://www.discogs.com/master/239326",
+     "verified": false
+    },
+    {
+     "album": "Old Cape Cod",
+     "album_id": "discogs-master-821310",
+     "artist": "Patti Page",
+     "date": null,
+     "duration": null,
+     "kind": "single",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-821310-old cape cod",
+     "title": "Old Cape Cod",
+     "url": "https://www.discogs.com/master/821310",
+     "verified": false
+    },
+    {
+     "album": "Patti Page On Tour",
+     "album_id": "discogs-master-2830856",
+     "artist": "Patti Page",
+     "date": null,
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-track-2830856-b6",
+     "title": "Old Cape Cod",
+     "url": "https://www.discogs.com/master/2830856",
+     "verified": true
+    }
+   ]
+  },
+  "de_castro_sisters_teach_me_tonight": {
+   "retrieved_at": "2026-10-01 10:15:00.087973",
+   "matches": [
+    {
+     "album": "It's Love / Teach Me Tonight",
+     "album_id": "discogs-master-247103",
+     "artist": "The De Castro Sisters",
+     "date": "1954",
+     "duration": 165000,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-track-247103-b",
+     "title": "Teach Me Tonight",
+     "url": "https://www.discogs.com/master/247103",
+     "verified": true
+    },
+    {
+     "album": "Before The Next Teardrop Falls / Teach Me Tonight",
+     "album_id": "discogs-master-1580491",
+     "artist": "The De Castro Sisters",
+     "date": "1976",
+     "duration": null,
+     "kind": "single",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-1580491-teach me tonight",
+     "title": "Teach Me Tonight",
+     "url": "https://www.discogs.com/master/1580491",
+     "verified": false
+    }
+   ]
+  },
+  "jack_scott_my_true_love": {
+   "retrieved_at": "2026-09-27 22:09:32.088750",
+   "matches": [
+    {
+     "album": "Leroy / My True Love",
+     "album_id": "discogs-master-209866",
+     "artist": "Jack Scott",
+     "date": "1958",
+     "duration": null,
+     "kind": "single",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-209866-my true love",
+     "title": "My True Love",
+     "url": "https://www.discogs.com/master/209866",
+     "verified": false
+    },
+    {
+     "album": "Jack Scott",
+     "album_id": "discogs-master-581464",
+     "artist": "Jack Scott",
+     "date": "1958",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-track-581464-b3",
+     "title": "My True Love",
+     "url": "https://www.discogs.com/master/581464",
+     "verified": true
+    },
+    {
+     "album": "Burning Bridges",
+     "album_id": "discogs-master-396988",
+     "artist": "Jack Scott",
+     "date": "1964",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-396988-my true love",
+     "title": "My True Love",
+     "url": "https://www.discogs.com/master/396988",
+     "verified": false
+    },
+    {
+     "album": "Jack Scott",
+     "album_id": "discogs-master-428241",
+     "artist": "Jack Scott",
+     "date": "1975",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-428241-my true love",
+     "title": "My True Love",
+     "url": "https://www.discogs.com/master/428241",
+     "verified": false
+    },
+    {
+     "album": "The Legendary Jack Scott",
+     "album_id": "discogs-master-1107970",
+     "artist": "Jack Scott",
+     "date": "1982",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-1107970-my true love",
+     "title": "My True Love",
+     "url": "https://www.discogs.com/master/1107970",
+     "verified": false
+    },
+    {
+     "album": "\"Live\" 1961",
+     "album_id": "discogs-master-1753757",
+     "artist": "Jack Scott",
+     "date": "1991",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-1753757-my true love",
+     "title": "My True Love",
+     "url": "https://www.discogs.com/master/1753757",
+     "verified": false
+    },
+    {
+     "album": "My True Love / Goodbye Baby",
+     "album_id": "discogs-master-1184714",
+     "artist": "Jack Scott",
+     "date": null,
+     "duration": null,
+     "kind": "single",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-1184714-my true love",
+     "title": "My True Love",
+     "url": "https://www.discogs.com/master/1184714",
+     "verified": false
+    }
+   ]
+  },
+  "rusty_draper_shifting_whispering_sands": {
+   "retrieved_at": "2026-09-29 19:27:18.399475",
+   "matches": [
+    {
+     "album": "The Shifting, Whispering Sands",
+     "album_id": "discogs-master-845341",
+     "artist": "Rusty Draper",
+     "date": "1955",
+     "duration": 159000,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-track-845341-a",
+     "title": "The Shifting, Whispering Sands",
+     "url": "https://www.discogs.com/master/845341",
+     "verified": true
+    },
+    {
+     "album": "No Help Wanted",
+     "album_id": "discogs-master-3365266",
+     "artist": "Rusty Draper",
+     "date": "1957",
+     "duration": 159000,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-track-3365266-b",
+     "title": "The Shifting, Whispering Sands",
+     "url": "https://www.discogs.com/master/3365266",
+     "verified": true
+    },
+    {
+     "album": "Songs By Rusty Draper",
+     "album_id": "discogs-master-932139",
+     "artist": "Rusty Draper",
+     "date": "1957",
+     "duration": null,
+     "kind": "album",
+     "performer": true,
+     "provider": "discogs",
+     "provider_name": "Discogs",
+     "song": "discogs-master-932139-the shifting whispering sands",
+     "title": "The Shifting, Whispering Sands",
+     "url": "https://www.discogs.com/master/932139",
+     "verified": false
+    }
+   ]
+  }
+ },
+ "master_tracklists": {
+  "1069271": [
+   [
+    "A",
+    "Crying In The Chapel",
+    null
+   ],
+   [
+    "B",
+    "Love Every Moment You Live",
+    null
+   ]
+  ],
+  "1324501": [
+   [
+    "A",
+    "Crying The Blues",
+    160000
+   ],
+   [
+    "B",
+    "Little Girl",
+    151000
+   ]
+  ],
+  "1386725": [
+   [
+    "A1",
+    "Cry",
+    null
+   ],
+   [
+    "A2",
+    "The Little White Cloud That Cried",
+    null
+   ],
+   [
+    "B1",
+    "Walkin' My Baby Back Home",
+    null
+   ],
+   [
+    "B2",
+    "Don't Blame Me",
+    null
+   ]
+  ],
+  "1471463": [
+   [
+    "A",
+    "The Tennessee Waltz",
+    183000
+   ],
+   [
+    "B",
+    "All My Love",
+    193000
+   ]
+  ],
+  "247103": [
+   [
+    "A",
+    "It's Love",
+    145000
+   ],
+   [
+    "B",
+    "Teach Me Tonight",
+    165000
+   ]
+  ],
+  "275578": [
+   [
+    "A",
+    "Boogie Woogie Santa Claus",
+    null
+   ],
+   [
+    "B",
+    "The Tennessee Waltz",
+    null
+   ]
+  ],
+  "2830856": [
+   [
+    "A1",
+    "Blue Hawaii",
+    null
+   ],
+   [
+    "A2",
+    "A Foggy Day",
+    null
+   ],
+   [
+    "A3",
+    "Too-Ra-Loo-Ra-Loo-Ral",
+    null
+   ],
+   [
+    "A4",
+    "Under Paris Skies",
+    null
+   ],
+   [
+    "A5",
+    "April In Paris",
+    null
+   ],
+   [
+    "A6",
+    "Autumn In Rome",
+    null
+   ],
+   [
+    "B1",
+    "South Of The Border (Down Mexico Way)",
+    null
+   ],
+   [
+    "B2",
+    "Stars Fell On Alabama",
+    null
+   ],
+   [
+    "B3",
+    "Basin Street Blues",
+    null
+   ],
+   [
+    "B4",
+    "Way Down Yonder In New Orleans",
+    null
+   ],
+   [
+    "B5",
+    "Route 66",
+    null
+   ],
+   [
+    "B6",
+    "Old Cape Cod",
+    null
+   ]
+  ],
+  "3365266": [
+   [
+    "A",
+    "No Help Wanted",
+    132000
+   ],
+   [
+    "B",
+    "The Shifting, Whispering Sands",
+    159000
+   ]
+  ],
+  "396988": [
+   [
+    "A1",
+    "Burning Bridges",
+    null
+   ],
+   [
+    "A2",
+    "Oh Little One",
+    null
+   ],
+   [
+    "A3",
+    "A Little Feeling (Called Love)",
+    null
+   ],
+   [
+    "A4",
+    "My Dream Come True",
+    null
+   ],
+   [
+    "A5",
+    "All I See Is Blue",
+    null
+   ],
+   [
+    "A6",
+    "Laugh And The World Laughs With You",
+    null
+   ],
+   [
+    "B1",
+    "What In The World's Come Over You",
+    null
+   ],
+   [
+    "B2",
+    "Cool Water",
+    null
+   ],
+   [
+    "B3",
+    "It Only Happened Yesterday",
+    null
+   ],
+   [
+    "B4",
+    "Steps 1 And 2",
+    null
+   ],
+   [
+    "B5",
+    "Is There Something On Your Mind",
+    null
+   ],
+   [
+    "B6",
+    "Patsy",
+    null
+   ]
+  ],
+  "410932": [
+   [
+    "A",
+    "The Tennessee Waltz",
+    null
+   ],
+   [
+    "B",
+    "Long Long Ago",
+    null
+   ]
+  ],
+  "516829": [
+   [
+    "A1",
+    "Just Walking In The Rain",
+    null
+   ],
+   [
+    "A2",
+    "The Little White Cloud That Cried",
+    null
+   ],
+   [
+    "B1",
+    "Cry",
+    null
+   ],
+   [
+    "B2",
+    "Walking My Baby Back Home",
+    null
+   ]
+  ],
+  "581464": [
+   [
+    "A1",
+    "Save My Soul",
+    null
+   ],
+   [
+    "A2",
+    "With Your Love",
+    null
+   ],
+   [
+    "A3",
+    "Leroy",
+    null
+   ],
+   [
+    "A4",
+    "No One Will Ever Know",
+    null
+   ],
+   [
+    "A5",
+    "Geraldine",
+    null
+   ],
+   [
+    "A6",
+    "I Can't Help It",
+    null
+   ],
+   [
+    "B1",
+    "Indiana Waltz",
+    null
+   ],
+   [
+    "B2",
+    "Midgie",
+    null
+   ],
+   [
+    "B3",
+    "My True Love",
+    null
+   ],
+   [
+    "B4",
+    "The Way I Walk",
+    null
+   ],
+   [
+    "B5",
+    "I'm Dreaming Of You",
+    null
+   ],
+   [
+    "B6",
+    "Goodbye Baby",
+    null
+   ]
+  ],
+  "845341": [
+   [
+    "A",
+    "The Shifting, Whispering Sands",
+    159000
+   ],
+   [
+    "B",
+    "Time",
+    135000
+   ]
+  ]
+ }
+}

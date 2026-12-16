@@ -1,0 +1,440 @@
+"""Route allowed desktop tool operations to the verified automation writer.
+
+0.8.61 (Pause, Continue and Cancel; no Stop): a local job's stop request (its ``is_cancelled``
+answering True) pauses the server's run, so its progress is kept for Continue; only a job whose
+token says its Cancel discards the work (``discard_requested``) cancels the run
+(``server_control``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from inspect import signature
+from typing import TYPE_CHECKING, Any, Final
+
+from beatneat.automation.desktop_server import (
+    LONG_PREVIEW_TIMEOUT_SECONDS,
+    DesktopRunUnconfirmed,
+    DesktopServer,
+    DesktopServerUnavailable,
+)
+from beatneat.ui.action_availability import read_only_reason
+from beatneat.ui.service_task import Progress
+
+if TYPE_CHECKING:
+    from beatneat.automation.service import AutomationService
+    from beatneat.db.writer_lease import LeaseHolder
+    from beatneat.ui.writer_lease_controller import WriterLeaseController
+
+_OPERATIONS: Final = {
+    "preview_truncated_frame_repair": "audio.repair_truncated_frames.preview",
+    "execute_truncated_frame_repair": "audio.repair_truncated_frames.execute",
+    "undo_truncated_frame_repair": "audio.repair.undo",
+    "preview_duration_header_repair": "audio.repair_duration_header.preview",
+    "execute_duration_header_repair": "audio.repair_duration_header.execute",
+    "preview_flac_rebuild": "audio.rebuild_flac.preview",
+    "execute_flac_rebuild": "audio.rebuild_flac.execute",
+    "preview_mp4_container_repair": "audio.repair_mp4_container.preview",
+    "execute_mp4_container_repair": "audio.repair_mp4_container.execute",
+    "undo_lossless_repairs": "audio.lossless_repairs.undo",
+    "preview_backup_replacement": "audio.replace_from_backup.preview",
+    "execute_backup_replacement": "audio.replace_from_backup.execute",
+    "preview_artist_name_unify": "library.artist_names.unify.preview",
+    "execute_artist_name_unify": "library.artist_names.unify.execute",
+    "undo_artist_name_unify": "library.artist_names.unify.undo",
+    "set_artist_name_override": "library.artist_names.overrides.set",
+    "remove_artist_name_override": "library.artist_names.overrides.remove",
+    "preview_release_id_repair": "library.release_ids.repair.preview",
+    "execute_release_id_repair": "library.release_ids.repair.execute",
+    "undo_release_id_repair": "library.release_ids.repair.undo",
+    "preview_credits_repair": "library.credits.repair.preview",
+    "execute_credits_repair": "library.credits.repair.execute",
+    "undo_credits_repair": "library.credits.repair.undo",
+    "preview_comment_frames_repair": "library.comment_frames.repair.preview",
+    "execute_comment_frames_repair": "library.comment_frames.repair.execute",
+    "undo_comment_frames_repair": "library.comment_frames.repair.undo",
+    "preview_content_mismatch_rename": "library.content_mismatch.rename.preview",
+    "execute_content_mismatch_rename": "library.content_mismatch.rename.execute",
+    "undo_content_mismatch_rename": "library.content_mismatch.rename.undo",
+    "preview_plex_artist_repair": "plex.artists.repair.preview",
+    "execute_plex_artist_repair": "plex.artists.repair.execute",
+    "undo_plex_artist_repair": "plex.artists.repair.undo",
+    "preview_plex_artist_merge": "plex.artists.merge.preview",
+    "execute_plex_artist_merge": "plex.artists.merge.execute",
+    "execute_plex_playlist_repeats": "plex.playlists.repeats.execute",
+    "preview_plex_album_consolidation": "plex.album_duplicates.consolidate.preview",
+    "execute_plex_album_consolidation": "plex.album_duplicates.consolidate.execute",
+    "preview_plex_various_artists_splits_repair": "plex.various_artists_splits.repair.preview",
+    "execute_plex_various_artists_splits_repair": "plex.various_artists_splits.repair.execute",
+    "preview_folder_art_quarantine": "library.folder_art.quarantine.preview",
+    "execute_folder_art_quarantine": "library.folder_art.quarantine.execute",
+    "restore_folder_art": "library.folder_art.restore",
+    "preview_plex_folder_art_repair": "plex.folder_art.repair.preview",
+    "execute_plex_folder_art_repair": "plex.folder_art.repair.execute",
+    "preview_cover_only": "artwork.cover_only.preview",
+    "execute_cover_only_batch": "artwork.cover_only_batch.execute",
+    "undo_artwork": "artwork.undo",
+    "record_reviewer_decision": "review.decisions.record",
+    "revoke_reviewer_decision": "review.decisions.revoke",
+    "preview_duplicate_copies_removal": "library.duplicates.remove.preview",
+    "execute_duplicate_copies_removal": "library.duplicates.remove.execute",
+    "restore_duplicate_copies": "library.duplicates.restore",
+    # 0.8.63: approvals a failed Apply marked as used (ui/rolled_back_approvals_tool.py).
+    "preview_rolled_back_approvals": "review.rolled_back_approvals.preview",
+    "execute_rolled_back_approvals": "review.rolled_back_approvals.execute",
+    "undo_rolled_back_approvals": "review.rolled_back_approvals.undo",
+    "preview_duplicate_removal_playlist_repair": "plex.playlists.duplicate_removals.repair.preview",
+    "execute_duplicate_removal_playlist_repair": "plex.playlists.duplicate_removals.repair.execute",
+}
+
+_INVOKE: Final = frozenset(
+    {
+        "plex.nfo.audit",
+        "plex.nfo.preview",
+        "plex.nfo.execute",
+        "plex.nfo.undo",
+        "plex.playlists.repeats.audit",
+        "plex.playlists.repeats.preview",
+        "plex.playlists.repeats.prepare",
+        "plex.playlists.repeats.execute",
+        "plex.playlists.repeats.undo",
+        "plex.playlists.repeats.verify.preview",
+        "plex.playlists.repeats.verify.execute",
+        "plex.playlists.repeats.history",
+        "plex.playlists.recipes.list",
+        "plex.playlists.recipes.save",
+        "plex.playlists.recipes.delete.preview",
+        "plex.playlists.recipes.delete",
+        "plex.playlists.recipes.preview",
+        "plex.playlists.recipes.execute",
+        "plex.playlists.recipes.undo",
+        "plex.playlists.tags.read",
+        "operations.runs.get",
+        "operations.runs.pause",
+        "operations.runs.cancel",
+        "operations.runs.resume",
+        "media_servers.kodi.album_covers.check",
+        "media_servers.kodi.album_covers.preview",
+        "media_servers.kodi.album_covers.execute",
+        "media_servers.kodi.album_covers.undo",
+        "media_servers.kodi.album_covers.group.preview",
+        "media_servers.kodi.album_covers.group.execute",
+        "media_servers.kodi.album_covers.group.undo.preview",
+        "media_servers.kodi.album_covers.group.undo.execute",
+        "media_servers.kodi.album_covers.scan.preview",
+        "history.sidecar_settlement.preview",
+        "history.sidecar_settlement.execute",
+        "history.sidecar_settlement.undo",
+        "media_servers.kodi.playlists.repair.preview",
+        "media_servers.kodi.playlists.repair.execute",
+        "library.playlists.catch_up.undo",
+        "media_servers.refresh.preview",
+        "media_servers.refresh",
+        "library.integrity_audit",
+        "library.convert_formats.plan",
+        "library.convert_formats.preview",
+        "library.convert_formats.undo",
+        "library.tags.inspect",
+        "library.tags.preview",
+        "library.tags.names.preview",
+        "library.tags.import.preview",
+        "library.tags.apply",
+        "library.tags.batch.preview",
+        "library.tags.batch.items",
+        "library.tags.batch.apply",
+        "library.tags.undo",
+        "library.saved_views.save",
+        "library.saved_views.delete",
+        "library.leveling.plan",
+        "library.leveling.preview",
+        "library.leveling.undo",
+        "library.tempo_key.preview",
+        "library.tempo_key.execute",
+        "library.tempo_key.batch.plan",
+        "library.tempo_key.batch.results",
+        "library.tempo_key.batch.preview",
+        "library.mood.help",
+        "library.mood.preview",
+        "library.mood.execute",
+        "library.mood.batch.plan",
+        "library.mood.batch.results",
+        "review.undo",
+        "review.decisions.batch.preview",
+        "review.decisions.batch.record",
+    }
+)
+_PLAYLIST_RECIPE_RUNS: Final = frozenset(
+    f"plex.playlists.recipes.{action}"
+    for action in ("preview", "execute", "undo", "delete.preview", "delete")
+)
+
+# Each repeat edit reads the exact playlist order before and after a Plex write.
+_PLEX_REPEAT_TIMEOUT_SECONDS: Final = 900.0
+_LONG_PLEX_REPEAT_CALLS: Final = frozenset(
+    {
+        "plex.playlists.repeats.preview",
+        "plex.playlists.repeats.prepare",
+        "plex.playlists.repeats.execute",
+        "plex.playlists.repeats.undo",
+        "plex.playlists.repeats.verify.preview",
+        "plex.playlists.repeats.verify.execute",
+    }
+)
+
+_SUBMIT_RUNS: Final = frozenset(
+    {
+        "media_servers.kodi.album_covers.scan",
+        "library.convert_formats.execute",
+        "library.leveling.measure",
+        "library.leveling.execute",
+        "library.tempo_key.batch.measure",
+        "library.tempo_key.batch.execute",
+        "library.mood.batch.measure",
+        "library.tags.batch.preview",
+        "library.tags.batch.apply",
+        "library.saved_views.export",
+    }
+)
+_WRITE_METHODS: Final = (
+    "preview_",
+    "execute_",
+    "restore_",
+    "undo_",
+    "set_",
+    "remove_",
+    "record_",
+    "revoke_",
+)
+
+
+class ToolServerService:
+    """Present the tool adapter's existing calls while the local database stays read-only.
+
+    Preview and Apply use this same instance. A different lease, even on the same port,
+    is refused by the DesktopServer client. Unmapped writes never fall back to the desktop.
+    """
+
+    writes_via_server: Final = True
+
+    def __init__(self, local: AutomationService, server: DesktopServer) -> None:
+        self._local = local
+        self._server = server
+
+    def invoke(
+        self, operation: str, arguments: Mapping[str, Any], *, controls: Any = None
+    ) -> dict[str, Any]:
+        if operation not in _INVOKE:
+            raise DesktopServerUnavailable(read_only_reason("run this action"))
+        if operation.startswith("media_servers.kodi.album_covers.group."):
+            if controls is not None:
+                return self._server.run_operation(
+                    operation,
+                    arguments,
+                    progress=controls.progress,
+                    control=lambda: server_control(controls.is_cancelled),
+                )
+            return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
+        if operation == "media_servers.kodi.album_covers.scan.preview":
+            return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
+        if operation in _LONG_PLEX_REPEAT_CALLS or (
+            operation == "plex.playlists.repeats.audit"
+            and arguments.get("playlist_key") is not None
+        ):
+            return self._server.call(operation, arguments, timeout=_PLEX_REPEAT_TIMEOUT_SECONDS)
+        return self._server.call(operation, arguments)
+
+    def follow_playlist_recipe(
+        self,
+        operation: str,
+        arguments: Mapping[str, Any],
+        *,
+        progress: Progress,
+        control: Callable[[], str | None],
+        on_document: Callable[[Mapping[str, Any]], None],
+        reconnect_while: Callable[[], bool],
+    ) -> dict[str, Any]:
+        if operation not in _PLAYLIST_RECIPE_RUNS:
+            raise DesktopServerUnavailable(read_only_reason("run this playlist action"))
+        try:
+            return self._server.run_operation(
+                operation,
+                arguments,
+                progress=progress,
+                control=control,
+                on_document=on_document,
+                reconnect_while=reconnect_while,
+            )
+        except DesktopRunUnconfirmed:
+            confirmation = arguments.get("confirmation_id")
+            if (
+                operation == "plex.playlists.recipes.execute"
+                and isinstance(confirmation, str)
+                and reconnect_while()
+            ):
+                # The signed confirmation's nonce is the exact playlist journal ID.
+                change_id = confirmation.split(".", 1)[0]
+                try:
+                    history = self._server.call(
+                        "plex.playlists.recipes.list", {"include_targets": False}
+                    )
+                except DesktopServerUnavailable:
+                    history = {}
+                if any(
+                    isinstance(item, Mapping)
+                    and item.get("id") == change_id
+                    and item.get("state") == "EDITED"
+                    for item in history.get("changes", ())
+                ):
+                    return {"status": "applied", "change_id": change_id}
+            raise
+
+    def __getattr__(self, name: str) -> Any:
+        operation = _OPERATIONS.get(name)
+        if operation is None:
+            if name.startswith(_WRITE_METHODS):
+                raise DesktopServerUnavailable(read_only_reason("run this action"))
+            return getattr(self._local, name)
+        local_method = getattr(self._local, name)
+
+        def routed(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            from fastapi.encoders import jsonable_encoder
+
+            arguments = signature(local_method).bind(*args, **kwargs).arguments
+            if any(key.startswith("_") for key in arguments):
+                raise DesktopServerUnavailable(read_only_reason("run this action"))
+            progress: Progress | None = arguments.pop("progress", None)
+            control: Callable[[], bool] | None = arguments.pop("is_cancelled", None)
+            # These are local presentation controls. The server validates recovery capacity
+            # for every preview, and records API transport for its own run.
+            arguments.pop("recovery_capacity", None)
+            arguments.pop("transport", None)
+            encoded: dict[str, Any] = jsonable_encoder(arguments)
+            if progress is not None:
+                from beatneat.automation.runs import RUN_SPECS
+
+                # Existing cover jobs return a run of their own. Other operations with a
+                # running progress contract use the same run surface as Plex Sync.
+                if operation in RUN_SPECS and operation != "artwork.cover_only_batch.execute":
+                    return self._server.run_operation(
+                        operation,
+                        encoded,
+                        progress=progress,
+                        control=lambda: server_control(control),
+                    )
+            if operation == "library.duplicates.remove.preview":
+                # The exact preview can read every static Plex playlist for memberships.
+                return self._server.call(operation, encoded, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
+            return self._server.call(operation, encoded)
+
+        return routed
+
+    def stop_operation_run(self, run_id: str) -> dict[str, Any]:
+        """0.8.61: the deprecated Stop is Pause."""
+
+        return self.pause_operation_run(run_id)
+
+    def submit_operation_run(
+        self,
+        operation: str,
+        arguments: Mapping[str, Any] | None = None,
+        *,
+        transport: str = "desktop",
+    ) -> dict[str, Any]:
+        if operation not in _SUBMIT_RUNS:
+            raise DesktopServerUnavailable(read_only_reason("run this job"))
+        return self._server.submit(operation, arguments or {})
+
+    def get_operation_run(
+        self,
+        run_id: str,
+        *,
+        items_offset: int = 0,
+        items_limit: int = 0,
+        wait_seconds: float = 0.0,
+    ) -> dict[str, Any]:
+        return self._server.get(
+            run_id, items_offset=items_offset, items_limit=items_limit, wait_seconds=wait_seconds
+        )
+
+    def pause_operation_run(self, run_id: str) -> dict[str, Any]:
+        return self._server.control(run_id, "pause")
+
+    def cancel_operation_run(self, run_id: str) -> dict[str, Any]:
+        return self._server.control(run_id, "cancel")
+
+    def resume_operation_run(
+        self, run_id: str, *, arguments: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        return self._server.resume(run_id, arguments)
+
+    def list_operation_runs(self, *, operation: str, limit: int = 50) -> dict[str, Any]:
+        if operation not in _SUBMIT_RUNS:
+            raise DesktopServerUnavailable(read_only_reason("run this job"))
+        return self._server.list(operation=operation, limit=limit)
+
+
+type ToolService = AutomationService | ToolServerService
+
+
+@dataclass(frozen=True, slots=True)
+class ToolWriteRoute:
+    """Use the same writer for a dialog's preview and confirmed Apply."""
+
+    lease: WriterLeaseController | None
+    holder: LeaseHolder | None
+
+    @classmethod
+    def begin(
+        cls, lease: WriterLeaseController | None, show: Callable[[str], None]
+    ) -> ToolWriteRoute | None:
+        holder = lease.tool_server_holder() if lease is not None else None
+        if holder is None and lease is not None and lease.change_refused(show):
+            return None
+        return cls(lease, holder)
+
+    def connect_server(self) -> DesktopServer | None:
+        if self.lease is None or self.holder is None:
+            return None
+        server = self.lease.connect_tool_server(expected_holder=self.holder)
+        if server is None:
+            raise DesktopServerUnavailable("The database writer changed. Review the action again.")
+        return server
+
+    def service(self, local: AutomationService) -> ToolService:
+        server = self.connect_server()
+        return local if server is None else ToolServerService(local, server)
+
+    def preview(
+        self, local: AutomationService, read_plan: Callable[[ToolService], dict[str, Any]]
+    ) -> ToolWritePreview:
+        service = self.service(local)
+        return ToolWritePreview(self, service, read_plan(service))
+
+    def allows_apply(self, show: Callable[[str], None]) -> bool:
+        if self.lease is None:
+            return True
+        if self.holder is None:
+            return not self.lease.change_refused(show)
+        if self.lease.tool_server_holder() != self.holder:
+            show("The database writer changed. Preview again.")
+            return False
+        return True
+
+
+@dataclass(frozen=True, slots=True)
+class ToolWritePreview:
+    route: ToolWriteRoute
+    service: ToolService
+    data: dict[str, Any]
+
+
+def server_control(is_cancelled: Callable[[], bool] | None) -> str | None:
+    """0.8.61: the server run's control for a local job's stop request: "pause" (the run keeps
+    its progress for Continue) unless the job's token says its Cancel discards the work
+    (``discard_requested``), then "cancel"; None while nothing was asked."""
+
+    if is_cancelled is None or not is_cancelled():
+        return None
+    token = getattr(is_cancelled, "__self__", None)
+    return "cancel" if getattr(token, "discard_requested", False) is True else "pause"

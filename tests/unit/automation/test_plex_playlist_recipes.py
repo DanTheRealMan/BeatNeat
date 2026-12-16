@@ -1,0 +1,1228 @@
+"""Playlist previews, ordered writes, recovery, and rule scope use synthetic data."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+import threading
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from mcp import Client
+from mutagen.id3 import ID3, TBPM, TKEY, TMOO
+from pydantic import ValidationError
+from sqlalchemy import event, insert, select, update
+
+from beatneat.application.metadata_mutation import capture_source_identity
+from beatneat.application.plex_integration import (
+    PlexIntegrationError,
+    PlexPathMapper,
+    PlexPlaylist,
+    PlexPlaylistItem,
+    PlexTrack,
+)
+from beatneat.application.plex_playlist_selection import select_playlist_tracks
+from beatneat.application.uat_seed import seed_synthetic_uat
+from beatneat.audio.mood_profile import MOOD_PROFILE
+from beatneat.automation.api import create_api_app
+from beatneat.automation.mcp_server import create_mcp_server
+from beatneat.automation.plex_playlist_recipes import PlexPlaylistRecipes
+from beatneat.automation.service import AutomationService
+from beatneat.cli import main
+from beatneat.config import AppPaths
+from beatneat.db.inventory_scope import normalize_path
+from beatneat.db.models import InventoryRecordModel, TrackMoodObservationModel
+from beatneat.db.mood_observations import MoodObservations
+from beatneat.db.repositories import InventoryRepository
+from beatneat.domain.library import InventoryFilter, LibraryBrowse
+from beatneat.domain.mood_measurements import AxisReading, MoodReading
+from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput, PlaylistRule
+
+
+class LocalPlex:
+    server_url = "https://plex.example.test"
+
+    def __init__(self, mapper: PlexPathMapper, paths: list[Path]) -> None:
+        self.by_path = {
+            mapper.to_plex(path): PlexTrack(
+                str(index), mapper.to_plex(path), path.stem, "Wide Sky", None, None, False
+            )
+            for index, path in enumerate(paths, start=101)
+        }
+        self.lists: dict[str, tuple[str, list[PlexPlaylistItem]]] = {}
+        self.seq = 20
+        self.failure = False
+
+    def status(self) -> Any:
+        return SimpleNamespace(machine_identifier="synthetic")
+
+    def _item(self, key: str) -> PlexPlaylistItem:
+        self.seq += 1
+        track = next(row for row in self.by_path.values() if row.rating_key == key)
+        return PlexPlaylistItem(self.seq, key, None, track.title, track.artist, (track.file_path,))
+
+    def list_static_audio_playlists(self) -> tuple[PlexPlaylist, ...]:
+        return tuple(
+            PlexPlaylist(key, title, False, len(items))
+            for key, (title, items) in self.lists.items()
+        )
+
+    def playlist_exists(self, key: str) -> bool:
+        return key in self.lists
+
+    def list_playlist_items(self, key: str) -> tuple[PlexPlaylistItem, ...]:
+        return tuple(self.lists[key][1])
+
+    def list_tracks_for_paths(self, _library: str, *, path_titles: dict, **_: Any) -> tuple:
+        return tuple(self.by_path[path] for path in path_titles if path in self.by_path)
+
+    def list_tracks_by_rating_keys(self, keys: tuple[str, ...]) -> tuple:
+        return tuple(track for track in self.by_path.values() if track.rating_key in keys)
+
+    def create_static_audio_playlist(self, title: str) -> PlexPlaylist:
+        self.lists["7"] = (title, [])
+        return PlexPlaylist("7", title, False, 0)
+
+    def delete_static_audio_playlist(self, key: str) -> None:
+        del self.lists[key]
+
+    def add_playlist_item(self, key: str, rating_key: str, **_: Any) -> None:
+        if self.failure:
+            raise PlexIntegrationError("Synthetic interruption")
+        self.lists[key][1].append(self._item(rating_key))
+
+    def remove_playlist_item(self, key: str, item: int) -> None:
+        self.lists[key][1][:] = [row for row in self.lists[key][1] if row.playlist_item_id != item]
+
+    def move_playlist_item(self, key: str, item: int, *, after_item_id: int | None) -> None:
+        rows = self.lists[key][1]
+        moving = next(row for row in rows if row.playlist_item_id == item)
+        rows.remove(moving)
+        offset = next(
+            (i + 1 for i, row in enumerate(rows) if row.playlist_item_id == after_item_id), 0
+        )
+        rows.insert(offset, moving)
+
+
+@pytest.fixture
+def playlist_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-playlists")
+    paths = [seed.source_path, seed.media_directory / "Other track.mp3"]
+    shutil.copy2(paths[0], paths[1])
+    tags = ID3(paths[1])
+    tags.add(TBPM(encoding=3, text=["126"]))
+    tags.add(TKEY(encoding=3, text=["F#m"]))
+    tags.add(TMOO(encoding=3, text=["Quiet", "Focused"]))
+    tags.save(paths[1])
+    with closing(AutomationService.open(seed.app_paths)) as service:
+        service.scan(selected_files=paths)
+        mapper = PlexPathMapper(str(seed.media_directory), "/synthetic/music")
+        fake = LocalPlex(mapper, paths)
+        settings = SimpleNamespace(
+            plex_playlist_refresh_existing=False,
+            mood_playlist_include_low_confidence=True,
+            plex_windows_root=str(seed.media_directory),
+            plex_library_key="11",
+        )
+        monkeypatch.setattr(service, "_configured_plex", lambda: (settings, fake, mapper))
+        with service.session_factory() as session:
+            ids = tuple(
+                session.scalars(
+                    select(InventoryRecordModel.id)
+                    .where(InventoryRecordModel.path.in_([str(path) for path in paths]))
+                    .order_by(InventoryRecordModel.id)
+                )
+            )
+        yield service, fake, settings, ids, seed.media_directory
+
+
+def test_creation_preview_is_one_use_and_undo_removes_only_created_playlist(
+    playlist_fixture,
+) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    recipe = ops.save({"name": "Folk picks", "track_ids": list(reversed(ids))})
+    recipe_id = recipe["recipe_id"]
+    preview = ops.preview(recipe_id)
+    assert preview["before"] == []
+    assert [row["id"] for row in preview["after"]] == list(reversed(ids))
+    assert plex.lists == {}
+    applied = ops.execute(recipe_id, preview["confirmation_id"])
+    assert applied["playlist_key"] == "7"
+    assert [entry.rating_key for entry in plex.list_playlist_items("7")] == [
+        row["rating_key"] for row in preview["after"]
+    ]
+    assert ops.preview(recipe_id)["status"] == "unchanged"
+    assert ops.undo(applied["change_id"])["status"] == "undone"
+    assert plex.lists == {}
+    with pytest.raises(ValueError):
+        ops.execute(recipe_id, preview["confirmation_id"])
+    assert plex.lists == {}
+
+
+def test_recipe_run_cancel_before_write_keeps_preview_and_persists_result(
+    playlist_fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    recipe = ops.save({"name": "Folk picks", "track_ids": list(ids)})
+    recipe_id = recipe["recipe_id"]
+    preview = ops.preview(recipe_id)
+    operation = "plex.playlists.recipes.execute"
+    arguments = {"recipe_id": recipe_id, "confirmation_id": preview["confirmation_id"]}
+    service.operation_runs.background = True
+    entered, release = threading.Event(), threading.Event()
+    read = plex.list_tracks_for_paths
+
+    def wait_in_preflight(*args, **kwargs):
+        entered.set()
+        if not release.wait(15):
+            raise TimeoutError("The test did not release the preflight.")
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(plex, "list_tracks_for_paths", wait_in_preflight)
+    run = service.submit_operation_run(operation, arguments)
+    run_id = run["run_id"]
+    try:
+        assert entered.wait(15)
+        summary = service.list_operation_runs(operation=operation)["runs"][0]
+        assert summary["run_id"] == run_id
+        assert "arguments" not in summary
+        assert service.get_operation_run(run_id)["arguments"] == arguments
+        assert summary["controls"]["cancel"] is True
+        assert summary["controls"]["pause"] is False
+        assert "Checking" in summary["progress"]["message"]
+        assert service.cancel_operation_run(run_id)["outcome"] == "requested"
+    finally:
+        release.set()
+    final = service.get_operation_run(run_id, wait_seconds=15)
+    assert final["status"] == "cancelled"
+    assert plex.lists == {}
+    assert ops.listing()["changes"] == []
+    assert ops.execute(recipe_id, preview["confirmation_id"])["status"] == "applied"
+
+
+def test_recipe_run_cannot_be_cancelled_after_its_first_write_boundary(
+    playlist_fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    recipe = ops.save({"name": "Folk picks", "track_ids": list(ids)})
+    recipe_id = recipe["recipe_id"]
+    preview = ops.preview(recipe_id)
+    operation = "plex.playlists.recipes.execute"
+    arguments = {"recipe_id": recipe_id, "confirmation_id": preview["confirmation_id"]}
+    service.operation_runs.background = True
+    entered, release = threading.Event(), threading.Event()
+    create = plex.create_static_audio_playlist
+
+    def wait_for_create(title):
+        entered.set()
+        if not release.wait(15):
+            raise TimeoutError("The test did not release the first Plex write.")
+        return create(title)
+
+    monkeypatch.setattr(plex, "create_static_audio_playlist", wait_for_create)
+    run = service.submit_operation_run(operation, arguments)
+    run_id = run["run_id"]
+    try:
+        assert entered.wait(15)
+        progress = service.get_operation_run(run_id)
+        assert progress["controls"]["cancel"] is False
+        assert "Writing" in progress["progress"]["message"]
+        with pytest.raises(ValueError, match=r"[Ww]riting has already begun"):
+            service.cancel_operation_run(run_id)
+    finally:
+        release.set()
+    final = service.get_operation_run(run_id, wait_seconds=15)
+    assert final["status"] == "completed"
+    assert final["result"]["change_id"] == preview["confirmation_id"].split(".")[0]
+    assert final["result"]["tracks"] == len(ids)
+    assert ops.undo(final["result"]["change_id"])["status"] == "undone"
+
+
+def test_recipe_preview_delete_and_undo_leave_confirmation_and_history_on_cancel(
+    playlist_fixture,
+) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    saved = ops.save({"name": "Folk picks", "track_ids": list(ids)})
+    recipe_id = saved["recipe_id"]
+
+    def cancel(_message: str) -> bool:
+        return False
+
+    preview = ops.preview(recipe_id)
+    assert ops.preview(recipe_id, begin_write=cancel)["status"] == "cancelled"
+    applied = ops.execute(recipe_id, preview["confirmation_id"])
+    change_id = applied["change_id"]
+    assert ops.undo(change_id, begin_write=cancel)["status"] == "cancelled"
+    assert "7" in plex.lists
+    assert ops.undo(change_id)["status"] == "undone"
+
+    deletion = ops.preview_delete(recipe_id)
+    assert ops.preview_delete(recipe_id, begin_write=cancel)["status"] == "cancelled"
+    assert (
+        ops.delete(recipe_id, deletion["confirmation_id"], begin_write=cancel)["status"]
+        == "cancelled"
+    )
+    assert ops.delete(recipe_id, deletion["confirmation_id"])["status"] == "deleted"
+
+
+def test_confirmed_refresh_of_existing_playlist_is_opt_in_and_stale_safe(playlist_fixture) -> None:
+    service, plex, settings, ids, _ = playlist_fixture
+    plex.lists["9"] = ("Personal", [plex._item("101")])
+    ops = PlexPlaylistRecipes(service)
+    recipe = ops.save({"name": "New mix", "track_ids": list(ids), "playlist_key": "9"})
+    with pytest.raises(ValueError, match="off in Settings"):
+        ops.preview(recipe["recipe_id"])
+    settings.plex_playlist_refresh_existing = True
+    preview = ops.preview(recipe["recipe_id"])
+    assert preview["before"][0]["artist"] == "Wide Sky"
+    plex.lists["9"][1][0] = plex._item("101")
+    with pytest.raises(ValueError, match="stale"):
+        ops.execute(recipe["recipe_id"], preview["confirmation_id"])
+    preview = ops.preview(recipe["recipe_id"])
+    applied = ops.execute(recipe["recipe_id"], preview["confirmation_id"])
+    assert [row.rating_key for row in plex.list_playlist_items("9")] == ["101", "102"]
+    ops.undo(applied["change_id"])
+    assert [row.rating_key for row in plex.list_playlist_items("9")] == ["101"]
+
+
+def test_unindexed_rows_block_only_rules_they_can_change(playlist_fixture) -> None:
+    service, _, _, ids, root = playlist_fixture
+    with service.session_factory.begin() as session:
+        model = InventoryRecordModel
+        session.execute(
+            update(model)
+            .where(model.id == ids[0])
+            .values(
+                year=1989,
+                playlist_audio_ready=False,
+            )
+        )
+        session.execute(update(model).where(model.id == ids[1]).values(year=2021))
+        results = select_playlist_tracks(
+            session,
+            PlaylistRecipeInput(name="Current tempo", rule=PlaylistRule(bpm_min=120, decade=2020)),
+            root,
+        )
+        assert [track.id for track in results.tracks] == [ids[1]]
+        assert results.unindexed == 0
+        blocked = select_playlist_tracks(
+            session, PlaylistRecipeInput(name="All tempo", rule=PlaylistRule(bpm_min=120)), root
+        )
+        assert blocked.unindexed == 1
+        older = select_playlist_tracks(
+            session, PlaylistRecipeInput(name="Older", rule=PlaylistRule(decade=1980)), root
+        )
+        assert [track.id for track in older.tracks] == [ids[0]]
+        assert older.unindexed == 0
+
+
+def test_a_matching_but_unissued_confirmation_cannot_change_plex(playlist_fixture) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    recipe_id = ops.save({"name": "Invitation only", "track_ids": list(ids)})["recipe_id"]
+    forged = ops._confirmation(ops._plan(recipe_id), "1" * 32)
+    with pytest.raises(ValueError, match="issued playlist preview"):
+        ops.execute(recipe_id, forged)
+    assert plex.lists == {}
+    assert ops.listing()["changes"] == []
+
+
+def test_confirmation_is_single_use_across_service_instances(playlist_fixture) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    recipe_id = ops.save({"name": "Night songs", "track_ids": list(ids)})["recipe_id"]
+    old = ops.preview(recipe_id)["confirmation_id"]
+    new = PlexPlaylistRecipes(service).preview(recipe_id)["confirmation_id"]
+    with pytest.raises(ValueError, match="issued playlist preview"):
+        ops.execute(recipe_id, old)
+    result = PlexPlaylistRecipes(service).execute(recipe_id, new)
+    assert result["status"] == "applied"
+    assert "7" in plex.lists
+
+
+def test_interrupted_refresh_recovers_original_order_and_refuses_external_change(
+    playlist_fixture,
+) -> None:
+    service, plex, settings, ids, _ = playlist_fixture
+    settings.plex_playlist_refresh_existing = True
+    original = plex._item("101")
+    plex.lists["9"] = ("Personal", [original])
+    ops = PlexPlaylistRecipes(service)
+    recipe_id = ops.save({"name": "Refresh", "track_ids": [ids[1]], "playlist_key": "9"})[
+        "recipe_id"
+    ]
+    preview = ops.preview(recipe_id)
+    plex.failure = True
+    with pytest.raises(ValueError, match="interrupted"):
+        ops.execute(recipe_id, preview["confirmation_id"])
+    assert not plex.list_playlist_items("9")
+    change = ops.listing()["changes"][0]
+    assert change["state"] == "EDIT_STEP"
+    plex.failure = False
+    external = plex._item("101")
+    plex.lists["9"][1].append(external)
+    with pytest.raises(ValueError, match="since changed"):
+        ops.undo(change["id"])
+    assert plex.list_playlist_items("9") == (external,)
+    plex.lists["9"][1].clear()
+    assert ops.undo(change["id"])["status"] == "undone"
+    assert [row.rating_key for row in plex.list_playlist_items("9")] == ["101"]
+
+
+def test_tag_read_job_resumes_after_a_stopped_chunk_without_writing_files(
+    playlist_fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from beatneat.automation import plex_playlist_tag_reads
+
+    service, _, _, ids, _ = playlist_fixture
+    model = InventoryRecordModel
+    with service.session_factory.begin() as session:
+        session.execute(update(model).where(model.id.in_(ids)).values(playlist_audio_ready=False))
+        paths = tuple(
+            Path(path) for path in session.scalars(select(model.path).where(model.id.in_(ids)))
+        )
+    before = {path: path.read_bytes() for path in paths}
+    monkeypatch.setattr(plex_playlist_tag_reads, "_CHUNK", 1)
+    progress: list[tuple[int, int]] = []
+    first = plex_playlist_tag_reads.read_playlist_tags(
+        service,
+        progress=lambda done, total, _: progress.append((done, total)),
+        is_cancelled=lambda: len(progress) >= 2,
+    )
+    assert first == {"read": 1, "unavailable": 0, "total": 2, "stopped": True}
+    assert progress == [(0, 2), (1, 2)]
+    second = service.invoke("plex.playlists.tags.read", {})
+    assert second["status"] == "completed"
+    with service.session_factory() as session:
+        assert all(session.scalars(select(model.playlist_audio_ready).where(model.id.in_(ids))))
+        assert session.scalar(select(model.playlist_bpm).where(model.id == ids[1])) == 126
+    assert {path: path.read_bytes() for path in paths} == before
+
+
+def test_recently_fixed_includes_verified_renames_until_undo(playlist_fixture) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from beatneat.db.inventory_scope import normalize_path
+    from beatneat.db.recent_file_changes import recent_verified_changes
+
+    service, plex, _, _, root = playlist_fixture
+    path = root / "Other track.mp3"
+    backup = root.parent / "rename-backup"
+    backup.mkdir()
+    service.update_settings(
+        {
+            "path_update_mode": "standardized",
+            "naming_template": "{artist}/{title}.mp3",
+            "backup_directory": str(backup),
+        }
+    )
+    recipe = PlaylistRecipeInput(name="Recently fixed", rule=PlaylistRule(recently_fixed=True))
+    recent = InventoryFilter(
+        browse=LibraryBrowse(view="recently_changed", recent_include_outside=True)
+    )
+    with service.session_factory() as session:
+        assert not select_playlist_tracks(session, recipe, root).tracks
+        assert InventoryRepository(session).count(inventory_filter=recent) == 0
+    args = {"paths": [str(path)]}
+    preview = service.invoke("library.rename.preview", args)
+    target = preview["changes"][0]["target"]
+    result = service.invoke(
+        "library.rename.execute", {**args, "confirmation_id": preview["confirmation_id"]}
+    )
+    cutoff = datetime.now(UTC) - timedelta(days=30)
+    with service.session_factory() as session:
+        assert [row.path for row in select_playlist_tracks(session, recipe, root).tracks] == [
+            target
+        ]
+        rows = InventoryRepository(session).list_page(limit=10, offset=0, inventory_filter=recent)
+        assert [(str(row.path), row.recent_change) for row in rows] == [(target, "verified")]
+        recorded = recent_verified_changes(session, cutoff)[normalize_path(Path(target))]
+        assert cutoff < recorded <= datetime.now(UTC)
+    service.invoke("library.rename.undo", {"operation_id": result["operation_id"]})
+    with service.session_factory() as session:
+        assert not select_playlist_tracks(session, recipe, root).tracks
+        rows = InventoryRepository(session).list_page(limit=10, offset=0, inventory_filter=recent)
+        assert [row.path for row in rows] == [path]
+        assert normalize_path(Path(target)) not in recent_verified_changes(session, cutoff)
+    assert plex.lists == {}
+
+
+def test_mood_tempo_and_normalized_key_match_the_native_tags(playlist_fixture) -> None:
+    service, _, _, ids, root = playlist_fixture
+    recipe = PlaylistRecipeInput(
+        name="Quiet and fast",
+        rule=PlaylistRule(bpm_min=125.75, bpm_max=126, musical_key="f♯m", mood="quiet"),
+    )
+    with service.session_factory() as session:
+        assert [row.id for row in select_playlist_tracks(session, recipe, root).tracks] == [ids[1]]
+
+
+def test_an_expired_confirmation_never_reaches_plex(
+    playlist_fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from beatneat.db import plex_playlist_recipe_repository
+
+    service, plex, _, ids, _ = playlist_fixture
+    clock = [1000]
+    monkeypatch.setattr(plex_playlist_recipe_repository, "time", lambda: clock[0])
+    ops = PlexPlaylistRecipes(service)
+    recipe_id = ops.save({"name": "Expires", "track_ids": list(ids)})["recipe_id"]
+    preview = ops.preview(recipe_id)
+    clock[0] += 3600
+    with pytest.raises(ValueError, match="expired"):
+        ops.execute(recipe_id, preview["confirmation_id"])
+    assert plex.lists == {}
+    assert ops.listing()["changes"] == []
+
+
+def test_recently_fixed_tracks_include_managed_tag_apply_until_undo(tmp_path: Path) -> None:
+    seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-playlist-file-apply")
+    recipe = PlaylistRecipeInput(name="Recently fixed", rule=PlaylistRule(recently_fixed=True))
+    with closing(AutomationService.open(seed.app_paths)) as service:
+        service.approve(seed.source_path, seed.candidate_id)
+        preview = service.preview_review_apply(seed.source_path, seed.candidate_id)
+        result = service.execute_review_apply(
+            seed.source_path, seed.candidate_id, confirmation_id=preview["confirmation_id"]
+        )
+        with service.session_factory() as session:
+            paths = select_playlist_tracks(session, recipe, seed.media_directory).tracks
+            assert [row.path for row in paths] == [str(seed.source_path)]
+        service.undo_review_apply(result["operation_id"])
+        with service.session_factory() as session:
+            assert not select_playlist_tracks(session, recipe, seed.media_directory).tracks
+
+
+def test_delete_recipe_requires_exact_local_preview_and_preserves_plex_history(playlist_fixture):
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    recipe = ops.save({"name": "Evening folk", "track_ids": list(ids)})
+    recipe_id = recipe["recipe_id"]
+    applied = ops.execute(recipe_id, ops.preview(recipe_id)["confirmation_id"])
+    original_order = plex.list_playlist_items("7")
+    args = {"recipe_id": recipe_id}
+
+    stale = service.invoke("plex.playlists.recipes.delete.preview", args)
+    assert stale["name"] == "Evening folk"
+    assert stale["playlist_key"] == "7"
+    ops.save({"name": "Late folk", "playlist_key": "7", "track_ids": list(ids)}, recipe_id)
+    with pytest.raises(ValueError, match="stale"):
+        service.invoke(
+            "plex.playlists.recipes.delete", {**args, "confirmation_id": stale["confirmation_id"]}
+        )
+
+    fresh = service.invoke("plex.playlists.recipes.delete.preview", args)
+    forged = ops._delete_confirmation(ops.recipes.get(recipe_id), "1" * 32)
+    with pytest.raises(ValueError, match="issued"):
+        service.invoke("plex.playlists.recipes.delete", {**args, "confirmation_id": forged})
+    with pytest.raises(ValueError):
+        service.invoke("plex.playlists.recipes.delete", {**args, "confirmation_id": "0" * 64})
+    assert plex.list_playlist_items("7") == original_order
+    assert (
+        service.invoke(
+            "plex.playlists.recipes.delete", {**args, "confirmation_id": fresh["confirmation_id"]}
+        )["status"]
+        == "deleted"
+    )
+    assert plex.list_playlist_items("7") == original_order
+    assert ops.listing()["recipes"] == []
+    assert ops.listing()["changes"][0]["id"] == applied["change_id"]
+    with pytest.raises(ValueError, match="could not be found"):
+        service.invoke(
+            "plex.playlists.recipes.delete", {**args, "confirmation_id": fresh["confirmation_id"]}
+        )
+    assert ops.undo(applied["change_id"])["status"] == "undone"
+
+
+def test_axis_playlists_use_confirmed_bands_and_bind_unknown_counts(playlist_fixture) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    first, second = ids
+    measured = MoodReading(
+        AxisReading(-0.3, "Low", 0.91), AxisReading(0.2, "Positive", 0.92), "Calm", 0.85
+    )
+    with service.session_factory.begin() as session:
+        observations = MoodObservations(session)
+        snapshots = {
+            i: capture_source_identity(Path(session.get_one(InventoryRecordModel, i).path))
+            for i in ids
+        }
+        rows = {
+            i: observations.save(i, snapshots[i], profile="test", reading=measured) for i in ids
+        }
+        observations.confirm(first, rows[first].review_id, snapshots[first], energy="High")
+    ops = PlexPlaylistRecipes(service)
+    recipe = ops.save({"name": "High energy", "rule": {"energy": "High"}})
+    preview = ops.preview(recipe["recipe_id"])
+    assert [row["id"] for row in preview["after"]] == [first]
+    assert preview["unknown_energy"] == 1
+    assert "unknown_valence" not in preview
+    assert preview["unindexed"] == 0
+
+    # The exact same membership still needs a fresh preview when a track ceases to be Unknown.
+    with service.session_factory.begin() as session:
+        MoodObservations(session).confirm(
+            second, rows[second].review_id, snapshots[second], energy="Low"
+        )
+    with pytest.raises(ValueError, match="preview is stale"):
+        ops.execute(recipe["recipe_id"], preview["confirmation_id"])
+    current = ops.preview(recipe["recipe_id"])
+    assert current["unknown_energy"] == 0
+    assert [row["id"] for row in current["after"]] == [first]
+    assert not plex.lists
+
+
+def test_numeric_axis_rule_round_trips_and_keeps_prior_recipe_documents() -> None:
+    recipe = PlaylistRecipeInput.model_validate(
+        {"name": "Measured Energy", "rule": {"energy_range": {"min": -0.25, "max": 0.25}}}
+    )
+    assert recipe.model_dump(mode="json")["rule"]["energy_range"] == {"min": -0.25, "max": 0.25}
+    assert PlaylistRecipeInput.model_validate_json(recipe.model_dump_json()) == recipe
+    old_document = (
+        '{"name":"High Energy","rule":{"genre_branch":null,"decade":null,"bpm_min":null,'
+        '"bpm_max":null,"musical_key":null,"mood":null,"energy":"High","valence":null,'
+        '"recently_fixed":false,"fixed_days":30},"track_ids":[],"playlist_key":null}'
+    )
+    # The repository compares exact stored recipe bytes when claiming Preview or Undo.
+    assert PlaylistRecipeInput.model_validate_json(old_document).model_dump_json() == old_document
+    old_recipe = json.loads(old_document)
+    old_recipe["rule"]["energy_range"] = None
+    assert PlaylistRecipeInput.model_validate(old_recipe).model_dump_json() == old_document
+
+
+def test_no_confirmed_band_includes_unmeasured_tracks_and_binds_preview(playlist_fixture) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    first, second = ids
+    with service.session_factory.begin() as session:
+        track = session.get_one(InventoryRecordModel, first)
+        snapshot = capture_source_identity(Path(track.path))
+        observations = MoodObservations(session)
+        row = observations.save(
+            first,
+            snapshot,
+            profile=MOOD_PROFILE,
+            reading=MoodReading(
+                AxisReading(-0.3, None, 0.61), AxisReading(None, None, None), None, None
+            ),
+        )
+    ops = PlexPlaylistRecipes(service)
+    recipe_id = ops.save({"name": "Review Energy", "rule": {"energy": "Unknown"}})["recipe_id"]
+    preview = ops.preview(recipe_id)
+    assert [row["id"] for row in preview["after"]] == [first, second]
+    assert "unknown_energy" not in preview
+
+    with service.session_factory.begin() as session:
+        MoodObservations(session).confirm(first, row.review_id, snapshot, energy="Low")
+    with pytest.raises(ValueError, match="preview is stale"):
+        ops.execute(recipe_id, preview["confirmation_id"])
+    assert [row["id"] for row in ops.preview(recipe_id)["after"]] == [second]
+    assert not plex.lists
+
+
+def test_numeric_policy_is_default_on_and_requires_review_confirmation_when_off(
+    playlist_fixture,
+) -> None:
+    service, _, _, ids, root = playlist_fixture
+    first, second = ids
+    recipe = PlaylistRecipeInput(
+        name="Matched energy", rule=PlaylistRule(energy_range={"min": -0.3, "max": 0.0})
+    )
+    with service.session_factory.begin() as session:
+        observations = MoodObservations(session)
+        for track_id, confidence, band in ((first, 0.6, None), (second, 0.9, "Low")):
+            track = session.get_one(InventoryRecordModel, track_id)
+            observations.save(
+                track_id,
+                capture_source_identity(Path(track.path)),
+                profile=MOOD_PROFILE,
+                reading=MoodReading(
+                    AxisReading(-0.2, band, confidence), AxisReading(None, None, None), None, None
+                ),
+            )
+        assert [track.id for track in select_playlist_tracks(session, recipe, root).tracks] == [
+            first,
+            second,
+        ]
+        assert not select_playlist_tracks(
+            session, recipe, root, include_low_confidence=False
+        ).tracks
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"energy_range": {"min": 2, "max": 1}},
+        {"energy_range": {"min": -0.1}},
+        {"energy_range": {"min": False, "max": 1}},
+        {"energy_range": {"min": "-0.1", "max": 1}},
+        {"valence_range": {"min": -0.1, "max": float("inf")}},
+        {"valence_range": {"min": float("nan"), "max": 1}},
+        {"valence_range": {"min": -0.1, "max": 1}, "valence": "Positive"},
+    ],
+)
+def test_invalid_numeric_axis_rules_are_refused(payload: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        PlaylistRule.model_validate(payload)
+
+
+@pytest.mark.parametrize("order", [None, "key_and_energy"])
+def test_numeric_axes_use_exact_current_scores_in_preview_and_undo(playlist_fixture, order) -> None:
+    service, plex, settings, ids, _ = playlist_fixture
+    first, second = ids
+    measured = MoodReading(
+        AxisReading(-0.3, None, 0.61), AxisReading(0.2, "Positive", 0.92), "Calm", 0.85
+    )
+    with service.session_factory.begin() as session:
+        observations = MoodObservations(session)
+        for key, profile in ((first, MOOD_PROFILE), (second, "older-profile")):
+            track = session.get_one(InventoryRecordModel, key)
+            snapshot = capture_source_identity(Path(track.path))
+            row = observations.save(key, snapshot, profile=profile, reading=measured)
+            # The independent reviewer choice cannot replace a numeric observation.
+            observations.confirm(key, row.review_id, snapshot, energy="High", valence="Negative")
+
+    ops = PlexPlaylistRecipes(service)
+    rule: dict[str, Any] = {"energy_range": {"min": -0.3, "max": -0.3}, "valence": "Negative"}
+    if order:
+        rule["order"] = order
+    recipe_id = ops.save({"name": "Measured Energy and confirmed Valence", "rule": rule})[
+        "recipe_id"
+    ]
+    preview = ops.preview(recipe_id)
+    assert [row["id"] for row in preview["after"]] == [first]
+    assert preview["unmeasured_energy"] == 1
+    assert preview["unknown_valence"] == 0
+    assert "less certain" in preview["axis_range_note"]
+    assert preview["unindexed"] == 0
+    assert preview["include_low_confidence_scores"] is True
+    if order:
+        assert preview["after"][0]["energy"] == -0.3
+        assert preview["order_summary"]["missing_tracks"] == 1
+    settings.mood_playlist_include_low_confidence = False
+    with pytest.raises(ValueError, match="preview is stale"):
+        ops.execute(recipe_id, preview["confirmation_id"])
+    preview = ops.preview(recipe_id)
+    # Review already confirmed the axis, so the change in policy leaves the order intact.
+    assert [row["id"] for row in preview["after"]] == [first]
+    assert preview["include_low_confidence_scores"] is False
+    if order:
+        assert preview["after"][0]["energy"] == -0.3
+
+    result = ops.execute(recipe_id, preview["confirmation_id"])
+    assert result["status"] == "applied"
+    assert len(plex.lists["7"][1]) == 1
+    assert ops.undo(result["change_id"])["status"] == "undone"
+    assert not plex.lists
+
+    before_rescan = ops.preview(recipe_id)
+    with service.session_factory.begin() as session:
+        # Changing the source identity invalidates the indexed measurement in the database.
+        track = session.get_one(InventoryRecordModel, first)
+        track.modified_time_ns += 1
+    with pytest.raises(ValueError, match="preview is stale"):
+        ops.execute(recipe_id, before_rescan["confirmation_id"])
+    assert not plex.lists
+
+
+@pytest.mark.allow_loopback
+@pytest.mark.parametrize("order", [None, "key_and_energy"])
+def test_numeric_axis_recipe_save_has_cli_http_and_mcp_parity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    order: str | None,
+) -> None:
+    seed = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-playlist-range-parity")
+    operation = "plex.playlists.recipes.save"
+    document: dict[str, Any] = {
+        "name": "Synthetic range",
+        "rule": {
+            "energy": "High",
+            "valence_range": {"min": -0.2, "max": 0.4},
+        },
+    }
+    if order:
+        document["rule"]["order"] = order
+        document["file_path"] = str(seed.source_path.parent / "Measured range.m3u")
+    synthetic_token = "playlist-test"
+    headers = {"Authorization": f"Bearer {synthetic_token}"}
+
+    async def call_tool(service: AutomationService, arguments: dict[str, Any]) -> dict[str, Any]:
+        async with Client(create_mcp_server(service)) as client:
+            result = await client.call_tool("plex_playlists_recipes_save", arguments)
+        assert not result.is_error
+        return json.loads("".join(getattr(item, "text", "") for item in result.content))
+
+    with closing(AutomationService.open(seed.app_paths)) as service:
+        expected = service.invoke(operation, {"recipe": document})
+        arguments = {"recipe": document, "recipe_id": expected["recipe_id"]}
+        with TestClient(create_api_app(service, api_token=synthetic_token)) as client:
+            response = client.post(
+                "/v1/plex/playlists/recipes/save", json=arguments, headers=headers
+            )
+            assert response.status_code == 200, response.text
+            assert response.json() == expected
+        assert asyncio.run(call_tool(service, arguments)) == expected
+
+    monkeypatch.setattr(AppPaths, "from_platform", classmethod(lambda _cls: seed.app_paths))
+    assert main(["automation", "call", operation, "--input", json.dumps(arguments)]) == 0
+    assert json.loads(capsys.readouterr().out) == expected
+
+
+def test_order_choice_keeps_legacy_recipe_bytes_and_requires_a_matching_rule() -> None:
+    previous = PlaylistRecipeInput(name="Mix", rule=PlaylistRule(decade=1990))
+    explicit_default = PlaylistRecipeInput.model_validate(
+        {"name": "Mix", "rule": {"decade": 1990, "order": "as_listed"}}
+    )
+    assert explicit_default.model_dump_json() == previous.model_dump_json()
+    with pytest.raises(ValidationError, match="Choose at least one playlist rule"):
+        PlaylistRule.model_validate({"order": "key_and_energy"})
+    with pytest.raises(ValidationError):
+        PlaylistRule.model_validate({"decade": 1990, "order": "random"})
+
+
+def test_harmonic_order_preview_binds_facts_and_undo_restores_exact_prior_order(
+    playlist_fixture,
+) -> None:
+    service, plex, settings, ids, root = playlist_fixture
+    first, second = ids
+    source = Path(next(iter(plex.by_path.values())).file_path).name
+    paths = [root / f"Synthetic extra {index}.mp3" for index in range(3)]
+    for path in paths:
+        shutil.copy2(root / source, path)
+    service.scan(selected_files=paths)
+    mapper = PlexPathMapper(str(root), "/synthetic/music")
+    plex.by_path.update(
+        {
+            mapper.to_plex(path): PlexTrack(
+                str(key), mapper.to_plex(path), path.stem, "Wide Sky", None, None, False
+            )
+            for key, path in enumerate(paths, 103)
+        }
+    )
+    with service.session_factory.begin() as session:
+        model = InventoryRecordModel
+        added = [
+            session.scalars(select(model.id).where(model.path == str(path))).one() for path in paths
+        ]
+        third, fourth, fifth = sorted(added)
+        observations = MoodObservations(session)
+        for key, note, bpm, energy, confidence in (
+            (first, "Abm", 120, -0.3, 0.80),
+            (second, "F#m", 126, -0.2, 0.79),
+            (third, "C#m", 124, -0.25, 0.92),
+            (fourth, "G", None, 0.3, 0.90),
+            (fifth, "Eb", 132, 0.35, 0.98),
+        ):
+            track = session.get_one(model, key)
+            track.year = 1994
+            track.playlist_audio_ready = True
+            track.playlist_musical_key = note
+            track.playlist_bpm = bpm
+            identity = capture_source_identity(Path(track.path))
+            saved = observations.save(
+                key,
+                identity,
+                profile=MOOD_PROFILE,
+                reading=MoodReading(
+                    AxisReading(energy, None, confidence), AxisReading(None, None, None), None, None
+                ),
+            )
+            if key != second:
+                observations.confirm(
+                    key, saved.review_id, identity, energy="Low" if energy < 0 else "High"
+                )
+    settings.plex_playlist_refresh_existing = True
+    plex.lists["9"] = ("Original", [plex._item("105"), plex._item("102"), plex._item("101")])
+    before = [row.rating_key for row in plex.list_playlist_items("9")]
+    ops = PlexPlaylistRecipes(service)
+    recipe = ops.save(
+        {
+            "name": "Mix",
+            "playlist_key": "9",
+            "rule": {"decade": 1990, "order": "key_and_energy"},
+        }
+    )
+    recipe_id = recipe["recipe_id"]
+    inclusive = ops.preview(recipe_id)
+    assert [row["id"] for row in inclusive["after"]] == [first, third, second, fifth, fourth]
+    assert inclusive["after"][2]["energy"] == -0.2
+    assert inclusive["order_summary"]["missing_tracks"] == 1
+    assert inclusive["missing_order_tags"] == 1
+    assert inclusive["read_tags_operation"] == "plex.playlists.tags.read"
+    settings.mood_playlist_include_low_confidence = False
+    with pytest.raises(ValueError, match="preview is stale"):
+        ops.execute(recipe_id, inclusive["confirmation_id"])
+    preview = ops.preview(recipe_id)
+    assert [row["id"] for row in preview["after"]] == [first, third, fifth, second, fourth]
+    assert [row["camelot_key"] for row in preview["after"]] == ["1A", "12A", "5B", "11A", "9B"]
+    assert [row["bpm"] for row in preview["after"]] == [120, 124, 132, 126, None]
+    assert [row["energy"] for row in preview["after"]] == [-0.3, -0.25, 0.35, None, 0.3]
+    assert preview["order_summary"] == {
+        "compatible_transitions": 1,
+        "measured_transitions": 2,
+        "max_bpm_change": 8.0,
+        "max_energy_change": 0.6,
+        "missing_tracks": 2,
+    }
+    assert [row.rating_key for row in plex.list_playlist_items("9")] == before
+
+    with service.session_factory.begin() as session:
+        track = session.get_one(InventoryRecordModel, first)
+        track.playlist_bpm = 121
+    # A changed fact invalidates even a preview with the same order and membership.
+    with pytest.raises(ValueError, match="preview is stale"):
+        ops.execute(recipe_id, preview["confirmation_id"])
+    fresh = ops.preview(recipe_id)
+    assert [row["id"] for row in fresh["after"]] == [first, third, fifth, second, fourth]
+    result = ops.execute(recipe_id, fresh["confirmation_id"])
+    assert [row.rating_key for row in plex.list_playlist_items("9")] == [
+        row["rating_key"] for row in fresh["after"]
+    ]
+    assert ops.undo(result["change_id"])["status"] == "undone"
+    assert [row.rating_key for row in plex.list_playlist_items("9")] == before
+
+
+def test_ordered_preview_keeps_first_500_after_ordering_and_counts_omissions(
+    playlist_fixture,
+) -> None:
+    service, plex, _, _, root = playlist_fixture
+    first, last = 1001, 1502
+    mapper = PlexPathMapper(str(root), "/synthetic/music")
+    added = []
+    for identifier in range(first, last + 1):
+        path = root / f"Synthetic track {identifier}.mp3"
+        added.append(
+            {
+                "id": identifier,
+                "path": str(path),
+                "normalized_path": normalize_path(path),
+                "filename": path.name,
+                "size_bytes": 100,
+                "modified_time_ns": 10,
+                "discovered_at": datetime.now(UTC),
+                "status": "ok",
+                "year": 1975,
+                "playlist_audio_ready": True,
+                "playlist_bpm": 115.0,
+                "playlist_musical_key": "am",
+            }
+        )
+        plex_path = mapper.to_plex(path)
+        plex.by_path[plex_path] = PlexTrack(
+            str(identifier), plex_path, path.stem, "Wide Sky", None, None, False
+        )
+    with service.session_factory.begin() as session:
+        session.execute(insert(InventoryRecordModel), added)
+        session.execute(
+            insert(TrackMoodObservationModel),
+            [
+                {
+                    "track_id": identifier,
+                    "size_bytes": 100,
+                    "modified_time_ns": 10,
+                    "sha256": "a" * 64,
+                    "review_id": f"{identifier:032x}",
+                    "profile": profile,
+                    "energy_raw": -0.5,
+                    "energy_confidence": 0.96,
+                }
+                for identifier, profile in ((first, "previous-profile"), (last, MOOD_PROFILE))
+            ],
+        )
+    ops = PlexPlaylistRecipes(service)
+    recipe = ops.save({"name": "All matches", "rule": {"decade": 1970}})
+    blocked = ops.preview(recipe["recipe_id"])
+    assert blocked["status"] == "blocked"
+    assert blocked["match_count"] == 502
+    assert blocked["kept_count"] == 0
+    ordered = ops.save(
+        {"name": "Ordered matches", "rule": {"decade": 1970, "order": "key_and_energy"}}
+    )
+    preview = ops.preview(ordered["recipe_id"])
+    assert preview["status"] == "ready"
+    assert preview["confirmation_id"]
+    assert preview["omitted_tracks"] == 2
+    assert preview["match_count"] == 502
+    assert preview["kept_count"] == 500
+    assert [item["id"] for item in preview["after"]] == [last, *range(first, first + 499)]
+    assert preview["after"][1]["energy"] is None  # Old model scores do not count.
+    assert preview["order_summary"]["missing_tracks"] == 499
+    assert not plex.lists
+
+    with service.session_factory.begin() as session:
+        session.get_one(InventoryRecordModel, last - 1).year = 2000
+    with pytest.raises(ValueError, match="preview is stale"):
+        ops.execute(ordered["recipe_id"], preview["confirmation_id"])
+    assert not plex.lists
+
+
+def test_unordered_genre_preview_counts_in_sql_with_current_and_legacy_genres(
+    playlist_fixture,
+) -> None:
+    service, _, _, ids, root = playlist_fixture
+    first, second = ids
+    with service.session_factory.begin() as session:
+        current = session.get_one(InventoryRecordModel, first)
+        current.genres = json.dumps(["classical", "indie rock"])
+        current.genre = "classical"
+        legacy = session.get_one(InventoryRecordModel, second)
+        legacy.genres = None
+        legacy.genre = "classical; indie rock"
+    recipe = PlaylistRecipeInput.model_validate(
+        {"name": "All rock", "rule": {"genre_branch": "rock"}}
+    )
+    statements: list[str] = []
+    bind = service.session_factory.kw["bind"]
+
+    def observe(_conn, _cursor, statement, _args, _context, _batch) -> None:
+        if "inventory_records" in statement:
+            statements.append(statement.casefold())
+
+    event.listen(bind, "before_cursor_execute", observe)
+    try:
+        with service.session_factory() as session:
+            found = select_playlist_tracks(session, recipe, root)
+        assert found.match_count == 2 and [row.id for row in found.tracks] == [first, second]
+        assert any("count(" in statement and "limit " in statement for statement in statements)
+    finally:
+        event.remove(bind, "before_cursor_execute", observe)
+
+
+def _measure_tempo_key(service: AutomationService, track_id: int, bpm: float, key: str) -> None:
+    from beatneat.db.track_measurements import MeasurementOutcome, TrackMeasurements
+
+    with service.session_factory.begin() as session:
+        track = session.get_one(InventoryRecordModel, track_id)
+        TrackMeasurements(session).save(
+            "tempo_key",
+            [
+                MeasurementOutcome(
+                    track_id, track.size_bytes, track.modified_time_ns, "measured", bpm, key
+                )
+            ],
+            run_id=None,
+        )
+
+
+def test_tracks_without_tempo_or_key_tags_match_by_their_measurement(playlist_fixture) -> None:
+    """0.8.64: a track without BPM and key tags uses its current measurement; a tag wins."""
+
+    service, _, _, ids, root = playlist_fixture
+    untagged, tagged = ids
+    recipe = PlaylistRecipeInput(
+        name="Fast in F sharp minor",
+        rule=PlaylistRule(bpm_min=125.75, bpm_max=126.5, musical_key="f♯m"),
+    )
+    with service.session_factory() as session:
+        assert [row.id for row in select_playlist_tracks(session, recipe, root).tracks] == [tagged]
+    _measure_tempo_key(service, untagged, 126.2, "F#m")
+    # The tagged track's own tags win over a measurement that disagrees.
+    _measure_tempo_key(service, tagged, 90.0, "C")
+    with service.session_factory() as session:
+        found = select_playlist_tracks(session, recipe, root).tracks
+    assert [row.id for row in found] == [untagged, tagged]
+
+
+def test_a_named_mood_matches_a_confident_mood_measurement(playlist_fixture) -> None:
+    service, _, _, ids, root = playlist_fixture
+    untagged, _tagged = ids
+    measured = MoodReading(
+        AxisReading(0.4, "High", 0.9), AxisReading(0.3, "Positive", 0.9), "Upbeat", 0.86
+    )
+    with service.session_factory.begin() as session:
+        track = session.get_one(InventoryRecordModel, untagged)
+        MoodObservations(session).save(
+            untagged,
+            capture_source_identity(Path(track.path)),
+            profile=MOOD_PROFILE,
+            reading=measured,
+        )
+    recipe = PlaylistRecipeInput(name="Upbeat", rule=PlaylistRule(mood="upbeat"))
+    with service.session_factory() as session:
+        assert [row.id for row in select_playlist_tracks(session, recipe, root).tracks] == [
+            untagged
+        ]
+
+
+def test_the_ordered_preview_says_which_values_are_measured(playlist_fixture) -> None:
+    service, _, _, ids, root = playlist_fixture
+    untagged, _tagged = ids
+    _measure_tempo_key(service, untagged, 124.0, "Am")
+    recipe = PlaylistRecipeInput(
+        name="Ordered", rule=PlaylistRule(bpm_min=100, order="key_and_energy")
+    )
+    with service.session_factory() as session:
+        selection = select_playlist_tracks(session, recipe, root)
+    by_bpm = {facts.bpm: facts for facts in selection.order_facts}
+    assert by_bpm[124.0].measured == ("bpm", "key")
+    assert by_bpm[126.0].measured == ()
+    assert selection.measured_order_facts == 1
+    assert by_bpm[124.0].document()["measured"] == ["bpm", "key"]
+
+    from beatneat.db.track_measurements import MeasurementOutcome, TrackMeasurements
+
+    with service.session_factory.begin() as session:
+        row = session.get_one(InventoryRecordModel, untagged)
+        TrackMeasurements(session).save(
+            "tempo_key",
+            [
+                MeasurementOutcome(
+                    untagged, row.size_bytes, row.modified_time_ns, "insufficient_signal"
+                )
+            ],
+            run_id=None,
+        )
+    with service.session_factory() as session:
+        later = select_playlist_tracks(session, recipe, root)
+    kept = next(facts for facts in later.order_facts if facts.bpm == 124.0)
+    assert later.measured_order_facts == 0 and kept.measured == ()
+    assert kept.document()["retained"] == ["bpm", "key"]
+    assert "couldn't confirm" in kept.document()["retained_note"]
+
+
+def test_playlist_mood_measurement_is_only_a_fallback_for_missing_tags(playlist_fixture) -> None:
+    # Codex T1013: a track tagged Quiet and Focused and measured Upbeat was in both playlists.
+    service, _, _, ids, root = playlist_fixture
+    untagged, tagged = ids
+    reading = MoodReading(
+        AxisReading(0.4, "High", 0.9), AxisReading(0.3, "Positive", 0.9), "Upbeat", 0.86
+    )
+    with service.session_factory.begin() as session:
+        for track_id in ids:
+            item = session.get_one(InventoryRecordModel, track_id)
+            MoodObservations(session).save(
+                track_id,
+                capture_source_identity(Path(item.path)),
+                profile=MOOD_PROFILE,
+                reading=reading,
+            )
+    with service.session_factory() as session:
+        upbeat = PlaylistRecipeInput(name="Upbeat", rule=PlaylistRule(mood="Upbeat"))
+        quiet = PlaylistRecipeInput(name="Quiet", rule=PlaylistRule(mood="Quiet"))
+        assert [item.id for item in select_playlist_tracks(session, quiet, root).tracks] == [tagged]
+        assert [item.id for item in select_playlist_tracks(session, upbeat, root).tracks] == [
+            untagged
+        ]
+
+
+def test_indexed_metadata_and_random_order_extend_the_same_preview(playlist_fixture) -> None:
+    service, plex, _, ids, root = playlist_fixture
+    with service.session_factory.begin() as session:
+        track = session.get_one(InventoryRecordModel, ids[0])
+        track.title = "Áster ♭ 50% Mix"
+        track.genres = None
+        track.genre = "Classical; Indie Rock"
+        session.get_one(InventoryRecordModel, ids[1]).title = "Áster b 50X Mix"
+    scoped = PlaylistRecipeInput.model_validate(
+        {
+            "name": "Other tracks",
+            "rule": {
+                "metadata": [
+                    {"field": "filename", "operator": "contains", "value": "Other track"},
+                ]
+            },
+        }
+    )
+    with service.session_factory() as session:
+        match = select_playlist_tracks(session, scoped, root)
+        for metadata in (
+            {"field": "title", "operator": "contains", "value": "áster ♭ 50%"},
+            {"field": "title", "value": "áster ♭ 50% mix"},
+            {"field": "genre", "value": "indie rock"},
+        ):
+            rule = PlaylistRecipeInput.model_validate(
+                {"name": "Metadata matches", "rule": {"metadata": [metadata]}}
+            )
+            assert [track.id for track in select_playlist_tracks(session, rule, root).tracks] == [
+                ids[0]
+            ]
+        a = PlaylistRecipeInput.model_validate(
+            {"name": "Shuffled", "track_ids": ids, "sort": {"field": "random", "seed": 0}}
+        )
+        b = PlaylistRecipeInput.model_validate(
+            {"name": "Shuffled", "track_ids": ids, "sort": {"field": "random", "seed": 1}}
+        )
+        order_a = tuple(track.id for track in select_playlist_tracks(session, a, root).tracks)
+        order_b = tuple(track.id for track in select_playlist_tracks(session, b, root).tracks)
+        repeated = tuple(track.id for track in select_playlist_tracks(session, a, root).tracks)
+    assert [Path(track.path).name for track in match.tracks] == ["Other track.mp3"]
+    assert set(order_a) == set(order_b) == set(ids)
+    assert order_a == repeated and order_a != order_b
+    assert plex.lists == {}
+
+
+def test_imported_library_and_review_filters_run_as_rules(playlist_fixture) -> None:
+    service, plex, _, ids, root = playlist_fixture
+    from beatneat.db.review_repository import IdentificationReviewRepository
+
+    with service.session_factory() as session:
+        library = PlaylistRecipeInput.model_validate(
+            {
+                "name": "Other tracks",
+                "rule": {
+                    "source_filter": {
+                        "source": "library",
+                        "filter": {"text": "Other track", "formats": ["mp3"]},
+                    }
+                },
+            }
+        )
+        library_matches = select_playlist_tracks(session, library, root)
+        queue = IdentificationReviewRepository(session).list_full_queue(processes=1)
+        row = next(item for item in queue if item.inventory_record_id in ids)
+        terms = Path(row.path).name.casefold().split()
+        review = PlaylistRecipeInput.model_validate(
+            {
+                "name": "Review tracks",
+                "rule": {"source_filter": {"source": "review", "terms": terms}},
+            }
+        )
+        review_matches = select_playlist_tracks(session, review, root)
+    assert [Path(track.path).name for track in library_matches.tracks] == ["Other track.mp3"]
+    assert [track.id for track in review_matches.tracks] == [row.inventory_record_id]
+    assert plex.lists == {}
+
+
+def test_playlist_order_fields_use_indexed_values_and_preserve_membership(playlist_fixture) -> None:
+    from beatneat.domain.playlist_recipe_fields import PLAYLIST_FIELD_LABELS
+
+    service, plex, _, ids, root = playlist_fixture
+    with service.session_factory.begin() as session:
+        session.execute(
+            update(InventoryRecordModel).where(InventoryRecordModel.id == ids[0]).values(year=2001)
+        )
+        session.execute(
+            update(InventoryRecordModel).where(InventoryRecordModel.id == ids[1]).values(year=1983)
+        )
+        orders = {}
+        for field in PLAYLIST_FIELD_LABELS:
+            recipe = PlaylistRecipeInput.model_validate(
+                {
+                    "name": "Ordered tracks",
+                    "track_ids": ids,
+                    "sort": {"field": field},
+                }
+            )
+            selected = select_playlist_tracks(session, recipe, root)
+            orders[field] = tuple(track.id for track in selected.tracks)
+        descending = PlaylistRecipeInput.model_validate(
+            {
+                "name": "Ordered tracks",
+                "track_ids": ids,
+                "sort": {"field": "decade", "descending": True},
+            }
+        )
+        desc = select_playlist_tracks(session, descending, root)
+    assert all(set(order) == set(ids) for order in orders.values())
+    assert orders["decade"] == tuple(reversed(ids))
+    assert tuple(track.id for track in desc.tracks) == ids
+    assert not plex.lists

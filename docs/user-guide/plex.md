@@ -1,0 +1,1037 @@
+# Plex
+
+**[User guide](../user-guide.md)** · Previous: [Tools](tools.md) · Next: [Diagnostics and maintenance](diagnostics-and-maintenance.md)
+
+Plex integration is optional and off by default. When it is on, BeatNeat keeps your Plex
+server in step with the files it writes and repairs what Plex itself files wrongly (artists,
+albums, posters, playlists). It never changes a media file during a Plex sync and never changes
+Plex's library-wide preferences.
+
+For Jellyfin, Emby, Navidrome and Lidarr, see [Other media servers](media-servers.md).
+
+## Repeated tracks in Plex playlists
+
+Open **Tools > Plex > Plex playlist repeats**, audit and select one static music
+playlist. **More > Read original playlist order** shows the positions and Plex entry
+IDs in order. **Preview** shows each artist, song and original position to keep or remove,
+such as **Position 3 of 41**. The change rows' tooltips show Plex IDs.
+In Plex settings, **Which occurrence to keep** defaults to **First**.
+Choose **Last** to retain the last placement instead.
+
+**Allow removing repeats from Plex playlists** starts off. Turn it on when you are ready
+to supervise the first scratch check on this server. Removal requires a successful check
+that this Plex server version can restore a repeat to its original position.
+**More > Verify repeat restoration** previews and asks you
+to confirm the creation of a scratch playlist, the re-add test, the comparison and
+deletion of that scratch playlist. Choose a playlist with at least two distinct tracks
+for the check. If Plex cannot verify safe cleanup, check the scratch title shown in
+the result.
+
+Once verified, **Remove repeats** confirms only the reviewed playlist entries. Progress shows
+the count verified and estimated time remaining. **Cancel…** waits for the current edit to be
+verified. Open a fresh **Preview** to continue with the remaining repeats. Use
+**Restore repeats** to re-add those occurrences at their original positions. Plex
+assigns new entry IDs to the entries it restores. If Plex has been updated, run **Verify repeat
+restoration** for its current version before choosing **Restore repeats**. Audit, preview,
+receipt history and Undo remain available when the removal setting is off.
+
+## Rule-based Plex playlists
+
+**Tools > Plex > Plex playlists** has five steps from Scope through Undo. You can also choose
+**Plex playlists** from the Library or Review track menu. Selected songs become a fixed list in
+the displayed order and appear in **Current order**. With nothing selected, the accepted Library
+or Review filter becomes a rule. The recipe starts as a **New playlist**.
+
+To write a file for Navidrome, choose **Destination > Playlist file** and select an `.m3u`
+path under a [mapped library folder](media-servers.md). Browse opens that folder when
+there is one library mapping. Choose a folder in the same mapped library as the tracks. The
+preview shows the file path plus the current and proposed orders. Apply writes a UTF-8 file
+with paths relative to the playlist. Navidrome picks it up at its next scan. With Navidrome
+enabled, Apply and Undo queue the playlist folder for scanning.
+
+To refresh the file, preview and apply the same saved recipe again. It can replace a file
+only when the last verified write belongs to that recipe and the file is still exact. BeatNeat
+backs it up first. **Undo change** restores the prior bytes or removes the exact newly created
+file. Make a fresh file preview after 20 minutes.
+
+If another playlist task is running, the page says what your new selection is waiting for and
+loads it when the task finishes. A very large imported filter may exceed the saved recipe limit.
+The app asks you to narrow the filter or pick the tracks directly. A release date bound such as
+**At most 1999** includes full dates in 1999.
+
+All rules must match. Use genre branch, decade, BPM, key, mood, Energy, Valence or **Recently
+fixed**. **Add field rule** includes the title, artist, album artist, other tags, dates, file
+format, length, quality and other indexed facts. A recent rule defaults to 30 days and follows
+successful changes to audio in History. Undo removes the original change from that rule.
+
+For a new playlist, **Playlist order** offers **As listed**, **Randomize**, and a choice of fields
+with **Ascending** or **Descending**. Selecting Randomize again reshuffles the list. Preview shows
+the exact order under **Current order**. An existing playlist keeps the Current and Proposed
+comparison and its added, removed, kept and moved markers. Each Plex change still requires
+confirmation using a preview issued within one hour. Recipes support up to 500 distinct tracks.
+If the preview needs current musical tags, choose **Read BPM, key and mood tags**. The job reads
+saved files, stores the facts in the Library, and offers Pause, Continue and Cancel. Unindexed
+tracks that could match the recipe block its confirmation. Rescan any files the job could not
+read after making them accessible again.
+
+With **Rules**, choose **Playlist order > By key and energy** to arrange matching tracks.
+The order starts at
+the first track with all three measurements. It favors the same key, a neighboring key on the
+same side of the Camelot wheel, or the relative major or minor. Among nearby choices, it favors
+gradual changes in BPM and Energy. **As listed** keeps the usual order.
+Choose **About playlist order** beside **Playlist order** to open Help.
+
+The proposed rows show the Camelot key, BPM and measured Energy. The summary counts compatible
+transitions and shows the largest tempo and Energy changes. Tracks without a usable key,
+BPM or eligible Energy score keep their original order at the end. If key or BPM is missing,
+the preview offers **Read BPM, key and mood tags** to index files with unread tags.
+The preview shows the total matches and the number in the proposed order, up to 500 tracks.
+
+Pick an **Energy** or **Valence** band to match choices saved under
+[Mood measurements in Review](tools.md#measure-and-review-mood). The picker shows the model
+score ranges, using rounded versions of the splits validated in the local Mood accuracy study.
+
+| Band | Measured model score |
+|---|---|
+| Low Energy | Below the Energy split of about `0.05` |
+| High Energy | Above the Energy split of about `0.05` |
+| Negative Valence | Below the Valence split of about `-0.20` |
+| Positive Valence | Above the Valence split of about `-0.20` |
+| No confirmed band | The model leaves a band unknown at the exact split, below 80% confidence, or before measurement |
+
+The model also needs at least 80% confidence to suggest a band. Review can confirm a different
+band, and a playlist using named bands follows the confirmed values.
+**No confirmed band** matches tracks without a band confirmed in Review.
+
+Choose **Numeric range** to match the current indexed model score, including scores where the
+model did not suggest a band. Enter a minimum and maximum. Both endpoints are included.
+Measured scores near a band edge are less certain. **Use low-confidence Mood scores in
+playlists** is on by default in **Settings > Audio and formats > Formats and conversion**.
+Turn it off to use current scores for bands you confirmed in Review. The setting also
+governs Energy when ordering a playlist.
+The preview counts otherwise eligible tracks whose requested known band or current measurement
+is unavailable. Those tracks are left out of the proposed order.
+
+By default you can refresh playlists BeatNeat created. Under **Settings > Plex and media
+servers > Sync > Advanced**, enable **Let a recipe refresh a playlist you made in Plex** to choose
+an existing static audio playlist by its Plex ID. **Undo** in the playlist change history restores the
+previous track order or removes a newly created playlist after checking the current state.
+
+A Review playlist confirmation uses the tracks shown in its preview. If a selected track,
+an available library root or a saved setting changes while Apply is preparing the list,
+make a fresh preview. A fresh preview also includes any other tracks that have since matched.
+
+When the automation server has writing access, the read-only desktop follows the preview,
+Apply, Undo and recipe deletion as server jobs. Choose **Cancel playlist request** while a job
+is preparing. If the connection drops during Apply, the window checks the same job again.
+After the server verifies the playlist change, the window shows the result and offers **Undo**.
+
+To remove a saved recipe, select it and choose **Delete recipe…**. The confirmation names
+the recipe. The playlist and its change history stay available.
+
+[Playlist automation](../automation/plex.md#rule-based-plex-playlists).
+
+## Plex music sidecars
+
+Plex reads local NFO files from 1.43.5, but doesn't promise to import every field.
+BeatNeat writes the fields documented for this format. [Plex music release note](https://forums.plex.tv/t/plex-media-server/30447/718),
+[Plex format guidance](https://forums.plex.tv/t/plex-nfo-agent-forum-preview/936104/530),
+[Kodi music templates](https://kodi.wiki/view/NFO_files/Templates)
+
+1. Turn on **Settings > Plex and media servers > Sync > Plex music sidecars** and choose a recovery folder.
+2. In **Library**, open the context menu on one scanned track and choose **Plex music sidecars**.
+   Tools opens on **Review results** with the album sidecar. To review the artist sidecar or
+   include an existing sidecar for replacement, change the choice and select **Audit again**.
+   A sidecar whose bytes already match is up to date and needs no preview.
+3. Select **Preview**, then **Write sidecar** and confirm the exact fields and destination.
+   The confirmation includes the size and SHA-256 of any existing file. Select **More** to read
+   the XML. Undo asks for confirmation from Tools or **Activity**.
+4. Refresh the item in Plex. In **Activity**, open the sidecar receipt's context menu and choose
+   **Check what Plex shows**. The check needs a configured Plex connection and exact path mapping.
+   A match can come from embedded tags or another source. A field Plex does not expose is
+   marked unavailable.
+
+Album files go beside the album's tracks or above its numbered disc folders. Artist files
+go in the shared artist folder. Export verifies the scanned folder's ownership and reads its
+current tags. Artist sort names and MusicBrainz IDs are included when available and consistent.
+An ambiguous folder waits for a clearer layout or tags.
+
+If another file appeared during an interrupted write or Undo, choose
+[Settle this](activity-undo-and-recovery.md#settle-a-folder-file) in **Activity**.
+Compare the local NFO files as plain text and choose what belongs in the folder. This
+step does not contact Plex.
+
+For command-line and other clients, see [Plex sidecar operations](../automation/plex.md#plex-music-sidecars).
+
+## Connect to Plex
+
+1. In **Settings > Plex and media servers**, enable Plex, enter your server's URL (for example
+   `http://plex.local:32400`) and select **Test & Discover**.
+2. The test discovers the music libraries and maps a reachable Windows root to the location Plex
+   uses on its own host: the first folder among the Windows music root you entered, the Default
+   location and your saved library roots (each with the folders above it) whose name matches the
+   last folder of a Plex library location. It tries only those configured folders.
+3. Store the Plex token with **Change…**. The setting keeps only the reference
+   `keyring:mp3-cleaner/plex`.
+4. Select **Save** in the save bar.
+
+For example, a music folder that Windows reaches as the mapped drive `X:\Audio` (or the UNC root
+`\\example-server\audio`) and that a QNAP NAS running Plex holds as `/shared/audio` maps `X:\Audio` to
+`/shared/audio`.
+
+| Setting | Key |
+|---|---|
+| Plex enabled | `plex_enabled` |
+| Server URL | `plex_server_url` |
+| Token reference | `plex_credential_ref` |
+| Music library | `plex_library_key` |
+| Windows root and Plex root | `plex_windows_root`, `plex_server_root` |
+
+These connection settings are machine-local: settings profiles do not carry them.
+
+> [!IMPORTANT]
+> The token is sent only as a Plex request header. It is never written to settings, profiles,
+> logs, command output or Activity.
+
+Comparison and synchronization never run anonymously: the complete saved server, token, library
+and root mapping must pass **Test & Discover**. After **Save** the app keeps only a
+non-reversible digest that identifies the tested configuration, so a restart does not disable
+valid Sync controls; that proof holds neither the token nor the configuration values. Editing the
+connection settings (also through MCP, the API or the CLI) or replacing the stored token
+invalidates the proof and requires another successful test. Every comparison and synchronization
+still makes a live token and server preflight before it contacts track endpoints.
+
+## Sync modes and blank values
+
+| Mode | What happens |
+|---|---|
+| **Manual** (default) | You start every comparison and synchronization. |
+| **Automatic** (opt-in) | After a verified metadata or artwork Apply, the same immutable preview and selective synchronization run by themselves. |
+
+**When media is blank** decides what happens to values that exist only in Plex:
+
+- **Preserve Existing Plex Value** (the safe default) keeps them.
+- **Flag Plex Value for Review** reports the value without overwriting either side.
+- **Clear Supported Plex Album/Date Fields** explicitly clears only those two fields.
+
+An empty Title or Artist and a deleted artwork are always preserved.
+
+**Sync Plex** stays disabled until setup is complete and verified; the **Plex Setup** indicator
+beside it explains the missing requirement and opens Integrations. After a successful test,
+select exact Inventory tracks and choose **Sync Plex**, or choose saved Scan Scope roots and use
+**Sync Plex folder**. One operation supports up to 100,000 current tracks, paged from SQLite
+instead of being limited to the visible rows.
+
+In Automatic mode a multi-file or Full Auto result is coalesced into one Plex job. Path changes
+trigger scans of the affected folders. Metadata-only files can update in the same job without
+adding their folders to the scan.
+
+The desktop's automatic sync (after a Review apply, a cover write, a rename) starts once the write
+and any Apply queued behind it have finished. Apply, Bulk Apply, Approve all and Approve & Apply
+can continue while the automatic Plex step is running. A cover included in Apply can also be
+written during that step. The completed cover queues its own Plex refresh. When the desktop
+cannot update Plex (Plex is set up only in part, the sync cannot start, the comparison or the
+update stops, or it is cancelled), a banner
+says **Plex wasn't updated**, why, and offers **Synchronize now** (and **Open Plex settings** for a
+setup gap); it never fails silently. After a **Move to the Recycle Bin**, Plex rescans the folders
+the files left; when Plex still lists them, or cannot be asked, the same banner offers
+**Synchronize now** to rescan them again.
+When you reopen the desktop, saved automatic failures return with **Synchronize now** and the
+earlier failure is recorded in Activity. When the comparison identifies individual tracks that
+still need attention, the retry keeps those tracks. A retry of a failed rename is a fresh
+comparison so Plex can find the new path and rescan the folder the file left.
+
+For a rename or move, automatic sync asks Plex to scan the affected folders first. It looks for
+the new tracks using Plex's recent items or exact file paths. An update without a rename can
+also look up the title and verify that Plex returned the same file. If Plex still cannot find
+a file, the desktop keeps it for the overnight check and offers **Check now** to look through the
+Plex music library immediately. Activity shows progress and offers **Cancel**.
+
+The update uses the Library's path for a file written through a mapped drive or its network
+share. If a queued path is absent from the Library or outside the Plex mapping, the update
+reports the skip and continues with the others. A newer write to a file already being checked
+queues another comparison of the latest saved changes.
+
+**Pause** waits for the active Plex request to finish. A manual comparison asks whether to **Continue** that
+update or **Keep paused and compare only**. The latter keeps the paused update available and
+sends no synchronization requests. **Continue** starts from a fresh comparison of the same
+queued files and includes any newer writes that are waiting. Pending work resumes after the
+desktop reopens. A paused update waits for you to choose **Continue**. **Cancel** asks first
+and clears the remaining work in that update. Ratings, plays and playlist transfers use the
+history recorded before the files moved.
+
+**Overnight Plex check** is on by default. During the saved overnight window, whichever of the
+desktop and server holds the database writing role asks
+Plex what it added. That answer helps narrow the folder scans for unfinished updates and moves.
+If Plex is offline, the check tries again within the window. After three nights of failed updates
+for a file, **Needs you** and Activity show the reason. **Check now** tries it again
+when you choose.
+
+If Bulk Apply stops after writing a file that the Library has yet to record, Plex waits for the
+Library to record and verify that file. Other kept files can sync right away.
+
+> [!NOTE]
+> A Plex outage never rolls back a successful file transaction; the independent Plex outcome
+> appears in Activity for a retry. BeatNeat does not turn Plex's library-wide
+> **Prefer local metadata** option on or off, because that would change older tracks whose
+> metadata was curated only in Plex. It synchronizes the files it changed and shows Plex-only
+> differences for review.
+
+## What a sync compares and writes
+
+```mermaid
+flowchart TD
+  preview["Preview: read Plex track facts and compare"] --> confirm{You confirm}
+  confirm --> match{Every path matches a Plex item?}
+  match -->|yes| direct["Direct updates: write and lock changed fields"]
+  match -->|no| scan["Scan the folders, wait for Plex, retry the paths"]
+  scan --> direct
+  direct --> covers[Upload covers that differ]
+  covers --> artists[Refresh each corrected Plex artist once]
+  artists --> verify[Read the tracks again and verify]
+```
+
+**The preview.** BeatNeat downloads the matching Plex track facts, compares Title, track
+Artist, Album Artist, Album, Date and the artwork content with the current inventory, and opens a
+sortable table showing each File and Field beside its **MP3 Track** and **Plex Database** values.
+The preview also reports tracks awaiting automatic path discovery and every root scan, direct
+field update and artwork refresh it may request. **Pending automatic discovery** is not a manual
+step: after the confirmation BeatNeat scans the required folder, waits for Plex and retries the
+exact path; the confirmation button then says **Scan And Synchronize**.
+
+**The writes.** The confirmation changes no media file and no Plex library-wide preference.
+
+- When every selected path already matches, the library scanner is bypassed and only the changed
+  fields are updated and verified.
+- Changed Title, track Artist and Date values are written and locked on the exact Plex track.
+  Album Artist and Album are re-parented together through Plex's section-management route,
+  because Plex rejects nested lock parameters for those hierarchy fields.
+- Year-only dates become a valid first-of-year Plex date, while the comparison keeps year-level
+  equivalence. This works whether **Prefer local metadata** is on or off.
+- Artist spellings from a provider count as equivalent only when they share the selected
+  proposal's exact recording id.
+- Embedded and Plex covers are compared by perceptual image fingerprints, not by presence alone.
+  A different cover is uploaded to the album parent. When Album Artist or Album also changes, BeatNeat first waits for Plex to re-parent the track, reloads the new album parent id, and only
+  then uploads covers in parallel. Decoded images over Plex's 10 MB upload ceiling are reduced
+  safely before the request.
+- After an Artist or Album Artist correction converges, each distinct verified Plex Artist item is
+  refreshed once to fetch its biography, image, genres and background. This lane never invokes
+  Plex's Match or Fix Match. After the asynchronous refresh settles, the selected tracks are read
+  again, and any drift in Title, Artist, Album Artist, Album, Date or artwork goes through the
+  same bounded restoration and verification.
+- If a committed file operation changed a path, BeatNeat submits one scan for each shallow
+  saved library root at the start, not one scan per file. Path-stable direct updates continue in
+  parallel while Plex scans, the library's `refreshing` state is watched with a five-minute safety
+  timeout, renamed tracks are resolved after the scan settles, and every track is compared again.
+
+<details>
+<summary>How a file is matched to its Plex item</summary>
+
+- Selections of any size are looked up in bounded waves of 64 paths with up to eight parallel
+  physical-file index queries. A result is accepted only when the Plex media path identifies the
+  configured file.
+- Repeated comparisons reuse a 30-day saved path and rating-key identity cache, but always
+  batch-fetch fresh Plex metadata for those ids; a stale path is evicted automatically.
+- The client requests Plex's nested `Media/Part/file` field and considers every returned media
+  part.
+- Matching normalizes path case, Unicode and file-system display variants such as straight and
+  curly apostrophes. A QNAP mount-prefix alias is accepted only when one result has a unique
+  relative folder-and-file-name suffix. Ambiguous matches stay unresolved.
+- An exact spelling always wins, and a normalized match is refused when the Plex item's own path
+  is another file that still exists in the folder: a renamed copy such as "Don’t You Evah" next to
+  the untouched "Don't You Evah" stays unmatched (a folder scan finds it) instead of updating the
+  original's Plex item. A genuinely renamed file whose old name is gone still matches its old item
+  until Plex rescans it. Such cross-file entries are removed from the saved path cache.
+- Spaces are part of a file name: a Plex path with two spaces in a row ("Garth Brooks -  The
+  River.mp3") or a trailing space is matched exactly, never with the single-space spelling.
+- If Plex has mistagged or renamed a track so that its catalog title bears no relation to the
+  file, the physical path still resolves without trusting the title.
+- Unresolved small selections keep a title-assisted fallback, then use the complete paged
+  physical-path scan. The fallback continues until the wanted path or the end of the response,
+  even when Plex omits its optional total-size field, so a file beyond the first page is not
+  reported missing. The catalog fallback pages in 2,000-track windows.
+
+</details>
+
+## How a sync chooses the artist and the cover
+
+- Plex synchronization prefers a specific track **Artist** over a generic **Various Artist(s)**
+  Album Artist, so compilation-style album credits do not regroup an identified performer under
+  Various Artists in Plex. If the track Artist is missing or also generic, a specific Album Artist
+  is used as the fallback.
+- Provider-recording aliases survive later research runs; loose name similarity is never used.
+  Optional display quotation marks do not create a false metadata difference.
+- Artwork comparison fingerprints persist in the bounded cache across restarts.
+- When several tracks map to the same Plex album parent, synchronization uploads one deterministic
+  highest-resolution embedded cover and then verifies every track, avoiding duplicate parallel
+  uploads and album-parent races. **Plex poster uploads** (`plex_poster_upload`, *Once per album*)
+  uploads each album's canonical cover once on a sync's first pass; or once per track.
+
+## When Plex is slow, busy or cancelled
+
+Plex can acknowledge a scan or a metadata write before the new value appears in later reads, so
+BeatNeat retries accepted work over a bounded convergence window.
+
+- A still-valid confirmed preview is reused for the execution after its exact paths, sizes,
+  modification times and the Plex configuration are revalidated, which avoids a second preflight
+  catalog pass.
+- If the server rejects a valid targeted folder refresh, or selected tracks stay unmatched after
+  the retries, the confirmed operation requests one full scan of the configured Music section and
+  verifies again. The live Activity text and the result counts report this fallback.
+- If the work still cannot converge, the independently safe direct updates complete and the notice
+  names the first affected tracks and the mapping or retry action to take, instead of turning the
+  whole batch into a generic error.
+- A rejected metadata request fails at once instead of spending the convergence window retrying a
+  write Plex never accepted. Verification fetches only the pending metadata paths again;
+  artwork-only differences are uploaded in their own parallel phase and stay follow-up items only
+  if Plex still does not publish the accepted cover.
+
+**Plex busy after a batch.** Right after a batch write Plex rescans the changed files and can be
+slow to answer. BeatNeat then asks again after 2, 4, 8 and at most 15 seconds, and never sends a
+change to Plex twice. A message says what happened, for example *Plex server is unavailable (no
+response within 10 s).* If a batch's Plex step still could not run, the batch's files stay written
+and the result lists them with the step to run later: **Library > More > Duplicate albums in Plex…** (the
+duplicate-album audit, which covers the whole library) after a release-id repair, or a Plex Sync of
+exactly those files after an artist-name unification.
+
+| Setting (**Settings > Plex and media servers > Waits and retries**) | Default | Effect |
+|---|---|---|
+| **Busy-server attempts** (`plex_read_retry_attempts`) | 4 | Attempts for a Plex read that does not answer. |
+| **Busy-server retry window** (`plex_read_retry_seconds`) | 120 s | The longest retry time per operation. |
+
+**Cancel.** While a comparison or synchronization runs, the global action changes to **Cancel Plex
+Sync**. Cancelling takes effect after the current bounded server request, prevents every request not
+yet sent, and keeps any completed read-only comparison results. If execution had started, Activity
+records it as Cancelled and the notice reports how many scan, direct update or refresh requests Plex
+had already accepted.
+
+Those requests cannot be recalled and may still finish inside Plex. Cancelling during the preview
+sends no synchronization request.
+
+## Waiting for Plex after a batch
+
+After a batch, BeatNeat waits for Plex to scan the changed folders before it checks them.
+**Settings > Plex and media servers**:
+
+| Setting | Key | Default | What it decides |
+|---|---|---|---|
+| **End the wait when Plex has scanned** | `plex_scan_end_on_activity` | On | A batch's wait for Plex ends when Plex's activity list shows no scan of the library any more, instead of waiting for the library's busy flag. |
+| **Scan a shared parent folder** | `plex_scan_parent_min_siblings` | 3 sibling folders (0: off) | Several changed album folders of one artist are scanned through the artist folder once. |
+| **Parent folder scan: subfolders** | `plex_scan_parent_max_subfolders` | 40 subfolders at most | Only a parent with at most this many subfolders is scanned instead of its changed folders. |
+| **Wait while Plex indexes** | `plex_scan_progress_wait_seconds` | 120 s | A batch's wait for Plex to index the files it renamed goes on past its five-minute bound while Plex indexed one of them within this many seconds (0 keeps the bound). |
+| **Longest indexing wait** | `plex_scan_wait_max_seconds` | 1800 s | The longest such an extended wait goes on in all. |
+| **Plex Artist wait** | `plex_artist_wait` | Until Plex's activity ends | The wait after a sync refreshed Artist entries ends once Plex lists no scan activity; or it follows the library-wide busy flag, up to 300 s. |
+
+## Progress and parallel requests
+
+The Activity strip reports each stage, the completed and total work, and the time remaining.
+Indexed-path and catalog-page callbacks estimate the active lookup separately from the in-memory
+comparison and update rates; convergence waits report their actual remaining retry window; and
+Plex scanner work shows **ETA calculating** until it has enough evidence. Active work never rounds
+down to a misleading `0s`; `0s` means done.
+
+- Up to eight independent Plex changes run in parallel while the window stays responsive. The
+  path-stable and renamed Full Auto lanes share one service-level ceiling across metadata writes,
+  album covers, artist enrichment and scan requests, so both lanes overlap within one application
+  instance.
+- HTTP 429 and 5xx answers, unavailable servers and timeouts temporarily lower the ceiling and add a
+  short cooldown; sustained successful requests restore capacity one lane at a time. Read-only
+  physical-path lookups keep their own bounded parallelism.
+- Headless API, MCP and CLI callers receive the same ordered `progress_events` in the final result,
+  including the stage, elapsed time, estimate and observed rate. Execution results also include the
+  process-lifetime `plex_mutation_concurrency` counts: current and peak limits, reductions,
+  recoveries, failures, cooldown and average request duration.
+
+> [!WARNING]
+> Do not run a second app or MCP writer against the same library. It would multiply the load on
+> Plex and break the rule that one process writes the application database.
+
+## Plex work in planned batches
+
+| Setting (Settings > Plex and media servers > Sync, and Automation > Batches and runs) | Key | Default | What it decides |
+|---|---|---|---|
+| **Tranche Plex re-checks** | `tranche_plex_rechecks` | In the job's Plex step | A tranche's batches leave their delayed Plex re-checks to the job's Plex step, which compares every written file once, one settle delay after the batches' Plex work; or once after each write's last batch; or after every batch. |
+| **Plex re-check delay** | `plex_recheck_delay_seconds` | 45 s (15-120 s) | The settle delay before a delayed re-check. |
+| **Plex differences kept after a repair** | `plex_retry_kept_differences` | Once per batch | A difference a sync of the batch already sent and Plex kept exactly (an agent's artist name) is reported once, not sent again by the batch's regroup and delayed passes; or every pass repairs it again. |
+| **Check posters twice** | `plex_second_poster_recheck` | On | Full Auto checks the album posters a second time, one delay later. |
+
+## Checking written files in Plex
+
+After a write, **`plex.check`** (MCP `plex_check`, `POST /v1/plex/check`, `automation call
+plex.check`) tells you, for every file you name, what Plex shows. The file is found by its exact
+path, also when it was renamed and Plex made a new item for it (a path from a selection made before
+the rename is followed to the file now, and the result says the item was re-keyed), and an item
+that holds two files or a file's old name is read part by part.
+
+| Verdict | Meaning |
+|---|---|
+| **synchronized** | Plex shows what the file says. |
+| **different** | The fields that differ: title, artist, album artist, album, date, cover. |
+| **not in Plex** | Plex has no item for the file. |
+| **misfiled** | Plex lists it under an artist its tags do not name. A song that keeps its original soundtrack or compilation under Various Artists by decision is correct there. |
+| **va_split** | A Various Artists album's track under its own artist. |
+| **album split** | Its folder's album is in two Plex album containers. |
+
+The result's `resync_paths` are what a re-sync fixes: **`plex.check.resync.preview`**, then
+**`plex.check.resync.execute`** with its confirmation, runs the usual Plex sync over them in paced
+batches of whole folders and checks them again. Media files are never written.
+
+- **`plex.misfiled.audit`** lists the files Plex holds under an artist their tags do not name, for
+  the artists you name, the artists Plex added since a date (an online match to an unrelated name
+  shows up there), or the whole library.
+- For a folder whose tracks Plex never adds back, **`plex.check.folder`** reports what it finds
+  (the files, odd names, attributes unlike the neighbouring folders, a `.plexignore`, Plex's items
+  around the folder, old items under the names before a rename) and what to try next: a targeted
+  scan of exactly that folder, a forced refresh of it, Plex's scanner log, and as a last resort
+  renaming the folder and back.
+
+| **Settings > Plex and media servers > Plex check**: what it decides | Key | Default |
+|---|---|---|
+| Covers compared | `plex_check_artwork` | on |
+| Renamed files followed | `plex_check_follow_renames` | on |
+| Various Artists originals accepted | `plex_check_va_originals_correct` | on |
+| How similar two names of one act are | `plex_check_misfile_similarity` | 60 % |
+| Album splits with the folder's other tracks | `plex_check_album_siblings` | off |
+| Re-sync batch | `plex_check_resync_batch_size` | 256 |
+| Re-sync pause | `plex_check_resync_pause_seconds` | 30 s |
+| Re-sync limit | `plex_check_resync_max_paths` | 5,000 |
+| Missing files re-synced | `plex_check_resync_not_in_plex` | on |
+| Second check | `plex_check_resync_verify` | on |
+| Who owns a Various Artists album | `plex_various_artists_tag_authority` | Keep them under Various Artists |
+
+## Album posters
+
+A Plex album poster can stop loading, go missing, or be a much smaller picture than the cover your
+files embed. BeatNeat treats such a poster as not synchronized and repairs it from the files'
+own cover; only Plex changes, never a media file.
+
+- **The Plex check.** A poster Plex cannot serve (HTTP 404 or 410, no bytes), or does not list
+  while the file embeds a cover, is reported as a missing poster, and a sync or re-sync uploads the
+  file's cover. A poster less than half the size of the file's cover counts as a different image, and
+  the poster step after a write uploads the cover again, fetches it back to confirm it and tries
+  once more if it does not match.
+- **The poster audit.** `plex.posters.audit` (read-only) fetches every album poster, or the albums
+  you name, and reports each as ok, missing or too small. `plex.posters.misidentified.audit` lists
+  the albums that have no poster and no embedded cover, and flags those whose tags look wrong (a
+  placeholder such as "[Unknown Album]", or a folder artist the tags do not name) for research.
+  A folder named in **Library container folders** (generic names such as Music, Unsorted or
+  Downloads by default) is never read as an artist: add the folders your library keeps albums
+  in directly, so they are not reported as an artist the tags do not name.
+- **The poster repair.** `plex.posters.repair.preview` shows, for up to 500 albums, the cover most
+  of their tracks embed, with its source file, size and votes, for you to check;
+  `plex.posters.repair.execute` uploads it with the preview's confirmation and verifies it, and
+  `plex.posters.repair.undo` selects the former poster again where Plex still lists it (a poster
+  Plex lost cannot come back). Albums whose tracks embed different covers, or none, are held.
+- **Large covers.** A cover over Plex's 10 MB upload limit is sent as a JPEG copy; the file's own
+  cover is untouched.
+
+| Setting (Settings > Plex and media servers: Plex check and Posters) | Key | Default |
+|---|---|---|
+| Plex check: unfetchable posters | `plex_check_unfetchable_poster` | Missing poster (or: counts as present) |
+| Plex check: poster size | `plex_check_poster_size` | Smaller is different (or: compare only the picture) |
+| Plex poster copy: longest side | `plex_poster_upload_max_pixels` | 3000 px (600-8192) |
+| Plex poster copy: JPEG quality | `plex_poster_upload_jpeg_quality` | 90 (50-100) |
+| Plex poster audit: fetches at once | `plex_poster_audit_workers` | 4 (1-16) |
+| Plex poster audit: misidentified albums | `plex_poster_misidentified_check` | Folder and placeholder tags (or: placeholder tags only, off) |
+| Library container folders | `library_container_folders` | Music, My Music, Unsorted, Downloads, Backups (folder names, comma-separated) |
+| Plex poster repair: cover choice | `plex_poster_repair_cover_choice` | Strict majority: more than half of the covered tracks (or: the most common cover) |
+
+## Tracks Plex lists under the wrong artist
+
+- **Under Various Artists by mistake.** To find tracks whose tags research already confirmed,
+  whose Album Artist names a real artist and which carry no compilation flag, but which Plex still
+  lists under **Various Artists**, API, MCP and terminal clients call `plex.misfiled.list` for
+  exact paths, saved roots or the whole library. It changes nothing; pass its `paths` to
+  `plex.sync.preview` and confirm the sync. Tracks tagged "Various Artists" or flagged as
+  compilations are never listed: they stay under Various Artists by design.
+- **A wrong online match.** After a sync BeatNeat checks the artist each track is listed under.
+  If Plex's online agent matched a newly created artist to an unrelated one (tracks tagged
+  "Mark-Almond" shown under "C l i m a t e"), the match is removed and the tracks are checked again,
+  but only when every track Plex has under that artist is a library file with the same Album Artist
+  tag and the tag is not Various Artists. Otherwise the tracks are shown for review with the artist
+  Plex uses.
+- **A near name.** The artist Plex uses must be the same name as the tag apart from letter case,
+  spacing and punctuation (a curly apostrophe, a typographic hyphen or slash, "&" for "and"). A
+  near name with another first name, such as "Dan O'Day" for tracks tagged "Alan O’Day" (a
+  MusicBrainz match), is removed too, also when the track's Album Artist could not be synchronized
+  because Plex kept showing the agent's name.
+
+## Regrouping albums after a write
+
+When a write changes a track's album, Plex sometimes keeps the track in its old album container or
+files it under an unrelated artist. The regroup rows on **Settings > Plex and media servers** repair that:
+
+| Setting | Key | Default | What it decides |
+|---|---|---|---|
+| **Plex regroup after writes** | `plex_regroup_after_write` | Regroup | When a written track's Plex album container disagrees with its tags after the re-sync, its one-track containers are merged into the album the tags name, verified and journaled (`plex.regroup`); or only reported; or neither. |
+| **Plex regroup: absent album** | `plex_regroup_missing_album` | Targeted scan and refresh | When no container carries the tags' album yet, a targeted folder scan and track refresh let Plex create it; or the folder is reported. |
+| **Plex regroup scope** | `plex_regroup_scope` | Same folder only | Only containers whose tracks share the album's folder are merged; or wherever the tags agree. |
+| **Plex regroup: tags Plex ignored** | `plex_regroup_ignored_tags` | Move each track to its tags' album | A track Plex filed without a track artist and date, or under an unrelated artist in another act's album, is moved on its own to the album its tags name (verified, journaled and undoable). A container of two albums is split, never renamed. Or it is only reported. |
+| **Plex post-scan sweep** | `plex_post_scan_sweep` | Check and repair automatically | After any Plex scan, the API server checks the tracks Plex created since the last sweep and repairs the misfiled ones (a re-sync, then the regroup; while the Plex update mode is automatic); or lists them; or does nothing. |
+| **Plex regroup: verification checks** | `plex_regroup_verify_attempts` | 4 | A regroup asks Plex again, up to this many times, until the merge has settled before it calls it unverified. |
+| **Plex regroup: wait between checks** | `plex_regroup_verify_delay_seconds` | 30 s | The wait between those checks. |
+| **Plex regroup: shared containers** | `plex_regroup_shared_containers` | Move the album's tracks | An album's tracks are moved one by one out of a Plex container that also holds other albums' tracks (bound into the confirmation, journaled and undoable); or such a container is refused (`shared_container`). |
+| **Duplicate albums across folders** | `plex_album_consolidation_mixed_groups` | Merge each folder's containers | An album Plex split inside one folder is merged even when another folder holds a copy of it; that copy waits for the duplicates pass. Or the whole group is decided as one. |
+| **Albums Plex split after writes** | `plex_merge_split_albums_after_writes` | Merge them automatically | After a batched write (the genre repair), one folder's album that Plex split into several albums of one artist and title is merged (recorded and verified, never across folders); or listed for you on Home (**Open Duplicate albums**); or left. Write batches never cut a folder, and a folder is re-synchronized with Plex only once all of it is written. Plex has no automatic Undo for a merge; plays, ratings and playlists are kept. |
+| **Stale-frames rewrite: remaining splits** | `stale_frames_rewrite_consolidate` | Consolidate after the check | After the stale-frames rewrite and its Plex refresh, same-folder album splits of one artist and title are consolidated once the check confirmed them (the folder's own containers only); or they are listed for a confirmation with `plex.album_duplicates.consolidate`. |
+
+**Compilation frames written earlier.** An album write aligns the compilation frames (see
+[Compilation frames and rule conflicts](settings.md#compilation-frames-and-rule-conflicts)), but files written
+before that rule existed may still carry them. `library.stale_frames.audit` lists those files and
+`library.stale_frames.rewrite` rewrites their compilation frames, M4A and WMA included. Both
+`library.stale_frames.audit` and `.rewrite.preview` find the files you name in `paths`, including
+paths on a mapped drive (such as `X:\Audio\...`), as well as through `limit` / `offset`.
+
+## Folder artwork in mixed-album folders
+
+Plex shows a folder's `Folder.jpg` (also `cover`, `front`, `album`, `albumart`, `poster`, `thumb`
+or `default` with `.jpg`, `.jpeg`, `.png` or `.tbn`) and Windows Media Player's `AlbumArtSmall.jpg`
+and `AlbumArt_{GUID}_Large.jpg`/`_Small.jpg` as the poster of **every** album with tracks in that
+folder. In a folder of one album that is the right cover. In a folder that holds many albums (say,
+a folder of club tracks from more than a hundred albums), one album's cover becomes everyone's.
+Open **Tools > Folder artwork** to compare or repair these images. **Folder artwork…** in
+Library or Albums opens the same tool at the selected folder.
+
+1. **Audit** a folder, choose whether to include subfolders or leave the folder blank to audit the
+   saved roots and Plex's Windows root. The table shows the artwork sizes and state. The selected
+   row shows its current and proposed pictures. Use **To decide**, **Approved** or **Up to date**
+   to focus the list.
+2. **Review results.** Choose **Use this cover**, **Keep as is** or **Skip for now**. On a
+   single-album folder, **Also written** lists the capped embedded covers, the full-size folder
+   image and any back and disc images. It also names any optional Plex poster or copies to other
+   folders of the same album. Sibling copies use the audited folders by default. **Also find the
+   same album's folders outside the audit** adds exact siblings for you to review.
+3. **Preview.** Review the approved files and each sibling destination. For mixed albums, use
+   **Can be quarantined**, then choose **Quarantine this folder's images…** or **Quarantine listed
+   mixed-album folders…** from **More actions**. On a network share, the previewed images move to
+   verified managed recovery in the Safety backup
+   folder (`folder-art-recovery`, with SHA-256 receipts), on a local disk to the Windows Recycle
+   Bin. Confirm to move them. Quarantine keeps the images of single-album folders and those in
+   the configured **Intake folders** or their subfolders. With an empty list, no folder is held
+   back: enter the absolute path of each folder you manage by hand.
+   Quarantine includes only images. A preview of more than 256 folders identifies the first batch.
+   Select the remaining folders for the next run.
+4. Choose **All** to show quarantined folders, then select a folder to repair.
+   **More actions > Repair this folder's Plex posters…** gives each Plex album with tracks there its
+   own poster. The cover its tracks embed is uploaded and verified, and an album whose poster was the
+   folder image but whose tracks embed no cover is refreshed so Plex drops the removed image.
+   Albums left without a poster (or with a Plex agent poster) are listed as needing a cover; embed
+   one through Review and synchronize again.
+5. **Undo** restores a cover write with its verified receipts. Undo also restores quarantined
+   images with their exact bytes and attributes (hidden, system, read-only). When a new file has
+   taken the name, the recovery copy is kept. Reopening Folder artwork finds the last confirmed
+   quarantine in the journal
+   if it still has images in managed recovery. Restore local images from the Windows Recycle Bin.
+   Plex sees restored images on its next scan.
+
+Full Auto's summary and the Plex Sync status name written or synchronized tracks that sit in such
+a folder; they never quarantine anything themselves. `plex.compare` reports the case as
+`folder_art_override` (see [Automation](../automation.md) and
+[How BeatNeat works](../business-logic.md)).
+
+## Duplicate albums under one artist
+
+Plex keeps one album per folder, so the same album in several folders (another collection's copy,
+one folder per disc, a stray track in a compilation folder) shows several times under one artist,
+even when every tag agrees; tags that disagree (album artist, title spelling, year) split it
+further. A large library can hold thousands of such groups, with one album listed half a dozen
+times. **Tools > Plex > Duplicate albums** (also **Library > More > Duplicate albums in Plex…**)
+combines them in Plex, in [five steps](tools.md#the-five-steps):
+
+1. **Audit** the whole library, or type a few artists (separated by `;`; Library's selection fills
+   in its artist). Nothing changes. Each row
+   is a group: the artist, album, how many albums and tracks, the cause (*Same Plex match, other
+   folders*, *Title spelling differs*, *Disc suffix*, *Album artist tag differs* ...), the proposal
+   (*Merge 5 into 12345*, or *Keep separate:* with the reason) and the tags that differ among the
+   files. **Read more results** reads another batch. The **Selected row** tab shows every album of the
+   group with its year, Plex match, tracks, formats and folders, and the tag disagreements with the value a
+   later tag write would set.
+2. Groups of different releases (two different "Greatest Hits" that Plex matched to different
+   albums), different album artists, different editions (Deluxe, Live, Mono, Remaster) or
+   different MusicBrainz release groups stay separate unless Plex's match proves them one album; so
+   do Various Artists titles and years far apart without such proof, and Plex's `[Unknown Album]`.
+3. **Preview** reads the checked groups that can be consolidated again, and **Apply…** asks for
+   confirmation. The primary is the album Plex matched to its online agent, then
+   the one with the most tracks, then the oldest. Confirm, and each group is journaled, merged in
+   Plex and verified: one album remains with every track, its artist and title unchanged. The
+   **Results** tab lists *merged and verified*, *merged, not verified* or *Plex refused the merge*. Merging also
+   merges the compilation and live album copies the audit lists.
+4. **More > Show the merge journal** lists what was merged into what.
+
+Tracks keep their play counts, ratings and playlist entries; the duplicate albums' own ratings and
+edits are not carried over. A merge lasts across later scans while the files stay unchanged, but a
+new folder with the same album becomes a new album again; the lasting fix is to make the tags
+agree, which each group's tag disagreements prepare. Media files are never changed.
+
+> [!WARNING]
+> There is no automatic Undo of an album merge: Plex does not document splitting a merged album
+> back.
+
+## Albums a Plex sync split
+
+When Plex Sync corrects a track's album artist or album, Plex moves the track into a **new** album
+of its own, even if that album already exists, so an album synchronized track by track could end
+up as one album per track. Every sync, including Full Auto's and the one Artist Names runs,
+therefore merges the albums it split this way right after its changes: into the album the folder
+already had, or into one of them.
+
+- It merges only albums it created itself, never an album Plex matched online and never two
+  releases the Duplicate Albums rules keep apart.
+- Each merge is journaled (see **More > Show the merge journal** in Duplicate albums) and
+  verified.
+- The results name each merge and any split left, and the folders whose files disagree on the album
+  artist (Plex then lists the album under two artists; make the album-artist tags agree to fix
+  that).
+- Older splits that no sync merged are not merged automatically; **Duplicate Albums** lists them.
+
+## Playlists when files move
+
+Plex makes a new item whenever a file's path changes, and its next scan deletes the old item
+together with its entries in your playlists. Paths change when Apply, Full Auto or an Artist Names
+unify renames a file, when a WAV or SHN is converted to FLAC with *Replace originals*, when a
+duplicate copy is removed, on a Library Delete, and on the Undo of a rename or write.
+
+With **Settings > Plex and media servers > Sync > Playlists** on (the default), BeatNeat first notes where each
+moving file appears in your regular (non-smart) Plex playlists. When the new file, the FLAC or the
+copy you kept is in Plex, it takes the same place in each playlist: at once for a kept duplicate
+Plex already knows, otherwise when Plex Sync (automatic or manual) finds the new file.
+
+- A playlist that already holds that file keeps its first entry and gets no second copy.
+- An entry Plex already pointed at another copy of the song is left alone.
+- Smart playlists are rules and are never changed.
+
+**After a batch that stopped** (0.8.65). A Bulk Apply that stopped part-way used to leave the
+places of its moved files unplaced. At the next start, or at the first Plex Sync after it, BeatNeat checks such notes of the last 30 days: when the file's own journal shows a finished
+rename and the new file is there with exactly the written content, the song takes its old place.
+Nothing happens while Plex is off or does not answer; the next start looks again.
+
+Entries that could not be placed yet are listed by `plex.playlists.carry.list` (*waiting* for
+Plex, *failed*, or *needs successor* when a Library Delete named no file to take the removed file's
+place). `plex.playlists.carry.preview` and `.execute` retry them, name that file or dismiss them,
+and `plex.playlists.snapshot` saves all playlists to a report first if you want a backup (see
+[Automation](../automation.md)).
+
+## Ratings and plays when files move
+
+The new item Plex makes for a renamed file starts without your stars and plays unless Plex matches
+it to the same track as before (the same agent match), and it never keeps the old item's
+collections and labels. With **Settings > Plex and media servers > Sync > Ratings and plays** set to *Carry them to the
+renamed file* (`plex_rename_user_data_carry` = `carry`, the default), BeatNeat notes, before a
+file moves, its Plex item's stars, play count, collections, labels and the moods and genres you
+edited in Plex. This covers Apply and bulk Apply, Full Auto, an Artist Names unify, Rename and its
+Undo, conversions that replace a file, and the names the genre repair and the other tools shorten
+to fit. A file whose Plex item has none of these is not noted.
+
+When Plex Sync (automatic or manual) finds the renamed file, its new item receives:
+
+- the stars, unless it already has stars of its own;
+- the plays (one play each, so the last-played time becomes the sync's time), unless Plex already
+  shows them because it matched the same track;
+- the collections, labels, moods and genres it lacks.
+
+Every change is read back and journaled. If Plex refused every change, the next sync of that file
+tries again. If Plex indexed the file on its own, `plex.renames.user_data.carry.preview` and
+`.execute` give the data now; `plex.renames.user_data.list` shows what was noted and carried, and
+`plex.renames.user_data.undo` takes a carry back.
+
+**After a batch that stopped** (0.8.65). A Bulk Apply that stopped part-way used to close the
+notes of all its files as "the file did not move", also for files that had moved. At the next
+start, or at the first Plex Sync after it, BeatNeat checks such notes of the last 30 days.
+When the file's own journal shows a finished rename that was not undone, and the new file is
+there with exactly the written content, the note is made again and carried as above, with the
+same Undo. Nothing happens while Plex is off or does not answer; the next start looks again.
+
+Removed files are not renames: the duplicate removal gives a removed copy's stars and plays to the
+copy it keeps on its own (**Duplicate copies: user data**). Skips are not carried, and Plex keeps
+these values for the account of the Plex token (the server owner's).
+
+## Removed files and Plex's trash
+
+Removing files (duplicate copies, a planned duplicates run, Library Delete) also asks Plex to
+rescan the folders the removed files left, once, and then checks that Plex no longer lists them; a
+restore from recovery does the same for the restored files' folders. The result's `plex_rescan`
+says whether Plex agrees.
+
+> [!TIP]
+> If Plex still lists removed files, check its "Empty trash automatically after every scan" setting
+> (in Plex Web: Settings, then Library). With it off, Plex keeps them, marked unavailable, until you empty
+> its trash.
+
+## One spelling per artist
+
+Plex lists every exact album-artist spelling as its own artist, so one band can appear several
+times: "AC/DC" and "AC⁄DC" (a look-alike an older tagger wrote for "/"), "Blink‐182" and
+"blink‐182", "Eagles" and "The Eagles", "Missy Elliott feat. Da Brat". **Library > More > Artist name spellings…**
+(or **Tools > Tags and names > Artist names**) gives every artist one exact spelling. It opens in
+the [five steps of Tools](tools.md); from Library it starts with the selected track's artist in its
+find box. Run it before **Duplicate Albums**.
+
+1. **Audit** the library (or find one artist by any spelling, and choose a class to show; Enter
+   in the find box audits). Nothing changes. The audit reads up to 200 artists at a time. **Read more results** reads
+   the next one. Each row is an artist: the spelling to use, the other spellings found and how
+   many files would change; **Why this spelling** says where it comes from (*Your choice*, *Plex*,
+   *MusicBrainz*, *Most files*) and its class. The **Selected row** tab shows every spelling with
+   its file counts, every variant and what it would become, and the artist's Plex items
+   (canonical, duplicate, distinct).
+2. Check the artists to unify. The classes:
+
+   | Class | Meaning |
+   |---|---|
+   | **Auto** | Variants differ only in look-alikes, case, dashes, quotes, "The", "&"/"and" or spacing. |
+   | **Featured credit** | Variants become the primary act in the album artist (and in the track artist under the *Primary artist only* setting). |
+   | **Review** | Aliases or typos MusicBrainz proves (BTO, a former name), diacritics, or "X & His Orchestra" credits. They start unchecked; check the artist (or tick **Include review variants** for every checked artist) to unify them. |
+   | **Needs a decision** | Two Plex matches, or MusicBrainz names them differently: the artist waits for your choice. |
+   | **Keep separate** | Other artists; they never change. |
+
+3. To choose a spelling, select the artist and use **Use another value…**: pick one of its
+   spellings, or **Type another spelling…** (it must be a spelling of the same artist, without
+   look-alikes). Your choice is a decision, not a write, and the audit runs again. **More > Remove
+   my choice** undoes it for the selected artist; **More > Show my choices** lists them in the
+   **Results** tab. **Settings > Tags and names > Artist names > Artist name spelling** decides whether Plex's or
+   MusicBrainz's spelling wins when you have not chosen.
+4. **Preview** reads the checked artists' files again (up to 100 artists a time); **Apply…** asks
+   once, with the changes and renames. Confirm, and only the artist and album-artist tags are
+   written (with verified backups), the files are renamed by your naming template, Plex is
+   synchronized (keep **Sync Plex and merge artists** ticked) and duplicate Plex artists whose
+   tracks all carry the canonical spelling are merged into the canonical artist. The **Results**
+   tab lists every renamed file and every merged Plex artist. Up to 256 files are written per
+   confirmation; preview again for the rest.
+5. **Undo…** restores the files (names and tags) from their backups. A Plex artist merge is not
+   undone automatically (Plex Web's *Split Apart* does it); **More > Show the journal** lists
+   every unification, merge and choice.
+
+**Files a unification leaves out.** The preview leaves out every file that cannot be written safely
+and logs it as *not unified* with the reason: a damaged source (its integrity audit found damage), a
+file whose audio is not what its extension says (for example AAC audio named `.mp3`, or a tag
+followed by data that is not audio), or a damaged container. Replace or repair such a file, scan and
+audit it, and preview again. If a file still fails while it is being written, the other files are
+written anyway: every file is first restored from its backup, the failing file is left out, and the
+rest are written again.
+
+The status then says *partial*, and the results list each file that *failed, left unchanged* and
+each file *not written*. The log also lists the Plex albums the unification's sync merged after
+splitting them, any album still split in a folder, and the folders whose album-artist tags file one
+album under two Plex artists.
+
+**How a batch waits for Plex.** Artist Names batches spend most of their time waiting for Plex after
+the files are written. A unification tells Plex to scan the renamed files' folders and watches for
+the new items Plex creates, instead of searching Plex for every file (each such search costs Plex a
+pass over the whole library), so it continues seconds after Plex has the last file. Plex scans the
+folders one after another; when that takes longer than five minutes, the batch keeps waiting as long
+as Plex is still indexing its files, instead of asking Plex to rescan the whole library.
+
+With **Artist-name unification: Synchronize every Plex field of the unified files**
+(`artist_unify_plex_sync_all_fields`, on), the batch's own Plex sync also restores the date and
+cover Plex dropped when it re-added a renamed file, so no separate Plex Sync of the batch is needed.
+Each batch's result shows how long each step took (`timing`).
+
+| Setting (**Settings > Plex and media servers > Albums and scans**) | Default | Effect |
+|---|---|---|
+| **Wait while Plex indexes** (`plex_scan_progress_wait_seconds`) | 120 s | Keep waiting while Plex indexed a file this recently. |
+| **Longest indexing wait** (`plex_scan_wait_max_seconds`) | 30 minutes | The longest wait in all. |
+
+After a unification, approvals and Full Auto write the canonical spelling too, instead of keeping a
+file's variant; a locked artist stays as it is. Approvals also write an artist in the spelling the
+Library (and Plex) already uses for that act (**Settings > Tags and names > Artist names > Approved credit spelling**,
+`approved_credit_spelling`). See [Automation](../automation.md) and
+[How BeatNeat works](../business-logic/plex-synchronization.md#artist-names).
+
+## Various Artists
+
+**One Various Artists artist.** Plex can end up with several "Various Artists" artists: the one
+its online agent matched, MusicBrainz's Various Artists that Plex names in another language
+("Vários artistas"), and unmatched ones Plex creates when a sync files a new compilation. A search
+for Various Artists then shows each with only some of the compilations.
+
+- The automation operations `plex.artists.various.consolidate.preview` and `.execute` merge them
+  all into the one Plex matched, titled "Various Artists" (an artist matched to another act that
+  happens to be called "Various" is left alone). Preview first, then execute with its confirmation
+  id; each merge is journaled and checked, and play counts, ratings and playlists stay with the
+  tracks.
+- The same operations give that artist the sort title "Various Artists" (locked, so Plex's agent
+  keeps it) when Plex sorted it under another name, so it no longer files under another letter.
+  This runs even when there is nothing left to merge.
+- With **Various Artists items** on (Settings > Plex and media servers, on by default), every Plex sync
+  merges a new Various Artists artist it created at once, so they stop appearing.
+
+**Various Artists albums that Plex shows once per artist.** A compilation whose files say album
+artist **Various Artists** (or that have no album artist but the compilation flag set) belongs
+together under Various Artists in Plex. Filed under each track's own artist instead, Plex shows the
+album once per artist ("The Best Of Jukebox Rock" once by Jodie Sands, once by Guy Mitchell and so
+on, all with the same name and cover). Every Plex sync therefore files these tracks under Various
+Artists and merges the folder's album containers (and the empty ones the tracks left); the Plex
+check reports a track under another artist as **va_split**; and a soundtrack credited to its
+composer stays the composer's album.
+
+| Setting (**Settings > Plex and media servers**) | Default | Choices |
+|---|---|---|
+| **Plex check: Various Artists albums** (`plex_various_artists_tag_authority`) | *Keep them under Various Artists* | or *Let the track artist own them*. |
+| **Plex check: Various Artists tags filed** (`plex_various_artists_split_repair_scope`) | *Decided Various Artists tags only* | or *Every Various Artists-tagged track*. |
+| **Plex check: convention albums** (`plex_various_artists_convention_albums`) | Comedy, Test Tones | Album titles always filed under Various Artists. |
+
+**Only decided Various Artists tags.** Hits collections are often ripped with album artist Various
+Artists although their songs belong to artists and original albums. With *Decided Various Artists
+tags only*, a track is filed under Various Artists only when that album artist was decided: BeatNeat wrote it, research found the song's original is a soundtrack or compilation, you kept the
+tags in Review as "Verified correct as is", or the album is one of the convention albums. The other
+tracks stay where Plex has them: the Various Artists Splits audit lists them as **needs research**
+with their counts (research them, and each takes its artist's original album or a decided Various
+Artists album), the repair leaves them, and the Plex check calls them **va_needs_research**.
+
+**Repair the whole library.** In **Tools > Plex > Duplicate albums**, **More > Show Various Artists
+splits** reads every Plex track once (read-only) and lists the splits by album; then **More >
+Repair Various Artists splits: a pilot (50 tracks)…** (whole folder albums, up to 50 tracks) or
+**…: all…** plans the repair and asks once before Plex changes. The same in automation:
+
+1. `automation call plex.various_artists_splits.audit` (MCP `plex_various_artists_splits_audit`,
+   `POST /v1/plex/various-artists-splits/audit`) returns the counts, the folder albums and the
+   album titles.
+2. `plex.various_artists_splits.repair.preview` with `{"limit": 50}` for a pilot (or no limit for
+   all), then `plex.various_artists_splits.repair.execute` with its `paths` and `confirmation_id`
+   (best as an operation run: it pauses between batches and can be stopped and resumed).
+3. `plex.various_artists_splits.journal` lists each repaired track with what Plex showed before.
+
+Media files are never written; Plex's album merges are journaled and verified but not undone by
+the tool.
+
+## Joint credits and credited names
+
+An album artist such as "Eric Burdon & War" joins two acts. When the files carry the MusicBrainz id
+of only one of them, Plex files the album under that act alone.
+
+- `library.joint_credit_ids.audit` (read-only) lists the files whose joint album-artist credit has
+  fewer MusicBrainz artist ids than acts. `library.joint_credit_ids.preview`, `.execute` and
+  `.undo` rewrite the ids to the full credit's, in the credit's order, through the usual verified
+  metadata transaction with a backup and Undo.
+- The Plex check diagnoses such a credit (its ids name only one member), leaves it out of the
+  re-sync and offers the rewrite.
+- One act credited under a joint-looking name (War, credited as "Eric Burdon & War") is accepted by
+  the Plex check (`credited_name`) and never re-synced.
+- A MusicBrainz name or alias for the same artist also counts as a credited name. A conflicting
+  artist ID keeps the difference visible.
+- An agent-matched album can drop a leading **A**, **An** or **The** and still count as the same
+  title. The check continues to show other differences.
+- A possessive or generic tail ("and His Orchestra", "& Family") is not an act of its own, and
+  before a credit is called joint, a cached MusicBrainz artist search for the whole credit checks
+  whether one artist carries the whole name.
+
+| Setting (Settings > Plex and media servers > Plex check) | Key | Default |
+|---|---|---|
+| Plex check: joint credits' ids | `plex_check_joint_credit_ids` | Diagnose and offer the id rewrite (or: diagnose only, neither) |
+| Joint credits: members' ids | `joint_credit_ids_lookups` | Cached answers, then a MusicBrainz lookup (or: cached answers only) |
+| Plex check: credited names | `plex_check_credited_names` | Accept the credited name (or: report it; never re-synced) |
+| Plex check: leading album article | `plex_check_leading_album_article` | Allow a leading article difference |
+| Joint credits: non-act tails | `joint_credit_non_act_tails` | Not acts (or: split them as acts) |
+| Joint credits: single-artist check | `joint_credit_single_artist_check` | Search MusicBrainz artists (or: no search) |
+
+## Plex artist items
+
+Plex lists your music under artist items by the album-artist tag, and its online agent can rename
+an item or file another act's songs under one: the only Jay-Z item may be titled "JAŸ-Z" while
+every file says "Jay‐Z", or an item called "Dan O'Day" may hold Alan O'Day's "Undercover Angel".
+**Tools > Plex > Plex artist items** (also **Library > More > Plex artist items…**) finds and
+repairs these in Plex in [five steps](tools.md#the-five-steps); your files are never changed.
+
+1. Click **Audit** (read-only; **Pause**, **Continue** and **Cancel** work while it reads). Each
+   item is listed with its class: **Title differs** (every track belongs to one artist and the title
+   is another spelling of it), **Another act's tracks**, **Several acts**, **Duplicate items** (two
+   Plex items for one artist; merge them with **More > Merge duplicate items…** below, or with
+   Artist names) or items that agree. The class filter lists one class (or the repairable items),
+   and the title box narrows the listed items at once. The **Selected row** tab shows the artists of
+   its tracks, how the title relates to them, the agent match and the planned repair, or why it is
+   not repaired here (for example the tags use an alias of the act, a collaboration is filed under
+   one of its acts, or the item is Various Artists).
+2. **Preview** reads the checked repairable items again, up to 256, and **Apply…** asks for
+   confirmation. The repair sets the title to the spelling BeatNeat uses for that
+   artist (your override first) and locks it so Plex's agent does not change it back. For an item
+   that holds only another act's songs it first removes the agent's wrong match, or moves the songs
+   to the item already named for their act; songs of other acts in a shared item are moved to the
+   artist and album their tags name. Every item is checked by reading Plex again.
+3. **Undo…** puts back the previous titles, locks and agent matches. Songs that were moved stay
+   where their tags put them.
+
+**Settings > Plex and media servers > Artists and agent matches > Plex artist repair** decides whether titles are locked, whether a wrong
+agent match is removed, whether songs are moved, and whether a collaboration's songs filed under one
+of its acts are moved too (off by default).
+
+**Sort titles.** Plex shows no sort title when it equals the title, so a repair sets the sort title
+together with the title and checks it the way Plex reports it. An item whose sort title still names
+someone else (such as "Benny Goodman" sorted under "Arthur Clough/Brunswick Qt.") is listed as
+repairable.
+
+**Merge duplicate items.** Two or more Plex items for one artist (a local "Alan O’Day" next to the
+online agent's "Alan O’Day") show the merge they get: "keep; merge 1 duplicate into it" on the
+item kept, "merge into 12345" on the others, or why not. **More > Merge duplicate items…** reads
+the checked mergeable duplicate items' artists again and asks for confirmation. The others' albums
+and songs then move under the kept item (an online agent's match titled the way BeatNeat spells
+the artist, when there is one), the songs keep their play counts, ratings and playlist entries, and
+the kept item's title is set to that spelling when it holds another.
+
+Not merged here:
+
+- an artist whose spelling is undecided (often two items matched to two different online artists:
+  check them in Plex Web, or choose the spelling in **Library > More > Artist name spellings…**);
+- an item that also holds other artists' songs (repair it first);
+- with **Settings > Plex and media servers > Artists and agent matches > Plex artist merge** on (the default), an item whose songs are
+  tagged with another spelling (unify the tags in **Library > More > Artist name spellings…**, which merges the
+  items too).
+
+When two or more of an artist's items are matched by the online agent under different spellings
+("5th Dimension" and "The 5th Dimension"), **Settings > Plex and media servers > Artists and agent matches > Merge spelling, several matches** chooses the spelling:
+
+- **MusicBrainz spelling (default)** keeps the item whose title is the artist's MusicBrainz name as
+  BeatNeat already knows it from your files' research (no lookup is made).
+- **Spelling of the item with more tracks** keeps the item holding most of the artist's songs.
+- **Leave for review** merges none of them.
+
+The other matched items then merge into the kept one. When MusicBrainz agrees with none of the
+titles, the songs belong to several MusicBrainz artists, or two items tie, the artist is left for
+you (the details say why).
+
+> [!WARNING]
+> A merge is checked by reading Plex again, but BeatNeat does not undo it: Plex has no way to
+> restore merged items, so the journal keeps every merged item for a manual reversal.
+
+## Plex agent matches of same-named acts
+
+Two acts can share a name, and Plex's agent may match an artist to the wrong one (for example, the
+files of one band carry the MusicBrainz id of another band of the same name). **Settings > Plex and media servers**, below the Plex regroup rows:
+
+- **Plex agent matches of same-named acts** (`plex_agent_mismatch_detection`, *Compare MusicBrainz
+  ids*): such an artist is found from its files' MusicBrainz artist ids.
+- **Plex agent mismatch: fix** (`plex_agent_mismatch_fix`, *Match the right entry, else unmatch*)
+  and **Plex agent mismatch: files that agree** (`plex_agent_mismatch_min_files`, 2): the artist is
+  matched to the right entry, or unmatched (`plex.artists.agent_mismatch.preview`, after a
+  confirmation; undoable).
+- **Plex agent match: reviewer's choice** (`plex_agent_match_reviewer_override`, *Override with the
+  confirmation*): your choice of the right Fix Match entry is applied even when the files carry the
+  wrong act's MusicBrainz id, after the preview's confirmation.
+- **Plex agent match: identity check** (`plex_agent_match_identity_check`, *Weigh names,
+  descriptions and years*): the entries are weighed against the artist's folders, tags and years; an
+  entry of another name is refused.
+- **Plex agent match: files' MusicBrainz ids** (`plex_agent_match_file_ids`, *List and offer the
+  rewrite*): the files that name the wrong act are listed with an undoable rewrite
+  (`plex.artists.agent_mismatch.file_ids.preview`).
+- **Plex agent match: same-name acts** (`plex_agent_match_same_name_acts`, *Keep same-name acts
+  apart*): when one Plex artist holds two acts of the same name, a file whose own MusicBrainz id
+  names the other act keeps it, as a different act of the same name, and is never offered the id
+  rewrite; or
+  every contradicting file is offered.
+- **Plex agent match: same-name split** (`plex_agent_match_split_offer`, *Offer the split*): you are
+  offered the majority act's MusicBrainz id for its files that carry none, so Plex may then tell
+  the two acts apart (not guaranteed); or only the split is noted.
+
+## Plex health and database backups
+
+| Setting (Settings > Plex and media servers > Artists and agent matches) | Key | Default | What it decides |
+|---|---|---|---|
+| **Plex database folder** | `plex_database_folder` | Not set (this computer only) | Plex's `Plug-in Support\Databases` folder, if this computer can reach it. |
+| **Plex database backups** | `plex_database_backup_check` | When the folder is reachable | `system.status` and `plex.status` report failed, stale or missing Plex database backups with the next steps; or they do not check. |
+| **Plex database backups: maximum age** | `plex_database_backup_max_age_days` | 7 days | How old Plex's newest good database backup may be before it is reported stale. |
+| **Plex database backups: from Plex's logs** | `plex_database_backup_fallback` | From Plex's logs | Without a reachable database folder, the backup task's runs are read from Plex's own log download (read-only, redacted) and its scheduled tasks; or the check reports `not_configured`. |
+| **Plex database backups: log reads** | `plex_database_backup_log_hours` | 12 h (1-168) | How long an answer read from Plex's log download is reused. |
+| **Plex outage alert** | `plex_outage_alert_minutes` | 30 min | After this long without an answer, `system.status` and `plex.status` say Plex is down and what to do. |
+| **Plex health check** | `plex_health_check_minutes` | 5 min (0: never) | How often `system.status` asks Plex, in the background, whether it answers. |
+
+**See also:** [Plex synchronization: the rules](../business-logic/plex-synchronization.md) · [Plex in Data safety](../data-safety/plex.md) · [Sync with Plex through an assistant](../ai-and-cli-examples.md#plex)
+
+**[User guide](../user-guide.md)** · Previous: [Tools](tools.md) · Next: [Diagnostics and maintenance](diagnostics-and-maintenance.md)

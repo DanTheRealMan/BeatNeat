@@ -1,0 +1,48 @@
+"""The confidence displayed when Review explains a proposal."""
+
+from __future__ import annotations
+
+from beatneat.application.confidence_calibration import displayed_confidence
+from beatneat.application.evidence_confidence import confidence_threshold_of
+from beatneat.application.hard_track_runtime import threshold_of
+from beatneat.config import UserSettings
+from beatneat.domain.identification import CandidateRecord, ReviewQueueItem
+from beatneat.domain.why import WhyMeter
+from beatneat.ui.window_text import format_confidence
+
+
+def review_confidence_threshold(settings: UserSettings) -> float:
+    """The threshold Review's confidence word uses (0.8.58: the list's word and its Low
+    confidence filter use it too): the calibrated threshold under calibrated routing, else the
+    research score's."""
+
+    if settings.research_confidence_routing == "calibrated":
+        return confidence_threshold_of(settings) / 100
+    return threshold_of(settings)
+
+
+def review_confidence(
+    proposal: CandidateRecord | ReviewQueueItem, settings: UserSettings
+) -> tuple[WhyMeter, str]:
+    """Use the queue's score and name the active mode and its configured threshold."""
+
+    routing = settings.research_confidence_routing
+    calibration_threshold = confidence_threshold_of(settings)
+    value = displayed_confidence(
+        proposal.confidence_score,
+        proposal.evidence_confidence,
+        routing,
+        threshold=calibration_threshold,
+        evidence_json=proposal.evidence_confidence_json,
+    )
+    if routing == "calibrated":
+        mode = "Calibrated confidence"
+        threshold = calibration_threshold / 100
+    else:
+        mode = "Research score"
+        threshold = threshold_of(settings)
+    word = "Confident" if value >= threshold else "Needs review"
+    return (
+        WhyMeter("Confidence", format_confidence(value), round(value * 100), word),
+        f"{mode} (your threshold {round(threshold * 100)} %).",
+    )

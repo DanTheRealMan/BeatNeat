@@ -1,0 +1,165 @@
+[build-system]
+requires = ["hatchling==1.31.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "beatneat"
+version = "0.9.0"
+description = "Deep, safe, explainable identification, metadata and artwork cleanup, and library organization for MP3, M4A, FLAC, Ogg Vorbis, APE, MP2 and WMA."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE.md"]
+authors = [{ name = "DanTheRealMan" }]
+dependencies = [
+  "alembic==1.14.1",
+  "cryptography==50.0.0",
+  "fastapi==0.141.1",
+  "filelock>=4.2.1,<5",
+  "httpx2>=2.12,<3",
+  "keyring>=25,<26",
+  "mcp==2.3.0",
+  "mutagen>=1.47,<2",
+  "pillow>=13,<14",
+  "platformdirs>=4.3,<5",
+  "pydantic>=2.10,<3",
+  "pydantic-settings>=2.7,<3",
+  "pyside6>=6.8,<7",
+  "pysqlite3>=0.6.1,<0.7",
+  "send2trash>=1.8,<2",
+  "sqlalchemy>=2.0,<3",
+  "structlog>=24.4,<26",
+  "uvicorn==0.52.1",
+]
+
+[project.optional-dependencies]
+# Local speech recognition of untitled speech clips (an optional add-on). Install with
+# `uv sync --frozen --extra speech`, then set the
+# machine-local setting content_speech_recognition = local_whisper on that computer. Without the
+# extra everything works; the content audit reports the transcriber unavailable.
+# faster-whisper 1.2.1 opens audio with PyAV's metadata_errors argument, which PyAV 19 removed
+# (TypeError on every transcription); PyAV 18.1 is the newest that has it.
+speech = ["faster-whisper==1.2.1", "av>=11,<19"]
+audio-analysis = ["numpy>=2.5,<3"]
+# Optional local CLAP and Essentia inference. uv uses the explicit CPU wheel index.
+mood = [
+  "numpy>=2.5,<3",
+  "torch==2.15.0",
+  "transformers==5.24.1",
+  "onnxruntime==1.31.1",
+  # Keep the add-on's transitive runtime packages above their published security fixes.
+  "setuptools>=84.1.0,<85",
+]
+# Plugins that propose: the WebAssembly runtime (wasmtime's Python bindings, pinned exactly). Install
+# with `uv sync --frozen --extra plugins`. Without the extra the app works and every plugin start
+# fails closed with a plain message.
+plugins = ["wasmtime==50.0.1"]
+
+[project.urls]
+Homepage = "https://github.com/DanTheRealMan/beatneat"
+Repository = "https://github.com/DanTheRealMan/beatneat"
+Documentation = "https://github.com/DanTheRealMan/beatneat/blob/master/docs/user-guide.md"
+Issues = "https://github.com/DanTheRealMan/beatneat/issues"
+Changelog = "https://github.com/DanTheRealMan/beatneat/blob/master/CHANGELOG.md"
+
+[project.scripts]
+beatneat = "beatneat.__main__:main"
+
+[dependency-groups]
+# The offline guide uses the same Markdown reader as the existing documentation checks.
+docs = ["zensical==0.1.5", "markdown-it-py==4.2.0"]
+dev = [
+  "bandit>=1.8,<2",
+  "hatchling==1.31.0",
+  "mypy>=1.14,<2",
+  "numpy>=2.5,<3",
+  "packaging>=24,<26",
+  "pip>=26.2,<27",
+  "pip-audit>=2.7,<3",
+  "pyinstaller==6.21.0",
+  "pytest>=9.0.3,<10",
+  "pytest-cov>=6,<7",
+  "pytest-qt>=4.4,<5",
+  "pytest-timeout>=2.4,<3",
+  "pytest-xdist>=3.8,<4",
+  "ruff>=0.9,<1",
+]
+# 0.8.62 (T0913): headless browser tests of Review in a browser, test-only (never shipped).
+# Install with `uv sync --frozen --group browser-tests`. The browsers are not downloaded into the
+# repository: the tests use Playwright's own installed build when present, else the installed
+# Microsoft Edge (channel msedge), else they skip. Pins: Playwright 1.65.2; its Chromium is
+# 159.0.8154.6 (revision 1255) and its Firefox 159.0 (see tests/browser/test_v0862_browser_review.py).
+browser-tests = ["playwright==1.65.2"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/beatneat", "src/mp3_cleaner"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [
+  "/.env",
+  "/.uv-cache*",
+  "/coverage.xml",
+  "/dist",
+  "/graphify-out",
+]
+
+[tool.pytest.ini_options]
+markers = [
+  "ai_apps_default: connected AI apps may not apply changes, as in a new library",
+  "allow_loopback: allow in-process loopback clients without external network calls",
+  "allow_unix_ipc: permit only local Unix stream socket connect and sendall for private IPC tests",
+  "default_compression_threshold: keep the document threshold under MP3_CLEANER_TEST_COMPRESS_ALL",
+  "performance: slow scale proofs under tests/performance; deselect with -m \"not performance\"",
+  "real_migrations: exercise the packaged Alembic upgrade/downgrade chain without the test schema template",
+  "migration_round_trip: a full Alembic upgrade/downgrade round trip; 480 s timeout (tests/conftest.py)",
+  "installer_e2e: the guided installer end to end with uv --offline (slow, serial lane); deselect with -m 'not installer_e2e'",
+]
+testpaths = ["tests", "examples/plugins"]
+pythonpath = ["."]
+addopts = "--strict-config --strict-markers -ra"
+qt_api = "pyside6"
+# A C-level watchdog (0.7.56): pytest-timeout's thread method needs the GIL, so a test blocked in
+# C++ with the GIL held never times out. After 600 s, faulthandler dumps every thread's stack
+# into the log without the GIL. Exiting there can hang Windows process teardown. The matrix
+# runner also honors the running test's timeout before stopping the process.
+faulthandler_timeout = 600
+
+[tool.coverage.run]
+branch = true
+source = ["beatneat"]
+omit = ["src/beatneat/db/migrations/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 0
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.12"
+# The desktop target is Windows: type-check it there on every host (CI runs on Linux).
+platform = "win32"
+strict = true
+mypy_path = "src"
+packages = ["beatneat"]
+warn_unreachable = true
+show_error_codes = true

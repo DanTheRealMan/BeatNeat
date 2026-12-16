@@ -1,0 +1,594 @@
+[area]
+title = "Apply, journals and Undo"
+order = 50
+summary = "The append-only journals that record every tag, cover, rename and companion-file write before and after it happens, and what Undo and startup recovery read back."
+introduction = """
+Every change BeatNeat makes to a file is a transaction in a journal. A journal row is one event of one operation: the operation's id, the event's number within it, its kind (an Apply or an Undo), its event type and a JSON payload with the exact paths and byte identities involved. Rows are only ever added; guard triggers refuse any change or removal and any event that is not a legal next step.
+
+An Apply records its intent first, then that the backup and the staged copy were verified, then that the file was promoted and the Library updated, and finally that it committed. Undo is a separate operation that names the Apply as its parent and restores the verified backup. At the next start, startup recovery reads the latest event of every operation that did not finish and either completes it, rolls it back or marks it for your attention.
+"""
+
+[[area.links]]
+parent = "review_decisions"
+child = "file_transaction_events"
+label = "decision applied"
+
+[[area.links]]
+parent = "bulk_file_transaction_events"
+child = "file_transaction_events"
+label = "batch members"
+
+[[area.links]]
+parent = "bulk_file_transaction_events"
+child = "bulk_write_runs"
+label = "run chunks"
+
+[[area.links]]
+parent = "artwork_transaction_events"
+child = "companion_creation_events"
+label = "cover companions"
+
+[[area.links]]
+parent = "reviewer_decisions"
+child = "album_cover_file_events"
+label = "saved cover"
+
+[[area.links]]
+parent = "workflow_activity_events"
+child = "full_auto_album_moves"
+label = "Full Auto batch"
+
+[[area.links]]
+parent = "full_auto_album_moves"
+child = "full_auto_album_undo_claims"
+label = "Undo claim"
+
+[tables.file_transaction_events]
+purpose = """
+The journal of tag and path writes: one row per event of a file Apply or its Undo. An Apply writes the approved tags (and, when the naming rules ask, a new path) to one file through a verified backup and a staged copy; its events say how far it got, so Undo and startup recovery can act on exact facts.
+"""
+details = [
+    "Append-only: guard triggers refuse an update or a deletion, an event that is not a legal next step for the operation, and an Undo whose parent Apply did not commit.",
+    "An Apply needs the frozen execution snapshot of its approved Review decision (`review_execution_snapshots`); triggers check that it writes exactly the approved values (cleared fields, dates, lyrics and extra values) and that one decision has at most one live or committed Apply.",
+    "The decision id and the file's size and SHA-256 before the write are copied from the payload into their own indexed columns, so lookups never have to open the JSON.",
+    "A long payload is stored compressed in `payload_compressed` instead of `payload_document`; **Make the database smaller** may move an older payload into that form byte for byte, the only change the guards allow.",
+]
+written_by = ["apply", "full-auto", "tranche", "artist-names", "duplicates", "undo", "recovery", "tag-tools"]
+read_by = ["history", "undo", "recovery", "review", "duplicates", "analytics", "plex-sync", "retention"]
+retention = "Kept for good: the journal is append-only. Clearing backups removes backup files, never these rows, and database retention only reads them to keep the research they name."
+
+[tables.file_transaction_events.columns]
+sequence = "The event's position in the whole journal, increasing with every event recorded."
+operation_id = "The operation the event belongs to: 32 lowercase hexadecimal characters, the same for every event of one Apply or one Undo."
+event_index = "The event's number within its operation, from 1 (the intent) upwards without gaps."
+parent_operation_id = "For an Undo, the operation id of the Apply it reverses; empty for an Apply."
+transaction_kind = "`file_apply` for a write of approved values, `file_undo` for the reversal of one."
+event_type = "The step reached. `INTENT_RECORDED` comes first; `PREPARED` means the backup and the staged copy were verified; `PROMOTION_INTENT`, `TARGET_PROMOTED` and `SOURCE_REMOVAL_INTENT` mark the move into place (a new path publishes the target first, then removes the source); `FILESYSTEM_COMMITTED`, `PROJECTION_INTENT` and `PROJECTION_UPDATED` mark the durable file and the Library update; `COMMITTED` ends it. `ABORTED` and `ROLLED_BACK` end it with the file unchanged; `RECOVERY_INTENT`, `RECOVERED_COMMITTED` and `RECOVERED_NOT_PROMOTED` are startup recovery's steps; `RECOVERY_REQUIRED` means the bytes could not be proven and the operation waits for you."
+payload_document = "The event's JSON payload as text; empty when it is stored compressed in `payload_compressed`."
+occurred_at = "When the event was recorded, in UTC."
+payload_compressed = "The payload compressed (zlib, behind a short marker) when it is long and compression is on; empty when `payload_document` holds it."
+manifest_decision_id = "The Review decision this write carries out, copied from the payload's manifest for an indexed lookup."
+before_size_bytes = "The file's size in bytes before the write, copied from the payload for an indexed lookup."
+before_sha256 = "The SHA-256 of the file's bytes before the write (64 hexadecimal characters), copied from the payload for an indexed lookup."
+
+[tables.file_transaction_events.documents.payload_document]
+manifest_document = "The exact write plan as JSON text: the decision, the source identity, the managed tag values, the library root, the target, backup and staging paths and the companion files and playlist entries that move with it."
+"manifest_document.decision_id" = "The Review decision the plan carries out."
+"manifest_document.managed_values" = "The tag values the write sets or clears."
+"manifest_document.target_path" = "Where the file ends up; it differs from the source when the naming rules move it."
+review_candidate_id = "The research candidate the approval chose."
+apply_authorized = "Always true: the write was explicitly authorized."
+source_removal_authorized = "Whether the write may remove the source after publishing a renamed or moved target."
+source = "The file's path before the write."
+target = "The file's path after the write."
+backup = "The verified backup copy of the original, under the backup folder."
+staged = "The staged copy that is written and verified before it replaces the file."
+before = "The file's identity before the write: `path`, `size_bytes`, `modified_time_ns` (nanoseconds since 1970) and `sha256_hex`."
+after = "The same identity after the write, once the file is promoted."
+filesystem_committed_at = "When the new bytes became durable, in UTC."
+tag_before_state = "The file's original tags in compact form, on the `PREPARED` event while **Tag history** is on, so a loss stays recoverable without the backup."
+failure = "What failed, on the recovery or rollback event that follows a failure: the step, the error and which of the write's own paths it concerned."
+undo_safety = "For an Undo, the extra safety copy of the current file taken before restoring."
+media_fields_set = "The tag fields the write sets in the file (an Undo: puts back), recorded when the write commits, so a media server that reads the file again lets only those replace the values it holds: `version` and `fields` (`title`, `artist`, `album_artist`, `album`, `track`, `disc`, `date`, `genre`, `composer`, `publisher`, `comment`, `lyrics`, `rating`, `play_count`, and `other` for fields without one of these names)."
+
+[tables.bulk_file_transaction_events]
+purpose = """
+The journal that coordinates a batch of 2 to 256 file writes as one action: one row per event of a batch Apply or a batch Undo. Each member file has its own operation in `file_transaction_events`; this journal records the batch's plan, which members committed and, when one fails, how the committed ones were rolled back.
+"""
+details = [
+    "Append-only, with insert, update and delete guards that allow only the legal next event of the batch.",
+    "Every member operation id is fixed in the intent before the first file is written, so startup recovery can finish or roll back a batch interrupted half way.",
+    "A later event may name its intent's lists with `same_as_intent` instead of repeating them.",
+]
+written_by = ["apply", "full-auto", "tranche", "artist-names", "duplicates", "undo", "recovery", "tag-tools"]
+read_by = ["history", "undo", "recovery", "analytics", "plex-sync"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.bulk_file_transaction_events.columns]
+sequence = "The event's position in the whole journal, increasing with every event recorded."
+operation_id = "The batch operation the event belongs to: 32 lowercase hexadecimal characters."
+event_index = "The event's number within the batch, from 1 (the intent) upwards."
+parent_operation_id = "For a batch Undo, the batch Apply it reverses; empty for an Apply."
+transaction_kind = "`bulk_file_apply` for a batch write, `bulk_file_undo` for its reversal."
+event_type = "The step reached. `INTENT_RECORDED` fixes the plan and every member; `MEMBER_COMMITTED` and `MEMBER_UNDONE` record one member done; `COMPENSATION_INTENT` starts rolling back the committed members after a failure and `MEMBER_ROLLED_BACK` records each one; `COMMITTED` and `ROLLED_BACK` end the batch, `RECOVERED_COMMITTED` and `RECOVERED_ROLLED_BACK` when startup recovery ended it, and `RECOVERY_REQUIRED` means it waits for you."
+payload_document = "The event's JSON payload."
+occurred_at = "When the event was recorded, in UTC."
+
+[tables.bulk_file_transaction_events.documents.payload_document]
+plan_id = "The SHA-256 of the batch plan (every member's write plan, candidate and source-removal choice), 64 hexadecimal characters."
+manifest_ids = "The write plans of the members, in order."
+member_operation_ids = "The file operation of each member in `file_transaction_events`, in the same order."
+member_count = "How many files the batch writes (2 to 256)."
+same_as_intent = "On a later event, the lists it shares with the intent instead of repeating them."
+member_index = "On a member event, the member's position in the batch."
+member_operation_id = "On a member event, that member's file operation."
+undo_operation_id = "On a member Undo or rollback event, the file operation that reversed it."
+compensation_operation_ids = "On `COMPENSATION_INTENT`, the operations that roll the committed members back."
+completed_members = "How many members had finished when the event was recorded."
+error_kind = "The kind of error that stopped the batch."
+error_detail = "What failed: the step, the error and which of the write's own paths it concerned."
+
+[tables.approval_restore_events]
+purpose = """
+The journal of approvals given back after a failed Apply. In earlier versions, a Bulk Apply that stopped part-way put every file it had written back from its verified backup, but left each file's approval marked as used, so Review no longer offered the file to write. `review.rolled_back_approvals.execute` gives such a file its approval back in the database only; one entry records one file, so Undo can put back exactly what its record held.
+"""
+details = [
+    "An entry is `STARTED` (what the record held, what it gets back, the candidate's status before and after, the file's identity, and the journal evidence that its write was put back) and `RESTORED`, written in the one transaction that changes the record; Undo adds `UNDONE`.",
+    "`STARTED` also keeps what Undo requires unchanged: a digest of the whole record over its named columns, a digest of its candidates, and how far every place a later decision about the file is kept had got. Undo puts back the exact values, `pipeline_updated_at` included, or changes nothing.",
+    "Append-only: triggers refuse an update, a delete, a gap in `event_index`, a first event that is not `STARTED`, a change of run or path within an entry and any other transition.",
+    "No file is written by the operations that fill it.",
+]
+written_by = ["review", "undo"]
+read_by = ["review", "undo"]
+retention = "Kept for good: the journal is append-only. While a database holds an entry, it cannot be downgraded below migration 0161."
+
+[tables.approval_restore_events.columns]
+sequence = "The event's number across the whole journal, in the order events were written."
+restore_id = "The entry: one file's give-back, 32 hexadecimal characters. Every event of the entry carries it."
+event_index = "The event's place in its entry: 1 for `STARTED`, 2 for `RESTORED`, 3 for `UNDONE`."
+event_type = "`STARTED`, `RESTORED` or `UNDONE`."
+run_id = "The give-back run (one execute), 32 hexadecimal characters; Undo takes it."
+source_path = "The file's path when its approval was given back; it never changes within an entry."
+payload_document = "The event's message and details as JSON, at most 64 KB. `STARTED` holds the record's restored columns before and after (`before`, `after`), the record, candidate, decision and research run ids, `file` (the size, modification time, SHA-256 and file id), `evidence` (the batch and file operations that wrote and put back the file), `repairs_put_back`, and what Undo compares: `row` (the columns and their digest), `candidates_sha256` and `authority`."
+occurred_at = "When the event was written, as UTC date and time text."
+
+[tables.bulk_write_runs]
+purpose = """
+The chunks of a long tool run that writes its files in chunks, so it can be paused or stopped between them. One row per written chunk, recorded right after the chunk committed; Undo of any chunk reverses every chunk of the run, newest first, and Activity shows the run as one row.
+"""
+written_by = ["artist-names", "duplicates", "tag-tools"]
+read_by = ["history", "undo"]
+retention = "Kept for good, like the journals they point to. A write that was not chunked records nothing here."
+
+[tables.bulk_write_runs.columns]
+run_id = "The run the chunk belongs to: 32 lowercase hexadecimal characters, the same for every chunk of one run."
+position = "The chunk's place in the run, from 0."
+chunk_operation_id = "The operation the chunk wrote: a batch operation in `bulk_file_transaction_events`, or a single file operation in `file_transaction_events` for a one-file chunk."
+provider = "The tool that wrote the chunk, for example `artist-names`, `credits`, `release-ids` or `duplicate-copies`."
+file_count = "How many files the chunk wrote (at least 1)."
+created_at = "When the chunk was recorded, as ISO 8601 text in UTC."
+
+[tables.artwork_transaction_events]
+purpose = """
+The journal of cover writes: one row per event of a cover Apply (embedding or replacing the front cover in a file) or its Undo. It follows the same steps as the file journal, with its own recovery steps, and records where the image came from and the digest of the exact bytes embedded.
+"""
+details = [
+    "Append-only: guard triggers refuse an update or a deletion and any event that is not a legal next step.",
+    "A cover Apply needs the frozen execution snapshot of its cover approval (`artwork_execution_snapshots`) and a source that follows the provider's address rules; one approval allows one cover Apply.",
+    "The approval id and the file's size and SHA-256 before the write are copied into indexed columns; a long payload is stored compressed in `payload_compressed`.",
+    "Every change bumps the cover change counter, so the Albums view reads covers again.",
+]
+written_by = ["artwork", "full-auto", "undo", "recovery"]
+read_by = ["history", "undo", "recovery", "duplicates", "analytics", "plex-sync", "retention"]
+retention = "Kept for good: the journal is append-only. Clearing backups removes backup files, never these rows."
+
+[tables.artwork_transaction_events.columns]
+sequence = "The event's position in the whole journal, increasing with every event recorded."
+operation_id = "The operation the event belongs to: 32 lowercase hexadecimal characters."
+event_index = "The event's number within its operation, from 1 upwards."
+parent_operation_id = "For an Undo, the cover Apply it reverses; empty for an Apply."
+transaction_kind = "`artwork_apply` for a cover write, `artwork_undo` for its reversal."
+event_type = "The step reached, as in the file journal: `INTENT_RECORDED`, `PREPARED` (backup and staged copy verified), `PROMOTION_INTENT`, `FILESYSTEM_COMMITTED`, `PROJECTION_INTENT`, `PROJECTION_UPDATED` and `COMMITTED`. `ROLLBACK_INTENT` and `CLEANUP_INTENT` start undoing a write that failed part way, and `RECOVERY_CLEANUP_INTENT` is startup recovery's re-check; `ABORTED`, `ROLLED_BACK`, `RECOVERED_COMMITTED` and `RECOVERED_NOT_PROMOTED` end it, and `RECOVERY_REQUIRED` means it waits for you."
+payload_document = "The event's JSON payload as text; empty when it is stored compressed in `payload_compressed`."
+occurred_at = "When the event was recorded, in UTC."
+payload_compressed = "The payload compressed (zlib, behind a short marker) when it is long and compression is on; empty when `payload_document` holds it."
+review_decision_id = "The cover approval this write carries out, copied from the payload for an indexed lookup."
+before_size_bytes = "The file's size in bytes before the write, copied from the payload."
+before_sha256 = "The SHA-256 of the file's bytes before the write, copied from the payload."
+
+[tables.artwork_transaction_events.documents.payload_document]
+schema_version = "The payload's layout: `2` for current writes, `1` for older ones without the approval fields."
+source_path = "The audio file whose cover changes."
+backup_path = "The verified backup of the original file."
+staged_path = "The staged copy that is written and verified before it replaces the file."
+before = "The file's identity before the write: `size_bytes`, `modified_time_ns`, `sha256`, `device_id` and `file_id`."
+after = "The same identity after the write; empty until the file is promoted."
+artwork_provenance = "Where the image came from: `provider_key`, `provider_name`, `candidate_id`, `context_id`, the `expected_url` and `final_url` it was downloaded from, and `payload_sha256`, the digest of the exact image bytes embedded."
+review_decision_id = "The cover approval the write carries out."
+review_candidate_id = "The research candidate the cover belongs to."
+apply_authorized = "Always true for an Apply: the write was explicitly authorized."
+cover_marker = "Only for a cover marked as generated or representative: what marks it."
+reviewed_cover_evidence = "Only for a re-encoded reviewer's pick or a fallback rendition: the evidence that it is the reviewed cover."
+
+[tables.filename_rename_events]
+purpose = """
+The journal of renames and moves that change no file content: one row per event of a rename Apply or its Undo. One operation moves up to 256 tracks to the paths the naming rules give, with their companion files and the playlist entries that point at them, through verified backups.
+"""
+details = [
+    "Append-only: guards refuse an update or a deletion; when the plan carries playlist edits, events must follow each other in order and keep the plan unchanged.",
+    "The rename keeps the tracks' fingerprints, checks and identification; only the paths change.",
+]
+written_by = ["renames", "full-auto", "undo", "recovery"]
+read_by = ["history", "undo", "recovery", "analytics", "plex-sync"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.filename_rename_events.columns]
+sequence = "The event's position in the whole journal, increasing with every event recorded."
+operation_id = "The rename operation the event belongs to: 32 lowercase hexadecimal characters."
+event_index = "The event's number within its operation, from 1 (the intent) to at most 1,024."
+parent_operation_id = "For an Undo, the rename Apply it reverses; empty for an Apply."
+transaction_kind = "`filename_apply` for a rename, `filename_undo` for its reversal."
+event_type = "The step reached: `INTENT_RECORDED` fixes the plan, `MEMBER_COMMITTED` records one track moved and `MEMBER_RESTORED` one track moved back, `COMMITTED` and `ROLLED_BACK` end it, and `RECOVERY_REQUIRED` means it waits for you."
+payload_document = "The event's JSON payload."
+occurred_at = "When the event was recorded, in UTC."
+
+[tables.filename_rename_events.documents.payload_document]
+plan_id = "The SHA-256 of the rename plan, 64 hexadecimal characters."
+plan_document = "The exact plan as JSON text: the naming template, whether a single disc gets a disc number, the backup folder, and every member's source identity, target path and library root."
+"plan_document.members" = "The tracks to move, each with its `source` identity, `target_path`, `library_root` and the `companions` that move with it."
+"plan_document.folder_departures" = "Folders the move empties, with the album companion files that leave with the tracks."
+"plan_document.playlist_edits" = "The local playlist files whose entries are rewritten to the new paths, Kodi's included (each with its `kodi` path form)."
+backup_paths = "The verified backup copy of each track, in member order."
+companion_backup_paths = "The verified backup copy of each companion file."
+member_count = "How many tracks the operation moves (1 to 256)."
+member_index = "On a member event, the track's position in the plan."
+media_fields_set = "The tag fields the rename sets in each file: none, since a rename moves the bytes unchanged (the same `version` and `fields` form as a file transaction's), so a media server that reads the file again puts back every value it holds."
+
+[tables.pending_file_recovery]
+purpose = """
+The latest unfinished file operations and the volumes that stopped recovery. Startup finds open work without reading completed operations.
+"""
+details = ["Each journal advances its own rows and removes them at its terminal event. The original receipt remains the authority for every action."]
+written_by = ["renames", "undo", "recovery"]
+read_by = ["recovery"]
+retention = "Only while the operation is open. The original events remain in the journal."
+
+[tables.pending_file_recovery.columns]
+family = "The journal that owns this operation, including Rename, tags, covers and bulk tags."
+operation_id = "The operation whose latest event still requires a decision."
+event_sequence = "The exact current event in that journal."
+volume = "An empty string for the open head, or the drive or share waiting for another attempt."
+
+[tables.filename_recovery_events]
+purpose = """
+Restart evidence for a filename change. Each action is recorded against the open Rename before the file changes. Recovery verifies the plan and files again before acting.
+"""
+details = [
+    "The insert guard binds the plan and checks the order of recovery steps. Update and delete guards keep the evidence immutable.",
+    "A stopped Rename is closed by a decision here, because its own journal has ended: a person marked it as resolved, or a later finished change took over its songs. The newest decision counts.",
+]
+written_by = ["renames", "undo", "recovery"]
+read_by = ["renames", "undo", "recovery"]
+retention = "Kept beside the rename journal. A downgrade stops if unfinished work needs these records."
+
+[tables.filename_recovery_events.columns]
+operation_id = "The original Rename or Undo operation."
+position = "A deferral uses -3, the report -2, preflight -1 and the rollback plan 0. Actions count up from 1. Decisions about a stopped Rename count down from -4."
+filename_event_sequence = "The current rename journal event when this evidence was added."
+phase = "DEFERRED, REPORT, PREFLIGHT, ROLLBACK or STEP. A decision is RESOLVED, and REOPENED after its Undo."
+evidence_document = "JSON evidence for this phase."
+
+[tables.filename_recovery_events.documents.evidence_document]
+plan_id = "The identifier of the original confirmed filename plan."
+items = "The verified inputs, planned recovery actions, a single matching action, the observations for the report, or the decision with its reason."
+
+[tables.waiting_change_marks]
+purpose = """
+A person's decision to give a waiting change up, and the Undo of that decision.
+"""
+details = [
+    "The change's own journal stays at the step where it stopped. A mark takes its rows out of `pending_file_recovery`, so nothing tries it and no write waits for it. The Undo of the mark puts the same rows back.",
+    "Only a change that waits can be marked. The rows are append-only, and the newest one counts.",
+]
+written_by = ["recovery"]
+read_by = ["recovery"]
+retention = "Kept beside the journals. A downgrade stops while a mark counts."
+
+[tables.waiting_change_marks.columns]
+family = "The journal of the change: Rename, tags, covers or bulk tags."
+operation_id = "The waiting change."
+position = "Counts up from 1. Odd rows are marks and even rows their Undo."
+event_sequence = "The event of that journal at which the change was waiting."
+phase = "MARKED or REOPENED."
+evidence_document = "JSON about this decision."
+
+[tables.waiting_change_marks.documents.evidence_document]
+volumes = "The drives or shares the change was waiting for. Its Undo waits for them again."
+resolution_facts = "The digest of the facts the person saw before marking the change."
+at = "When the row was written."
+
+[tables.filename_playlist_checkpoints]
+purpose = """
+The exact proof of the playlist files a rename or its Undo rewrites. When a rename carries playlist edits, the `PREPARED` row records each playlist's original, staged and rollback copies before any track moves, and the `READY` row the exact identity of every moved file before the new playlists are published.
+"""
+details = [
+    "Append-only, with insert, update and delete guards. The insert guard requires the rename event it points to and checks the evidence against the plan.",
+]
+written_by = ["renames", "playlists", "undo"]
+read_by = ["renames", "undo", "recovery"]
+retention = "Kept for good, beside the rename journal."
+
+[tables.filename_playlist_checkpoints.columns]
+operation_id = "The rename operation (Apply or Undo) the checkpoint belongs to."
+phase = "`PREPARED`: the playlists' copies are staged and verified; `READY`: every track reached its destination and the playlists may be published."
+filename_event_sequence = "The rename journal event the checkpoint was recorded against: the intent for `PREPARED`, the last member event for `READY`."
+evidence_document = "The JSON proof for the phase."
+
+[tables.filename_playlist_checkpoints.documents.evidence_document]
+operation_id = "On `PREPARED`, the rename operation the playlist copies belong to."
+files = "On `PREPARED`, one entry per playlist file, in plan order, each with its `before`, `staged` and `rollback` copies."
+"files.before" = "The playlist file as it was: its path identity (path, size in bytes, SHA-256) and its `device` and `inode`."
+"files.staged" = "The rewritten playlist, staged and verified, with the same fields."
+"files.rollback" = "The verified copy kept to put the original back."
+destinations = "On `READY`, the exact identity of every moved file at its destination, in plan order."
+
+[tables.workflow_activity_events]
+purpose = """
+The outcomes Activity shows for work that is not a file transaction of its own: a research or processing pass, a Full Auto batch, a Plex sync, a backup cleanup, a tool run that left files out, or a write refused before it started. One operation has a `STARTED` row and one outcome, or a single outcome row when it failed before starting.
+"""
+details = [
+    "Append-only: update and delete guards refuse any change.",
+    "The durations of finished research passes give the time estimates of the next ones.",
+]
+written_by = ["apply", "artwork", "fingerprinting", "identification", "deep-research", "full-auto", "plex-sync", "artist-names", "backup-cleanup"]
+read_by = ["history", "analytics", "checkup", "full-auto"]
+retention = "Kept for good: the events are append-only."
+
+[tables.workflow_activity_events.columns]
+sequence = "The event's position in the whole table, increasing with every event recorded."
+operation_id = "The operation the event belongs to: 32 lowercase hexadecimal characters; for a Full Auto batch it is the batch's id."
+event_index = "`0` for the first event of the operation and `1` for its outcome after a `STARTED` event."
+operation_kind = "What ran: `metadata_apply` and `bulk_apply` (a tag write), `artwork_embed` (a cover write), `research` (processing, fingerprinting, identification or Deep Research), `plex_sync`, `full_auto` (a Full Auto batch), `backup_clear` (clearing backups) or `tool_run` (a tool run that left files out or ended with a summary)."
+event_type = "`STARTED`, then one outcome: `COMPLETED`, `FAILED`, `CANCELLED` (stopped) or `BLOCKED` (refused before anything changed)."
+source_path = "The file the operation concerned, or a description of its scope such as `1,204 library files`; `No file selected` when there was none."
+message = "The plain-words message Activity shows, at most 4,096 characters; for a tool run, each file left out and why."
+occurred_at = "When the event was recorded, in UTC."
+
+[tables.companion_creation_events]
+purpose = """
+The journal of companion files created beside a track as part of an approved write: a timed-lyrics `.lrc` file, or a folder image (`Folder.jpg`, `back.jpg`, `disc1.jpg`). One row per event; the parent is the tag write (for lyrics) or the cover write (for images) the companion belongs to, so it commits, aborts or is undone with it.
+"""
+details = [
+    "Append-only, with insert, update and delete guards; each event repeats the operation's plan unchanged.",
+    "The file is staged, verified and published without replacing anything; a companion whose parent did not commit is moved back out.",
+]
+written_by = ["apply", "artwork", "undo", "recovery"]
+read_by = ["history", "undo", "recovery"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.companion_creation_events.columns]
+sequence = "The event's position in the whole journal, increasing with every event recorded."
+operation_id = "The companion operation the event belongs to: 32 lowercase hexadecimal characters."
+parent_operation_id = "The write the companion belongs to: a file operation in `file_transaction_events` for lyrics, a cover operation in `artwork_transaction_events` for an image."
+event_index = "The event's number within its operation, from 1 to at most 64."
+event_type = "The step reached: `INTENT_RECORDED`, `PREPARED` (staged and verified), `PUBLISHED` (in place), then `COMMITTED` with its parent or `ABORTED`; `UNDO_INTENT`, `UNDO_ABORTED` and `UNDONE` record its Undo, and `RECOVERY_REQUIRED` means it waits for you."
+plan_document = "The companion's exact plan as JSON, the same on every event."
+details_document = "The event's own facts as JSON (an empty object when it has none)."
+occurred_at = "When the event was recorded, in UTC."
+
+[tables.companion_creation_events.documents.plan_document]
+kind = "`lyrics`, `cover_front`, `cover_back` or `cover_disc`."
+owner = "The audio file the companion belongs to."
+target = "The companion file's path, in the same folder as the owner."
+library_root = "The library folder that holds the owner."
+backup_root = "The backup folder that receives the companion's copy on Undo."
+authority = "The approval that allows the file: a review digest for lyrics, the cover approval's id for an image."
+size_bytes = "The companion's size in bytes."
+sha256 = "The SHA-256 of the companion's exact bytes."
+plan_id = "The SHA-256 of the other fields, 64 hexadecimal characters."
+
+[tables.companion_creation_events.documents.details_document]
+device = "On `PREPARED` and `PUBLISHED`, the device of the written file, part of its identity."
+inode = "On `PREPARED` and `PUBLISHED`, the file number of the written file, part of its identity."
+parent_undo = "On `UNDO_INTENT`, the Undo of the parent write that this Undo follows."
+
+[tables.reviewed_sidecar_settlement_events]
+purpose = """
+The choice made in Activity after a conflict involving a local NFO, artist picture or album cover. Each preview belongs to one unresolved receipt. Choosing the earlier state can put a file back or move a new file to recovery.
+"""
+details = [
+    "The most recent preview expires after 20 minutes and can be used once. Keeping the folder as shown changes no file.",
+    "The original journal stays intact. Its guard allows another write only after the chosen state is proved. A newer write rules out Undo of the choice.",
+    "An unavailable drive leaves an open operation in pending_file_recovery. Remote poster uploads use their own protocol.",
+]
+written_by = ["recovery", "undo"]
+read_by = ["history", "recovery", "undo"]
+retention = "All events are permanent. Downgrade requires an empty settlement journal."
+
+[tables.reviewed_sidecar_settlement_events.columns]
+sequence = "This step's position in the settlement journal."
+operation_id = "The 32-character confirmation id of this choice and its Undo."
+family = "The local journal holding the conflict, one of `album_cover`, `artist_image` or `plex_nfo`."
+parent_operation_id = "The interrupted write's operation id."
+parent_sequence = "The exact unresolved event in that journal."
+target_key = "The file or folder key from the interrupted operation."
+event_index = "The step number within this choice, starting at one."
+phase = "A preview can lead to `KEPT` or a restore intent. A prepared restore ends in `SETTLED`. Its Undo can end in `UNDONE` or `UNDO_ABORTED`. A conflict leads back to `RECOVERY_REQUIRED`."
+plan_document = "The two states compared by the preview. The document stays the same at each step."
+details_document = "The file proofs for this step, or an empty object."
+occurred_at = "Seconds since the start of 1970 in UTC."
+
+[tables.reviewed_sidecar_settlement_events.documents.plan_document]
+current = "The folder file's path, size, time, SHA-256, device and file number, or null when absent."
+earlier = "The verified original recovery copy's identity, or null. The parent distinguishes an absent original from a missing or damaged backup."
+attributes = "The current file's Windows Hidden and System flags for Undo."
+
+[tables.reviewed_sidecar_settlement_events.documents.details_document]
+safety = "The verified copy of the displaced file in recovery, or null when there was no file."
+stage = "The staged file identity before promotion, or null for confirmed removal."
+result = "The chosen file's verified final identity, or null for a confirmed absence."
+
+[tables.album_cover_file_events]
+purpose = """
+The journal for a saved album picture shared by players that read the same folder. Each file has one operation, starting with a preview. Each row records one step of that operation or its Undo.
+"""
+details = [
+    "The newest preview for the folder can be confirmed once within 20 minutes. Only one write or Undo may be active in the folder.",
+    "The insert guard checks the order, the unchanged plan and the staged file identities. Update and delete guards protect every row.",
+    "A build before 0.8.67 needs its earlier schema. Downgrading past this table requires an empty journal, including previews.",
+]
+written_by = ["artwork", "undo", "recovery"]
+read_by = ["history", "undo", "recovery"]
+retention = "Kept permanently, including the original preview and every Undo step."
+
+[tables.album_cover_file_events.columns]
+sequence = "The event's position in the whole journal."
+operation_id = "The preview's confirmation id, 32 lowercase hexadecimal characters. All events for the file share it."
+target_key = "The normalized album folder path prefixed with `folder:`."
+event_index = "The event's number within this operation, from 1 to 64."
+phase = "The write goes from `PREVIEWED` to `INTENT_RECORDED`, `PREPARED` and `COMMITTED` or `ABORTED`. Undo records `UNDO_INTENT`, `UNDO_PREPARED` and `UNDONE` or `UNDO_ABORTED`. A conflict can leave `RECOVERY_REQUIRED`."
+plan_document = "The same JSON plan on every row for this file."
+details_document = "File identities for this step, or an empty JSON object."
+occurred_at = "When the event was recorded, in seconds since 1970 (UTC)."
+
+[tables.album_cover_file_events.documents.plan_document]
+version = "Format 2 covers a new cover.jpg beside FOLDER.JPG or a thumb.jpg replacement. Other plans use format 1."
+kind = "The operation kind, `album_cover`."
+owner = "The source track's path, size, modification time and SHA-256."
+library_root = "The library folder containing the source track."
+backup_root = "The recovery folder for the original picture and the copy saved during Undo."
+album = "The album name shown in Activity."
+device = "The selected player's name."
+mapping_sha256 = "The SHA-256 of the reviewed path mapping."
+decision_id = "The saved cover's decision in `reviewer_decisions`."
+target = "The picture's path, keeping the exact spelling of a replacement or using a free folder.jpg or cover.jpg for a new picture."
+target_key = "The same folder key as the row's `target_key`."
+existing = "The prior picture's file identity, device and file number, or null for a new picture."
+sha256 = "The SHA-256 of the JPEG to write."
+size_bytes = "The size of the JPEG to write, up to 25,000,000 bytes."
+mime_type = "The content type, `image/jpeg`."
+
+[tables.album_cover_file_events.documents.details_document]
+group_id = "The reserved selection for a grouped preview."
+position = "The one-based place in that selection."
+total = "The number of pictures in the selection."
+confirmation_id = "The claimed selection for a group Save or Undo intent."
+stage = "On `PREPARED`, the staged picture's path, size, modification time, SHA-256, device and file number."
+safety = "On `UNDO_PREPARED`, the identity of the recovery copy of the written picture."
+restore = "On `UNDO_PREPARED`, the identity of the staged original picture, or null if the write created a new file."
+
+[tables.album_cover_group_events]
+purpose = "The preview, claim and outcome of one ordered selection of new album pictures or a matching Undo subset."
+details = [
+    "The Save confirmation and group share an id. Each Undo preview has a new confirmation id.",
+    "Before accepting a claim, the insert guard checks the complete ordered selection, its expiry and each exact child head.",
+    "An interrupted run keeps its claim. Activity checks the file receipts for the actual outcome.",
+]
+written_by = ["artwork", "undo"]
+read_by = ["history", "undo"]
+retention = "Kept permanently. A group prevents downgrade past this revision."
+
+[tables.album_cover_group_events.columns]
+sequence = "The event's order in the group journal."
+confirmation_id = "The single-use confirmation for this selection."
+group_id = "The original selection of new pictures."
+phase = "PREVIEWED, CLAIMED, FINISHED or STOPPED."
+total = "Number of pictures selected for this Save or Undo."
+occurred_at = "Time of this event in seconds since 1970 (UTC)."
+
+[tables.album_cover_group_members]
+purpose = "The exact file receipt and position of each picture in a reviewed selection."
+details = [
+    "A Save selects new pictures only. An Undo selects still-matching members of that Save in reverse order.",
+    "The preview seals membership. A file or folder can appear only once per confirmation.",
+]
+written_by = ["artwork", "undo"]
+read_by = ["history", "undo"]
+retention = "Kept with the group and its file receipts."
+
+[tables.album_cover_group_members.columns]
+confirmation_id = "The selection this member belongs to."
+position = "The member's place in the review order, starting at one."
+operation_id = "The album picture's individual receipt."
+target_key = "The normalized album folder key."
+head_sequence = "The exact immutable file event at preview, including the reviewed plan and identity."
+
+[tables.artist_image_events]
+purpose = """
+The journal of artist images: an `artist-poster` image saved in an artist's folder, or an artist poster set on the Plex server. One row per event, from the preview you confirm to the commit and an optional Undo; the image's source, licence and digest are recorded in the plan.
+"""
+details = [
+    "Append-only, with insert, update and delete guards. The insert guard requires a licence that allows the use, or your confirmation that it is for personal use.",
+    "A preview stays valid for 20 minutes: its row's operation id is the confirmation the write must quote.",
+]
+written_by = ["artwork", "plex-repairs", "undo", "recovery"]
+read_by = ["history", "undo", "recovery"]
+retention = "Kept for good: the journal is append-only."
+
+[tables.artist_image_events.columns]
+sequence = "The event's position in the whole journal, increasing with every event recorded."
+operation_id = "The operation the event belongs to: 32 lowercase hexadecimal characters; it is also the confirmation id of the preview."
+target_key = "What the image is for: `folder:` and the artist folder's normalized path, or `plex:` and the Plex artist."
+event_index = "The event's number within its operation, from 1 (the preview) to at most 64."
+phase = "The step reached: `PREVIEWED` (shown to you), `INTENT_RECORDED`, `PREPARED` (staged and verified), `COMMITTED` or `ABORTED`; `UNDO_INTENT`, `UNDO_PREPARED`, `UNDO_ABORTED` and `UNDONE` record its Undo, and `RECOVERY_REQUIRED` means it waits for you."
+plan_document = "The image's exact plan as JSON, the same on every event."
+details_document = "The event's own facts as JSON (an empty object when it has none)."
+occurred_at = "When the event was recorded, in seconds since 1970 (UTC)."
+
+[tables.artist_image_events.documents.plan_document]
+version = "The plan's layout version, `1`."
+kind = "`folder` for an image saved in the artist's folder, `plex` for a Plex artist poster."
+owner = "The track whose folder decides the artist folder: its path, size in bytes, modification time and SHA-256."
+target = "Where the image is written; for a folder image, `artist-poster.jpg` or `artist-poster.png` in the artist's folder."
+target_key = "The same key as the row's `target_key`."
+image = "The chosen image: the MusicBrainz artist id, the provider (`fanarttv`, `theaudiodb` or `wikimedia`), its addresses, author, licence name and link, and whether the licence restricts use."
+mime_type = "The image type, `image/jpeg` or `image/png`."
+size_bytes = "The image's size in bytes (at most 10,000,000)."
+sha256 = "The SHA-256 of the image's exact bytes."
+existing = "The image already at the target, with its identity, or empty when there is none."
+personal_use_confirmed = "Whether you confirmed personal use for an image whose licence is not stated."
+backup_root = "The backup folder that keeps the replaced image and the Undo copies."
+library_root = "For a folder image, the library folder that holds the artist folder."
+
+[tables.artist_image_events.documents.details_document]
+stage = "On `PREPARED`, the staged image's identity (path, size, SHA-256, device and file number)."
+safety = "On `UNDO_PREPARED`, the safety copy of the published image."
+restore = "On `UNDO_PREPARED`, the staged copy of the original image to put back, or empty when there was none."
+
+[tables.full_auto_album_moves]
+purpose = """
+The tracks of one album that a finished Full Auto batch moved together to a new folder. One row per album, so the whole album can be moved back in one Undo instead of track by track.
+"""
+details = [
+    "Append-only. The insert guard requires a finished Full Auto batch and a committed tag write or rename for every track it lists.",
+]
+written_by = ["full-auto"]
+read_by = ["undo", "history"]
+retention = "Kept for good: the rows are append-only."
+
+[tables.full_auto_album_moves.columns]
+group_id = "The album's id: 32 lowercase hexadecimal characters."
+run_id = "The Full Auto batch that moved the album, as recorded in `workflow_activity_events`."
+confirmation_id = "The confirmation of the Full Auto preview that planned the move, 64 hexadecimal characters."
+moves = "The album's moves as a JSON list of at least two tracks."
+
+[tables.full_auto_album_moves.documents.moves]
+operation_id = "The committed write that moved the track: a tag write in `file_transaction_events` or a rename in `filename_rename_events`."
+kind = "`metadata` for a tag write that moved the track, `filename` for a rename."
+source = "The track's path before the move."
+target = "The track's path after the move."
+
+[tables.full_auto_album_undo_claims]
+purpose = """
+The claim that an album's Undo has started: one row per album, written before the first track is moved back, so the same album can never be undone twice.
+"""
+details = [
+    "Append-only. The insert guard requires the recorded album and, for an Undo run in the background, its original operation run.",
+]
+written_by = ["undo"]
+read_by = ["undo", "history"]
+retention = "Kept for good: the rows are append-only."
+
+[tables.full_auto_album_undo_claims.columns]
+group_id = "The album whose Undo is claimed, as in `full_auto_album_moves`."
+operation_run_id = "The background run doing the album's Undo, as in `operation_runs`; empty when the Undo ran directly."

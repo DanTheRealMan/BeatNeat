@@ -1,0 +1,128 @@
+"""Small pytest plugin for deterministic case-level CI sharding."""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import Generator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from scripts.ci_test_plan import shard_for, timing_balanced_shards
+from scripts.ci_test_timings import load_durations
+
+
+def pytest_addoption(parser: Any) -> None:
+    group = parser.getgroup("mp3-cleaner-ci-sharding")
+    group.addoption("--ci-shard-index", type=int, default=0)
+    group.addoption("--ci-shard-count", type=int, default=1)
+    group.addoption("--ci-shard-durations", type=str, default="")
+    group.addoption(
+        "--ci-current-test-file",
+        type=str,
+        default="",
+        help="record the running test here, one file per pytest process",
+    )
+
+
+def current_test_path(base: str, worker: str | None) -> Path:
+    """The file one pytest process (an xdist worker or the only process) records into."""
+
+    return Path(f"{base}-{worker or 'main'}.txt")
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item: Any, nextitem: Any) -> Generator[None, None, None]:
+    """Keep the running test's node id on disk, so a killed shard can name it (0.7.56).
+
+    Runs in the process that executes the test (an xdist worker, never the controller). The
+    file holds the node id, start time and watchdog deadline while the test runs.
+    """
+
+    base = str(item.config.getoption("--ci-current-test-file") or "").strip()
+    if not base:
+        yield
+        return
+    path = current_test_path(base, os.environ.get("PYTEST_XDIST_WORKER"))
+    started = time.strftime("%Y-%m-%dT%H:%M:%S")
+    marker = item.get_closest_marker("timeout")
+    if marker is None:
+        timeout = item.config.getoption("timeout") or 0
+    else:
+        timeout = marker.args[0] if marker.args else marker.kwargs.get("timeout", 0)
+    deadline = time.monotonic() + max(
+        float(item.config.getini("faulthandler_timeout") or 0), float(timeout or 0)
+    )
+    path.write_text(f"{item.nodeid}\t{started}\t{deadline}\n", encoding="utf-8")
+    try:
+        yield
+    finally:
+        path.write_text("", encoding="utf-8")
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_handlecrashitem(crashitem: str, report: Any, sched: Any) -> None:
+    """Say how long the test had run when its xdist worker ended (0.8.64).
+
+    pytest-timeout ends a worker whose test runs past ``--timeout`` (``os._exit``), and the
+    stacks it prints never reach the run's output (a worker's error output is the controller's,
+    captured while the workers start): xdist then reports only "worker 'gw5' crashed". Twice in
+    the 0.8.64 unit lane that was its slowest test running past 180 s, not a crash. Runs in the
+    controller, from the worker's record of its running test; it never changes the outcome.
+    """
+
+    try:
+        worker = report.node
+        base = str(worker.config.getoption("--ci-current-test-file") or "").strip()
+        if not base:
+            return
+        record = current_test_path(base, worker.gateway.id).read_text(encoding="utf-8")
+        nodeid, _, times = record.strip().partition("\t")
+        started = times.partition("\t")[0]
+        if nodeid != crashitem or not started:
+            return
+        ran = time.time() - time.mktime(time.strptime(started, "%Y-%m-%dT%H:%M:%S"))
+        limit = float(worker.config.getoption("timeout", default=0) or 0)
+    except (AttributeError, OSError, TypeError, ValueError):
+        return  # a hint only: the report stays as xdist wrote it
+    hint = f"; it had run for {ran:.0f} s"
+    if limit and ran >= limit - 1:
+        hint += (
+            f", past this run's --timeout of {limit:.0f} s (unless the test sets its own): "
+            "pytest-timeout ends a worker that way, and its stack dump does not reach this output"
+        )
+    report.longrepr = f"{report.longrepr}{hint}"
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config: Any, items: list[Any]) -> None:
+    """Keep this shard's share of the tests that will run.
+
+    Last (0.7.78): ``-m`` and ``-k`` deselect first, so a test another lane runs never counts
+    here. Before, the 213 s million-entry performance proof weighed in the serial lane and, once
+    the stateful tests got faster, left stateful-1 with no test at all (pytest exit 5).
+    """
+
+    shard_index = config.getoption("--ci-shard-index")
+    shard_count = config.getoption("--ci-shard-count")
+    if shard_count < 1 or not 0 <= shard_index < shard_count:
+        raise pytest.UsageError(
+            f"invalid CI shard {shard_index + 1} of {shard_count}; index is zero-based"
+        )
+    if shard_count == 1:
+        return
+    durations_path = str(config.getoption("--ci-shard-durations") or "").strip()
+    if durations_path:
+        try:
+            durations = load_durations(Path(durations_path))
+        except (OSError, TypeError, ValueError) as exc:
+            raise pytest.UsageError(f"invalid CI duration baseline: {exc}") from exc
+        assignment = timing_balanced_shards([item.nodeid for item in items], shard_count, durations)
+        selected = [item for item in items if assignment[item.nodeid] == shard_index]
+    else:
+        selected = [item for item in items if shard_for(item.nodeid, shard_count) == shard_index]
+    selected_nodeids = {item.nodeid for item in selected}
+    deselected = [item for item in items if item.nodeid not in selected_nodeids]
+    config.hook.pytest_deselected(items=deselected)
+    items[:] = selected

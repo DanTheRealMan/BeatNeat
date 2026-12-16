@@ -1,0 +1,126 @@
+name: Build unsigned Windows setup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ steps.verify.outputs.version }}
+    env:
+      UV_PYTHON_DOWNLOADS: never
+      UV_NO_ENV_FILE: "1"
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12.10"
+          architecture: x64
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          version: "0.12.1"
+          enable-cache: false
+      - name: Require a fresh checkout and use its commit time
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA) { throw 'Wrong commit' }
+          $changes = git status --porcelain
+          if ($LASTEXITCODE -ne 0 -or $changes) { throw 'Expected a clean checkout' }
+          if ((Test-Path -LiteralPath dist) -or (Test-Path -LiteralPath build)) {
+            throw 'Unexpected build output in checkout'
+          }
+          $epoch = git show -s --format=%ct HEAD
+          if ($LASTEXITCODE -ne 0 -or $epoch -notmatch '^[0-9]+$') { throw 'Missing commit time' }
+          "SOURCE_DATE_EPOCH=$epoch" >> $env:GITHUB_ENV
+      - name: Install the locked build tools and dependencies
+        run: uv sync --frozen --python 3.12.10
+      - name: Check the lock
+        run: uv lock --check --offline
+      - name: Build the guided setup source archive and the verification wheel
+        run: uv build --no-build-isolation --wheel --sdist --offline
+      - name: Compile both Windows programs and the per-user installer
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) {
+            $iscc = Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'
+          }
+          if (-not (Test-Path -LiteralPath $iscc -PathType Leaf)) { throw 'Inno Setup 6 missing' }
+          Write-Host "Inno Setup $((Get-Item -LiteralPath $iscc).VersionInfo.FileVersion)"
+          uv run --offline --no-sync python scripts/build_windows.py --keep-sqlite-package --iscc $iscc
+      - name: Check the product name and version in all three Windows files
+        id: verify
+        shell: pwsh
+        run: |
+          $setup = @(Get-ChildItem -LiteralPath dist/windows-installer -File)
+          if ($setup.Count -ne 1 -or $setup[0].Name -cnotmatch '^beatneat-(\d+\.\d+\.\d+)-setup\.exe$') {
+            throw 'Expected one versioned installer'
+          }
+          $version = $Matches[1]
+          $bundle = 'dist/windows-app/BeatNeat'
+          foreach ($program in ($setup[0].FullName, "$bundle/BeatNeat Desktop.exe", "$bundle/beatneat.exe")) {
+            $info = (Get-Item -LiteralPath $program).VersionInfo
+            # Inno Setup pads the setup's version strings with spaces; compare them trimmed.
+            $name = "$($info.ProductName)".Trim()
+            $product = "$($info.ProductVersion)".Trim()
+            if ($name -cne 'BeatNeat' -or $product -cne $version) {
+              throw "Unexpected product name or version in $program"
+            }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Verify sources and build evidence, then stage only the two setup files and their evidence
+        run: uv run --offline --no-sync python -m scripts.windows_setup_candidate
+      - name: Keep the unsigned candidate for review
+        id: upload
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: beatneat-unsigned-${{ github.sha }}-${{ github.run_attempt }}
+          path: dist/setup-candidate/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  attest:
+    name: Attest the three release files (private attestations require a paid plan)
+    needs: build
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.event.repository.visibility == 'public' &&
+      toJSON(github.event.repository.fork) == 'false' &&
+      github.repository == 'DanTheRealMan/BeatNeat' &&
+      github.repository_id == '1498719732' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      needs.build.outputs.artifact != '' && needs.build.outputs.version != ''
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the exact candidate from the build job
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: candidate/
+          merge-multiple: true
+      - name: Record GitHub build provenance for the setup, source and checksums
+        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4
+        with:
+          subject-path: |
+            candidate/beatneat-${{ needs.build.outputs.version }}-setup.exe
+            candidate/beatneat-${{ needs.build.outputs.version }}.tar.gz
+            candidate/checksums.sha256

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="x-dns-prefetch-control" content="off">
+  <title>{% if page.url != "index.html" %}{{ page.title | e }} · {% endif %}BeatNeat Guide</title>
+  <link rel="icon" href="{{ 'guide/beatneat-icon-small.svg' | url }}">
+  <link rel="stylesheet" href="{{ 'guide/guide.css' | url }}">
+  <script src="{{ 'guide/guide.js' | url }}" defer></script>
+</head>
+<body>
+  <a class="skip" href="#bn-main">Skip to the guide</a>
+  <header><div class="bar">
+    <button id="bn-menu" aria-controls="bn-chapters" aria-expanded="false">Menu</button>
+    <a class="brand" href="{{ 'index.html' | url }}">
+      <img width="36" height="36" src="{{ 'guide/beatneat-icon-small.svg' | url }}" alt="">
+      BeatNeat <span>Guide</span>
+    </a>
+    <button id="bn-find" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+        <circle cx="10" cy="10" r="6.7"></circle><path d="M15 15l6 6"></path>
+      </svg>
+      <span class="label">Search<span> the guide</span></span><kbd>/</kbd>
+    </button>
+    <button id="bn-theme" title="Switch theme">Midnight</button>
+  </div></header>
+  <div class="layout">
+    <nav id="bn-chapters" aria-label="Guide">
+      {% macro item(text, path) %}
+        <a href="{{ path | url }}"{% if page.url == path %} aria-current="page"{% endif %}>{{ text | e }}</a>
+      {% endmacro %}
+      <h2>Start here</h2>
+      {{ item("Start page", "index.html") }}
+      {{ item("First steps", "user-guide.html#quick-start") }}
+      {{ item("Upgrade BeatNeat", "beatneat-upgrade.html") }}
+      {{ item("Move my library data", "beatneat-upgrade.html#move-your-librarys-data") }}
+      <h2>Do something</h2>
+      {{ item("Clean up my library", "user-guide/scanning-and-the-library.html#add-folders-and-scan") }}
+      {{ item("Fix wrong covers", "user-guide/review-and-apply.html#write-a-cover") }}
+      {{ item("Remove duplicate copies", "user-guide/duplicates.html") }}
+      {{ item("Undo a change", "user-guide/activity-undo-and-recovery.html") }}
+      {{ item("Retry a waiting change", "user-guide/activity-undo-and-recovery.html#when-a-drive-is-unavailable") }}
+      {{ item("Keep Plex in step", "user-guide/plex.html") }}
+      <h2>The windows</h2>
+      {{ item("Home", "user-guide/the-desktop-app.html#home") }}
+      {{ item("Library", "user-guide/scanning-and-the-library.html") }}
+      {{ item("Review and apply", "user-guide/review-and-apply.html") }}
+      {{ item("Genre explorer", "user-guide/genre-explorer.html") }}
+      {{ item("Tools", "user-guide/tools.html") }}
+      <h2>Connections</h2>
+      {{ item("Other media servers", "user-guide/media-servers.html") }}
+      {{ item("Automation server", "user-guide/automation-server.html") }}
+      {{ item("AI app permissions", "ai-and-cli-examples.html#what-a-connected-app-may-do") }}
+      <h2>Look it up</h2>
+      {{ item("Settings reference", "business-logic.html#settings-in-detail") }}
+      {{ item("Glossary", "glossary.html") }}
+      {{ item("Keys in Review", "user-guide/review-and-apply.html#review-keys") }}
+      {{ item("Data safety", "data-safety.html") }}
+      {{ item("Privacy", "privacy.html") }}
+      {{ item("All chapters", "user-guide.html") }}
+    </nav>
+    <main id="bn-main">
+    {% if page.url == "index.html" %}
+      <section class="welcome">
+        <p class="eyebrow">BeatNeat Guide</p>
+        <h1>What would you like to do?</h1>
+        <p>Start with one album. Check the proposed changes in Review before you write anything to your files.</p>
+        <a class="primary" href="user-guide.html#quick-start">Follow the first steps <span>→</span></a>
+      </section>
+      <section class="goals" aria-label="Popular tasks">
+        {% macro goal(label, path, description) %}
+          <a href="{{ path }}">
+            <strong>{{ label }}</strong><span>{{ description }}</span><b aria-hidden="true">→</b>
+          </a>
+        {% endmacro %}
+        {{ goal("Clean up my library", "user-guide/scanning-and-the-library.html", "Scan folders, identify songs and check the results.") }}
+        {{ goal("Fix wrong covers", "user-guide/review-and-apply.html#write-a-cover", "Change a picture without changing other tags.") }}
+        {{ goal("Remove duplicate copies", "user-guide/duplicates.html", "Compare recordings and decide which copies to keep.") }}
+        {{ goal("Undo a change", "user-guide/activity-undo-and-recovery.html", "Find the write in Activity and check whether you can restore it.") }}
+        {{ goal("Keep Plex in step", "user-guide/plex.html", "Check how Plex matched the albums in your library.") }}
+        {{ goal("Upgrade BeatNeat", "beatneat-upgrade.html", "Back up your library and decide whether to move its data.") }}
+      </section>
+    {% else %}
+      <div class="crumb"><a href="{{ 'index.html' | url }}">Guide</a> / {{ page.title | e }}</div>
+      <article>{{ page.content }}</article>
+    {% endif %}
+    </main>
+    <aside id="bn-contents" aria-label="On this page">
+    {% if page.url == "index.html" %}
+      <h2>Look it up</h2>
+      <a href="business-logic.html#settings-in-detail">All settings</a>
+      <a href="providers.html">Online services</a>
+      <a href="ai-and-cli-examples.html">AI and terminal examples</a>
+      <a href="user-guide/automation-server.html">Automation server</a>
+      <a href="user-guide/diagnostics-and-maintenance.html">Troubleshooting</a>
+    {% endif %}
+    </aside>
+  </div>
+  <dialog id="bn-search" aria-label="Search the guide">
+    <div class="search-bar">
+      <input id="bn-query" type="search" autocomplete="off" placeholder="Search chapters and settings" aria-label="Search chapters and settings">
+      <button id="bn-dismiss">Close</button>
+    </div>
+    <p role="status" id="bn-status"></p>
+    <div id="bn-results"></div>
+  </dialog>
+</body>
+</html>

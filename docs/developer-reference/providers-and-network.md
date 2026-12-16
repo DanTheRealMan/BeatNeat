@@ -1,0 +1,210 @@
+# Providers and network
+
+**[Developer reference](../developer-reference.md)** · Previous: [Database, migrations and retention](database.md) · Next: [Tests and CI](tests-and-ci.md)
+
+Gateways behind one bounded HTTPS transport, with per-provider rate limits, caches, breakers and
+outage handling. The policy is in [`providers.md`](../providers.md).
+
+## Reviewed AcoustID contributions
+
+`automation/acoustid_contribution_operations.py` loads the current manual approval, its
+completed identification run and strong direct AcoustID and MusicBrainz evidence with no competing
+strong recording from that run. Preview verifies the saved fingerprint and duration with fpcalc,
+captures the file SHA-256 and persists a ten-minute confirmation bound to the exact plan. Execute
+rechecks the snapshot and settings and commits a single-use intent before calling AcoustID.
+The two tables introduced by `0106_acoustid_contribution` hold digests, the approval and recording
+identifiers, the duration and the submission outcome. Append-only triggers protect used previews
+and their events. A database with submission history refuses downgrade past that revision.
+
+The gateway uses the normal AcoustID limiter and bounded HTTPS transport. It posts the three
+previewed values and the two credential-store keys to the fixed [AcoustID submission
+endpoint](https://acoustid.org/webservice#submit). Replies, keys, paths, and copied fingerprints are
+excluded from the network journal. The request never follows redirects or retries. A recorded
+intent with an uncertain or missing outcome prevents another submission of that link. No general
+operation run is offered because each confirmation covers one request.
+
+<details>
+<summary><strong>MusicBrainz classical movement evidence</strong></summary>
+
+The recording work-credits lookup also keeps a work title, movement title and movement number
+when the recording points to one performed work with a single parent relationship explicitly
+marked as a movement. The number comes from the relationship's ordering key. Partial recordings,
+medleys, conflicting parents and missing or malformed values supply no movement evidence.
+Older cached composer credits remain readable. This uses the same recording lookup and cache.
+The planners use only unexpired movement evidence keyed by the approved recording ID. Apply makes
+no request for these fields. See the [MusicBrainz relationship documentation](https://musicbrainz.org/relationships/work-work).
+
+</details>
+
+<details>
+<summary><strong>Original-album search terms</strong></summary>
+
+Apple's and Wikidata's `search_original_albums` return no match for a term they cannot take.
+
+</details>
+
+<details>
+<summary><strong>Wikidata entity lookups</strong></summary>
+
+- Entity lookups use at most 256 IDs (`_MAX_ENTITY_LOOKUP_IDS`) in serial batches of 50
+  (`_MAX_ENTITY_REQUEST_IDS`, the endpoint's limit), with exact response-ID validation and the
+  usual cancellation, rate and transport policy (`providers/wikidata.py`).
+- Nested expansion does not follow artist/genre biographies; only consumed album credits expand
+  one extra level.
+- Unlabeled songs are excluded as non-evidence, so an unrelated unlabeled song cannot poison a
+  search. Required artist/album labels and eligible Apple fields fail closed; an unrelated Apple
+  result (for example a nonmatching title with a very long unrelated artist credit) is rejected
+  without failing the search.
+
+</details>
+
+<details>
+<summary><strong>Wikidata performer-album ownership</strong></summary>
+
+- A song's P175 performers and P13602 source albums are never combined as a Cartesian product:
+  every album must have non-deprecated P175 performer IDs wholly within the matched song's performer
+  IDs, and explicit P175 relationship qualifiers must also agree.
+- Missing or ambiguous ownership is not inferred from dates or album names.
+- The normalized Wikidata cache (v5) persists `performer_album_verified`; older cache entries and
+  automatic proposals stamped before `original-album verification v18` cannot regain authority by
+  carrying a MusicBrainz group ID.
+- `musicbrainz_classification_verified` is set only after an actual successful classification, not
+  from the Wikidata link or a retained outage result.
+- Manual and Keep Current protections apply upstream.
+
+</details>
+
+<details>
+<summary><strong>Reviewer URL providers</strong></summary>
+
+`reviewer_url_provider` accepts a reviewer image URL over HTTPS only for the providers in
+`artwork_policy.REVIEWER_URL_PROVIDERS` (Cover Art Archive, Apple, Deezer, Discogs), each with its
+existing redirect policy; a local file goes through the `reviewer_file` provider
+(`ReviewerImageFileClient`). See "Reviewer image sources" under [Artwork](artwork.md).
+
+</details>
+
+<details>
+<summary><strong>Plex reads</strong></summary>
+
+Plex container reads retry through `PlexReadRetry`; commands and uploads never retry. See
+[Plex](plex.md)
+"Plex read retry".
+
+</details>
+
+<details>
+<summary><strong>Per-provider rates and the fixed-id cache</strong></summary>
+
+- `application/provider_runtime.musicbrainz_rate` / `deezer_rate` / `itunes_rate` /
+  `acoustid_rate` read `musicbrainz_requests_per_second` (default 1.0, at most 1.0),
+  `deezer_requests_per_second` (2.0, at most 2.0), `itunes_requests_per_second` (2.0, at most 2.0)
+  and `acoustid_requests_per_second` (3.0, at most 3.0).
+- `musicbrainz_fixed_id_cache_days` (default 180) is read by
+  `provider_runtime.musicbrainz_fixed_id_cache_days`; `MusicBrainzGateway(fixed_id_cache_days=)`
+  (default `SAME_AS_CACHE_DAYS`) and `FIXED_ID_CACHE_KEY_PREFIXES` mark lookups by a fixed id;
+  `ProviderCacheRepository.prune_older_than(keep=)` and
+  `CacheMaintenanceService.prune(fixed_id_retention_days=)` retain them longer.
+- Desktop `ui/provider_rate_settings.py`.
+
+</details>
+
+<details>
+<summary><strong>HTTP client details</strong></summary>
+
+- `providers/http.py`: `ProviderHttpError(rate_limited=)`, set by `JsonHttpClient` from
+  `_rate_limited(response)` (headers only); `JsonHttpClient.request_json_array` shares the retry
+  loop `_request_uncoalesced` with a decoder.
+- `providers/credentials.py`: `delete_keyring_secret(reference)`,
+  `github_reference_problem(reference)`, `looks_like_github_token(value)`.
+
+</details>
+
+<details>
+<summary><strong>Representative-cover providers</strong></summary>
+
+- `providers/wikimedia.py`: `WikimediaCommonsGateway.search_images` / `file_images`,
+  `license_class`, `license_allowed`, `WIKIMEDIA_IMAGE_POLICY` (the `upload` and `thumb` hosts
+  under `/wikipedia/commons/`; the API's `utm_*` query is dropped).
+- `providers/generated_cover.py`: `GeneratedCoverSpec` with its canonical
+  `mp3gen:text-cover/v1/<base64url JSON>` address, `render_generated_cover`,
+  `GeneratedCoverImageClient`.
+- `providers/representative_sources.py`: `DeezerArtistGateway`, `DiscogsArtistImageGateway`,
+  `MusicBrainzArtistGateway`, `artist_key`. `WikidataGateway.entity_image_files` (P18).
+- Test: `tests/unit/providers/test_v0786_representative_providers.py`.
+
+</details>
+
+<details>
+<summary><strong>Discogs releases and MusicBrainz work credits</strong></summary>
+
+- `providers/discogs_release.py`: `DiscogsReleaseGateway.master` / `.release`, cached as
+  `master-facts:v1:<id>` / `release-facts:v1:<id>` for 365 days; falls back to the older
+  `master-tracklist:v1:<id>` cache entry without fetching; sends the token only as the
+  Authorization header; `discogs_proof_images` for artwork.
+- `providers/musicbrainz_works.py`: `MusicBrainzWorkCreditsGateway.work_credits`
+  (`recording-work-credits:v1:<id>`).
+
+</details>
+
+<details>
+<summary><strong>MusicBrainz recording disambiguation</strong></summary>
+
+- `MusicBrainzRecording.disambiguation` is parsed leniently and kept in the normalized cache
+  payload when present; the cache key does not change.
+
+</details>
+
+<details>
+<summary><strong>Fair limiter turns</strong></summary>
+
+- `providers/http.py`: `RateLimiter` keeps its interval but takes turns through `FairTurns` under
+  a `Condition`: interactive first; stride scheduling of `research` against the shared
+  `discovery` / `other` by `research_share()`; FIFO within a kind; an idle kind rejoins level. It
+  counts `_CallerWaits` (`statistics()`).
+- The caller is `limiter_caller_of(is_cancelled)`: an `ObservedCancellation(..., caller=)` (the
+  Deep Research watchdog: `research`; `tagged_cancellation`), else the thread's
+  `limiter_caller_scope`, else `other`.
+- Tagged callers: `LibraryProcessingService.process` (`_ResearchCancellation`), artwork
+  discovery's `source_cancelled` (discovery unless named), representative discovery, the
+  desktop's `CoverArtMetadataWorker` (interactive), `discover_artwork` (interactive scope),
+  `discover_artwork_many` lanes (discovery, override), `discover_representative_artwork`
+  (interactive).
+- `set_research_share` is called by `musicbrainz_http_client` and `AutomationService._settings`
+  (setting `provider_rate_research_share`); `provider_runtime.shared_limiter_statistics()` feeds
+  `system.activity` `provider_limiters`.
+
+</details>
+
+<details>
+<summary><strong>Service-unavailable slow-down and breaker policy</strong></summary>
+
+- `RateLimiter.record_service_unavailable` and `JsonHttpClient(slow_down_on_service_unavailable=)`
+  slow a provider down after HTTP 503 (setting `musicbrainz_503_backoff`).
+- `ProviderCircuitBreaker.set_policy` and `provider_runtime.configure_shared_providers` apply
+  `breaker_failure_threshold` and `breaker_max_cooldown_seconds`.
+
+</details>
+
+<details>
+<summary><strong>MusicBrainz gateways and caches</strong></summary>
+
+- `providers/musicbrainz_artist_profile.py` (`MusicBrainzArtistProfileGateway`; cache prefixes
+  `artist-profile:v1:`, `artist-catalog-titles:v1:`, `artist-credit:v1:<entity>:<id>`), built by
+  `provider_runtime.create_musicbrainz_artist_profile_gateway` and reached through
+  `AutomationService._musicbrainz_artist_profiles`, which tests replace.
+- `providers/musicbrainz_track_credits.py` (`MusicBrainzReleaseCreditsGateway`, cache
+  `release-track-credits:v1:<id>`).
+
+</details>
+
+<details>
+<summary><strong>Other gateways</strong></summary>
+
+- `providers/wikidata.py`: film entities carry `album_kind` `film`;
+  `WikidataGateway.source_first_year`.
+- `DeezerArtistGateway.artists`; `provider_runtime.create_discogs_release_gateway`.
+
+</details>
+
+**[Developer reference](../developer-reference.md)** · Previous: [Database, migrations and retention](database.md) · Next: [Tests and CI](tests-and-ci.md)

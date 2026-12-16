@@ -1,0 +1,1285 @@
+# The write path
+
+**[Developer reference](../developer-reference.md)** · Previous: [Full Auto, tranches, batches and operation runs](full-auto-and-runs.md) · Next: [Artwork](artwork.md)
+
+`application/metadata_mutation.py`, `bulk_metadata_mutation.py`, `artwork_mutation.py` and
+`filename_rename.py` execute exact manifests: intent, verified backup and staging, no-replacement
+promotion, projection, recovery and Undo. The user-level contract is in
+[`data-safety.md`](../data-safety.md).
+
+After the server can answer requests and the writer accepts work,
+`automation/earlier_failure_count.py` counts candidates once from the journal alone.
+`system.activity` exposes this count by kind and time under `earlier_failures`, without
+file names. There is no drive probe, file read or operation run for this count. The
+[Activity check](../user-guide/activity-undo-and-recovery.md#check-earlier-failures)
+and `history.recovery_attention` with `earlier_failures` set to true read the files afresh.
+The ordinary recovery report and its totals stay separate. Each direct call checks
+at most `limit` earlier failures from `offset` and returns `next_offset` if more remain.
+
+For a longer check, submit the same request with `operations.runs.submit`. The run
+reports progress, supports Pause, Continue and Cancel and records only counts and
+position. It accepts no paths. Continue uses the original page. If a server drain
+paused the check, it waits for an explicit Continue after restart. The direct call
+supplies individual observations.
+The caller reads each page of journal evidence in order, releases its connections
+and sends small batches of file checks to `parallel_work.ordered_map` in the shared
+pool. The worker count respects both the process and network drive read limits.
+Activity adds completed rows in order. Cancel keeps the findings already shown.
+Each row includes the intended change, original event time, recorded outcome
+and file path separately from the current observation. The dialog shows local time.
+One background lookup per page uses Activity's existing focus traversal to find
+operation IDs in grouped rows. Only those rows offer **Open in Activity**.
+The original details remain available even if the Activity lookup fails.
+
+`db/earlier_failures.py` selects failed conversion, companion creation and removal
+operations by event type and excludes later outcomes before file reads.
+`application/earlier_failures.py` checks the stored plan against the current files,
+using the original operation's evidence, including its backup where required.
+It distinguishes an unavailable drive from missing or contradictory evidence.
+Results describe the files at the time of the read. They cannot finish a transaction,
+supply a confirmation or clear a recovery hold.
+
+Filename Rename journals the exact identities of its companion files in the existing plan
+document. The transaction creates all verified backups before the first move. It publishes
+each destination without replacement, verifies the target, and then removes the original.
+Windows removes the verified file object by handle. Other platforms verify the moved inode
+in an exclusive operation directory before removing it. Shared folder images move after
+the audio files leave. Undo revalidates the persisted plan, the current targets, the original
+paths and every backup.
+
+Metadata Apply detects companions during shared manifest planning and retains the source path
+for tag writes. The executor rechecks any path change before intent, before promotion, and before
+source removal. A new companion discovered at execution stops the proposed path change and the
+transaction preserves the original audio.
+
+`application/playlist_file_updates.py` locates matching local playlists in available saved roots.
+Each process keeps a bounded cache of directory listings. Plans check directory identity and times
+again and relist changed directories. Playlist contents are read and verified on every plan.
+Windows checks the native directory change time alongside the file ID and modification time.
+Recently changed folders are listed again until distinct timestamp values can be relied on.
+Folders without a usable file ID or change time are listed again on each plan.
+
+Preview reports paths and reasons for playlist problems. The exception confirmation binds that
+list to the exact operation. Execution requires it before leaving those files in place while
+applying the reviewed edits. Full Auto sends potential path changes with playlist references
+or unresolved discovery to Review.
+
+Review's manifest binds each line edit, original file object, and the digest of the new bytes.
+`application/playlist_file_transactions.py` prepares verified backups, forward stages and rollback
+stages. The `after` checkpoint of the existing file journal holds their exact identities. The
+database already makes that checkpoint immutable and binds Undo to it. Recovery reconciles the
+playlist before settling the parent audio outcome. An unexpected occupant or a changed backup must
+be resolved before the operation can continue.
+
+Bulk Apply assigns a shared playlist to the last affected member and proves the earlier moves before
+publication. That playlist changes once. Its participating members use the batch receipt for Undo.
+Filename Rename keeps the same playlist evidence in `filename_playlist_checkpoints`. A `READY`
+checkpoint binds every moved file and authorizes startup to finish publishing exact playlist bytes.
+The filename receipt and its inventory projection commit together. Recovery preserves backups and
+asks for attention when an interrupted rename lacks enough proof.
+
+Library Delete binds orphaned companions alongside the audio selection. It rechecks ownership
+after the last selected owner is removed. On shares it keeps the exact verified recovery copy
+and retires the source by identity. Locally it submits the verified private stage to the Recycle
+Bin. Recovery uses the recorded backup and the same no-replacement promotion as Rename.
+`application/removal_playlists.py` builds an exact removal plan for each affected track. The
+removal and restore journals bind prepared playlist stages to the audio recovery copy. The receipt
+records success only after both changes are verified. Activity's batch restore checks the reverse
+order of successive versions of a shared playlist. Recycle Bin removal requires an explicit choice
+when the original plan would edit a playlist, because Activity's combined Undo needs the verified
+copy. Direct Duplicates and Unreadable previews approve the whole playlist plan up front. Their
+inner Library calls consume the approved plan and advance it after each verified removal.
+Direct Duplicates binds the retained audio payload hash and its saved Library folder to each
+repointed entry. A permitted metadata carry can change tags while preserving that audio hash.
+Startup requires the same audio proof before completing an interrupted repoint.
+Review Apply, Bulk Apply and Rename hold any playlist still owned by an interrupted removal.
+Tool-planned duplicate batches refuse affected selections until their top-level confirmation can
+bind the evolving playlist state.
+
+The tag editor uses `automation/tag_editor.py` for the editor and spreadsheet import.
+A preview captures exact source identities and seals a canonical manifest for each changed file.
+`TagPatch` limits the writer and the tag preservation check to the confirmed fields. Sources keep
+their paths. The preview expires after 20 minutes. Apply rechecks source bytes, field policies,
+the available root and recovery capacity before it binds decisions and execution snapshots.
+Migration `0116_tag_editor_authority` checks the patch's manifest identity against its transaction-only
+Review decision. Review's existing executors handle the write, compensation and one Undo.
+The interactive preview and Apply can be called directly through the desktop, API, MCP or CLI.
+
+A larger edit (more than 256 tracks, up to Unlimited) uses `automation/tag_editor_batches.py`:
+
+- `library.tags.batch.preview` stores the selection beside its run (the run's arguments stay
+  small) and plans each chunk of 256 tracks with the same `_prepare`. The plan is kept under the
+  selection, so Continue after a pause or an interruption plans only the chunks left.
+- The finished plan's header binds every chunk's digest into one confirmation ID.
+- `library.tags.batch.apply` claims the confirmation once, checks every track again and writes
+  each chunk as one bulk transaction recorded in `bulk_write_runs` under the edit's first run.
+- `library.tags.undo` reverses every chunk through `chunked_runs.undo_run`; Activity folds the
+  chunks into one Tag editor row.
+
+The spreadsheet import's summary (`application/tag_import_summary.py`) is built by the preview,
+kept beside its confirmation, finished by Apply and recorded as a `tool_run` Activity row.
+
+Reviewed synced lyrics bind the exact content and destination to the lyrics confirmation.
+The companion journal binds an approved Review snapshot. Creation records its intent, verifies a
+private stage, and publishes without replacement before writing the audio tags. Restart can
+reverse an exact publication if the tag write never committed. Undo verifies both artifacts
+and keeps a recovery copy before retiring the created lyrics file.
+
+Manual cover writes use the same creation journal for Folder originals and optional back or disc
+images. A Cover Art Archive release labels its main back image and classifies disc images as
+Medium. Disc numbering comes from an explicit image comment matched to the track tags. Each
+creation binds its exact source bytes, path and artwork-only approval. [Cover Art Archive API](https://musicbrainz.org/doc/Cover_Art_Archive/API), [Image types](https://musicbrainz.org/doc/Cover_Art/Types)
+
+<details>
+<summary><strong>Reviewed lyrics</strong></summary>
+
+`automation/lyrics_operations.py` caches a preview for 20 minutes. The confirmation binds the
+canonical manifest, LRCLIB record, inventory row and expiry. Execute rechecks the file identity,
+library boundary and recovery folder before recording the manual decision and its exact
+execution snapshot. Migration 0105 adds `review_decisions.proposed_lyrics` and the SQLite checks
+for manual approval and exact lyrics in plain or compressed journal events.
+
+The lyrics-only manifest keeps the source path and uses the regular file transaction and Undo.
+The format writers verify an ID3 USLT frame, Vorbis LYRICS comment or MP4 lyrics atom on the staged
+copy. The source must have an empty lyrics slot, and the staged audio and other tags pass the
+existing preservation checks. The file backup is retained for Undo.
+
+`automation/lyrics_batch.py` reuses this preparation with the shared LRCLIB gateway. The
+operation run keeps the original scope and settings. Lookup reads inventory pages in ID order
+up to the initial high-water mark and checkpoints completed work in the provider cache. A group
+seals after 16 matches or at the end of the lookup. New inventory beyond the high-water mark
+needs a fresh lookup. An interrupted provider lookup leaves its track ready for Continue.
+
+The 20-minute batch confirmation binds the ordered manifests, provider and inventory IDs,
+sidecar plans and run identity. Execute revalidates every item before binding the new Review
+decisions in one database transaction. A group of multiple files uses
+`BulkMetadataMutationExecutor`; a one-file group uses the standard file journal. Companion
+publication, compensation and startup recovery use each member's durable operation ID.
+Individual members of a multi-file lyrics batch are excluded from standalone Undo.
+
+</details>
+
+<details>
+<summary><strong>Classical tag plan values</strong></summary>
+
+`ManagedID3Values.classical_tags` carries exact work, movement name and movement number when a
+classical plan supplies them. The values enter the canonical manifest and its confirmation ID.
+Older manifests without the optional values retain their encoding and identity.
+
+When `classical_work_tags` is enabled, the desktop and shared automation Apply planners use
+`application/classical_work_tags.py` to read cached work evidence for the immutable manual
+approval's recording ID. Single and bulk manual previews bind the resulting values. Full Auto and
+direct values approvals omit this enrichment. The desktop requires confirmation when a plan
+carries these fields, including when immediate Apply is enabled.
+
+The staged writers verify these values for ID3, Vorbis comments (including OpusTags), APEv2 and MP4.
+The ID3 writer preserves any existing movement total in `MVIN` and keeps the `TIT1` content grouping.
+WMA refuses a plan carrying movement tags. Audio payload and unrelated tag checks still apply.
+The file inspectors read these fields for the desktop Apply table when its manifest includes a
+classical plan. See the [Picard format tag mappings](https://picard-docs.musicbrainz.org/en/latest/appendices/tag_mapping.html).
+
+</details>
+
+<details>
+<summary><strong>Visible path components</strong></summary>
+
+- `domain/naming.py` `visible_path_component` writes each leading "." of every rendered path
+  component, and of a kept filename, as U+2024 ONE DOT LEADER (a name starting with "." is hidden
+  on a NAS and from Plex). Example: `.38 Special - Hold On Loosely.mp3` becomes
+  `<U+2024>38 Special - Hold On Loosely.mp3`.
+- Keep Current paths and the `build_collision_safe_mutation_manifest` fallback use
+  `with_visible_filename`.
+- `mutation_plan._validate_target_relative_path` refuses a hidden target file name. Folders are not
+  judged by that rule, since a kept current folder is not rendered.
+
+</details>
+
+<details>
+<summary><strong>File spelling of titles</strong></summary>
+
+`metadata_comparison.drops_only_title_styling` recognizes a proposed title that differs from the
+file's only by styling: all-lowercase, or spaces or punctuation removed or written as a space.
+`_without_title_filler` first cleans empty brackets, edge padding and one trailing period.
+
+- It sits behind `keeps_file_spelling`, `with_file_spelling` and `metadata_change_proposed` with
+  `title=True`; `spelling_dropped` names what research drops, for the Review phrase and Full Auto's
+  warning.
+- Every title write passes `title=True`: the Review projection and `_default_approval_values`,
+  `approve`, the identity route and the verified-as-is check, the lock and kept-field reports, and
+  the desktop Apply. Artists pass `credit=True`; albums pass neither.
+- An external estimate of Full Auto's tier should ask
+  `metadata_change_proposed(current, proposed, title=True)` for a title write.
+
+</details>
+
+<details>
+<summary><strong>Filename collisions</strong></summary>
+
+- `_filename_collision(path, occupant, fingerprint=)` only reads: stat, `_sha256_file` when sizes
+  agree, `audio/id3_writer.py` `mp3_audio_payload_length` / `mp3_audio_payload_digest` when payload
+  lengths agree, and both inventory fingerprints.
+- `_report_filename_collision` adds `skipped_occupied_destination`, `filename_collision` and the
+  `_filename_collision_warning` text to `execute_review_apply` and
+  `_execute_full_auto_single_rewrite` results.
+- `preview_review_apply` adds `filename_collision`; `_build_bulk_plan` returns (source, occupant)
+  pairs for `filename_collisions`; `_apply_full_auto_filename_only` returns `filename_collision`
+  for an occupied target.
+- Full Auto copies it to the item (`requires_attention`) and counts `filename_collision_count`.
+- External clients can read `filename_collision` instead of parsing warnings.
+
+</details>
+
+<details>
+<summary><strong>Undo stage cleanup</strong></summary>
+
+`metadata_mutation.MetadataMutationExecutor.undo` binds the safety copy to the operation
+before recording intent. An existing `.undo-safety` with different bytes selects the same
+operation's `.undo-spare` beside the backup. An exact existing copy still requires a new
+check of the current track. If another file takes the chosen name, Undo stops and names it.
+
+All six Undo and rollback copies made by `_durable_copy` require a vacant destination at
+publication. Outside Windows they use `database_maintenance.publish_new_file` to support
+folders without hard links. Undo checks the stage against the original before restoring it. On failure,
+`_discard_own_copy` tries up to four times to remove a locked stage. Each attempt uses
+the same handle checks to verify the file identity and the original bytes again. A changed or
+replaced stage stays in place for inspection.
+
+</details>
+
+<details>
+<summary><strong>Roll-forward of committed Apply writes</strong></summary>
+
+A write whose bytes reached the destination but whose commit was not recorded is rolled forward,
+never rolled back (`application/metadata_mutation.py`, `application/file_recovery.py`).
+
+- `_retry_access_denied` retries the promoted file's `_fsync_file` and `_identity` five times on
+  `PermissionError`.
+- `apply()` tracks `promotion_intended`. On an `OSError` in an in-place Apply after
+  `PROMOTION_INTENT` it calls `_roll_forward_in_place`, which runs
+  `file_recovery.roll_forward_file_apply(store, operation_id)` and returns the receipt. A failure to
+  record the commit is raised, never rolled back.
+- `roll_forward_file_apply`:
+  1. takes the last operative checkpoint (`_roll_forward_checkpoint`: the latest event
+     `RECOVERY_REQUIRED` without `recovery_resolution`, or `RECOVERY_INTENT`; checkpoint
+     `PROMOTION_INTENT`, `TARGET_PROMOTED` or `SOURCE_REMOVAL_INTENT`);
+  2. proves `_apply_write_is_complete` (sizes first, then `_identity` of the destination with path,
+     backup and any staged copy; a move needs `source_removal_authorized` and its source gone) once
+     before and once after appending `RECOVERY_INTENT`;
+  3. removes a staged after-bytes link (`_remove_verified_copy`);
+  4. calls `dispose_rollback_copy(source, before)`;
+  5. appends `FILESYSTEM_COMMITTED` with the checkpoint's payload and `filesystem_committed_at`.
+- `file_apply_write_is_complete(events)` is the read-only check.
+- `recover_file_transactions` runs the roll-forward over `list_attention()` after its usual loop
+  (`FileRecoverySummary.rolled_forward`, `rollback_copies_kept`;
+  `TransactionRecoverySummary.file_rolled_forward`, printed by `cli._start_writer_lease`).
+- `RecoveryAttentionService.inspect` marks such a head (`_file_write_is_complete`: stage
+  *Committed write not recorded*, severity `attention`, a reconcile option), and
+  `reconcile_inventory` rolls it forward before projecting (`_rolled_forward_item`).
+
+</details>
+
+<details>
+<summary><strong>Rollback copies</strong></summary>
+
+- `dispose_rollback_copy` hashes `.<name>.rollback` with `_content_digest` (the copy has no media
+  suffix, so `SourceIdentity` cannot describe it) and removes it with
+  `remove_verified_file_by_handle` and `_descriptor_matches(before)`. It returns `absent`,
+  `removed` or `kept`.
+- `_classify` disposes of it for every `RECOVERED_COMMITTED` Apply (`_committed`).
+- `_rollback_apply` restores through `_restore_from_backup`, which first verifies the backup and
+  disposes of its copy when the rename fails.
+
+</details>
+
+<details>
+<summary><strong>Artwork transaction roll-forward</strong></summary>
+
+`application/artwork_mutation.py`, `application/artwork_recovery.py`:
+
+- The same access-denied retry applies (`ArtworkMutationError` caused by a `PermissionError`).
+- `_roll_forward_promoted` commits on `_is_filesystem_access_failure` when the source holds exactly
+  the staged content, the backup the original, and no stage is left
+  (`PROMOTION_INTENT` -> `FILESYSTEM_COMMITTED`).
+- `roll_forward_artwork_apply(store, operation_id)`:
+  1. takes the last operative checkpoint (`_roll_forward_checkpoint`: the latest
+     `RECOVERY_REQUIRED` without `recovery_resolution`; checkpoint `PROMOTION_INTENT`);
+  2. proves `_artwork_write_is_complete` (sizes, then `_same_content` of the file through
+     `_retry_access_denied`, the backup and any staged copy) before and after appending
+     `RECOVERY_CLEANUP_INTENT`;
+  3. disposes of a staged after-bytes copy (`_dispose_staged_copy`, verified handle);
+  4. appends `FILESYSTEM_COMMITTED` with the checkpoint's payload.
+- `artwork_apply_write_is_complete(events)` is the read-only check.
+- `recover_artwork_transactions` runs it over `list_attention()`
+  (`ArtworkRecoverySummary.rolled_forward`, `TransactionRecoverySummary.artwork_rolled_forward`,
+  printed by `cli._start_writer_lease`). `_classify` / `_classify_intent` compare content and
+  never classify a `ROLLBACK_INTENT` head that was not promoted.
+- `ArtworkTransactionEventStore.append_in_session` allows `RECOVERY_REQUIRED` ->
+  `RECOVERY_CLEANUP_INTENT` for an unresolved apply (`_recovery_recheck`); the SQL trigger
+  `artwork_transaction_event_insert_guard` carries the same clause (migration
+  `0057_artwork_recovery_roll_forward`).
+- `ArtworkProjectionService._project_atomically` and `_superseding_operation`, the executor's
+  post-promotion check and `promoted_bytes_are_known` compare content.
+- `RecoveryAttentionService` marks a provable cover head (`_artwork_write_is_complete`,
+  `_from_artwork(write_complete=)`) and reconciles it (`_rolled_forward_artwork_item`).
+
+</details>
+
+<details>
+<summary><strong>Write readiness</strong></summary>
+
+`application/write_readiness.py` is the shared, read-only "will the writer accept this file?"
+check used by bulk planners and previews:
+
+- `damaged_source_refusal(state, findings)`: the stored audit through `domain/source_damage`, no
+  I/O.
+- `media_write_refusal(path)`: the format writer's own source preconditions
+  (`id3_writer.require_id3_writable` for MP3/MP2, `MediaBackend.require_writable` for the other
+  containers).
+- `staging_refusal`: turns the tag-write rehearsal's errors into
+  `WriteRefusal(reason="not_writable_staging", predicted=True, field=, cause=, preservation=)`.
+- `path_refusal`, `planned_path_refusal`, `manifest_path_refusal`: reason `not_writable_path`,
+  with `WriteRefusal.path_limits`.
+- `write_refusal(path, integrity_state=, integrity_findings=, values=, rehearse=, target=,
+  backup_root=, max_path=)`: all of them, damage first and the rehearsal last.
+- `apply_write_refusal(path, values)`: the preconditions plus `staging_refusal`, for a Review
+  Apply.
+- `identity_write_refusal(path)`: the write that keeps every value (`current_values(metadata)`).
+- `stored_integrity(session_factory, record_ids)` batches the stored audits;
+  `WriteRefusal.document(path)` is a planner's `refused` item.
+- `WriteRefusedError` (a `MetadataMutationError`) is raised at execute time;
+  `automation/api.media_write_error_detail` adds `error` `write_refused` and `write_refusal`.
+
+Callers: `ArtistNameOperations._plan_file` (before it builds a `FilePlan`), the release-ID,
+credits and comment-frame planners (the credits, release-ID and artist-name planners pass their
+values and `UserSettings.rehearse_tag_writes`),
+`AutomationService._predicted_write_refusal(manifest)` in `preview_review_apply` /
+`execute_review_apply`, Full Auto (see "Predicted write refusals" under [Full Auto, tranches,
+batches and operation runs](full-auto-and-runs.md)) and the desktop Apply
+preflight (`FileApplyPreflight.write_refusal`, `_on_file_preflight_finished`).
+
+Tests: `tests/unit/application/test_v0748_write_readiness.py`,
+`tests/unit/automation/test_v0756_apply_rehearsal.py`, `tests/ui/test_v0756_apply_rehearsal_ui.py`.
+
+</details>
+
+<details>
+<summary><strong>Tag-write rehearsal</strong></summary>
+
+`id3_writer.rehearse_id3_write(source, values)` predicts whether an ID3 write will verify:
+
+1. reads the ID3v2 tag (`read_id3v2_tag_bytes`, at most `MAX_REHEARSED_TAG_BYTES`, 64 MiB);
+2. applies `_discard_unserializable_legacy_frames`, `_replace_managed_frames`, the output
+   version and the MusicBrainz join, and keeps unparsed frames (`keep_unparsed_frames`);
+3. saves into a `BytesIO` and parses it again (`_tags_from_bytes`, `load_v1=False`);
+4. runs the involved-people, exact-credit and preservation checks on
+   `tag_preservation.capture_id3_tag_bytes` snapshots (no ID3v1 items on either side; when an
+   ID3v1 comment is to be written, it checks that the trailer exists).
+
+Non-ID3 formats get no verdict. The setting is `rehearse_tag_writes` (Settings > Backups and recovery).
+
+</details>
+
+<details>
+<summary><strong>Failure isolation</strong></summary>
+
+`automation/isolated_writes.py` isolates a failing file in a batch of metadata writes:
+`IsolatedMetadataWriter` (with a decision recorder, a candidate prefix, a move seam,
+`failure_class=` and `plan_classes=`), `RoundFailed`, `WriteOutcome`, `failure_reason`,
+`stop_document`, `exact_value_failure_class`, `no_move_scope` and `MAX_ISOLATION_ROUNDS` (3).
+
+- When the single or bulk executor fails, the round raises `RoundFailed` (the failing `FilePlan`,
+  whether recovery is required, the round's identities, the files left out as changed). The loop
+  leaves the failing file out and retries, up to `MAX_ISOLATION_ROUNDS` rounds. Rounds after the
+  first accept a file only with the first round's size and SHA-256 (`baseline`).
+- `WriteOutcome` collects `failed_files` (each with its `detail`), `isolated_failures`,
+  `not_written` and the stop reason. `failure_reason` names OS errors before staging errors.
+- Failure classes: `exact_value_failure_class` maps an `ExactValueError` in the exception chain to
+  `exact:<field>`. With `UserSettings.isolate_failure_class` (Settings > Backups and recovery),
+  `_same_failure_class` removes the remaining plans of that class after `record_round`, and
+  `WriteOutcome.exclude_same_class` reports them (`same_failure_class`, `failure_class`,
+  `same_class_excluded_count`). Only the credits repair supplies classes
+  (`credits_operations._plan_classes`: `exact:<change field>`).
+- `write_isolating(reviewed_sources=...)` checks each supplied Preview identity against the
+  freshly captured path, size, modification time and SHA-256 before recording a decision. A
+  missing or different identity leaves that file out. Retries after rollback keep the exact
+  path spelling and check the bytes captured in the first round.
+- `write` captures identities through `batch_reads.ordered_reads` and leaves manifests out that
+  break a path limit (`path_refused`, `WriteOutcome.exclude_path_refused`).
+- Users: `ArtistNameOperations._write_isolating` (with `record_unify_decision` and
+  `_artist_unify_move_scope`; `_failed_result` journals `FAILED` and returns the structured
+  failure), the release-ID repair (`record_release_ids_decision`, `no_move_scope`), the credits
+  and comment-frame repairs, and the duplicate-copies carry.
+
+`BulkMetadataMutationError` carries `operation_id`, `failed_member_index`,
+`failed_member_operation_id`, `completed_members`, `compensated` (tri-state) and `detail`.
+
+**A stopped batch that keeps its files (0.8.65).** `BulkMetadataMutationExecutor.apply(...,
+when_stopped="keep_written")` no longer compensates when one member cannot be finished:
+
+- The error's `stopped` (`StoppedBatch`) holds the receipts that stay written (`kept`), the member
+  set aside (`set_aside`: `SetAsideMember` with `state` `unchanged`, `written` or
+  `needs_recovery`, and its reason) and the positions never started. `compensated` is `False`.
+- A member whose Apply raised although `file_recovery.roll_forward_file_apply` proves its write
+  is treated as written, and the batch goes on.
+- The batch falls back to compensation when a written member has no Undo of its own
+  (`_has_its_own_undo`: a shared playlist update, a grouped lyrics or tag-edit decision) or
+  `lyrics_companions` were given. The default, `put_back`, is the contract every other caller
+  keeps.
+- The journal's last event is `RECOVERY_REQUIRED` with a `stopped` document. It also carries the
+  `settled_partial` resolution at once when every member is settled
+  (`application/batch_settlement.settle_members`: written, put back, not started). Otherwise
+  start-up recovery (`bulk_file_recovery._settle_stopped_batches`) and Reconcile inventory
+  (`batch_settlement.settle_stopped_batch`) close it once the member's own record is settled.
+- A compensation or a Bulk Undo that cannot put a member back records `put_back_failure` (the
+  member, its Undo's operation id, the reason) and says so in its message.
+
+**Undo grouped Review writes.** Activity hashes the ordered operation IDs of separate Review
+writes folded into one row. The batch planner reconstructs the row from the journals before
+preview and execution. The confirmation binds both its identity and the subset offered.
+The preview checks the files newest first, using the exact bytes a newer offered Undo
+will restore when two writes affect the same song or playlist. Saved covers are checked
+against their own artwork journal. The runner checks each actual file again before its
+ordinary Undo, which puts back a saved cover before undoing the tags.
+
+The run result keeps the ordered list of Apply IDs in `group_members`. Continue checks
+that list against the journals and the original confirmation. While rebuilding the row,
+the runner can look past its own file Undos within the bounded Activity read. A direct
+call without a previous run result can look past the newest consecutive file Undos only
+when every one belongs to the original ordered group. Only a real Bulk Apply has a batch
+settlement.
+
+**Undo everything a stopped batch wrote (0.8.65).** `application/stopped_batch_undo` puts back
+every member of a stopped batch that is still written, newest first, each through the caller's
+per-file Undo (`AutomationService.undo_review_apply`, which also carries Plex playlist entries and
+projects the Library):
+
+- `plan_batch_undo` reads each member's journal and its `undo_heads`: written and not undone is
+  put back; a committed Undo counts as put back; an unfinished Apply or Undo is left out until
+  recovery. With `check_files` it runs `MetadataMutationExecutor.require_undo_layout` on each, so
+  a file changed since is named before anything is done.
+- The confirmation (0.8.65 review) is a digest of the batch and the members the preview
+  offered, followed by their places in the batch as a 256-bit mask (`_confirmation`,
+  `_confirmed_indexes`): the run puts back only those, so a member listed as left out, or as
+  changed, is never put back under it (`not_offered`). A second run, or Continue after a Cancel,
+  uses the same one and skips what is back.
+- One run at a time: `batch_undo_runs.claim` registers the run in this process and refuses a
+  second one (`ALREADY_RUNNING`); the `running` mark records the process (`process_fields`).
+  Acting on a mark (a new run, start-up, Reconcile inventory) counts only this process's runs as
+  live (`live_here`), since only the writer runs one; showing it (the recovery list, Activity)
+  also counts another process that still exists (`may_be_live`).
+- `undo_stopped_batch` checks each file the same way first (`refused`, nothing recorded, with
+  `kind` `changed`, or `no_backup` when the backup was released: its folder answers and the file
+  is gone), then calls the per-file Undo (with its repairs when asked); an exception after the
+  Undo recorded its intent is `failed`, and a file whose Undo has committed meanwhile is counted
+  as put back, never changed or failed. It appends `batch_undo` to the batch's journal: `running`
+  without the resolution (the batch is open again), then `finished`, `cancelled` or
+  `interrupted` with the counts, the `message` and the settlement counted again. Nothing to put
+  back appends nothing.
+- `batch_settlement.batch_settlement` leaves a batch Undo running in this process alone, and
+  closes a `running` mark no run holds, marking it `interrupted`: at start-up
+  (`_settle_stopped_batches`, `close_interrupted_run`) and through Reconcile inventory.
+  `recovery_attention` leaves a batch being undone out of the recovery list and names an
+  interrupted one ("Undo interrupted").
+- `row_state` gives Activity's row why the action is not offered (no file reading: the journals
+  and one look at each backup) and the last run's sentence and notes.
+- A rollback never replaces another file at the old name (0.8.65 review): when a file other than
+  the original is there (`removal_settling.name_state` is `present`), `_rollback_apply` leaves it,
+  keeps the original in its backup and records `RECOVERY_REQUIRED` with the reason
+  (`OLD_NAME_TAKEN`).
+
+**Shares that answer late (0.8.65).** `application/removal_settling.settle_removal` looks again
+for about five seconds after an accepted delete (`gone`, `delete_pending`, `present`); Apply
+records a pending delete as `source_removal: delete_pending`. The rollback checks compare path,
+size and SHA-256 (`_holds`), never the modification time. `_durable_copy`, the copy helpers,
+Undo's promotion and the rollback renames retry a brief `PermissionError`
+(`_retry_access_denied`). An Undo's recovery events carry `failure` with its step.
+
+- On Windows the last look (`_probe`) opens only the file's attributes, sharing everything
+  (`_open_attributes`: `CreateFileW` with `FILE_READ_ATTRIBUTES` and backup semantics). A file
+  another program holds without sharing opens (`present`); a pending delete is refused with 5
+  or 303 (`delete_pending`); 2 or 3 is `gone`. `os.open` cannot tell a held file from a pending
+  delete there: the C runtime raises the same `PermissionError` (errno 13, no `winerror`) for
+  both. POSIX keeps the open.
+- Undo's replace in place (`_replace_restored_path_with_retry`) waits, then reads the file and
+  its staged original again, then replaces, also before its last replace: the program that held
+  the file may have saved it during the wait.
+- **Downgrade.** A build older than 0.8.65 checks a write's payload fields when it appends to
+  its journal and does not know `source_removal`. After a write that carries it, such a build
+  refuses to append to that write: it can neither finish the write's Library update nor recover
+  it, and the update stays pending until 0.8.65 or later runs again. Reading, History and Undo
+  are not affected (Undo builds a payload of its own), nor are the new batch fields.
+
+Tests: `tests/unit/automation/test_v0748_artist_unify_isolation.py`,
+`tests/unit/application/test_bulk_metadata_mutation.py`,
+`tests/unit/application/test_v0865_apply_safety.py`,
+`tests/unit/application/test_v0865_stopped_batch.py`,
+`tests/ui/test_v0748_artist_unify_isolation_dialog.py`.
+
+</details>
+
+<details>
+<summary><strong>Credit values</strong></summary>
+
+`audio/credit_values.py` holds the credit rules every writer follows:
+
+- `credit_unchanged`: a set composer/producer/publisher equal to what the reader reads leaves the
+  field untouched;
+- `credit_entries`: the inverse of the readers' "; " join of distinct names;
+- `replace_role_entries` / `other_role_entries`: an involved-people list with only one role's
+  entries replaced or removed.
+
+In ID3, `_replace_managed_frames` reads involved people through `_read_view_involved_people` (TIPL
+when present, else IPLS: the reader's view) and replaces one role with `_replace_involved_role`;
+`_reader_value_unchanged` keeps a multi-valued TCOM/TPUB the reader already reads as the set
+value; `_verify_involved_people` compares `_StoredInvolvedPeople` (untranslated TIPL, IPLS and TMCL
+pairs) of the source and the staged copy. `id3_reader.involved_people_text` and `frame_text` are
+the reader's own values; `mp4_reader.metadata_from_mp4_tags` is the MP4 reader's. The Vorbis
+(`vorbis_comments.apply_managed_values`; `_replace` takes a tuple), MP4 (`_set_freeform` takes the
+entries), APE and ASF writers first compare with their reader's value of the loaded tags.
+
+Tests: `tests/unit/audio/test_v0751_credit_roles.py` (every format),
+`tests/integration/test_v0751_credit_roles_apply.py`.
+
+</details>
+
+<details>
+<summary><strong>Loading and saving an ID3 rewrite</strong></summary>
+
+`id3_writer._load_tags_for_rewrite` loads the tag exactly as the file stores its frames
+(`translate=False`, `load_v1=False`). Mutagen's v2.4 translation (`update_to_v24`) would change
+frames the write does not manage (TYER/TDAT/TIME into TDRC, TORY into TDOR, IPLS into TIPL, an
+IPLS beside TIPL dropped, RVAD, TRDA, TSIZ and unknown EQUA deleted), and loading the ID3v1 trailer
+would merge its fields into the tag as frames that the save then stores for real. The managed
+frames are replaced (the date: every TDRC, TYER, TDAT and TIME frame, then TDRC). `_capture_id3`
+also loads with `load_v1=False`.
+
+`_save_rewritten_tags` saves with `v23_sep=None` (after `_join_managed_musicbrainz_values` keeps
+MusicBrainz ids "/"-joined), applies `store_values_exactly` before an ID3v2.3 save, and
+`_restore_id3v1_comment` writes the trailer comment back after the save rebuilds the trailer.
+
+`_replace_front_cover` keeps non-front pictures; so do
+`vorbis_comments.remove_front_cover_comments`, the FLAC block list, `ape_media._front_cover_items`
+and the ASF `WM/Picture` list.
+
+</details>
+
+<details>
+<summary><strong>Tag preservation</strong></summary>
+
+`audio/tag_preservation.py` is the one module every writer calls to prove that a write changed
+only what it manages.
+
+- `capture(path, suffix)` reads a `TagSnapshot` of `TagItem(key, value, field)` items:
+  - ID3: a frame by Mutagen `HashKey` (untranslated), one item per involved-people pair,
+    `ID3:APIC` for every picture in order, unknown frames, the ID3v1 comment;
+  - Vorbis: a comment by its exact key; FLAC blocks as `FLAC:PICTURE` / `APPLICATION` /
+    `SEEKTABLE` / `CUESHEET`, an ID3 tag in front as `FLAC:ID3v2`;
+  - MP4: atom values, `_failed_atoms` and the `udta`/`meta` atoms;
+  - APEv2 items; ASF attributes with type, language and stream;
+  - `unreadable`: ID3v2.3/2.4 frame IDs a raw walk finds that Mutagen did not parse.
+- `field` is the logical field a write may manage (`title` ... `genre`, `composer`, `producer`,
+  `publisher`, `involved_people`, `cover`, `musicbrainz:<field>`) or `None`.
+- `metadata_scope(values, current, artwork=)` and `cover_scope()` build the `WriteScope`
+  (`WriteScope.removals` lists items a write may remove).
+- `PreservationCheck.start(...)` / `.finish(staged, label)` wrap `compare` / `require_preserved`,
+  which raise `TagPreservationError` (an `ID3WriteError`, so every transaction boundary handles
+  it). `.document()` and `preservation_error_document(exc)` give the structured reason the API
+  puts in `detail.preservation`.
+- Callers: `id3_writer.stage_id3_copy` and `replace_artwork_in_staged_copy`, the
+  `stage_*_metadata_copy` and `replace_*_artwork_in_staged_copy` functions of `flac_media`,
+  `ogg_media`, `mp4_writer`, `ape_media` and `asf_media`, and
+  `truncated_frame_repair._require_tags_unchanged`.
+
+A new writer must call it; a new normalization belongs in the module docstring, `data-safety.md`
+and `tests/unit/audio/test_v0753_tag_preservation.py`.
+
+</details>
+
+<details>
+<summary><strong>Exact involved people and exact credits</strong></summary>
+
+`ManagedID3Values.involved_people: InvolvedPeople` (the exact TIPL/IPLS list) and
+`exact_credits: ExactCredits` (exact composer/producer/publisher values for every writer, plus the
+ID3 `id3_frames` that undo "/" joins) are optional manifest keys (`mutation_plan`), verified by
+`_verify_involved_people`, `_verify_stored_involved_people` and
+`tag_preservation.require_exact_credits` (`credit_view`).
+
+</details>
+
+<details>
+<summary><strong>Exact frames</strong></summary>
+
+`id3_writer.exact_frame_refusal(key, values)` is the one rule that the credits planner
+(`credits_audit.joined_frames` / `joined_frame_refusals`, `_classified_joined_frames`) and the
+writer (`_write_exact_frame`) both apply: the values fit `exact_frame_allowed`'s limits and, for
+ID3v2.3 and v2.4, some encoding round-trips them (`exact_frame_round_trips` saves the frame alone
+into an in-memory tag and parses it; `exact_frame_encoding` keeps the frame's encoding, else
+UTF-16, for v2.4 also UTF-8). Value limits: `_MAX_EXACT_VALUE_LENGTH` (32,768) and
+`_MAX_EXACT_FRAME_CHARACTERS` (65,536).
+
+Mutagen's v2.3 reader drops trailing NUL-only data (an empty last Latin-1 value), so
+`store_values_exactly(tags, version)` applies the same fix to every frame before every ID3v2.3 save
+(`_save_rewritten_tags` and the rehearsal), using `_frame_reads_back` and
+`tag_preservation.id3_frame_value`.
+
+`ExactValueError(ID3WriteError)` carries `field` and `reason` (`joined_frame_not_writable`,
+`joined_frame_not_representable`, `frame_missing`, `exact_verification_failed`);
+`tag_preservation.require_exact_credits_in` / `exact_credits_mismatch` raise and name it;
+`_verify_stored_involved_people` raises it for the exact involved-people list.
+
+Tests: `tests/unit/audio/test_v0755_exact_frames.py`.
+
+</details>
+
+<details>
+<summary><strong>Genres and ID3v1 comments</strong></summary>
+
+- Genres: `genre_values_refusal`, `plain_genre_values` and `EXACT_GENRE_KEY` (`TCON`) write TCON
+  through the exact-frame path; `ManagedID3Values` requires the managed genre to be the first
+  restored genre; `_reader_genre_unchanged` keeps several genres on a write.
+- ID3v1 comments: `ExactCredits.id3v1_comment`, `id3v1_comment_refusal`, `_v1_comment_to_write`,
+  `_without_id3v1_comment`.
+- Settings `credits_restore_genres` and `credits_restore_id3v1_comment`
+  (`ui/write_safety_settings.WriteSafetySettingsGroup`). The credits-audit side is in [Library
+  audits](library-audits.md)
+  "Credits audit and repair".
+- Tests: `tests/unit/audio/test_v0756_genres.py`, `tests/unit/audio/test_v0756_id3v1_comment.py`,
+  `tests/ui/test_v0756_credits_restore_settings.py`.
+
+</details>
+
+<details>
+<summary><strong>Copied comment frames</strong></summary>
+
+When Mutagen merges an ID3v1 trailer comment into a loaded tag, a save that stores it creates the
+ID3v2 frame `COMM:ID3v1 Comment:eng` (`COPIED_V1_COMMENT_KEY`) in a file whose ID3v2 tag had no
+plain comment. The writer can remove such a copy:
+
+- `merged_v1_comment` (Mutagen's reading of a trailer comment), `copied_v1_comment_refusal`;
+- `ManagedID3Values.remove_copied_v1_comment` (the manifest key is present only when set),
+  `_remove_copied_v1_comment`, `_verify_copied_v1_comment_removed`;
+- `tag_preservation.WriteScope.removals`, `copied_v1_comment_item`.
+
+The audit and repair are in "Comment-frames audit and repair" under [Library
+audits](library-audits.md). Tests:
+`tests/unit/audio/test_v0757_copied_comment_frame.py`.
+
+</details>
+
+<details>
+<summary><strong>Unparsed ID3 frames</strong></summary>
+
+`tag_preservation.unparsed_id3_frames`, `unreadable_item` and `_raw_id3_frames_in` find ID3v2.3 and
+v2.4 frames Mutagen did not parse. `id3_writer.keep_unparsed_frames` keeps them in
+`stage_id3_copy`, `rehearse_id3_write` and `replace_artwork_in_staged_copy`; the summary names the
+frame (`_id3_frame_name`). Tests: `tests/unit/audio/test_v0760_unparsed_frames.py`.
+
+</details>
+
+<details>
+<summary><strong>MusicBrainz release identity</strong></summary>
+
+`domain/release_identity.py` holds the pure rules: `FIELDS`, `RELEASE_SCOPED`, `EDITION_FIELDS`,
+`normalize_values`, `MusicBrainzIdentifiers` (what a file carries), `MusicBrainzTags` (what a write
+manages: per field `None` keeps it, the exact values set it, `()` removes it), `ReleaseContext`
+(the approved candidate's MusicBrainz release as its evidence names it) and
+`plan_release_identity(current, context=, album_from_context=, album_changed=, artist_changed=,
+album_artist_changed=, written_artist_matches_context=, written_album_artist=)`, which returns a
+`ReleaseIdentityPlan` (rule `release_context`, `same_release`, `album_changed` or
+`album_unchanged`; `tags` only for fields that change).
+
+`audio/release_identity.py` reads (`read_musicbrainz_identifiers`,
+`musicbrainz_identifiers_from_tags`; `read_release_identifiers` derives from them) and writes
+(`apply_id3_musicbrainz`, `apply_vorbis_musicbrainz`, `apply_mp4_musicbrainz`,
+`apply_ape_musicbrainz`, `apply_asf_musicbrainz`) symmetrically through one name table
+(`FIELD_NAMES`): every alias a reader maps to a field is removed before the canonical key
+(`TAG_SYSTEM_KEYS`) is set.
+
+`ManagedID3Values.musicbrainz` carries the plan into every writer
+(`id3_writer._replace_managed_frames`, `vorbis_comments.apply_managed_values`, the MP4, APE and
+ASF writers) and into the staged-copy verification (`_verify_managed_values`,
+`tag_support.require_musicbrainz_values`, `mp4_writer._verify_payload_and_metadata`).
+`mutation_plan.managed_values_document` writes `managed_values.musicbrainz` only when it is set, so
+manifests without it keep their documents and ids.
+
+`application/release_identity.py` reads a candidate's context (`candidate_release_context`: the
+candidate's MusicBrainz UUIDs, the `recording` payload of its run, else the newest of that
+recording) and plans a write (`plan_write_release_identity`). Callers:
+`AutomationService._build_file_manifest` (Apply, Bulk Apply, Full Auto and its single rewrite; the
+result rides on `CollisionSafeMutationManifest.release_identity`) and
+`ReviewApplyController._build_file_manifest`.
+
+Tests: `tests/unit/domain/test_v0750_release_identity_rules.py`,
+`tests/unit/audio/test_v0750_release_identity_write.py` (every format, read/write symmetry),
+`tests/unit/audio/test_v0744_release_identity.py`.
+
+</details>
+
+<details>
+<summary><strong>Artist spelling convergence</strong></summary>
+
+Writes converge on the artist-name authority (`ArtistNameAuthorityStore.canonical_for_key`)
+through `AutomationService._converged_artist_spelling` (in `approve()` and for the album artist of
+`_build_file_manifest`) and `_artist_identity_has_canonical` (Full Auto's artist gate).
+`standardized_target_relative` (service module) renders a write's target path for both Apply and
+unification. Tests: `tests/unit/automation/test_v0746_artist_name_convergence.py`.
+
+</details>
+
+<details>
+<summary><strong>Journaled tag before-state</strong></summary>
+
+`metadata_mutation.MetadataMutationExecutor` records `tag_before_state` (`before_state_document`,
+`TAG_BEFORE_STATE_KEY`, accepted by `validate_file_transaction_payload`) on the PREPARED event
+only, unless `journal_tag_before_state` is off (read by `FileTransactionEventStore.load_settings`).
+`_tag_before_state` returns `(snapshot, document)`; the snapshot goes to
+`stage_id3_copy(..., source_snapshot=)`, so the source tags are captured once. Tests:
+`tests/integration/test_v0753_journal_before_state.py`.
+
+</details>
+
+<details>
+<summary><strong>Fewer round trips on a network share</strong></summary>
+
+`metadata_mutation._assert_no_reparse_components` asks one `lstat` per path component (`_absent`
+mirrors the errors `Path.exists()` treats as absent), and the before-state snapshot is reused for
+staging (above). Tests: `tests/unit/application/test_v0757_write_round_trips.py`.
+
+</details>
+
+<details>
+<summary><strong>Parallel planning reads</strong></summary>
+
+`application/batch_reads.ordered_reads` reads with `PLAN_READ_WORKERS` (8) lanes: ordered, bounded
+read-ahead (2 x lanes); the first failing item in order raises; a closed generator cancels the
+rest. Users: `IsolatedMetadataWriter.write` (identity capture), the plans of `ReleaseIdOperations`,
+`CreditsOperations`, `CommentFrameOperations` and `ArtistNameOperations` (which stops exactly where
+the serial loop stopped), and the duplicate-copies `run_audit`. Tests:
+`tests/unit/application/test_v0757_batch_reads.py`.
+
+</details>
+
+<details>
+<summary><strong>Bounded derived names</strong></summary>
+
+Every name the write path derives from a file name stays within `domain/path_limits`:
+
+- `mutation_plan.staging_name` (identity flag `staging_name: bounded-v1` in
+  `_calculate_manifest_id(bounded_staging_name=)`, `_staging_name_rule` in `__post_init__`),
+  `undo_staging_path(s)` and `rollback_copy_path(s)` (in `mutation_plan`, re-exported by
+  `file_recovery`);
+- `artwork_transaction_repository.artwork_undo_staging_path(s)`;
+- `metadata_mutation._durable_copy`, `_rollback_undo`;
+- `artwork_mutation` (stage, Undo, `_restore_backup` without `tempfile`);
+- `filename_rename` (rename stage, numbered backups);
+- `domain/lossless_conversion.staging_path`, `encode_path`;
+- the restore copies of `lossless_conversion`, `duplicate_recycle` and `folder_art`;
+- the `library_export` and `settings_profile` temporaries.
+
+Recovery finds both the bounded and the unbounded spelling (`operation_name_candidates`). Tests:
+`tests/unit/application/test_v0760_bounded_staging.py` (a share's name limit simulated),
+`tests/unit/application/test_v0760_derived_names_recovery.py`.
+
+</details>
+
+<details>
+<summary><strong>Path readiness</strong></summary>
+
+`application/path_readiness.py`: `PlannedPath`, `planned_write_paths`, `write_path_violations`,
+`manifest_path_violations`, `planned_path_violations`, `settings_max_path`,
+`settings_backup_root`, `path_violation_message` and `filename_limits`. Write readiness turns
+violations into `not_writable_path` refusals (above).
+
+- Planners: `artist_name_operations._plan_file`, `release_id_operations`, `credits_operations`,
+  `comment_frame_operations`; `service._predicted_write_refusal` and
+  `_full_auto_planned_write_refusal`; the desktop Apply preflight.
+- Executors: `metadata_mutation._require_paths_within_limits` (`PathLimitError`) and
+  `BulkMetadataMutationExecutor._require_paths_within_limits` (`refused_member_indexes`).
+- Tests: `tests/unit/application/test_v0760_failure_detail_and_readiness.py`,
+  `tests/unit/automation/test_v0760_path_readiness_writes.py`.
+
+</details>
+
+<details>
+<summary><strong>Failure detail</strong></summary>
+
+`application/failure_detail.py` (`failure_detail`, `detail_of`, `describe`, `os_error_text`,
+`validate_failure_document`, `FAILURE_KEY`) is the structured description of a failed write:
+
+- `MetadataMutationError.detail`, the Apply's `step` tracking and `_apply_error`;
+- the file journal's `failure` key (validated in `validate_file_transaction_payload`, stripped by
+  `file_recovery._RECOVERY_PAYLOAD_KEYS`);
+- the bulk journal's `error_detail` / `failed_member_index`; `BulkMetadataMutationError.detail`;
+- `isolated_writes.failure_reason` (OS errors before staging errors), `failed_files[].detail`;
+- `api.media_write_error_detail` (`failure`, `refused_member_indexes`).
+
+Cleanups after a failure: `id3_writer.discard_partial_copy`, `file_system_error`,
+`staging_os_error` (every backend).
+
+</details>
+
+<details>
+<summary><strong>Recovery of interrupted Applies</strong></summary>
+
+`application/interrupted_stage.py` (`InterruptedStageDisposal`,
+`set_aside_interrupted_stage(..., kind=)`, `recorded_disposal`, `INTERRUPTED_STAGE_FOLDER`
+`"interrupted-stage"`, `RECEIPT_NAME` `"receipt.json"`) moves an operation's own incomplete staged
+copy (or partial backup) into `<backup root>/interrupted-stage/<operation id>/` with a receipt and
+removes it through the remover the caller passes (`file_recovery` passes its module-level
+`remove_verified_file_by_handle`).
+
+Windows applies the deletion to the verified handle. On Linux and macOS,
+`application/recovery_retirement.py` keeps the file and both directories open. It moves the
+name into a new private folder on the same volume, then checks the inode and the caller's
+evidence again before unlinking inside that folder. File operations use directory descriptors
+so reusing a directory name cannot redirect them. A competing file at the old name stays there.
+
+To return a disputed file, recovery tries a no-replace move, a hard link and finally an
+exclusive copy verified through both open files. If the return fails, recovery reports the
+held file and leaves it in the private folder. A failed copy can also leave a short file at
+the shared name. Check both files before removing either. Recovery requires a volume that
+can provide private directories and stable file identities.
+
+`application/file_recovery.py`:
+
+- `_assess_intent` gathers read-only evidence (`_IntentAssessment`, with `artifact_kind`): the
+  Apply's staged copy, a partial Apply backup, and an Undo's staged or partial safety copy
+  (`_inspect_copy`, `_undo_stage_reason`, `_undo_safety_path`). An Undo stage has to match
+  the beginning or all of the verified backup. The identity and digest of the inspected copy
+  follow it to `set_aside_interrupted_stage`, which checks both before removing it.
+- `_intent_stage_reason` gives `not_larger_than_source` or `not_a_verified_result` (through
+  `_staged_copy_verifies`).
+- `_classify_intent` returns `(outcome, disposal)`; `_classify_with_stage` is what
+  `recover_file_transactions` and `retry_required_file_transaction` call.
+- `intent_stage_not_promoted` (`IntentStageEvidence`) and `recheck_intent_stage_apply`
+  (`IntentRecheck`) re-evaluate a recovery-required intent-only Apply; `_intent_checkpoint` and the
+  startup recheck include `file_undo`.
+
+`application/superseded_apply.py` holds `find_superseding_write` (read-only, `SupersedingWrite`)
+and `supersede_never_promoted_apply`; it walks committed byte events through
+`FileTransactionEventStore.committed_writes_from` (the same byte-event walk as
+`WrittenTwinRepository.events_from`) and compares paths through `filesystem/path_identity`.
+
+`recover_file_transactions` runs roll-forward, then the recheck, then the supersession over
+`list_attention()`; `FileRecoverySummary` reports `rechecked_not_promoted`,
+`interrupted_stages_set_aside` and `superseded` (`TransactionRecoverySummary.file_*`, printed by
+`cli._start_writer_lease`).
+
+Tests: `tests/integration/test_v0751_interrupted_apply_recovery.py` (the recovery matrix and an
+end-to-end sequence with a real cover write),
+`tests/unit/automation/test_v0751_interrupted_apply_interfaces.py` (HTTP, MCP, CLI and server
+startup on a synthetic FLAC sandbox), `tests/unit/db/test_v0751_recovery_payload_fields.py`.
+
+</details>
+
+<details>
+<summary><strong>Recovery of interrupted cover writes and cover Undo</strong></summary>
+
+`application/artwork_recovery.py` mirrors the file rules:
+
+- `_intent_outcome(event, parent)` classifies an intent and sets aside the operation's own staged
+  copy or partial backup through `set_aside_interrupted_stage(..., kind=)`; the set-aside root of
+  an Undo is `backup.parent.parent.parent`.
+- `cover_intent_not_promoted`, `recheck_intent_stage_artwork_apply`.
+- `find_superseding_cover_write` / `supersede_never_promoted_cover_apply`, using
+  `ArtworkTransactionEventStore.committed_writes_from` and `first_event_time`.
+- Cover Undo: `_assess_cover_undo_intent`, `_undo_parent_backup` (the parent's committed Apply
+  through `committed_apply`), `_is_partial_copy(..., strict=False)`; only in the first
+  classification (`recover_artwork_transactions` pass 1).
+- Summary fields `rechecked_not_promoted`, `interrupted_stages_set_aside`, `superseded`
+  (`TransactionRecoverySummary.artwork_*`, printed by the CLI).
+
+The cover-recovery transitions come from `0057_artwork_recovery_roll_forward`. Tests:
+`tests/integration/test_v0755_interrupted_cover_and_undo_recovery.py`,
+`tests/integration/test_v0756_interrupted_cover_undo.py`.
+
+</details>
+
+<details>
+<summary><strong>Recovery attention and reconciliation</strong></summary>
+
+`RecoveryAttentionService.inspect` marks rechecked and superseded heads
+(`_from_file(not_promoted=, superseding=)`, `RecoveryAttention.interrupted_stage_path`,
+`.superseded_by_operation_id`) and `reconcile_inventory` applies them (`_rechecked_item`,
+`_superseded_item`; for covers and Undo `_rechecked_cover_item`, `_superseded_cover_item`;
+`RecoveryReconciliationItem.resolution`, `RecoveryReconciliationResult.resolutions`). The payload
+keys are in "Recovery payload keys" under [Database, migrations and
+retention](database.md).
+
+</details>
+
+<details>
+<summary><strong>Filename rename refusals</strong></summary>
+
+- `FilenameRenameError.code` (`application/filename_rename.py`) names the refusal:
+  `filename_rename_refused`, `filename_rename_rolled_back` or `filename_rename_recovery_required`.
+  `api.py`'s `FilenameRenameError` handler answers 409 with that `detail`; over MCP see [Automation
+  service and transports](automation-service.md)
+  "Typed refusals".
+
+</details>
+
+<details>
+<summary><strong>Recovery capacity and usage measurement</strong></summary>
+
+- `application/recovery_capacity.py`: `measure_recovery_usage` (one cancellable walk of the
+  recovery folder plus the disk), `evaluate_recovery_capacity` (no I/O), `recovery_disk_space`,
+  `recovery_root_key`.
+- `application/recovery_usage.py`: `recovery_journal_mark` (the highest row id of each
+  recovery-writing journal, taken before the walk) and `measurement_is_current` (same folder, same
+  mark, at most 600 s old).
+- Desktop: any measurement is shown, and an early refusal comes only from a current one
+  (`_early_recovery_capacity`, before a duplicate removal's confirmation: limits from a current
+  measurement, the disk's free space always live). Every Review Apply checks in its preflight
+  worker, before its confirmation (`BackupControls.assess_recovery_capacity`; since 0.8.62 it
+  answers from this process's figures within the headroom, or waits for a count), and since
+  0.8.63 its write's worker checks again before it changes anything (below).
+- Server: a walk is reused for `usage_cache_seconds`, and the reuse reserves what it allowed
+  (`_CachedUsage.reservations`, ordered by `_RESERVATION_ORDER`, carried across a walk that ran
+  meanwhile). A reused walk allows an action only if walk + reservations + action fit; otherwise it
+  walks again, and always walks again before a refusal. The reported figures stay the walk's
+  (`_MeasuredUsage`).
+- Tests: `tests/unit/application/test_v0774_recovery_usage.py`.
+- 0.8.63, one fast count per process:
+  - `walk_here` lists the folders below the root on `RECOVERY_WALK_THREADS` (8) daemon lanes
+    (`_count_folder`, `_walk_on_lanes`): exact totals, the same refusals, one safety bound for
+    all lanes (`_EntryBudget`), progress on the caller's thread after each folder.
+  - Every walk keeps the journals' mark read before it began (`_CachedUsage.journal_mark`;
+    `journal_mark=` on the checks, the warm-up and the background walk).
+    `measure_recovery_usage(journal_mark=)` stands on the walk it waited for, or on a finished
+    walk that is still current (`_adopted_measurement`), instead of walking again.
+  - A background walk takes its owner's `cancelled`; a check waiting for a walk its owner
+    stopped starts its own (`_awaited_background_walk`).
+  - The desktop counts `START_DELAY_MS` after start-up (`BackupControls.start_recovery_count`)
+    and stops on close or a deploy (`application/recovery_count.RecoveryCountStop`).
+  - The API server counts `START_DELAY_SECONDS` after it starts
+    (`automation/recovery_count_start.ServerRecoveryCount`, from `cli._start_recovery_count`),
+    its walk in a child process (`in_child_process=`), stopped by a drain, a deploy or the
+    shutdown; `system.activity` shows `start_up_count` and each walk's `counted_so_far`.
+  - The confirmed write checks again before it changes anything
+    (`ui/recovery_recheck.recheck_before_write`): the preflight's reservation is given back
+    (`on_reserved=`, `release_recovery_reservation`) and the desktop check runs again with
+    `fresh_seconds=` (ten minutes from the count's start once a write was recorded since).
+    Its wait for a count shows the count on the Apply's line, with Cancel
+    (`RecoveryRecheckCancelled`: nothing written, the approval stays).
+  - One owner per Apply for its reservation (`ui/recovery_recheck.ApplyReservation`, T1005
+    finding 8): the checks hold it (`holder`), the write takes it (`handed_to_write`), and it
+    is given back whenever no backup was kept (`give_back`: a declined confirmation, any other
+    end of the checks, a write that could not start, a refused or cancelled re-check, a write
+    that stopped before its first backup or released its backup) or kept while one stays
+    (`keep`).
+  - T1005: a walk a check needed that fails stands its last figures in only as stale ones
+    (`_MeasuredUsage.fell_back`, finding 6); the mark also reads `audio_repair_events`,
+    `plex_nfo_events` and `artist_image_events` (finding 7); the server's count leaves another
+    caller's walk at once when stopped and its close waits at most `CLOSE_WAIT_SECONDS`
+    (finding 11); each entry is charged to the safety bound as `_listed` reads it (finding 12).
+  - T1006 finding 2, an Apply that converts MPEG Layer II first
+    (`automation/convert_first_capacity.py`): its checks reserve the projected peak
+    (`need`: the tag backups at the estimated converted size, the originals, the put-back
+    copies), split into the parts of `application/recovery_reservation.ApplyReservation`
+    (`TAG`, `CONVERSION`, `ROLLBACK`; `split_recovery_reservation`), so the conversion step
+    reserves nothing more (`apply_repairs._run_step`). The rebuilt write is checked again with the
+    real sizes (`reassess_after_conversion`; the service's `_reserve_conversion_peak` and
+    `_reassess_converted`, the desktop's `_converted_reassessment`); a refusal puts the conversion
+    back. `after_write_succeeded` and `after_write_failed` settle each part.
+  - Tests: `tests/unit/application/test_v0863_recovery_count.py`,
+    `tests/ui/test_v0863_recovery_count_ui.py`, `tests/ui/test_v0863_recovery_recheck_ui.py`,
+    `tests/unit/automation/test_v0863_server_recovery_count.py`,
+    `tests/ui/test_v0863_t1005_recovery_probes.py`,
+    `tests/unit/automation/test_v0863_t1005_journal_mark.py`.
+- 0.8.64, the other writes' rooms:
+  - **Previews reserve nothing.** `assess_recovery_capacity(reserve=False)` (and
+    `AutomationService._recovery_capacity(reserve=False)`) answers without `_reserve`. The
+    service's previews pass it: the write's own check reserves when it runs. A test lists the 30
+    writes whose check reserves on its own and fails on any other check that does not say.
+  - **A removal's confirmed run owns its room** (`recovery_reservation.BatchReservation`). Library
+    removal, one duplicate, Auto Deduplicate, duplicate copies, unreadable files and folder images
+    are decorated with `owns_batch_reservation`:
+    - their check, the run's own preview, reserves the room once (`holder`, through
+      `AutomationService._batch_capacity`), before it compares the confirmation;
+    - every copy left in recovery is counted (`kept`), and one whose removal failed after its copy
+      was recorded too (`RemovalJournal.copy_recorded`);
+    - when the run ends, however it ends (a confirmation that no longer matches, a cancel, an
+      error), exactly that stays counted and the rest goes back (`close`).
+    - **No copy is counted twice.** A removal inside a batch gets the batch's room (`_room`): it
+      takes its share out (`lend`) and its own check reserves it there. Informative previews inside
+      a batch don't check at all (`_check_capacity=False`).
+  - **The desktop's own checks have one owner** too:
+    - covers (`ArtworkApplyController`, `ApplyReservation`): the preflight's two checks hold the
+      album's and the track's rooms (`_ALBUM_ROOM`, `_TRACK_ROOM`); the chosen scope keeps one, and
+      every end without a write gives the room back (`_drop_preview_reservation`, also on
+      `shutdown`). The write takes it (`_hand_reservation_to_write`); a committed write keeps it
+      while its backups stay (full-file backups), and a failed one once it began writing
+      (`writing`). A bundled cover's check in the write does the same.
+    - renames (`FilenameRenameController`, `ApplyReservation`): the preview's check holds it;
+      declined, nothing to rename, refused, failed or closed: given back. The rename takes it: a
+      committed one keeps it (its backups stay for Undo), a failed one once it began them
+      (`FilenameRenameService.execute(backing_up=)`), else it is given back.
+    - Auto Deduplicate and one duplicate's removal (`LookAlikesController`, `BatchReservation`):
+      only the copies left in recovery stay counted.
+  - A check that reserves after its owner ended (the window closed meanwhile) gives its room
+    back at once.
+  - Tests: `tests/unit/automation/test_v0864_preview_reservations.py`,
+    `tests/unit/automation/test_v0864_batch_reservations.py`,
+    `tests/ui/test_v0864_preview_reservations_ui.py`.
+
+</details>
+
+<details>
+<summary><strong>Startup transaction recovery memo</strong></summary>
+
+- `application/recovery_memo.RecoveryMemo` (fingerprint, `unchanged`, `remember`, `save`) is
+  passed to `recover_artwork_transactions(memo=)` and `recover_file_transactions(memo=)` by
+  `recover_media_transactions(memo_path=)` and by the desktop, so an unchanged state is not
+  inspected again at the next start.
+
+</details>
+
+<details>
+<summary><strong>The recovery-limit proposal</strong></summary>
+
+- `application/recovery_limit.py` (pure): `propose_recovery_limit(current_bytes=,
+  current_file_count=, disk_total_bytes=, disk_free_bytes=, minimum_free_percent=,
+  share_percent=, volume=, volume_kind=)` -> `RecoveryLimitProposal` (`code` `proposed`,
+  `no_headroom`, `volume_implausible`, ...; `proposed_bytes`, `proposed_file_count`,
+  `reserve_bytes`, `headroom_bytes`, `volume_capacity_bytes`, `summary`, `explanation`).
+- Integer arithmetic: reserve = ceil(total × percent / 100); growth = headroom × share // 100;
+  `tidy_floor(value, above=usage)` rounds down to two significant figures of GiB, then whole GiB,
+  MiB or bytes: the first step whose floor stays above the usage.
+- `recovery_limit_warnings` (`above_proposal`, `beyond_volume` (strong), `proposal_unavailable`),
+  `effective_recovery_limits` (sizing), `forecast_recovery_batches(needs, ...,
+  policy=RecoveryLimitPolicy)` -> `RecoveryForecast`.
+- `recovery_volume_label` (`os.path.splitdrive`: a drive such as `D:`, or a UNC share) and
+  `recovery_volume_kind` (`GetDriveTypeW`; a UNC share is network).
+- Settings `recovery_limit_sizing` (`manual` default, `follow_proposal`) and
+  `recovery_limit_proposal_share_percent` (1-90, default 50); informationals in
+  `ui/setting_details/safety.py`.
+
+</details>
+
+<details>
+<summary><strong>Recovery capacity checks</strong></summary>
+
+- `application/recovery_capacity.py`: `assess_recovery_capacity` /
+  `evaluate_recovery_capacity(..., proposal_share_percent=None, limit_sizing="manual")`. With a
+  share, `_assessment` proposes from the same figures, enforces the effective limits and builds
+  the refusal (`_disk_space_refusal`, `_file_count_refusal`, `_proposal_hint`). The message
+  starts "The recovery disk-space limit would be exceeded (X projected; Y allowed".
+- `RecoveryCapacityAssessment` has `planned_*`, `maximum_*`, `limit_source` and `proposal`
+  (defaulted, so positional construction still works); `RecoveryUsageMeasurement` has `volume`
+  and `volume_kind`.
+- `measure_recovery_limit(root, ...)` -> `RecoveryLimitReport` (`_report_usage`) reuses a
+  capacity check's cached walk (with what was reserved since) and otherwise walks without
+  caching, so a report never changes what a write's check reuses (`settings.update` must not
+  seed the cache). A disk or walk error becomes an unavailable proposal.
+- Service (`automation/service.py`): `_recovery_capacity` passes the share and the sizing;
+  `_measure_recovery_limit`; `recovery_limit_report` (operation `settings.recovery_limit`;
+  `changes` limited to `RECOVERY_LIMIT_FIELDS`); `_recovery_limit_warnings(before, after)` (only
+  when a recovery field changed; used by `update_settings`, `preview_settings_import` and
+  `apply_settings_import`); `_recovery_forecast(needs)` (one measurement, 600 s walk reuse). The
+  auto-deduplicate's bound `recovery_policy` includes `limit_sizing` and
+  `proposal_share_percent`.
+- Write checks never reuse the desktop's displayed measurement on its own
+  (`recovery_usage.measurement_is_current`). Not every recovery-folder writer is journaled: Clear
+  All's own confirmation says the collection can be restored manually from the Windows Recycle
+  Bin, which puts files back with no journal row, and so can a copy, another tool or another
+  machine on the share.
+- `assess_recovery_capacity_for(settings, root, planned_file_count=, planned_bytes=)` is the one
+  settings-driven write check. `service._recovery_capacity` and the desktop's
+  `BackupControls.assess_recovery_capacity` (Review's Apply, the cover writes) both call it, so a
+  desktop write follows `recovery_usage_check` as the automation service's writes do:
+  - `background_refresh` answers from the last walk plus what was reserved since (stale figures
+    only with the headroom; near a limit, without figures, past the hard maximum age and before a
+    refusal the folder is walked first);
+  - `walk_every_check` keeps a live walk per write.
+
+  The desktop and automation Review manifest builders expand, make absolute and normalize the
+  configured backup directory lexically. The manifest, journal and receipt keep its drive or
+  share spelling. The write plan checks both roots for overlap using the mapped share when their
+  anchors differ. Older Undo and recovery checks use each record's original backup path and
+  exact-byte verification. Capacity measurements can be reused across the mapped and UNC
+  spellings. Cleanup groups journal references to both spellings after checking they identify
+  the same directory, and preserves a directory still needed by any journal entry.
+
+  Without that reuse every desktop Apply would walk the whole folder first (measured on a NAS
+  recovery folder of 80,144 files in 81,367 folders: a plain walk took 323 s, and an Apply waited
+  2.5-3 minutes for a 1.8 s write).
+- `measure_recovery_usage` (Settings > Backups and recovery's background usage walk, at start and after writes)
+  leaves its walk in the checks' cache (`_remember_walk`, unless a later walk stored newer
+  figures; what was reserved since it began stays reserved), and
+  `BackupControls.warm_recovery_figures` starts a background walk (`warm_recovery_usage`, on its
+  own thread) when Review opens and the figures are older than the checks reuse them.
+- Tests: `tests/unit/application/test_v0788_recovery_limit.py` (a grid of volumes for the
+  invariants, realistic figures, no headroom, tiny and implausible volumes, warnings, refusals,
+  the report, the forecast), `tests/unit/automation/test_v0788_recovery_limit_interfaces.py`.
+
+</details>
+
+<details>
+<summary><strong>What counts as a write</strong></summary>
+
+- `AutomationService._approval_writes(source, item, album_artist, current=, proposed=)` is the
+  change check: a managed tag (`_approval_changes_tags`, the approval's own album artist
+  included), written track/disc numbers (`_positions_change`, from the Full Auto item's `current`
+  / `proposed`), or only frames the write manages (`_approval_frame_change`): a field the
+  decision clears that the file still has, or stale album frames under
+  `album_write_original_frames` = `align`.
+- Every call site passes `current` / `proposed`: the cover step's single rewrite, the write, the
+  rehearsal and `full_auto_plan`.
+
+</details>
+
+<details>
+<summary><strong>Album artist at write time</strong></summary>
+
+- `_manifest_album_artist` is shared by the manifest and Full Auto's planned value
+  (`value_convergence` on `CollisionSafeMutationManifest`).
+- `_decision_album_artist(candidate_id=)` covers:
+  - a `manual-values` album artist, written as given (`_reviewer_album_artist`);
+  - Various Artists for a VA-credited release (`_various_artists_release`,
+    `release_identity.candidate_is_various_artists_release`, from the stored payload's release
+    `artist_credit`);
+  - a joint album's whole joint credit (`album_artist_joint_album`, *Joint album's album artist*:
+    `release_album_credit.joint_album_artist` / `payload_joint_album_artist`,
+    `fifth_set_rulings.with_joint_album_artists`, `release_identity.candidate_joint_album_credit`,
+    `AutomationService._joint_album_credit`; payloads store `artist_credit_names`);
+  - the release's own credit (`release_identity.candidate_release_album_credit`);
+  - the release's credit over a raw Various Artists on the act's own album
+    (`album_artist_various_on_artist_album`, `release_identity.candidate_artist_album_release`);
+  - a charity ensemble's Various Artists (`album_choice_charity_ensemble`);
+  - the plain Plex name (`album_artist_accompaniment_credit` = `plain_name`, *Orchestra in the
+    album artist*: `plain_album_artist`).
+- Identification's proposals carry album artist Various Artists for a VA-credited release. The
+  desktop's manifest applies the same rules (VA release, joint credit, release credit).
+- The plain-name rule runs again after `_converged_album_spelling` in `_build_file_manifest` and
+  in the desktop manifest.
+
+</details>
+
+<details>
+<summary><strong>Spelling convergence</strong></summary>
+
+- `service._approval_values` records the album title in the Library's spelling
+  (`_converged_album_spelling`, `application/album_spelling.py`; setting
+  `approved_album_spelling`); the manifest converges only the album artist. Apply writes the
+  approved title, artist, album and date exactly, which `_require_durable_review_authority`
+  compares; the desktop records the converged artist and album in its approval values
+  (`_converged_approval_values`) for the same reason.
+- `_converged_album_spelling` passes `scope`, `same_artist` and `owner_spelling`
+  (`application/album_spelling.py`: `same_act`, `owner_order_spelling`, `musicbrainz_same_artist`,
+  `owner_spelling_order`). Settings `album_artist_convergence_scope` = `same_act` (an album artist
+  converges only within one act) and `album_artist_convergence_spelling` = `owner_order` (one act's
+  spelling follows the configured spelling order, not the majority).
+- `application/credit_spelling.py`: `LibraryArtistSpellings` (one grouped read of
+  `inventory_records`' two artist columns, look-alike spellings left out),
+  `library_credit_spelling` (authority, key, nickname, diacritics, alias),
+  `converged_credit(..., current=, file_name_credit=, keep_credited_names=)` (the written file's
+  own spellings excluded: `excluding()`), `credit_from_file_name`, `near_library_spelling`,
+  `LibrarySpellingCache` (5 minutes). `AutomationService._converged_artist_spelling`
+  (`_approval_values(path=)`) and the desktop manifest call it; setting
+  `approved_credit_spelling`. Dashes count in `_primary_spelling` (source `dash`).
+- Preferred spellings (`artist_name_preferred_spellings`, *Band's preferred spellings*):
+  `_converged_artist_spelling` / `_artist_identity_has_canonical` / `_preferred_spellings`; in the
+  authority `domain/artist_names.PreferredSpellings` (`remap`, `key`, `digest` in the model cache
+  key),
+  `build_model(preferred=)`, `_decide(preferred=)`, `_style_variant` kind `preferred_spelling`;
+  `artist_name_operations.preferred_spellings_of`.
+
+</details>
+
+<details>
+<summary><strong>Filename collisions and repeated titles</strong></summary>
+
+- `_numbered_on_collision`, `_collision_same_audio`, `_repeated_title_track` and
+  `_report_numbered_name` (`build_collision_safe_mutation_manifest(numbered_name=)`): a taken
+  name is either a duplicate or gets a numbered name (setting `tranche_filename_collisions`); a
+  repeated title is numbered under `title_repeat_suffix`. `audit_title_repeats` backs
+  `library.title_repeats.audit`.
+
+</details>
+
+<details>
+<summary><strong>Cleared fields</strong></summary>
+
+- `domain/cleared_fields.py` (clearable: date, genre, track, disc). The append-only
+  `review_decision_clears` (`review_repository.record_decision_clears` / `decision_clears_for`)
+  holds one row per decision, written in the decision's transaction; its insert guard accepts only
+  a sorted JSON array of distinct clearable names.
+- `ManagedID3Values.cleared` (serialized only when set); the manifest builders (service and
+  desktop) read the decision's clears; the `file_transaction_events` guard binds a file Apply
+  whose manifest clears fields (`managed_values.cleared`) to exactly the fields its decision
+  recorded.
+- `plan_album_frames(date_cleared=)`; `tag_preservation.before_state_document(early_fields)`.
+  Writes that clear keep their backup (single apply, rewrite, bulk apply, isolated writes).
+  Setting `reviewer_values_clear`.
+
+</details>
+
+<details>
+<summary><strong>Album frames</strong></summary>
+
+- `album_write_original_frames` = `align` (*Compilation frames on an album write*): an album
+  write sets the original-date frames to the album date and clears the compilation flag and a
+  Various Artists album-artist sort, except on a VA original.
+- `domain/album_frames.plan_album_frames` (`AlbumFramePlan`; `date_cleared=`, `without_date=`) and
+  `audio/album_frames` (per-format apply, verify and `read_album_frames`).
+  `ManagedID3Values.album_frames` is the last field and is serialized only when set.
+  `tag_preservation` classifies the frames, scopes them in `metadata_scope` and gives them
+  before-state priority.
+- MP4: `_mp4_values` (bool, int, tuple); ASF: `apply_asf_album_frames`,
+  `asf_album_frames_written`, `domain/album_frames.ASF_NAMES`; `frames_status`
+  (`unsupported_format`).
+- Dateless albums: `AlbumFramePlan.align_original_date` (named in a manifest only when False);
+  every format's apply and written checks guard it. Setting `album_frames_without_date`.
+- The rewrite of stale frames: `automation/stale_frames_operations.py` (preview, execute per file
+  with `_other_change`, a Plex step, undo; `library.stale_frames.rewrite.preview` / `.execute` /
+  `.undo`) through `execute_review_apply(retain_backup=True)`; setting
+  `stale_frames_rewrite_consolidate`.
+
+</details>
+
+<details>
+<summary><strong>User rating and play-count frames</strong></summary>
+
+- `domain/user_frames.py` (identities, normalization, `plan_user_frames`) and
+  `audio/user_frames.py` (`read_user_frames`, per-format apply and verify).
+- `ManagedID3Values.user_frames` is written by the ID3, MP4, Vorbis and ASF writers; APEv2
+  refuses. The preservation invariant classes them as `user_frames:<identity>`.
+- `isolated_writes`: a `user_frames` write keeps its backup.
+
+</details>
+
+<details>
+<summary><strong>Isolated writes and refusals</strong></summary>
+
+- `IsolatedMetadataWriter.write` records each decision and snapshot in its own transaction
+  (`decision_refused`) and leaves first-round `changed_since_preview` and `source_unreadable`
+  files out.
+
+</details>
+
+<details>
+<summary><strong>Empty ID3 text frames</strong></summary>
+
+- Mutagen's `save_frame` returns `b""` for a `TextFrame` whose `str()` is empty, so such a frame
+  (for example a TCOP holding only `01 FF FE`) would vanish.
+  `audio/tag_preservation.empty_text_id3_frames` finds the raw frame (through the raw ID3 frame
+  walk `_raw_id3_frames_in` and a lone-frame load, `_lone_frames`);
+  `audio/id3_writer.keep_empty_text_frames` puts it into `unknown_frames` when the loaded frame is
+  still empty and its item is unmanaged (`id3_frame_item`, `scope.manages`).
+- Called in `stage_id3_copy`, `rehearse_id3_write` and `replace_artwork_in_staged_copy`, after
+  `keep_unparsed_frames`; like the unparsed frames, it keeps the tag's own version
+  (`_safe_output_version`).
+
+</details>
+
+<details>
+<summary><strong>Written-twin conflicts</strong></summary>
+
+- `written_twin` conflicts include `hits_compilation_album`, `classical_va_excerpt` and
+  `va_album_track_artist`. `WrittenTwinRepository.inventory_available` lets `_twin_of_record` skip
+  a twin whose file is gone.
+
+</details>
+
+**[Developer reference](../developer-reference.md)** · Previous: [Full Auto, tranches, batches and operation runs](full-auto-and-runs.md) · Next: [Artwork](artwork.md)

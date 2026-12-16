@@ -1,0 +1,11 @@
+[project]
+site_name = "BeatNeat Guide"
+use_directory_urls = false
+
+[project.theme]
+custom_dir = "theme"
+font = false
+
+# The offline plugin would require a remote worker shim. Ship a normal local script instead.
+[project.plugins.search]
+enabled = false

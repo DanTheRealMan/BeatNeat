@@ -1,0 +1,833 @@
+"""Rename selected files from their tags, and undo the last rename.
+
+``FilenameRenameController`` runs Library's and Review's Rename: it builds the rename plan from
+the naming settings off the GUI thread (``FilePreflightWorker``), shows the preview of every new
+path for one confirmation, renames through ``FileMutationWorker`` with the verified journal and
+Undo, and refreshes the Library, Review and the journal. **Undo** puts the last renamed files back
+from the restart-safe receipt. A rename changes paths only, never tags. Its jobs are on the job
+base (0.8.22): ``preflight_job`` (key ``filename_preflight``) and ``mutation_job``
+(``filename_mutation``). A rename of up to 256 files is one transaction whose receipt Undo
+restores together, so it can't stop part-way (its controls' tooltips say so); ``closeEvent``
+waits for a running rename.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+from PySide6.QtCore import QThread, QTimer, Slot
+
+from beatneat.application.filename_rename import (
+    FilenameRenameError,
+    FilenameRenamePlan,
+    FilenameRenamePreview,
+    FilenameRenameReceipt,
+    FilenameRenameService,
+)
+from beatneat.application.media_server_settings import navidrome_reads_first
+from beatneat.application.move_warnings import preview_moves, warning_lines
+from beatneat.application.over_long_paths import PLEX_NOTE as OVER_LONG_PLEX_NOTE
+from beatneat.application.playlist_file_updates import (
+    playlist_notice_line,
+    problems_needing_choice,
+)
+from beatneat.application.recovery_capacity import RecoveryCapacityAssessment
+from beatneat.application.recovery_reservation import ApplyReservation
+from beatneat.automation.desktop_server import (
+    LONG_PREVIEW_TIMEOUT_SECONDS,
+    SERVER_MODE_LABEL,
+    DesktopServer,
+    DesktopServerUnavailable,
+)
+from beatneat.automation.move_after_tags import MOVE_ANYWAY, WhenUnread
+from beatneat.db.filename_rename_repository import FilenameRenameEventStore
+from beatneat.ui import thread_lifetime
+from beatneat.ui.background_workers import FileMutationWorker, FilePreflightWorker
+from beatneat.ui.home_workspace import plural
+from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
+from beatneat.ui.review_items import KEEP_CURRENT_PATH_MODE, REVIEW_REFRESH_HOLD_TEXT
+from beatneat.ui.window_jobs import JobController, JobControls, WindowJob
+from beatneat.ui.window_text import safe_status_error
+from beatneat.ui.worker_delivery import JobDelivery
+from beatneat.ui.write_confirmation import (
+    WriteConfirmationSpec,
+    confirm_write,
+    spec_from_legacy,
+)
+from beatneat.ui.write_dialog import WriteDialogSpec
+
+if TYPE_CHECKING:
+    from beatneat.ui.main_window import MainWindow
+
+
+def rename_job_conflict(window: MainWindow) -> bool:
+    """Whether a running job keeps Rename from starting (``_has_active_job``), except the
+    selected proposal's automatic cover search (0.8.36, part RA, U-21): it only reads from the
+    cover providers, never the file, and its result is dropped once the renamed row is selected
+    again. Rename was refused while it ran (at 200,000 queue rows, while the queue was read
+    beside it, for minutes; the click was lost and the status line soon said Ready)."""
+
+    return window._has_active_job(ignore_cover_discovery=True)
+
+
+@dataclass(frozen=True, slots=True)
+class FilenameRenamePreflight:
+    preview: FilenameRenamePreview
+    recovery_capacity: RecoveryCapacityAssessment
+    server_plan: _ServerFilenamePlan | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ServerFilenamePlan:
+    writer: DesktopServer
+    paths: tuple[Path, ...]
+    selection_source: str
+    arguments: dict[str, object]
+    history: dict[str, object]
+
+
+class FilenameRenameController(JobController):
+    """Renames the selected files from their tags, and undoes the last rename."""
+
+    def __init__(self, window: MainWindow) -> None:
+        super().__init__(window)
+        # 0.8.64: library folders the playlist search could not look in, said in the finished
+        # rename's status when they opened no confirmation.
+        self._unasked_folder_line = ""
+        self._immediate_history = ""
+        # 0.8.22: the preview and the rename on the job base.
+        self.preflight_job: WindowJob[FilePreflightWorker] = WindowJob(
+            "filename_preflight",
+            closing_status="Waiting for filename safety checks before exit...",
+            disables_cancel_button=False,
+            label="Checking new file names",
+            controls=JobControls(
+                pause_note=(
+                    "The rename preview reads the selected files' tags in seconds and changes "
+                    "nothing; it can't hold part-way."
+                ),
+                stop_note=(
+                    "The rename preview changes nothing; close the question that follows to "
+                    "rename nothing."
+                ),
+            ),
+        )
+        self.mutation_job: WindowJob[FileMutationWorker] = WindowJob(
+            "filename_mutation",
+            closing_status="Waiting for filename transaction before exit...",
+            disables_cancel_button=False,
+            label="Renaming files",
+            controls=JobControls(
+                pause_note=(
+                    "A rename of the selected files is one transaction (at most 256 files): it "
+                    "can't hold part-way."
+                ),
+                stop_note=(
+                    "A rename is one transaction whose receipt Undo restores together: it can't "
+                    "pause or be cancelled part-way. Undo puts every name back."
+                ),
+                writes_files=True,
+            ),
+        )
+        self._pending_filename_plan: FilenameRenamePlan | None = None
+        self._last_filename_receipt: FilenameRenameReceipt | None = None
+        self._filename_mutation_action: Literal["apply", "undo"] | None = None
+        self._filename_terminal_status: tuple[str, str] | None = None
+        self._filename_mutation_remote = False
+        # 0.8.64: the rename's room in the recovery folder, from its preview to its write, with
+        # one owner (application/recovery_reservation): given back exactly once when no write
+        # takes it (declined, nothing to rename, refused, failed, closed).
+        self._preview_reservation: ApplyReservation | None = None
+        self._write_reservation: ApplyReservation | None = None
+
+    def jobs(self) -> tuple[WindowJob[Any], ...]:
+        return (self.preflight_job, self.mutation_job)
+
+    def shutdown(self) -> None:
+        self._drop_preview_reservation()  # 0.8.64: the window closes: no write takes it
+        super().shutdown()
+
+    def _drop_preview_reservation(self) -> None:
+        """0.8.64: the preview ended without a write: its room goes back (a check still
+        running gives its own back as soon as it makes it)."""
+
+        reservation, self._preview_reservation = self._preview_reservation, None
+        if reservation is not None and not reservation.handed_to_write:
+            reservation.give_back()
+
+    def _end_write_reservation(self, *, committed: bool) -> None:
+        """0.8.64: a rename keeps every backup for Undo, so a committed one keeps its room; a
+        failed one keeps it once it began its backups, else gives it back."""
+
+        reservation, self._write_reservation = self._write_reservation, None
+        if reservation is None:
+            return
+        if committed or reservation.writing:
+            reservation.keep()
+        else:
+            reservation.give_back()
+
+    def _set_filename_rename_status(self, message: str, *, detail: str = "") -> None:
+        """Publish filename-operation feedback both globally and beside the Apply controls."""
+
+        for label in (self._window.status_label, self._window.review_page.review_action_status):
+            label.setText(message)
+            label.setToolTip(detail)
+            label.setAccessibleDescription(detail or message)
+
+    @Slot()
+    def rename_selected_files(self) -> None:
+        """Prepare an exact, byte-preserving naming-format transaction."""
+
+        selected, selection_source = (
+            self._window.library_actions_controller.filename_rename_selection()
+        )
+        self._rename(selected, selection_source)
+
+    @Slot()
+    def rename_library_selection(self, paths: tuple[Path, ...] | None = None) -> None:
+        """Rename exactly the Library's selected files (0.8.21: Library's right-click menu).
+
+        The same preview, confirmation and transaction as Rename; only the scope is fixed to
+        the Library's selection, even while Review has rows selected.
+        """
+
+        selected = self._window.library_actions_controller.selected_inventory_paths()
+        if paths is not None and paths != selected:
+            self._set_filename_rename_status("The Library selection changed. Open the menu again.")
+            return
+        self._rename(selected, "Library")
+
+    def rename_review_selection(self, paths: tuple[Path, ...]) -> None:
+        """Keep the Review menu's selected paths through its preview."""
+
+        if self._window.library_actions_controller.selected_review_paths() != paths:
+            self._set_filename_rename_status("The Review selection changed. Open the menu again.")
+            return
+        self._rename(paths, "Apply")
+
+    def shorten_paths(self, paths: tuple[Path, ...]) -> None:
+        """Library health's Shorten names (0.8.x, unreleased): the rename preview of exactly the
+        files whose path is too long to write, to their standard name shortened to fit; the
+        other files stay as they are. Allowed under Keep current path too."""
+
+        self._rename(paths[:256], "Library health", over_long_only=True)
+
+    def _remote_writer(self) -> DesktopServer:
+        writer = self._window.writer_lease_controller.connect_tool_server()
+        if writer is None:
+            raise DesktopServerUnavailable("The database writer changed. Preview the rename again.")
+        return writer
+
+    def _server_rename_receipt(
+        self, writer: DesktopServer, operation: str, arguments: dict[str, object]
+    ) -> FilenameRenameReceipt:
+        result = writer.run_operation(operation, arguments, progress=lambda *_args: None)
+        operation_id = result.get("operation_id")
+        if not isinstance(operation_id, str):
+            raise FilenameRenameError("The server returned no verified receipt. Check Activity.")
+        return FilenameRenameService(self._window._session_factory).committed_receipt(operation_id)
+
+    def _rename(
+        self, selected: tuple[Path, ...], selection_source: str, *, over_long_only: bool = False
+    ) -> None:
+        if self._window._safe_mode:
+            self._set_filename_rename_status("Filename updates are disabled in Safe Mode")
+            return
+        if (
+            selection_source == "Apply"
+            and self._window.review_queue_controller._review_rows_predate_write
+        ):
+            self._set_filename_rename_status(REVIEW_REFRESH_HOLD_TEXT)
+            return
+        if rename_job_conflict(self._window):
+            self._set_filename_rename_status("Rename is waiting for the active task to finish")
+            return
+        if not 1 <= len(selected) <= 256:
+            self._set_filename_rename_status(
+                "Select between 1 and 256 Apply proposal rows or Library files to rename"
+            )
+            return
+        if (
+            self._window._user_settings.path_update_mode == KEEP_CURRENT_PATH_MODE
+            and not over_long_only
+        ):
+            self._set_filename_rename_status("Choose a naming format in Settings first")
+            return
+        backup_value = self._window._user_settings.backup_directory
+        if not backup_value:
+            self._set_filename_rename_status(
+                "Choose a backup directory in Settings > Backups and recovery first"
+            )
+            return
+        if reason := self._window.track_menu_controller.server_change_blocker("files"):
+            self._set_filename_rename_status(reason)
+            return
+        remote = self._window.database_writer_state != "ready"
+        naming_template = self._window._user_settings.naming_template
+        include_disc = self._window._user_settings.include_disc_when_single
+        backup_root = Path(backup_value).expanduser().absolute()
+        if remote:
+            backup_root = backup_root.resolve(strict=False)
+        self._drop_preview_reservation()
+        reservation = self._preview_reservation = ApplyReservation()
+        controls = self._window.backup_controls
+
+        def prepare() -> FilenameRenamePreflight:
+            writer = self._remote_writer() if remote else None
+            preview = FilenameRenameService(self._window._session_factory).preview(
+                selected,
+                naming_template=naming_template,
+                include_disc_when_single=include_disc,
+                backup_root=backup_root,
+                over_long_only=over_long_only,
+                include_playlist_files=True,
+            )
+            server_plan = None
+            if writer is not None:
+                arguments: dict[str, object] = {
+                    "paths": [str(path) for path in selected],
+                    "over_long_only": over_long_only,
+                }
+                official = writer.call(
+                    "library.rename.preview", arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS
+                )
+                from beatneat.application.playlist_file_updates import (
+                    playlist_exception_preview_fields,
+                )
+
+                exceptions = playlist_exception_preview_fields(
+                    preview.plan.plan_id, preview.playlist_problems, preview.playlist_notes
+                )
+                exception_id = exceptions["playlist_exception_confirmation_id"]
+                if (
+                    official.get("confirmation_id") != preview.plan.plan_id
+                    or official.get("playlist_exception_confirmation_id") != exception_id
+                ):
+                    raise FilenameRenameError(
+                        "The server's exact rename preview changed. Preview the selection again."
+                    )
+                capacity = official.get("recovery_capacity")
+                if not isinstance(capacity, dict) or capacity.get("allowed") is not True:
+                    raise FilenameRenameError(
+                        "The server could not verify enough recovery space for this rename."
+                    )
+                server_plan = _ServerFilenamePlan(
+                    writer,
+                    selected,
+                    selection_source,
+                    {
+                        **arguments,
+                        "confirmation_id": preview.plan.plan_id,
+                        **(
+                            {"playlist_exception_confirmation_id": exception_id}
+                            if exception_id is not None
+                            else {}
+                        ),
+                    },
+                    {"media_server_warning": official.get("media_server_warning")},
+                )
+            return FilenameRenamePreflight(
+                preview=preview,
+                recovery_capacity=controls.assess_recovery_capacity(
+                    backup_root,
+                    planned_file_count=preview.plan.file_count,
+                    planned_bytes=preview.plan.backup_bytes,
+                    on_reserved=reservation.holder(controls.configured_spelling(backup_root)),
+                ),
+                server_plan=server_plan,
+            )
+
+        self.preflight_job.begin(None)
+        self.preflight_job.abandon_before_confirmation = (lambda: True) if remote else None
+        self.preflight_job.thread = QThread(self._window)
+        self.preflight_job.worker = FilePreflightWorker(prepare)
+        self.preflight_job.worker.moveToThread(self.preflight_job.thread)
+        delivery = JobDelivery(self.preflight_job)
+        delivery.succeeded.connect(self._on_filename_preview_ready)
+        delivery.failed.connect(self._on_filename_preview_failed)
+        self._set_filename_rename_status(
+            f"Preparing exact filename preview for {len(selected):,} selected "
+            f"{selection_source} track(s)…",
+            detail="Reading exact source identities in the background; no file has changed.",
+        )
+        self._window.library_actions_controller.update_library_actions()
+        thread_lifetime.start_worker(self.preflight_job.thread, self.preflight_job.worker)
+
+    def _finish_filename_preflight(self) -> None:
+        self.preflight_job.release()
+        self._window.library_actions_controller.update_library_actions()
+
+    @Slot(object)
+    def _on_filename_preview_ready(self, result: object) -> None:
+        if self.preflight_job.preview_abandoned:
+            return
+        try:
+            self._present_filename_preview(result)
+        finally:
+            # 0.8.64: declined, nothing to rename, refused, a warning answered No, a selection
+            # that changed: no write took the room, so it goes back.
+            self._drop_preview_reservation()
+
+    def _present_filename_preview(self, result: object) -> None:
+        self._finish_filename_preflight()
+        if not isinstance(result, FilenameRenamePreflight):
+            self._on_filename_preview_failed("Filename preview returned no usable plan.")
+            return
+        if not result.recovery_capacity.allowed:
+            message = result.recovery_capacity.message
+            self._set_filename_rename_status(
+                "Rename blocked by recovery capacity limit", detail=message
+            )
+            self._window._show_operation_warning("Recovery location limit reached", message)
+            return
+        if not self._window.backup_controls.confirm_low_disk_warning(result.recovery_capacity):
+            self._set_filename_rename_status("Rename cancelled after disk-space warning")
+            return
+        server_plan = result.server_plan
+        result = result.preview
+        plan = result.plan
+        skipped_count = len(result.skipped)
+        if not plan.members:
+            summary = f"No filename updates needed · {result.unchanged_count:,} already matched"
+            if skipped_count:
+                summary += f" · {skipped_count:,} conflict(s) skipped safely"
+                detail = "\n".join(
+                    f"{item.source_path.name}: {item.reason}" for item in result.skipped[:24]
+                )
+            else:
+                detail = "Every selected track already uses the saved naming format."
+            self._set_filename_rename_status(summary, detail=detail)
+            if self._window.isVisible():
+                self._window._show_operation_warning(
+                    "Filename unchanged",
+                    f"No file was changed.\n\n{detail}",
+                )
+            return
+        # 0.8.x (unreleased): a file renamed because its path was too long says so.
+        fitted = set(result.renamed_to_fit)
+        visible_changes = tuple(
+            ("Renamed to fit: " if member.source.path in fitted else "")
+            + f"{member.source.path.name} → {member.target_path.relative_to(member.library_root)}"
+            for member in plan.members[:24]
+        )
+        if len(plan.members) > 24:
+            visible_changes += (f"…and {len(plan.members) - 24:,} more exact path changes",)
+        remaining_slots = max(0, 24 - len(visible_changes))
+        if remaining_slots:
+            visible_changes += tuple(
+                f"Skipped safely · {item.source_path.name} — {item.reason}"
+                for item in result.skipped[:remaining_slots]
+            )
+        visible_changes += tuple(
+            f"{'Copy album image' if item.copy else 'Companion file'} · "
+            f"{item.source.path} → {item.target_path}"
+            for item in plan.companion_moves
+        )
+        visible_changes += tuple(
+            f"Playlist {edit.path}, line {entry.line} · {entry.before} → {entry.after}"
+            for edit in plan.playlist_edits
+            for entry in edit.entries
+        )
+        legacy_confirmation = WriteDialogSpec(
+            title=(
+                (
+                    "Shorten 1 name to fit"
+                    if len(plan.members) == 1
+                    else f"Shorten {len(plan.members):,} names to fit"
+                )
+                if fitted and len(fitted) == len(plan.members)
+                else "Confirm filename updates"
+            ),
+            operation="FILENAME-ONLY WRITE · EXACT SELECTED FILES",
+            scope=(
+                f"{len(plan.members):,} changed of {result.requested_count:,} selected; "
+                f"{result.unchanged_count:,} already matched; "
+                f"{skipped_count:,} conflict(s) skipped"
+            ),
+            changes=visible_changes,
+            unchanged=(
+                "Audio and tag bytes",
+                "Fingerprints, integrity results, identification evidence, and artwork",
+            ),
+            sequence=(
+                "Revalidate every exact source captured by the preview.",
+                "Create and verify byte-identical backups outside the Library.",
+                "Publish each unoccupied target without replacing another file.",
+                "Remove only the exact original source after target verification.",
+                "Update Inventory and record the transaction in Activity with Undo evidence.",
+            ),
+            reversibility=(
+                "Activity's Undo can restore every original path from verified evidence."
+                + (f" {OVER_LONG_PLEX_NOTE}" if fitted else "")
+            ),
+            confirm_label="Rename",
+        )
+        confirmation: WriteDialogSpec | WriteConfirmationSpec = legacy_confirmation
+        history = (
+            server_plan.history
+            if server_plan is not None
+            else preview_moves(
+                self._window._user_settings,
+                ((member.source.path, member.target_path) for member in plan.members),
+            )
+        )
+        if result.playlist_problems or result.playlist_notes or warning_lines(history):
+            confirmation = replace(
+                spec_from_legacy(legacy_confirmation),
+                **playlist_exception_dialog_fields(
+                    (problem.display_document() for problem in result.playlist_problems),
+                    warning_lines(history),
+                    (note.document() for note in result.playlist_notes),
+                ),
+            )
+        # 0.8.64: library folders the playlist search could not look in, and the playlist
+        # review's plain notes (Kodi's), never open the confirmation on their own; their notice
+        # is said in the rename's status instead.
+        asks = bool(
+            server_plan is not None
+            or (
+                history
+                and self._window.review_apply_controller.history_notices.needs_confirmation(history)
+            )
+            or plan.companion_moves
+            or plan.playlist_edits
+            or problems_needing_choice(result.playlist_problems)
+            or not self._window._user_settings.apply_changes_immediately
+        )
+        self._immediate_history = "" if asks else " ".join(warning_lines(history))
+        self._unasked_folder_line = (
+            ""
+            if asks
+            else " ".join(
+                (
+                    *warning_lines(history),
+                    playlist_notice_line(result.playlist_problems, result.playlist_notes),
+                )
+            ).strip()
+        )
+        connection = self._window._user_settings.media_server_navidrome
+        if any(navidrome_reads_first(connection, member.source.path) for member in plan.members):
+            confirmation = replace(
+                confirmation
+                if isinstance(confirmation, WriteConfirmationSpec)
+                else spec_from_legacy(confirmation),
+                optional_choice=MOVE_ANYWAY,
+            )
+        move_anyway: list[bool] = []
+        if asks and not confirm_write(self._window, confirmation, on_choice=move_anyway.append):
+            self._set_filename_rename_status("Filename update cancelled · files unchanged")
+            return
+        if asks and history and server_plan is None:
+            self._window.review_apply_controller.history_notices.confirmed(history)
+        unread: WhenUnread = "move" if any(move_anyway) else "leave"
+        if server_plan is not None:
+            actions = self._window.library_actions_controller
+            selected = (
+                actions.selected_review_paths()
+                if server_plan.selection_source == "Apply"
+                else actions.selected_inventory_paths()
+                if server_plan.selection_source == "Library"
+                else server_plan.paths
+            )
+            if self._window._safe_mode or selected != server_plan.paths:
+                self._set_filename_rename_status("The selection changed. Preview the rename again.")
+                return
+        elif reason := self._window.track_menu_controller.change_blocker("files"):
+            self._set_filename_rename_status(reason)
+            return
+        self._pending_filename_plan = plan
+        self._filename_mutation_action = "apply"
+        self._filename_terminal_status = None
+        self._filename_mutation_remote = server_plan is not None
+        # 0.8.37 (part LA): Plex's new-item watermark, read beside the rename.
+        if server_plan is None:
+            self._window.plex_sync_controller.note_write_starting()
+        self.mutation_job.begin(None)
+        self.mutation_job.thread = QThread(self._window)
+        # 0.8.64: the rename takes the preview's room (_end_write_reservation).
+        reservation, self._preview_reservation = self._preview_reservation, None
+        if reservation is not None:
+            reservation.handed_to_write = True
+        self._write_reservation = reservation
+
+        def backing_up() -> None:
+            if reservation is not None:
+                reservation.writing = True
+
+        def rename() -> FilenameRenameReceipt:
+            if server_plan is not None:
+                backing_up()  # what the server's rename left is its own to say
+                return self._server_rename_receipt(
+                    server_plan.writer,
+                    "library.rename.execute",
+                    {**server_plan.arguments, "navidrome_unread": unread}
+                    if unread == "move"
+                    else server_plan.arguments,
+                )
+            if unread == "leave":
+                service = self._window._create_ui_automation_service()
+                try:
+                    service.require_tags_read_by_navidrome(
+                        [member.source.path for member in plan.members]
+                    )
+                finally:
+                    service.close()
+            with self._window._playlist_carry_scope(
+                [member.source.path for member in plan.members],
+                operation_kind="library.rename",
+            ) as playlist_carry:
+                receipt = FilenameRenameService(self._window._session_factory).execute(
+                    plan, confirmation_id=plan.plan_id, backing_up=backing_up
+                )
+                for member in receipt.plan.members:
+                    playlist_carry.moved(member.source.path, member.target_path)
+            return receipt
+
+        self.mutation_job.worker = FileMutationWorker(rename)
+        self.mutation_job.worker.moveToThread(self.mutation_job.thread)
+        delivery = JobDelivery(self.mutation_job)
+        delivery.succeeded.connect(self._on_filename_mutation_finished)
+        delivery.failed.connect(self._on_filename_mutation_failed)
+        delivery.released.connect(self._on_filename_mutation_thread_finished)
+        self._set_filename_rename_status(
+            f"Renaming {len(plan.members):,} verified file(s)…"
+            + (f" · {SERVER_MODE_LABEL}" if server_plan is not None else ""),
+            detail="Backups and exact destinations are being verified before each source moves.",
+        )
+        self._window.library_actions_controller.update_library_actions()
+        thread_lifetime.start_worker(self.mutation_job.thread, self.mutation_job.worker)
+
+    @Slot(str)
+    def _on_filename_preview_failed(self, message: str) -> None:
+        if self.preflight_job.preview_abandoned:
+            return
+        self._drop_preview_reservation()  # 0.8.64: no write takes it
+        if self.preflight_job.thread is not None:
+            self._finish_filename_preflight()
+        detail = safe_status_error(message)
+        self._set_filename_rename_status(
+            "Filename preview unavailable · files unchanged", detail=detail
+        )
+        if self._window.isVisible():
+            self._window._show_operation_warning(
+                "Filename preview unavailable", f"No file was changed.\n\n{detail}"
+            )
+
+    @Slot(object)
+    def _on_filename_mutation_finished(self, result: object) -> None:
+        if not isinstance(result, FilenameRenameReceipt):
+            self._on_filename_mutation_failed("Filename transaction returned no usable receipt.")
+            return
+        self._end_write_reservation(committed=True)
+        self._last_filename_receipt = result
+        self._pending_filename_plan = None
+        action = self._filename_mutation_action
+        if action == "apply" and not self._filename_mutation_remote:
+            self._window.plex_sync_controller.queue_automatic_plex_sync(
+                tuple(member.target_path for member in result.plan.members),
+                scan_required=True,
+                pending_discovery=tuple(member.target_path for member in result.plan.members),
+                # 0.8.37 (part LA): a file moved to another folder: Plex scans the one it left.
+                former_paths=tuple(
+                    member.source.path
+                    for member in result.plan.members
+                    if member.source.path.parent != member.target_path.parent
+                ),
+            )
+        if action is not None and not self._filename_mutation_remote:
+            self._window.queue_media_server_refresh((result.operation_id,))
+        status = (
+            f"Filename Undo completed · {len(result.plan.members):,} original path(s) restored"
+            if action == "undo"
+            else f"Filename update completed · {len(result.plan.members):,} file(s) verified"
+        )
+        detail = f"Operation {result.operation_id}; Undo is available from Activity."
+        if action == "apply" and self._unasked_folder_line:
+            # 0.8.64: the folders the playlist search could not look in, said here.
+            detail = f"{self._unasked_folder_line} {detail}"
+            self._unasked_folder_line = ""
+        self._filename_terminal_status = (status, detail)
+        self._set_filename_rename_status(
+            status,
+            detail=detail,
+        )
+        self._window.inventory_model.reload()
+        self._window.review_queue_controller.reload_review_queue()
+        self._window.library_page.refresh_summary()
+        self._window.history_controller.reload_all_history()
+        self._window.job_surface_controller.refresh_job_drawer()
+        self._set_filename_rename_status(
+            status,
+            detail=detail,
+        )
+        renamed = len(result.plan.members)
+        self._window.shell.announce(
+            f"Restored {plural(renamed, 'file name')}."
+            if action == "undo"
+            else f"Renamed {plural(renamed, 'file')}.",
+            "Every original path is back."
+            if action == "undo"
+            else f"Every file verified. {self._immediate_history}".strip(),
+            view=self._window.shell.view_history("filename"),
+            undo=partial(self._undo_filename_change, result.operation_id)
+            if action == "apply"
+            else None,
+            job=self.mutation_job.thread,
+        )
+
+    @Slot(str)
+    def _on_filename_mutation_failed(self, message: str) -> None:
+        self._end_write_reservation(committed=False)
+        self._pending_filename_plan = None
+        detail = safe_status_error(message)
+        self._filename_terminal_status = ("Filename transaction failed closed", detail)
+        self._set_filename_rename_status("Filename transaction failed closed", detail=detail)
+        self._window._show_operation_warning(
+            "Filename transaction failed",
+            (
+                f"Check Activity for the server transaction result before trying again.\n\n{detail}"
+                if self._filename_mutation_remote
+                else f"No file was changed, or the transaction requires recovery.\n\n{detail}"
+            ),
+        )
+
+    @Slot()
+    def _on_filename_mutation_thread_finished(self) -> None:
+        close_after = self._window._close_after_scan
+        self.mutation_job.release()
+        self._filename_mutation_action = None
+        self._filename_mutation_remote = False
+        self._window._close_after_scan = False
+        self._window.library_actions_controller.update_library_actions()
+        if hasattr(self._window.history_controller, "filename_transaction_model"):
+            self._window.history_controller.reload_filename_transaction_history()
+        terminal_status = self._filename_terminal_status
+        self._filename_terminal_status = None
+        if terminal_status is not None:
+            self._set_filename_rename_status(terminal_status[0], detail=terminal_status[1])
+        QTimer.singleShot(0, self._window.plex_sync_controller.start_pending_automatic_plex_sync)
+        if close_after:
+            self._window.close()
+
+    @Slot()
+    def undo_last_filename_change(self) -> None:
+        self._undo_filename_change(None)
+
+    def _undo_filename_change(self, operation_id: str | None) -> None:
+        """An announcement carries its own receipt. The menu asks for the newest."""
+        if self._window._safe_mode or self._window._has_active_job(ignore_cover_discovery=True):
+            self._window.status_label.setText(
+                "Filename Undo is waiting for the active task to finish"
+            )
+            return
+        if reason := self._window.track_menu_controller.server_change_blocker("files"):
+            self._set_filename_rename_status(reason)
+            return
+        remote = self._window.database_writer_state != "ready"
+        holder = self._window.writer_lease_controller.tool_server_holder() if remote else None
+        if remote and holder is None:
+            self._set_filename_rename_status("The database writer changed. Open Undo again.")
+            return
+        if operation_id is None:
+            latest = FilenameRenameEventStore(self._window._session_factory).latest_undoable_apply()
+            if latest is None:
+                self._window.status_label.setText(
+                    "No committed filename transaction is available to Undo"
+                )
+                self._window.history_controller.reload_filename_transaction_history()
+                return
+            operation_id = latest.operation_id
+        try:
+            receipt = FilenameRenameService(self._window._session_factory).committed_receipt(
+                operation_id
+            )
+        except FilenameRenameError as exc:
+            self._on_filename_mutation_failed(str(exc))
+            return
+        changes = tuple(
+            f"{member.target_path} → {member.source.path}" for member in receipt.plan.members[:24]
+        )
+        if len(receipt.plan.members) > 24:
+            changes += (f"…and {len(receipt.plan.members) - 24:,} more restored paths",)
+        changes += tuple(
+            f"Recover copied album image · {item.target_path}"
+            if item.copy
+            else f"Companion file · {item.target_path} → {item.source.path}"
+            for item in receipt.plan.companion_moves
+        )
+        changes += tuple(
+            f"Restore the playlist at {edit.path}" for edit in receipt.plan.playlist_edits
+        )
+        if not confirm_write(
+            self._window,
+            WriteDialogSpec(
+                title="Undo filename updates",
+                operation="UNDO · FILENAME-ONLY TRANSACTION",
+                scope=f"{len(receipt.plan.members):,} exact file path(s)",
+                changes=changes,
+                unchanged=("Audio and tag bytes", "Current naming settings"),
+                sequence=(
+                    "Verify every renamed target and transaction backup.",
+                    "Refuse Undo if an original path is occupied or a target changed.",
+                    "Restore every original path in reverse transaction order.",
+                    "Update Inventory and record the immutable Undo in Activity.",
+                ),
+                reversibility="The rename transaction remains permanently visible in Activity.",
+                confirm_label="Undo Filename Changes",
+            ),
+        ):
+            self._window.status_label.setText("Filename Undo cancelled · files unchanged")
+            return
+        menu = self._window.track_menu_controller
+        blocker = menu.server_change_blocker if remote else menu.change_blocker
+        if reason := blocker("files"):
+            self._set_filename_rename_status(reason)
+            return
+        operation_id = receipt.operation_id
+        self._filename_mutation_action = "undo"
+        self._filename_terminal_status = None
+        self._filename_mutation_remote = remote
+        self.mutation_job.begin(None)
+        self.mutation_job.thread = QThread(self._window)
+        renamed = tuple(member.target_path for member in receipt.plan.members)
+
+        def undo_rename() -> FilenameRenameReceipt:
+            if remote:
+                lease = self._window.writer_lease_controller
+                if lease.tool_server_holder() != holder:
+                    raise DesktopServerUnavailable("The database writer changed. Open Undo again.")
+                writer = self._remote_writer()
+                if lease.tool_server_holder() != holder:
+                    raise DesktopServerUnavailable("The database writer changed. Open Undo again.")
+                return self._server_rename_receipt(
+                    writer, "library.rename.undo", {"operation_id": operation_id}
+                )
+            service = self._window._create_ui_automation_service()
+            try:
+                service.let_navidrome_read_tags(renamed)
+            finally:
+                service.close()
+            with self._window._playlist_carry_scope(
+                renamed, operation_kind="library.rename.undo"
+            ) as playlist_carry:
+                restored = FilenameRenameService(self._window._session_factory).undo(operation_id)
+                for member in restored.plan.members:
+                    playlist_carry.moved(member.target_path, member.source.path)
+            return restored
+
+        self.mutation_job.worker = FileMutationWorker(undo_rename)
+        self.mutation_job.worker.moveToThread(self.mutation_job.thread)
+        delivery = JobDelivery(self.mutation_job)
+        delivery.succeeded.connect(self._on_filename_mutation_finished)
+        delivery.failed.connect(self._on_filename_mutation_failed)
+        delivery.released.connect(self._on_filename_mutation_thread_finished)
+        self._window.status_label.setText(
+            f"Restoring {len(receipt.plan.members):,} original filename(s)…"
+            + (f" · {SERVER_MODE_LABEL}" if remote else "")
+        )
+        self._window.library_actions_controller.update_library_actions()
+        thread_lifetime.start_worker(self.mutation_job.thread, self.mutation_job.worker)

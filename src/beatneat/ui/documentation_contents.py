@@ -1,0 +1,268 @@
+"""The full guide's chapter tree and its in-session reading position."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QKeyEvent, QPainter
+from PySide6.QtWidgets import (
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QTreeWidget,
+    QTreeWidgetItem,
+)
+
+from beatneat.ui.documentation_model import DocHeading, DocumentationSection
+from beatneat.ui.documentation_rendering import documentation_theme
+from beatneat.ui.theme import THEME_TOKENS
+
+DOCUMENTATION_CHAPTERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Getting started", ("overview",)),
+    (
+        "Your library",
+        ("library", "albums", "audio-integrity", "damaged-sources", "plex", "media-servers"),
+    ),
+    (
+        "Deciding and writing",
+        (
+            "fingerprinting",
+            "providers",
+            "deep-research",
+            "review",
+            "reviewer-decisions",
+            "apply",
+            "review-in-a-browser",
+            "activity",
+            "history",
+        ),
+    ),
+    (
+        "Tools",
+        (
+            "tools",
+            "cover-only",
+            "cover-facts",
+            "musicbrainz-recheck",
+            "duplicates",
+            "lossless-conversion",
+            "tool-artist-names",
+            "tool-release-ids",
+            "tool-credits",
+            "tool-genres",
+            "tool-backup-compare",
+            "tool-missing-albums",
+            "tool-rolled-back-approvals",
+            "tool-comment-frames",
+            "analytics",
+        ),
+    ),
+    ("Settings", ("settings", "settings-details", "settings-profiles")),
+    (
+        "Reference",
+        (
+            "business-logic",
+            "maintenance",
+            "your-data",
+            "assistant",
+            "plugins",
+            "plugin-authoring",
+            "ai-and-cli-examples",
+            "glossary",
+        ),
+    ),
+)
+
+_ADDRESS = Qt.ItemDataRole.UserRole
+_CHAPTER = Qt.ItemDataRole.UserRole + 1
+_CURRENT = Qt.ItemDataRole.AccessibleDescriptionRole
+
+
+def _contents_item(
+    parent: QTreeWidget | QTreeWidgetItem, title: str, *, summary: str = ""
+) -> QTreeWidgetItem:
+    item = QTreeWidgetItem(parent, [title])
+    item.setData(0, Qt.ItemDataRole.AccessibleTextRole, title)
+    item.setToolTip(0, f"{title}\n{summary}" if summary else title)
+    return item
+
+
+class _ContentsDelegate(QStyledItemDelegate):
+    def initStyleOption(
+        self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
+    ) -> None:
+        super().initStyleOption(option, index)
+        chapter = bool(index.data(_CHAPTER))
+        if chapter or index.data(_CURRENT):
+            option.font.setWeight(QFont.Weight.DemiBold)
+        # The uniform rows stay compact. Let Qt wrap a chapter only if two lines fit.
+        if chapter and option.rect.height() >= 2 * option.fontMetrics.lineSpacing() + 4:
+            option.features |= QStyleOptionViewItem.ViewItemFeature.WrapText
+
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionViewItem,
+        index: QModelIndex | QPersistentModelIndex,
+    ) -> None:
+        super().paint(painter, option, index)
+        if not index.data(_CURRENT):
+            return
+        tree = self.parent()
+        if not isinstance(tree, QTreeWidget):
+            return
+        colour = QColor(THEME_TOKENS[documentation_theme(tree)]["accent"])
+        rect = option.rect
+        painter.fillRect(rect.left(), rect.top() + 4, 2, rect.height() - 8, colour)
+
+
+class DocumentationContents(QTreeWidget):
+    """Browse or filter chapters without moving the guide until a destination is activated."""
+
+    open_requested = Signal(str)
+    match_count_changed = Signal(int)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("documentationContents")
+        self.setAccessibleName("Documentation contents")
+        self.setToolTip(
+            "Use the arrow keys to move through the contents and Enter to open an item."
+        )
+        self.setHeaderHidden(True)
+        self.setIndentation(16)
+        self.setUniformRowHeights(True)
+        self.setExpandsOnDoubleClick(False)
+        self.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setItemDelegate(_ContentsDelegate(self))
+        self.itemClicked.connect(self._activate)
+        self.itemExpanded.connect(self._remember_expansion)
+        self.itemCollapsed.connect(self._remember_expansion)
+        self._chapters: dict[str, QTreeWidgetItem] = {}
+        self._items: dict[str, QTreeWidgetItem] = {}
+        self._expanded: set[str] = {DOCUMENTATION_CHAPTERS[0][0]}
+        self._collapsed_sections: set[str] = set()
+        self._terms: tuple[str, ...] = ()
+        self._reading: QTreeWidgetItem | None = None
+        self._reading_section: QTreeWidgetItem | None = None
+
+    def populate(self, sections: tuple[DocumentationSection, ...]) -> None:
+        by_id = {section.section_id: section for section in sections}
+        for title, section_ids in DOCUMENTATION_CHAPTERS:
+            chapter = _contents_item(self, title)
+            chapter.setData(0, _CHAPTER, True)
+            self._chapters[title] = chapter
+            for section_id in section_ids:
+                section = by_id[section_id]
+                item = _contents_item(chapter, section.title, summary=section.summary)
+                item.setData(0, _ADDRESS, section_id)
+                self._items[section_id] = item
+                for heading in section.blocks:
+                    if not isinstance(heading, DocHeading) or not heading.anchor:
+                        continue
+                    child = _contents_item(item, heading.text)
+                    child.setData(0, _ADDRESS, heading.anchor)
+                    self._items[heading.anchor] = child
+        self.mark_reading(sections[0].section_id, select=True)
+
+    def mark_reading(self, address: str, *, select: bool = False) -> None:
+        # Addresses name sections and headings, each under a chapter.
+        item = self._items[address]
+        parent = item.parent()
+        section = item if parent.data(0, _CHAPTER) else parent
+        chapter = section.parent()
+        section_changed = section is not self._reading_section
+        if self._reading is not item:
+            if self._reading is not None:
+                self._reading.setData(0, _CURRENT, None)
+            item.setData(0, _CURRENT, "Currently reading")
+            self._reading = item
+            self._reading_section = section
+
+        if select or section_changed:
+            self._expanded.add(chapter.text(0))
+            if select and item is not section:
+                self._collapsed_sections.discard(section.data(0, _ADDRESS))
+            self._apply_visibility()
+        if select and not item.isHidden():
+            self.setCurrentItem(item)
+        if (select or section_changed) and not item.isHidden():
+            self.scrollToItem(item)
+
+    def filter(self, text: str) -> None:
+        terms = tuple(text.casefold().split())
+        if terms == self._terms:
+            return
+        self._terms = terms
+        self._apply_visibility()
+
+    def _matches(self, text: str) -> bool:
+        normalized = text.casefold()
+        return all(term in normalized for term in self._terms)
+
+    def _apply_visibility(self) -> None:
+        filtering = bool(self._terms)
+        count = 0
+        with QSignalBlocker(self):
+            for title, chapter in self._chapters.items():
+                chapter_matches = filtering and self._matches(title)
+                visible_sections = 0
+                for row in range(chapter.childCount()):
+                    section = chapter.child(row)
+                    own_headings = section is self._reading_section
+                    title_matches = chapter_matches or self._matches(section.text(0))
+                    visible_headings = 0
+                    for index in range(section.childCount()):
+                        heading = section.child(index)
+                        show = (own_headings and title_matches) or (
+                            filtering and self._matches(heading.text(0))
+                        )
+                        heading.setHidden(not show)
+                        visible_headings += show
+                    visible = title_matches or visible_headings > 0
+                    section.setHidden(not visible)
+                    section.setChildIndicatorPolicy(
+                        QTreeWidgetItem.ChildIndicatorPolicy.ShowIndicator
+                        if visible_headings
+                        else QTreeWidgetItem.ChildIndicatorPolicy.DontShowIndicator
+                    )
+                    section.setExpanded(
+                        visible_headings > 0
+                        and (filtering or section.data(0, _ADDRESS) not in self._collapsed_sections)
+                    )
+                    visible_sections += visible
+                chapter.setHidden(visible_sections == 0)
+                chapter.setExpanded(
+                    bool(visible_sections) if filtering else title in self._expanded
+                )
+                count += visible_sections
+        self.match_count_changed.emit(count)
+
+    def _remember_expansion(self, item: QTreeWidgetItem) -> None:
+        if self._terms:
+            return
+        if item.data(0, _CHAPTER):
+            if item.isExpanded():
+                self._expanded.add(item.text(0))
+            else:
+                self._expanded.discard(item.text(0))
+        elif item is self._reading_section:
+            address = item.data(0, _ADDRESS)
+            if item.isExpanded():
+                self._collapsed_sections.discard(address)
+            else:
+                self._collapsed_sections.add(address)
+
+    def _activate(self, item: QTreeWidgetItem, _column: int = 0) -> None:
+        if item.data(0, _CHAPTER):
+            item.setExpanded(not item.isExpanded())
+        else:
+            address = item.data(0, _ADDRESS)
+            if isinstance(address, str):
+                self.open_requested.emit(address)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        item = self.currentItem()
+        if item is not None and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._activate(item)
+        else:
+            super().keyPressEvent(event)

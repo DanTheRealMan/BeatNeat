@@ -1,0 +1,641 @@
+"""Read-only facts the desktop's Home shows (0.8.4 part B).
+
+Two reads: the library's size (current tracks, albums, artists and the last completed scan) and
+the newest terminal events of the transaction journals the desktop can undo (managed tag and path
+Applies, batches, cover embeds, filename renames and recoverable removals, with their Undos).
+
+Both are bounded and indexed: the counts read one table once, and each journal is read newest
+first through its ``(event_type, sequence)`` index with a limit, extracting only the few payload
+fields a summary needs (a payload can hold a 64 KiB manifest). Nothing here writes.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from functools import partial
+from typing import Any, Final, Literal
+
+from sqlalchemy import Select, and_, case, func, literal, select, text
+from sqlalchemy.orm import Session
+
+from beatneat.application.gui_yield import pause_for_gui
+from beatneat.db.models import (
+    ArtworkTransactionEventModel,
+    BulkFileTransactionEventModel,
+    DuplicateRecoveryEventModel,
+    FilenameRenameEventModel,
+    FileTransactionEventModel,
+    InventoryRecordModel,
+    ScanJobModel,
+)
+from beatneat.db.review_execution_repository import grouped_metadata_decision
+from beatneat.db.undo_eligibility import (
+    COMMITTED_APPLY_EVENTS,
+    newest_undoable_sequence,
+)
+from beatneat.db.undo_eligibility import (
+    JournalHead as JournalEventHead,
+)
+
+JournalName = Literal["file", "bulk", "artwork", "filename", "recovery"]
+
+# The terminal events that mean an Apply or an Undo took effect.
+_COMMITTED: Final = ("COMMITTED", "RECOVERED_COMMITTED")
+_COMPLETED: Final = ("COMPLETED",)
+MAX_JOURNAL_HEADS: Final = 1000
+# Rows of a journal read at a time while looking for the Apply its Undo would reverse.
+_UNDO_WALK_PAGE: Final = 500
+
+
+@dataclass(frozen=True, slots=True)
+class _UndoRule:
+    """Which Apply a journal's Undo reverses: each store's ``latest_undoable_apply`` rule."""
+
+    model: Any
+    table: str
+    apply_kind: str
+    undo_kind: str
+    apply_events: frozenset[str]
+    # The latest events of an Undo that leave its Apply undoable again (a failed claim);
+    # None: only a committed Undo consumes its Apply (filename renames).
+    failed_undo_events: frozenset[str] | None
+
+    def consumes(self, event_type: str) -> bool:
+        if self.failed_undo_events is None:
+            return event_type == "COMMITTED"
+        return event_type not in self.failed_undo_events
+
+
+# The rules of ``FileTransactionEventStore``, ``BulkFileTransactionEventStore``,
+# ``ArtworkTransactionEventStore`` and ``FilenameRenameEventStore.latest_undoable_apply``
+# (their tests pin both sides to the same answer).
+_UNDO_RULES: Final[dict[str, _UndoRule]] = {
+    "file": _UndoRule(
+        FileTransactionEventModel,
+        "file_transaction_events",
+        "file_apply",
+        "file_undo",
+        COMMITTED_APPLY_EVENTS,
+        frozenset({"ABORTED", "ROLLED_BACK", "RECOVERED_NOT_PROMOTED"}),
+    ),
+    "bulk": _UndoRule(
+        BulkFileTransactionEventModel,
+        "bulk_file_transaction_events",
+        "bulk_file_apply",
+        "bulk_file_undo",
+        COMMITTED_APPLY_EVENTS,
+        frozenset({"ROLLED_BACK", "RECOVERED_ROLLED_BACK"}),
+    ),
+    "artwork": _UndoRule(
+        ArtworkTransactionEventModel,
+        "artwork_transaction_events",
+        "artwork_apply",
+        "artwork_undo",
+        COMMITTED_APPLY_EVENTS,
+        frozenset({"ABORTED", "ROLLED_BACK", "RECOVERED_NOT_PROMOTED"}),
+    ),
+    "filename": _UndoRule(
+        FilenameRenameEventModel,
+        "filename_rename_events",
+        "filename_apply",
+        "filename_undo",
+        frozenset({"COMMITTED"}),
+        None,
+    ),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class LibraryStatusCounts:
+    """The library's size as Home's status line shows it."""
+
+    tracks: int
+    albums: int
+    artists: int
+    last_scan_at: datetime | None
+    size_bytes: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class JournalHead:
+    """One terminal event of a journal, with the payload fields a summary needs."""
+
+    journal: JournalName
+    sequence: int
+    operation_id: str
+    parent_operation_id: str | None
+    transaction_kind: str
+    occurred_at: datetime
+    # A file event's source and target, a cover's or removal's source path.
+    source: str | None = None
+    target: str | None = None
+    # A batch's or rename's member count.
+    member_count: int | None = None
+    # 0.8.9 (Activity): a file event's written values, from its manifest, when asked for
+    # (``journal_heads(written_values=True)``) and the manifest is valid JSON: the decision
+    # that authorized the write and the title, artist and album it wrote.
+    written: tuple[str | None, str | None, str | None, str | None] | None = None
+    # 0.8.67 (Activity): where a file write keeps its original, asked for with ``written``.
+    backup: str | None = None
+    removal_batch: str | None = None
+
+
+class HomeOverviewRepository:
+    """Bounded read-only queries for the desktop's Home."""
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+
+    def library_status(self) -> LibraryStatusCounts:
+        """Current tracks, distinct albums and artists, and the last completed scan."""
+
+        record = InventoryRecordModel
+        current = and_(
+            record.status != "unavailable",
+            ~record.filename.startswith(".", autoescape=True),
+        )
+        # An album is an album artist (else the track artist) and an album title; an artist is
+        # the album artist, else the track artist. Case-insensitive, trimmed, never empty.
+        artist_key = func.lower(
+            func.coalesce(
+                func.nullif(func.trim(record.album_artist), ""),
+                func.nullif(func.trim(record.artist), ""),
+            )
+        )
+        album_key = func.lower(func.nullif(func.trim(record.album), ""))
+        tracks, size_bytes, artists = self._session.execute(
+            select(
+                func.count(record.id),
+                func.coalesce(func.sum(record.size_bytes), 0),
+                func.count(func.distinct(artist_key)),
+            ).where(current)
+        ).one()
+        albums_subquery = (
+            select(func.coalesce(artist_key, literal("")).label("artist"), album_key.label("album"))
+            .where(current, album_key.is_not(None))
+            .distinct()
+            .subquery()
+        )
+        albums = self._session.scalar(select(func.count()).select_from(albums_subquery)) or 0
+        last_scan = self._session.scalar(
+            select(func.max(ScanJobModel.finished_at)).where(ScanJobModel.status == "completed")
+        )
+        return LibraryStatusCounts(
+            tracks=int(tracks),
+            albums=int(albums),
+            artists=int(artists),
+            last_scan_at=_aware(last_scan),
+            size_bytes=int(size_bytes),
+        )
+
+    def journal_heads(
+        self,
+        *,
+        limit: int = 200,
+        written_values: bool = False,
+        include_boundary: bool = False,
+        newest_file_sequence: int | None = None,
+    ) -> tuple[JournalHead, ...]:
+        """The newest ``limit`` terminal events of each undoable journal, newest first each.
+
+        ``written_values`` (Activity) also reads each file event's written values (``written``)
+        from the same rows, so the rows need not be read again by operation.
+        With `include_boundary`, also read one older event per journal when available.
+        ``newest_file_sequence`` leaves out the file events after it: the journal as it stood
+        when a row's newest song was written (a Review Undo that goes on).
+        """
+
+        if isinstance(limit, bool) or not 1 <= limit <= MAX_JOURNAL_HEADS:
+            raise ValueError(f"Journal head limit must be between 1 and {MAX_JOURNAL_HEADS}.")
+        limit += int(include_boundary)
+        heads: list[JournalHead] = []
+        heads.extend(
+            self._file_heads(limit, written_values=written_values, through=newest_file_sequence)
+        )
+        heads.extend(self._bulk_heads(limit))
+        heads.extend(self._artwork_heads(limit))
+        heads.extend(self._filename_heads(limit))
+        heads.extend(self._recovery_heads(limit))
+        return tuple(heads)
+
+    def file_write_sequence(self, operation_id: str) -> int | None:
+        """Where in its journal this file write was committed."""
+
+        model = FileTransactionEventModel
+        return self._session.scalar(
+            select(func.max(model.sequence)).where(
+                model.operation_id == operation_id,
+                model.event_type.in_(_COMMITTED),
+                model.transaction_kind == "file_apply",
+            )
+        )
+
+    def undo_targets(self) -> dict[str, str]:
+        """Per journal, the Apply its latest Undo would reverse (``latest_undo_targets``).
+
+        0.8.9 (Activity and Tools): walked from the newest event back, a page at a time,
+        stopping at the answer (``undo_eligibility.newest_undoable_sequence``); reading
+        five columns of every event of four journals took 7 s on a production database.
+        """
+
+        targets: dict[str, str] = {}
+        for journal in _UNDO_RULES:
+            found = self._newest_undoable(journal)
+            if found is not None:
+                targets[journal] = found[1]
+        return targets
+
+    def undoable_sequence(self, journal: str) -> int | None:
+        """The sequence of the event of the Apply ``journal``'s Undo would reverse, else None.
+
+        0.8.33: each store's ``latest_undoable_apply`` reads it this way (newest first, a page at
+        a time, stopping at the answer) instead of five columns of every event: the desktop's
+        restart-safe Undo read all 1.29 million file events at each start, and its Python held
+        the GIL from the window for minutes.
+        """
+
+        found = self._newest_undoable(journal)
+        return None if found is None else found[0]
+
+    def _newest_undoable(self, journal: str) -> tuple[int, str] | None:
+        rule = _UNDO_RULES[journal]
+        operations: dict[int, str] = {}
+        sequence = newest_undoable_sequence(
+            self._remembered(self._newest_events(rule.model), operations),
+            apply_kind=rule.apply_kind,
+            undo_kind=rule.undo_kind,
+            apply_events=rule.apply_events,
+            undo_consumes=rule.consumes,
+            consuming_undo_elsewhere=partial(self._consuming_undo, rule),
+        )
+        return None if sequence is None else (sequence, operations[sequence])
+
+    @staticmethod
+    def _remembered(
+        rows: Iterator[JournalEventHead], operations: dict[int, str]
+    ) -> Iterator[JournalEventHead]:
+        for row in rows:
+            operations[row[0]] = row[1]
+            yield row
+
+    def _newest_events(self, model: Any) -> Iterator[JournalEventHead]:
+        cursor: int | None = None
+        while True:
+            statement = select(
+                model.sequence,
+                model.operation_id,
+                model.parent_operation_id,
+                model.transaction_kind,
+                model.event_type,
+            )
+            if model is FileTransactionEventModel:
+                statement = statement.where(~grouped_metadata_decision(model.manifest_decision_id))
+            if cursor is not None:
+                statement = statement.where(model.sequence < cursor)
+            rows = self._session.execute(
+                statement.order_by(model.sequence.desc()).limit(_UNDO_WALK_PAGE)
+            ).all()
+            if not rows:
+                return
+            if cursor is not None:
+                # 0.8.33: a long walk (a background read) lets the GUI thread take the GIL
+                # between pages. 0.8.34 (part SB): it pauses while the GUI thread is busy.
+                pause_for_gui()
+            for sequence, operation, parent, kind, event_type in rows:
+                yield (
+                    int(sequence),
+                    str(operation),
+                    None if parent is None else str(parent),
+                    str(kind),
+                    str(event_type),
+                )
+            cursor = int(rows[-1][0])
+
+    def _consuming_undo(self, rule: _UndoRule, operation: str) -> bool:
+        """Whether an Undo whose latest event consumes ``operation`` exists in the journal.
+
+        The Undo kind is a literal, so SQLite proves the partial index
+        ``ix_<journal>_event_undo_parent`` where there is one (files and covers).
+        """
+
+        latest: dict[str, tuple[int, str]] = {}
+        for undo, sequence, event_type in self._session.execute(
+            text(
+                f"SELECT operation_id, sequence, event_type FROM {rule.table} "  # nosec B608
+                f"WHERE parent_operation_id = :operation AND transaction_kind = '{rule.undo_kind}'"
+            ),
+            {"operation": operation},
+        ):
+            known = latest.get(str(undo))
+            if known is None or int(sequence) > known[0]:
+                latest[str(undo)] = (int(sequence), str(event_type))
+        return any(rule.consumes(event_type) for _sequence, event_type in latest.values())
+
+    def bulk_member_operation_ids(self, operation_ids: tuple[str, ...]) -> dict[str, list[str]]:
+        """Each batch's member file operations, from its intent (a later event shares them)."""
+
+        if not operation_ids:
+            return {}
+        model = BulkFileTransactionEventModel
+        rows = self._session.execute(
+            select(
+                model.operation_id,
+                func.json_extract(model.payload_document, "$.member_operation_ids"),
+            ).where(
+                model.operation_id.in_(operation_ids),
+                # Not an index term: the walk must be by operation (``activity_repository``).
+                model.event_type.concat("") == "INTENT_RECORDED",
+            )
+        )
+        members: dict[str, list[str]] = {}
+        for operation_id, document in rows:
+            members[str(operation_id)] = _string_list(document)
+        return members
+
+    def _newest(
+        self, model: Any, statement: Select[Any], event_types: tuple[str, ...], limit: int
+    ) -> list[Any]:
+        """The newest ``limit`` rows of ``statement`` among events of ``event_types``.
+
+        One indexed walk per event type (``(event_type, sequence)`` newest first, stopping at the
+        limit): an ``IN`` over the types would make SQLite read and sort every matching event,
+        payload extractions included, before the limit applies.
+        """
+
+        rows: list[Any] = []
+        for event_type in event_types:
+            rows.extend(
+                self._session.execute(
+                    statement.where(model.event_type == event_type)
+                    .order_by(model.sequence.desc())
+                    .limit(limit)
+                )
+            )
+        rows.sort(key=lambda row: int(row[0]), reverse=True)
+        return rows[:limit]
+
+    def _file_heads(
+        self, limit: int, *, written_values: bool = False, through: int | None = None
+    ) -> list[JournalHead]:
+        """0.8.37 (part SC): each head's payload is decoded once. The payload is compressed
+        (0.8.31) and every reference to it in a statement inflated it again, seven times a head
+        for Activity's written values (2,000 heads a read); the newest heads of each event type
+        are now taken with their payload in a materialized step and the fields read from that,
+        with the same expressions, so every value is the one before."""
+
+        model = FileTransactionEventModel
+        rows: list[Any] = []
+        for event_type in _COMMITTED:
+            newest = (
+                select(
+                    model.sequence,
+                    model.operation_id,
+                    model.parent_operation_id,
+                    model.transaction_kind,
+                    model.occurred_at,
+                    model.payload_document.label("document"),
+                )
+                .where(
+                    model.event_type == event_type,
+                    *(() if through is None else (model.sequence <= through,)),
+                )
+                .order_by(model.sequence.desc())
+                .limit(limit)
+                .cte(f"newest_{event_type.lower()}")
+                .prefix_with("MATERIALIZED")
+            )
+            document = newest.c.document
+            manifest = func.json_extract(document, "$.manifest_document")
+            valid = func.json_valid(manifest)
+            written = (
+                [
+                    valid,
+                    *(
+                        case((valid == 1, func.json_extract(manifest, path)), else_=None)
+                        for path in (
+                            "$.decision_id",
+                            "$.managed_values.title",
+                            "$.managed_values.artist",
+                            "$.managed_values.album",
+                        )
+                    ),
+                    func.json_extract(document, "$.backup"),
+                ]
+                if written_values
+                else []
+            )
+            rows.extend(
+                self._session.execute(
+                    select(
+                        newest.c.sequence,
+                        newest.c.operation_id,
+                        newest.c.parent_operation_id,
+                        newest.c.transaction_kind,
+                        newest.c.occurred_at,
+                        func.json_extract(document, "$.source"),
+                        func.json_extract(document, "$.target"),
+                        *written,
+                    ).order_by(newest.c.sequence.desc())
+                )
+            )
+        rows.sort(key=lambda row: int(row[0]), reverse=True)
+        rows = rows[:limit]
+        return [
+            JournalHead(
+                journal="file",
+                sequence=int(row[0]),
+                operation_id=str(row[1]),
+                parent_operation_id=_text(row[2]),
+                transaction_kind=str(row[3]),
+                occurred_at=_required_time(row[4]),
+                source=_text(row[5]),
+                target=_text(row[6]),
+                written=(
+                    (_text(row[8]), _text(row[9]), _text(row[10]), _text(row[11]))
+                    if written_values and row[7] == 1
+                    else None
+                ),
+                backup=_text(row[12]) if written_values else None,
+            )
+            for row in rows
+        ]
+
+    def _bulk_heads(self, limit: int) -> list[JournalHead]:
+        model = BulkFileTransactionEventModel
+        rows = self._newest(
+            model,
+            select(
+                model.sequence,
+                model.operation_id,
+                model.parent_operation_id,
+                model.transaction_kind,
+                model.occurred_at,
+                func.json_extract(model.payload_document, "$.member_count"),
+            ),
+            _COMMITTED,
+            limit,
+        )
+        return [
+            JournalHead(
+                journal="bulk",
+                sequence=int(sequence),
+                operation_id=str(operation_id),
+                parent_operation_id=_text(parent),
+                transaction_kind=str(kind),
+                occurred_at=_required_time(occurred_at),
+                member_count=_count(member_count),
+            )
+            for sequence, operation_id, parent, kind, occurred_at, member_count in rows
+        ]
+
+    def _artwork_heads(self, limit: int) -> list[JournalHead]:
+        model = ArtworkTransactionEventModel
+        rows = self._newest(
+            model,
+            select(
+                model.sequence,
+                model.operation_id,
+                model.parent_operation_id,
+                model.transaction_kind,
+                model.occurred_at,
+                func.json_extract(model.payload_document, "$.source_path"),
+            ),
+            _COMMITTED,
+            limit,
+        )
+        return [
+            JournalHead(
+                journal="artwork",
+                sequence=int(sequence),
+                operation_id=str(operation_id),
+                parent_operation_id=_text(parent),
+                transaction_kind=str(kind),
+                occurred_at=_required_time(occurred_at),
+                source=_text(source),
+            )
+            for sequence, operation_id, parent, kind, occurred_at, source in rows
+        ]
+
+    def _filename_heads(self, limit: int) -> list[JournalHead]:
+        model = FilenameRenameEventModel
+        rows = self._newest(
+            model,
+            select(
+                model.sequence,
+                model.operation_id,
+                model.parent_operation_id,
+                model.transaction_kind,
+                model.occurred_at,
+                func.json_extract(model.payload_document, "$.member_count"),
+            ),
+            ("COMMITTED",),
+            limit,
+        )
+        return [
+            JournalHead(
+                journal="filename",
+                sequence=int(sequence),
+                operation_id=str(operation_id),
+                parent_operation_id=_text(parent),
+                transaction_kind=str(kind),
+                occurred_at=_required_time(occurred_at),
+                member_count=_count(member_count),
+            )
+            for sequence, operation_id, parent, kind, occurred_at, member_count in rows
+        ]
+
+    def _recovery_heads(self, limit: int) -> list[JournalHead]:
+        model = DuplicateRecoveryEventModel
+        # Folder-art quarantines are their own kind of batch (History lists them apart); Home
+        # summarizes the duplicate and Library removals and their restores.
+        folder_art = func.coalesce(
+            func.json_extract(model.payload_document, "$.details.artifact"), literal("")
+        )
+        rows = self._newest(
+            model,
+            select(
+                model.sequence,
+                model.operation_id,
+                model.transaction_kind,
+                model.occurred_at,
+                func.json_extract(model.payload_document, "$.source_path"),
+                func.json_extract(model.payload_document, "$.details.parent_operation_id"),
+                func.json_extract(model.payload_document, "$.details.batch_operation_id"),
+                case((folder_art == "folder_art", literal(1)), else_=literal(0)),
+            ),
+            _COMPLETED,
+            limit,
+        )
+        return [
+            JournalHead(
+                journal="recovery",
+                sequence=int(sequence),
+                operation_id=str(operation_id),
+                parent_operation_id=_text(parent),
+                transaction_kind="folder_art_remove" if is_folder_art else str(kind),
+                occurred_at=_required_time(occurred_at),
+                source=_text(source),
+                removal_batch=_text(batch) if kind == "duplicate_remove" else None,
+            )
+            for (
+                sequence,
+                operation_id,
+                kind,
+                occurred_at,
+                source,
+                parent,
+                batch,
+                is_folder_art,
+            ) in rows
+        ]
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def _required_time(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    if isinstance(value, str):
+        parsed = datetime.fromisoformat(value)
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    raise ValueError("A journal event has no timestamp.")
+
+
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _count(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return None
+
+
+def _string_list(document: Any) -> list[str]:
+    if not isinstance(document, str):
+        return []
+    try:
+        values = json.loads(document)
+    except ValueError:
+        return []
+    return [value for value in values if isinstance(value, str)] if isinstance(values, list) else []
+
+
+__all__ = [
+    "MAX_JOURNAL_HEADS",
+    "HomeOverviewRepository",
+    "JournalHead",
+    "JournalName",
+    "LibraryStatusCounts",
+]
