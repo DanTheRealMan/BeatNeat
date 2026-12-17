@@ -606,9 +606,8 @@ genre (`no_genre`; junk genres count as none). All three are read-only and on ev
   only play, stop, pause and resume tracks, read the player, link tracks to Plex and read status;
   anything else is refused.
 - The token file locations (`automation_token_file`, `automation_playback_token_file`) default to
-  the selected application folder. A new Windows library uses `%LOCALAPPDATA%\DanTheRealMan\BeatNeat`.
-  An existing one may use `%LOCALAPPDATA%\DanTheRealMan\MP3 Cleaner`. Check the location in
-  **Settings > Automation > Automation access**.
+  the selected application folder, normally `%LOCALAPPDATA%\DanTheRealMan\BeatNeat` on Windows.
+  Check the location in **Settings > Automation > Automation access**.
 - The playback bridge (`beatneat automation mcp --client`, or
   `beatneat automation playback-bridge --install`) plays tracks through the running server and
   waits up to the **Bridge retry window** (`automation_client_retry_seconds`, 45 s) while the server

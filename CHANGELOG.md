@@ -82,11 +82,11 @@ lose playlist entries, play counts or favourites. Full Auto leaves those songs f
 Review by default. You can also connect your AcoustID account in a browser and
 check the health of the local server from the icon beside the clock.
 
-**Before you update**, [check your commands and setting names](docs/beatneat-upgrade.md#commands-and-ai-apps).
+**Before you update**, [check your commands and setting names](docs/beatneat-upgrade.md).
 Earlier commands and MCP resource addresses have retired. Back up the database,
 stop the server and close the icon, desktop and AI helpers. Update the desktop
 and server together. If you use 0.8.67 or earlier, follow the
-[upgrade steps](docs/beatneat-upgrade.md#updating-from-0867-or-earlier).
+[upgrade steps](docs/beatneat-upgrade.md).
 
 **Upgrade facts.** No database migration. The schema stays at 154 revisions and
 the settings profile at v108. The new Full Auto choice stays on this computer.

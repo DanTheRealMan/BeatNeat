@@ -67,14 +67,6 @@ flowchart LR
 Open **Settings > AI providers > AI apps** and tick the app. Setup shows the same list on its
 **AI apps** page. No key is needed.
 
-An app that starts the removed command cannot connect. The desktop offers
-**Review earlier commands…** once after the update. Either page also offers
-the review while an earlier full-server command remains. Check the proposed change and choose **Change command now**.
-This changes the command immediately, even if you cancel setup. The server keeps its
-name, options and permissions. Restart your AI app to use the new command. See the
-[upgrade guide](beatneat-upgrade.md#commands-and-ai-apps) for personal scripts and
-playback connections.
-
 | App | Afterwards |
 |---|---|
 | Claude Code | Start a new session in it |
@@ -907,9 +899,7 @@ beatneat launch-uat --root D:\Sandbox\mp3-cleaner-uat-practice
 ### Use the HTTP API from any language
 
 The same operations over a local, token-protected API; its interactive documentation is at
-`http://127.0.0.1:8765/docs`. If your library still uses its
-[old folder](beatneat-upgrade.md#what-stays-where-it-is), replace `BeatNeat` in the path
-with that folder name.
+`http://127.0.0.1:8765/docs`.
 
 ```powershell
 $token = Get-Content "$env:LOCALAPPDATA\DanTheRealMan\BeatNeat\automation-api-token.txt"

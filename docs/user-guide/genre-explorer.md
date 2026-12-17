@@ -428,9 +428,8 @@ If the computer stops during that first copy, open BeatNeat again. It checks the
 file it recorded, removes only a copy it can verify and tries again if the library still
 needs the plays.
 
-**Move** and **Move back** take the plays with the library. **Back up first** includes the
-plays file in the folder backup. The regular database backup and restore cover only the
-library database. Restoring that database leaves the plays file as it is.
+The regular database backup and restore cover only the library database. Restoring that
+database leaves the plays file as it is.
 
 ### If the copy is damaged
 

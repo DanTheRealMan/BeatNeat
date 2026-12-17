@@ -363,6 +363,14 @@ def _second_track(manager: Any, tmp_path: Path) -> tuple[Any, Any, str]:
     return runs, research, run_id
 
 
+def _last_finished(runs: Any) -> dict[str, Any]:
+    """Activity's last finished run. A run's end reaches Activity just after the run's waiters
+    wake, so a slow machine (GitHub's hosted runner) can read it a moment early: wait for it."""
+
+    assert _until(lambda: runs._activity.snapshot()["last_finished"] is not None)
+    return runs._activity.snapshot()["last_finished"]  # type: ignore[no-any-return]
+
+
 def _paused(runs: Any, research: Any, run_id: str) -> dict[str, Any]:
     research.gate.set()
     assert runs.wait_live(run_id, 10.0)
@@ -639,7 +647,7 @@ def test_activity_says_a_users_pause_of_a_scheduled_run_waits_for_them(
     else:
         runs.pause(run_id, origin="schedule_window")
     _paused(runs, research, run_id)
-    last = runs._activity.snapshot()["last_finished"]
+    last = _last_finished(runs)
     assert last["outcome"] == "paused"
     assert last.get("note") == (USER_PAUSE_NOTE if by_user else None)
 
@@ -743,7 +751,7 @@ def test_activity_reads_the_users_hold_from_the_run(manager: Any, tmp_path: Path
     assert _until(lambda: len(research.reached) == 2)
     runs.pause(run_id, origin="schedule_disabled")
     _paused(runs, research, run_id)
-    assert runs._activity.snapshot()["last_finished"].get("note") is None
+    assert _last_finished(runs).get("note") is None
     # A Pause of the user's after the schedule's: Activity says so, read from the run.
     assert runs.pause(run_id)["outcome"] == "paused_by_you"
     assert runs._activity.snapshot()["last_finished"].get("note") == USER_PAUSE_NOTE

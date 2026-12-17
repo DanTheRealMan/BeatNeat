@@ -42,8 +42,8 @@ Review decisions.
 > Inventory and History records contain absolute paths to your music files, and absolute paths can
 > reveal user names, folder names and how a library is arranged. History is deliberately
 > immutable, and there is no selective deletion or redaction workflow. Back up and protect the
-> application data folder as private local data. A new Windows library uses
-> `%LOCALAPPDATA%\DanTheRealMan\BeatNeat`. An existing one may use `%LOCALAPPDATA%\DanTheRealMan\MP3 Cleaner`.
+> application data folder as private local data. On Windows it is normally
+> `%LOCALAPPDATA%\DanTheRealMan\BeatNeat`.
 
 - **Diagnostics.** Diagnostic commands report sanitized status and the supported schema revision
   only. They do not print the database path, source paths, cache payloads or credentials, and they

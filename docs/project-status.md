@@ -2,8 +2,9 @@
 
 This page describes the features implemented for BeatNeat 0.9.0 beta, their
 [known limitations](project-status/known-limitations.md) and the work still planned.
-For installation, see [Upgrading to BeatNeat](beatneat-upgrade.md). For earlier versions,
-see the [changelog](../CHANGELOG.md).
+For installation, see the [quick start](user-guide.md#quick-start). For updates, see
+[Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
+[changelog](../CHANGELOG.md).
 
 Back to the [documentation index](README.md).
 
@@ -133,17 +134,17 @@ flowchart LR
 - [Check earlier failures](user-guide/activity-undo-and-recovery.md#check-earlier-failures)
   in Activity to see which files match the recorded evidence. The check leaves
   your music and the original records alone.
-- [Check your commands and setting names](beatneat-upgrade.md#commands-and-ai-apps)
-  before upgrading. Windows setup can repair a missing Installed apps entry.
+- Check your commands and setting names before upgrading. Windows setup can repair a
+  missing Installed apps entry.
 
 ### Changes in 0.8.68
 
 - The optional [status icon](user-guide/automation-server.md#see-what-is-running)
   shows the local server and the job in progress. You can wait for the job to finish
   or pause it at a safe point before stopping the server.
-- The desktop, installers and commands use the BeatNeat name. The
-  [upgrade guide](beatneat-upgrade.md) explains how to update from 0.8.67 and
-  change older commands. Windows setup checks for running programs before updating.
+- The desktop, installers and commands use the BeatNeat name. The upgrade guide explains
+  how to update from 0.8.67 and change older commands. Windows setup checks for running
+  programs before updating.
 - Preview new Kodi album pictures for one device together. Activity lets you
   [undo the group or one picture](user-guide/activity-undo-and-recovery.md#undo-album-pictures).
   If Kodi ignores `FOLDER.JPG`, BeatNeat can save a new `cover.jpg` beside it
@@ -159,9 +160,9 @@ flowchart LR
 ### Changes in 0.8.67
 
 - **Updating and moving.** An update leaves the library where it is. The desktop can
-  later offer to [move one library's data](beatneat-upgrade.md#move-your-librarys-data)
-  on the same drive. **Move back** returns the same library with later changes.
-  Going back to an older program requires a backup from before the update.
+  later offer to move one library's data on the same drive. **Move back** returns the
+  same library with later changes. Going back to an older program requires a backup from
+  before the update.
 - **Saved plays.** BeatNeat checks a copy of earlier Plex plays and keeps the original
   in the old cache. Both moves and **Back up first** include the
   [saved plays](user-guide/genre-explorer.md#moving-or-backing-up-the-plays).
@@ -612,7 +613,7 @@ Undo, faster file history checks and updates to the desktop and installers.
   diagnostic summaries with filters and a copy button. You can preview a report for
   help and save a new local text file.
 - **Earlier names.** Setup removes its verified old commands. BeatNeat checks old
-  settings before startup and offers to [review earlier AI commands](beatneat-upgrade.md#commands-and-ai-apps).
+  settings before startup and offers to review earlier AI commands.
   MCP clients use the current resource addresses.
 - **Media servers.** [Previews warn about playlist entries, play counts and favourites](user-guide/media-servers.md#before-a-song-moves-or-its-tags-change)
   in mapped Jellyfin and Emby folders. Full Auto leaves affected songs for Review by default.

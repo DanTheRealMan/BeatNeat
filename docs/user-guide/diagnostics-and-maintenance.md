@@ -53,11 +53,7 @@ Recycle Bin actions and backup pruning.
 (`diagnostics_enabled`, on by default) keeps `beatneat.jsonl` in the application's log folder
 (1 MiB, with three older files). It records the desktop's start and close, every workflow activity
 Activity records (operation, event, file and message) and the names of the settings each Save
-changed. Secret-looking fields are redacted.
-
-If you had an earlier version, you can still find `mp3-cleaner.jsonl` and its numbered
-copies in that folder. Each time the new log fills up, BeatNeat removes the oldest remaining
-copy from the earlier version. Crash reports never include the raw logs.
+changed. Secret-looking fields are redacted. Crash reports never include the raw logs.
 
 ## Responsiveness monitor
 
@@ -139,11 +135,6 @@ exceeds the timeout.
 
 ## Update checks
 
-**Updating from 0.8.67?** The earlier update checker cannot offer 0.8.68. Run the new Windows
-setup program, or start `install.ps1` or `install.sh` from the 0.8.68 archive. The earlier
-`mp3-cleaner-setup update` command refuses the new source before making changes.
-See [Updating from 0.8.67 or earlier](../beatneat-upgrade.md#updating-from-0867-or-earlier).
-
 BeatNeat checks GitHub for a newer release on its own, as
 **Settings > Updates and diagnostics > Updates > Update checks** (`update_check_schedule`) says:
 
@@ -172,7 +163,7 @@ BeatNeat checks GitHub for a newer release on its own, as
 
 When a check finds a newer release, a notice appears in the activity strip at the bottom of the
 window (select it to open the update controls), and **Open Release Page** opens the verified GitHub
-page.
+page. To install it, follow [Upgrading BeatNeat](../beatneat-upgrade.md).
 
 > [!IMPORTANT]
 > BeatNeat never downloads or installs an update automatically. A newer installer is offered only

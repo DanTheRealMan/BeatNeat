@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from unittest import TestCase
 
 from scripts.docs_site import search_records
@@ -108,15 +109,17 @@ Exact   spaces
         )
         assert "Read this." in records[0][3]
 
-    def test_upgrade_keeps_the_existing_recovery_folder_name(self) -> None:
+    def test_upgrade_covers_beatneat_updates_and_keeps_its_anchors(self) -> None:
+        # 0.9.0: the first public release. The page explains later updates, not the old name.
         path = "docs/beatneat-upgrade.md"
         pages = build_pages()
         body = render(path, pages[path], set(pages))
-        assert "MP3 Cleaner Recovery" in body
-        assert "BeatNeat Recovery" in body
-        assert "move-your-librarys-data" in audit_resources(body).ids
+        assert not re.search(r"mp3[\s_-]?cleaner", body, re.IGNORECASE)
+        assert "beatneat-setup update" in body
+        ids = audit_resources(body).ids
+        assert {"before-you-update", "going-back", "missing-from-installed-apps"} <= ids
         assert not compare(path, pages[path], body, set(pages))
-        changed = body.replace("MP3 Cleaner Recovery", "BeatNeat Recovery")
+        changed = body.replace("beatneat-setup update", "beatneat-setup install")
         assert compare(path, pages[path], changed, set(pages))
 
     def test_data_safety_preserves_existing_fragments(self) -> None:

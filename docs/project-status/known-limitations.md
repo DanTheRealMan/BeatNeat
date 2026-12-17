@@ -6,17 +6,11 @@ These limits affect what BeatNeat can verify, change or recover. Report unexpect
 behavior with the version, synthetic steps and the safety impact. Leave out personal
 paths, music, database contents and credentials.
 
-## Upgrading and moving the library
+## Upgrading
 
-Make a verified database backup **before updating**. [Move back](../beatneat-upgrade.md#move-your-librarys-data)
-returns the updated library to its old folder, with later changes intact. Going back to
-an older program version needs the earlier backup and loses changes made since then.
-
-Only the desktop can move a single, idle library between the two names on the same drive.
-The optional **Back up first** copy includes saved work, reviewed covers and
-[saved plays](../user-guide/genre-explorer.md#moving-or-backing-up-the-plays).
-An ordinary database backup covers the main database alone. If the folder backup stops,
-choose **Review incomplete move backups** in Settings to check the partial copy.
+Make a verified database backup **before updating**. [Going back](../beatneat-upgrade.md#going-back)
+to an older program version needs that backup and loses changes made since then.
+An ordinary database backup covers the main database alone.
 
 ## Library and file checks
 

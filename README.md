@@ -879,8 +879,7 @@ start BeatNeat creates its versioned application data, cache and log directories
 `platformdirs`, never beside your music) and upgrades its SQLite database to the current schema.
 
 > [!NOTE]
-> New guided installations on Windows use `%LOCALAPPDATA%\Programs\beatneat-app`. Existing
-> guided installations keep their program folder.
+> Guided installations on Windows use `%LOCALAPPDATA%\Programs\beatneat-app`.
 > See [upgrading and going back](docs/beatneat-upgrade.md).
 
 ### First run
@@ -962,9 +961,8 @@ assistant for each goal and gives command-line recipes.
 > [!WARNING]
 > The application database holds absolute file paths and an immutable transaction journal. Treat the
 > application data folder as private. On Windows that is normally under
-> `%LOCALAPPDATA%\DanTheRealMan\BeatNeat` on a fresh installation or
-> `%LOCALAPPDATA%\DanTheRealMan\MP3 Cleaner` on an existing one. Never attach
-> it, logs or real music files to an issue.
+> `%LOCALAPPDATA%\DanTheRealMan\BeatNeat`. Never attach it, logs or real music files to an
+> issue.
 
 See [Data safety](docs/data-safety.md),
 [Privacy](docs/privacy.md) and the

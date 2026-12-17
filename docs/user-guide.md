@@ -1,8 +1,6 @@
 # User guide
 
-Upgrading an existing library? Read [Upgrading to BeatNeat](beatneat-upgrade.md) first.
-You can [move your library's data](beatneat-upgrade.md#move-your-librarys-data) or
-move it back from **Settings > Updates and diagnostics > Diagnostics and maintenance**.
+Updating to a newer version? Read [Upgrading BeatNeat](beatneat-upgrade.md) first.
 
 Start with [one album](#quick-start). Scan the folder, compare the suggestions in
 Review and decide which changes to write. Each chapter below covers a different
@@ -43,10 +41,9 @@ for the CLI, HTTP API and MCP server.
 <details>
 <summary>Every topic in this guide</summary>
 
-- [Upgrading to BeatNeat](beatneat-upgrade.md)
-  - [Commands and AI apps](beatneat-upgrade.md#commands-and-ai-apps)
-    - [Review an AI app's command](beatneat-upgrade.md#review-an-ai-apps-command)
-  - [Move your library's data](beatneat-upgrade.md#move-your-librarys-data)
+- [Upgrading BeatNeat](beatneat-upgrade.md)
+  - [Before you update](beatneat-upgrade.md#before-you-update)
+  - [Going back](beatneat-upgrade.md#going-back)
 - [Quick start](#quick-start)
   - [Requirements](#requirements)
   - [Install with the guided installer](#install-with-the-guided-installer)
@@ -491,9 +488,6 @@ guided copy after validation.
 Start **BeatNeat setup** from the Start Menu, or run `beatneat-setup` from the install
 folder's `bin` (`beatneat-setup status` shows the installed version, its options, the tools'
 paths and who installed them, the shortcuts and the kept database backups).
-
-On Windows, use the [new source folder to update from 0.8.65](beatneat-upgrade.md#what-you-may-need-to-do).
-The old command can stop before it starts setup.
 
 Before updating, changing add-ons, repairing, rolling back or uninstalling, close the desktop
 app and the status icon, stop the server, close any AI app using BeatNeat's helper and let any

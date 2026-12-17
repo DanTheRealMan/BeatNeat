@@ -1,4 +1,4 @@
-"""The upgrade guide shows a real command preview without reading an AI app's settings."""
+"""The earlier-commands picture shows a sample command preview, never an AI app's settings."""
 
 from __future__ import annotations
 
@@ -36,15 +36,6 @@ def test_guide_previews_only_sample_commands(qapp: QApplication, tmp_path: Path)
     assert not list(tmp_path.iterdir())
     added = set(qapp.topLevelWidgets()) - existing
     assert not any(isinstance(window, EarlierCommands) for window in added)
-
-
-def test_upgrade_guide_shows_the_proposed_change_in_both_themes() -> None:
-    guide = (Path(__file__).parents[2] / "docs/beatneat-upgrade.md").read_text(encoding="utf-8")
-    section = guide.split("## Commands and AI apps", 1)[1].split("\n## ", 1)[0]
-    assert 'srcset="images/earlier-commands-midnight.png"' in section
-    assert 'src="images/earlier-commands-daylight.png"' in section
-    assert 'alt="Claude app' in section
-    assert "mp3-cleaner.exe" in section and "beatneat.exe" in section
 
 
 def test_desktop_checks_on_worker_and_review_opens_only_after_a_click(

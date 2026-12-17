@@ -20,7 +20,6 @@ Use `APP_NAME` for display. Use `platform_paths` for the versioned library and i
 Setup and the application share the standard-library selector in `data_folders.py`. The
 reader lock spans selection through shutdown. Verify Windows paths on the open files and
 an exclusive probe. A saved folder decision applies only to coexisting libraries.
-See [the upgrade notes](beatneat-upgrade.md) for the user-visible rules.
 
 The exported playback client includes the same bounded parser from `file_locations.py`.
 For a choice between libraries, the selector opens a live or interrupted WAL read-only,

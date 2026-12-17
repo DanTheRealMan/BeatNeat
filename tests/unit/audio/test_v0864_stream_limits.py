@@ -177,10 +177,14 @@ def test_a_stream_walked_in_part_excuses_no_checksum() -> None:
 @pytest.mark.parametrize(("begin", "used", "breaks"), [(0, 8, False), (2, 24, True)])
 # GitHub's hosted runner (2 physical cores, branch coverage) took 134 s, near the 180 s limit.
 @pytest.mark.timeout(600)
-def test_the_walk_keeps_no_more_for_a_long_stream(begin: int, used: int, breaks: bool) -> None:
+def test_the_walk_keeps_no_more_for_a_long_stream(
+    monkeypatch: pytest.MonkeyPatch, begin: int, used: int, breaks: bool
+) -> None:
     """The densest frames there are, without and with a break at (nearly) every one: 8 times the
     frames take the same memory (the first version took about 11 bytes for each byte of input)."""
 
+    # Memory is measured here, not time: under coverage a slow runner passed the 120 s walk limit.
+    monkeypatch.setattr(walk, "MAX_WALK_SECONDS", 3600.0)
     peaks = []
     for count in (20_000, 160_000):
         source = _Repeated(_dense_frame(begin, used), count)

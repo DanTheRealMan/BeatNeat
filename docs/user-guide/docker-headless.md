@@ -32,11 +32,6 @@ user-only access files. Provider features need their own supported credential se
 
 ## Choose a mode
 
-**Updating an existing container?** Keep your previous Compose project name after `-p`
-(for example, `mp3-cleaner-headless`) so Compose reuses the same state and recovery volumes.
-The image now installs under `/opt/beatneat`. The data mount, user ID and group ID stay the
-same. Use `BEATNEAT_ADDONS` to select add-ons for the image build.
-
 Set `BEATNEAT_LIBRARY_DIR` in your shell to the absolute path of the folder to mount.
 Run these examples from the checkout. For a one-off CLI call or stdio MCP, stop any API server
 using that Compose project's state first. A client that uses stdio must keep the process's stdin
