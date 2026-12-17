@@ -640,6 +640,17 @@ release. A request for free code signing follows the first public release.
   frames and damage beyond the checksum field.
 - **Full Auto.** Add confirmation for companion destinations first determined during
   processing. Consider other companion types such as `.cue`.
+- **Silence at the start and end of songs** (owner, 16 December 2026). Find long silence
+  before the music starts and after it ends, and offer to remove it. Detection builds on the
+  audio check, which already finds runs of digital silence inside a song. Safety and
+  verification criteria:
+  - Removal is a confirmed change with a preview, a verified backup and Undo. It starts off.
+  - Lossy audio is never re-encoded. MP3 is cut at frame boundaries, keeping its encoder delay
+    and padding correct. Lossless formats are trimmed to the sample.
+  - Silence that belongs to the music stays: gapless and continuous albums, silent tracks and
+    deliberate pauses.
+  - The trimmed file is decoded again. Its length and fingerprint are read again, and Plex
+    playlists, ratings and plays stay with it.
 
 ### Proposed and decided
 

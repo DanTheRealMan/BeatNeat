@@ -685,6 +685,8 @@ is under [What changed since 6 December](#what-changed-since-6-december).
   checksum field.
 - **Full Auto:** a confirmation for companion destinations first found during processing, and
   perhaps other companion types such as `.cue`.
+- **Silence at the start and end of songs:** find it and offer to remove it, as a confirmed
+  change with Undo that never re-encodes lossy audio.
 
 **In the backlog, with no version**
 
