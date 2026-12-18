@@ -651,6 +651,33 @@ release. A request for free code signing follows the first public release.
     deliberate pauses.
   - The trimmed file is decoded again. Its length and fingerprint are read again, and Plex
     playlists, ratings and plays stay with it.
+- **The end of the previous song on radio recordings** (owner, 17 December 2026). A song
+  recorded from the radio can start with the last seconds of the song played before it, at
+  times under the presenter's voice, and can end with the start of the next one. Find that
+  foreign audio and offer to cut it off. Detection, strongest evidence first:
+  - **A clean copy of the same recording in the library.** Its fingerprint is lined up with the
+    radio copy's, as the duplicate check already does. The offset where they match is where the
+    song begins and ends, refined to the sample by comparing the decoded audio.
+  - **The recording's own length.** A file several seconds longer than the length MusicBrainz
+    gives for the identified recording is a candidate.
+  - **A change of song at the start or end.** The opening and closing seconds are checked for a
+    sharp change in sound, tempo or key, a crossfade dip in loudness and speech. A lead-in long
+    enough to fingerprint can identify the previous song by name.
+  - **Signs of a radio recording:** a stream recorder's tags or file names, and low bit rates.
+
+  Safety and verification criteria:
+  - Cutting is a confirmed change with a preview of the cut point, a verified backup and Undo.
+    It starts off. Without a clean copy to line up with, Full Auto only proposes it for Review.
+  - Lossy audio is never re-encoded, as for silence trimming. Lossless formats are trimmed to
+    the sample.
+  - Where the songs crossfade, the cut goes where the previous song can no longer be heard, and
+    the preview says how much of the song's own start was under the crossfade.
+  - Audio that belongs to the song stays: radio edits, live recordings with applause, medleys,
+    spoken intros, hidden tracks and continuous albums. A file whose length matches the
+    recording's is left alone.
+  - When the library holds a clean copy, keeping that copy is offered before trimming.
+  - The trimmed file is checked as for silence trimming: decoded again, its length and
+    fingerprint read again, and its Plex playlists, ratings and plays kept.
 
 ### Proposed and decided
 

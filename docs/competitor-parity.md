@@ -687,6 +687,8 @@ is under [What changed since 6 December](#what-changed-since-6-december).
   perhaps other companion types such as `.cue`.
 - **Silence at the start and end of songs:** find it and offer to remove it, as a confirmed
   change with Undo that never re-encodes lossy audio.
+- **The previous song on radio recordings:** find the end of the song played before, or the
+  start of the next one, and offer to cut it off the same way.
 
 **In the backlog, with no version**
 
