@@ -13,7 +13,7 @@ gates over nominal checkbox parity.
 > The comparison is a snapshot from 6 December 2026, refreshed on 16 December for the
 > 0.9.0 public release. BeatNeat's own entries are current as of 0.9.0. Competitor rows
 > checked again that day say 16 December under [Versions checked](#versions-checked).
-> Plans in the tables follow the [roadmap](#on-the-roadmap) as of 0.9.0.
+> Plans in the tables follow the [roadmap](#on-the-roadmap) as of 19 December 2026.
 
 The comparison was first made on 21 November 2026, and the 24 November refresh covered 63 tools.
 The 26 November refresh re-checked 31 tools against their own sites and release notes and added
@@ -87,11 +87,11 @@ What moved:
   instead of a password (0.8.67), and the AcoustID key comes from an approved link (0.8.69). To
   let Navidrome keep a song's history, Apply writes the new tags and waits for Navidrome to read
   them before the move (0.8.67), the reverse of the proposed order. A custom LRCLIB address and
-  patterns in Replace still await a decision.
+  patterns in Replace are approved and on the roadmap.
 - **The five proposals of 28 November:** history that follows moves in Jellyfin and Emby comes
   after 0.9.0. Playlists from saved rules outside Plex shipped in part, as a playlist file for
   Navidrome (0.8.67), and listening statistics in part (0.8.63, 0.8.64). Booklet pages and browser
-  Review from another device still wait.
+  Review from another device are approved and on the roadmap.
 
 The tallies now:
 
@@ -201,7 +201,7 @@ The status labels say what is built today; planned functions are never shown as 
 | Duplicate evidence and cleanup | Implemented safely; redesigned page (0.8.65) | Groups copies only with proof, ranks them by measured audio quality, keeps whole albums together and carries playlist entries, ratings and play counts to the kept copy in Plex and, since 0.8.64, in JRiver and Kodi. Files with a video track stay out (0.8.61), and comparisons continue where they paused. Removal is confirmed and recoverable, never permanent. Since 0.8.65 groups and copies stay on the left and the ranking on the right, **Decides** marks the ranking fact on its compare card, and the page remembers its layout. Since 0.8.67 removing a whole album counts every file in the button and the confirmation. |
 | Album completeness | Implemented | Missing tracks and discs of the chosen edition, from cached tracklists, and missing albums of an artist (0.8.61); read-only. |
 | Plex | Implemented, opt-in; background updates and playlists from Library and Review (0.8.65) | Exact-path metadata and poster updates with verification, artist repair and merge, Various Artists regrouping, playlist entries that follow moved files, playlists from saved rules (0.8.54) ordered by key and energy (0.8.59), supervised removal of repeated tracks inside playlists (0.8.60), and opt-in artist and album NFO files with a check of what Plex shows; never writes Plex's database. Since 0.8.65 automatic updates scan the changed folders first and then find the updated items, while Apply, Bulk Apply and Approve all stay available. Unfinished updates retry overnight (on by default), and ratings, plays and playlist places a stopped batch dropped are recovered at the next start. Plex playlists open from Library and Review, from the selected tracks or the current filter, also while the server holds writing. |
-| Jellyfin, Emby and Navidrome | Implemented, opt-in; more planned after 0.9.0 | Scoped refreshes after verified writes; a read-only warning when Lidarr can retag the same files. Each connection notes that it skips `.webm` and audio-only `.mkv` names (0.8.62). Navidrome (0.8.67): Apply writes the new tags, lets Navidrome read them and then moves the file, which helps keep plays, ratings and playlist places; a player key can replace the stored password; a saved playlist recipe can write an `.m3u` file for it; and approved album covers (opt-in) and artist pictures can be saved in its folders. With Navidrome on, Apply and Undo of 50 songs take under 5 seconds (0.8.68). Jellyfin and Emby (0.8.69): previews count the songs that could lose playlist entries, play counts or favourites, and Full Auto leaves them for Review by default. Planned after 0.9.0: further work on Jellyfin, then Emby, starting with playlists and plays that follow moves. |
+| Jellyfin, Emby and Navidrome | Implemented, opt-in; more planned after 0.9.0 | Scoped refreshes after verified writes; a read-only warning when Lidarr can retag the same files. Each connection notes that it skips `.webm` and audio-only `.mkv` names (0.8.62). Navidrome (0.8.67): Apply writes the new tags, lets Navidrome read them and then moves the file, which helps keep plays, ratings and playlist places; a player key can replace the stored password; a saved playlist recipe can write an `.m3u` file for it; and approved album covers (opt-in) and artist pictures can be saved in its folders. With Navidrome on, Apply and Undo of 50 songs take under 5 seconds (0.8.68). Jellyfin and Emby (0.8.69): previews count the songs that could lose playlist entries, play counts or favourites, and Full Auto leaves them for Review by default. On the roadmap: playlists and plays that follow moves, in Jellyfin first and then Emby. |
 | JRiver Media Center and Kodi | Implemented, opt-in (0.8.63, 0.8.64; Kodi pictures and playlist repairs 0.8.67) | After a rename, move or rewrite the program follows the file and keeps its rating, plays and last played, in the same Apply preview and Undo (0.8.63). When Duplicates removes a copy, the kept copy gets its ratings and plays and its places in JRiver's playlists, and Kodi's own playlist files follow renames, moves and removals (0.8.64). A Test, a read-only Check, a daily read-only copy of ratings and plays, and Kodi's Clean only on request with a preview. Never a tag field, never a file deletion. Changes are sent on request by default. JRiver's field changes need a checked build (MC 34.0.71 today), and Kodi's sending with each Apply is available on the verified Kodi 22.0 releasecandidate build (JSON-RPC 13.2000.0). Since 0.8.67 Kodi gets reviewed album pictures in its folders and repairs of saved playlists from verified path history, both with Undo and also while Kodi is offline; a group of new album pictures has one Undo since 0.8.68. |
 | Tag writing, rename and move | Implemented transactionally | Manifest-bound authorization, verified backup and staging, no-replacement promotion, source revalidation, recovery, history and restart-safe Undo; every value a write does not manage is preserved. |
 | Permanent or unconfirmed duplicate deletion | Prohibited | Evidence never grants source-removal authority; removal is confirmed and recoverable only. |
@@ -502,24 +502,23 @@ version.
 
 ## Where BeatNeat trails
 
-There are 12 gaps, as on 6 December. Three are on the roadmap after the 0.9.0 public release,
-under [On the roadmap](#on-the-roadmap), and two are partly closed. Items proposed on
-28 November and 6 December still await a decision. Proposals that were built are listed in
+There are 12 gaps, as on 6 December. Seven are [on the roadmap](#on-the-roadmap), two are partly
+closed and three are not planned. Proposals that were built are listed in
 [project status](project-status.md#proposed-and-decided).
 
 | Gap | Who does it | Status |
 |---|---|---|
 | Kodi updated after every change, without asking | beets (kodiupdate) | Partly closed: **With each Apply** sends the changes after every verified write on the checked Kodi 22.0 release candidate (JSON-RPC 13.2000.0). On request stays the default, and other Kodi builds wait for their own real-install check. 0.8.65 to 0.9.0 did not change this, and the roadmap has no further step |
-| Ratings and plays that follow moves in Jellyfin, Emby and Navidrome | Navidrome itself (Persistent IDs); no other tool found | For Navidrome, Apply writes the new tags and lets Navidrome read them before the move, which helps keep plays, ratings and playlist places (0.8.67). Since 0.8.69 a preview warns before a change could cost playlist entries, play counts or favourites in Jellyfin or Emby, and Full Auto leaves those songs for Review. Carrying them across moves is the first work after the 0.9.0 public release |
-| Rule-based playlists outside Plex | Navidrome (smart playlists), MediaMonkey, MusicBee | Partly closed: a saved playlist recipe writes an `.m3u` file for Navidrome, with Undo (0.8.67). Playlists from saved rules inside Jellyfin and Emby have no version; project status lists further Jellyfin, then Emby, work after 0.9.0. Proposed on 28 November |
-| A browser view from another device | SongKong, Lidarr, beets' web plugin | Proposed on 28 November; it conflicts with the rule against remote control, so it needs approval |
-| Booklet pages | Picard, Mp3tag, SongKong; Roon 2.76 (early access) adds a booklet viewer | Proposed on 28 November |
-| Patterns in batch Replace (regular expressions) | Mp3tag, Jaikoz 12.7 | Proposed on 6 December; BeatNeat's Replace uses literal text, and the known limitations keep regular expressions out of the tag editor |
-| A lyrics source at your own address | beets 2.15 (a custom LRCLIB address) | Proposed on 6 December |
-| Other languages | Mp3tag (34 on Windows, 16 on Mac), SongKong (20), Lexicon (14), Picard, Helium, Meta | On the roadmap: German, French and Spanish come first after the 0.9.0 public release |
+| Ratings and plays that follow moves in Jellyfin, Emby and Navidrome | Navidrome itself (Persistent IDs); no other tool found | For Navidrome, Apply writes the new tags and lets Navidrome read them before the move, which helps keep plays, ratings and playlist places (0.8.67). Since 0.8.69 a preview warns before a change could cost playlist entries, play counts or favourites in Jellyfin or Emby, and Full Auto leaves those songs for Review. Carrying them across moves is on the roadmap, for Jellyfin first and then Emby |
+| Rule-based playlists outside Plex | Navidrome (smart playlists), MediaMonkey, MusicBee | Partly closed: a saved playlist recipe writes an `.m3u` file for Navidrome, with Undo (0.8.67). Playlists from saved rules inside Jellyfin and Emby have no version; project status lists further Jellyfin, then Emby, work |
+| A browser view from another device | SongKong, Lidarr, beets' web plugin | On the roadmap: off by default, and on the home network only |
+| Booklet pages | Picard, Mp3tag, SongKong; Roon 2.76 (early access) adds a booklet viewer | On the roadmap |
+| Patterns in batch Replace (regular expressions) | Mp3tag, Jaikoz 12.7 | On the roadmap; BeatNeat's Replace uses literal text today |
+| A lyrics source at your own address | beets 2.15 (a custom LRCLIB address) | On the roadmap |
+| Other languages | Mp3tag (34 on Windows, 16 on Mac), SongKong (20), Lexicon (14), Picard, Helium, Meta | On the roadmap: German, French and Spanish come first, each after native speakers have checked it |
 | Store catalogs (Tidal, Bandcamp) | SongKong and Jaikoz 12.7 (Bandcamp), beets (Tidal), OneTagger, Lexicon, Mp3tag web sources | Not used: their terms rule them out. Wikidata release evidence in Review took their place (0.8.60) |
 | Raw frame editing | Kid3, puddletag, Mp3tag | Not proposed; frames a write does not manage are kept as they are |
-| Signed installers and app stores | Picard (Microsoft Store), Mp3tag (Microsoft Store, Mac App Store) | On the roadmap: the 0.9.0 beta installer is unsigned, with checksums and GitHub build records (0.9.0). A request for a free code-signing certificate follows the public release; see the draft [code signing policy](code-signing-policy.md) |
+| Signed installers and app stores | Picard (Microsoft Store), Mp3tag (Microsoft Store, Mac App Store) | On the roadmap: the 0.9.0 beta installer is unsigned, with checksums and GitHub build records (0.9.0). A request for a free code-signing certificate is approved; see the draft [code signing policy](code-signing-policy.md) |
 | Mobile apps | foobar2000, MediaMonkey, Kid3 | Not planned |
 
 Closed between 28 November and 6 December, and now under
@@ -665,9 +664,9 @@ From the earlier refreshes, still valid:
 
 ## On the roadmap
 
-This section follows the [roadmap in project status](project-status.md#approved-and-scheduled)
-as of 0.9.0. The comparison above keeps its dates and scores. What shipped from 0.8.65 to 0.9.0
-is under [What changed since 6 December](#what-changed-since-6-december).
+This section follows the [roadmap in project status](project-status.md#the-roadmap-at-a-glance)
+as of 19 December 2026. The comparison above keeps its dates and scores. What shipped from 0.8.65 to
+0.9.0 is under [What changed since 6 December](#what-changed-since-6-december).
 
 **Shipped in 0.9.1**
 
@@ -675,18 +674,38 @@ is under [What changed since 6 December](#what-changed-since-6-december).
   finds long silence, and pieces of the previous or next song on radio recordings. Each cut is
   confirmed, has Undo and never encodes an MP3 again.
 
-**After the 0.9.1 beta**
+**In work for 0.9.2, not released**
 
-- **Jellyfin, then Emby:** further work on each, starting with playlists and plays that follow
-  moves. Today a preview warns before such a loss, and Full Auto leaves those songs for Review
-  (0.8.69).
-- **Languages:** German, French and Spanish come first.
-- **File and folder names:** the year and more parts than today's five, with one folder per album.
+- **File and folder names:** the year and more parts than 0.9.1's five, with one folder per album. The
+  album's other files, such as cue sheets and scans, move along.
+
+**Planned, in this order**
+
+Project status has the [whole list in five steps](project-status.md#what-comes-next). These items
+touch features compared on this page:
+
+1. **Playlists and names:** M3U files into Plex playlists, and the edition and the release type in
+   folder names.
+2. **Artists and classical music:** every artist of a song stored separately, and the conductor, the
+   orchestra and the soloists.
+3. **Jellyfin, then Emby:** playlists and plays that follow moves. Today a preview warns before such a
+   loss, and Full Auto leaves those songs for Review (0.8.69).
+4. **Albums in one file:** split them into songs by their cue sheet.
+5. **Songs that sound alike:** playlists of them, worked out on your own computer.
+
+**Approved, with no place in the order yet**
+
+- **Booklet pages** from the Cover Art Archive.
+- **Browser Review from another device at home,** off by default.
+- **Your own address for the lyrics service.**
+- **Patterns in the tag editor's Replace** (regular expressions), with the same exact preview.
+- **Languages:** German, French and Spanish come first. Each comes out after native speakers have
+  checked the program's texts and the important part of the Help.
 - **Code signing:** a request for a free code-signing certificate, as the draft
   [code signing policy](code-signing-policy.md) describes, and a check of the signed Windows
   installer on a clean computer without Python.
 
-**In the backlog, with no version**
+**Older ideas that stay on the list, with no version**
 
 - A separately confirmed, lossless remux of raw AAC (ADTS) into M4A.
 - More providers, each behind its capability, terms, quota, provenance and privacy manifest, with
@@ -694,21 +713,7 @@ is under [What changed since 6 December](#what-changed-since-6-december).
 - Optional OCR and perceptual artwork analysis.
 - Saved collections and broader reporting, beyond the saved views and custom columns of 0.8.59.
 
-**Proposed in this comparison and not decided**
-
-Project status does not list these; each waits for a decision.
-
-- **Booklet pages** from the Cover Art Archive. Proposed on 28 November. Size: small.
-- **Browser Review from another device at home,** which needs a ruling on the rule against remote
-  control. Proposed on 28 November. Size: medium to large.
-- **A custom LRCLIB address.** beets 2.15 added one. BeatNeat already works with your own
-  MusicBrainz mirror, and a large library sends LRCLIB many requests. Proposed on 6 December.
-  Size: small.
-- **Patterns in the tag editor's Replace** (regular expressions), with the same exact preview.
-  Replace takes literal text today; Mp3tag has patterns and Jaikoz 12.7 added them. It needs a
-  ruling that a pattern is not scripting. Proposed on 6 December. Size: small to medium.
-
-The other three proposals of 6 December shipped: the AcoustID key from an approved link (0.8.69),
+Three proposals of 6 December have shipped: the AcoustID key from an approved link (0.8.69),
 a Navidrome player key in place of the password (0.8.67), and Navidrome's history kept by reading
 new tags before a move, the reverse of the proposed order (0.8.67).
 
@@ -732,7 +737,7 @@ rules under
 | Spotify metadata | beets, OneTagger, Lexicon | Spotify's API blocks key endpoints for new apps; any store source goes through the provider manifests. |
 | Downloading music | Lidarr, Synthseek | Acquisition is out of scope. |
 | CD ripping and AccurateRip | dBpoweramp, CUETools | Out of scope; disc IDs from rip logs are used as evidence. |
-| Cloud backups, remote control, telemetry | Lexicon, SongKong | Telemetry, cloud accounts and remote control are prohibited; browser Review answers this computer only. |
+| Cloud backups, remote control, telemetry | Lexicon, SongKong | Telemetry, cloud accounts and remote control are prohibited. Browser Review answers this computer only; the one exception planned is another device on your home network. |
 | Editing another program's own album and artist details, or reading its backups | Jellyfin's and Emby's own editors | BeatNeat fixes the tags those programs read; grouping repairs stay Plex-only because the others group by tags. |
 
 ## Versions checked

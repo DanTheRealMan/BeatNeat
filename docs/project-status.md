@@ -6,6 +6,8 @@ For installation, see the [quick start](user-guide.md#quick-start). For updates,
 [Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
 [changelog](../CHANGELOG.md).
 
+**What comes next?** See [the roadmap at a glance](#the-roadmap-at-a-glance).
+
 Back to the [documentation index](README.md).
 
 ## Contents
@@ -41,20 +43,23 @@ Back to the [documentation index](README.md).
 - [Security and transaction behavior](#security-and-transaction-behavior)
 - [Known limitations and caveats](project-status/known-limitations.md)
 - [Roadmap and backlog](#roadmap-and-backlog)
-  - [Released milestones](#released-milestones)
-  - [0.8.67](#0867)
-  - [0.8.68](#0868)
-  - [0.8.69](#0869)
-  - [0.9.0 beta](#090-beta)
-  - [0.9.1 beta](#091-beta)
+  - [The roadmap at a glance](#the-roadmap-at-a-glance)
   - [Approved and scheduled](#approved-and-scheduled)
+    - [In work: 0.9.2](#in-work-092)
+    - [What comes next](#what-comes-next), in five steps
+    - [Also approved](#also-approved)
+    - [German, French and Spanish](#german-french-and-spanish)
+  - [Deferred or prohibited without redesign](#deferred-or-prohibited-without-redesign)
+  - [Released milestones](#released-milestones)
   - [Proposed and decided](#proposed-and-decided)
+  - [Engineering backlog](#engineering-backlog)
 - [Version history](#version-history)
 
 ## Overview and status at a glance
 
 | Item | Current state |
 |---|---|
+| Latest release | [`v0.9.1`](https://github.com/DanTheRealMan/beatneat/releases/tag/v0.9.1) (beta), 19 December 2026 |
 | Current development version | `0.9.1` (beta) |
 | Previous tag | `v0.9.0` |
 | Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
@@ -121,6 +126,9 @@ flowchart LR
   what you select.
 - **Full Auto** leaves a song for Review when moving it could break a cue sheet, or when files beside it
   changed since the preview.
+
+<details>
+<summary>Changes in 0.9.0 and in 0.8.69 to 0.8.67</summary>
 
 ### Changes in 0.9.0
 
@@ -211,6 +219,8 @@ flowchart LR
   controls whether connected apps can apply changes. New libraries start with this off.
   An existing connection or earlier MCP job in a library already in use keeps access on.
 
+</details>
+
 ## Current capabilities
 
 Each topic lists what the software does now. Setting defaults are given in parentheses or after `=`;
@@ -277,14 +287,186 @@ implemented properties:
 
 ## Roadmap and backlog
 
-GitHub Issues is the live tracker for assignments and discussion; this section is the prioritized
-architectural summary. Items move to [current capabilities](#current-capabilities) only with code,
+What works now, what comes next and what comes later. Only released versions have a date. The order
+of the rest can change, and one step can take several versions.
+
+[GitHub Issues](https://github.com/DanTheRealMan/beatneat/issues) is the place for questions,
+problems and wishes. An item moves to [current capabilities](#current-capabilities) only with code,
 tests and documentation.
+
+### The roadmap at a glance
+
+- **Out now: 0.9.1 beta.** It trims silence and leftover radio songs, repairs files more safely and
+  has the finished Genre explorer. [More about 0.9.1](#091-beta)
+- **In work:** 0.9.2. The year and more parts in folder and file names, an album's other files that
+  move along, and safer restores. [What is built and what is still open](#in-work-092)
+- **Next:** M3U playlists into Plex, a check for files that changed by themselves, the edition in
+  folder names, and four additions for tags. [Step one](#step-one-playlists-file-check-and-tags)
+- **Later, in this order:**
+  - [Step two](#step-two-artists-classical-music-and-names): every artist of a song, classical credits,
+    artist names in your alphabet, and one Rename for the whole library.
+  - [Step three](#step-three-jellyfin-emby-navidrome-and-moved-folders): Jellyfin, Emby and Navidrome,
+    and music folders that have moved.
+  - [Step four](#step-four-albums-in-one-file-discogs-ratings-and-plays): albums in one file, Discogs
+    links, star ratings and plays.
+  - [Step five](#step-five-audiobooks-podcasts-and-similar-songs): audiobooks and podcasts, and
+    playlists of songs that sound alike.
+- **Approved, with no place in the order yet:** [smaller additions](#also-approved), and
+  [German, French and Spanish](#german-french-and-spanish).
+
+### Approved and scheduled
+
+#### In work: 0.9.2
+
+0.9.2 is not released. Nothing in this list is part of 0.9.1.
+
+**Built, and still being tested:**
+
+- **More parts for names.** Folder and file names can hold the album's year, the genre, the artist's
+  first letter, and the track or disc number alone. All songs of an album get the same year and stay
+  in one folder. Patterns you already use give the same names as before.
+- **BeatNeat in the Claude app.** It gets its own entry there and can play your songs. A button in
+  Settings saves the file that sets it up. The entry can't change a song or your library.
+- **Its own name in Plex.** The list of devices in Plex shows BeatNeat, no longer MP3 Cleaner.
+- **Smaller requests to Plex.** Plex has announced that it will refuse requests for more than 1,000
+  entries at once. 0.9.2 stays within that limit. Earlier versions ask for more, and won't be able to
+  read a Plex library once Plex enforces it.
+- **Clearer questions before a change** in Plex, JRiver or Kodi. Tools asks before it repairs JRiver
+  playlists or cleans Kodi's library.
+- **More checks before a write.** When another program saved a song in the meantime, BeatNeat checks
+  that the file still holds the recording you approved.
+
+**Still being built:**
+
+- **The rest of an album's folder.** When all songs of an album get one new folder, its other files
+  move along, such as cue sheets, logs and scans. You can turn this off.
+- **Safer restores, Undo and repairs.** On a drive that can't prove which file has a name, BeatNeat
+  keeps the last original and says where it is. This work is also meant to close the two gaps that the
+  [0.9.1 release page](https://github.com/DanTheRealMan/beatneat/releases/tag/v0.9.1) names. Until
+  then, don't let other programs change your music while BeatNeat writes.
+- **Playing a song after a Rename.** The Claude app and your own pages find a song that BeatNeat has
+  renamed.
+
+#### What comes next
+
+These five steps were approved in December 2026, after a count of what people ask for on the public
+request boards of Plex, Jellyfin, Navidrome, Lidarr, Roon and others.
+
+For every item, today's behavior stays the default. A new kind of write is opt-in, with a preview, a
+backup and Undo. A new online source starts off, and its terms are read first.
+
+#### Step one: playlists, file check and tags
+
+- **M3U playlists into Plex.** Turn a playlist file into a Plex playlist.
+- **Files that changed by themselves.** A page reads your files again and shows the ones whose content
+  changed without a save, for example on a failing drive.
+- **Edition and release type in folder names,** such as a remaster, or album, single and live. Album
+  titles in your tags stay as they are.
+- **Four additions for tags:**
+  - lyrics from the tag to an `.lrc` file, and back;
+  - disc titles;
+  - sort names, such as "Alders, The";
+  - repair of garbled letters in titles and artists.
+
+#### Step two: artists, classical music and names
+
+- **Every artist of a song,** stored separately for servers that read it.
+- **Classical credits:** conductor, orchestra and soloists.
+- **Artist names in your own alphabet,** off at first.
+- **Albums that no database knows.** Paste a track list, or copy album details to other songs.
+- **Rename the whole library** to a changed pattern, with one preview and one confirmation. It then
+  goes album by album, each with its own Undo. Today one Rename takes up to 256 songs. In 0.9.1 it can
+  fail above about 165; then nothing is changed, and smaller batches work. 0.9.2 fixes this.
+
+#### Step three: Jellyfin, Emby, Navidrome and moved folders
+
+- **Jellyfin, then Emby:** playlists and plays that follow a move. Today a preview warns before such a
+  loss.
+- **Why an album is split** in Jellyfin or Navidrome.
+- **Navidrome:** the plays of a removed duplicate go to the copy that stays.
+- **A music folder that has moved.** BeatNeat recognises it and keeps its reviews and history.
+
+#### Step four: albums in one file, Discogs, ratings and plays
+
+- **Albums in one file:** split them into songs by their cue sheet.
+- **An album from a Discogs link,** if Discogs' terms allow it.
+- **Star ratings** between Plex and your files, in both directions.
+- **Plays from Last.fm and ListenBrainz** in **Owned & played**.
+
+#### Step five: audiobooks, podcasts and similar songs
+
+- **Audiobooks and podcasts:** recognise them, put chapters and episodes in order, and find their
+  covers, or make one when nothing is found. The design comes first.
+- **Playlists of songs that sound alike,** worked out on your own computer. A test on part of a
+  library comes first.
+
+#### Also approved
+
+These have no place in the order yet:
+
+- **Booklet pages** from the Cover Art Archive.
+- **Patterns in the tag editor's Replace** (regular expressions), with the same exact preview.
+- **Your own address for the lyrics service.**
+- **Review in a browser from another device at home:** off by default, on the home network only, over an
+  encrypted connection, and with a code that the computer shows. Its design comes first.
+- **Code signing:** a request for a free certificate for the Windows installer.
+
+Three older ideas stay on the list:
+
+- Put raw AAC (ADTS) files into M4A without encoding them again, with its own confirmation.
+- Read the text on covers.
+- Saved collections and more reports, beyond the saved views and custom columns of 0.8.59.
+
+#### German, French and Spanish
+
+- Drafts exist in all three languages. They can't be switched on, and they are not part of 0.9.2.
+- A language comes out when native speakers have checked the program's texts and the important part of
+  the Help: setup, first steps, Review, Undo and recovery, privacy, and the glossary. That part has
+  about 43,000 words.
+- The other Help pages follow. Until then they stay in English, and a line at the top says so in your
+  language.
+
+### Deferred or prohibited without redesign
+
+BeatNeat won't do these unless they are designed anew:
+
+- unattended watch-folder auto-apply;
+- automatic duplicate deletion (removal stays confirmed and recoverable);
+- arbitrary Python/eval-based templates or action scripts;
+- provider or plugin bypass of Review and transaction authority;
+- implicit whole-library destructive scope;
+- full-song upload or undisclosed paid recognition;
+- unsafe or private-network HTTP destinations, except a server whose address you enter yourself, or
+  ambient proxy re-resolution;
+- silent backup pruning;
+- telemetry, cloud accounts or remote control. The one exception planned is Review from another device
+  on your [home network](#also-approved).
 
 ### Released milestones
 
-These releases include work from the November 2026 [competitor comparison](competitor-parity.md).
 The [changelog](../CHANGELOG.md) lists all changes.
+
+#### 0.9.1 beta
+
+Published on 19 December 2026.
+[Download and release notes](https://github.com/DanTheRealMan/beatneat/releases/tag/v0.9.1)
+
+- Trimming of silence, and of other songs at the edges of radio recordings.
+- Repairs that survive an interruption at any moment, and further MP3 stream repairs.
+- The finished Genre explorer.
+
+See the [changes in 0.9.1](#changes-in-091).
+
+#### 0.9.0 beta
+
+The first public release, on 16 December 2026. Help lists related settings with their values. GitHub
+builds the unsigned Windows installer, publishes the guide website and records how each file was
+built. See the [changes in 0.9.0](#changes-in-090).
+
+<details>
+<summary>Earlier versions: 0.8.37 to 0.8.69, oldest first</summary>
+
+These releases include work from the November 2026 [competitor comparison](competitor-parity.md).
 
 **0.8.37**
 
@@ -605,7 +787,7 @@ The [changelog](../CHANGELOG.md) lists all changes.
 - **Safer packages:** certifi, urllib3, msgpack and Mako are newer. None of their known
   weaknesses could be reached through the app.
 
-### 0.8.67
+#### 0.8.67
 
 The [changes in 0.8.67](#changes-in-0867) include server-backed Review, recovery when a
 drive returns, AI app setup and the optional library folder move. The player tools can
@@ -615,12 +797,12 @@ Home and Tools check shared fingerprints when counting duplicate groups. Recover
 the latest steps of file, cover and batch changes before it loads the records it needs.
 Analytics uses two new indexes to count provider requests and cached answers.
 
-### 0.8.68
+#### 0.8.68
 
 The [changes in 0.8.68](#changes-in-0868) include server controls, grouped picture
 Undo, faster file history checks and updates to the desktop and installers.
 
-### 0.8.69
+#### 0.8.69
 
 - **Server controls.** The [status panel](user-guide/automation-server.md#see-what-is-running)
   shows local work, the safe stop choice, the selected MusicBrainz copy, updates and
@@ -641,21 +823,7 @@ Undo, faster file history checks and updates to the desktop and installers.
   entry](beatneat-upgrade.md#missing-from-installed-apps) after an upgrade when
   setup verifies the original program folder and its shortcuts.
 
-### 0.9.0 beta
-
-The first public release. Help lists related settings with their values. GitHub builds the
-unsigned Windows installer, publishes the guide website and records how each file was built.
-
-### 0.9.1 beta
-
-Trimming of silence and of other songs at the edges of radio recordings, repairs that survive an
-interruption at any moment, further MP3 stream repairs and the finished Genre explorer.
-
-### Approved and scheduled
-
-After the 0.9.1 beta: further work on Jellyfin, then Emby. Localisation follows the public
-release. A request for free code signing follows the first public release. File and folder names get
-the year and more parts than today's five.
+</details>
 
 ### Proposed and decided
 
@@ -671,7 +839,14 @@ for when each became available.
 | Playlists | Keep local playlists in step with confirmed moves and removals. Order [Plex playlists](user-guide/plex.md#rule-based-plex-playlists) by key, energy and tempo. |
 | Formats | Review [tag support and limits](user-guide/scanning-and-the-library.md#supported-formats) for WAV, DSDIFF, Matroska and WebM audio. |
 
-### P0: validation and defect capture
+### Engineering backlog
+
+Work under the surface, for contributors.
+
+<details>
+<summary>Validation, distribution, workflow depth and architecture</summary>
+
+#### P0: validation and defect capture
 
 - Confirm the artwork commit-and-projection recovery on a controlled writable SMB test file: the
   case where the media write commits but the inventory projection fails.
@@ -689,7 +864,7 @@ for when each became available.
 - Re-run approved live-provider checks against current terms and quotas without storing raw payloads
   or keys.
 
-### P1: distribution, operations and maintainability
+#### P1: distribution, operations and maintainability
 
 - Code-sign and qualify the per-user Windows installer on a clean VM without Python: first install,
   same-version repair, upgrade, uninstall and the retained-user-data policy; verify the checksum,
@@ -719,39 +894,29 @@ for when each became available.
   hashes and fingerprints across a share. Reuse [verified checks of unchanged
   files](project-status/duplicates.md) without relaxing the checks before removal.
 
-### P2: workflow depth
+#### P2: workflow depth
 
 - Extend multi-file Apply/Undo field-pilot evidence and richer album-level review and cohort
   workflows on the existing Keep current snapshots, without broadening authority.
 - Expand provider adapters only behind capability, terms, quota, provenance and privacy manifests,
   with the Wikidata adapter as the reference boundary; give Deep Research explicit visible query
   budgets and artwork-thumbnail persistence.
-- Add an optional, separately confirmed AAC/ADTS-to-M4A lossless remux on the conversion framework.
 - Make recording decisions in chunks under one session; persist artwork discovery outcomes; add an
   adaptive provider-recovery probe and a dedicated stability check for optional fields (date, genre,
   credits).
 - Run staged local, USB and SMB media pilots.
 - Include interrupted Plex album merges, artist merges and artist-name unifications in startup
   recovery and History > Recovery attention.
+- The edition and the release type as parts for folder names need the Library to keep them per album.
+  Both are research evidence today, not Library values.
+- Today Rename takes up to 256 selected songs. A Rename of the whole library needs Pause and Continue as
+  in Bulk Apply, with a transaction for each album.
 
-### P3: optional future architecture
+#### P3: optional future architecture
 
-- Optional OCR and perceptual artwork analysis and additional governed providers.
-- Saved collections and broader reporting, beyond the saved views and custom columns of 0.8.59.
+- Perceptual artwork analysis and additional governed providers.
 
-### Deferred or prohibited without redesign
-
-- unattended watch-folder auto-apply;
-- automatic duplicate deletion (removal stays confirmed and recoverable);
-- arbitrary Python/eval-based templates or action scripts;
-- provider or plugin bypass of Review and transaction authority;
-- implicit whole-library destructive scope;
-- full-song upload or undisclosed paid recognition;
-- unsafe or private-network HTTP destinations or ambient proxy re-resolution;
-- silent backup pruning;
-- telemetry, cloud accounts or remote control.
-
-### Backlog maintenance rules
+#### Backlog maintenance rules
 
 - GitHub Issues is the active assignment and discussion system; this page is the architectural
   status summary.
@@ -761,10 +926,12 @@ for when each became available.
 - Re-check provider terms, dependency support, Python and Windows support and security assumptions
   before each release.
 
+</details>
+
 ## Version history
 
 The [changelog](../CHANGELOG.md) records additions, fixes and upgrade details by version.
-The latest tag before this development version is `v0.8.68`. See the
+The latest release is `v0.9.1`. See the
 [release history](https://github.com/DanTheRealMan/beatneat/releases) for available builds.
 
 <details>

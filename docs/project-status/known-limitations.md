@@ -131,7 +131,9 @@ An ordinary database backup covers the main database alone.
 2. **Limited power-tagging.** CSV/JSON reports, M3U8 export, the Library manifest, the tag editor
    and spreadsheet tag import (with previews and a summary of imported and refused rows) exist.
    The tag editor reads file and folder names through closed, literal patterns. Regex groups
-   and action scripting are outside scope. New file names come from the saved naming template.
+   in them and action scripting are outside scope. Replace takes literal text today. Patterns
+   for Replace are [approved](../project-status.md#also-approved), with no version yet. New
+   file names come from the saved naming template.
 3. **Plugins** are off by default. [A plugin](../plugins.md) runs in a sandbox and
    can propose changes for Review. It cannot write tags or the database. Review has
    no Origin filter or action to reject one plugin's proposals together.
