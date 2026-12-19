@@ -845,7 +845,7 @@ isolated wheel version/entry-point smoke (`python -m beatneat --version`).
 | Action | Version | Pinning |
 |---|---|---|
 | `actions/checkout` | v7.0.1 | immutable Node.js 24-native commit revision |
-| `astral-sh/setup-uv` | v10.4.2 | immutable commit revision |
+| `astral-sh/setup-uv` | v9.0.0 | immutable commit revision |
 | `actions/setup-python` | v7.1.0 | immutable commit revision |
 | `actions/upload-artifact` | v7.0.2 | immutable commit revision |
 | `actions/download-artifact` | v8.0.2 | immutable commit revision |

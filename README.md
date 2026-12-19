@@ -231,11 +231,6 @@ messy library from start to finish, safely, with or without an AI agent.
 Every mark comes from the tool's own documentation, checked on 16 December 2026. The
 [full comparison](docs/competitor-parity.md) covers more than 60 tools, feature by feature.</sub>
 
-**Where others are ahead today.** Picard and beets have long track records on macOS and Linux,
-and Mp3tag on macOS. BeatNeat has automated checks only there so far. Picard and beets have large plugin
-ecosystems. Mp3tag and SongKong come in many languages, while BeatNeat is English for now, with
-German, French and Spanish next. And BeatNeat's Windows installer isn't code-signed yet.
-
 ## Screenshots
 
 <table>
