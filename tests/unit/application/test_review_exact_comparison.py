@@ -40,8 +40,9 @@ def test_diff_preserves_missing_and_replaced_characters() -> None:
 def test_browser_comparison_carries_plain_spans_and_genre_lists() -> None:
     from beatneat.automation.browser_review.projection import comparison_field
 
-    field = comparison_field("Album artist", "The Band Of Rain <i>", "The Band of Rain <i>")
+    field = comparison_field("album_artist", "The Band Of Rain <i>", "The Band of Rain <i>")
+    assert field["label"] == "Album artist"
     assert field["changes"] is True
     assert field["difference"] == "Capitals only"
     assert field["proposed_runs"] == (("The Band ", False), ("o", True), ("f Rain <i>", False))
-    assert not comparison_field("Genre", "Dream Pop;Ambient", "Dream Pop; Ambient")["changes"]
+    assert not comparison_field("genre", "Dream Pop;Ambient", "Dream Pop; Ambient")["changes"]

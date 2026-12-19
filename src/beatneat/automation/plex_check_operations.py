@@ -1599,26 +1599,22 @@ class PlexCheckOperations:
                     stopped = "batch_failed"
                     break
                 continue
-            outcome.update(
-                {
-                    "status": str(executed.get("status") or "completed"),
-                    **{
-                        key: executed.get(key)
-                        for key in (
-                            "operation_id",
-                            "metadata_update_count",
-                            "item_refresh_count",
-                            "targeted_scan_count",
-                            "library_scan_fallback_count",
-                            "artwork_retry_count",
-                            "failed_count",
-                            "attention_count",
-                            "elapsed_seconds",
-                        )
-                        if key in executed
-                    },
-                }
-            )
+            result_fields: dict[str, Any] = {
+                key: executed.get(key)
+                for key in (
+                    "operation_id",
+                    "metadata_update_count",
+                    "item_refresh_count",
+                    "targeted_scan_count",
+                    "library_scan_fallback_count",
+                    "artwork_retry_count",
+                    "failed_count",
+                    "attention_count",
+                    "elapsed_seconds",
+                )
+                if key in executed
+            }
+            outcome.update(status=str(executed.get("status") or "completed"), **result_fields)
             outcomes.append(outcome)
             done += len(batch)
             if progress is not None:

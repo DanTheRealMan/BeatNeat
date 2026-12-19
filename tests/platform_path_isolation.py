@@ -77,7 +77,7 @@ def _user_app_data_bases() -> tuple[str, ...]:
         from platformdirs import windows
 
         # Bypass inherited overrides when identifying the Windows shell's real folders.
-        bases.update(windows._resolve_win_folder(folder) for folder in _WINDOWS_APP_DATA)
+        bases.update(windows.get_win_folder_via_ctypes(folder) for folder in _WINDOWS_APP_DATA)
         bases.update(os.environ.get(name, "") for name in _WINDOWS_APP_DATA.values())
     elif sys.platform != "darwin":
         home = Path.home()
@@ -179,7 +179,12 @@ class AppDataIsolation:
 
     def _redirected_property(self, folder: str) -> property:
         def directory(instance: PlatformDirs) -> str:
-            return instance._append_app_name_and_version(str(self.root / folder))
+            # As platformdirs joins them, without its private function (4.14 changed it).
+            name = (instance.appname, instance.version) if instance.appname else ()
+            path = (self.root / folder).joinpath(*(part for part in name if part))
+            if instance.ensure_exists:
+                path.mkdir(parents=True, exist_ok=True)
+            return str(path)
 
         return property(directory)
 

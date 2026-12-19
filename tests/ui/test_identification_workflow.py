@@ -49,7 +49,7 @@ def _provider_settings() -> UserSettings:
         online_lookup_enabled=True,
         acoustid_enabled=True,
         musicbrainz_enabled=True,
-        acoustid_credential_ref="keyring:mp3-cleaner/acoustid",
+        acoustid_credential_ref="keyring:beatneat/acoustid",
     )
 
 

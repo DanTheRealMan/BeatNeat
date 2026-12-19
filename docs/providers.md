@@ -109,7 +109,7 @@ credentials, ceilings, timeouts and governing settings is in
 
 Keys and tokens are never stored in the settings. Each one lives in the operating system's
 credential store (Windows Credential Manager) behind a keyring reference such as
-`keyring:mp3-cleaner/acoustid`, and the settings hold only that reference
+`keyring:beatneat/acoustid`, and the settings hold only that reference
 (`acoustid_credential_ref`, `discogs_credential_ref`, `fanarttv_credential_ref`,
 `theaudiodb_credential_ref`, `lastfm_credential_ref`, `brave_search_credential_ref`,
 `github_credential_ref`). The references are machine-local: settings profiles neither export nor
@@ -647,7 +647,7 @@ and master tracklists that need a Discogs personal access token.
 | [Keyword searches for artwork](#keyword-searches-for-artwork-token) | **Discogs catalog** on and a resolvable token | 1 per second; 30 days (an empty answer 12 hours) |
 | [Master search in Deep Research](#master-search-in-deep-research) | **Discogs catalog** on and a resolvable token | 1 per second; master tracklists at least 365 days |
 
-The token is stored under the keyring reference `keyring:mp3-cleaner/discogs` (**Settings > Identification and research > Online sources > Discogs catalog**, `discogs_search_enabled`, off by default, and
+The token is stored under the keyring reference `keyring:beatneat/discogs` (**Settings > Identification and research > Online sources > Discogs catalog**, `discogs_search_enabled`, off by default, and
 `discogs_credential_ref`). The same catalog and token also let research use Discogs release data as
 proof of a pre-1965 single, LP or 78 that MusicBrainz lacks (`discogs_release_proof` and the
 related `discogs_release_proof_*` settings; see [How BeatNeat works](business-logic.md)).

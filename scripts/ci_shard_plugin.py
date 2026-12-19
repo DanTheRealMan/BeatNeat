@@ -12,6 +12,19 @@ import pytest
 from scripts.ci_test_plan import shard_for, timing_balanced_shards
 from scripts.ci_test_timings import load_durations
 
+_QT_FILES = pytest.StashKey[tuple[str, ...]]()
+
+
+def _qt_remainder(item: pytest.Item) -> str:
+    """The files still to start in this serial shard, after collection and deselection."""
+
+    files = item.session.stash.get(_QT_FILES, ())
+    if not files:
+        files = tuple(dict.fromkeys(test.nodeid.partition("::")[0] for test in item.session.items))
+        item.session.stash[_QT_FILES] = files
+    index = files.index(item.nodeid.partition("::")[0])
+    return "Files not started: " + (", ".join(files[index + 1 :]) or "none") + "\n"
+
 
 def pytest_addoption(parser: Any) -> None:
     group = parser.getgroup("mp3-cleaner-ci-sharding")
@@ -54,7 +67,8 @@ def pytest_runtest_protocol(item: Any, nextitem: Any) -> Generator[None, None, N
     deadline = time.monotonic() + max(
         float(item.config.getini("faulthandler_timeout") or 0), float(timeout or 0)
     )
-    path.write_text(f"{item.nodeid}\t{started}\t{deadline}\n", encoding="utf-8")
+    remainder = _qt_remainder(item) if item.nodeid.startswith("tests/ui/") else ""
+    path.write_text(f"{item.nodeid}\t{started}\t{deadline}\n{remainder}", encoding="utf-8")
     try:
         yield
     finally:

@@ -397,7 +397,7 @@ The request runs within Parallel source limit and the shared 55-second search bu
 
 **Choices and their effect**
 
-- **Empty**: Fanart.tv is left out of discovery even when its source is enabled. Store Key fills in `keyring:mp3-cleaner/fanarttv` before asking for the key.
+- **Empty**: Fanart.tv is left out of discovery even when its source is enabled. Store Key fills in `keyring:beatneat/fanarttv` before asking for the key.
 - **A keyring reference**: `keyring:<service>/<name>`: the key stored there is read when Fanart.tv is asked (a cached answer needs none). When nothing is stored there or the credential store is unavailable, the source reports failed and the other sources still answer.
 
 **Default.** None (empty): no key is assumed. Store your own Fanart.tv API key with Store Key, then save the settings to enable the source.
@@ -447,7 +447,7 @@ The request runs within Parallel source limit and the shared 55-second search bu
 
 **Choices and their effect**
 
-- **Empty**: TheAudioDB is left out of discovery even when its source is enabled. Store Key fills in `keyring:mp3-cleaner/theaudiodb` before asking for the key.
+- **Empty**: TheAudioDB is left out of discovery even when its source is enabled. Store Key fills in `keyring:beatneat/theaudiodb` before asking for the key.
 - **A keyring reference**: `keyring:<service>/<name>`: the key stored there is read when TheAudioDB is asked (a cached answer needs none); it must be letters and digits, at most 128. When nothing usable is stored there or the credential store is unavailable, the source reports failed and the other sources still answer.
 
 **Default.** None (empty): no key is assumed. Store your own TheAudioDB API key with Store Key, then save the settings to enable the source.
@@ -549,7 +549,7 @@ Small, personal, non-commercial use only. Read the Last.fm API terms at https://
 
 **Choices and their effect**
 
-- **Empty**: Brave Image Search is left out of discovery even when its source is enabled. Store Key fills in `keyring:mp3-cleaner/brave` before asking for the key.
+- **Empty**: Brave Image Search is left out of discovery even when its source is enabled. Store Key fills in `keyring:beatneat/brave` before asking for the key.
 - **A keyring reference**: `keyring:<service>/<name>`: the key stored there is read when Brave is asked (a cached answer needs none). When nothing is stored there or the credential store is unavailable, the fallback reports failed and the discovery keeps what it found.
 
 **Default.** None (empty): no key is assumed. Store your own Brave Search API key with Store Key, then save the settings to enable the source.

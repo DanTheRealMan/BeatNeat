@@ -234,6 +234,41 @@ def test_full_auto_items_carry_each_tracks_receipt(engine) -> None:  # type: ign
     manager.stop()
 
 
+def test_delayed_companion_review_joins_the_saved_tag_receipt(engine, monkeypatch):
+    operations = FakeOperations()
+    invoke = operations.invoke
+    path = "C:/Music/Song.mp3"
+    pending = {"target_path": path + ".renamed", "companions": [{"target_path": "Song.lrc"}]}
+
+    def delayed(*args, **kwargs):
+        result = invoke(*args, **kwargs)
+        result["items"][0].update(
+            target_path=path,
+            requires_attention=True,
+            path_change_hold="Preview again.",
+            companion_review=pending,
+        )
+        return result
+
+    monkeypatch.setattr(operations, "invoke", delayed)
+    manager = _manager(engine, operations)
+    run_id = manager.submit(
+        "library.full_auto.execute",
+        {"paths": [path], "confirmation_id": "c1"},
+        transport="mcp",
+    )["run_id"]
+    try:
+        _wait_status(manager, run_id, "completed")
+    finally:
+        manager.stop()
+    reader = _manager(engine, FakeOperations(), background=False)
+    item = reader.document(run_id)["items"][0]
+    assert item["state"] == "completed"
+    assert item["detail"]["metadata_operation_id"] == "meta-0"
+    assert item["detail"]["target_path"] == path
+    assert item["detail"]["companion_review"] == pending
+
+
 def test_pause_stops_between_items_and_resume_runs_only_what_is_left(engine) -> None:  # type: ignore[no-untyped-def]
     operations = FakeOperations()
     paths = [f"C:/Music/{name}.mp3" for name in "abcd"]

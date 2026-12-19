@@ -44,7 +44,7 @@ flowchart LR
 | Setting | Values | Behavior |
 |---|---|---|
 | `plex_enabled` | on / off (default off) | Enables comparison and sync |
-| `plex_server_url`, `plex_credential_ref`, `plex_library_key` | URL, `keyring:mp3-cleaner/plex`, discovered key | Connection; Sync stays disabled until **Test & Discover** passes |
+| `plex_server_url`, `plex_credential_ref`, `plex_library_key` | URL, `keyring:beatneat/plex`, discovered key | Connection; Sync stays disabled until **Test & Discover** passes |
 | `plex_windows_root`, `plex_server_root` | paths | Windows ↔ Plex-host path mapping (one unambiguous QNAP alias allowed) |
 | `plex_sync_mode` | `manual` (default) · `automatic` | Automatic runs after each committed Apply and inside Full Auto |
 | `plex_refresh_metadata` | on (default) · off | On: update and lock changed fields and upload a different cover directly; off: no edit and no cover upload (not even the verification's retry), rely on a Plex scan |

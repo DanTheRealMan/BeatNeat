@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QListWidget,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSizePolicy,
@@ -245,6 +246,13 @@ class FullAutoDecisionPanel(QFrame):
         self.activity_feed.setAccessibleName("Full Auto activity feed")
         self.activity_feed.setMaximumHeight(70)
         detail_layout.addWidget(self.activity_feed)
+        self.companion_paths = QPlainTextEdit()
+        self.companion_paths.setReadOnly(True)
+        self.companion_paths.setAccessibleName("Proposed song and companion paths")
+        self.companion_paths.setTabChangesFocus(True)
+        self.companion_paths.setMaximumHeight(90)
+        self.companion_paths.hide()
+        detail_layout.addWidget(self.companion_paths)
         splitter.addWidget(detail_frame)
         splitter.setSizes((600, 620))
         layout.addWidget(splitter)
@@ -268,6 +276,8 @@ class FullAutoDecisionPanel(QFrame):
         self._album_undo_by_path.clear()
         self.queue_model.removeRows(0, self.queue_model.rowCount())
         self.activity_feed.clear()
+        self.activity_feed.show()
+        self.companion_paths.hide()
         for index, path in enumerate(paths, start=1):
             key = str(path.absolute())
             items = tuple(
@@ -375,6 +385,7 @@ class FullAutoDecisionPanel(QFrame):
                 str(item.get("outcome", "")).startswith("no_changes")
                 or item.get("release_position_review_required")
                 or item.get("plex_review_required")
+                or item.get("path_change_hold")
             ):
                 # Per-track events precede the final Plex pass. Reconcile its final outcome
                 # without emitting another completion or granting new write authority.
@@ -386,6 +397,8 @@ class FullAutoDecisionPanel(QFrame):
         no_changes = int(result.get("no_change_count", 0))
         retry_queued = int(result.get("provider_retry_queued_count", 0))
         history = result.get("media_server_summary")
+        companions = int(result.get("companion_review_count", 0))
+        cues = int(result.get("cue_sheet_hold_count", 0))
         manual_review = int(result.get("manual_release_review_count", 0))
         unresolved = int(result.get("unresolved_count", 0))
         recovery_capacity = int(result.get("recovery_capacity_required_count", 0))
@@ -420,6 +433,8 @@ class FullAutoDecisionPanel(QFrame):
             or choices_not_applied
             or albums_deferred
             or store_graphic_held
+            or companions
+            or cues
             or history
             else "Completed",
             "attention"
@@ -431,6 +446,8 @@ class FullAutoDecisionPanel(QFrame):
             or choices_not_applied
             or albums_deferred
             or store_graphic_held
+            or companions
+            or cues
             or history
             else "ok",
         )
@@ -440,6 +457,8 @@ class FullAutoDecisionPanel(QFrame):
             f"{unresolved:,} unresolved · {recovery_capacity:,} recovery-capacity stops · "
             f"{failed:,} failed"
             + (f" · {history}" if history else "")
+            + (f" · {companions:,} need companion confirmation" if companions else "")
+            + (f" · {cues:,} paths held for cue sheets" if cues else "")
             + (f" · {kept_as_is:,} kept as is" if kept_as_is else "")
             + (f" · {partial_plex:,} partial Plex repairs need review" if partial_plex else "")
             + (f" · {len(position_reviews):,} numbering reviews needed" if position_reviews else "")
@@ -690,12 +709,33 @@ class FullAutoDecisionPanel(QFrame):
             )
         if plex_warning:
             visible_warnings.append("File changes committed · verify remaining Plex differences.")
+        if held := state.get("path_change_hold"):
+            visible_warnings.insert(0, str(held))
+        pending = state.get("companion_review")
+        paths = ""
+        if isinstance(pending, dict):
+            paths = "\n".join(
+                [
+                    f"{path} → {pending['target_path']}",
+                    *(
+                        f"{'Copy' if move.get('copy') else 'Move'} "
+                        f"{move['source']['path']} → {move['target_path']}"
+                        for move in pending["companions"]
+                    ),
+                ]
+            )
+        self.companion_paths.setVisible(bool(paths))
+        self.activity_feed.setVisible(not paths)
+        if paths:
+            self.companion_paths.setPlainText(paths)
         self.detail_evidence.setText("\n".join(visible_warnings) or evidence)
         self.detail_evidence.setToolTip(
             "\n".join(
                 value
                 for value in (
                     evidence,
+                    str(held or ""),
+                    paths,
                     warning,
                     plex_warning,
                     deferred_warning,
@@ -744,6 +784,10 @@ class FullAutoDecisionPanel(QFrame):
                 str(event.get("action", "")), ("Artwork", "Store graphic · not embedded", "")
             )
         if kind == "track_completed":
+            if event.get("companion_review"):
+                return "Path review", "Confirm new paths in Full Auto", "Attention"
+            if event.get("cue_sheet_hold"):
+                return "Path review", "Path kept for a cue sheet", "Attention"
             if event.get("album_deferred"):
                 return "Album Deferred", "Album change not written · cover unavailable", "Attention"
             if event.get("plex_review_required"):

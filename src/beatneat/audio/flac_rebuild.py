@@ -24,9 +24,9 @@ whether the decoded samples still match STREAMINFO's MD5. It also chooses the me
 * reads the new STREAMINFO back: rate, channels, depth, a total equal to the decoded samples and an
   MD5 equal to the decoded PCM's;
 * decodes the new file: the same PCM (SHA-256), with no error;
-* copies every Vorbis comment (same order, same vendor string), picture, application and cue
-  sheet block from the source (a seek table is the new file's own) and checks the tag
-  preservation invariant (``audio/tag_preservation``) with only the seek table managed;
+* copies every Vorbis comment, picture, application and cue sheet block from the source byte for
+  byte (a seek table is the new file's own) and compares the written blocks with them. Only a block
+  whose size does not fit its content is made to fit (:func:`carried_blocks`);
 * audits the new file's structure (``flac_media.audit_flac_structure``): no finding.
 
 The source is only read; the caller promotes the staged file through its own journaled
@@ -38,6 +38,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import struct
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,6 +64,8 @@ _SECONDS_PER_MEBIBYTE: Final = 6.0
 _KEPT_BLOCKS: Final = frozenset({0, 3})  # STREAMINFO and SEEKTABLE of the new file
 _DROPPED_SOURCE_BLOCKS: Final = frozenset({0, 1, 3})  # STREAMINFO, PADDING, SEEKTABLE
 _BLOCK_PADDING: Final = 1
+_BLOCK_COMMENTS: Final = 4
+_BLOCK_PICTURE: Final = 6
 _MAX_CHAIN_BLOCKS: Final = 1_024
 
 
@@ -199,7 +202,7 @@ def inspect_flac_source(
         found = _stray_padding(window[: first - layout.audio_offset], layout.audio_offset)
         if found:
             last_header = _last_block_header(path, layout.marker_offset)
-            if last_header is not None:
+            if last_header is not None and _sizes_fit(path):
                 patched = repair_metadata_chain(path.read_bytes(), found, last_header)
                 audit = audit_flac_structure(io.BytesIO(patched), len(patched))
                 stray = found if not audit.findings else ()
@@ -278,6 +281,8 @@ def repair_flac_metadata(
     frames and tags byte for byte, the same decoded PCM with no error, a clean structure audit
     and STREAMINFO's MD5 still the decoded audio's (when it was before)."""
 
+    from mutagen import MutagenError
+
     from beatneat.audio import tag_preservation
     from beatneat.audio.id3_writer import ID3WriteError
 
@@ -326,7 +331,7 @@ def repair_flac_metadata(
                 label="repaired",
             )
             checks["tags_preserved"] = True
-        except ID3WriteError:
+        except (ID3WriteError, MutagenError):
             checks["tags_preserved"] = False
         if not all(checks.values()):
             failed = ", ".join(name for name, ok in checks.items() if not ok)
@@ -493,40 +498,157 @@ def rebuild_flac(
     )
 
 
-def carry_flac_metadata(source: Path, staged: Path) -> dict[str, int]:
-    """Give ``staged`` the source's Vorbis comments (same order and vendor), pictures and other
-    blocks (application, cue sheet); keep the staged file's STREAMINFO and seek table. Raises
-    ``FlacRebuildError`` unless the tag preservation invariant holds."""
+def read_flac_blocks(path: Path) -> list[tuple[int, bytes]]:
+    """Every metadata block as (type, content), byte for byte. mutagen's own reading loses what
+    it cannot decode: a Latin-1 comment, a comment without a name."""
 
+    blocks: list[tuple[int, bytes]] = []
+    with path.open("rb") as stream:
+        layout = read_flac_layout(stream, path.stat().st_size)
+        stream.seek(layout.marker_offset + 4)
+        for _ in range(layout.metadata_blocks):
+            header = stream.read(4)
+            blocks.append((header[0] & 0x7F, stream.read(int.from_bytes(header[1:4], "big"))))
+    return blocks
+
+
+def write_flac_blocks(path: Path, blocks: list[tuple[int, bytes]]) -> None:
+    """Give ``path`` (a staged file) exactly these metadata blocks, and padding after them."""
+
+    from mutagen import MutagenError
+    from mutagen.flac import FLAC, MetadataBlock
+
+    chain: list[Any] = []
+    for code, content in blocks:
+        block: Any = cast(Any, MetadataBlock)(content)
+        block.code = code
+        chain.append(block)
+    try:
+        audio: Any = cast(Any, FLAC)(path)
+        audio.metadata_blocks, audio.cuesheet, audio.seektable = chain, None, None
+        audio.save(padding=lambda _info: 8192)
+    except MutagenError as exc:
+        raise FlacRebuildError(
+            f"The metadata could not be written: {exc}"[:300], code="tags_not_preserved"
+        ) from exc
+    if [block for block in read_flac_blocks(path) if block[0] != _BLOCK_PADDING] != blocks:
+        raise FlacRebuildError(
+            "The metadata blocks are not the original's.", code="tags_not_preserved"
+        )
+
+
+def flac_comments(content: bytes) -> tuple[bytes, list[bytes]]:
+    """A comment block's vendor string and its comments, each with its size in front; what follows
+    the last one belongs to no tag and is left out."""
+
+    position = 0
+
+    def sized() -> bytes:
+        nonlocal position
+        start = position
+        stop = len(content) + 1
+        if start + 4 <= len(content):
+            stop = start + 4 + int(struct.unpack_from("<I", content, start)[0])
+        if stop > len(content):
+            raise FlacRebuildError(
+                "The tags in the file are damaged: a comment is cut short.", code="tags_damaged"
+            )
+        position = stop
+        return content[start:stop]
+
+    vendor = sized()
+    if position + 4 > len(content):
+        raise FlacRebuildError(
+            "The tags in the file are damaged: the comments are cut short.", code="tags_damaged"
+        )
+    (count,) = struct.unpack_from("<I", content, position)
+    position += 4
+    return vendor, [sized() for _ in range(count)]
+
+
+def _fitting_picture(content: bytes) -> bytes:
+    """The picture block, as long as its picture: the bytes after it go, and the size of a picture
+    that is cut short becomes the size of what is there."""
+
+    position = 4
+    try:
+        for _ in range(2):  # the type and the description
+            position += 4 + int(struct.unpack_from(">I", content, position)[0])
+        size = int(struct.unpack_from(">I", content, position + 16)[0])
+    except struct.error as error:
+        raise FlacRebuildError(
+            "A picture in the file is damaged. Replace the cover first.", code="picture_damaged"
+        ) from error
+    image = content[position + 20 : position + 20 + size]
+    return content[: position + 16] + struct.pack(">I", len(image)) + image
+
+
+def carried_blocks(source: Path) -> list[tuple[int, bytes]]:
+    """The metadata a new file takes over from ``source``, byte for byte: everything but STREAMINFO,
+    the padding and the seek table.
+
+    Most programs look for the next block where the comments or the picture end, not where their
+    block does. After a block with a stray byte, or with another size than its picture, they find
+    nothing more. In the source that can go unnoticed (it is the last block), but in the new file
+    padding follows. So such a block gets the size of its content; what cannot be read is refused.
+    """
+
+    blocks = []
+    for code, content in read_flac_blocks(source):
+        if code in _DROPPED_SOURCE_BLOCKS:
+            continue
+        if code == _BLOCK_COMMENTS:
+            vendor, comments = flac_comments(content)
+            content = vendor + struct.pack("<I", len(comments)) + b"".join(comments)
+        elif code == _BLOCK_PICTURE:
+            content = _fitting_picture(content)
+        blocks.append((code, content))
+    return blocks
+
+
+def _sizes_fit(source: Path) -> bool:
+    """Whether every block ends where its content does, so that the blocks can stay as they are."""
+
+    try:
+        carried = carried_blocks(source)
+    except FlacRebuildError:
+        return False
+    return carried == [
+        block for block in read_flac_blocks(source) if block[0] not in _DROPPED_SOURCE_BLOCKS
+    ]
+
+
+def carry_flac_metadata(source: Path, staged: Path) -> dict[str, int]:
+    """Give ``staged`` the source's comments, pictures and other blocks (:func:`carried_blocks`) and
+    keep its own STREAMINFO and seek table. Raises ``FlacRebuildError`` unless exactly they are
+    written and the usual readers find every one of them."""
+
+    from mutagen import MutagenError
     from mutagen.flac import FLAC
 
-    from beatneat.audio import tag_preservation
-    from beatneat.audio.id3_writer import ID3WriteError
-
-    original: Any = cast(Any, FLAC)(source)
-    rebuilt: Any = cast(Any, FLAC)(staged)
-    kept = [block for block in rebuilt.metadata_blocks if block.code in _KEPT_BLOCKS]
-    carried = [
-        block for block in original.metadata_blocks if block.code not in _DROPPED_SOURCE_BLOCKS
-    ]
-    rebuilt.metadata_blocks = kept + carried
-    comments = next((block for block in carried if block.code == 4), None)
-    rebuilt.tags = comments
-    rebuilt.cuesheet = next((block for block in carried if block.code == 5), None)
-    rebuilt.save(padding=lambda _info: 8192)
+    with source.open("rb") as stream:
+        if stream.read(3) == b"ID3":
+            raise FlacRebuildError(
+                "An ID3 tag sits in front of the FLAC stream and would be lost.",
+                code="tags_not_preserved",
+            )
+    kept = [block for block in read_flac_blocks(staged) if block[0] in _KEPT_BLOCKS]
+    carried = carried_blocks(source)
+    write_flac_blocks(staged, kept + carried)
     try:
-        tag_preservation.require_preserved(
-            tag_preservation.capture(source),
-            tag_preservation.capture(staged, ".flac"),
-            tag_preservation.WriteScope(frozenset({"key:FLAC:SEEKTABLE"}), "flac rebuild"),
-            label="rebuilt",
+        found = [int(block.code) for block in cast(Any, FLAC)(staged).metadata_blocks]
+    except MutagenError as exc:
+        raise FlacRebuildError(
+            "The tags of the new file cannot be read back.", code="tags_not_preserved"
+        ) from exc
+    if [code for code in found if code != _BLOCK_PADDING] != [code for code, _ in kept + carried]:
+        raise FlacRebuildError(
+            "The tags of the new file cannot all be read back.", code="tags_not_preserved"
         )
-    except ID3WriteError as exc:
-        raise FlacRebuildError(str(exc)[:300], code="tags_not_preserved") from exc
     counts: dict[str, int] = {}
     names = {2: "application", 4: "vorbis_comment", 5: "cuesheet", 6: "picture"}
-    for block in carried:
-        name = names.get(block.code, f"block{block.code}")
+    for code, _content in carried:
+        name = names.get(code, f"block{code}")
         counts[name] = counts.get(name, 0) + 1
     return counts
 
@@ -543,10 +665,14 @@ __all__ = [
     "FlacRebuildError",
     "FlacRebuildResult",
     "FlacSourceFacts",
+    "carried_blocks",
     "carry_flac_metadata",
+    "flac_comments",
     "inspect_flac_source",
+    "read_flac_blocks",
     "rebuild_flac",
     "repair_flac_metadata",
     "repair_metadata_chain",
     "sample_format_for",
+    "write_flac_blocks",
 ]

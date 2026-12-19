@@ -126,7 +126,7 @@ def test_bulk_guard_round_trip(tmp_path):
     engine = groups.session_factory.kw["bind"]
     config = Config()
     config.set_main_option("script_location", str(migration_scripts().dir))
-    config.set_main_option("sqlalchemy.url", str(engine.url))
+    config.set_main_option("sqlalchemy.url", str(engine.url).replace("%", "%%"))
     engine.dispose()
     try:
         command.downgrade(config, "0176_review_release_projection")

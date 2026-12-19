@@ -69,8 +69,8 @@ def media_server_credential_reference(server: MediaServerKind, url: str) -> str:
     address_key = hashlib.sha256(endpoint.base_url.encode("ascii")).hexdigest()
     if server == "navidrome":
         # A password stored by an earlier release is never sent as a player key.
-        return f"keyring:mp3-cleaner/media-navidrome-api-key-{address_key}"
-    return f"keyring:mp3-cleaner/media-{server}-{address_key}"
+        return f"keyring:beatneat/media-navidrome-api-key-{address_key}"
+    return f"keyring:beatneat/media-{server}-{address_key}"
 
 
 def navidrome_password_reference(url: str) -> str:
@@ -78,7 +78,7 @@ def navidrome_password_reference(url: str) -> str:
 
     endpoint = parse_server_endpoint(url, service="Media server", allow_base_path=True)
     address_key = hashlib.sha256(endpoint.base_url.encode("ascii")).hexdigest()
-    return f"keyring:mp3-cleaner/media-navidrome-{address_key}"
+    return f"keyring:beatneat/media-navidrome-{address_key}"
 
 
 class MediaServerRequester:

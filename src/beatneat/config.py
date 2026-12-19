@@ -360,6 +360,7 @@ class UserSettings(BaseModel):
     full_auto_processing_enabled: bool = False
     full_auto_album_move_undo: bool = False
     full_auto_media_server_history: Literal["review", "change_anyway"] = "review"
+    full_auto_cue_sheets: Literal["review", "change_anyway"] = "review"
     confirm_full_auto_processing: bool = True
     # Moderate evidence: write the fields the evidence supports and keep (lock) the uncertain
     # ones, or hold the whole track for Review (hold_track).
@@ -2591,7 +2592,7 @@ class UserSettings(BaseModel):
     # an allow-list of read-only operations and offers Deep Research of exact tracks, which only
     # the user's click starts; it never writes files, tags, Plex or settings. Nothing is sent until
     # a provider is chosen and its privacy choice confirmed once (interface state, not a setting).
-    # Keys live only in the Windows Credential Manager (keyring:mp3-cleaner/assistant-<provider>).
+    # Keys live only in the Windows Credential Manager (keyring:beatneat/assistant-<provider>).
     # Whether the window shows the Assistant (its top-bar button and Ctrl+Shift+A).
     assistant_enabled: bool = True
     # Who answers: nobody until the user chooses (none), Claude through the Anthropic Messages
@@ -2615,7 +2616,7 @@ class UserSettings(BaseModel):
     # ---- AI evidence (0.8.37 part AI; both off by default) ----
     # Evidence only: an answer feeds Review's Why area and the confidence model, never a write
     # (application/ai_evidence). Claude uses the Assistant's stored key
-    # (keyring:mp3-cleaner/assistant-claude); Ollama runs on this computer.
+    # (keyring:beatneat/assistant-claude); Ollama runs on this computer.
     # The AI research report for hard tracks (library.ai_research_report.run): nobody (off),
     # Claude with web search, or a model on this computer through Ollama (no web access).
     ai_research_report_provider: Literal[
@@ -2688,13 +2689,13 @@ class UserSettings(BaseModel):
     update_check_releases: Literal["prerelease", "final"] = "prerelease"
     # 0.7.72: an anonymous update check sees no release of a private repository (a private fork,
     # for example). An optional GitHub token (fine-grained, read-only, that repository only)
-    # behind this keyring reference (keyring:mp3-cleaner/github; the token lives in the Windows
+    # behind this keyring reference (keyring:beatneat/github; the token lives in the Windows
     # Credential Manager) is sent by every update check to api.github.com only. Machine-local:
     # never in a settings profile.
     github_credential_ref: str | None = None
     # 0.7.95: the SQLite library every connection uses (db/sqlite_library), kept up to date.
-    # "bundled" (default): the pysqlite3 package with a current SQLite (pysqlite3 0.6.1 bundles
-    # SQLite 3.53.4), kept current by sqlite_auto_update; "python": CPython's own sqlite3
+    # "bundled" (default): the pysqlite3 package with a current SQLite (pysqlite3 0.6.2 bundles
+    # SQLite 3.54.1), kept current by sqlite_auto_update; "python": CPython's own sqlite3
     # (3.49.1 in Python 3.12.10), also the automatic fallback when the bundled library fails to
     # import or its self-test. Read once at start (written beside the database as
     # sqlite-library.json), so a change applies after a restart; the database file needs no
@@ -3520,6 +3521,13 @@ class UserSettings(BaseModel):
     # audio takes lossless frame gain (default), or every AAC file gets playback tags only.
     audio_leveling_aac_gain: Literal["lossless_gain", "tags_only"] = "lossless_gain"
 
+    # 0.9.1: what Trim song starts and ends looks for: the shortest silence it reports, the
+    # silence a cut leaves, and how loud the noise of a quiet stretch may be. The measurements
+    # are kept whatever these are, so a change judges again without reading a file.
+    audio_trim_silence_seconds: float = Field(default=3.0, ge=1.0, le=60.0)
+    audio_trim_keep_seconds: float = Field(default=0.5, ge=0.0, le=5.0)
+    audio_trim_silence_level_db: int = Field(default=-60, ge=-80, le=-40)
+
     # Settings used by the original loudness-tag audit and writes.
     loudness_tags_enabled: bool = False
     loudness_tags_reference_lufs: int = Field(default=-18, ge=-30, le=-10)
@@ -3597,7 +3605,7 @@ class UserSettings(BaseModel):
     def _validate_github_reference(cls, value: str | None) -> str | None:
         """0.7.74: the rule Store Token… applies (``keyring:<service>/<name>``, never a token).
 
-        A bare ``keyring:mp3-cleaner`` names no token that could be stored or read, so it is
+        A bare ``keyring:beatneat`` names no token that could be stored or read, so it is
         refused; a pasted token is refused with a pointer to Store Token…, not only as "not a
         keyring reference".
         """

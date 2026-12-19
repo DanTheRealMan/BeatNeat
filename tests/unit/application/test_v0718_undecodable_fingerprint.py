@@ -155,7 +155,7 @@ class _Adapter:
         if path == self.source:
             raise self.source_error
         assert path.parent == Path(tempfile.gettempdir())
-        assert path.name.startswith("mp3-cleaner-fingerprint-") and path.suffix == ".mp3"
+        assert path.name.startswith("beatneat-fingerprint-") and path.suffix == ".mp3"
         self.copies.append(path.read_bytes())
         if isinstance(self.copy_result, Exception):
             raise self.copy_result

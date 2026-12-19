@@ -50,8 +50,9 @@ default branch and noted in [`CHANGELOG.md`](CHANGELOG.md).
 - **Credentials** for providers and integrations (AcoustID, Discogs, fanart.tv, TheAudioDB,
   Last.fm, Brave Search, the Plex token and the optional GitHub token for update checks) are stored
   in the operating-system keyring, which is Windows Credential Manager on Windows. Settings keep
-  only opaque `keyring:mp3-cleaner/<provider>` references, and portable settings profiles exclude
-  them.
+  only opaque `keyring:beatneat/<provider>` references, and portable settings profiles exclude
+  them. Entries of 0.9.0 and earlier, under `mp3-cleaner`, are copied and stay until the key is
+  removed in BeatNeat.
 - **Resolution.** Secret values are resolved only for an explicit online operation. They are never
   written to the database, provider caches, exports, History, crash reports or logs; structured log
   events are redacted before rendering, and provider cache payloads reject credential-like keys.

@@ -12,7 +12,6 @@ SOURCE_ROOT = PROJECT_ROOT / "src"
 RUNTIME_DISTRIBUTIONS = (
     "alembic",
     "annotated-types",
-    "greenlet",
     "keyring",
     "Mako",
     "MarkupSafe",
@@ -24,6 +23,8 @@ RUNTIME_DISTRIBUTIONS = (
     "PySide6",
     "PySide6_Addons",
     "PySide6_Essentials",
+    "PySide6_Pdf",
+    "PySide6_WebEngine",
     "python-dotenv",
     "Send2Trash",
     "shiboken6",

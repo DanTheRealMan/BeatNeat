@@ -122,8 +122,10 @@ from beatneat.application.classical_work_tags import plan_classical_work_tags
 from beatneat.application.companion_files import (
     COMPANION_PATH_HOLD,
     CompanionFileError,
+    CompanionReviewRequired,
     ConfirmedCompanionMoves,
     ConfirmedCompanionPlan,
+    album_copy_deferred,
     album_copy_moves,
     apply_path_hold,
     folder_paths,
@@ -160,6 +162,7 @@ from beatneat.application.credit_spelling import (
     LibrarySpellingCache,
     credit_from_file_name,
 )
+from beatneat.application.cue_sheets import cue_plan, cue_scope
 from beatneat.application.database_compaction import (
     DatabaseCompactionError,
     DatabaseCompactionService,
@@ -2643,7 +2646,9 @@ _CAPABILITIES = (
         "`last_finished.run_id`; whether a write is running; `writer_lease` and `writer` (`state`, "
         "for example `read_only` while another process such as the desktop app holds the lease, "
         "`recovery`, `drain`); `ready` (`playback` and `read_only` always true, `writes` true only "
-        "while accepting writes). `writer.recovery.summary.transactions.step_failures` lists "
+        "while accepting writes). If a local writer has stopped answering, "
+        "`writer_lease.other_holder` names the program, process number and last response in UTC. "
+        "`writer.recovery.summary.transactions.step_failures` lists "
         "each failed check, file kind and error class. Changes of that kind wait for a "
         "successful check on restart. `earlier_failures` gives the server's background count "
         "of outstanding failures by kind after it became ready. It reads only the database. Use "
@@ -2758,9 +2763,9 @@ _CAPABILITIES = (
         "`running` or `queued`. Safety: does whatever the submitted operation does, under that "
         "operation's own preview and confirmation rules; follow it with `operations.runs.get`. "
         "Settings: `research_lane_concurrent` (whether research runs beside a write), "
-        "`operation_run_retention_days` (how long finished runs are kept). Limits: a one-shot "
-        "terminal `automation call` runs it in the foreground to its end before returning; the "
-        "terminal client of a running server is `automation runs submit`.",
+        "`operation_run_retention_days` (how long finished runs are kept). Limits: "
+        "`automation call` submits to the verified local API writer when it holds writing. "
+        "When the terminal holds writing, it runs the job to its end before returning.",
         mutates_media=True,
         mutates_database=True,
         uses_network=True,
@@ -4350,7 +4355,9 @@ _CAPABILITIES = (
         "the results. Measured: the decoder errors (with CRC checks) and errors a minute, "
         "non-conformant frames (counted apart, never damage), for a FLAC file whether the decoded "
         "audio matches the MD5 signature in its STREAMINFO, dropouts, runs of digital silence "
-        "inside the music, and the decoded length against the header's. Judged by "
+        "inside the music, and the decoded length against the header's. A `decoded_short` "
+        "finding gives the missing seconds even when ffmpeg played the surviving part of a "
+        "WavPack, Matroska or WebM file with a readable duration. Judged by "
         "`decode_verify_sensitivity` into `verified`, `attention`, `damaged` or `undecodable`, "
         "each finding in plain words. Arguments: `paths` (1-256); `reverify` "
         "(ignore a current result). Result: each file's verdict, findings and measurement, and for "
@@ -4418,11 +4425,65 @@ _CAPABILITIES = (
         "and `path`. Safety: reads the selected source locally; writes no files.",
     ),
     AutomationCapability(
+        "audio.trim.find",
+        "library",
+        "Look for long silence, and for the end of the song before or the start of the song after "
+        "on radio recordings, at the start and end of songs. Arguments: `paths` (optional exact "
+        "Library files; default all available MP3, FLAC, WAV and AIFF files), `again` (read the "
+        "files although they were read before; default false) and `only_unreadable` (only the "
+        "files the last look could not read, again; default false). Copies of a song are "
+        "compared by their stored fingerprints first; then both ends of each file are read once "
+        "and kept until the file changes; only files with something at an end are decoded whole. "
+        "A read that failed for a passing reason is not kept, so the next look tries it again. "
+        "Only silence can be `sure` or `likely`: another song is always `check`, a question for a "
+        "person. "
+        "Result: `scope_count`, `read`, `reused`, `measured_exactly`, `found`, `by_reason`, "
+        "`by_confidence`, `left_alone` (why songs with something at an end are not listed), "
+        "`unreadable`, `not_checked` (songs whose details are damaged, or whose album could not "
+        "be read in full), `problems` (the first 50 "
+        "of both by path, with the reason; one never stops the others), "
+        "`changed_or_unavailable`, `unreachable` (the files of these that could not be reached; "
+        "the next look reads them), `not_supported`, `radio_check` (`needs_addon` "
+        "without the audio-analysis add-on: then only silence is looked for) and `cancelled`. "
+        "Safety: files are only read; it keeps measurements and proposals. Full Auto never runs "
+        "it. An operation run gives Pause, Continue, Cancel, progress and time left. Settings: "
+        "`audio_trim_silence_seconds`, `audio_trim_keep_seconds`, `audio_trim_silence_level_db`, "
+        "`decode_verify_workers`, `decode_verify_share_pause_ms`, `ffmpeg_executable`.",
+        mutates_database=True,
+    ),
+    AutomationCapability(
+        "audio.trim.findings",
+        "library",
+        "List the songs `audio.trim.find` proposes to trim. Arguments: `limit` (1-500, default "
+        "100), `offset`, `state` (`new`, `dismissed` or `trimmed`; default `new`), `reasons` "
+        "(`silence`, `previous_song`, `next_song`, `compare`), `confidences` "
+        "(`sure`, `likely`, `check`; another song is always `check`) and `ids`. Result: `items`, "
+        "each with the seconds removed at each end, the length before and after, `confidence` and "
+        "`confidence_label`, `reasons` in plain words, how long two songs overlap, `other_copy` "
+        "(the path of another copy of the song), `offer` (`trim`; `compare`: a person compares the "
+        "two copies first, and the file is trimmed only when that person asks for it), `problem` "
+        "(why a stored finding can't be read) and `request`, which `audio.trim.preview` takes "
+        "unchanged (null when nothing is cut, also with `compare`); "
+        "`total`, `counts` by reason and confidence, `measured_files` and `unreadable_files`. "
+        "Safety: reads stored evidence only; a file that changed since, or whose other copy is "
+        "gone, is not offered.",
+    ),
+    AutomationCapability(
+        "audio.trim.dismiss",
+        "library",
+        "Put findings of `audio.trim.findings` aside, so the same sound is not proposed again, "
+        "also under another name or with other tags, or bring them back. Arguments: `ids` "
+        "(1-1,000), `restore` (default false). Result: "
+        "`changed` and the new `state`. Safety: changes only BeatNeat's own list.",
+        mutates_database=True,
+    ),
+    AutomationCapability(
         "library.decode_verify.audit",
         "library",
         "Verify the Library by a full decode of each file, as `library.decode_verify.check` does, "
         "and store each result by file identity. Arguments: `mode` `missing` (default: the files "
-        "without a current result, so a re-run decodes only new and changed files), "
+        "without a current result and those due for another measurement, including Verified "
+        "WavPack, Matroska and WebM files whose headers an earlier check could not read), "
         "`not_verified_since` (also the files last verified before `since`, an ISO date) or `all` "
         "(every file again), or `stream_only` (the glitch check alone, without a decode, of the "
         "MP3 results that have a decode but no stream check; `workers` files read at once, 1-8, "
@@ -4512,8 +4573,8 @@ _CAPABILITIES = (
         "`library.cover_facts.read` (`paths`, `reread`, `include_unreadable`, `limit`, `workers`). "
         "Result: `started`, `resumed`, `already_running` and the `run` (`run_id`, `status`). "
         "Safety: writes the database (the cover facts) and reads media only, as the read does. "
-        "Limits: a one-shot terminal `automation call` runs the read to its end before "
-        "returning.",
+        "Limits: when the terminal holds writing, `automation call` runs the read to its end "
+        "before returning.",
         mutates_database=True,
     ),
     AutomationCapability(
@@ -4945,11 +5006,13 @@ _CAPABILITIES = (
         "copy in recovery is checked (SHA-256) and copied beside the file first, so a missing or "
         "changed copy changes nothing; then the MP3 (unchanged since, by SHA-256) goes to "
         "managed recovery and the original takes the free name (verified). A renamed file goes "
-        "back to its `.mp3` name (`library.rename.undo`). A conversion interrupted after its "
-        "journal named the recovery copy is finished from that copy. "
+        "back to its `.mp3` name (`library.rename.undo`). A converted song BeatNeat moved since "
+        "gets its original at its present place; one that went elsewhere is refused, with the "
+        "backup's place. A conversion that stopped is settled from what its files show. "
         "Arguments: `conversion_ids` or `run_id`. Result: each entry journaled `UNDONE` or "
-        "`UNDO_FAILED` (retry); a conversion interrupted before its original moved, `FAILED` "
-        "(nothing changed). Safety: writes media and database; recoverable.",
+        "`UNDO_FAILED` (retry); a stopped conversion whose original is at its place, `FAILED`; one "
+        "that cannot be settled yet keeps its state, with the reason and the backup's place. "
+        "Safety: writes media and database; recoverable.",
         mutates_media=True,
         mutates_database=True,
         confirmation="operation_id",
@@ -5006,11 +5069,13 @@ _CAPABILITIES = (
         "Undo RIFF-wrapped MP3 repairs by their ids or by run. The original's recovery copy is "
         "checked (SHA-256) and copied beside the file first, so a missing or changed copy "
         "changes nothing; then the remuxed MP3 (unchanged since, by SHA-256) goes to managed "
-        "recovery and the original takes the free name (verified). A repair interrupted after "
-        "its journal named the recovery copy is finished from that copy. "
+        "recovery and the original takes the free name (verified). A song BeatNeat moved since "
+        "gets its original at its present place; one that went elsewhere is refused, with the "
+        "backup's place. A repair that stopped is settled from what its files show. "
         "Arguments: `repair_ids` or `run_id`. Result: each entry journaled `UNDONE` or "
-        "`UNDO_FAILED` (retry); a repair interrupted before its original moved, `FAILED` "
-        "(nothing changed). Safety: writes media and database; recoverable.",
+        "`UNDO_FAILED` (retry); a stopped repair whose original is at its place, `FAILED`; one "
+        "that cannot be settled yet keeps its state, with the reason and the backup's place. "
+        "Safety: writes media and database; recoverable.",
         mutates_media=True,
         mutates_database=True,
         confirmation="operation_id",
@@ -5206,14 +5271,26 @@ _CAPABILITIES = (
         "library",
         "Find which of 1-256 MP3 files need a lossless repair for a wrong playing-time header, "
         "mismatched Xing/Info or VBRI counts, a wrong VBRI seek table, incorrect frame checksums, "
-        "or stray bytes after the ID3 tag. "
+        "or stray bytes after the ID3 tag. The manual tool can replace a damaged VBRI header "
+        "with Xing or Info, remove a first frame the decoder skips, or remove zero bytes before "
+        "or between complete frames and repair the header in the same step. Review `damage` for "
+        "positions, sizes and estimated durations. TLEN more than two frames longer than the "
+        "remaining audio blocks frame and gap removal. A header-only repair keeps that tag "
+        "and reports both lengths in `tlen_warning`. Replacing VBRI then needs a choice. "
+        "So do leading zeros above 4,096 bytes and gaps without an exact frame count and a "
+        "byte count that clearly excludes the gaps. `needs_choice` leaves a file out. "
+        "Preview again with only the individually approved "
+        "paths in `accept_uncertain_gaps`. "
         "Problems: `vbr_header_missing` (a variable bit rate without a VBR header, so players "
         "estimate), `vbr_header_incomplete` (no frame or byte count), `vbr_header_frames_wrong`, "
         "`vbr_header_bytes_wrong`, `vbri_seek_table_wrong`, `mpeg_crc_mismatch`, `leading_junk`, "
+        "`leading_zeros`, `zero_gaps`, `broken_leading_frame`, "
         "`header_misread` (a reader takes another length, bit rate or sample rate) and "
         "`tlen_wrong` (an ID3 "
-        "TLEN frame gives another length). Arguments: `paths`. Result: per file its `status` "
-        "(`ready`, `not_needed`, `refused` with a `reason` such as `header_claims_longer_stream` "
+        "TLEN frame gives another length). Arguments: `paths` and optional "
+        "`accept_uncertain_gaps`. Result: per file its `status` "
+        "(`ready`, `not_needed`, `needs_choice`, `refused` with a `reason` such as "
+        "`header_claims_longer_stream` "
         "for a possibly cut-short file, `skipped`), the stream's layout, what a reader takes "
         "before and after, the planned header (`inserted`, `replaced`, `patched` or `unchanged`), "
         "frame and byte counts, stray bytes removed, TLEN before and after, "
@@ -5224,17 +5301,19 @@ _CAPABILITIES = (
     AutomationCapability(
         "audio.repair_duration_header.execute",
         "library",
-        "Apply the header and frame-checksum changes for each ready file of an unchanged "
-        "`audio.repair_duration_header.preview`. The repaired file is staged beside the original: "
-        "audio frame bytes are kept except for any listed two-byte checksum fields. VBRI header "
-        "repairs keep the original header frame and recalculate its counts and seek table. "
+        "Apply the listed MP3 repairs for each ready file of an unchanged "
+        "`audio.repair_duration_header.preview`. The staged file keeps each playable frame "
+        "except for any listed two-byte checksum fields. VBRI repairs rebuild the table in place "
+        "unless the preview names a replacement. Replacing a VBRI header, dropping an unplayed "
+        "first frame and removing zero bytes need clean decodes and exact sample counts. "
         "Any changed TLEN is set to the decoded length. Both files must produce identical PCM "
         "(SHA-256) with no more decode errors. Frame-checksum repairs require a clean source "
         "decode and a clean staged decode with checksum checking enabled. Then "
         "the original moves to managed recovery (byte-verified, never deleted), the staged file "
         "takes the name; the inventory row keeps its evidence and decisions, its technical facts "
         "and fingerprint are read again and it is audited again. Arguments: `paths`, "
-        "`confirmation_id`. Result: per file its state (journaled in `audio_repair_events`), the "
+        "`confirmation_id` and the same optional `accept_uncertain_gaps` list. "
+        "Result: per file its state (journaled in `audio_repair_events`), the "
         "run id, `audio.lossless_repairs.undo` and `plex.check.resync` as next steps. Safety: "
         "writes media and database; undoable; an operation run that stops between files.",
         mutates_media=True,
@@ -5331,18 +5410,80 @@ _CAPABILITIES = (
         confirmation="preview_id",
     ),
     AutomationCapability(
+        "audio.trim.preview",
+        "library",
+        "Say what trimming the start and end of 1-256 songs would do, without writing anything: "
+        "silence, or the end of the song before and the start of the song after on a radio "
+        "recording. Arguments: `requests`, each an object with `path`, `size_bytes` and "
+        "`modified_time_ns` (the file the cut was planned for), `sample_rate`, `total_samples` "
+        "(the decoded length per channel), `keep_from` (the first sample kept), `keep_to` (one "
+        "past the last sample kept), and `start_reason` and `end_reason` (`silence`, "
+        "`previous_song` or `next_song`, exactly where something is cut). Result: per file its "
+        "`status` (`ready`, `not_needed`, `refused` with a `reason` and a plain `error`), the "
+        "seconds removed at each end, the length before and after, the tags that are removed or "
+        "set because they measured the whole old audio, how a player that ignores an MP3's "
+        "gapless header differs, `recovery_capacity` and the `confirmation_id`. MP3 (whole "
+        "frames, nothing is encoded again), FLAC (encoded again without loss), WAV and AIFF are "
+        "trimmed to the sample. Refused: other formats, chapters, cue sheets, cue points and beat "
+        "grids of DJ programs, synchronized lyrics the cut would move, damaged files, and a file "
+        "that changed since the plan; one refused file does not stop the others. `library_note` "
+        "says when a proposal waiting in Review goes because it was made from the old audio, or an "
+        "approval because the file has changed after it. "
+        "Safety: preview; changes nothing. Settings: `flac_compression_level` is bound. Limits: "
+        "never run automatically.",
+    ),
+    AutomationCapability(
+        "audio.trim.execute",
+        "library",
+        "Trim each ready song of an unchanged `audio.trim.preview`. The trimmed copy is made "
+        "beside the song and proven: both files are decoded, and the new one must play exactly "
+        "the kept samples (an MP3's kept frames also stay byte for byte, and its new header "
+        "makes gapless players start and stop at the cut); every tag and picture stays except "
+        "the listed ones. Then the original moves to managed recovery (byte-verified, never "
+        "deleted) and the copy takes its name. The path stays. The inventory row keeps an "
+        "approval and a settled identification, and is linked to the fingerprint of the new "
+        "audio; its length and audit are made again. Arguments: `requests`, `confirmation_id` "
+        "(good for one execution that changes something). Result: per file its state (journaled in "
+        "`audio_repair_events`), the run id, `audio.trim.undo` and `plex.check.resync` as next "
+        "steps. Safety: writes media and database; undoable; an operation run that stops between "
+        "songs. A stop in the middle of a song is settled at the next start.",
+        mutates_media=True,
+        mutates_database=True,
+        confirmation="preview_id",
+    ),
+    AutomationCapability(
+        "audio.trim.undo",
+        "library",
+        "Undo trims by their ids or by run: the original's recovery copy is checked (SHA-256) "
+        "and copied beside the song first, so a missing or changed copy changes nothing; then "
+        "the trimmed song (unchanged since, by SHA-256) goes to managed recovery and the "
+        "original takes its name again. A song BeatNeat renamed or moved since gets its original "
+        "at its present place (`restored_path`); one that went elsewhere is refused, with the "
+        "backup's place. Arguments: `repair_ids` (the ids `audio.trim.execute` "
+        "returned), `run_id`, or `operation_id` (one id). Result: each entry journaled `UNDONE` "
+        "or `UNDO_FAILED` (try again); `already_undone` for one undone before. An Undo that stops "
+        "in the middle is finished at the next start. Safety: writes media and database; "
+        "recoverable.",
+        mutates_media=True,
+        mutates_database=True,
+        confirmation="operation_id",
+    ),
+    AutomationCapability(
         "audio.lossless_repairs.undo",
         "library",
         "Undo duration-header repairs, FLAC rebuilds, MP4 container repairs and audio taken from "
         "backup copies by their ids or by run: the original's recovery copy is checked (SHA-256) "
         "and copied beside the file first, so a missing or changed copy changes nothing; then "
         "the repaired file (unchanged since, by SHA-256) goes to managed recovery and the "
-        "original takes the free name (verified); the inventory row follows. A repair "
-        "interrupted after its journal named the recovery copy is finished from that copy. "
+        "original takes the free name (verified); the inventory row follows. A song BeatNeat "
+        "renamed or moved since gets its original at its present place (`restored_path`); one that "
+        "went elsewhere is refused, with the backup's place. A repair that stopped is settled "
+        "from what its files show. "
         "Arguments: `repair_ids`, `run_id`, or `operation_id` (one repair id, as Activity's Undo "
         "passes it). Result: each entry journaled `UNDONE` or "
-        "`UNDO_FAILED` (retry); a repair interrupted before its original moved, `FAILED` "
-        "(nothing changed). Safety: writes media and database; recoverable.",
+        "`UNDO_FAILED` (retry); `already_undone` for one undone before; a stopped repair whose "
+        "original is at its place, `FAILED`; one that cannot be settled yet keeps its state, with "
+        "the reason and the backup's place. Safety: writes media and database; recoverable.",
         mutates_media=True,
         mutates_database=True,
         confirmation="operation_id",
@@ -5483,7 +5624,8 @@ _CAPABILITIES = (
         "the rehearsal is always rolled back. Limits: a reviewed Discogs cover of a self-titled "
         "album from another year's release is refused at write time (`artwork_choice_checks` "
         "discovery `self_titled_edition`, result `year_mismatch`), and the plan reports that "
-        "refusal too." + _AUTO_HISTORY_NOTICE,
+        "refusal too. A cue sheet can keep the filename or prevent a conversion that "
+        "replaces the original. The item explains why in `notes`." + _AUTO_HISTORY_NOTICE,
     ),
     AutomationCapability(
         "library.full_auto.preview",
@@ -5494,6 +5636,9 @@ _CAPABILITIES = (
         "`preview.companion_moves` binds exact lyrics and image moves or copies with current or "
         "already approved metadata. A complete album folder going to one destination binds "
         "the shared images and the exact earlier audio moves in `folder_departures`. "
+        "`preview.cue_sheet_holds` lists paths Full Auto keeps because a nearby cue sheet "
+        "names a song or cannot be checked. On this computer `full_auto_cue_sheets` defaults "
+        "to `review`. Choose `change_anyway` only if you accept broken links in cue sheets. "
         "SHN paths, and WAV paths while `wav_processing` is `convert_to_flac` (the default), are "
         "converted to verified FLAC first when `lossless_conversion_enabled` is on (the preview "
         "binds the conversion's `confirmation_id`), else they are listed in `conversion_pending`; "
@@ -5546,9 +5691,11 @@ _CAPABILITIES = (
         "lane with per-file failure isolation. The execute rebuilds the preview and refuses a "
         "stale `confirmation_id`; every safe terminal track is reconciled to the saved filename "
         "convention unless the request overrides that policy. An exact companion move in the "
-        "confirmed preview follows the track, with verified backups and Undo. If research selects "
-        "a different path for a companion-bearing track, tags may be written at the current path "
-        "and the item reports `path_change_hold`. The last track carries an album's shared images "
+        "confirmed preview follows the track, with verified backups and Undo. If a companion "
+        "or destination changes during processing, review the paths in `companion_review` and "
+        "confirm a fresh preview for `companion_review_paths`. Other songs continue. A "
+        "`cue_sheet_hold` keeps the current path but permits in-place tags. Full Auto never "
+        "changes the cue sheet. The last track carries an album's shared images "
         "after verifying every preceding audio move. Its Activity receipt marks that track for "
         "Undo after the earlier tracks. Tracks whose paths may change are held for Review when "
         "a local playlist refers to them or could not be checked (`playlist_review_required`). "
@@ -5771,7 +5918,8 @@ _CAPABILITIES = (
         "identity decision) are never split; batches hold `full_auto_batch_size` files (default "
         "128), an album of up to 256 tracks gets a batch of its own and a larger one is refused "
         "(`component_too_large`). Each batch's `library.full_auto.preview` binds its sources, "
-        "settings, naming override, `companion_moves` and `artwork_choices`. A file refused for "
+        "settings, naming override, `companion_moves`, `cue_sheet_holds` and `artwork_choices`. "
+        "A file refused for "
         "the same reason as "
         "last time (`write_refused`, `source_recovery_required`) with an unchanged inventory row "
         "is a standing refusal and is skipped unless `retry_refused`. Arguments: `paths` "
@@ -5787,7 +5935,9 @@ _CAPABILITIES = (
         "library.full_auto.batches.execute",
         "library",
         "Run a confirmed Full Auto plan batch by batch through `library.full_auto.execute` with "
-        "the same naming override and `artwork_choices`. A batch whose files changed since the "
+        "the same naming override and `artwork_choices`. Items keep `cue_sheet_hold` and "
+        "`companion_review` details. Get a new preview and confirmation for changed companion "
+        "paths. A batch whose files changed since the "
         "preview is skipped (`batch_changed`) and the others go on; per-track events, cancel and "
         "pause work as in Full Auto (between tracks); a failed batch stops the run unless "
         "`batch_failure_policy` is `continue`. After a batch stops tracks at the recovery limit, "
@@ -6171,8 +6321,8 @@ _CAPABILITIES = (
         "`snapshot` (as `library.statistics.snapshots.get` returns it), `thinned` (the snapshots "
         "the retention removed) and `collection`. Safety: writes the database (one statistics "
         "row; never a media file); refused while this process cannot write (another process "
-        "holds the writer lease, recovery runs, the server drains) and, from a one-shot terminal "
-        "call, while another process holds the writer lease. Settings: "
+        "holds the writer lease, recovery runs, the server drains). A terminal call can send "
+        "the request to the verified local API writer. Settings: "
         "`library_statistics_retention`. Limits: SQL aggregates over the Library, well under a "
         "second for 18,000 tracks.",
         mutates_database=True,
@@ -7708,7 +7858,8 @@ _CAPABILITIES = (
         "minutes apart fold into one row, consecutive Review decisions of one kind are one row "
         "(approvals an Apply used within two minutes are that Apply's), and scans, workflow "
         "outcomes, conversions, repairs and Plex repairs are a row each (an Audio leveling or "
-        "Format conversion run is one row). Arguments: `limit` "
+        "Format conversion run is one row, and so is a trim of several songs, whose "
+        "`undo_operation_id` is the `run_id` for `audio.trim.undo`). Arguments: `limit` "
         "(1-1000 rows, default 200), `filter` (`everything`, `file_changes`, `decisions`, "
         "`duplicates`, `plex`, `tools` or `scans`), `query` (words every row must contain: "
         "titles, artists, albums, folders). Result: `entries` (each `key`, `kind`, `filters`, "
@@ -7731,7 +7882,7 @@ _CAPABILITIES = (
         "its journal), `recycled_files` (local duplicate removals with path, time and batch), "
         "`verified_steps`, `steps` (each event's journal, operation, index, type "
         "and UTC time) and `undo_items` (individual Review writes grouped in Activity and "
-        "files of Audio leveling or Format conversion runs). Each names an `operation_id`, "
+        "files of Audio leveling, Format conversion or trim runs). Each names an `operation_id`, "
         "`title`, `undo_operation` and `undone`. Use `review.undo` for one Review write. "
         "A separate `with_repairs` choice also undoes its earlier repairs. Safety: "
         "read-only; it undoes nothing. Limits: the row must be among those "
@@ -12172,6 +12323,14 @@ def _capability_effects() -> dict[str, str]:
     return {item.name: _capability_effect(item) for item in _CAPABILITIES}
 
 
+def changes_library(operation: str) -> bool:
+    """Whether a one-shot call needs the same writer lease as the servers."""
+    return any(
+        item.name == operation and (item.mutates_media or item.mutates_database)
+        for item in _CAPABILITIES
+    )
+
+
 def _ai_apps_capability(service: AutomationService) -> dict[str, Any]:
     factory = getattr(service, "session_factory", None)
     if factory is None:
@@ -12722,7 +12881,7 @@ class AutomationService(ReviewAlbumArtistRules):
     def _writer_epoch(self) -> tuple[str, int] | None:
         """0.8.64 review (T1013i): this process's lease acquisition (its holder and how many
         times it was acquired) while a write through it would be admitted now; None while it is
-        not held or its writer is still recovering. Without a lease (a one-shot command) every
+        not held or its writer is still recovering. Without a lease every
         write is admitted. Read from cached state only."""
 
         lease = self.writer_lease
@@ -12739,8 +12898,7 @@ class AutomationService(ReviewAlbumArtistRules):
         """0.8.15: whether this process may store derived rows now (cover facts, the
         Duplicates comparison's file checks): the desktop's gate (its writer lease, outside Safe
         Mode) when it set one, else a server whose writes are accepted (lease held, recovery
-        finished, not draining); a process without a writer lease (a one-shot call) writes as
-        it always does."""
+        finished, not draining). A service without a writer lease allows derived writes."""
 
         gate = self.derived_writes_gate
         if gate is not None:
@@ -13561,6 +13719,27 @@ class AutomationService(ReviewAlbumArtistRules):
                 csv_output=bool(values.get("csv_output", False)),
             ),
             "library.lossy_origin.spectrogram": lambda: self.lossy_origin_spectrogram(path("path")),
+            # 0.9.1: the read-only side of Trim song starts and ends.
+            "audio.trim.find": lambda: self.find_audio_trims(
+                paths=paths("paths") if values.get("paths") is not None else None,
+                again=bool(values.get("again", False)),
+                only_unreadable=bool(values.get("only_unreadable", False)),
+                **_run_hooks(controls, "items"),
+            ),
+            "audio.trim.findings": lambda: self.list_audio_trims(
+                limit=int(values.get("limit") or 100),
+                offset=int(values.get("offset") or 0),
+                state=str(values.get("state") or "new"),
+                reasons=_string_list(values, "reasons") if values.get("reasons") else (),
+                confidences=(
+                    _string_list(values, "confidences") if values.get("confidences") else ()
+                ),
+                ids=[int(value) for value in values.get("ids") or ()],
+            ),
+            "audio.trim.dismiss": lambda: self.dismiss_audio_trims(
+                [int(value) for value in values.get("ids") or ()],
+                restore=bool(values.get("restore", False)),
+            ),
             "library.decode_verify.findings": lambda: self.decode_findings(
                 statuses=(
                     _string_list(values, "statuses") if values.get("statuses") is not None else None
@@ -13776,11 +13955,19 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             # 0.8.x (part D): lossless audio repairs.
             "audio.repair_duration_header.preview": lambda: self.preview_duration_header_repair(
-                paths("paths")
+                paths("paths"),
+                manual=True,
+                accept_uncertain_gaps=paths("accept_uncertain_gaps")
+                if "accept_uncertain_gaps" in values
+                else (),
             ),
             "audio.repair_duration_header.execute": lambda: self.execute_duration_header_repair(
                 paths("paths"),
                 confirmation_id=_required_string(values, "confirmation_id"),
+                manual=True,
+                accept_uncertain_gaps=paths("accept_uncertain_gaps")
+                if "accept_uncertain_gaps" in values
+                else (),
                 **_run_hooks(controls, "items"),
             ),
             "audio.rebuild_flac.preview": lambda: self.preview_flac_rebuild(paths("paths")),
@@ -13805,6 +13992,23 @@ class AutomationService(ReviewAlbumArtistRules):
                 paths("paths"),
                 confirmation_id=_required_string(values, "confirmation_id"),
                 **_run_hooks(controls, "items"),
+            ),
+            # 0.9.1: silence or another song's audio cut off a song's start or end.
+            "audio.trim.preview": lambda: self.preview_audio_trim(_trim_requests(values)),
+            "audio.trim.execute": lambda: self.execute_audio_trim(
+                _trim_requests(values),
+                confirmation_id=_required_string(values, "confirmation_id"),
+                **_run_hooks(controls, "items"),
+            ),
+            "audio.trim.undo": lambda: self.undo_audio_trim(
+                repair_ids=(
+                    _string_list(values, "repair_ids")
+                    if values.get("repair_ids")
+                    else [str(values["operation_id"])]
+                    if values.get("operation_id")
+                    else None
+                ),
+                run_id=_optional_string(values.get("run_id")),
             ),
             "audio.lossless_repairs.undo": lambda: self.undo_lossless_repairs(
                 repair_ids=(
@@ -14189,6 +14393,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     "text": values.get("text"),
                     "limit": values.get("limit"),
                     "matching": values.get("matching"),
+                    "albums_and_songs": values.get("albums_and_songs"),
                     "basis": values.get("basis"),
                     "year_by": values.get("year_by"),
                     "year_from": values.get("year_from"),
@@ -14230,7 +14435,9 @@ class AutomationService(ReviewAlbumArtistRules):
                     "rows_by": values.get("rows_by"),
                     "columns_by": values.get("columns_by"),
                     "mood_axis": values.get("mood_axis"),
+                    "mood_across": values.get("mood_across"),
                     "mood_box": values.get("mood_box"),
+                    "style": values.get("style"),
                     "family": values.get("family"),
                     "basis": values.get("basis"),
                     "year_by": values.get("year_by"),
@@ -14251,6 +14458,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     "year_to": values.get("year_to"),
                     "similar_to": values.get("similar_to"),
                     "sort": values.get("sort"),
+                    "pins": values.get("pins"),
                 },
             ),
             "analytics.genres.lifecycles": lambda: self.genre_history(
@@ -18053,6 +18261,29 @@ class AutomationService(ReviewAlbumArtistRules):
         else:
             pending = self._lossless_conversion_pending(sources, settings)
         history: dict[str, Any] = {}
+        cue_holds: list[dict[str, str]] = []
+        if (
+            conversion is not None
+            and settings.lossless_conversion_replace_originals
+            and settings.full_auto_cue_sheets == "review"
+        ):
+            cues = cue_plan()
+            cue_holds = [
+                {"path": row["path"], "reason": reason}
+                for row in conversion["items"]
+                if row["status"] == "ready" and (reason := cues.hold(Path(row["path"])))
+            ]
+            if cue_holds:
+                blocked = {row["path"]: row["reason"] for row in cue_holds}
+                remaining = [
+                    Path(row["path"]) for row in conversion["items"] if row["path"] not in blocked
+                ]
+                for entry in self._lossless_conversion_pending(
+                    [Path(p) for p in blocked], settings
+                ):
+                    entry["reason"] = blocked[entry["path"]]
+                    pending.append(entry)
+                conversion = self._lossless_plan(remaining, settings) if remaining else None
         if conversion is not None:
             history = move_warnings.replacement_preview(
                 move_warnings.connections(settings),
@@ -18077,6 +18308,12 @@ class AutomationService(ReviewAlbumArtistRules):
                 conversion = self._lossless_plan(remaining, settings) if remaining else None
         preview = {
             **history,
+            **({"cue_sheet_holds": cue_holds} if cue_holds else {}),
+            **(
+                {"full_auto_cue_sheets": settings.full_auto_cue_sheets}
+                if settings.full_auto_cue_sheets != "review"
+                else {}
+            ),
             "full_auto": None if inner is None else inner["preview"],
             "full_auto_preview_id": None if inner is None else inner["preview_id"],
             "lossless_conversion": (
@@ -18112,6 +18349,7 @@ class AutomationService(ReviewAlbumArtistRules):
                     else ""
                 )
                 + (f"{history['media_server_warning']} " if history else "")
+                + ("A cue sheet needs Review before replacing an original. " if cue_holds else "")
                 + ("" if inner is None else str(inner["warning"]))
             ).strip(),
         }
@@ -18212,6 +18450,13 @@ class AutomationService(ReviewAlbumArtistRules):
             }
         result["lossless_conversion"] = conversion
         result["conversion_pending"] = preview["conversion_pending"]
+        if cue_holds := preview["preview"].get("cue_sheet_holds"):
+            paths_held = [
+                *result.get("cue_sheet_hold_paths", []),
+                *(row["path"] for row in cue_holds),
+            ]
+            result["cue_sheet_hold_paths"] = paths_held
+            result["cue_sheet_hold_count"] = len(paths_held)
         if held := preview["preview"].get("media_server_review_holds"):
             result.update(move_warnings.summary(result["items"], held))
         result["conversion_followup_paths"] = (
@@ -18775,6 +19020,53 @@ class AutomationService(ReviewAlbumArtistRules):
         from beatneat.automation.lossy_origin_operations import spectrogram
 
         return spectrogram(self, _absolute(path))
+
+    def find_audio_trims(
+        self,
+        *,
+        paths: Sequence[Path] | None = None,
+        again: bool = False,
+        only_unreadable: bool = False,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        from beatneat.automation.audio_trim_find_operations import find_trims
+
+        return find_trims(
+            self,
+            paths=None if paths is None else [_absolute(path) for path in paths],
+            again=again,
+            only_unreadable=only_unreadable,
+            is_cancelled=is_cancelled,
+            progress=progress,
+        )
+
+    def list_audio_trims(
+        self,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        state: str = "new",
+        reasons: Sequence[str] = (),
+        confidences: Sequence[str] = (),
+        ids: Sequence[int] = (),
+    ) -> dict[str, Any]:
+        from beatneat.automation.audio_trim_find_operations import list_findings
+
+        return list_findings(
+            self,
+            limit=limit,
+            offset=offset,
+            state=state,
+            reasons=reasons,
+            confidences=confidences,
+            ids=ids,
+        )
+
+    def dismiss_audio_trims(self, ids: Sequence[int], *, restore: bool = False) -> dict[str, Any]:
+        from beatneat.automation.audio_trim_find_operations import dismiss_findings
+
+        return dismiss_findings(self, ids=ids, restore=restore)
 
     def audit_decodes(
         self,
@@ -19810,6 +20102,12 @@ class AutomationService(ReviewAlbumArtistRules):
             and (mismatch := content_mismatch(source)) is not None
             and renamable(mismatch.content, mismatch.suggested_suffix)
         ]
+        if candidates and self._settings().full_auto_cue_sheets == "review":
+            cues = cue_plan()
+            for source in tuple(candidates):
+                if reason := cues.hold(source, recheck=True):
+                    refused[source]["message"] = reason
+                    candidates.remove(source)
         if not candidates:
             return None
         try:
@@ -19957,10 +20255,22 @@ class AutomationService(ReviewAlbumArtistRules):
 
         return AudioRepairOperations(self)
 
-    def preview_duration_header_repair(self, paths: Sequence[Path]) -> dict[str, Any]:
-        """``audio.repair_duration_header.preview`` (read-only)."""
+    def preview_duration_header_repair(
+        self,
+        paths: Sequence[Path],
+        *,
+        manual: bool = False,
+        accept_uncertain_gaps: Sequence[Path] = (),
+    ) -> dict[str, Any]:
+        """Preview. Only the explicit Repair duration header tool requests manual repairs."""
 
-        return dict(self._audio_repairs().duration_header_preview([Path(path) for path in paths]))
+        return dict(
+            self._audio_repairs().duration_header_preview(
+                [Path(path) for path in paths],
+                manual=manual,
+                accept_uncertain_gaps=accept_uncertain_gaps,
+            )
+        )
 
     @after_media_write
     def execute_duration_header_repair(
@@ -19968,6 +20278,8 @@ class AutomationService(ReviewAlbumArtistRules):
         paths: Sequence[Path],
         *,
         confirmation_id: str,
+        manual: bool = False,
+        accept_uncertain_gaps: Sequence[Path] = (),
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
     ) -> dict[str, Any]:
@@ -19977,6 +20289,8 @@ class AutomationService(ReviewAlbumArtistRules):
             self._audio_repairs().duration_header_execute(
                 [Path(path) for path in paths],
                 confirmation_id=confirmation_id,
+                manual=manual,
+                accept_uncertain_gaps=accept_uncertain_gaps,
                 is_cancelled=is_cancelled,
                 progress=progress,
             )
@@ -20071,6 +20385,47 @@ class AutomationService(ReviewAlbumArtistRules):
         """``audio.lossless_repairs.journal`` (read-only)."""
 
         return dict(self._audio_repairs().journal(run_id=run_id, limit=limit))
+
+    # -- 0.9.1: trimming the start and end of songs -----------------------------
+
+    def _audio_trims(self) -> Any:
+        from beatneat.automation.audio_trim_operations import AudioTrimOperations
+
+        return AudioTrimOperations(self)
+
+    def preview_audio_trim(self, requests: Sequence[object]) -> dict[str, Any]:
+        """``audio.trim.preview`` (read-only). Each request is a ``TrimRequest`` or its
+        document."""
+
+        return dict(self._audio_trims().preview(list(requests)))
+
+    @after_media_write
+    def execute_audio_trim(
+        self,
+        requests: Sequence[object],
+        *,
+        confirmation_id: str,
+        is_cancelled: Callable[[], bool] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
+    ) -> dict[str, Any]:
+        """``audio.trim.execute``."""
+
+        return dict(
+            self._audio_trims().execute(
+                list(requests),
+                confirmation_id=confirmation_id,
+                is_cancelled=is_cancelled,
+                progress=progress,
+            )
+        )
+
+    @after_media_write
+    def undo_audio_trim(
+        self, *, repair_ids: Sequence[str] | None = None, run_id: str | None = None
+    ) -> dict[str, Any]:
+        """``audio.trim.undo``."""
+
+        return dict(self._audio_trims().undo(repair_ids=repair_ids, run_id=run_id))
 
     # -- 0.8.1: album posters Plex no longer has --------------------------------
 
@@ -21395,6 +21750,7 @@ class AutomationService(ReviewAlbumArtistRules):
             is_cancelled=is_cancelled,
         )
 
+    @cue_scope()
     def preview_full_auto(
         self,
         paths: list[Path],
@@ -21613,12 +21969,46 @@ class AutomationService(ReviewAlbumArtistRules):
         waiting_for_review = {row["path"] for row in history.get("media_server_review_holds", ())}
         if playlist_holds:
             preview["playlist_review_holds"] = playlist_holds
-        if effective_mode == "standardized":
-            held_paths = {row["path"] for row in playlist_holds}
-            held_paths.update(waiting_for_review)
+        held_paths = {row["path"] for row in playlist_holds} | waiting_for_review
+        movable = [source for source in sources if str(source.path) not in held_paths]
+        if effective_mode == "keep_current" and movable:
+            # A kept path can still need shortening or a visible spelling.
+            with self.session_factory() as session:
+                roots = RootRepository(session).list_roots()
+            movable = [
+                source
+                for source in movable
+                if _full_auto_kept_path_can_move(source.path, roots, effective_template, settings)
+            ]
+        cue_holds: list[dict[str, str]] = []
+        if settings.full_auto_cue_sheets == "review":
+            cues = cue_plan()
+            mismatches = {
+                row["path"]
+                for row in write_refusals
+                if row.get("reason") == "not_writable_codec_mismatch"
+                and settings.content_mismatch_files == "rename"
+            }
+            possible = {source.path for source in movable}
+            cue_holds = [
+                {"path": str(source.path), "reason": reason}
+                for source in sources
+                if (source.path in possible or str(source.path) in mismatches)
+                and (reason := cues.hold(source.path))
+            ]
+            if cue_holds:
+                preview["cue_sheet_holds"] = cue_holds
+                movable = [source for source in movable if source.path not in cues.holds]
+        else:
+            cast(dict[str, Any], preview["settings"])["full_auto_cue_sheets"] = (
+                settings.full_auto_cue_sheets
+            )
+        if movable:
             companion_moves, album_groups = self._full_auto_companion_previews(
-                [source for source in sources if str(source.path) not in held_paths],
+                movable,
                 effective_template,
+                settings=settings,
+                mode=effective_mode,
                 group_undo=settings.full_auto_album_move_undo
                 and settings.backup_strategy == "full_file",
             )
@@ -21656,6 +22046,11 @@ class AutomationService(ReviewAlbumArtistRules):
                 "Full Auto may approve proposals, embed the highest-ranked safe artwork, "
                 "update managed tags, and rename or move files according to saved naming settings."
                 + (f" {history['media_server_warning']}" if history else "")
+                + (
+                    f" {len(cue_holds)} song(s) must keep their paths because of cue sheets."
+                    if cue_holds
+                    else ""
+                )
                 + (
                     f" {len(playlist_holds)} track(s) with potential path changes "
                     "need to be applied in Review because of local playlists."
@@ -21735,12 +22130,17 @@ class AutomationService(ReviewAlbumArtistRules):
         ], history
 
     def _full_auto_companion_previews(
-        self, sources: Sequence[SourceIdentity], naming_template: str, *, group_undo: bool = False
+        self,
+        sources: Sequence[SourceIdentity],
+        naming_template: str,
+        *,
+        settings: UserSettings,
+        mode: Literal["standardized", "keep_current"],
+        group_undo: bool = False,
     ) -> tuple[list[dict[str, Any]], list[list[dict[str, object]]]]:
         """List exact possible destinations known before provider work begins."""
 
         list_folder = functools.cache(folder_paths)
-        folder_may_change = "/" in naming_template or "\\" in naming_template
         previews: list[dict[str, Any]] = []
         album_groups: list[list[dict[str, object]]] = []
         grouped: dict[
@@ -21749,7 +22149,12 @@ class AutomationService(ReviewAlbumArtistRules):
                 tuple[CompanionFolderDeparture, tuple[CompanionMove, ...], ManagedID3Values | None]
             ],
         ] = {}
-        settings = self._settings()
+        folder_may_change = (
+            mode == "keep_current"
+            or "/" in naming_template
+            or "\\" in naming_template
+            or settings.hidden_folders == "make_visible"
+        )
         copy_images = settings.copy_shared_album_images
         for identity in sources:
             source = identity.path
@@ -21781,7 +22186,7 @@ class AutomationService(ReviewAlbumArtistRules):
                         lock_artist=False,
                         lock_album=False,
                         naming_template=naming_template,
-                        path_update_mode="standardized",
+                        path_update_mode=mode,
                         carry_companions=True,
                         defer_album_copies=True,
                         tags_first=False,  # what moves in the end, with its companions
@@ -21801,7 +22206,8 @@ class AutomationService(ReviewAlbumArtistRules):
                 rename = self._build_filename_rename_preview(
                     [source],
                     naming_template=naming_template,
-                    path_update_mode="standardized",
+                    path_update_mode=mode,
+                    over_long_only=mode == "keep_current",
                     defer_album_copies=True,
                 )
                 if rename.plan.members:
@@ -21935,6 +22341,7 @@ class AutomationService(ReviewAlbumArtistRules):
             phase_timing.timing_scope() as timing,
             self._batch_settings(),
             release_group_memo(),
+            cue_scope(),
         ):
             with self._plex_playlists().scope(
                 [_absolute(path) for path in paths], operation_kind="full_auto", lazy=True
@@ -23402,6 +23809,37 @@ class AutomationService(ReviewAlbumArtistRules):
                 # 0.7.17: set when the confirmed cover committed inside the metadata transaction.
                 single_rewrite_result: dict[str, Any] | None = None
                 if should_embed_artwork:
+                    # A separate cover or a frame repair could otherwise commit before the
+                    # metadata/filename planner first sees a new companion destination.
+                    if has_possible_companions(
+                        source, folder_paths(source.parent), folder_may_change=True
+                    ):
+                        if self._approval_writes(
+                            source,
+                            review_item,
+                            planned_album_artist,
+                            current=current_values,
+                            proposed=proposed_values,
+                        ):
+                            self._build_file_manifest(
+                                path=source,
+                                candidate_id=candidate_id,
+                                lock_title=False,
+                                lock_artist=False,
+                                lock_album=False,
+                                naming_template=effective_naming_template,
+                                path_update_mode=effective_path_update_mode,
+                                carry_companions=True,
+                                confirmed_companions=confirmed_companions,
+                            )
+                        elif not filename_locked:
+                            self._apply_full_auto_filename_only(
+                                source,
+                                naming_template=effective_naming_template,
+                                path_update_mode=effective_path_update_mode,
+                                confirmed_companions=confirmed_companions,
+                                check_only=True,
+                            )
                     cover_chosen = False
                     provider_refused = False
                     single_rewrite_attempted = False
@@ -23944,7 +24382,11 @@ class AutomationService(ReviewAlbumArtistRules):
                                 "message": store_graphic.message,
                             },
                         )
-                    except (_RecoveryCapacityBlocked, _FullAutoExpectedOutcome):
+                    except (
+                        _RecoveryCapacityBlocked,
+                        _FullAutoExpectedOutcome,
+                        CompanionReviewRequired,
+                    ):
                         # A truncated frame that could not be trimmed stops the track before
                         # any write; it is not an artwork warning (0.7.18).
                         raise
@@ -24307,6 +24749,8 @@ class AutomationService(ReviewAlbumArtistRules):
                     )
                     if not release_preserved and needs_post_apply_plex(source):
                         plex_stable_paths.append(source)
+            except CompanionReviewRequired as pending:
+                _hold_full_auto_companions(item, pending)
             except _FullAutoExpectedOutcome as outcome:
                 item["outcome"] = outcome.outcome
                 item["requires_attention"] = outcome.requires_attention
@@ -24595,6 +25039,8 @@ class AutomationService(ReviewAlbumArtistRules):
                         if isinstance(filename_result.get("filename_collision"), dict):
                             item["filename_collision"] = filename_result["filename_collision"]
                         cast(list[str], item["warnings"]).append(str(filename_result["message"]))
+                except CompanionReviewRequired as pending:
+                    _hold_full_auto_companions(item, pending)
                 except _FullAutoExpectedOutcome as outcome:
                     # The filename-only write could not proceed.
                     item["outcome"] = outcome.outcome
@@ -24801,6 +25247,14 @@ class AutomationService(ReviewAlbumArtistRules):
                         for path in cast(list[str], item["artwork_retry_paths"])
                     )
                 )
+            cue_reason = cue_plan().holds.get(source)
+            if cue_reason and cue_reason in (
+                item.get("path_change_hold"),
+                item.get("outcome_reason"),
+            ):
+                item["cue_sheet_hold"] = item["path_change_hold"] = cue_reason
+                if not item["applied"]:
+                    item["outcome"] = "cue_sheet_review_required"
             items.append(item)
             completed_operation = item.get("metadata_operation_id") or item.get(
                 "filename_operation_id"
@@ -24848,6 +25302,7 @@ class AutomationService(ReviewAlbumArtistRules):
                         "metadata_operation_id": item["metadata_operation_id"],
                         "filename_operation_id": item["filename_operation_id"],
                         "target_path": item.get("target_path"),
+                        **_full_auto_path_details(item),
                         "artwork_operation_ids": item["artwork_operation_ids"],
                         "outcome": item.get("outcome"),
                         "requires_attention": item.get("requires_attention", False),
@@ -24864,7 +25319,8 @@ class AutomationService(ReviewAlbumArtistRules):
                         "decision_state": "applied" if item["applied"] else "completed",
                         "completed": index,
                         "total": len(absolute_paths),
-                        "message": f"Completed automatic decisions for {source.name}.",
+                        "message": item.get("path_change_hold")
+                        or f"Completed automatic decisions for {source.name}.",
                     },
                 )
             # This track will not be written again in this batch; its path is final.
@@ -25475,6 +25931,12 @@ class AutomationService(ReviewAlbumArtistRules):
             "playlist_review_hold_count": sum(
                 item.get("outcome") == "playlist_review_required" for item in items
             ),
+            "companion_review_count": sum("companion_review" in item for item in items),
+            "cue_sheet_hold_count": sum("cue_sheet_hold" in item for item in items),
+            "cue_sheet_hold_paths": [item["path"] for item in items if "cue_sheet_hold" in item],
+            "companion_review_paths": [
+                item["path"] for item in items if "companion_review" in item
+            ],
             "unresolved_count": sum(
                 item.get("outcome") == "unresolved_after_complete_research" for item in items
             ),
@@ -30117,6 +30579,7 @@ class AutomationService(ReviewAlbumArtistRules):
         applied: Mapping[Path, str],
         filename_only: Mapping[Path, SourceIdentity],
         confirmed_companions: Mapping[str, ConfirmedCompanionMoves],
+        review_paths: Callable[[FilenameRenamePlan], set[Path]] | None = None,
         naming_template: str | None = None,
         path_update_mode: Literal["standardized", "keep_current"] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
@@ -30148,6 +30611,14 @@ class AutomationService(ReviewAlbumArtistRules):
             raise FilenameRenameError("Their names or folders changed since Apply.")
         if len(fitting) != len(preview.plan.members):
             preview = preview_of(fitting)
+        # A new cue sheet or companion may have arrived during the scan. Remove
+        # only affected songs, then re-plan ownership and recheck all authorities.
+        if review_paths is not None:
+            while held := review_paths(preview.plan):
+                keep = [m.source.path for m in preview.plan.members if m.source.path not in held]
+                if not keep or len(keep) == len(preview.plan.members):
+                    raise FilenameRenameError("The remaining paths need a fresh Full Auto preview.")
+                preview = preview_of(keep)
         if any(
             not _same_spelling(wanted[normalize_path(member.source.path)], member.target_path)
             for member in preview.plan.members
@@ -30353,9 +30824,37 @@ class AutomationService(ReviewAlbumArtistRules):
     ) -> dict[str, Any]:
         """0.8.67: a run's moves, one rename per album, after one scan by Navidrome."""
 
+        from beatneat.application.rename_after_apply import changed_companions
+
         by_path = {
             normalize_path(str(item.get("target_path") or item["path"])): item for item in items
         }
+        cues = cue_plan()
+        protect = self._settings().full_auto_cue_sheets == "review"
+
+        def review_paths(plan: FilenameRenamePlan) -> set[Path]:
+            changed, pictures = changed_companions(plan, confirmed_companions)
+            held: set[Path] = set()
+            for member in plan.members:
+                path = member.source.path
+                row = by_path[normalize_path(path)]
+                if protect and (reason := cues.hold(path, recheck=True)):
+                    row.update(
+                        cue_sheet_hold=reason, path_change_hold=reason, requires_attention=True
+                    )
+                    row["warnings"].append(reason)
+                    if not row["applied"]:
+                        row["outcome"] = "cue_sheet_review_required"
+                elif path in changed or (pictures and not changed):
+                    # If just one track changed, first rebuild the remaining shared plan.
+                    _hold_full_auto_companions(
+                        row, CompanionReviewRequired(member.target_path, member.companions)
+                    )
+                else:
+                    continue
+                held.add(path)
+            return held
+
         result = move_after_tags(
             self,
             moves,
@@ -30368,6 +30867,7 @@ class AutomationService(ReviewAlbumArtistRules):
             by_album=True,
             filename_only=filename_only,
             confirmed_companions=confirmed_companions,
+            review_paths=review_paths,
             naming_template=naming_template,
             path_update_mode=path_update_mode,
             is_cancelled=lambda: cancelled or (is_cancelled is not None and is_cancelled()),
@@ -30409,6 +30909,8 @@ class AutomationService(ReviewAlbumArtistRules):
             )
         for path in moves:
             if (held := by_path.get(normalize_path(path))) is not None:
+                if held.get("cue_sheet_hold") or held.get("companion_review"):
+                    continue
                 held["path_change_hold"] = result["message"]
                 cast(list[str], held["warnings"]).append(result["message"])
         return result
@@ -30421,6 +30923,7 @@ class AutomationService(ReviewAlbumArtistRules):
         path_update_mode: Literal["standardized", "keep_current"],
         confirmed_companions: ConfirmedCompanionMoves | None = None,
         completed_folder_operations: Mapping[Path, str] | None = None,
+        check_only: bool = False,
     ) -> dict[str, Any]:
         """Apply the exact Full Auto filename policy when no metadata write carried it.
 
@@ -30441,11 +30944,8 @@ class AutomationService(ReviewAlbumArtistRules):
             if check is None or not check.too_long:
                 return retained
             over_long_only = True
-        defer_album_copies = not any(
-            move.get("copy") is True
-            for plans in (confirmed_companions or {}).values()
-            for plan in plans
-            for move in plan.companions
+        defer_album_copies = album_copy_deferred(
+            [plan for plans in (confirmed_companions or {}).values() for plan in plans]
         )
         preview = self._build_filename_rename_preview(
             [source],
@@ -30475,15 +30975,23 @@ class AutomationService(ReviewAlbumArtistRules):
             )
 
         def companion_hold(planned: FilenameRenamePreview) -> str | None:
-            if not planned.plan.members or companion_authority(planned) is not None:
+            if not planned.plan.members:
                 return None
-            return (
-                COMPANION_PATH_HOLD
-                if planned.plan.companion_moves
-                else apply_path_hold(source, planned.plan.members[0].target_path)
-            )
+            if self._settings().full_auto_cue_sheets == "review" and (
+                reason := cue_plan().hold(source, recheck=True)
+            ):
+                return reason
+            if companion_authority(planned) is not None:
+                return None
+            member = planned.plan.members[0]
+            hold = apply_path_hold(source, member.target_path)
+            if planned.plan.companion_moves or hold == COMPANION_PATH_HOLD:
+                raise CompanionReviewRequired(member.target_path, member.companions)
+            return hold
 
         hold = companion_hold(preview)
+        if check_only:
+            return {}
         if not preview.skipped and preview.plan.members and hold is None:
             self._require_full_auto_playlist_move_review(source)
             # 0.7.18: the rename is this track's write, so a truncated final frame is trimmed
@@ -30556,17 +31064,7 @@ class AutomationService(ReviewAlbumArtistRules):
         backup_root = Path(str(settings.backup_directory)).expanduser().resolve(strict=False)
         plan = preview.plan
         authority = companion_authority(preview)
-        if (
-            authority is None
-            and (
-                hold := (
-                    COMPANION_PATH_HOLD
-                    if plan.companion_moves
-                    else apply_path_hold(source, plan.members[0].target_path)
-                )
-            )
-            is not None
-        ):
+        if (hold := companion_hold(preview)) is not None:
             return {
                 "changed": False,
                 "skipped": True,
@@ -35674,7 +36172,7 @@ class AutomationService(ReviewAlbumArtistRules):
             with self.session_factory.begin() as session:
                 _require_current_artwork_collection_binding(session, plan)
                 ReviewExecutionSnapshotRepository(session).bind(manifest, authorization)
-        except (_FullAutoExpectedOutcome, _RecoveryCapacityBlocked):
+        except (_FullAutoExpectedOutcome, _RecoveryCapacityBlocked, CompanionReviewRequired):
             raise
         except Exception as exc:
             raise _SingleRewriteUnavailable(f"{type(exc).__name__}: {exc}") from exc
@@ -39105,6 +39603,13 @@ class AutomationService(ReviewAlbumArtistRules):
             artwork=artwork,
             carry_companions=carry_companions,
             confirmed_companions=confirmed_companions,
+            cue_sheet_hold=(
+                cue_plan().hold(source, recheck=True)
+                if confirmed_companions is not None
+                and settings.full_auto_cue_sheets == "review"
+                and str(source) != str(library_root.joinpath(*target_relative.parts))
+                else None
+            ),
             intake_folders=settings.intake_folders,
             copy_shared_album_images=settings.copy_shared_album_images and not defer_album_copies,
             allow_folder_companions=bool(
@@ -52099,7 +52604,7 @@ class AutomationService(ReviewAlbumArtistRules):
         """A snapshot is a database write: refused unless this process may write now.
 
         A server answers through its writer readiness (no lease, recovering, draining); a
-        process without a lease (a one-shot ``automation call``) is refused while another live
+        process without a lease is refused while another live
         process holds the lease, whose snapshot it is to take.
         """
 
@@ -52583,9 +53088,7 @@ class AutomationService(ReviewAlbumArtistRules):
         plan_document = document(plan)
         preview_document = {"destination": destination, "plan": plan_document}
         preview_id = _confirmation_digest(preview_document)
-        facts = _backup_page_facts(
-            plan, root, cast(Literal["recycle_bin", "permanent"], destination)
-        )
+        facts = _backup_page_facts(plan, root, destination)
         return plan, {
             **preview_document,
             "limit": page,
@@ -54536,7 +55039,7 @@ def _path_update_mode_override(
         return None
     if value not in {"standardized", "keep_current"}:
         raise ValueError("Choose whether to standardize the path or keep the current one.")
-    return cast(Literal["standardized", "keep_current"], value)
+    return value
 
 
 def _held_moves(result: Mapping[str, Any]) -> dict[Path, Path]:
@@ -55460,6 +55963,15 @@ def _string_list(values: dict[str, Any], name: str) -> list[str]:
         not isinstance(item, str) or not item.strip() for item in value
     ):
         raise ValueError(f"{name} must be a list of non-empty strings.")
+    return value
+
+
+def _trim_requests(values: dict[str, Any]) -> list[object]:
+    """0.9.1: the cuts of ``audio.trim.*``; each is checked as a ``TrimRequest``."""
+
+    value = values.get("requests")
+    if not isinstance(value, list):
+        raise ValueError("requests must be a list of trim requests.")
     return value
 
 
@@ -60230,6 +60742,28 @@ def _full_auto_playlist_hold_outcome(
     return {"outcome": "playlist_review_required", "requires_attention": True, "message": reason}
 
 
+def _hold_full_auto_companions(item: dict[str, Any], pending: CompanionReviewRequired) -> None:
+    reason = (
+        "The companion files or their destinations changed during processing. "
+        "Run Full Auto again for this song to review and confirm the new paths."
+    )
+    item.update(
+        # A delayed rename can be held after a separately verified tag write.
+        outcome="applied" if item["applied"] else "companion_review_required",
+        requires_attention=True,
+        outcome_reason=reason,
+        path_change_hold=reason,
+        companion_review=pending.document(),
+    )
+    item["warnings"].append(reason)
+
+
+def _full_auto_path_details(item: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        k: item[k] for k in ("path_change_hold", "companion_review", "cue_sheet_hold") if k in item
+    }
+
+
 @dataclass(slots=True)
 class _FullAutoTrackDecision:
     """What ``AutomationService._full_auto_decide_track`` decided for one track (0.7.82)."""
@@ -60529,13 +61063,13 @@ def _sha256_file(path: Path) -> str:
 def _export_format(value: object) -> Literal["csv", "json", "m3u8"]:
     if value not in {"csv", "json", "m3u8"}:
         raise ValueError("export_format must be csv, json, or m3u8.")
-    return cast(Literal["csv", "json", "m3u8"], value)
+    return value
 
 
 def _path_privacy(value: object) -> Literal["filename", "relative", "absolute"]:
     if value not in {"filename", "relative", "absolute"}:
         raise ValueError("path_privacy must be filename, relative, or absolute.")
-    return cast(Literal["filename", "relative", "absolute"], value)
+    return value
 
 
 def _sqlite_library_summary(data_dir: object) -> dict[str, Any]:

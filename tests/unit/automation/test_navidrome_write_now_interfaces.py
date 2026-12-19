@@ -16,10 +16,12 @@ from tests.unit.automation.test_tag_import import _request
 from tests.unit.automation.test_v0769_interface_surfaces import HEADERS, TOKEN, _service
 
 from beatneat import cli
+from beatneat.automation import call_client
 from beatneat.automation.api import create_api_app
 from beatneat.automation.mcp_server import create_mcp_server
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths
+from beatneat.db import writer_lease
 
 # The Windows event loop uses a socket pair. Both clients call in-process services.
 pytestmark = pytest.mark.allow_loopback
@@ -153,6 +155,10 @@ def test_command_keeps_the_choice_and_returns_preview_facts(
     service = _recording(tmp_path)
     monkeypatch.setattr(AppPaths, "from_platform", lambda: AppPaths.from_base(tmp_path / "app"))
     monkeypatch.setattr(AutomationService, "open", Mock(return_value=service))
+    # 0.9.1: a change asks who holds writing first. Nobody does here, and no server answers.
+    service.engine = Mock()
+    monkeypatch.setattr(writer_lease, "WriterLease", Mock())
+    monkeypatch.setattr(call_client, "call_server", Mock(return_value=None))
     for name, body in _calls(tmp_path).items():
         for arguments, decision in _choices(body):
             assert cli.main(["automation", "call", name, "--input", json.dumps(arguments)]) == 0

@@ -47,11 +47,13 @@ the preview.
 - **Safety:** read-only; the rehearsal is always rolled back.
 - **Limits:** a reviewed Discogs cover of a self-titled album from another year's release is refused
   at write time (`artwork_choice_checks` discovery `self_titled_edition`, result `year_mismatch`),
-  and the plan reports that refusal too. For mapped songs, `media_server_warning` and
-  `media_server_risks` report counts by affected server for playlist entries and for play counts and
-  favourites. Counts are provisional. `full_auto_media_server_history` defaults to `review` on this
-  computer. Possible moves wait before research. Emby tag changes are checked before approval.
-  Choose `change_anyway` only to accept these risks.
+  and the plan reports that refusal too. A cue sheet can keep the filename or prevent a conversion
+  that replaces the original. The item explains why in `notes`. For mapped songs,
+  `media_server_warning` and `media_server_risks` report counts by affected server for playlist
+  entries and for play counts and favourites. Counts are provisional.
+  `full_auto_media_server_history` defaults to `review` on this computer. Possible moves wait before
+  research. Emby tag changes are checked before approval. Choose `change_anyway` only to accept
+  these risks.
 - **Effect:** read-only.
 - **Interfaces:** MCP `library_full_auto_plan` · HTTP `POST /v1/library/full-auto/plan` · terminal
   `automation call library.full_auto.plan`.
@@ -67,6 +69,10 @@ reviewed covers and every setting that changes what execute writes. `preview.com
 exact lyrics and image moves or copies with current or already approved metadata. A complete album
 folder going to one destination binds the shared images and the exact earlier audio moves in
 `folder_departures`.
+
+`preview.cue_sheet_holds` lists paths Full Auto keeps because a nearby cue sheet names a song or
+cannot be checked. On this computer `full_auto_cue_sheets` defaults to `review`. Choose
+`change_anyway` only if you accept broken links in cue sheets.
 
 SHN paths, and WAV paths while `wav_processing` is `convert_to_flac` (the default), are converted to
 verified FLAC first when `lossless_conversion_enabled` is on (the preview binds the conversion's
@@ -123,9 +129,12 @@ before research).
 
 The execute rebuilds the preview and refuses a stale `confirmation_id`; every safe terminal track is
 reconciled to the saved filename convention unless the request overrides that policy. An exact
-companion move in the confirmed preview follows the track, with verified backups and Undo. If
-research selects a different path for a companion-bearing track, tags may be written at the current
-path and the item reports `path_change_hold`.
+companion move in the confirmed preview follows the track, with verified backups and Undo. If a
+companion or destination changes during processing, review the paths in `companion_review` and
+confirm a fresh preview for `companion_review_paths`.
+
+Other songs continue. A `cue_sheet_hold` keeps the current path but permits in-place tags. Full Auto
+never changes the cue sheet.
 
 The last track carries an album's shared images after verifying every preceding audio move. Its
 Activity receipt marks that track for Undo after the earlier tracks. Tracks whose paths may change
@@ -349,9 +358,9 @@ The tracks of one album (folder and album tag, or album artist and album tag) an
 recording (one stored fingerprint: one identity decision) are never split; batches hold
 `full_auto_batch_size` files (default 128), an album of up to 256 tracks gets a batch of its own and
 a larger one is refused (`component_too_large`). Each batch's `library.full_auto.preview` binds its
-sources, settings, naming override, `companion_moves` and `artwork_choices`. A file refused for the
-same reason as last time (`write_refused`, `source_recovery_required`) with an unchanged inventory
-row is a standing refusal and is skipped unless `retry_refused`.
+sources, settings, naming override, `companion_moves`, `cue_sheet_holds` and `artwork_choices`. A
+file refused for the same reason as last time (`write_refused`, `source_recovery_required`) with an
+unchanged inventory row is a standing refusal and is skipped unless `retry_refused`.
 
 - **Arguments:** `paths`, *`artwork_choices`*, *`naming_template`*, *`path_update_mode`*,
   *`retry_refused`*. `paths` (1-100,000); `artwork_choices`; `naming_template`; `path_update_mode`;
@@ -376,13 +385,15 @@ row is a standing refusal and is skipped unless `retry_refused`.
 <details>
 <summary><code>library.full_auto.batches.execute</code>: Run a confirmed Full Auto plan batch by batch through <code>library.full_auto.execute</code> with the same naming override and <code>artwork_choices</code>.</summary>
 
-A batch whose files changed since the preview is skipped (`batch_changed`) and the others go on;
-per-track events, cancel and pause work as in Full Auto (between tracks); a failed batch stops the
-run unless `batch_failure_policy` is `continue`. After a batch stops tracks at the recovery limit,
-later batches whose need does not fit are not attempted (`capacity_not_attempted`). With
-`full_auto_plex_tail` = `overlap_next_batch`, the next batch writes while the earlier batch's Plex
-tail runs, when they share no folder (one tail at a time; the run returns when every tail has
-finished).
+Items keep `cue_sheet_hold` and `companion_review` details. Get a new preview and confirmation for
+changed companion paths. A batch whose files changed since the preview is skipped (`batch_changed`)
+and the others go on; per-track events, cancel and pause work as in Full Auto (between tracks); a
+failed batch stops the run unless `batch_failure_policy` is `continue`.
+
+After a batch stops tracks at the recovery limit, later batches whose need does not fit are not
+attempted (`capacity_not_attempted`). With `full_auto_plex_tail` = `overlap_next_batch`, the next
+batch writes while the earlier batch's Plex tail runs, when they share no folder (one tail at a
+time; the run returns when every tail has finished).
 
 - **Arguments:** `batches`, `confirmation_id`, *`artwork_choices`*, *`naming_template`*,
   *`path_update_mode`*. `batches`, `confirmation_id`, `artwork_choices`, `naming_template`,

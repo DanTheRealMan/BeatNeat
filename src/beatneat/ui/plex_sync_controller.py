@@ -946,7 +946,9 @@ class PlexSyncController(JobController):
         """Use the selected Library roots, or all saved roots when none are selected."""
         selected_rows = self._window.library_page.scope_view.selectionModel().selectedRows()
         roots = tuple(
-            Path(str(self._window.scope_model.item(index.row(), 0).text())).absolute()
+            self._window.scan_controller.scope_path(
+                self._window.scope_model.item(index.row(), 0)
+            ).absolute()
             for index in selected_rows
             if self._window.scope_model.item(index.row(), 0).data(Qt.ItemDataRole.UserRole)
             == "root"

@@ -6,12 +6,22 @@ import os
 import re
 from typing import Final, Protocol
 
+from beatneat.providers import credential_entries
+from beatneat.providers.credential_entries import (
+    CREDENTIAL_SERVICE,
+    UNAVAILABLE,
+    CredentialResolutionError,
+    CredentialStorageError,
+)
+
 # 0.7.74: GitHub's token prefixes (fine-grained github_pat_, classic and app tokens gh*_); a
 # classic token of old is 40 hexadecimal characters.
 _GITHUB_TOKEN_PREFIXES: Final = ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_")
 _TOKEN_CHARACTERS: Final = re.compile(r"[A-Za-z0-9_]+")
-EXAMPLE_GITHUB_REFERENCE: Final = "keyring:mp3-cleaner/github"
-ACOUSTID_USER_KEY_REFERENCE: Final = "keyring:mp3-cleaner/acoustid-user"
+# Every key BeatNeat saves has a reference that starts with this.
+KEYRING_REFERENCE: Final = f"keyring:{CREDENTIAL_SERVICE}/"
+EXAMPLE_GITHUB_REFERENCE: Final = f"{KEYRING_REFERENCE}github"
+ACOUSTID_USER_KEY_REFERENCE: Final = f"{KEYRING_REFERENCE}acoustid-user"
 
 
 class CredentialResolver(Protocol):
@@ -20,16 +30,11 @@ class CredentialResolver(Protocol):
     def resolve(self, reference: str) -> str | None: ...
 
 
-class CredentialResolutionError(RuntimeError):
-    """A sanitized failure to access the configured credential store."""
-
-
-class CredentialStorageError(RuntimeError):
-    """A sanitized failure to write to the configured credential store."""
-
-
 def keyring_target(reference: str) -> tuple[str, str] | None:
-    """Parse an opaque keyring reference without accessing the credential backend."""
+    """Parse an opaque keyring reference without accessing the credential backend.
+
+    Settings saved by 0.9.0 and earlier name the app's former service; that reference and the
+    BeatNeat one are the same key, so both give the same target."""
 
     if not reference.startswith("keyring:"):
         return None
@@ -37,7 +42,7 @@ def keyring_target(reference: str) -> tuple[str, str] | None:
     service, separator, username = target.partition("/")
     if not separator or not service or not username:
         return None
-    return service, username
+    return credential_entries.current_service(service), username
 
 
 def looks_like_github_token(value: str) -> bool:
@@ -87,43 +92,37 @@ def github_reference_problem(reference: str) -> str | None:
 
 
 def store_keyring_secret(reference: str, secret: str) -> None:
-    """Store one non-empty secret behind a validated keyring reference."""
+    """Store one non-empty secret behind a validated keyring reference.
+
+    It is saved under the BeatNeat name; an entry of an earlier version is kept equal, so the
+    replaced key is never used again (``credential_entries.write_entry``)."""
 
     target = keyring_target(reference)
     if target is None:
-        raise ValueError("Use a keyring reference such as keyring:mp3-cleaner/acoustid.")
+        raise ValueError(f"Use a keyring reference such as {KEYRING_REFERENCE}acoustid.")
     value = secret.strip()
     if not value:
         raise ValueError("The credential cannot be empty.")
     try:
-        import keyring
-
-        keyring.set_password(target[0], target[1], value)
-    except Exception as error:
-        raise CredentialStorageError("Credential store is unavailable.") from error
+        credential_entries.write_entry(target[0], target[1], value)
+    except ImportError:
+        raise CredentialStorageError(UNAVAILABLE) from None
 
 
 def delete_keyring_secret(reference: str) -> bool:
     """Remove the secret behind a validated keyring reference (0.7.72 part C).
 
-    True when an entry was removed, False when none existed; never reads or returns the value.
+    True when an entry was removed, False when none existed; never returns the value. The entry
+    of an earlier version goes too, so an old key cannot come back.
     """
 
     target = keyring_target(reference)
     if target is None:
-        raise ValueError("Use a keyring reference such as keyring:mp3-cleaner/github.")
+        raise ValueError(f"Use a keyring reference such as {EXAMPLE_GITHUB_REFERENCE}.")
     try:
-        import keyring
-        from keyring.errors import PasswordDeleteError
-    except ImportError as error:
-        raise CredentialStorageError("Credential store is unavailable.") from error
-    try:
-        keyring.delete_password(target[0], target[1])
-    except PasswordDeleteError:
-        return False
-    except Exception as error:
-        raise CredentialStorageError("Credential store is unavailable.") from error
-    return True
+        return credential_entries.remove_entry(target[0], target[1])
+    except ImportError:
+        raise CredentialStorageError(UNAVAILABLE) from None
 
 
 class SecureCredentialResolver:
@@ -137,14 +136,25 @@ class SecureCredentialResolver:
             target = keyring_target(reference)
             if target is None:
                 return None
-            service, username = target
             try:
-                import keyring
+                value = credential_entries.read_entry(target[0], target[1])
             except ImportError:
                 return None
-            try:
-                value = keyring.get_password(service, username)
-            except Exception as error:
-                raise CredentialResolutionError("Credential store is unavailable.") from error
-            return value.strip() if value and value.strip() else None
+            return value.strip() if value else None
         return None
+
+
+__all__ = [
+    "ACOUSTID_USER_KEY_REFERENCE",
+    "EXAMPLE_GITHUB_REFERENCE",
+    "KEYRING_REFERENCE",
+    "CredentialResolutionError",
+    "CredentialResolver",
+    "CredentialStorageError",
+    "SecureCredentialResolver",
+    "delete_keyring_secret",
+    "github_reference_problem",
+    "keyring_target",
+    "looks_like_github_token",
+    "store_keyring_secret",
+]

@@ -379,7 +379,7 @@ def _count_ranges(session: Session, key: str, ranges: tuple[int, ...]) -> dict[i
     }
 
 
-def _eligible_ids(session: Session, key: str) -> Select[tuple[int]]:
+def _eligible_ids(session: Session, key: str) -> Select[int]:
     record = InventoryRecordModel
     match key:
         case "integrity":

@@ -175,7 +175,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="run SQLite's full integrity_check on the live database (read-only)",
     )
     call = automation_commands.add_parser(
-        "call", help="invoke any catalog operation with a JSON object"
+        "call",
+        help="invoke any catalog operation with a JSON object",
+        description=(
+            "Changes go to the local API server when it holds writing for this library. "
+            "Use absolute paths in the JSON. The terminal handles input and output files."
+        ),
     )
     call.add_argument("operation", help="stable dotted operation name")
     call.add_argument(
@@ -1116,7 +1121,7 @@ def _run_automation(args: argparse.Namespace) -> int:
     # the desktop's lease rule (postponed while another live process holds the writer lease).
     label = f"automation {args.automation_command}"
     report_startup = partial(_print_startup_step, label)
-    from beatneat.db.writer_lease import MigrationRefusedError
+    from beatneat.db.writer_lease import MigrationRefusedError, WriterLease
 
     try:
         with observe_startup(report_startup):
@@ -1132,6 +1137,7 @@ def _run_automation(args: argparse.Namespace) -> int:
         print(f"automation {args.automation_command}: {refused}", file=sys.stderr)
         return 2
     service.startup_restore = startup_restore
+    call_writer: WriterLease | None = None
     try:
         if args.automation_command == "acoustid-link":
             from beatneat.cli_acoustid_link import run_acoustid_link
@@ -1175,12 +1181,27 @@ def _run_automation(args: argparse.Namespace) -> int:
                         )
                     csv_data = read_tag_import_file(args.csv_file)
                     arguments["csv_base64"] = b64encode(csv_data).decode("ascii")
-                # 0.7.78: the lane check compares the files the call names.
-                lanes = service.activity.lanes
-                if lanes is not None and service.activity.lane_of(args.operation) is not None:
-                    lanes.refresh()
-                with service.activity.track(args.operation, transport="cli", arguments=arguments):
-                    payload = service.invoke(args.operation, arguments)
+                from beatneat.automation.call_client import call_server
+                from beatneat.automation.service import changes_library
+
+                if changes_library(args.operation):
+                    call_writer = WriterLease(
+                        service.engine, kind="automation call", acquire_in_background=False
+                    )
+                    if call_writer.start():
+                        service.writer_lease = call_writer
+                forwarded = call_server(service, args.operation, arguments, call_writer)
+                if forwarded is not None:
+                    payload = forwarded
+                else:
+                    # The writer performs its own lane check and activity tracking.
+                    lanes = service.activity.lanes
+                    if lanes is not None and service.activity.lane_of(args.operation) is not None:
+                        lanes.refresh()
+                    with service.activity.track(
+                        args.operation, transport="cli", arguments=arguments
+                    ):
+                        payload = service.invoke(args.operation, arguments)
             except (json.JSONDecodeError, OSError, RuntimeError, TypeError, ValueError) as exc:
                 print(f"automation call: {exc}", file=sys.stderr)
                 from beatneat.application.bulk_metadata_mutation import BulkMetadataMutationError
@@ -1381,7 +1402,14 @@ def _run_automation(args: argparse.Namespace) -> int:
                 lease.stop()
             return 0
     finally:
-        service.close()
+        try:
+            service.close()
+        finally:
+            if call_writer is not None:
+                # Keep the lease through the final flush. Releasing after close briefly
+                # reopens the engine, so close its last connection as well.
+                call_writer.stop()
+                service.engine.dispose()
         # 0.7.47: stop the playback engine (and delete its Qt objects) before Python exits.
         from beatneat.audio.playback import close_shared_engine
 
@@ -1969,10 +1997,12 @@ def _start_writer_lease(service: Any, kind: str, label: str) -> Any:
         if not lease.start():
             with startup_step(StartupStep.RECOVERY) as recovery:
                 recovery.skip()
+            reason = lease.waiting_for_owner or (
+                f"another BeatNeat writer holds the database ({lease.other_holder})."
+            )
             print(
-                f"{label}: read-only - another BeatNeat writer holds the database "
-                f"({lease.other_holder}); writes are refused until it stops "
-                "(this server then takes the lease, runs startup recovery and accepts writes).",
+                f"{label}: read-only - {reason} When writing is free, this server checks "
+                "for interrupted work before accepting changes.",
                 file=sys.stderr,
             )
     return lease

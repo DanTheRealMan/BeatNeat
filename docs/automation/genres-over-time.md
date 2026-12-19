@@ -18,7 +18,7 @@ media file, never writes and never makes a network request. Plex's plays are rea
 | `analytics.genres.flow_members` | Every member of one flow |
 | `analytics.genres.graph` | The genre network: shared tracks with a lift, plus MusicBrainz relationships |
 | `analytics.genres.taxonomy` | Family, then genre, then top artists |
-| `analytics.genres.artists` | Artists found by name, with their spellings |
+| `analytics.genres.artists` | Artists found by name, with their spellings, and albums and songs by title |
 | `analytics.genres.evolution` | One or more artists' albums in release order. With `compare`, two artists side by side |
 | `analytics.genres.owned_played` | Each family's share of the tracks and of the plays |
 | `analytics.genres.grid` | Mood by tempo, or key by tempo |
@@ -42,19 +42,41 @@ when opening a mark.
 ## Mood, keys and artist fingerprints
 
 - Pass `mood_axis` set to `brightness` or `intensity` to `analytics.genres.grid`. The density
-  map uses a steady axis span in `extent`. Its two outer columns include tempos below 40 BPM
-  and at least 220 BPM. The outer rows include values below −1 and at least 1. For a
-  selection, pass `mood_box` as four inclusive numbers in order, minimum and maximum BPM
-  followed by minimum and maximum mood. Keep the returned `selection.box` limits at full
-  precision. Use `selection.mark` to open the same tracks.
+  map uses a steady axis span in `extent`. Its two outer columns include tempos below 70 BPM
+  and at least 170 BPM. The outer rows include values below `mood_min` and at least
+  `mood_max`. Raw 0 is not the middle of a mood axis: calm meets intense at about 0.051, and
+  dark meets bright at about −0.198.
+  - For a selection, pass `mood_box` as four inclusive numbers in order, minimum and maximum BPM
+    followed by minimum and maximum mood. Keep the returned `selection.box` limits at full
+    precision. Use `selection.mark` to open the same tracks.
+  - `selection.family_tracks` counts the tracks of each of `selection.families`, in the same
+    order. Add a `family` to `selection.mark` to open only those. `selection.styles` lists the
+    most common styles (family, name, tracks), at most five of each family.
+  - Set `mood_across` to `energy` to put the energy reading across the `brightness` map instead
+    of the tempo. `mood_box` then starts with minimum and maximum energy, and `extent` and `box`
+    have `energy_min` and `energy_max`. This map also holds tracks without a tempo.
+  - `style` asks for the centre of one genre by name, returned in `style`. It is null when none
+    of its tracks are on the map. Its `mark` is null when the name is too long to open; its
+    tracks still count.
+  - `family` keeps the map to the tracks of one family. Every mark then names it in `within`, so a
+    style's mark, or a box mark you add a second `family` to, opens the tracks with both. Return
+    the whole mark.
 - Use `rows_by` set to `key` and `columns_by` set to `tempo` for `key_wheel`. A group mark
   can include equivalent spellings in `keys`, such as Am and 8A. Return the whole mark when
-  opening its tracks.
-- `analytics.genres.fingerprints` lists up to 21 styles in `spokes`. Their order stays the
-  same across filters and year ranges. Each artist has matching `spoke_shares` and the
-  share of tracks outside those styles in `outside_share`. Use an artist key in `similar_to`
-  and `sort` set to `similarity` for `likeness_pct`. A score needs three styles and a
-  nonempty pattern for each artist.
+  opening its tracks. Each key's `tempos` counts its tracks in steps of `tempo_step` BPM from
+  `tempo_from`. The first and last count also hold the tempos beyond them.
+- `analytics.genres.fingerprints` lists seven families in `wheel_families` and up to three styles
+  for each in `spokes`. Both stay the same across filters and year ranges.
+  - Each artist has matching `spoke_shares` and `family_shares`. `outside_share` is the share of
+    tracks in none of those families.
+  - Set `similar_to` to an artist or album key for `likeness_pct`, and `sort` to `similarity` to
+    order by it. Likeness is half the families and half the `styles` two artists share. A score
+    needs three spokes and a fifth of each artist's tracks on the wheel.
+  - `pins` asks for fingerprints by name, returned in `pinned` in the same order. Each pin is an
+    object with one `artist` name, `album` key or `song` track id. A song returns its artist, with
+    the song's own spokes in `song_spokes`.
+- Set `albums_and_songs` in `analytics.genres.artists` to find albums and songs by title too. Their
+  `key` and `track_id` are what `pins` takes.
 
 ## A range of years
 
@@ -270,6 +292,15 @@ uv run beatneat automation call analytics.genres.series --input '{"basis": "play
   original release year, in order, with missing years last. `release_years_limit` is 1,000
   and `release_years_total` gives the complete field count. Narrow the year range or family
   for a smaller response.
+- **Most played artists.** `most_played` names up to three artists with their plays, in each
+  row and each field of `release_years`.
+- **Songs played at least once.** Each row's `played_mark` opens them, dated or not. It is a mark
+  of kind `played` with the `period` `any`. Without a play the row has none.
+- **A range of release years.** Add `released` to a whole family's or genre's mark, or to a
+  `played_mark`, to keep the songs first released in those years. Write two years in order
+  (`"1965-1975"`), or `unknown` for the songs without a release year. It also works inside a
+  range by another year. For the counts of the same songs, call `analytics.genres.owned_played`
+  with `basis` `original`, `year_from` and `year_to`.
 - **Last 12 months.** Only dated plays since local midnight a year ago count toward plays.
   The period keeps all owned songs in scope and reports undated plays separately. Its
   played marks carry the first day in `plays_since` as Unix seconds. Pass these marks back
@@ -294,15 +325,18 @@ uv run beatneat automation call analytics.genres.series --input '{"basis": "play
 
 ## Opening a mark's tracks
 
-- Every mark in a result carries a `mark`, with its fields and a `facet`, and `tracks`, the exact
-  number of tracks it opens.
+- A `mark` gives the fields and Library `facet` for opening exactly the tracks counted.
+  A stored genre can be longer than the 1,024 characters a facet can hold. The names in
+  a pair, or a name together with a year or artist, can also exceed that limit. The figure
+  keeps the full names and counts and returns `mark: null` for that opening. Skip null marks.
 - Pass marks to `analytics.genres.select` to get the drill-down, the `total` and a page of the
   Library's rows.
 - The `facet` also works with `analytics.tracks`. Several marks open the tracks of any of them.
-- A series' folded **Other genres** cell has a mark of kind `rest`. It opens exactly the tracks of
-  the folded genres, never those of the named ones:
-  - `keys` lists the named genres (or families) it leaves out, and `grouping` says which;
-  - its `tracks` counts each track once. Counting each genre in full, so does its value.
+- A series' **Other genres** cell counts only the folded genres, each track once. Its `rest`
+  mark lists the named genres it leaves out in `keys`. With many named genres (about 35 or
+  more of ordinary length), the list can be too long and Other genres has no mark. Ask again
+  with a smaller `top` to open it. The new Other genres cell includes the extra genres folded
+  into it. Counting each genre in full, its value also counts each track once.
 
 ```json
 {"marks": [{"kind": "cell", "family": "rock", "grain": "decade", "period": "1970"}], "limit": 50}
@@ -329,6 +363,10 @@ uv run beatneat automation call analytics.genres.series --input '{"basis": "play
   figure never mixes tags from before a write with moods or years from after it. A view that
   keeps answers can compare `version.generations` with the database's current ones and drop an
   older answer.
+- **Its measurements.** A mood, tempo or key measurement writes no tag, so it moves no
+  generation. `analytics.genres.grid` and `analytics.genres.evolution` name the measurements they
+  counted in `version.measured`, which changes with them. `version.key` holds both: compare it to
+  tell whether a newer answer to the same request differs.
 - **This database.** What is remembered is kept under the database's identity: the file's own
   and the identifier migration 0160 stores in it. Another database at the same path is read
   again, even one copied over the file.

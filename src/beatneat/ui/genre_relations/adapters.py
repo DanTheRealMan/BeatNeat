@@ -39,12 +39,14 @@ from beatneat.ui.genre_relations.models import (
     FamilySummary,
     GenreGraph,
     GenreLink,
+    Query,
     SankeyData,
     SankeyFlow,
     SankeyNode,
     Subgenre,
     combine_as_tuple,
 )
+from beatneat.ui.genres_time_models import short_name
 
 FlowMeasure = Literal["members", "albums"]
 NEUTRAL_FAMILIES: Final = frozenset({NO_GENRE_FAMILY, OTHER_FAMILY})
@@ -203,10 +205,31 @@ def _unique_labels(entries: Sequence[tuple[str, str, str]]) -> dict[str, str]:
     seen: dict[str, int] = defaultdict(int)
     for _key, label, _family in entries:
         seen[label.casefold()] += 1
-    return {
-        key: (f"{label} ({family})" if seen[label.casefold()] > 1 else label)
-        for key, label, family in entries
-    }
+    # These views also use the displayed label as their node key. Two names that share
+    # the same beginning still need distinct nodes and links.
+    labels: dict[str, str] = {}
+    used: set[str] = set()
+    for key, label, family in entries:
+        name = short_name(f"{label} ({family})" if seen[label.casefold()] > 1 else label)
+        shown = name
+        number = 1
+        while shown.casefold() in used:
+            number += 1
+            suffix = f" ({number})"
+            shown = name[: 60 - len(suffix)] + suffix
+        labels[key] = shown
+        used.add(shown.casefold())
+    return labels
+
+
+def _query(mark: GenreMark | None) -> Query:
+    return (mark,) if mark is not None else None
+
+
+def _all_genres(queries: Sequence[Query]) -> Query:
+    """A folded branch cannot open just some of the genres it counts."""
+
+    return None if None in queries else combine_as_tuple(queries)
 
 
 def relation_graph(
@@ -264,10 +287,10 @@ def relation_graph(
                         names[genre.genre],
                         family.label,
                         genre.tracks,
-                        (genre.mark,),
+                        _query(genre.mark),
                         tuple(artist.name for artist in genre.artists),
                         tuple(artist.tracks for artist in genre.artists),
-                        tuple((artist.mark,) for artist in genre.artists),
+                        tuple(_query(artist.mark) for artist in genre.artists),
                     )
                 )
     if graph is not None:
@@ -280,7 +303,9 @@ def relation_graph(
                 extra.append(node)
         for node in extra:
             family_label = labels.get(node.family, node.family)
-            subgenres.append(Subgenre(names[node.genre], family_label, node.tracks, (node.mark,)))
+            subgenres.append(
+                Subgenre(names[node.genre], family_label, node.tracks, _query(node.mark))
+            )
         for family_id, tracks in per_family.items():
             if family_id not in family_rows:
                 mark = GenreMark(
@@ -310,7 +335,7 @@ def relation_graph(
                     float(edge.together) if together and edge.together else edge.strength,
                     edge.kind,
                     edge.tracks or (edge.together if together else 0),
-                    (edge.mark,) if edge.mark is not None else None,
+                    _query(edge.mark),
                     edge.lift,
                 )
             )
@@ -351,7 +376,7 @@ def relation_graph(
         root_label="Your library",
         root_query=None,
         link_meaning=link_meaning,
-        combine=combine_as_tuple,
+        combine=_all_genres,
         neutral=neutral,
         note=_sentence(notes),
     )

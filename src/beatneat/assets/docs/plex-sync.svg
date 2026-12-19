@@ -90,5 +90,5 @@
 <text x="656.0" y="430.3" font-family="Segoe UI, Arial, sans-serif" font-size="13.5" font-weight="600" fill="#E8ECF4">Clear Album / Date</text>
 <text x="656.0" y="450.4" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Only Album and Date can be cleared; never Title,</text>
 <text x="656.0" y="466.5" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#A5AFC2">Artist or covers.</text>
-<text x="28.0" y="535.5" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#8C97AC">Plex tokens stay in Windows credential storage (keyring:mp3-cleaner/plex); Sync Plex stays disabled until Test &amp; Discover passes.</text>
+<text x="28.0" y="535.5" font-family="Segoe UI, Arial, sans-serif" font-size="11" fill="#8C97AC">Plex tokens stay in Windows credential storage (keyring:beatneat/plex); Sync Plex stays disabled until Test &amp; Discover passes.</text>
 </svg>

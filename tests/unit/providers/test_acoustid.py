@@ -55,7 +55,7 @@ class FakeCredentials:
     def resolve(self, reference: str) -> str | None:
         if reference == ACOUSTID_USER_KEY_REFERENCE:
             return self.user_key
-        assert reference == "keyring:mp3-cleaner/acoustid"
+        assert reference == "keyring:beatneat/acoustid"
         return self.value
 
 
@@ -88,7 +88,7 @@ def test_acoustid_lookup_uses_post_and_cache_without_exposing_key(
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials("fake-client-key"),
-            credential_reference=None if built_in else "keyring:mp3-cleaner/acoustid",
+            credential_reference=None if built_in else "keyring:beatneat/acoustid",
             now=lambda: now,
         )
 
@@ -154,7 +154,7 @@ def test_acoustid_cache_allowlists_normalized_fields_when_provider_echoes_creden
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials(synthetic_credential),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: now,
         )
         lookup = gateway.lookup(fingerprint="AQAA-fingerprint", duration_seconds=181.2)
@@ -182,7 +182,7 @@ def test_acoustid_lookup_is_blocked_before_network_when_credential_missing(tmp_p
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials(None),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 7, 25, tzinfo=UTC),
         )
         with pytest.raises(ProviderBlockedError, match="credential"):
@@ -211,7 +211,7 @@ def test_acoustid_pauses_uncached_lookups_without_usable_personal_key(
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=credentials,
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 11, 25, tzinfo=UTC),
         )
         gateway.lookup(fingerprint="cached-fingerprint", duration_seconds=10)
@@ -237,7 +237,7 @@ def test_acoustid_rejects_malformed_success_without_caching_it(tmp_path: Path) -
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials("synthetic-client-key"),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 7, 25, tzinfo=UTC),
         )
 
@@ -265,7 +265,7 @@ def test_acoustid_rejects_oversized_result_collection_without_caching(tmp_path: 
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials("synthetic-client-key"),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 7, 25, tzinfo=UTC),
         )
 
@@ -298,7 +298,7 @@ def test_acoustid_rejects_oversized_recording_collection_without_caching(
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials("synthetic-client-key"),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 7, 25, tzinfo=UTC),
         )
 
@@ -339,7 +339,7 @@ def test_acoustid_accepts_collection_cardinality_boundary(
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials("synthetic-client-key"),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 7, 25, tzinfo=UTC),
         )
 
@@ -373,7 +373,7 @@ def test_acoustid_rejects_non_uuid_identifiers_before_caching(tmp_path: Path) ->
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials(synthetic_credential),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 7, 25, tzinfo=UTC),
         )
 
@@ -397,7 +397,7 @@ def test_acoustid_rejects_boolean_duration_before_credentials_or_network(tmp_pat
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials("synthetic-client-key"),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 7, 25, tzinfo=UTC),
         )
         with pytest.raises(ValueError, match="positive finite"):
@@ -425,7 +425,7 @@ def test_acoustid_rejects_oversized_numeric_score_without_caching(tmp_path: Path
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials("synthetic-client-key"),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 7, 25, tzinfo=UTC),
         )
         with pytest.raises(ProviderResponseError, match="score"):
@@ -451,7 +451,7 @@ def test_acoustid_blocks_when_credential_store_is_unavailable(tmp_path: Path) ->
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FailingCredentials(),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 7, 25, tzinfo=UTC),
         )
 
@@ -475,7 +475,7 @@ def test_acoustid_blocks_oversized_credential_before_request_construction(tmp_pa
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials("x" * 257),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 7, 25, tzinfo=UTC),
         )
 
@@ -509,7 +509,7 @@ def test_acoustid_rejects_oversized_provider_identifiers_without_caching(
             http_client=client,
             cache=ProviderCacheRepository(session),
             credentials=FakeCredentials("synthetic-client-key"),
-            credential_reference="keyring:mp3-cleaner/acoustid",
+            credential_reference="keyring:beatneat/acoustid",
             now=lambda: datetime(2026, 7, 25, tzinfo=UTC),
         )
         with pytest.raises(ProviderResponseError, match="identity"):

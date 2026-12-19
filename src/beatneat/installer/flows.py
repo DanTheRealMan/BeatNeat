@@ -902,7 +902,7 @@ def run_install(
     source: Path,
     secrets: Secrets | None = None,
 ) -> int:
-    staging = session.env.locations.temp / f"mp3-cleaner-setup-{utc_stamp()}"
+    staging = session.env.locations.temp / f"beatneat-setup-{utc_stamp()}"
     try:
         return _install(session, options, source=source, secrets=secrets, staging=staging)
     finally:
@@ -1129,7 +1129,7 @@ def prepare_update_source(
     github_api: str | None = None,
     github_token: str | None = None,
 ) -> PreparedSource:
-    staging = session.env.locations.temp / f"mp3-cleaner-update-{utc_stamp()}"
+    staging = session.env.locations.temp / f"beatneat-update-{utc_stamp()}"
     if spec == "github":
         api = github_api or GITHUB_API
         if api != GITHUB_API and session.env.sandbox is None:
@@ -1838,9 +1838,7 @@ def run_uninstall(
     except Cancelled:
         console.status("info", "Uninstall cancelled", "Nothing was changed.")
         return EXIT_CANCELLED
-    session.log.attach(
-        session.env.locations.temp / f"mp3-cleaner-setup-uninstall-{utc_stamp()}.log"
-    )
+    session.log.attach(session.env.locations.temp / f"beatneat-setup-uninstall-{utc_stamp()}.log")
     try:
         plan = plan_uninstall(
             session.env,

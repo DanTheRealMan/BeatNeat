@@ -345,10 +345,12 @@ class WriterReadiness:
         if lease is None:
             return
         if not bool(getattr(lease, "held", False)):
+            if reason := getattr(lease, "waiting_for_owner", None):
+                raise WriterRecoveringError(f"writer_recovering: {reason}")
             raise WriterLeaseUnavailableError(
                 f"writer_lease_unavailable: another BeatNeat process holds the database write "
                 f"lease ({getattr(lease, 'other_holder', None) or 'unknown holder'}); this "
-                f"{self._label} is read-only until that process stops or its lease goes stale "
+                f"{self._label} is read-only until that process stops or releases writing "
                 f"({operation} refused). It takes the lease within about "
                 f"{WriterLeaseUnavailableError.retry_after_seconds} s of that and recovers "
                 "before it writes."
@@ -643,7 +645,9 @@ class WriterReadiness:
                 "are accepted once that has finished."
             )
             return document
-        refusal = getattr(lease, "_acquisition_refusal", None)
+        refusal = getattr(lease, "_acquisition_refusal", None) or getattr(
+            lease, "waiting_for_owner", None
+        )
         record = getattr(lease, "other_holder_record", None)
         if record is not None:
             document["other_writer"] = {

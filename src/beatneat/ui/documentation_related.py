@@ -42,6 +42,7 @@ RELATED_TOPICS: dict[str, RelatedTopics] = {
     "apply": ((DO_NEXT, ("activity",)), (UNDERSTAND, ("review",))),
     "cover-only": ((DO_NEXT, ("apply",)), (UNDERSTAND, ("review",))),
     "cover-facts": ((UNDERSTAND, ("library",)), (TOOLS, ("cover-only",))),
+    "trim-songs": ((DO_NEXT, ("activity",)), (UNDERSTAND, ("duplicates", "audio-integrity"))),
     "musicbrainz-recheck": ((DO_NEXT, ("review",)), (UNDERSTAND, ("deep-research",))),
     "duplicates": ((DO_NEXT, ("activity",)), (UNDERSTAND, ("library",))),
     "history": ((DO_NEXT, ("activity",)), (UNDERSTAND, ("apply",))),

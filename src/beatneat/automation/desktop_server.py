@@ -310,7 +310,7 @@ class PublishedServer:
         return f"http://{f'[{host}]' if ':' in host else host}:{port}"
 
 
-def read_publication(settings: UserSettings) -> PublishedServer:
+def read_publication(settings: UserSettings, *, for_call: bool = False) -> PublishedServer:
     """The connection and token files the local API server published, or why not.
 
     Both must be plain files only this user can read; the address must be a loopback one and the
@@ -340,7 +340,13 @@ def read_publication(settings: UserSettings) -> PublishedServer:
             or not _valid_publication(token_path, size_limit=4096)
         ):
             raise ValueError
-        access = read_token_file(token_path)
+        access: str | None
+        if for_call:
+            from beatneat.automation.drain_client import resolve_target
+
+            access = resolve_target(connection_file=publication, checked_publication=document).token
+        else:
+            access = read_token_file(token_path)
         if access is None or not access.isascii() or not access.isprintable():
             raise ValueError
     except (OSError, ValueError):
@@ -380,12 +386,13 @@ class DesktopServer(RunsClient):
         settings: UserSettings,
         *,
         status_only: bool = False,
+        for_call: bool = False,
     ) -> DesktopServer:
         if not local_api_holder(holder) or live_holder_record(database) != holder:
             raise DesktopServerUnavailable(
                 "The local automation server no longer holds the database writer lease."
             )
-        published = read_publication(settings)
+        published = read_publication(settings, for_call=for_call)
         if published.pid != holder.process_id:
             raise DesktopServerUnavailable(
                 "The local automation server's published connection is unavailable. "

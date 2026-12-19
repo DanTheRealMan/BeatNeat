@@ -94,7 +94,7 @@ def test_two_styles_use_bars_and_say_why_they_have_no_shape(qtbot, tmp_path):
     view = section.card("fingerprints").content
     assert "This library has 2 genre styles, too few for a shape" in view.explanation.text()
     assert "up to 21" in section.card("fingerprints").spec.description
-    assert not view.sort.isEnabled()
+    assert not view.sort.button("similarity").isEnabled()
     chart = view.chart
     assert "25 % of these songs have other or no genres" in chart.tooltip_html(0)
     assert not chart.grab().isNull()

@@ -27,7 +27,7 @@ def test_user_settings_round_trip_all_operational_sections(tmp_path: Path) -> No
         full_auto_processing_enabled=True,
         confirm_full_auto_processing=False,
         acoustid_enabled=True,
-        acoustid_credential_ref="keyring:mp3-cleaner/acoustid",
+        acoustid_credential_ref="keyring:beatneat/acoustid",
         musicbrainz_enabled=True,
         online_lookup_enabled=True,
         provider_requests_per_second=1.0,
@@ -105,7 +105,7 @@ def test_plex_live_verification_digest_survives_restart_without_configuration_va
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     signature = (
         "http://192.0.2.10:32400",
-        "keyring:mp3-cleaner/plex",
+        "keyring:beatneat/plex",
         "1",
         r"M:\Music",
         "/share/Music",

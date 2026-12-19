@@ -1498,6 +1498,51 @@ class AudioRepairExecuteRequest(AudioRepairPreviewRequest):
     confirmation_id: str = Field(min_length=1, max_length=128)
 
 
+class DurationHeaderPreviewRequest(AudioRepairPreviewRequest):
+    """Only include paths individually chosen after a missing audio warning."""
+
+    accept_uncertain_gaps: list[Path] | None = Field(default=None, max_length=256)
+
+
+class DurationHeaderExecuteRequest(DurationHeaderPreviewRequest):
+    confirmation_id: str = Field(min_length=1, max_length=128)
+
+
+class AudioTrimRequest(BaseModel):
+    """One cut of ``audio.trim.preview`` (``domain/audio_trim.TrimRequest``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    path: Path
+    size_bytes: int = Field(gt=0)
+    modified_time_ns: int = Field(ge=0)
+    sample_rate: int = Field(gt=0)
+    total_samples: int = Field(gt=0)
+    keep_from: int = Field(ge=0)
+    keep_to: int = Field(gt=0)
+    start_reason: Literal["silence", "previous_song", "next_song"] | None = None
+    end_reason: Literal["silence", "previous_song", "next_song"] | None = None
+
+
+class AudioTrimPreviewRequest(BaseModel):
+    """``audio.trim.preview``."""
+
+    model_config = ConfigDict(extra="forbid")
+    requests: list[AudioTrimRequest] = Field(min_length=1, max_length=256)
+
+
+class AudioTrimExecuteRequest(AudioTrimPreviewRequest):
+    confirmation_id: str = Field(min_length=1, max_length=128)
+
+
+class AudioTrimUndoRequest(BaseModel):
+    """``audio.trim.undo``."""
+
+    model_config = ConfigDict(extra="forbid")
+    repair_ids: list[str] | None = Field(default=None, min_length=1, max_length=1_000)
+    run_id: str | None = Field(default=None, min_length=32, max_length=32)
+    operation_id: str | None = Field(default=None, min_length=32, max_length=32)
+
+
 class AudioRepairJournalUndoRequest(BaseModel):
     """``audio.lossless_repairs.undo``."""
 
@@ -2919,6 +2964,35 @@ class LossyOriginAuditRequest(BaseModel):
     paths: list[str] | None = None
 
 
+class AudioTrimFindRequest(BaseModel):
+    """``audio.trim.find``."""
+
+    model_config = ConfigDict(extra="forbid")
+    paths: list[Path] | None = Field(default=None, min_length=1)
+    again: bool = False
+    only_unreadable: bool = False
+
+
+class AudioTrimFindingsRequest(BaseModel):
+    """``audio.trim.findings``: one page of what was found."""
+
+    model_config = ConfigDict(extra="forbid")
+    limit: int = Field(default=100, ge=1, le=500)
+    offset: int = Field(default=0, ge=0)
+    state: Literal["new", "dismissed", "trimmed"] = "new"
+    reasons: list[Literal["silence", "previous_song", "next_song", "compare"]] | None = None
+    confidences: list[Literal["sure", "likely", "check"]] | None = None
+    ids: list[int] | None = Field(default=None, min_length=1, max_length=500)
+
+
+class AudioTrimDismissRequest(BaseModel):
+    """``audio.trim.dismiss``."""
+
+    model_config = ConfigDict(extra="forbid")
+    ids: list[int] = Field(min_length=1, max_length=1_000)
+    restore: bool = False
+
+
 class DecodeVerifyFindingsRequest(BaseModel):
     """``library.decode_verify.findings``: what the full decode found."""
 
@@ -3551,8 +3625,8 @@ def create_api_app(
             yield
             return
         operation = _route_operation(activity, method, route, request)
-        # Only a verified desktop carries this binding. Public API and CLI callers do
-        # not. Check before registering work, refreshing a lane, or recording a run.
+        # The desktop and forwarded terminal calls bind to the verified writer.
+        # Check before registering work, refreshing a lane, or recording a run.
         if binding is not None and method != "GET" and operation not in COMPATIBLE_READS:
             versions = request.headers.getlist(DESKTOP_VERSION_HEADER)
             if versions != [__version__]:
@@ -4595,6 +4669,27 @@ def create_api_app(
             lambda: service.invoke("library.lossy_origin.spectrogram", {"path": path})
         )
 
+    @app.post("/v1/audio/trim/find", tags=["library"], dependencies=[secured])
+    def audio_trim_find(request: AudioTrimFindRequest) -> dict[str, Any]:
+        """Look for silence and other songs at the start and end of songs (files are only read)."""
+        return _refusals_as_400(
+            lambda: service.invoke("audio.trim.find", _operation_arguments(request))
+        )
+
+    @app.post("/v1/audio/trim/findings", tags=["library"], dependencies=[secured])
+    def audio_trim_findings(request: AudioTrimFindingsRequest) -> dict[str, Any]:
+        """List what was found, each with the request ``audio.trim.preview`` takes."""
+        return _refusals_as_400(
+            lambda: service.invoke("audio.trim.findings", _operation_arguments(request))
+        )
+
+    @app.post("/v1/audio/trim/dismiss", tags=["library"], dependencies=[secured])
+    def audio_trim_dismiss(request: AudioTrimDismissRequest) -> dict[str, Any]:
+        """Put findings aside, or bring them back."""
+        return _refusals_as_400(
+            lambda: service.invoke("audio.trim.dismiss", _operation_arguments(request))
+        )
+
     @app.post("/v1/library/decode-verify/audit", tags=["library"], dependencies=[secured])
     def decode_verify_audit(request: DecodeVerifyAuditRequest) -> dict[str, Any]:
         """Verify the Library by a full decode (only files without a current result by default),
@@ -5132,8 +5227,8 @@ def create_api_app(
 
     # 0.8.x (part D): lossless audio repairs.
     @app.post("/v1/audio/repair-duration-header/preview", tags=["library"], dependencies=[secured])
-    def audio_duration_header_preview(request: AudioRepairPreviewRequest) -> dict[str, Any]:
-        """Preview repairs for MP3 duration headers, VBRI seek tables and MPEG frame checksums."""
+    def audio_duration_header_preview(request: DurationHeaderPreviewRequest) -> dict[str, Any]:
+        """Preview MP3 headers, checksums, unplayed first frames and gaps between frames."""
 
         return _refusals_as_400(
             lambda: service.invoke(
@@ -5142,7 +5237,7 @@ def create_api_app(
         )
 
     @app.post("/v1/audio/repair-duration-header/execute", tags=["library"], dependencies=[secured])
-    def audio_duration_header_execute(request: AudioRepairExecuteRequest) -> dict[str, Any]:
+    def audio_duration_header_execute(request: DurationHeaderExecuteRequest) -> dict[str, Any]:
         """Apply the previewed MP3 repairs with identical decoded audio and an undoable original."""
 
         return _refusals_as_400(
@@ -5207,6 +5302,31 @@ def create_api_app(
             lambda: service.invoke(
                 "audio.repair_mp4_container.execute", _operation_arguments(request)
             )
+        )
+
+    # 0.9.1: silence or another song's audio cut off a song's start or end.
+    @app.post("/v1/audio/trim/preview", tags=["library"], dependencies=[secured])
+    def audio_trim_preview(request: AudioTrimPreviewRequest) -> dict[str, Any]:
+        """Read-only: what each cut removes, the new length, the tags it drops, or why not."""
+
+        return _refusals_as_400(
+            lambda: service.invoke("audio.trim.preview", _operation_arguments(request))
+        )
+
+    @app.post("/v1/audio/trim/execute", tags=["library"], dependencies=[secured])
+    def audio_trim_execute(request: AudioTrimExecuteRequest) -> dict[str, Any]:
+        """Trim the previewed songs, each proven by decoding; the originals go to recovery."""
+
+        return _refusals_as_400(
+            lambda: service.invoke("audio.trim.execute", _operation_arguments(request))
+        )
+
+    @app.post("/v1/audio/trim/undo", tags=["library"], dependencies=[secured])
+    def audio_trim_undo(request: AudioTrimUndoRequest) -> dict[str, Any]:
+        """Restore trimmed songs' original bytes from recovery."""
+
+        return _refusals_as_400(
+            lambda: service.invoke("audio.trim.undo", _operation_arguments(request))
         )
 
     @app.post("/v1/audio/lossless-repairs/undo", tags=["library"], dependencies=[secured])
@@ -5355,6 +5475,7 @@ def create_api_app(
         """Preview the exact enabled Full Auto batch without changing files.
 
         preview.companion_moves binds exact source and destination paths for companion files.
+        preview.cue_sheet_holds lists paths kept under full_auto_cue_sheets (default review).
         A reviewed cover with image_url and sha256 may carry the viewed image's perceptual_hash;
         with full_auto_reviewed_cover_store the preview fetches and checks those covers now and
         keeps the accepted bytes (reviewed_cover_store).
@@ -5370,6 +5491,9 @@ def create_api_app(
     @app.post("/v1/library/full-auto/execute", tags=["library"], dependencies=[secured])
     def execute_full_auto(request: FullAutoRequest) -> dict[str, Any]:
         """Execute an unchanged batch with explicit write, retry, review, and no-op outcomes.
+
+        Review any companion_review paths and confirm a fresh preview for those songs.
+        A cue_sheet_hold keeps the current path while allowing in-place tags.
 
         Items name a reviewed cover's evidence (artwork_choice_source, or artwork_choice_checks when
         nothing offers it) and a standardized name another file holds (filename_collision). A
@@ -8854,7 +8978,7 @@ def create_api_app(
     @app.post("/v1/library/full-auto/batches/preview", tags=["library"], dependencies=[secured])
     def full_auto_batches_preview(request: FullAutoBatchesPreviewRequest) -> dict[str, Any]:
         """Plan Full Auto for any number of files in batches that never split an album or one
-        recording's copies; each batch previewed (read-only)."""
+        recording's copies. Review companion_moves and cue_sheet_holds in each batch."""
 
         return _refusals_as_400(
             lambda: service.invoke(
@@ -8864,7 +8988,7 @@ def create_api_app(
 
     @app.post("/v1/library/full-auto/batches/execute", tags=["library"], dependencies=[secured])
     def full_auto_batches_execute(request: FullAutoBatchesRequest) -> dict[str, Any]:
-        """Run a confirmed Full Auto plan batch by batch; a changed batch is skipped."""
+        """Skip changed batches. Get a new preview for songs reported in companion_review."""
 
         return _refusals_as_400(
             lambda: service.invoke(

@@ -14,7 +14,7 @@ _EXPECTED = "/share/CACHEDEV1_DATA/Media/Music/LibraryA/Shared/Song.mp3"
 _OTHER = "/share/CACHEDEV1_DATA/Media/Music/LibraryB/Shared/Song.mp3"
 _CONFIG = (
     "http://plex.test:32400",
-    "keyring:mp3-cleaner/plex",
+    "keyring:beatneat/plex",
     "1",
     "M:/Music",
     "/share/CACHEDEV1_DATA/Media/Music",

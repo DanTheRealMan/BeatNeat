@@ -353,7 +353,7 @@ class GenreNetworkView(RelationView):
 
     def _selection_for(self, key: str) -> RelationSelection | None:
         node = self._nodes.get(key)
-        if node is None:
+        if node is None or node.subgenre.query is None:
             return None
         return RelationSelection(
             VIEW, key, "subgenre", node.label, node.tracks, node.subgenre.query

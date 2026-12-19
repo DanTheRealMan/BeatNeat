@@ -264,6 +264,7 @@ class SettingsForm(WindowController):
         controls.parallel_work_settings.set_values(settings)
         controls.decode_verify_settings.set_values(settings)
         controls.loudness_settings.set_values(settings)
+        controls.audio_trim_settings.set_values(settings)
         controls.fingerprint_executable_setting.setText(settings.fingerprint_executable)
         controls.lossless_conversion_settings.set_values(settings)
         controls.mood_settings.set_values(settings)
@@ -797,6 +798,7 @@ class SettingsForm(WindowController):
                 **controls.parallel_work_settings.values(),
                 **controls.decode_verify_settings.values(),
                 **controls.loudness_settings.values(),
+                **controls.audio_trim_settings.values(),
                 fingerprint_executable=controls.fingerprint_executable_setting.text().strip()
                 or "fpcalc",
                 **controls.fingerprint_preferences_settings.values(),
@@ -1117,6 +1119,7 @@ class SettingsForm(WindowController):
         # 0.8.37 (part RP).
         widgets.update(controls.decode_verify_settings.field_widgets())
         widgets.update(controls.loudness_settings.field_widgets())
+        widgets.update(controls.audio_trim_settings.field_widgets())
         widgets.update(controls.field_policy_settings.field_widgets())
         widgets.update(controls.mood_settings.field_widgets())
         widgets.update(controls.overnight_measure_settings.field_widgets())

@@ -165,7 +165,9 @@ def test_the_librarys_repair_says_when_the_cleanup_waits(qtbot: Any, waiting: bo
     checks: list[str] = []
     window = _surface_window(checks)
     item = {"outcome": "repaired", **({"projection_pending": True} if waiting else {})}
-    controller = SimpleNamespace(_frame_phase="execute", _window=window)
+    controller = SimpleNamespace(
+        _frame_phase="execute", _window=window, _window_closed=lambda: False
+    )
     AudioToolsController._on_frame_repair_finished(
         controller,  # type: ignore[arg-type]
         {"items": [item], "repaired_count": 1, "failed_count": 0},

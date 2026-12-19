@@ -4,7 +4,7 @@
   off, Safe Mode, no provider chosen, no model or endpoint, no key, the privacy choice not yet
   confirmed for this provider and privacy level. Nothing is sent before ``ready``.
 * Keys: one per provider that needs one, only in the Windows Credential Manager behind a fixed
-  keyring reference (``keyring:mp3-cleaner/assistant-claude``, ``...-openai-compatible``).
+  keyring reference (``keyring:beatneat/assistant-claude``, ``...-openai-compatible``).
   ``key_store_factory`` builds the store the desktop uses; tests replace it with a memory store,
   so no test ever reads the real credential store. A key is read only on the background thread
   that sends a question, and never shown, logged, exported or kept in settings.
@@ -50,11 +50,11 @@ from beatneat.providers.credentials import (
 )
 
 ASSISTANT_KEY_REFERENCES: Final[dict[str, str]] = {
-    "claude": "keyring:mp3-cleaner/assistant-claude",
-    "openai_compatible": "keyring:mp3-cleaner/assistant-openai-compatible",
-    "openai": "keyring:mp3-cleaner/assistant-openai",
-    "xai": "keyring:mp3-cleaner/assistant-xai",
-    "gemini": "keyring:mp3-cleaner/assistant-gemini",
+    "claude": "keyring:beatneat/assistant-claude",
+    "openai_compatible": "keyring:beatneat/assistant-openai-compatible",
+    "openai": "keyring:beatneat/assistant-openai",
+    "xai": "keyring:beatneat/assistant-xai",
+    "gemini": "keyring:beatneat/assistant-gemini",
 }
 # Providers whose requests need a key (an OpenAI-compatible endpoint may run without one).
 _KEY_REQUIRED: Final = CLOUD_PROVIDERS | {"claude"}

@@ -507,12 +507,12 @@ def test_a_token_that_cannot_be_used_is_a_failure_naming_the_cause(
 def test_the_operating_system_store_is_read_through_keyring(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    keyring = MemoryKeyring({("mp3-cleaner", "github"): TOKEN}).install(monkeypatch)
+    keyring = MemoryKeyring({("beatneat", "github"): TOKEN}).install(monkeypatch)
 
     assert resolve_github_token(GITHUB_CREDENTIAL_REFERENCE) == TOKEN
-    assert keyring.reads == [("mp3-cleaner", "github")]
+    assert keyring.reads == [("beatneat", "github")]
     with pytest.raises(UpdateCheckError) as raised:
-        resolve_github_token("keyring:mp3-cleaner/other")
+        resolve_github_token("keyring:beatneat/other")
     assert raised.value.kind == "credential_missing"
 
 
@@ -844,7 +844,7 @@ def test_the_token_is_removed_from_the_credential_store_by_reference(
 ) -> None:
     from beatneat.providers.credentials import CredentialStorageError, delete_keyring_secret
 
-    keyring = MemoryKeyring({("mp3-cleaner", "github"): TOKEN}).install(monkeypatch)
+    keyring = MemoryKeyring({("beatneat", "github"): TOKEN}).install(monkeypatch)
 
     assert delete_keyring_secret(GITHUB_CREDENTIAL_REFERENCE) is True
     assert keyring.values == {}

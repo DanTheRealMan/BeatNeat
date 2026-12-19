@@ -339,6 +339,10 @@ def read_lame_tag(path: Path, frame_offset: int, version: float, mode: int) -> L
     text = lame[:9].decode("latin-1").strip("\x00 ").strip()
     if not text.isascii() or not text.isprintable() or not text.upper().startswith(_LAME_NAMES):
         return None
+    if text == "Lavf":
+        # 0.9.1: the gapless header a trim added to a file without one (audio/mp3_trim). It says
+        # nothing about the encoder.
+        return None
     return LameTag(
         version=text,
         vbr_method=lame[9] & 0x0F,
@@ -885,7 +889,7 @@ def decode_profile(
         md5_target: Path | None = None
         handle: int | None = None
         if expected_md5 is not None:
-            handle, name = tempfile.mkstemp(prefix="mp3-cleaner-md5-", suffix=".txt")
+            handle, name = tempfile.mkstemp(prefix="beatneat-md5-", suffix=".txt")
             os.close(handle)
             md5_target = Path(name)
             md5_target.unlink(missing_ok=True)

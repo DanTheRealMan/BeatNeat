@@ -314,6 +314,29 @@ def test_library_rename_renames_a_path_already_too_long(library: Any) -> None:
     assert preview["renamed_to_fit_count"] == 1
 
 
+def test_full_auto_previews_companions_even_when_shortening_a_kept_name(library: Any) -> None:
+    seeded, service = library
+    long_file = _place(seeded, "A" * 110 + "\\" + "B" * 126 + ".mp3", "Rock")
+    sidecar = long_file.with_suffix(".lrc")
+    sidecar.write_bytes(b"Synthetic lyrics")
+    _scanned(service, long_file)
+    service.update_settings(
+        {
+            "full_auto_processing_enabled": True,
+            "online_lookup_enabled": True,
+            "embed_artwork": True,
+            "over_long_paths": "shorten",
+            "path_update_mode": "keep_current",
+        }
+    )
+    (plan,) = service.preview_full_auto([long_file])["preview"]["companion_moves"]
+    assert plan["target_path"] == str(long_file.parent / STANDARD)
+    assert plan["companions"][0]["source"]["path"] == str(sidecar)
+    assert plan["companions"][0]["target_path"] == str(
+        (long_file.parent / STANDARD).with_suffix(".lrc")
+    )
+
+
 def test_full_auto_keep_current_renames_a_too_long_file_only_under_shorten(library: Any) -> None:
     seeded, service = library
     long_file = _place(seeded, _long_relative(241), "Rock")

@@ -378,15 +378,18 @@ def create_database(database_path: Path | str, *, foreign_key_check: bool = Fals
     after a migration was applied.
     """
     path_text = str(database_path)
-    url = path_text if path_text.startswith("sqlite") else f"sqlite:///{path_text}"
+    explicit_url = isinstance(database_path, str) and path_text.startswith("sqlite")
+    url = path_text if explicit_url else f"sqlite:///{path_text}"
     # 0.7.95: the process's SQLite library is chosen once, before its first
     # connection, from the choice saved beside the database (db/sqlite_library).
     module: dict[str, Any] = {}
     if url.startswith("sqlite"):
         sqlite_library.activate(sqlite_library.folder_of_database(url))
         module["module"] = sqlite_library.dbapi()
+    # SQLAlchemy 2.1 URL-decodes database names in strings. A literal filename must
+    # reach SQLite unchanged, including any percent escapes in a folder or basename.
     engine = create_engine(
-        url,
+        url if explicit_url else URL.create("sqlite", database=path_text),
         future=True,
         **module,
         connect_args={
@@ -489,7 +492,8 @@ def upgrade_database_to_head(engine: Engine, url: str, *, foreign_key_check: boo
     migrations_path = resources.files("beatneat.db.migrations")
     config = Config()
     config.set_main_option("script_location", str(migrations_path))
-    config.set_main_option("sqlalchemy.url", url)
+    # ConfigParser treats percent signs in paths and rendered URLs as interpolation.
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
 
     with ExitStack() as stack:
         with startup_step(StartupStep.DATABASE):

@@ -1,6 +1,6 @@
 # Project status
 
-This page describes the features implemented for BeatNeat 0.9.0 beta, their
+This page describes the features implemented for BeatNeat 0.9.1 beta, their
 [known limitations](project-status/known-limitations.md) and the work still planned.
 For installation, see the [quick start](user-guide.md#quick-start). For updates, see
 [Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
@@ -11,6 +11,7 @@ Back to the [documentation index](README.md).
 ## Contents
 
 - [Overview and status at a glance](#overview-and-status-at-a-glance)
+  - [Changes in 0.9.1](#changes-in-091)
   - [Changes in 0.9.0](#changes-in-090)
   - [Changes in 0.8.69](#changes-in-0869)
   - [Changes in 0.8.68](#changes-in-0868)
@@ -45,6 +46,7 @@ Back to the [documentation index](README.md).
   - [0.8.68](#0868)
   - [0.8.69](#0869)
   - [0.9.0 beta](#090-beta)
+  - [0.9.1 beta](#091-beta)
   - [Approved and scheduled](#approved-and-scheduled)
   - [Proposed and decided](#proposed-and-decided)
 - [Version history](#version-history)
@@ -53,18 +55,18 @@ Back to the [documentation index](README.md).
 
 | Item | Current state |
 |---|---|
-| Current development version | `0.9.0` (beta) |
-| Previous tag | `v0.8.69` |
+| Current development version | `0.9.1` (beta) |
+| Previous tag | `v0.9.0` |
 | Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
 | Windows installer | The per-user build is unsigned. Get Chromaprint during first run or in Settings. |
 | Guided installer | [Review the installation](user-guide.md#install-with-the-guided-installer), choose external programs and AI apps, and manage add-ons, repairs, updates and rollback. |
 | Python | 3.12 or newer. CI uses 3.12.10. |
-| Schema head | `0186_album_cover_groups` (154 Alembic revisions) |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v108` |
+| Schema head | `0188_audio_trim_findings` (156 Alembic revisions) |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v109` |
 | Deep Research resolver | `42-identification-fixes` |
 | Integrity audit version | `media-structural-v9` |
-| Automation operations | 581 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
-| SQLite | Minimum 3.37.2; the bundled pysqlite3 0.6.1 (SQLite 3.53.4) is the default library, Python's own `sqlite3` the self-tested fallback |
+| Automation operations | 587 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
+| SQLite | Minimum 3.37.2; the bundled pysqlite3 0.6.2 (SQLite 3.54.1) is the default library, Python's own `sqlite3` the self-tested fallback |
 | Version history | [`CHANGELOG.md`](../CHANGELOG.md) |
 
 | Scope | Areas |
@@ -107,6 +109,18 @@ flowchart LR
 > original for Undo. **Database history only** can release it after a verified write,
 > leaving a record of the change without a file to restore.
 > See [backup retention and cleanup](user-guide/activity-undo-and-recovery.md#backup-retention-and-cleanup).
+
+### Changes in 0.9.1
+
+- **[Trim song starts and ends](user-guide/tools.md#trim-song-starts-and-ends)** finds long silence, and
+  pieces of another song on radio recordings. You see and hear each cut, and every trim has Undo.
+- **[Safer repairs](data-safety/audio-repairs-and-conversions.md#one-repair-from-start-to-undo).** A crash,
+  a lost network drive or a second program no longer leaves a song in the backup folder only.
+- **MP3 stream repairs** handle damaged VBRI headers, broken first frames and gaps of zero bytes.
+- **Genre explorer.** Mood & tempo, Owned & played, the key wheel and the fingerprints show the analysis of
+  what you select.
+- **Full Auto** leaves a song for Review when moving it could break a cue sheet, or when files beside it
+  changed since the preview.
 
 ### Changes in 0.9.0
 
@@ -188,6 +202,7 @@ flowchart LR
 - **Analytics.** [Genre explorer](user-guide/genre-explorer.md) compares artists by
   shared styles, maps mood against tempo and shows musical keys by tempo. **Owned &
   played** compares your collection with listening by period and release year.
+  The figures count even genre names too long to open in Library.
 - **Measurements.** [BPM and key](user-guide/tools.md#tempo-and-initial-key-estimates)
   compares several parts of a song when its length allows. Home distinguishes readings
   still to do from songs the overnight job couldn't measure.
@@ -208,6 +223,8 @@ reference](business-logic.md) explains every setting in detail,
   estimates four broad mood labels, and lets reviewers confirm indexed bands for Plex recipes.
 - [Library and scanning](project-status/library-and-scanning.md)
 - [Formats, conversions and repairs](project-status/formats-conversions-and-repairs.md)
+  includes manual MP3 repairs for damaged VBRI headers, an unplayed first frame and zero
+  bytes between frames. The preview warns when audio may be missing.
 - [Playback loudness audit and ReplayGain writes](user-guide/scanning-and-the-library.md#playback-loudness-tags)
 - [Identification](project-status/identification.md)
 - [Deep Research and the release engine](project-status/deep-research.md)
@@ -629,55 +646,16 @@ Undo, faster file history checks and updates to the desktop and installers.
 The first public release. Help lists related settings with their values. GitHub builds the
 unsigned Windows installer, publishes the guide website and records how each file was built.
 
+### 0.9.1 beta
+
+Trimming of silence and of other songs at the edges of radio recordings, repairs that survive an
+interruption at any moment, further MP3 stream repairs and the finished Genre explorer.
+
 ### Approved and scheduled
 
-After the 0.9.0 beta: further work on Jellyfin, then Emby. Localisation follows the public
-release. A request for free code signing follows the first public release.
-
-**Other planned work**
-
-- **MP3 stream repair.** Extend coverage to malformed VBRI layouts, broken leading
-  frames and damage beyond the checksum field.
-- **Full Auto.** Add confirmation for companion destinations first determined during
-  processing. Consider other companion types such as `.cue`.
-- **Silence at the start and end of songs** (owner, 16 December 2026). Find long silence
-  before the music starts and after it ends, and offer to remove it. Detection builds on the
-  audio check, which already finds runs of digital silence inside a song. Safety and
-  verification criteria:
-  - Removal is a confirmed change with a preview, a verified backup and Undo. It starts off.
-  - Lossy audio is never re-encoded. MP3 is cut at frame boundaries, keeping its encoder delay
-    and padding correct. Lossless formats are trimmed to the sample.
-  - Silence that belongs to the music stays: gapless and continuous albums, silent tracks and
-    deliberate pauses.
-  - The trimmed file is decoded again. Its length and fingerprint are read again, and Plex
-    playlists, ratings and plays stay with it.
-- **The end of the previous song on radio recordings** (owner, 17 December 2026). A song
-  recorded from the radio can start with the last seconds of the song played before it, at
-  times under the presenter's voice, and can end with the start of the next one. Find that
-  foreign audio and offer to cut it off. Detection, strongest evidence first:
-  - **A clean copy of the same recording in the library.** Its fingerprint is lined up with the
-    radio copy's, as the duplicate check already does. The offset where they match is where the
-    song begins and ends, refined to the sample by comparing the decoded audio.
-  - **The recording's own length.** A file several seconds longer than the length MusicBrainz
-    gives for the identified recording is a candidate.
-  - **A change of song at the start or end.** The opening and closing seconds are checked for a
-    sharp change in sound, tempo or key, a crossfade dip in loudness and speech. A lead-in long
-    enough to fingerprint can identify the previous song by name.
-  - **Signs of a radio recording:** a stream recorder's tags or file names, and low bit rates.
-
-  Safety and verification criteria:
-  - Cutting is a confirmed change with a preview of the cut point, a verified backup and Undo.
-    It starts off. Without a clean copy to line up with, Full Auto only proposes it for Review.
-  - Lossy audio is never re-encoded, as for silence trimming. Lossless formats are trimmed to
-    the sample.
-  - Where the songs crossfade, the cut goes where the previous song can no longer be heard, and
-    the preview says how much of the song's own start was under the crossfade.
-  - Audio that belongs to the song stays: radio edits, live recordings with applause, medleys,
-    spoken intros, hidden tracks and continuous albums. A file whose length matches the
-    recording's is left alone.
-  - When the library holds a clean copy, keeping that copy is offered before trimming.
-  - The trimmed file is checked as for silence trimming: decoded again, its length and
-    fingerprint read again, and its Plex playlists, ratings and plays kept.
+After the 0.9.1 beta: further work on Jellyfin, then Emby. Localisation follows the public
+release. A request for free code signing follows the first public release. File and folder names get
+the year and more parts than today's five.
 
 ### Proposed and decided
 

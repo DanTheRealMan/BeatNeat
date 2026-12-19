@@ -66,6 +66,7 @@ LANE_DIMENSIONS: Final[tuple[tuple[str, str], ...]] = (
 EN_DASH: Final = chr(0x2013)  # between the two years of a range, as in 1975-1979
 OTHER_KEY: Final = "\x00other"
 OTHER_LABEL: Final = "Other"
+OTHER_TOO_LONG: Final = "Other cannot open because the list of genre names is too long."
 UNKNOWN_LANE: Final = "Not known"
 # The families with a colour of their own (``ui/genre_palette.FAMILY_SLOTS``); the rest are grey.
 COLOURED_FAMILIES: Final = 10
@@ -103,6 +104,12 @@ _ENHARMONIC: Final[dict[str, str]] = {
     "eb": "d#",
     "gb": "f#",
 }
+
+
+def short_name(name: str) -> str:
+    """A genre's name for a label. What it opens always goes by its whole name."""
+
+    return name if len(name) <= 60 else f"{name[:59].rstrip()}…"
 
 
 def measure_nouns(measure: str) -> tuple[str, str]:
@@ -350,7 +357,15 @@ def fold_series(timeline: GenreTimeline, keep: int, *, chosen: Sequence[str] = (
         members=tuple(members),
         marks=rest_marks(timeline, [item.key for item in kept]),
     )
-    return replace(timeline, series=(*kept, other))
+    note = timeline.note
+    if (
+        timeline.level == "subgenres"
+        and any(item.marks for item in timeline.series)
+        and any(n and other.cell_mark(i) is None for i, n in enumerate(tracks))
+        and OTHER_TOO_LONG not in note
+    ):
+        note = f"{note} {OTHER_TOO_LONG}".strip()
+    return replace(timeline, series=(*kept, other), note=note)
 
 
 def rest_marks(timeline: GenreTimeline, kept: Sequence[str]) -> tuple[object | None, ...]:
@@ -358,7 +373,7 @@ def rest_marks(timeline: GenreTimeline, kept: Sequence[str]) -> tuple[object | N
     data layer's ``rest`` mark leaving out the kept keys, made from a cell mark of that period
     (its date basis, grain and rules). None where no series has a data-layer mark."""
 
-    from beatneat.domain.genre_marks import GenreMark
+    from beatneat.domain.genre_marks import GenreMark, figure_mark
 
     found: list[object | None] = []
     for index in range(len(timeline.periods)):
@@ -382,7 +397,7 @@ def rest_marks(timeline: GenreTimeline, kept: Sequence[str]) -> tuple[object | N
             grouping, family = "genre", None
         try:
             found.append(
-                GenreMark(
+                figure_mark(
                     "rest",
                     grouping=grouping,
                     family=family,
@@ -999,6 +1014,8 @@ class LooseName:
     counts_in: str
     mark: object | None = None
     drill: Drill | None = None
+    # The full spelling distinguishes two equally shortened labels.
+    key: str = ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -21,6 +21,7 @@ from beatneat.application.startup_timings import save_screen_hint
 from beatneat.config import AppPaths, UserSettings
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.settings_repository import UserSettingsRepository
+from beatneat.providers import credential_entries
 from beatneat.ui import app as app_module
 from beatneat.ui.appearance import keyed_window_stylesheet
 from beatneat.ui.theme import stylesheet_for_theme
@@ -325,6 +326,7 @@ def _launch_with_saved_settings(monkeypatch: object, tmp_path: Path, *, safe_mod
     monkeypatch.setattr(app_module, "MainWindow", FakeWindow)
 
     assert app_module.launch_app(safe_mode=safe_mode) == 0
+    assert credential_entries._COPYING is not safe_mode, "Safe Mode copies no saved key"
     assert observed["log_path"] is None
     # Follow Windows: an unknown colour scheme (the test platform) shows Midnight.
     # 0.8.35 (part QA): the window keeps one keyed sheet, the theme's own sheet first and then

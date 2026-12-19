@@ -30,9 +30,26 @@ provider reasoning, and exact `metadata_operation_id`, `filename_operation_id`, 
 `preview.companion_moves` lists the exact source identity and destination for companion moves
 available from current or already approved metadata. A move must match one of the confirmed
 plans to run. Its receipt lists the moved files in `companions`, with verified backups available
-for Undo. If research chooses a different destination, Full Auto can write approved tags at the
-current path and reports `path_change_hold` on the item. Planned batches expose the same companion
-plans in each batch, and their recovery forecasts include the companion backups.
+for Undo. Planned batches include the same plans and count companion backups in recovery forecasts.
+
+If a companion or its destination changes during processing, other songs can continue. See
+`path_change_hold` and `companion_review` on the item for the reason, proposed `target_path`
+and `companions`. Keep any operation ID for tags already committed before a delayed rename.
+
+1. Preview `companion_review_paths` again with the same naming options. For example, put the
+   selected paths in `paths.json` under `paths` and run
+   `beatneat automation call library.full_auto.preview --input-file paths.json`.
+2. Review `preview.companion_moves` with the person making the decision. Check both song and
+   companion paths, including any proposed copies.
+3. After approval, pass the same arguments and the new `confirmation_id` to
+   `library.full_auto.execute`. A saved result or an old confirmation cannot authorize new paths.
+
+The local setting `full_auto_cue_sheets` defaults to `review`. In `settings.update` use
+`{"changes":{"full_auto_cue_sheets":"review"}}` to restore it. Use `change_anyway` only to accept
+broken cue sheet references on this computer. Preview again after changing the setting.
+`preview.cue_sheet_holds` explains which paths must stay in place. In mixed conversion batches,
+also check `preview.full_auto.cue_sheet_holds`. Results include `cue_sheet_hold_paths` and
+`cue_sheet_hold_count`. Affected songs can still receive tags in place. No sheet is modified.
 
 Shared album images can follow a completely confirmed album folder to one directory. The preview
 binds each earlier audio identity and destination in the last track's `folder_departures`. That

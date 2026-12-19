@@ -22,6 +22,12 @@ actions to the paths that already exist:
 * The interrupted-changes banner offers the existing recovery choices: settle each item through
   the inventory reconciliation (no media write) or open the affected files in Review.
 
+0.8.69: the rows follow changes made elsewhere (the automation server writes for an AI app or a
+script). Each visit, and every ``LOOK_SECONDS`` while the page is open, a worker asks for the
+journals' newest numbers (``application/activity_changes``: 2 ms) and reads the rows again only
+when something is new (``look``). Rows that come back the same are not built again, open rows
+stay open with their details read again, and nothing is replaced under an open menu or question.
+
 It also opens Activity at the right row for the activity strip, Home's recent changes and the
 completion messages' View (``open_latest``, ``focus_operation``). Closing the window stops it
 (``shutdown``): the result of a read still running arrives nowhere.
@@ -31,14 +37,16 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
 
-from PySide6.QtCore import QObject
-from PySide6.QtWidgets import QMessageBox, QWidget
+from PySide6.QtCore import QObject, Qt, QTimer
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
+from beatneat.application.activity_changes import NewestNumbers, newest_numbers, still_waiting
 from beatneat.application.activity_feed import (
     CONVERSION_UNDO_OPERATION,
     LEVELING_UNDO_OPERATION,
@@ -54,6 +62,7 @@ from beatneat.application.activity_feed import (
     read_activity,
     read_activity_detail,
 )
+from beatneat.application.gui_yield import wait_for_drawing
 from beatneat.application.recovery_attention import RecoveryAttentionReport
 from beatneat.application.saved_cover_writes import owed_saved_covers
 from beatneat.application.saved_covers import SavedCover
@@ -83,6 +92,7 @@ from beatneat.ui.navidrome_undo import confirm_apply_undo, waiting_for_navidrome
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.recovery_notice import named_entries
 from beatneat.ui.repair_cleanup_controller import check_repair_cleanups
+from beatneat.ui.repair_undo_words import undo_result
 from beatneat.ui.review_items import saved_cover_backup_words
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.sidecar_settlement_dialog import ask_sidecar_choice, checked_preview
@@ -93,6 +103,11 @@ from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, con
 if TYPE_CHECKING:
     from beatneat.db.writer_lease import LeaseHolder
     from beatneat.ui.writer_lease_controller import WriterLeaseController
+
+# 0.8.69: how long an open page waits between two looks for changes made elsewhere, and how many
+# times as long as its last read of the rows took (2.5 s with 300,000 songs: every 50 s at most).
+LOOK_SECONDS: float = 5.0
+LOOKS_PER_READ: Final = 20.0
 
 # The journal ``open_latest`` focuses for each name a completion message's View passes.
 _LATEST_JOURNALS: Final[dict[str, frozenset[str]]] = {
@@ -113,6 +128,8 @@ _FILE_UNDO_SOURCES: Final[dict[str, str]] = {
 }
 _FRAME_UNDO: Final = "audio.repair.undo"
 _LOSSLESS_UNDO: Final = "audio.lossless_repairs.undo"
+# 0.9.1: every song of a trim at once.
+_TRIM_RUN_UNDO: Final = TOOL_UNDO_OPERATIONS["audio_trim_run"]
 _ALBUM_COVER_UNDO: Final = TOOL_UNDO_OPERATIONS["album_cover_file"]
 _SIDECAR_UNDO: Final = "plex.nfo.undo"
 _REVIEW_UNDOS: Final = frozenset({"review.undo", "review.bulk_undo"})
@@ -120,6 +137,7 @@ _SERVER_UNDOS: Final = frozenset(
     {
         _FRAME_UNDO,
         _LOSSLESS_UNDO,
+        _TRIM_RUN_UNDO,
         _SIDECAR_UNDO,
         _ALBUM_COVER_UNDO,
         PICTURE_REVIEW,
@@ -160,6 +178,11 @@ class _FeedRead:
     restorable: dict[str, str] = field(default_factory=dict)
     # 0.8.65 review: the covers approvals saved that a write applied and never embedded.
     owed_covers: tuple[SavedCover, ...] = ()
+    # 0.8.69: what the rows' sources held when this read began, the approvals these rows show as
+    # waiting although they no longer wait, and how long the read took.
+    numbers: NewestNumbers | None = None
+    withdrawn: frozenset[str] = frozenset()
+    seconds: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +234,16 @@ def interrupted_summary(report: RecoveryAttentionReport) -> InterruptedSummary |
     )
 
 
+def _in_use() -> bool:
+    """A menu, a question or a held mouse button: no row is replaced under it."""
+
+    return (
+        QApplication.activePopupWidget() is not None
+        or QApplication.activeModalWidget() is not None
+        or QApplication.mouseButtons() != Qt.MouseButton.NoButton
+    )
+
+
 _LIST_ID = "activity-timeline"
 _LIST_COLUMNS = ("entry",)
 
@@ -225,6 +258,17 @@ class ActivityController(QObject):
         self._feed_runner = TaskRunner(window)
         self._feed_runner.succeeded.connect(self._on_feed_read)
         self._feed_runner.failed.connect(self._on_feed_failed)
+        # 0.8.69: asks whether anything is new (``look``). A failed look changes nothing.
+        self._look_runner = TaskRunner(window, asked=False)
+        self._look_runner.succeeded.connect(self._on_looked)
+        self._look_runner.failed.connect(lambda _phase, _message: self._wait_to_look())
+        self._look_timer = QTimer(self)
+        self._look_timer.setSingleShot(True)
+        self._look_timer.timeout.connect(self._look_by_itself)
+        self._look_again = False
+        self._numbers: NewestNumbers | None = None
+        self._withdrawn: frozenset[str] = frozenset()
+        self._read_seconds = 0.0
         self._detail_runner = TaskRunner(window)
         self._detail_runner.succeeded.connect(self._on_detail_read)
         self._detail_runner.failed.connect(self._on_detail_failed)
@@ -372,6 +416,8 @@ class ActivityController(QObject):
             self.update_undo_state()
             if self._stale or not self.workspace.loaded:
                 self.refresh()
+            else:
+                self.look()
 
     def refresh(self) -> None:
         """Read the rows again (off the GUI thread in the desktop application)."""
@@ -391,11 +437,111 @@ class ActivityController(QObject):
         self._feed_wanted = True
         window._when_constructed(self._start_feed_read)
 
+    # Changes made elsewhere (0.8.69) ---------------------------------------------------------
+
+    @property
+    def reading(self) -> bool:
+        """The rows are being read, or asked about."""
+
+        return self._feed_runner.busy or self._feed_wanted or self._look_runner.busy
+
+    def look(self) -> None:
+        """Read the rows again if anything was added to what they come from since they were
+        read. The page stays as it is meanwhile, and as it is when nothing is new."""
+
+        if self._closed or self._stale or not self.workspace.loaded or self._numbers is None:
+            return
+        if self.reading:
+            self._look_again = True  # what runs may have begun before the change
+            return
+        spec = self.workspace.read_spec()
+        shown, withdrawn = self._numbers, self._withdrawn
+        waiting = frozenset(path for entry in self.workspace.entries for path in entry.revoke_paths)
+        factory = self._window._session_factory
+
+        def work(_progress: object) -> _FeedRead | None:
+            wait_for_drawing()
+            with factory() as session:
+                numbers = newest_numbers(session)
+                gone = waiting - still_waiting(session, waiting) if waiting else waiting
+            if numbers == shown and gone <= withdrawn:
+                return None
+            return self._read_feed(spec, None, gone=gone)
+
+        if self._background():
+            self._look_runner.start("look", work)
+            return
+        try:
+            result = work(None)
+        except Exception:  # the rows stay as they are, as after a failed look on a worker
+            return
+        self._on_looked("look", result)
+
+    def _look_by_itself(self) -> None:
+        if self._closed or not self._visible():
+            return  # the next visit looks
+        if self._window.isVisible() and not self._window.isMinimized() and not _in_use():
+            self.look()
+        else:
+            self._wait_to_look()
+
+    def _wait_to_look(self) -> None:
+        if not self._closed and self._background():
+            seconds = max(LOOK_SECONDS, LOOKS_PER_READ * self._read_seconds)
+            self._look_timer.start(int(1000 * seconds))
+
+    def _on_looked(self, _phase: str, result: object) -> None:
+        if self._closed:
+            return
+        again, self._look_again = self._look_again, False
+        if (
+            isinstance(result, _FeedRead)
+            and not self._stale
+            and not self._feed_wanted
+            and not self._feed_runner.busy
+            and result.spec == self.workspace.read_spec()
+            and self._visible()
+        ):
+            if _in_use():  # asked again when it is over: the numbers shown stay the old ones
+                self._look_timer.start(int(1000 * min(LOOK_SECONDS, 1.0)))
+                return
+            self._show_changes(result)
+        if again:
+            self.look()
+        else:
+            self._wait_to_look()
+
+    def _show_changes(self, read: _FeedRead) -> None:
+        page = self.workspace
+        feed = read.feed
+        if page.shows(feed.entries, feed.total, feed.offset):
+            self._remember_read(read)
+        else:
+            page.carry_open_rows(feed.entries)
+            self._apply_feed(read, in_place=True)  # keeps the reader's place and the focus
+        page.read_details_again()
+
+    def _remember_read(self, read: _FeedRead) -> None:
+        self._numbers = read.numbers
+        self._withdrawn = read.withdrawn
+        self._read_seconds = read.seconds
+
     def _read_feed(
-        self, spec: tuple[str, str | None, int, int], pending: tuple[str, str] | None
+        self,
+        spec: tuple[str, str | None, int, int],
+        pending: tuple[str, str] | None,
+        *,
+        gone: frozenset[str] = frozenset(),
     ) -> _FeedRead:
+        """``gone`` (0.8.69): approvals that no longer wait. One these rows still show as
+        waiting is not asked about again (a file renamed since, for example)."""
+
         activity_filter, query, limit, offset = spec
         factory = self._window._session_factory
+        started = time.monotonic()
+        # Before the rows: what is added while they are read is found by the next look.
+        with factory() as session:
+            numbers = newest_numbers(session)
 
         def focus(entry: ActivityEntry) -> bool:
             if pending is None:
@@ -431,6 +577,11 @@ class ActivityController(QObject):
             removals_asked=asked,
             restorable=restorable,
             owed_covers=owed,
+            numbers=numbers,
+            withdrawn=gone.intersection(
+                path for entry in feed.entries for path in entry.revoke_paths
+            ),
+            seconds=time.monotonic() - started,
         )
 
     def _start_feed_read(self) -> None:
@@ -452,6 +603,11 @@ class ActivityController(QObject):
             self._apply_feed(result)
         if self._feed_wanted:
             self._start_feed_read()
+        elif self._look_again:
+            self._look_again = False
+            self.look()
+        else:
+            self._wait_to_look()
 
     def _on_feed_failed(self, _phase: str, message: str) -> None:
         if self._closed:
@@ -462,11 +618,12 @@ class ActivityController(QObject):
         self.workspace.page_read_failed(message)
         self._stale = True
 
-    def _apply_feed(self, read: _FeedRead) -> None:
+    def _apply_feed(self, read: _FeedRead, *, in_place: bool = False) -> None:
         delete = getattr(self._window, "library_delete_controller", None)
         if delete is not None:
             delete.remember_restorable(read.removals_asked, read.restorable)
         feed = read.feed
+        self._remember_read(read)
         self.workspace.set_feed(
             feed.entries,
             feed.read_at,
@@ -474,6 +631,7 @@ class ActivityController(QObject):
             total_rows=feed.total,
             offset=feed.offset,
             undo=self._undo_state(),
+            in_place=in_place,
         )
         self._owed_covers = read.owed_covers
         self.workspace.set_saved_covers([saved.path.name for saved in read.owed_covers])
@@ -596,7 +754,7 @@ class ActivityController(QObject):
     def can_undo(self, entry: ActivityEntry) -> bool:
         if entry.undo_operation == SETTLEMENT_PREVIEW:
             return entry.outcome == "failed" and bool(entry.undo_operation_id)
-        if entry.outcome in {"undone", "failed", "stopped"}:
+        if not entry.undo_applies:
             return False
         if self._tool_undo(entry):
             return True
@@ -627,7 +785,7 @@ class ActivityController(QObject):
                 return self._batch_undo_writer_blocker()
             return None
         lease: WriterLeaseController = self._window.writer_lease_controller
-        if entry.undo_operation == _LOSSLESS_UNDO:
+        if entry.undo_operation in {_LOSSLESS_UNDO, _TRIM_RUN_UNDO}:
             connected = lease.tool_server_connected()
         else:
             connected = lease.tool_server_holder() is not None
@@ -680,6 +838,8 @@ class ActivityController(QObject):
             if operation == PICTURE_REVIEW
             else {"repair_ids": [operation_id]}
             if operation == _LOSSLESS_UNDO
+            else {"run_id": operation_id}
+            if operation == _TRIM_RUN_UNDO
             else {"operation_id": operation_id}
         )
 
@@ -690,7 +850,7 @@ class ActivityController(QObject):
                     raise DesktopServerUnavailable(
                         "The database writer changed. Review Undo again."
                     )
-                if operation == PICTURE_REVIEW:
+                if operation in {PICTURE_REVIEW, _TRIM_RUN_UNDO}:
                     return server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
                 return server.call(operation, arguments)
             service = factory()
@@ -880,6 +1040,24 @@ class ActivityController(QObject):
                     detail=chunk.title,
                     operation_ids=(chunk.operation_id,),
                     undo_operation=_ALBUM_COVER_UNDO,
+                    undo_operation_id=chunk.operation_id,
+                )
+            )
+            return
+        if chunk.undo_operation == _LOSSLESS_UNDO:
+            # 0.9.1: one song of a trim, with the single repair's own Undo.
+            if chunk.undone:
+                self.workspace.show_notice("That song was undone already · nothing changed")
+                return
+            self.undo(
+                replace(
+                    entry,
+                    title=f"Trim of {chunk.title}",
+                    detail=f"One song of this trim: {chunk.title}",
+                    count=1,
+                    tracks=(ActivityTrack(chunk.title, "trimmed"),),
+                    operation_ids=(chunk.operation_id,),
+                    undo_operation=_LOSSLESS_UNDO,
                     undo_operation_id=chunk.operation_id,
                 )
             )
@@ -1139,6 +1317,22 @@ class ActivityController(QObject):
             self.mark_stale()
             self.update_undo_state()
             return
+        undone = undo_result(result) if isinstance(result, dict) else undo_result({})
+        if phase == _TRIM_RUN_UNDO and entry is not None:
+            if undone.back:
+                window.tools_wiring.after_tool_write(entry.source)
+            if undone.left or not undone.back:
+                window._show_operation_warning(
+                    "Undo did not finish", (undone.words or "The result could not be read.")[:2000]
+                )
+                self.workspace.show_notice("Undo did not finish · Activity names the songs")
+            else:
+                title = f"Undone: {entry.title}"
+                self.workspace.show_notice(f"{title} · {undone.words}")
+                window.shell.announce(title, undone.words, view=lambda: self.open_latest())
+            self.mark_stale()
+            self.update_undo_state()
+            return
         restored = result.get("restored_count") if isinstance(result, dict) else None
         detail = (
             f"{restored:,} {'file' if restored == 1 else 'files'} came back from their verified "
@@ -1155,10 +1349,12 @@ class ActivityController(QObject):
             detail = "The written sidecar was saved to managed recovery."
         elif entry is not None and entry.undo_operation in {_FRAME_UNDO, _LOSSLESS_UNDO}:
             if entry.undo_operation == _LOSSLESS_UNDO and (
-                not isinstance(result, dict) or result.get("undone_count") != 1
+                not isinstance(result, dict)
+                or (result.get("undone_count") != 1 and not (undone.back and not undone.left))
             ):
                 self._on_tool_undo_failed(
-                    phase, "The repair Undo is incomplete. Check Activity for its result."
+                    phase,
+                    undone.words or "The repair Undo is incomplete. Check Activity for its result.",
                 )
                 return
             detail = "The original file was restored and verified."
@@ -1239,6 +1435,7 @@ class ActivityController(QObject):
             and self._undo_entry.undo_operation
             in {
                 _LOSSLESS_UNDO,
+                _TRIM_RUN_UNDO,
                 _SIDECAR_UNDO,
                 _ALBUM_COVER_UNDO,
                 PICTURE_REVIEW,
@@ -1734,7 +1931,10 @@ class ActivityController(QObject):
         self._closed = True
         self._feed_wanted = False
         self._details_wanted.clear()
+        self._look_again = False
+        self._look_timer.stop()
         self._feed_runner.discard()
+        self._look_runner.discard()
         self._detail_runner.discard()
         # 0.8.65: a batch Undo pauses at its next file; what is left is kept for Continue.
         self.undo_job.request_cancel()
@@ -2094,6 +2294,29 @@ def tool_undo_spec(entry: ActivityEntry) -> WriteConfirmationSpec:
             confirm_label="Undo leveling" if leveling else "Undo the conversion",
             unchanged=("the other files of this run", "the recovery copies"),
             reversibility="The changed copy stays in managed recovery.",
+            scope=entry.detail,
+        )
+    if entry.undo_operation == _TRIM_RUN_UNDO:
+        songs = "song" if count == 1 else "songs"
+        return WriteConfirmationSpec(
+            title=title,
+            summary=(
+                f"The original files of {count:,} {songs} come back from the backup folder, byte "
+                "for byte, and the trimmed files go there. A song that changed after the trim is "
+                "left as it is and named."
+            ),
+            rows=tuple(
+                ChangeRow(track.title, "File", "trimmed", "the original", track.path or "")
+                for track in entry.tracks[: min(50, count)]
+            ),
+            steps=(
+                "Check that each file is exactly as the trim left it.",
+                "Save the trimmed file in the backup folder and put the original back, verified.",
+                "Record each Undo in Activity and read the file's facts again.",
+            ),
+            confirm_label=f"Undo {count:,} {songs}",
+            unchanged=("other files", "the backup copies"),
+            reversibility="The trimmed files stay in the backup folder.",
             scope=entry.detail,
         )
     if entry.source == "lossless_audio_repair":

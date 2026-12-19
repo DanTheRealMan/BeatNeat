@@ -72,8 +72,15 @@ _PINNED_1200 = f"{_BASE}-1200.jpg"
 _THUMB_500 = f"{_BASE}-500.jpg"
 _THUMB_250 = f"{_BASE}-250.jpg"
 _ORIGINAL = f"{_BASE}.jpg"
-_SERVER_ERROR = ProviderHttpError("HTTP 500", status=500, retryable=True)
-_GONE = ProviderHttpError("HTTP 404", status=404, retryable=False)
+
+
+# Reusing a raised exception would retain every previous request's traceback.
+def _server_error() -> ProviderHttpError:
+    return ProviderHttpError("HTTP 500", status=500, retryable=True)
+
+
+def _gone() -> ProviderHttpError:
+    return ProviderHttpError("HTTP 404", status=404, retryable=False)
 
 
 def _photo(seed: int = 7, size: int = 600) -> Image.Image:
@@ -119,6 +126,8 @@ _PINNED_SHA = hashlib.sha256(_PINNED).hexdigest()
 _REENCODED = _jpeg(_PICTURE, 70)
 _CAPTIONED = _jpeg(_captioned(_PICTURE), 92)
 _SMALLER = _jpeg(_PICTURE.resize((500, 500), Image.Resampling.LANCZOS), 92)
+_OTHER_QUALITIES = {q: _jpeg(_PICTURE, q) for q in (50, 60, 80, 95)}
+del _PICTURE
 _OTHER = _jpeg(_photo(seed=99), 92)
 # One Cover Art Archive image: its 1200 px rendition (pinned) and its original.
 _CAA_PICTURE = _photo(seed=11, size=1400)
@@ -127,12 +136,13 @@ _CAA_1200_SHA = hashlib.sha256(_CAA_1200).hexdigest()
 _CAA_1200_HASH = _artwork_perceptual_hash(_CAA_1200)
 _CAA_ORIGINAL = _jpeg(_CAA_PICTURE, 90)
 _CAA_500 = _jpeg(_CAA_PICTURE.resize((500, 500), Image.Resampling.LANCZOS), 90)
+del _CAA_PICTURE
 
 
 class _Images:
     """A provider image client answering per URL (bytes or an exception), JPEG or PNG."""
 
-    def __init__(self, answers: dict[str, bytes | Exception]) -> None:
+    def __init__(self, answers: dict[str, bytes | Callable[[], Exception]]) -> None:
         self.answers = answers
         self.requests: list[str] = []
 
@@ -145,9 +155,9 @@ class _Images:
         use_cache: bool = True,
     ) -> ArtworkImageBytes:
         self.requests.append(url)
-        answer = self.answers.get(url, _GONE)
-        if isinstance(answer, Exception):
-            raise answer
+        answer = self.answers.get(url, _gone)
+        if callable(answer):
+            raise answer()
         kind = "image/jpeg" if answer.startswith(b"\xff\xd8") else "image/png"
         return validate_artwork_bytes(url=url, content_type=kind, data=answer, final_url=url)
 
@@ -232,8 +242,8 @@ def test_a_re_encode_is_the_same_picture_and_nothing_else_is() -> None:
     assert found is not None
     assert found["distance"] <= REENCODED_PIN_TOLERANCE
     assert found["grey_difference"] <= REENCODED_GREY_TOLERANCE
-    for quality in (50, 60, 80, 95):
-        assert verdict(_jpeg(_PICTURE, quality)) is not None, quality
+    for quality, encoded in _OTHER_QUALITIES.items():
+        assert verdict(encoded) is not None, quality
     # A caption added to the same cover: the dHash barely moves, the grey sample does.
     captioned = cover_fingerprint(_CAPTIONED)
     assert captioned is not None
@@ -448,7 +458,7 @@ def _caa_service(client: _Images) -> tuple[ArtworkDiscoveryService, ArtworkDisco
 
 
 def test_a_failing_pinned_rendition_falls_back_to_the_original_first() -> None:
-    client = _Images({_PINNED_1200: _SERVER_ERROR, _ORIGINAL: _CAA_ORIGINAL, _THUMB_500: _CAA_500})
+    client = _Images({_PINNED_1200: _server_error, _ORIGINAL: _CAA_ORIGINAL, _THUMB_500: _CAA_500})
     service, discovery, candidate = _caa_service(client)
     accept, found = rendition_acceptor([("viewed_perceptual_hash", str(_CAA_1200_HASH))])
     report: list[dict[str, Any]] = []
@@ -471,7 +481,7 @@ def test_a_failing_pinned_rendition_falls_back_to_the_original_first() -> None:
 
 
 def test_a_recent_failure_tries_the_siblings_first_and_the_pin_last() -> None:
-    client = _Images({_PINNED_1200: _CAA_1200, _ORIGINAL: _GONE})
+    client = _Images({_PINNED_1200: _CAA_1200, _ORIGINAL: _gone})
     service, discovery, candidate = _caa_service(client)
     report: list[dict[str, Any]] = []
 
@@ -491,7 +501,7 @@ def test_a_recent_failure_tries_the_siblings_first_and_the_pin_last() -> None:
 
 
 def test_pinned_url_only_tries_no_other_rendition() -> None:
-    client = _Images({_PINNED_1200: _SERVER_ERROR, _ORIGINAL: _CAA_ORIGINAL})
+    client = _Images({_PINNED_1200: _server_error, _ORIGINAL: _CAA_ORIGINAL})
     service, discovery, candidate = _caa_service(client)
 
     with pytest.raises(ProviderHttpError):
@@ -508,7 +518,7 @@ def test_pinned_url_only_tries_no_other_rendition() -> None:
 def test_full_auto_embeds_the_original_of_a_failing_pinned_rendition(
     seeded: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client = _Images({_PINNED_1200: _SERVER_ERROR, _ORIGINAL: _CAA_ORIGINAL})
+    client = _Images({_PINNED_1200: _server_error, _ORIGINAL: _CAA_ORIGINAL})
     _with(monkeypatch, {"coverartarchive": client})
     service = AutomationService.open(seeded.app_paths)
     try:
@@ -544,7 +554,7 @@ def test_full_auto_embeds_the_original_of_a_failing_pinned_rendition(
 def test_the_preview_prefetch_stores_the_fallback_rendition(
     seeded: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client = _Images({_PINNED_1200: _SERVER_ERROR, _ORIGINAL: _CAA_ORIGINAL})
+    client = _Images({_PINNED_1200: _server_error, _ORIGINAL: _CAA_ORIGINAL})
     _with(monkeypatch, {"coverartarchive": client})
     service = AutomationService.open(seeded.app_paths)
     try:
@@ -572,8 +582,8 @@ def test_without_a_reference_the_retry_tries_the_other_renditions_first(
     seeded: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     before = _cover({}, seeded)
-    answers: dict[str, bytes | Exception] = {
-        _PINNED_1200: _SERVER_ERROR,
+    answers: dict[str, bytes | Callable[[], Exception]] = {
+        _PINNED_1200: _server_error,
         _ORIGINAL: _CAA_ORIGINAL,
     }
     client = _Images(answers)
@@ -624,7 +634,7 @@ def test_without_a_reference_the_retry_tries_the_other_renditions_first(
 def test_pinned_url_only_leaves_the_cover_for_a_retry_of_the_same_address(
     seeded: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client = _Images({_PINNED_1200: _SERVER_ERROR, _ORIGINAL: _CAA_ORIGINAL})
+    client = _Images({_PINNED_1200: _server_error, _ORIGINAL: _CAA_ORIGINAL})
     _with(monkeypatch, {"coverartarchive": client})
     service = AutomationService.open(seeded.app_paths)
     try:
@@ -655,7 +665,7 @@ def test_pinned_url_only_leaves_the_cover_for_a_retry_of_the_same_address(
 def test_exact_bytes_refuses_another_rendition_even_of_the_same_picture(
     seeded: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    client = _Images({_PINNED_1200: _SERVER_ERROR, _ORIGINAL: _CAA_ORIGINAL})
+    client = _Images({_PINNED_1200: _server_error, _ORIGINAL: _CAA_ORIGINAL})
     _with(monkeypatch, {"coverartarchive": client})
     service = AutomationService.open(seeded.app_paths)
     try:

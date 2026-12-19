@@ -200,12 +200,12 @@ Then store it in BeatNeat:
 How the token is kept and used:
 
 - It is kept in Windows Credential Manager. The setting (`github_credential_ref`, machine-local)
-  holds only the reference `keyring:mp3-cleaner/github`. The token is never shown, exported in a
+  holds only the reference `keyring:beatneat/github`. The token is never shown, exported in a
   settings profile or logged.
 - Every update check (scheduled or **Check for Verified Updates**, the API server's and
   `beatneat update-check`) sends it to `api.github.com` only.
 - A scripted setup saves a reference of the form `keyring:<service>/<name>`. A value such as
-  `keyring:mp3-cleaner` is refused because it lacks the name. Enter the token in **Change…**.
+  `keyring:beatneat` is refused because it lacks the name. Enter the token in **Change…**.
 - If GitHub refuses the token (expired, revoked or without access to the repository), its rate limit
   is reached, or the token cannot be read, the status line under the update buttons says so (no
   dialog) and the check is tried again later. A refused token shows **Rejected**. Replace it with
@@ -217,8 +217,8 @@ How the token is kept and used:
 From a terminal:
 
 ```powershell
-uv run keyring set mp3-cleaner github
-uv run beatneat automation call settings.update --input '{"changes": {"github_credential_ref": "keyring:mp3-cleaner/github"}}'
+uv run keyring set beatneat github
+uv run beatneat automation call settings.update --input '{"changes": {"github_credential_ref": "keyring:beatneat/github"}}'
 ```
 
 ## The bundled SQLite library

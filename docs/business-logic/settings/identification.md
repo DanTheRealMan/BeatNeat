@@ -195,7 +195,7 @@ The desktop, CLI, HTTP API and MCP read the same saved reference; a settings upd
 **Choices and their effect**
 
 - **Empty**: Use the included application key if available. Without one, fingerprint lookups wait for a key. Health flags an invalid included key. Deep Research is not affected.
-- **A keyring reference**: Change… stores the application API key and uses `keyring:mp3-cleaner/acoustid` if a keyring reference is absent; it refuses a key that is already your AcoustID user API key. A lookup reads the key from the credential store. The row shows Set, Not set or Rejected, and Register your own application opens acoustid.org's page for a new application.
+- **A keyring reference**: Change… stores the application API key and uses `keyring:beatneat/acoustid` if a keyring reference is absent; it refuses a key that is already your AcoustID user API key. A lookup reads the key from the credential store. The row shows Set, Not set or Rejected, and Register your own application opens acoustid.org's page for a new application.
 - **Anything else**: Refused when the settings are saved: "Provider credentials must use a keyring reference."
 
 **Default.** No override. Where available, BeatNeat uses the built-in application key.
@@ -295,12 +295,12 @@ Turning off MusicBrainz also skips that Wikidata image. When requesting a Conten
 <details>
 <summary><b>Discogs catalog credential reference</b> · <code>discogs_credential_ref</code> · default: None</summary>
 
-**What it decides.** Where BeatNeat finds your Discogs personal access token: a keyring reference such as `keyring:mp3-cleaner/discogs`, never the token itself. It is resolved when Deep Research or artwork discovery builds its Discogs clients: the master search and the artwork's album-master and single-release searches need it (with Discogs catalog on), and exact linked-release artwork sends it whenever it resolves, even with Discogs catalog off. The desktop, CLI, HTTP API and MCP read the same saved reference; the settings update saves it. Choose Test beside the stored key to check it when Network privacy allows online requests.
+**What it decides.** Where BeatNeat finds your Discogs personal access token: a keyring reference such as `keyring:beatneat/discogs`, never the token itself. It is resolved when Deep Research or artwork discovery builds its Discogs clients: the master search and the artwork's album-master and single-release searches need it (with Discogs catalog on), and exact linked-release artwork sends it whenever it resolves, even with Discogs catalog off. The desktop, CLI, HTTP API and MCP read the same saved reference; the settings update saves it. Choose Test beside the stored key to check it when Network privacy allows online requests.
 
 **Choices and their effect**
 
 - **Empty**: No Discogs database search runs, even with Discogs catalog on, and linked-release artwork is requested anonymously at no more than 0.4 requests per second (Discogs' 25 per minute).
-- **A keyring reference**: The token is read from the credential store and sent in the Authorization header: Discogs search can run, and linked-release artwork is authenticated at up to 1 request per second (60 per minute). Change… on the row saves the token and fills in `keyring:mp3-cleaner/discogs` when the field is empty. A reference whose entry is missing, or whose store is unavailable, counts as no token.
+- **A keyring reference**: The token is read from the credential store and sent in the Authorization header: Discogs search can run, and linked-release artwork is authenticated at up to 1 request per second (60 per minute). Change… on the row saves the token and fills in `keyring:beatneat/discogs` when the field is empty. A reference whose entry is missing, or whose store is unavailable, counts as no token.
 - **Anything else**: Refused when the settings are saved: "Provider credentials must use a keyring reference."
 
 **Default.** None: the token belongs to your Discogs account, so there is nothing to reference until you store one.

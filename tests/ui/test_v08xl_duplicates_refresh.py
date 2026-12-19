@@ -49,6 +49,7 @@ from beatneat.ui.look_alikes_controller import LookAlikesController
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.theme import THEME_TOKENS, stylesheet_for_theme
+from beatneat.ui.track_context_menu import TrackMenuInstaller, menu_action
 
 KEPT = "C:/Music/Neon Atlas/Afterglow/01 - Afterglow.mp3"
 COMPILATION = "C:/Music/Various Artists/Summer Drive Hits Vol. 3/01 - Neon Atlas - Afterglow.mp3"
@@ -547,6 +548,26 @@ def test_remove_checks_recovery_space_again_before_asking(
     assert [name for name, _options in service.calls].count("preview") == 2
     assert not any(name == "execute" for name, _options in service.calls)
     assert reason in window.duplicates_workspace.error_banner.text()
+
+
+def test_keep_this_copy_uses_the_card_path_despite_misleading_tooltips(
+    window: MainWindow, qtbot: Any
+) -> None:
+    _drive(window, qtbot, [_group()])
+    comparison = window.duplicates_workspace.comparison
+    card = next(card for card in comparison.cards if card.copy.path == COMPILATION)
+    for action in comparison.keep_menu.actions():
+        action.setText("Glimble")
+        action.setToolTip(COMPILATION if action.toolTip() == DOWNLOAD else "Glimble")
+    installer = card.findChild(TrackMenuInstaller)
+    assert installer is not None
+    menu = installer.build()
+    assert menu is not None
+    keep = menu_action(menu, "keep_this")
+    assert keep is not None and keep.isEnabled()
+    keep.trigger()
+    assert comparison.cards[0].copy.path == COMPILATION
+    assert comparison.cards[0].copy.tag == KEEP_CHOSEN
 
 
 def test_keep_a_different_copy_previews_and_removes_with_the_choice(

@@ -1,10 +1,27 @@
 """The local mood worker can abstain and has a closed label set."""
 
+import tomllib
 from pathlib import Path
 
 import pytest
 
+from beatneat.audio import mood_signal
 from beatneat.audio.mood_signal import classify_mood, verify_checkpoint
+
+
+def test_mood_availability_requires_the_pinned_inference_packages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    project = Path(__file__).resolve().parents[3] / "pyproject.toml"
+    extra = tomllib.loads(project.read_text("utf-8"))["project"]["optional-dependencies"]["mood"]
+    installed = dict(spec.split("==") for spec in extra if "==" in spec)
+    installed["torch"] += "+cpu"
+    monkeypatch.setattr(mood_signal, "version", installed.__getitem__)
+    assert mood_signal.mood_addon_available()
+    for name in ("torch", "transformers", "onnxruntime"):
+        with monkeypatch.context() as wrong:
+            wrong.setitem(installed, name, "0.0.0")
+            assert not mood_signal.mood_addon_available()
 
 
 def test_joint_classification_can_abstain_on_either_axis() -> None:

@@ -137,6 +137,36 @@ def test_a_killed_shard_names_the_tests_it_was_running(tmp_path: Path) -> None:
     assert "no test (between tests)" in timeout_report([])
 
 
+def test_interrupted_qt_shard_names_the_test_and_only_unstarted_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    base = tmp_path / "current-test-qt-1"
+    config = SimpleNamespace(
+        getoption=lambda name: str(base) if name == "--ci-current-test-file" else 180,
+        getini=lambda name: 600,
+    )
+    session = SimpleNamespace(items=[], stash=pytest.Stash())
+    for name in ("first", "now", "now", "next", "next", "last"):
+        session.items.append(
+            SimpleNamespace(
+                nodeid=f"tests/ui/test_{name}.py::test_{len(session.items)}",
+                config=config,
+                session=session,
+                get_closest_marker=lambda _: None,
+            )
+        )
+    wrapper = ci_shard_plugin.pytest_runtest_protocol(session.items[1], session.items[2])
+    next(wrapper)
+    report = running_tests(base, overdue_at=float("inf"))
+    assert len(report) == 1
+    assert "tests/ui/test_now.py::test_1" in report[0]
+    assert report[0].endswith("Files not started: tests/ui/test_next.py, tests/ui/test_last.py")
+    with pytest.raises(StopIteration):
+        next(wrapper)
+    assert running_tests(base) == []
+
+
 def test_the_shard_plugin_records_the_running_test_only_while_it_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -218,6 +248,19 @@ def test_a_worker_that_ends_mid_test_says_how_long_its_test_ran(
     assert added.startswith("; it had run for ")
     assert abs(int(added.removeprefix("; it had run for ").split(" s")[0]) - ran) <= 2
     assert ("past this run's --timeout of 180 s" in added) == (ran >= 180)
+
+
+def test_only_qt_shards_keep_timeout_exceptions_out_of_gui_callbacks(tmp_path: Path) -> None:
+    for shard in (*TEST_SHARDS, PERFORMANCE_SHARD):
+        command = pytest_command(
+            shard,
+            argument_file=tmp_path / "files.txt",
+            junit=tmp_path / "junit.xml",
+            coverage=True,
+            marker=CONCURRENT_MARKER,
+        )
+        assert "--timeout=180" in command
+        assert ("--timeout-method=thread" in command) == (shard.lane == "serial-qt")
 
 
 def test_a_test_blocked_with_the_gil_held_still_leaves_its_stack() -> None:

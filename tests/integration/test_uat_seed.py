@@ -24,10 +24,11 @@ from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.db.settings_repository import UserSettingsRepository
 
 
+@pytest.mark.parametrize("name", ["beatneat-uat-supported-seed", "mp3-cleaner-uat-earlier-name"])
 def test_seed_builds_review_proposal_through_supported_services_without_authority(
-    tmp_path: Path,
+    tmp_path: Path, name: str
 ) -> None:
-    root = tmp_path / "mp3-cleaner-uat-supported-seed"
+    root = tmp_path / name
 
     result = seed_synthetic_uat(root)
 
@@ -83,8 +84,8 @@ def test_seed_builds_review_proposal_through_supported_services_without_authorit
 @pytest.mark.parametrize(
     ("root_factory", "message"),
     [
-        (lambda tmp_path: Path("mp3-cleaner-uat-relative"), "absolute"),
-        (lambda tmp_path: tmp_path / "music-library", "mp3-cleaner-uat-"),
+        (lambda tmp_path: Path("beatneat-uat-relative"), "absolute"),
+        (lambda tmp_path: tmp_path / "music-library", "beatneat-uat-"),
     ],
 )
 def test_seed_rejects_unsafe_roots_before_creating_state(

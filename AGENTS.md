@@ -30,7 +30,7 @@ without finding it in this tree.
 | Version | `0.9.0` | `pyproject.toml` |
 | Platform | Windows desktop; Python 3.12 or newer (CI uses 3.12.10) | `pyproject.toml`, `ci.yml` |
 | Tooling | `uv` 0.12.1 with the committed `uv.lock` | `ci.yml` |
-| Schema head | `0186_album_cover_groups` (154 revisions) | `src/beatneat/db/migrations/versions/` |
+| Schema head | `0188_audio_trim_findings` (156 revisions) | `src/beatneat/db/migrations/versions/` |
 | Interfaces | PySide6 desktop, CLI, HTTP API and MCP server over one `AutomationService` | `src/beatneat/automation/` |
 | External tools | Chromaprint `fpcalc` (fingerprints), `ffmpeg` (conversions and audio checks) | Settings > Identification and research > Fingerprints; Settings > Audio and formats > Formats and conversion |
 

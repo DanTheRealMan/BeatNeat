@@ -150,13 +150,15 @@ class TransactionRecoverySummary:
     # the original put back) and left pending (another file holds the name; Undo resolves it).
     frame_trims_resolved: int = 0
     frame_trims_unresolved: int = 0
+    # 0.9.1: trims, repairs and conversions of songs (and their Undo) that stopped in the middle.
+    repairs_examined: int = 0
     # 0.8.65 (ASF3, H1): file transactions this start could not close, by their file's name.
     # Each stays listed in Activity; the others were recovered all the same.
     file_failures: tuple[FileRecoveryFailure, ...] = ()
     step_failures: tuple[RecoveryStepFailure, ...] = ()
 
 
-MEDIA_RECOVERY_PARTS = 20
+MEDIA_RECOVERY_PARTS = 21
 
 
 def recover_media_transactions(
@@ -267,6 +269,11 @@ def _recover_media_transactions(
     settlements = 0
     with checks.part("interrupted folder file decisions", "folder file"):
         settlements = SidecarSettlements(session_factory).recover_pending()
+    repairs = 0
+    with checks.part("interrupted trims and repairs of songs", "song"):
+        from beatneat.automation.repair_recovery import recover_repairs
+
+        repairs = recover_repairs(session_factory)
     frame_trims = FrameTrimRecovery()
     with checks.part("interrupted frame repairs", "song"):
         try:
@@ -311,6 +318,7 @@ def _recover_media_transactions(
         sidecar_settlements_examined=settlements,
         frame_trims_resolved=frame_trims.resolved,
         frame_trims_unresolved=frame_trims.unresolved,
+        repairs_examined=repairs,
         file_failures=files.failed,
         step_failures=tuple(checks.failures),
     )

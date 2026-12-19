@@ -163,7 +163,7 @@ def test_the_catalog_names_the_token_path() -> None:
 def test_without_a_reference_the_check_is_anonymous_and_says_the_repository_is_private(
     service: AutomationService, github: PrivateGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    reads = _install_keyring(monkeypatch, {("mp3-cleaner", "github"): GITHUB_TOKEN})
+    reads = _install_keyring(monkeypatch, {("beatneat", "github"): GITHUB_TOKEN})
 
     result = service.invoke("system.update_check", {})
 
@@ -182,14 +182,14 @@ def test_system_update_check_sends_the_token_and_every_interface_reports_only_au
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    reads = _install_keyring(monkeypatch, {("mp3-cleaner", "github"): GITHUB_TOKEN})
+    reads = _install_keyring(monkeypatch, {("beatneat", "github"): GITHUB_TOKEN})
     service.update_settings({"github_credential_ref": GITHUB_CREDENTIAL_REFERENCE})
 
     result = service.invoke("system.update_check", {})
 
     assert result["status"] == "prerelease_available" and result["authenticated"] is True
     assert result["release_url"] == _PAGE + "v9.9.9" and result["installer_url"] is None
-    assert reads == [("mp3-cleaner", "github")]
+    assert reads == [("beatneat", "github")]
     assert github.requests[0].headers["Authorization"] == f"Bearer {GITHUB_TOKEN}"
     status = service.update_status()
     assert status["authenticated"] is True
@@ -294,7 +294,7 @@ def test_a_refused_token_or_a_rate_limit_is_a_502_with_its_cause(
     status: int,
     code: str,
 ) -> None:
-    _install_keyring(monkeypatch, {("mp3-cleaner", "github"): GITHUB_TOKEN})
+    _install_keyring(monkeypatch, {("beatneat", "github"): GITHUB_TOKEN})
     service.update_settings({"github_credential_ref": GITHUB_CREDENTIAL_REFERENCE})
     github.error = error
 
@@ -339,7 +339,7 @@ def test_settings_update_takes_a_reference_never_a_token(service: AutomationServ
 def test_the_server_scheduler_checks_with_the_token_and_wakes_on_a_new_reference(
     paths: AppPaths, github: PrivateGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _install_keyring(monkeypatch, {("mp3-cleaner", "github"): GITHUB_TOKEN})
+    _install_keyring(monkeypatch, {("beatneat", "github"): GITHUB_TOKEN})
     monkeypatch.setattr(AutomationService, "update_check_start_delay_seconds", 0.0)
     service = AutomationService.open(paths)
     store = UpdateCheckStateStore(paths.data_dir / STATE_FILE_NAME)
@@ -380,7 +380,7 @@ def _until(predicate: Callable[[], bool], seconds: float = 5.0) -> bool:
 def test_the_server_scheduler_sends_the_token_when_one_is_configured(
     paths: AppPaths, github: PrivateGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _install_keyring(monkeypatch, {("mp3-cleaner", "github"): GITHUB_TOKEN})
+    _install_keyring(monkeypatch, {("beatneat", "github"): GITHUB_TOKEN})
     monkeypatch.setattr(AutomationService, "update_check_start_delay_seconds", 0.0)
     service = AutomationService.open(paths)
     service.update_settings({"github_credential_ref": GITHUB_CREDENTIAL_REFERENCE})

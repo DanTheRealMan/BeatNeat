@@ -25,7 +25,7 @@ from beatneat.application.genre_history.models import (
 )
 from beatneat.automation.genre_history_catalog import GENRE_HISTORY_OPERATIONS
 from beatneat.domain.analytics import FIRST_YEAR, LAST_YEAR, MAX_FACETS, filters_from_document
-from beatneat.domain.genre_fingerprints import FINGERPRINT_SORTS
+from beatneat.domain.genre_fingerprints import FINGERPRINT_SORTS, PIN_KINDS, FingerprintPin
 from beatneat.domain.genre_marks import (
     ARTIST_MATCHINGS,
     DATE_BASES,
@@ -39,7 +39,7 @@ from beatneat.domain.genre_marks import (
     GenreMark,
     YearSpan,
 )
-from beatneat.domain.mood_map import MoodBox
+from beatneat.domain.mood_map import MoodAcross, MoodBox
 
 MAX_SELECT_LIMIT: Final = 500
 MAX_RELEASE_YEARS: Final = 1000
@@ -67,16 +67,27 @@ _ARGUMENTS: Final[Mapping[str, frozenset[str]]] = {
         }
     ),
     "analytics.genres.taxonomy": frozenset({"genres_per_family", "artists_per_genre", *_YEARS}),
-    "analytics.genres.artists": frozenset({"text", "limit", "matching", *_YEARS}),
+    "analytics.genres.artists": frozenset(
+        {"text", "limit", "matching", "albums_and_songs", *_YEARS}
+    ),
     "analytics.genres.evolution": frozenset(
         {"artists", "grouping", "matching", "compare", *_YEARS}
     ),
     "analytics.genres.owned_played": frozenset({"level", "family", "account", "period", *_YEARS}),
     "analytics.genres.grid": frozenset(
-        {"rows_by", "columns_by", "family", "mood_axis", "mood_box", *_YEARS}
+        {
+            "rows_by",
+            "columns_by",
+            "family",
+            "mood_axis",
+            "mood_across",
+            "mood_box",
+            "style",
+            *_YEARS,
+        }
     ),
     "analytics.genres.fingerprints": frozenset(
-        {"artists", "genres", "matching", "similar_to", "sort", *_YEARS}
+        {"artists", "genres", "matching", "similar_to", "sort", "pins", *_YEARS}
     ),
     "analytics.genres.lifecycles": frozenset({"level", "family", "top", *_YEARS}),
     "analytics.genres.select": frozenset({"marks", "level", "label", "limit", "offset"}),
@@ -105,7 +116,8 @@ def to_document(value: object) -> Any:
         return mark_document(value)
     if isinstance(value, MoodBox):
         # Bounds are inclusive predicates. Rounding a limit can change the selected songs.
-        return dataclasses.asdict(value)
+        bounds = dataclasses.asdict(value)
+        return {name: limit for name, limit in bounds.items() if limit is not None}
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {
             item.name: to_document(getattr(value, item.name))
@@ -167,6 +179,34 @@ def _text(values: Mapping[str, Any], name: str) -> str | None:
     if not isinstance(value, str) or len(value) > 1_024 or "\x00" in value:
         raise ValueError(f"{name} must be text of at most 1,024 characters.")
     return value
+
+
+def _pins(values: Mapping[str, Any]) -> tuple[FingerprintPin, ...]:
+    """The fingerprints asked for by name: an artist, an album's key or a song's track id."""
+
+    value = values.get("pins")
+    if value is None:
+        return ()
+    if not isinstance(value, list) or len(value) > reads.MAX_PINS:
+        raise ValueError(f"pins must be a list of at most {reads.MAX_PINS} pins.")
+    found: list[FingerprintPin] = []
+    for item in value:
+        given = (
+            {key for key, chosen in item.items() if chosen is not None}
+            if isinstance(item, Mapping)
+            else set()
+        )
+        named = [key for key in PIN_KINDS if key in given]
+        if len(named) != 1 or len(given) != 1:
+            raise ValueError("Each of the pins names one artist, album or song.")
+        kind, chosen = named[0], item[named[0]]
+        if kind == "song":
+            if isinstance(chosen, bool) or not isinstance(chosen, int) or chosen < 1:
+                raise ValueError("A song of the pins is its track id.")
+        elif not isinstance(chosen, str) or not chosen.strip() or len(chosen) > 1_024:
+            raise ValueError(f"An {kind} of the pins is text of at most 1,024 characters.")
+        found.append(FingerprintPin(kind, str(chosen), "" if kind != "artist" else str(chosen)))
+    return tuple(found)
 
 
 def _account(values: Mapping[str, Any]) -> str | None:
@@ -356,14 +396,20 @@ class GenreHistoryOperations:
 
     def _artists(self, values: Mapping[str, Any], filters: Any) -> Any:
         _basis, span = self._years(values)
-        found = reads.find_artists(
-            self._factory,
-            _text(values, "text") or "",
-            limit=_int(values, "limit", 20, 1, reads.MAX_ARTIST_RESULTS),
-            matching=_choice(values, "matching", ARTIST_MATCHINGS),
-            filters=filters,
-            span=span,
-        )
+        everything = values.get("albums_and_songs")
+        if everything is not None and not isinstance(everything, bool):
+            raise ValueError("albums_and_songs must be true or false.")
+        text = _text(values, "text") or ""
+        options: dict[str, Any] = {
+            "limit": _int(values, "limit", 20, 1, reads.MAX_ARTIST_RESULTS),
+            "matching": _choice(values, "matching", ARTIST_MATCHINGS),
+            "filters": filters,
+            "span": span,
+        }
+        if everything:
+            matches = reads.find_music(self._factory, text, **options)
+            return {**to_document(matches), "count": len(matches.artists)}
+        found = reads.find_artists(self._factory, text, **options)
         return {"artists": to_document(found), "count": len(found)}
 
     def _evolution(self, values: Mapping[str, Any], filters: Any) -> Any:
@@ -444,21 +490,30 @@ class GenreHistoryOperations:
         facts = ("mood", "tempo", "key")
         _basis, span = self._years(values)
         axis = _choice(values, "mood_axis", ("brightness", "intensity"))
+        across = _choice(values, "mood_across", ("tempo", "energy"))
         bounds = values.get("mood_box")
-        family = _text(values, "family")
+        family, style = _text(values, "family"), _text(values, "style")
         if axis is not None:
             if values.get("rows_by") is not None or values.get("columns_by") is not None:
                 raise ValueError(
                     "Choose either the map's mood axis or the grid's rows and columns."
                 )
             if bounds is not None and (not isinstance(bounds, (tuple, list)) or len(bounds) != 4):
-                raise ValueError("mood_box needs four ordered tempo and mood bounds.")
-            box = MoodBox(axis, *bounds) if bounds is not None else None
+                raise ValueError("mood_box needs four ordered bounds: across the map, then up.")
+            across = cast(MoodAcross, across or "tempo")
             return reads.read_mood_map(
-                self._factory, axis=axis, box=box, family=family, filters=filters, span=span
+                self._factory,
+                axis=axis,
+                across=across,
+                box=MoodBox.of(axis, across, *bounds) if bounds is not None else None,
+                family=family,
+                style=style,
+                filters=filters,
+                span=span,
             )
-        if bounds is not None:
-            raise ValueError("mood_box needs a mood_axis.")
+        for name in ("mood_box", "mood_across", "style"):
+            if values.get(name) is not None:
+                raise ValueError(f"{name} needs a mood_axis.")
         return reads.read_fact_grid(
             self._factory,
             rows_by=_choice(values, "rows_by", facts) or "mood",
@@ -479,6 +534,7 @@ class GenreHistoryOperations:
             span=span,
             similar_to=_text(values, "similar_to"),
             sort=_choice(values, "sort", FINGERPRINT_SORTS) or "tracks",
+            pins=_pins(values),
         )
 
     def _lifecycles(self, values: Mapping[str, Any], filters: Any) -> Any:

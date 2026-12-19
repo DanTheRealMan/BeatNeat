@@ -213,7 +213,7 @@ def test_the_v67_profile_carries_the_setting_and_v66_profiles_still_import(
     tmp_path: Path,
 ) -> None:
     # v70 (the Albums view and the cover facts) is the current schema; v67 introduced this setting.
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v108"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v109"
     assert set(V08XR_PROFILE_FIELDS) == {"review_evidence_drawer"}
     service = SettingsProfileService()
     exported = tmp_path / "profile.json"
@@ -258,6 +258,7 @@ def test_the_v67_profile_carries_the_setting_and_v66_profiles_still_import(
         | _settings_profile.V0863_PROFILE_FIELDS
         | _settings_profile.V0864_PROFILE_FIELDS
         | _settings_profile.V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+        | _settings_profile.V0910_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

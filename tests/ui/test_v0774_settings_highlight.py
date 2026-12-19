@@ -63,7 +63,7 @@ def test_a_reference_without_a_name_is_refused_and_highlighted(
 ) -> None:
     window, factory = _window(qtbot, tmp_path)
     box = _reference_box(window)
-    box.setText("keyring:mp3-cleaner")
+    box.setText("keyring:beatneat")
 
     window.findChild(QPushButton, "saveSettingsButton").click()
 
@@ -104,15 +104,15 @@ def test_editing_the_box_and_a_successful_save_clear_the_highlight(
 ) -> None:
     window, factory = _window(qtbot, tmp_path)
     box = _reference_box(window)
-    box.setText("keyring:mp3-cleaner")
+    box.setText("keyring:beatneat")
     window.save_settings()
     assert box.property("invalid") is True
 
-    box.textEdited.emit("keyring:mp3-cleaner/")
+    box.textEdited.emit("keyring:beatneat/")
     assert box.property("invalid") is False
     assert not box.accessibleDescription().startswith("Invalid:")
 
-    box.setText("keyring:mp3-cleaner")
+    box.setText("keyring:beatneat")
     window.save_settings()
     assert box.property("invalid") is True
     # A working reference in the reversed order stays valid and saves.
@@ -133,7 +133,7 @@ def test_store_token_refuses_what_saving_refuses_before_asking(
     status_label = window.findChild(QLabel, "githubTokenStatusLabel")
     store = window.findChild(QPushButton, "storeGithubTokenButton")
 
-    for reference in ("keyring:mp3-cleaner", TOKEN):
+    for reference in ("keyring:beatneat", TOKEN):
         box.setText(reference)
         store.click()  # the dialog and the store would fail the test if reached
 
@@ -162,8 +162,9 @@ def test_a_refused_naming_template_is_highlighted_too(qtbot: object, tmp_path: P
     "reference",
     [
         REVERSED_REFERENCE,
-        "keyring:mp3-cleaner/github",
-        "keyring:mp3-cleaner",
+        "keyring:beatneat/github",
+        "keyring:mp3-cleaner/github",  # saved by 0.9.0 and earlier
+        "keyring:beatneat",
         "keyring:",
         "keyring:/github",
         "keyring:github/",
@@ -171,8 +172,8 @@ def test_a_refused_naming_template_is_highlighted_too(qtbot: object, tmp_path: P
         "mp3-cleaner/github",
         TOKEN,
         f"keyring:{TOKEN}",
-        f"keyring:mp3-cleaner/{TOKEN}",
-        "keyring:mp3-cleaner/" + "a" * 40,
+        f"keyring:beatneat/{TOKEN}",
+        "keyring:beatneat/" + "a" * 40,
         "github_pat_" + "B" * 70,
     ],
 )

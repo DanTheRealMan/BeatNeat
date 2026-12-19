@@ -270,7 +270,7 @@ class ChromaprintAdapter:
         ffmpeg = self._which(configured)
         if ffmpeg is None:
             raise FingerprintGenerationError(f"ffmpeg ('{configured}') is not available.")
-        handle, name = tempfile.mkstemp(prefix="mp3-cleaner-decoded-", suffix=".wav")
+        handle, name = tempfile.mkstemp(prefix="beatneat-decoded-", suffix=".wav")
         os.close(handle)
         decoded = Path(name)
         try:

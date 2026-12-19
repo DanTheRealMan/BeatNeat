@@ -25,7 +25,7 @@ and columns; this page explains how they fit together.
 |---|---|---|
 | **The application database** | One SQLite file, `inventory.sqlite3`, in the application data folder: the inventory, fingerprints, research, proposals and decisions, every journal, the settings, the long jobs and the writer lease. | [The data areas](../data-model.md#the-data-areas) |
 | **Files beside the database** | Small state files (when the last update check ran, a staged restore), audit reports, saved write plans, the reviewed-cover store and the chosen SQLite library. | [Data outside the database](outside-the-database.md) |
-| **The credential store** | Provider keys, the Plex token, the GitHub token, the Assistant's keys and the automation API's tokens. Settings keep only a reference such as `keyring:mp3-cleaner/acoustid`. | [Credentials](outside-the-database.md#the-credential-store) |
+| **The credential store** | Provider keys, the Plex token, the GitHub token, the Assistant's keys and the automation API's tokens. Settings keep only a reference such as `keyring:beatneat/acoustid`. | [Credentials](outside-the-database.md#the-credential-store) |
 | **The cache folder** | Data that can be rebuilt: the Plex path cache, staged exports and the temporary files of playback. | [Caches](outside-the-database.md#caches) |
 | **The log folder** | The redacted diagnostic log, the local crash report and the responsiveness log. | [Logs](outside-the-database.md#logs-and-reports) |
 | **The backup folder** | The verified backup of each write and every file moved to managed recovery. You choose it in **Settings > Backups and recovery > Backups and Undo > Backup directory**. | [Backups and recovery](outside-the-database.md#backups-and-the-recovery-folder) |

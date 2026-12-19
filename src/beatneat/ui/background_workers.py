@@ -766,28 +766,36 @@ class FullAutoWorker(QObject):
             check_installation_admission()
             preview = self._service.preview_full_auto(list(self._paths))
             authority = cast(dict[str, Any], preview.get("preview") or {})
+            cue_holds = list(authority.get("cue_sheet_holds", []))
             if nested := authority.get("full_auto"):
                 authority = nested
+                cue_holds.extend(authority.get("cue_sheet_holds", []))
             companions = [
                 group
                 for group in authority.get("companion_moves", [])
-                if group.get("companions") or group.get("path_change_hold")
+                if group.get("companions")
+                or group.get("retains_album_companions")
+                or group.get("path_change_hold")
             ]
             albums = authority.get("album_undo_groups", [])
             playlist_holds = authority.get("playlist_review_holds", [])
-            if companions or albums or playlist_holds:
+            if companions or albums or playlist_holds or cue_holds:
                 self.companion_preview.emit(
                     {
                         "companions": companions,
                         "albums": albums,
                         "playlist_holds": playlist_holds,
+                        **({"cue_sheet_holds": cue_holds} if cue_holds else {}),
                         **(
                             {"media_server_warning": authority["media_server_warning"]}
                             if authority.get("media_server_warning")
                             else {}
                         ),
                     }
-                    if albums or playlist_holds or authority.get("media_server_warning")
+                    if albums
+                    or playlist_holds
+                    or cue_holds
+                    or authority.get("media_server_warning")
                     else companions
                 )
                 while not self._companion_decision.wait(0.1):

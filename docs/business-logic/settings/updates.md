@@ -87,7 +87,7 @@ The GitHub token is optional for a public repository; when GitHub does not show 
 <details>
 <summary><b>GitHub token</b> · <code>github_credential_ref</code> · default: None</summary>
 
-**What it decides.** Where BeatNeat finds the optional GitHub token its update checks send: a keyring reference such as `keyring:mp3-cleaner/github`, never the token itself; the token is kept in the Windows Credential Manager. An anonymous check sees the releases of a public repository at GitHub's anonymous rate limit. A token raises that limit, and it is needed when GitHub does not show the repository without one (a private repository): GitHub then answers an anonymous check 'not found' (HTTP 404) and no release is visible, while a token with read access shows the releases to the check.
+**What it decides.** Where BeatNeat finds the optional GitHub token its update checks send: a keyring reference such as `keyring:beatneat/github`, never the token itself; the token is kept in the Windows Credential Manager. An anonymous check sees the releases of a public repository at GitHub's anonymous rate limit. A token raises that limit, and it is needed when GitHub does not show the repository without one (a private repository): GitHub then answers an anonymous check 'not found' (HTTP 404) and no release is visible, while a token with read access shows the releases to the check.
 
 Every update check uses it the same way, resolving the reference when the check runs: the desktop's scheduled checks and Check for Verified Updates, the automation API server's scheduled checks, Check for updates and `beatneat update-check`. The token to create, on GitHub under Settings \> Developer settings \> Personal access tokens \> Fine-grained tokens: Repository access: Only select repositories with DanTheRealMan/beatneat alone (for an account with access to the repository) and Repository permissions: Contents: Read-only (releases need it) and Metadata: Read-only (added with it), no other permission; or, while the repository is public, Public repositories (read-only); in either case an expiry you choose. The desktop, CLI, HTTP API and MCP read the same saved reference; the settings update saves it.
 
@@ -96,8 +96,8 @@ Choose Test beside the stored token to check it. Like Check for updates, it runs
 **Choices and their effect**
 
 - **Empty**: Update checks are anonymous: no Authorization header is sent. A public repository's releases are visible at GitHub's anonymous rate limit. When GitHub answers 404 (a private repository, or no release published yet), a check reports that no release is visible and suggests adding a token. Nothing else changes.
-- **A keyring reference**: Each check reads the token from the Windows Credential Manager when it runs and sends it as `Authorization: Bearer` on its requests to `api.github.com` (the release list or the latest release, and the attestation lookup there). A token that cannot be read (the credential store is unavailable, no token is stored for the reference, or the value is not a GitHub token), a token GitHub refuses (HTTP 401 or 403: replace it) and a rate limit are failures that name their cause in the status line, the CLI and Update status, and are retried with the update-check backoff; a configured token is never replaced by an anonymous check. Change… on the row asks for the token in a hidden field, stores it and fills in `keyring:mp3-cleaner/github` when the field is empty; save settings to use it. From a terminal: `uv run keyring set mp3-cleaner github`, then set the reference with changing Settings.
-- **Anything else**: Refused when the settings are saved, and by Change… with the same rule: a reference must have the form `keyring:<service>/<name>`, so `keyring:mp3-cleaner` alone is refused. Enter a token only in the Change… prompt. The save status explains an invalid reference.
+- **A keyring reference**: Each check reads the token from the Windows Credential Manager when it runs and sends it as `Authorization: Bearer` on its requests to `api.github.com` (the release list or the latest release, and the attestation lookup there). A token that cannot be read (the credential store is unavailable, no token is stored for the reference, or the value is not a GitHub token), a token GitHub refuses (HTTP 401 or 403: replace it) and a rate limit are failures that name their cause in the status line, the CLI and Update status, and are retried with the update-check backoff; a configured token is never replaced by an anonymous check. Change… on the row asks for the token in a hidden field, stores it and fills in `keyring:beatneat/github` when the field is empty; save settings to use it. From a terminal: `uv run keyring set beatneat github`, then set the reference with changing Settings.
+- **Anything else**: Refused when the settings are saved, and by Change… with the same rule: a reference must have the form `keyring:<service>/<name>`, so `keyring:beatneat` alone is refused. Enter a token only in the Change… prompt. The save status explains an invalid reference.
 
 **Default.** None: the token is optional and belongs to your own GitHub account, so there is nothing to reference until you store one. Without it a check sends only the application's version in its User-Agent.
 
@@ -146,7 +146,7 @@ A program running under this Windows account can read the Credential Manager ent
 <details>
 <summary><b>SQLite library</b> · <code>sqlite_library</code> · default: Bundled current SQLite</summary>
 
-**What it decides.** Which SQLite library every database connection of BeatNeat uses. The bundled library keeps SQLite current as new versions come out: it is the pysqlite3 package, the standard library's sqlite3 module built with a current SQLite (pysqlite3 0.6.1 carries SQLite 3.53.4); Python's own is CPython's sqlite3 (3.49.1 in Python 3.12.10). The choice is read once at start, before the first connection, from sqlite-library.json beside the database, so a change applies after a restart.
+**What it decides.** Which SQLite library every database connection of BeatNeat uses. The bundled library keeps SQLite current as new versions come out: it is the pysqlite3 package, the standard library's sqlite3 module built with a current SQLite (pysqlite3 0.6.2 carries SQLite 3.54.1); Python's own is CPython's sqlite3 (3.49.1 in Python 3.12.10). The choice is read once at start, before the first connection, from sqlite-library.json beside the database, so a change applies after a restart.
 
 **Choices and their effect**
 
@@ -155,7 +155,7 @@ A program running under this Windows account can read the Credential Manager ent
 
 **Default.** Bundled current SQLite, with Python's own as the automatic fallback when the bundled library fails its self-test.
 
-**Example.** On a Windows computer with Python 3.12.10, Bundled current SQLite runs SQLite 3.53.4 and System status names it; switching to Python's own and restarting runs 3.49.1 on the same database file, which needs no migration either way.
+**Example.** On a Windows computer with Python 3.12.10, Bundled current SQLite runs SQLite 3.54.1 and System status names it; switching to Python's own and restarting runs 3.49.1 on the same database file, which needs no migration either way.
 
 **Works with other settings.** SQLite updates keep the bundled library current. The environment variable BEATNEAT\_SQLITE\_LIBRARY overrides this setting for one process (tests, CI).
 

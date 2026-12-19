@@ -35,6 +35,8 @@ AI_APP_CALL: Final[ContextVar[bool]] = ContextVar("mp3_cleaner_ai_app_call", def
 PREPARES: Final[frozenset[str]] = frozenset(
     {
         "artwork.artist_images.preview",
+        "audio.trim.dismiss",
+        "audio.trim.find",
         "library.accuracy_report.run",
         "library.audio_quality.analyze",
         "library.audio_quality.missing",

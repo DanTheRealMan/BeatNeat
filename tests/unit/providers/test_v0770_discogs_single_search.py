@@ -196,7 +196,7 @@ def test_the_single_search_is_wired_with_the_discogs_catalog_its_token_and_the_s
     catalog = {
         "online_lookup_enabled": True,
         "discogs_search_enabled": True,
-        "discogs_credential_ref": "keyring:mp3-cleaner/discogs",
+        "discogs_credential_ref": "keyring:beatneat/discogs",
     }
 
     enabled = create_artwork_discovery_service(session_factory, UserSettings(**catalog))

@@ -114,6 +114,22 @@ def require_authorized_companions(
         raise FilenameRenameError(
             "Use Review > More > Rename only… to review the playlist changes first."
         )
+    changed, pictures = changed_companions(plan, confirmed)
+    if changed:
+        raise FilenameRenameError(
+            "Use Review > More > Rename only… to review the companion files first."
+        )
+    if pictures:
+        raise FilenameRenameError(
+            "Use Review > More > Rename only… to review the album pictures first."
+        )
+
+
+def changed_companions(
+    plan: FilenameRenamePlan, confirmed: Mapping[str, ConfirmedCompanionMoves]
+) -> tuple[set[Path], bool]:
+    """Find tracks needing a new preview, and changes shared by a whole album."""
+    changed = set()
     # An album's shared pictures can belong to a different member of the same group at
     # rename time. Compare the complete set of exact shared moves across that group.
     shared: list[dict[str, object]] = []
@@ -129,9 +145,7 @@ def require_authorized_companions(
             if tuple(move for move in choice.companions if not move.get("shared_folder")) == tracks
         ]
         if (choices or tracks) and not matching:
-            raise FilenameRenameError(
-                "Use Review > More > Rename only… to review the companion files first."
-            )
+            changed.add(member.source.path)
         for choice in matching:
             if all(
                 places.get(item.source.path) == item.target_path
@@ -139,10 +153,9 @@ def require_authorized_companions(
             ):
                 shared.extend(move for move in choice.companions if move.get("shared_folder"))
     actual = [move.document() for move in plan.companion_moves if move.shared_folder]
-    if any(move not in shared for move in actual) or any(move not in actual for move in shared):
-        raise FilenameRenameError(
-            "Use Review > More > Rename only… to review the album pictures first."
-        )
+    return changed, any(move not in shared for move in actual) or any(
+        move not in actual for move in shared
+    )
 
 
 def require_delayed_sources(

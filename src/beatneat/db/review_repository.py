@@ -378,7 +378,7 @@ _QUEUE_CANDIDATE_COLUMNS = tuple(
 _QUEUE_INVENTORY_WIDTH = len(_QUEUE_INVENTORY_COLUMNS)
 
 type _QueueReadRow = (
-    Row[tuple[InventoryRecordModel, IdentificationCandidateModel, str | None]]
+    Row[InventoryRecordModel, IdentificationCandidateModel, str | None]
     | tuple[QueueInventoryValues, QueueCandidateValues, str | None]
 )
 
@@ -3626,7 +3626,7 @@ def _queue_statement(
     normalized_path: str | None,
     damaged_only: bool,
     undecided_only: bool,
-) -> Select[tuple[InventoryRecordModel, IdentificationCandidateModel, str | None]]:
+) -> Select[InventoryRecordModel, IdentificationCandidateModel, str | None]:
     """The queue projection's statement (see ``IdentificationReviewRepository._list_queue``).
 
     0.8.33: the whole queue's statement is built once per process (``_whole_queue_statement``):
@@ -3645,7 +3645,7 @@ def _queue_statement(
 @functools.lru_cache(maxsize=64)
 def _part_of_queue_statement(
     limit: int | None, offset: int, one_path: bool, damaged_only: bool, undecided_only: bool
-) -> Select[tuple[InventoryRecordModel, IdentificationCandidateModel, str | None]]:
+) -> Select[InventoryRecordModel, IdentificationCandidateModel, str | None]:
     statement = _whole_queue_statement(damaged_only, undecided_only)
     if one_path:
         statement = statement.where(
@@ -3657,7 +3657,7 @@ def _part_of_queue_statement(
 @functools.lru_cache(maxsize=4)
 def _queue_range_statement(
     damaged_only: bool, undecided_only: bool
-) -> Select[tuple[InventoryRecordModel, IdentificationCandidateModel, str | None]]:
+) -> Select[InventoryRecordModel, IdentificationCandidateModel, str | None]:
     """The whole queue's statement for the inventory ids ``low_id``-``high_id`` (0.8.36, part RC:
     a range of a whole-queue read in a worker process), built once per process."""
 
@@ -3749,7 +3749,7 @@ def _unchanged_queue_row(
 @functools.lru_cache(maxsize=4)
 def _whole_queue_statement(
     damaged_only: bool, undecided_only: bool
-) -> Select[tuple[InventoryRecordModel, IdentificationCandidateModel, str | None]]:
+) -> Select[InventoryRecordModel, IdentificationCandidateModel, str | None]:
     return _build_queue_statement(damaged_only=damaged_only, undecided_only=undecided_only)
 
 
@@ -3760,7 +3760,7 @@ _QUEUE_BRANCHES: Final = frozenset({"decide", "approved", "applied", "all"})
 @lru_cache(maxsize=8)
 def _queue_page_source(
     state: str, selected_records: bool
-) -> Select[tuple[InventoryRecordModel, IdentificationCandidateModel, str | None]]:
+) -> Select[InventoryRecordModel, IdentificationCandidateModel, str | None]:
     statement = _build_queue_statement(damaged_only=False, undecided_only=False, state=state)
     if selected_records:
         ids = bindparam("page_record_ids", expanding=True, type_=Integer())
@@ -3772,7 +3772,7 @@ def _queue_page_source(
 
 
 def _queue_values(
-    statement: Select[tuple[InventoryRecordModel, IdentificationCandidateModel, str | None]],
+    statement: Select[InventoryRecordModel, IdentificationCandidateModel, str | None],
 ) -> Select[Any]:
     """``statement`` with the columns of ``_queue_value_row`` in place of its two entities."""
 
@@ -3804,7 +3804,7 @@ def _queue_page_values(state: str, selected_records: bool, limit: int) -> Select
     return _queue_values(_queue_page_source(state, selected_records)).limit(limit)
 
 
-def review_candidate_keys(record_ids: tuple[int, ...]) -> Select[tuple[int, str, str]]:
+def review_candidate_keys(record_ids: tuple[int, ...]) -> Select[int, str, str]:
     """Use Review's exact candidate choice within the supplied inventory keys."""
     inventory = InventoryRecordModel
     candidate = IdentificationCandidateModel
@@ -3822,7 +3822,7 @@ def review_candidate_keys(record_ids: tuple[int, ...]) -> Select[tuple[int, str,
 
 
 @lru_cache(maxsize=64)
-def _queue_key_source(state: str, limit: int) -> Select[tuple[float, int]]:
+def _queue_key_source(state: str, limit: int) -> Select[float, int]:
     return (
         _queue_page_source(state, True)
         .with_only_columns(
@@ -3839,7 +3839,7 @@ def _build_queue_statement(
     damaged_only: bool,
     undecided_only: bool,
     state: str = "all",
-) -> Select[tuple[InventoryRecordModel, IdentificationCandidateModel, str | None]]:
+) -> Select[InventoryRecordModel, IdentificationCandidateModel, str | None]:
     preferred = aliased(IdentificationCandidateModel)
     preferred_score = preferred.confidence_score + case(
         (preferred.release_confidence_score >= 0.48, 0.14),

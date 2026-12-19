@@ -321,7 +321,9 @@ class TagImportDialog(QDialog):
         self._mapping[column] = field
         row = self.mappings.rowCount()
         self.mappings.insertRow(row)
-        self.mappings.setItem(row, 0, QTableWidgetItem(column))
+        source = QTableWidgetItem(column)
+        source.setData(Qt.ItemDataRole.UserRole, column)
+        self.mappings.setItem(row, 0, source)
         self.mappings.setItem(row, 1, QTableWidgetItem(self._field_labels[field]))
         self.field_column.setCurrentIndex(0)
         self.field_name.setCurrentIndex(0)
@@ -333,7 +335,7 @@ class TagImportDialog(QDialog):
     def _remove_mapping(self) -> None:
         row = self.mappings.currentRow()
         if (item := self.mappings.item(row, 0)) is not None:
-            self._mapping.pop(item.text(), None)
+            self._mapping.pop(item.data(Qt.ItemDataRole.UserRole), None)
             self.mappings.removeRow(row)
             self._refresh()
 

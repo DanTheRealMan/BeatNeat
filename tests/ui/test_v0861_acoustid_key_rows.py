@@ -50,7 +50,7 @@ from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.settings_row_label import SettingsRowLabel
 from beatneat.ui.window_banners import PROVIDER_KEY_PREFIX
 
-_REFERENCE = "keyring:mp3-cleaner/acoustid"
+_REFERENCE = "keyring:beatneat/acoustid"
 _SAME = "synthetic-same-key-0001"
 _OTHER = "synthetic-other-key-0002"
 
@@ -202,29 +202,51 @@ def test_the_rows_use_acoustids_names_descriptions_and_links(
 def test_change_refuses_the_user_api_key_as_the_application_key(
     window: MainWindow, store: _MemoryKeyring, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store.entries[("mp3-cleaner", "acoustid-user")] = _SAME
+    store.entries[("beatneat", "acoustid-user")] = _SAME
     warnings: list[tuple[str, str]] = []
     monkeypatch.setattr(window, "_show_operation_warning", lambda *args: warnings.append(args))
     monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kw: (_SAME, True))
 
     window.maintenance_controller._store_acoustid_credential()
 
-    assert ("mp3-cleaner", "acoustid") not in store.entries
+    assert ("beatneat", "acoustid") not in store.entries
     assert warnings == [
         (ACOUSTID_APPLICATION_KEY_LABEL, f"{ACOUSTID_SAME_KEYS_MESSAGE} Nothing was stored.")
     ]
     # A different key is stored as before.
     monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kw: (_OTHER, True))
     window.maintenance_controller._store_acoustid_credential()
-    assert store.entries[("mp3-cleaner", "acoustid")] == _OTHER
+    assert store.entries[("beatneat", "acoustid")] == _OTHER
     assert len(warnings) == 1
     assert _SAME not in _texts(window) and _OTHER not in _texts(window)
+
+
+def test_a_reference_saved_by_an_earlier_version_needs_no_new_save(
+    window: MainWindow, store: _MemoryKeyring, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saved = "keyring:mp3-cleaner/acoustid"
+    window._user_settings = window._user_settings.model_copy(
+        update={"acoustid_credential_ref": saved}
+    )
+    editor = window.settings_controls.acoustid_credential_setting
+    editor.setText(saved)
+    store.entries[("mp3-cleaner", "acoustid")] = _SAME
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kw: (_OTHER, True))
+
+    window.maintenance_controller._store_acoustid_credential()
+
+    assert store.entries == {
+        ("beatneat", "acoustid"): _OTHER,
+        ("mp3-cleaner", "acoustid"): _OTHER,
+    }
+    assert editor.text() == saved
+    assert "Lookups use this application API key at once." in _texts(window)
 
 
 def test_change_refuses_the_application_key_as_the_user_api_key(
     window: MainWindow, store: _MemoryKeyring, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    store.entries[("mp3-cleaner", "acoustid")] = _SAME
+    store.entries[("beatneat", "acoustid")] = _SAME
     warnings: list[tuple[str, str]] = []
     monkeypatch.setattr(window, "_show_operation_warning", lambda *args: warnings.append(args))
     monkeypatch.setattr(
@@ -233,7 +255,7 @@ def test_change_refuses_the_application_key_as_the_user_api_key(
 
     window.maintenance_controller.store_acoustid_user_key()
 
-    assert ("mp3-cleaner", "acoustid-user") not in store.entries
+    assert ("beatneat", "acoustid-user") not in store.entries
     assert warnings == [
         (ACOUSTID_USER_KEY_LABEL, f"{ACOUSTID_SAME_KEYS_MESSAGE} Nothing was stored.")
     ]

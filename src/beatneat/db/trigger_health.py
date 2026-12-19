@@ -45,7 +45,7 @@ def release_projections_trusted(engine: Engine) -> bool:
 
 def inspect_startup_triggers(engine: Engine) -> None:
     with engine.connect() as connection:
-        missing = missing_triggers(connection.exec_driver_sql(TRIGGER_QUERY).tuples())
+        missing = missing_triggers(connection.exec_driver_sql(TRIGGER_QUERY))
     if missing:
         _MISSING[engine] = missing
         repair_release_triggers(engine)
@@ -138,7 +138,7 @@ def repair_release_triggers(engine: Engine, *, retry_busy: bool = False) -> tupl
                 # The savepoint restored the original schema. A different writer may have
                 # repaired it since our inspection, before this process got its lease.
                 remaining = derived.intersection(
-                    missing_triggers(connection.exec_driver_sql(TRIGGER_QUERY).tuples())
+                    missing_triggers(connection.exec_driver_sql(TRIGGER_QUERY))
                 )
                 repaired = tuple(sorted(derived.difference(remaining)))
                 if remaining:

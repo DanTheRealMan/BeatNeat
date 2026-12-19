@@ -30,6 +30,7 @@ from beatneat.domain.genre_text import (
     genre_key,
     same_characters,
     spelling_key,
+    without_brackets,
 )
 from beatneat.domain.genre_vocabulary import (
     DEFAULT_CONTENT_LABELS,
@@ -88,8 +89,8 @@ def junk_keys(names: Iterable[str]) -> frozenset[str]:
 
 
 def _junk_part(value: str, junk: frozenset[str]) -> bool:
-    if genre_key(value) in junk:
-        return True
+    if genre_key(value) in junk or genre_key(without_brackets(value)) in junk:
+        return True  # "<Unknown>" is Unknown
     if _GARBLED_KEY in junk:
         return looks_garbled(value)
     return False
@@ -156,7 +157,7 @@ def placeholder_genre(value: str | None) -> Literal["none", "other"] | None:
     compact = compact_genre(value)
     if compact is None:
         return "none"
-    key = genre_key(compact)
+    key = genre_key(without_brackets(compact))
     if key in _NO_VALUE_KEYS:
         return "none"
     if key == _OTHER_KEY:

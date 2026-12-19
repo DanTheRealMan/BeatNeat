@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QKeyEvent, QPainter
 from PySide6.QtWidgets import (
@@ -41,6 +43,7 @@ DOCUMENTATION_CHAPTERS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "tools",
             "cover-only",
             "cover-facts",
+            "trim-songs",
             "musicbrainz-recheck",
             "duplicates",
             "lossless-conversion",
@@ -167,9 +170,9 @@ class DocumentationContents(QTreeWidget):
     def mark_reading(self, address: str, *, select: bool = False) -> None:
         # Addresses name sections and headings, each under a chapter.
         item = self._items[address]
-        parent = item.parent()
+        parent = cast(QTreeWidgetItem, item.parent())
         section = item if parent.data(0, _CHAPTER) else parent
-        chapter = section.parent()
+        chapter = cast(QTreeWidgetItem, section.parent())
         section_changed = section is not self._reading_section
         if self._reading is not item:
             if self._reading is not None:
@@ -207,12 +210,12 @@ class DocumentationContents(QTreeWidget):
                 chapter_matches = filtering and self._matches(title)
                 visible_sections = 0
                 for row in range(chapter.childCount()):
-                    section = chapter.child(row)
+                    section = cast(QTreeWidgetItem, chapter.child(row))
                     own_headings = section is self._reading_section
                     title_matches = chapter_matches or self._matches(section.text(0))
                     visible_headings = 0
                     for index in range(section.childCount()):
-                        heading = section.child(index)
+                        heading = cast(QTreeWidgetItem, section.child(index))
                         show = (own_headings and title_matches) or (
                             filtering and self._matches(heading.text(0))
                         )

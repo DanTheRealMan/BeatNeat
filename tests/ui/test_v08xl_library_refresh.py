@@ -636,6 +636,8 @@ def test_library_more_and_tools_open_the_same_tools(
         "final_frames",
         "duration_header",
         "flac_rebuild",
+        # 0.9.1: finds songs to trim in the whole Library or a folder (Tools only).
+        "audio_trim",
         # 0.8.63: the MP4 container repair, and Check files again (Tools and Home only).
         "mp4_container",
         "integrity_recheck",

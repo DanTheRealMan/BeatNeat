@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import struct
+from io import BytesIO
 from os import fstat
 from pathlib import Path
 from typing import Any, BinaryIO, Final, cast
 
-from mutagen.wavpack import WavPack
+from mutagen.wavpack import WavPack, WavPackInfo
 
 from beatneat.audio.ape_media import ApeLayout, ApeStructureError, read_ape_layout
 from beatneat.audio.ape_tagged_media import ApeTaggedBackend, PacketStructure
+from beatneat.domain.audio_quality import HeaderFacts
 
 _HEADER: Final = struct.Struct("<4sIHBBIIIII")
 _HYBRID: Final = 0x8
@@ -76,8 +78,35 @@ def _validate(
     )
 
 
-def wavpack_is_hybrid(path: Path) -> bool:
-    """Read the first sample block's codec flags without loading any tags or audio data."""
+def wavpack_decode_header(path: Path) -> HeaderFacts:
+    """Only for measuring a decode. A complete header can precede a cut-short first block.
+
+    Read the stream's own sample total, never a sum of the surviving blocks (Mutagen's
+    estimate when the total is unknown). Writes and duplicate ranking still require the
+    complete block through their normal layout checks.
+    """
+
+    raw, _complete = _first_sample_header(path)
+    _, _, version, high_index, high_total, total, index, count, flags, _ = _HEADER.unpack(raw)
+    info = cast(Any, WavPackInfo)(BytesIO(raw))
+    seconds = None
+    if version >= 0x410:
+        index += high_index << 32
+        if total != 0xFFFFFFFF:
+            total += high_total * 0xFFFFFFFF
+    if not index and flags & _INITIAL and total != 0xFFFFFFFF and total >= count:
+        seconds = round(total / info.sample_rate, 3)
+    return HeaderFacts(
+        codec="wavpack",
+        lossless=not flags & _HYBRID,
+        sample_rate=int(info.sample_rate),
+        channels=int(info.channels),
+        duration_seconds=seconds,
+    )
+
+
+def _first_sample_header(path: Path) -> tuple[bytes, bool]:
+    """The first sample block header and whether its entire payload is present."""
 
     with path.open("rb") as stream:
         layout = read_ape_layout(stream, fstat(stream.fileno()).st_size)
@@ -90,19 +119,22 @@ def wavpack_is_hybrid(path: Path) -> bool:
             raw = stream.read(_HEADER.size)
             if len(raw) != _HEADER.size:
                 break
-            marker, size, version, _, _, _, _, count, flags, _ = _HEADER.unpack(raw)
-            if (
-                marker != b"wvpk"
-                or not 0x402 <= version <= 0x410
-                or size < 24
-                or size % 2
-                or cursor + size + 8 > layout.audio_end
-            ):
+            marker, size, version, _, _, _, _, count, _, _ = _HEADER.unpack(raw)
+            if marker != b"wvpk" or not 0x402 <= version <= 0x410 or size < 24 or size % 2:
                 break
-            if count:
-                return bool(flags & _HYBRID)
             cursor += size + 8
+            if count:
+                return raw, cursor <= layout.audio_end
     raise ApeStructureError("No WavPack audio block was found near the beginning of the file.")
+
+
+def wavpack_is_hybrid(path: Path) -> bool:
+    """Read the first complete sample block's codec flags without loading any audio data."""
+
+    raw, complete = _first_sample_header(path)
+    if not complete:
+        raise ApeStructureError("The first WavPack audio block is cut short.")
+    return bool(_HEADER.unpack(raw)[8] & _HYBRID)
 
 
 def wavpack_is_lossless(path: Path) -> bool:

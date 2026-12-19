@@ -48,6 +48,9 @@ def test_name_inventory_recognizes_saved_names_and_fixed_diagnostics(
         ("src/beatneat/__main__.py", '"mp3-cleaner"'),
         ("packaging/docker/Dockerfile", "ARG MP3_CLEANER_ADDONS"),
         ("packaging/docker/compose.yaml", "MP3_CLEANER_LIBRARY_DIR"),
+        ("src/beatneat/application/update_check.py", "keyring:mp3-cleaner/github"),
+        ("src/beatneat/application/plugin_broker.py", "MP3-Cleaner-plugin/"),
+        ("src/beatneat/audio/fingerprint.py", "mp3-cleaner-decoded-"),
     ],
 )
 def test_the_retired_names_would_fail_the_audit(path: str, example: str) -> None:
@@ -104,14 +107,15 @@ def test_report_mode_does_not_hide_pending_spellings(
     (tmp_path / "untracked.md").write_bytes(b"MP3 Cleaner")
     assert main(["--root", str(tmp_path), "check"]) == 1
     output = capsys.readouterr().out
+    assert "mixed.md:1:9: mp3-cleaner" in output, "a saved key's name must not come back"
     assert "mixed.md:1:32: MP3 Cleaner" in output
     assert "mixed.md:2" in output
-    assert "6 unapproved occurrences" in output
+    assert "7 unapproved occurrences" in output
     assert "plugin.py" not in output
     assert "untracked.md" not in output
     assert "binary.dat" not in output
     assert main(["--root", str(tmp_path), "check", "--report-only"]) == 0
-    (tmp_path / "mixed.md").write_bytes(b"Keep keyring:mp3-cleaner/github for BeatNeat.\n")
+    (tmp_path / "mixed.md").write_bytes(b"Keep mp3-cleaner-desktop-v1 for BeatNeat.\n")
     assert main(["--root", str(tmp_path), "check"]) == 0
 
 

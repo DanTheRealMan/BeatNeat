@@ -33,7 +33,7 @@ at a time: a new `library.play` stops the current track first. It is Qt Multimed
 `QAudioOutput`): PySide6 is already a dependency and ships Qt's FFmpeg media backend, and the engine
 runs headless, so the API and MCP servers play without a window (the engine's worker thread creates
 the Qt core application when the process has none, and the desktop uses the same engine for Play).
-With PySide6 6.11, MP3, M4A/MP4, FLAC, Ogg Vorbis, WMA and MP2 play directly.
+BeatNeat sends MP3, M4A/MP4, FLAC, Ogg Vorbis, WMA and MP2 directly to Qt for playback.
 
 Qt's FFmpeg build has no Monkey's Audio decoder, so an APE file is first decoded by the external
 `ffmpeg` (setting `ffmpeg_executable`, the one lossless conversion uses) into a temporary 16-bit WAV

@@ -553,7 +553,9 @@ def test_the_selected_proposals_cover_search_does_not_hold_a_rename(
 
         started: list[object] = []
         monkeypatch.setattr(
-            apply_module.thread_lifetime, "start_worker", lambda thread, _w: started.append(thread)
+            apply_module.thread_lifetime,
+            "start_worker",
+            lambda thread, _w, asked=True: started.append(thread),
         )
         apply = window.review_apply_controller
         for cover_operation, starts in (("discovery", True), ("embed", False)):

@@ -199,7 +199,7 @@ def fingerprint_group_ids(
     leave_out_video: bool | VideoTrackIndex = False,
     excluded: Collection[str] = (),
     ranges: Collection[tuple[int, int]] = (),
-) -> Select[tuple[int]]:
+) -> Select[int]:
     """The current exact-fingerprint groups, with their stable fingerprint IDs.
 
     ``leave_out_video`` (0.8.61): without the files known to hold a video track (an index: the

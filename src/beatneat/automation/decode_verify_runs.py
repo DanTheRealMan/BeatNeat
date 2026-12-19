@@ -50,6 +50,8 @@ reaches the files of the old encoders without the whole Library being decoded ag
 named check measures it again rather than reusing it. Likewise an MP3 with CRC mismatch errors
 whose checksums were never studied (``crc_recheck_keys``; ``checksum_recheck`` counts them), so
 the files whose encoder left the checksums empty stop counting as damaged on those alone.
+Earlier Verified WavPack and Matroska results whose headers could not be read also get a
+targeted recheck (``duration_recheck_keys``, counted in ``header_recheck``).
 
 A run that failed is no result (``DecodeMeasurement.failed``: ffmpeg missing, not started, stopped
 midway, out of time, or the file not read to its end): whatever the mode, it is not stored and never
@@ -57,8 +59,9 @@ replaces a result of the same bytes. The file stays to be checked (``not_complet
 earlier result and its due mark (``kept_earlier``); ``failures`` names both. An error in the worker
 counts the same. A file that could not be found (``unavailable``) or that changed while it was read
 (``changed``) is counted apart. Only what was measured is in ``stored``. A file ffmpeg itself finds
-undecodable replaces a result, but not in a targeted re-check. A row an earlier release stored for
-a file it checked without ffmpeg is no result: every run takes the file.
+undecodable replaces a result. During a targeted recheck this applies only to Verified and
+requires a second matching decode of the same readable file at the Library size and time.
+A row an earlier release stored for a file it checked without ffmpeg is no result.
 
 0.8.64 (review T1008j): a file counts as done (``processed``, the progress) once its result is
 saved, every :data:`SAVE_BATCH` files, or once it failed or was superseded; a file not saved
@@ -606,21 +609,13 @@ _HEADER_RECHECK: Final[dict[str, Any]] = {
         "decode check or Verify measures it again."
     ),
 }
-
-
-def _kept_reason(
-    measurement: DecodeMeasurement, earlier_status: str | None, *, recheck: bool
-) -> str | None:
-    """0.8.64: why ``measurement`` does not replace the earlier result of the same bytes (its
-    verdict ``earlier_status``; None: there is none), or None when it does."""
-
-    if earlier_status is None or earlier_status == NO_RESULT:
-        return None
-    if measurement.failed is not None:
-        return measurement.failed
-    if recheck and not measurement.completed:
-        return measurement.error or "ffmpeg could not decode the file."
-    return None
+_DURATION_RECHECK: Final[dict[str, Any]] = {
+    "header_recheck": True,
+    "header_recheck_note": (
+        "The earlier check could not read the header. The next Full decode check or Verify "
+        "will check the playing time again."
+    ),
+}
 
 
 def _share_reachable(path: str) -> bool:
@@ -1101,7 +1096,9 @@ class DecodeVerifyRuns:
         # Review T1008t: a result judged with another header finding than today's audit's is
         # measured again, as the full check does (header_recheck_keys), never served.
         header_due = (
-            store.header_recheck_keys(stored.keys()) if stored and not reverify else frozenset()
+            store.header_recheck_keys(stored.keys()) | store.duration_recheck_keys(stored.keys())
+            if stored and not reverify
+            else frozenset()
         )
         for path in files:
             key = verification_key(path)
@@ -1146,7 +1143,14 @@ class DecodeVerifyRuns:
                     results[path] = {**document, "not_stored": reason}
                     continue
                 kept = (
-                    _kept_reason(measurement, earlier.status, recheck=path in rechecks)
+                    verifier.kept_reason(
+                        path,
+                        measurement,
+                        measured,
+                        earlier.status,
+                        seen.get(path),
+                        recheck=path in rechecks,
+                    )
                     if earlier is not None and earlier.current_for(*measured)
                     else None
                 )
@@ -1418,8 +1422,8 @@ class DecodeVerifyRuns:
             "failed_before": left.get("failed_before", 0),
             # 0.8.64: of the selected, the earlier results measured again for the stream check.
             "glitch_recheck": left.get("glitch_recheck", 0),
-            # Review T1008l: and those judged with another header finding than the Library's now.
-            "header_recheck": left.get("header_recheck", 0),
+            # A changed integrity hint or a header the earlier reader could not read.
+            "header_recheck": left["header_recheck"] + left["duration_recheck"],
             # 0.8.64: and those measured again for the checksum study.
             "checksum_recheck": left.get("checksum_recheck", 0),
             "not_current_inventory": unknown,
@@ -1533,7 +1537,7 @@ class DecodeVerifyRuns:
                 damaged.append(path)
             glitches += has_glitches(judged)
             if reason_again := rechecks.get(verification_key(path)):
-                whole = entry.measurement.stream_state == "checked"
+                whole = reason_again == "duration" or entry.measurement.stream_state == "checked"
                 rechecked[reason_again if whole else "incomplete"] += 1
 
         def finished(path: str, saved: bool, *, final: bool = True, skip: bool = False) -> None:
@@ -1653,9 +1657,12 @@ class DecodeVerifyRuns:
                         kept: str | None = None
                         if measurement is not None and measured is not None:
                             failed = measurement.failed
-                            kept = _kept_reason(
+                            kept = verifier.kept_reason(
+                                path,
                                 measurement,
+                                measured,
                                 file.result_of(measured),
+                                seen.get(path),
                                 recheck=verification_key(path) in rechecks,
                             )
                         elif file.result_of(_stat_identity(path)):  # an error in the worker
@@ -2430,12 +2437,16 @@ class DecodeVerifyRuns:
         # Review T1008t: a result judged with another header finding than today's audit's is
         # marked: the next check measures it again (named Verify and the full check alike).
         header_due = store.header_recheck_keys(row.normalized_path for row in rows) if rows else ()
+        duration_due = (
+            store.duration_recheck_keys(row.normalized_path for row in rows) if rows else ()
+        )
         items = [
             self._with_next_step(
                 {
                     **row.document(),
                     "saved_sensitivity": saved.get(row.normalized_path, row.rules),
                     **(_HEADER_RECHECK if row.normalized_path in header_due else {}),
+                    **(_DURATION_RECHECK if row.normalized_path in duration_due else {}),
                 }
             )
             for row in rows
@@ -2512,6 +2523,54 @@ class _Verifier:
 
     def _cancelled(self) -> bool:
         return self._is_cancelled is not None and self._is_cancelled()
+
+    def kept_reason(
+        self,
+        path: str,
+        measurement: DecodeMeasurement,
+        measured: tuple[int, int],
+        earlier_status: str | None,
+        observed: Observed | None,
+        *,
+        recheck: bool,
+    ) -> str | None:
+        """Why a new measurement cannot replace the earlier result for the same bytes."""
+
+        if earlier_status is None or earlier_status == NO_RESULT:
+            return None
+        if measurement.failed is not None:
+            return measurement.failed
+        if not recheck or measurement.completed:
+            return None
+        if earlier_status != "verified" or measurement.status != "undecodable":
+            return measurement.error or "ffmpeg could not decode the file."
+
+        # Two independent findings on a readable file can overturn Verified. Each worker
+        # checks the size, time and file id before and after. Keep the original observation
+        # for the save, which checks the Library and the earlier result again.
+        if observed is None or observed.library != measured:
+            return "The file must match its size and modification time in the Library."
+        if self._cancelled():
+            return "The second decode was cancelled."
+        try:
+            with open(path, "rb") as source:
+                source.read(1)
+        except OSError as error:
+            return f"The file could not be opened again ({error})."[:300]
+        _, second, identity, reason = self._outcome(verify_detached(path, ffmpeg=self._ffmpeg))
+        if reason is not None or second is None:
+            if reason == _CHANGED:
+                return "The file changed during the second decode."
+            if reason == _GONE:
+                return "The file was unavailable for the second decode."
+            return reason or "The second decode had no result."
+        if identity != measured:
+            return "The file changed between decodes."
+        if second.failed is not None:
+            return second.failed
+        if second.status != "undecodable":
+            return "The second decode could not confirm that the file has no playable audio."
+        return None
 
     def _outcome(self, raw: tuple[str, dict[str, Any] | None, Any, str | None]) -> Verified:
         path, document, measured, reason = raw

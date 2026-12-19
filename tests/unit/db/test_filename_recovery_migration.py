@@ -202,8 +202,8 @@ def test_a_stopped_rename_takes_decisions_in_turn_and_nothing_else(tmp_path: Pat
     stopped, opened, plan = "a" * 32, "b" * 32, "c" * 64
     try:
         with engine.begin() as db:
-            for event in ((stopped, 1, "INTENT_RECORDED"), (stopped, 2, "RECOVERY_REQUIRED")):
-                db.exec_driver_sql(_INSERT, (*event, plan))
+            for entry in ((stopped, 1, "INTENT_RECORDED"), (stopped, 2, "RECOVERY_REQUIRED")):
+                db.exec_driver_sql(_INSERT, (*entry, plan))
             db.exec_driver_sql(_INSERT, (opened, 1, "INTENT_RECORDED", plan))
 
             def decide(position, phase, *, operation=stopped, sequence=2, identity=plan):

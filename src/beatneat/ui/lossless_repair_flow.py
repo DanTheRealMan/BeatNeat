@@ -5,7 +5,8 @@ menu) run three repairs on the selected files, each as a preview, the one struct
 confirmation and an execute (``AudioToolsController``):
 
 * **Repair duration header…** (``audio.repair_duration_header``): repairs playing-time headers
-  and mismatched MPEG frame checksums with identical decoded audio.
+  and mismatched MPEG frame checksums with identical decoded audio. It can also drop one
+  unplayed first frame or remove zero bytes between intact MP3 frames.
 * **Repair FLAC…** (``audio.rebuild_flac``): a FLAC whose frames don't verify; a forgotten
   padding block is joined to the tags (nothing re-encoded), anything else is encoded again with
   the same rate, depth and channels.
@@ -22,7 +23,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import PureWindowsPath
+from pathlib import Path, PureWindowsPath
 from typing import Any, Final
 
 from beatneat.ui.home_workspace import plural
@@ -46,7 +47,7 @@ ACTIONS: Final[dict[str, RepairAction]] = {
         "header",
         "Repair duration headers",
         "Repairing duration headers",
-        "None of the selected files needs a duration header or frame checksum repair.",
+        "No selected MP3 is ready for repair.",
     ),
     "flac_rebuild": RepairAction(
         "flac_rebuild",
@@ -87,11 +88,27 @@ REASONS: Final[dict[str, str]] = {
     ),
     "no_backup_directory": "no backup folder is set (Settings > Backups and recovery)",
     "ffmpeg_unavailable": "ffmpeg is not available",
+    "write_protected": "it is write-protected. Remove the protection, then repair it",
     "header_claims_longer_stream": "its header describes a longer file: it may be cut short",
     "header_claims_shorter_stream": "its header describes a shorter file: listen to it first",
     "gapless_frame_count": "its gapless information would change",
     "vbri_layout": "the VBRI header or its seek table cannot be rebuilt safely",
     "vbri_incomplete_stream": "the VBRI repair needs complete, consecutive audio frames",
+    "damaged_audio_frames": "the damaged frames may contain sound. Use a complete copy",
+    "gap_borrowed_start": "gap removal cannot be verified because the first frames need data "
+    "from before the start of this recording",
+    "gap_trailing_data": "extra bytes after the last frame prevent verification of gap removal",
+    "leading_audio_unverified": "removing the first frame could change what you hear",
+    "audio_missing": "audio appears to be missing. Replace this file with a complete copy",
+    "length_unverified": "its length information could not be verified",
+    "decode_length_unverified": "the decoder could not play the expected audio cleanly",
+    "may_be_missing_audio": (
+        "May be missing audio. Choose this file in Tools > Audio files > "
+        "Repair MP3 duration headers to review the proposed changes."
+    ),
+    "decode_unavailable": "the decoder could not verify the audio",
+    "rebuild_unverified": "the proposed repair did not pass verification",
+    "vbr_header_layout": "the header lacks fields needed to keep the gapless information",
     "mpeg_crc_incomplete_stream": "the checksum repair needs complete, consecutive audio frames",
     "tag_block_before_audio": "a tag block sits before its audio",
     "no_frame_stream": "no MPEG audio found",
@@ -114,6 +131,19 @@ def _name(path: str) -> str:
     return PureWindowsPath(path).name
 
 
+def manual_options(
+    kind: str, service: object, accept_uncertain_gaps: tuple[Path, ...] = ()
+) -> dict[str, Any]:
+    """The server opts in at dispatch. This local flag never goes over the wire."""
+    options: dict[str, Any] = {}
+    if kind == "duration_header":
+        if not getattr(service, "writes_via_server", False):
+            options["manual"] = True
+        if accept_uncertain_gaps:
+            options["accept_uncertain_gaps"] = accept_uncertain_gaps
+    return options
+
+
 def left_out(items: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
     """The files a preview left out, each with its reason."""
 
@@ -122,8 +152,26 @@ def left_out(items: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
         if item.get("status") == "ready":
             continue
         reason = str(item.get("reason"))
-        found.append(f"{_name(str(item['path']))}: {REASONS.get(reason, reason)}")
+        places = (item.get("layout") or item.get("plan") or {}).get("damage") or ()
+        locations = "".join(f"{hit['message']} " for hit in places)
+        note = REASONS.get(reason, reason)
+        if reason in {
+            "audio_missing",
+            "header_claims_longer_stream",
+            "long_length_tag_kept",
+        } and item.get("messages"):
+            note = item["messages"][-1]
+        if reason == "may_be_missing_audio" and (item.get("plan") or {}).get("tlen_warning"):
+            note = (
+                item["plan"]["tlen_warning"] + " Choose this file in Repair MP3 duration headers."
+            )
+        found.append(f"{_name(str(item['path']))}: {locations}{note}")
     return tuple(found)
+
+
+def _mp3_change(path: str, field: str, before: str, after: str) -> ChangeRow:
+    # The confirmation uses the tooltip as the entire plain-text row for screen readers.
+    return ChangeRow(_name(path), field, before, after, f"{path}\n{field}\n{before}\n{after}")
 
 
 def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...]:
@@ -134,7 +182,28 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
         if kind == "duration_header":
             before = item.get("reader_before") or {}
             after = item.get("reader_after") or {}
+            old_length = plan.get("tlen_before_ms")
+            new_length = plan.get("tlen_after_ms")
+            if warning := plan.get("tlen_warning"):
+                rows.append(
+                    _mp3_change(
+                        str(item["path"]),
+                        "Length tag (TLEN)",
+                        warning,
+                        "Keep the original length tag.",
+                    )
+                )
+            if old_length != new_length and isinstance(new_length, int):
+                rows.append(
+                    _mp3_change(
+                        str(item["path"]),
+                        "Length tag (TLEN)",
+                        f"{old_length:,} ms" if isinstance(old_length, int) else "Unreadable",
+                        f"{new_length:,} ms",
+                    )
+                )
             if plan.get("action") != "unchanged":
+                prior_header = ((item.get("layout") or {}).get("vbr_header") or {}).get("kind")
                 rows.append(
                     ChangeRow(
                         name,
@@ -144,7 +213,28 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                         str(item["path"]),
                     )
                 )
-                if plan.get("header") == "VBRI":
+                if plan.get("manual_repair") == "drop_leading_frame":
+                    rows.append(
+                        _mp3_change(
+                            str(item["path"]),
+                            "First frame",
+                            plan["damage"][0]["message"],
+                            f"Remove the unplayed first frame and add {plan['header']}.",
+                        )
+                    )
+                elif plan.get("manual_repair") == "replace_vbri" or (
+                    prior_header == "VBRI" and plan.get("action") == "replaced"
+                ):
+                    rows.append(
+                        _mp3_change(
+                            str(item["path"]),
+                            "VBRI header",
+                            "Unusable seek table, VBRI delay and quality fields",
+                            f"Replace with {plan['header']} and a new seek table. "
+                            "The VBRI fields are removed.",
+                        )
+                    )
+                elif plan.get("header") == "VBRI":
                     rows.append(
                         ChangeRow(
                             name,
@@ -153,6 +243,28 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                             f"{plan['frames']:,} frames, {plan['bytes']:,} bytes "
                             "and rebuilt seek table",
                             str(item["path"]),
+                        )
+                    )
+                elif plan.get("manual_repair") == "remove_zero_gaps":
+                    rows.append(
+                        _mp3_change(
+                            str(item["path"]),
+                            "Duration header",
+                            str(prior_header or "No header"),
+                            f"{plan['header']} with updated counts and seek positions",
+                        )
+                    )
+            if plan.get("manual_repair") == "remove_zero_gaps":
+                warning = "May be missing audio. " if plan["length_evidence"] == "unknown" else ""
+                for hit in plan["damage"]:
+                    rows.append(
+                        _mp3_change(
+                            str(item["path"]),
+                            "Gap before the first frame"
+                            if hit.get("kind") == "leading_zeros"
+                            else "Gap between frames",
+                            warning + hit["message"],
+                            "Remove the zero bytes. This cannot restore missing audio.",
                         )
                     )
             if checksums := int(plan.get("mpeg_checksums_repaired") or 0):
@@ -215,7 +327,17 @@ def confirmation(kind: str, preview: Mapping[str, Any]) -> WriteConfirmationSpec
     ready = [item for item in items if item.get("status") == "ready"]
     count = len(ready)
     if kind == "duration_header":
-        if any((item.get("plan") or {}).get("mpeg_checksums_repaired") for item in ready):
+        if any(
+            (item.get("plan") or {}).get("manual_repair")
+            in {"drop_leading_frame", "remove_zero_gaps"}
+            for item in ready
+        ):
+            title = f"Repair {plural(count, 'MP3 file', 'MP3 files')}"
+            summary = (
+                "Remove only the listed unplayed first frames or zero bytes and make any listed "
+                "header and checksum changes. Both files must decode to identical audio."
+            )
+        elif any((item.get("plan") or {}).get("mpeg_checksums_repaired") for item in ready):
             title = f"Repair {plural(count, 'MP3 file', 'MP3 files')}"
             summary = (
                 "Recalculate the listed frame checksums and apply any listed playing-time "
@@ -226,9 +348,15 @@ def confirmation(kind: str, preview: Mapping[str, Any]) -> WriteConfirmationSpec
             summary = (
                 f"{plural(count, 'file gets', 'files get')} a header that gives the right playing "
                 "time. Every audio frame stays byte for byte and both files must decode to "
-                "identical audio. Any length tag is set to the real length."
+                "identical audio."
             )
-        unchanged: tuple[str, ...] = ("the audio", "other tags", "file names")
+        unchanged: tuple[str, ...] = ("the audio", "tags", "file names")
+        if any(
+            plan.get("tlen_before_ms") != plan.get("tlen_after_ms")
+            for plan in (item.get("plan") or {} for item in ready)
+        ):
+            summary += " Only the listed length tags (TLEN) change."
+            unchanged = ("the audio", "file names")
     elif kind == "flac_rebuild":
         joined = sum(
             1 for item in ready if (item.get("plan") or {}).get("method") == "metadata_block_repair"
@@ -297,15 +425,15 @@ def outcome_text(kind: str, result: Mapping[str, Any]) -> str:
         "backup_replacement": "Audio from backup copies complete",
         "mp4_container": "MP4 container repair complete",
     }[kind]
-    if kind == "duration_header" and _applied_checksums(result):
+    if kind == "duration_header" and _applied_mp3_changes(result):
         words = "MP3 repair complete"
     text = f"{words} · {repaired} repaired"
     if failed:
         text += f", {failed} refused (unchanged)"
-    # 0.8.63: an original kept in recovery because another file took its name.
+    # 0.9.1: a repair that stopped and could not be settled yet.
     kept = int(result.get("kept_in_recovery_count") or 0)
     if kept:
-        text += f", {kept} kept in recovery (another file holds the name)"
+        text += f", {kept} not finished (the reason is in Activity)"
     return text + " · Undo is in Activity" if repaired or kept else text
 
 
@@ -323,7 +451,7 @@ def completion(kind: str, result: Mapping[str, Any]) -> tuple[str, str]:
         "backup copies.",
         "mp4_container": f"Repaired {plural(repaired, 'MP4 container', 'MP4 containers')}.",
     }[kind]
-    if kind == "duration_header" and _applied_checksums(result):
+    if kind == "duration_header" and _applied_mp3_changes(result):
         title = f"Repaired {plural(repaired, 'MP3 file', 'MP3 files')}."
     detail = "Every file verified; the originals are in managed recovery and Undo is in Activity."
     if failed:
@@ -331,16 +459,17 @@ def completion(kind: str, result: Mapping[str, Any]) -> tuple[str, str]:
     kept = int(result.get("kept_in_recovery_count") or 0)
     if kept:
         detail += (
-            f" {plural(kept, 'original is', 'originals are')} kept in recovery because another "
-            "file took the name; Undo in Activity puts it back once the name is free."
+            f" {plural(kept, 'repair is', 'repairs are')} not finished. Activity gives the reason "
+            "and the place of the original's copy in the backup folder."
         )
     return title, detail
 
 
-def _applied_checksums(result: Mapping[str, Any]) -> bool:
+def _applied_mp3_changes(result: Mapping[str, Any]) -> bool:
     return any(
         item.get("state") == "REPAIRED"
-        and item.get("details", {}).get("plan", {}).get("mpeg_checksums_repaired")
+        and (plan := item.get("details", {}).get("plan", {}))
+        and (plan.get("mpeg_checksums_repaired") or plan.get("manual_repair"))
         for item in result.get("results", ())
     )
 
@@ -352,5 +481,6 @@ __all__ = [
     "completion",
     "confirmation",
     "left_out",
+    "manual_options",
     "outcome_text",
 ]

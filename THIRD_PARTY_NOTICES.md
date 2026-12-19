@@ -68,7 +68,7 @@ Essentia models: Creative Commons Attribution-NonCommercial (the model page says
 the licence file names BY-NC-ND 4.0). Downloaded unmodified from upstream; not redistributed by
 BeatNeat. The DEAM corpus used for the non-commercial benchmark is CC BY-NC.
 [PyTorch licence](https://github.com/pytorch/pytorch/blob/v2.15.0/LICENSE)
-[Transformers licence](https://github.com/huggingface/transformers/blob/v5.24.1/LICENSE)
+[Transformers licence](https://github.com/huggingface/transformers/blob/v5.27.1/LICENSE)
 [ONNX Runtime licence](https://github.com/microsoft/onnxruntime/blob/main/LICENSE)
 [CLAP checkpoint licence](https://huggingface.co/laion/clap-htsat-unfused/tree/79b58ed25fc00386262a2bea4b19fd21dc4310a0)
 [Essentia model page](https://essentia.upf.edu/models.html)
@@ -80,10 +80,10 @@ BeatNeat. The DEAM corpus used for the non-commercial benchmark is CC BY-NC.
 PyInstaller is a build tool distributed under GPL-2.0-or-later with a bootloader exception; the
 exception permits distributing the generated executable under the application's own terms.
 
-Playwright for Python 1.65.2 (Apache-2.0) drives headless browsers in the test-only
+Playwright for Python 1.66.0 (Apache-2.0) drives headless browsers in the test-only
 `browser-tests` dependency group (Review in a browser). It is never installed with BeatNeat,
 and no browser build ships with it or is kept in the repository: its pinned Chromium is
-159.0.8154.6 (revision 1255) and its Firefox 159.0, provisioned outside the repository, or the
+160.0.8195.19 (revision 1259) and its Firefox 162.0, provisioned outside the repository, or the
 installed Microsoft Edge or Google Chrome.
 
 ## External programs

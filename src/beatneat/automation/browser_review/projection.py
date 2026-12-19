@@ -87,6 +87,7 @@ from beatneat.application.review_queue_paths import (
     review_item_path_change_kind,
 )
 from beatneat.application.review_rows import (
+    REVIEW_FIELD_LABELS,
     review_damage_badge,
     review_item_requires_album_recheck,
     review_item_requires_identity_recheck,
@@ -426,9 +427,9 @@ class RowFacts:
     tone: str
 
 
-def comparison_field(label: str, current: str | None, proposed: str | None) -> dict[str, Any]:
+def comparison_field(name: str, current: str | None, proposed: str | None) -> dict[str, Any]:
     """The displayed pair and plain spans for safe browser rendering."""
-    if label == "Genre":
+    if name == "genre":
         current = "; ".join(split_genre_values((current,)))
         proposed = None if proposed is None else "; ".join(split_genre_values((proposed,)))
     now = current or ""
@@ -436,7 +437,8 @@ def comparison_field(label: str, current: str | None, proposed: str | None) -> d
     kind = describe_difference(now, after)
     before_runs, after_runs = difference_runs(now, after) if kind != "same" else ((), ())
     return {
-        "label": label,
+        "name": name,
+        "label": "File name" if name == "filename" else REVIEW_FIELD_LABELS[name],
         "now": now,
         "proposed": after,
         "changes": kind != "same",

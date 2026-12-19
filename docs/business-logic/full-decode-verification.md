@@ -16,7 +16,10 @@ no longer match its MD5 signature. The Full decode check (Tools > Audio files, o
   short, as some encoders write it. They are counted apart; their number never makes damage.
 - For a FLAC with an MD5 signature: whether the decoded samples match it.
 - Dropouts, and runs of exact digital silence of 10 ms to 1.5 s inside the music.
-- The decoded length against the length the header gives.
+- The decoded length against the length in the file's header. The check reads it from the
+  file each time. It can use a WavPack sample count even if the first block ends early, or
+  the duration in a complete Matroska or WebM header when the music ends early. With no
+  stated length, as in a live recording, this comparison gives no finding.
 - For an MP3: whether its frames follow one another (the stream check, below).
 
 ## Plays with glitches
@@ -59,15 +62,18 @@ Measured on the Library on 2026-11-29:
 
 ## Which files are checked again
 
-Each result records the check's version. Results of the earlier version (before the stream check)
-stay current, so the whole Library is not decoded again.
+Each result records the check's version. Earlier results stay current. The next check reads
+just the files that need another measurement.
 
 - An MP3 whose earlier result logged at least one warning is due again. Those are the old
   encoders' files, where both damaged files of the sample were (about 7,000 of 113,000 MP3s).
 - An MP3 with checksum mismatches that was measured before the checksum study is due again (324
   files, all but 20 of them among the 7,000).
+- A Verified WavPack, Matroska or WebM file is due again if an earlier check could read
+  neither its codec nor its length. After a completed check, a missing length alone does
+  not make it due again.
 - "Files not verified yet" and "not verified since" take them; "Every file again" takes all.
-- A run's result says how many were checked again for glitches, and for their checksums.
+- A run's result counts rechecks for glitches, checksums and headers.
 - Every other earlier MP3 result keeps its decode result, but its glitch check was never done. It
   counts as "decoded, not fully checked for glitches", not as verified, until it is checked again.
   On the Library that is about 106,000 MP3s after the run above. "Every file again" checks them,
@@ -202,8 +208,12 @@ end. ffmpeg ends normally after a read error, so its messages are read too.
 **What makes "Can't be decoded".** Without any audio, ffmpeg must say why in a line about the file:
 it cannot open it, finds no audio stream, has no decoder for it, its decoder refuses it, or it ends
 before one frame. A file that opened and was decoded to its end without audio counts too, also when
-ffmpeg gave up because most of it failed. This is a result: it replaces an earlier one, except in
-the targeted check again.
+ffmpeg gave up because most of it failed. This result usually replaces an earlier one.
+
+- In a targeted recheck, only Verified can change to "Can't be decoded". Both decodes
+  must run to an end and agree on the same readable file. The size and modification time
+  must match the Library before and after each decode. If any of these checks fails, the
+  earlier result stays, the file stays due and the check gives the reason.
 
 - A message about the output, the encoder or a filter is none, and neither is "Conversion failed!"
   on its own. A full disk says that of a good file.
@@ -258,8 +268,11 @@ frame the same whatever the checksum says.
 | Can't be decoded | ffmpeg decoded no audio at all |
 
 - A FLAC MD5 mismatch and a file that cannot be decoded are damage under every sensitivity.
-- Standard: 3 or more errors at 1 or more a minute, 3 or more silence runs, or a decode more than
-  5 s and 2 % short.
+- Standard marks damage for 3 or more errors at 1 or more a minute, 3 or more silence runs, or
+  audio more than 5 seconds and at least 2 % short.
+- The finding gives the gap in seconds when more than 1 second is missing. Strict marks any
+  such gap as damage. Lenient requires more than 30 seconds and at least 5 % missing. A
+  smaller gap that gets a finding is worth a look.
 - A decode shorter than the header is only worth a look when the integrity audit found the
   header's length wrong (Repair duration header fixes it).
 - A changed sensitivity judges the stored measurements again without decoding. The window shows

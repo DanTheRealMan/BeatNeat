@@ -52,7 +52,7 @@ class Song:
 SONGS = (
     Song("steady C major", (Section(120, "C major"),) * 3, 120, "C major"),
     Song("steady A minor", (Section(93, "A minor"),) * 3, 93, "A minor"),
-    Song("steady F# major", (Section(167, "F# major"),) * 3, 167, "F# major"),
+    Song("steady F# major", (Section(167, "F# major"),) * 3, 83.5, "F# major"),
     Song(
         "late tonal entry within each section",
         (Section(110, "C major", "drums_first"),) * 3,

@@ -115,10 +115,10 @@ sequence are in its [Data flow](developer-guide.md#data-flow) section.
 
 ### Processes and the writer
 
-- One process at a time writes a database: the desktop or an automation server (HTTP API or MCP)
-  that holds the [writer lease](#writer-lease). Every other process opens it read-only or waits.
-- Short-lived processes (a one-shot `beatneat automation call`, tests, maintenance scripts) take
-  no lease and are not guarded by it.
+- One process at a time holds the [writer lease](#writer-lease) for a database. The desktop,
+  HTTP API, MCP server and one-shot terminal changes all use it.
+- A [terminal call](automation/servers-clients-and-runs.md#terminal-calls) can send changes
+  to the verified local API writer for that database. The server enforces its usual checks.
 - The playback-only MCP server (`beatneat automation mcp --playback-only`) takes no lease, runs
   no migrations or recovery, and opens the database read-only.
 
@@ -212,8 +212,8 @@ it passes the isolated paths to the normal desktop bootstrap.
   plans. They verify the source and backup, stage the image and publish only to a vacant path.
   Undo retires the verified created file into managed recovery. If interrupted publication
   leaves ambiguous paths, recovery preserves the files for inspection.
-- Startup runs the packaged Alembic migrations to `0186_album_cover_groups`
-  (154 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
+- Startup runs the packaged Alembic migrations to `0188_audio_trim_findings`
+  (156 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
   interrupted and recovers incomplete artwork, file, batch and lossless-conversion transactions
   and their projections before the writable main window is built. A desktop that starts read-only
   leaves recovery to the lease holder.
@@ -949,7 +949,7 @@ Synchronous calls are unchanged.
   storage-paused runs once every volume answers again and the server accepts writes, when
   `operation_runs_resume_after_outage` is `automatic` (default).
 - Progress and items are written by one flusher thread in short transactions (at most twice a
-  second), never from the operation's own threads. In a one-shot `automation call`, a submitted
+  second), never from the operation's own threads. In an `automation call` without a server, a submitted
   run runs to its end before the call returns.
 
 | Limit | Value |

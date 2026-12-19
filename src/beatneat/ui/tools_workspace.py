@@ -62,6 +62,7 @@ from beatneat.ui.write_confirmation import WriteConfirmationSpec, confirm_write
 
 if TYPE_CHECKING:
     from beatneat.ui.audio_leveling_page import AudioLevelingPage
+    from beatneat.ui.audio_trim_page import AudioTrimPage
     from beatneat.ui.checkup_job import CheckupJob
     from beatneat.ui.format_conversion_page import FormatConversionPage
     from beatneat.ui.genres_page import GenresPage
@@ -83,12 +84,17 @@ class ToolsCallbacks:
     wrote: Callable[[str], None]
     # 0.8.10: open Duplicates, where the duplicate tools are (its More menu).
     open_duplicates: Callable[[], None] | None = None
+    open_activity: Callable[[], None] | None = None
     register_job: Callable[[WindowJob[QObject]], None] | None = None
     make_folder_art: Callable[[], ToolAdapter] = FolderArtworkTool
     review_past_removals: Callable[[], None] | None = None
     # 0.8.58: open the confidence model's refit preview (the check-up's refit finding).
     open_refit_preview: Callable[[], None] | None = None
     open_missing_covers: Callable[[], None] | None = None
+    # 0.9.1: Trim song starts and ends plays stretches of a song and shows its copies.
+    play_part: Callable[[Path, float, float], None] | None = None
+    stop_playback: Callable[[], None] | None = None
+    show_in_library: Callable[[Sequence[Path], str], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +133,11 @@ _LEVELING_RUN_STATE = ToolState(
     "not_started",
     "No saved result",
     "Audio leveling records measurement and apply progress in Operation runs.",
+)
+_TRIM_STATE = ToolState(
+    "not_started",
+    "No saved result",
+    "Open the tool to see the songs found at its last look.",
 )
 _TEMPO_KEY_RUN_STATE = ToolState(
     "not_started",
@@ -246,6 +257,7 @@ class ToolsWorkspace(QWidget):
         self._tool_forms: list[ToolFormPage] = []
         self._conversion_page: FormatConversionPage | None = None
         self._audio_leveling_page: AudioLevelingPage | None = None
+        self._audio_trim_page: AudioTrimPage | None = None
         self._tempo_key_page: TempoKeyPage | None = None
         self._mood_page: TempoKeyPage | None = None
         self._genres_page: GenresPage | None = None
@@ -609,6 +621,49 @@ class ToolsWorkspace(QWidget):
         )
         self._activate_job_page(self._audio_leveling_page, origin)
 
+    def show_audio_trim(
+        self,
+        paths: Sequence[Path],
+        settings: UserSettings,
+        *,
+        selection_count: int | None = None,
+    ) -> None:
+        """0.9.1: Trim song starts and ends, with the songs its last look found."""
+
+        from beatneat.ui.audio_trim_page import AudioTrimPage
+
+        if self._closed:
+            return
+        page = self._audio_trim_page
+        if page is None:
+            page = AudioTrimPage(
+                self._tool_service_factory,
+                confirm=self._confirm,
+                session_factory=self._session_factory,
+            )
+            page.back_requested.connect(self._back)
+            page.wrote.connect(lambda: self._wrote("audio_trim"))
+            callbacks = self._callbacks
+            for signal, callback in (
+                (page.play_requested, callbacks.play_part),
+                (page.stop_requested, callbacks.stop_playback),
+                (page.library_requested, callbacks.show_in_library),
+                (page.duplicates_requested, callbacks.open_duplicates),
+                (page.activity_requested, callbacks.open_activity),
+            ):
+                if callback is not None:
+                    signal.connect(callback)
+            self._audio_trim_page = page
+            self.pages.addWidget(page)
+            self.widgets_built.emit(page)
+        self._set_pending(None)
+        page.open_selection(paths, settings, selection_count=selection_count)
+        self._activate_job_page(page, None)
+
+    def show_trim_playback(self, message: str, active: bool) -> None:
+        if self._audio_trim_page is not None:
+            self._audio_trim_page.set_playback(message, active)
+
     def show_tempo_key(
         self,
         paths: Sequence[Path],
@@ -964,6 +1019,7 @@ class ToolsWorkspace(QWidget):
             for page in (
                 self._run_page,
                 self._genres_page,
+                self._audio_trim_page,
                 self._tempo_key_page,
                 self._mood_page,
                 *self._tool_forms,
@@ -1036,7 +1092,11 @@ class ToolsWorkspace(QWidget):
         known = {entry.key for group in TOOL_GROUPS for entry in group.tools}
         self._states = (
             {key: NO_HISTORY_STATE for key in known}
-            | {"audio_leveling": _LEVELING_RUN_STATE, "tempo_key": _TEMPO_KEY_RUN_STATE}
+            | {
+                "audio_leveling": _LEVELING_RUN_STATE,
+                "audio_trim": _TRIM_STATE,
+                "tempo_key": _TEMPO_KEY_RUN_STATE,
+            }
             | dict(states)
         )
         self._checkup.show_results(
@@ -1096,6 +1156,8 @@ class ToolsWorkspace(QWidget):
             self._conversion_page.shutdown()
         if self._audio_leveling_page is not None:
             self._audio_leveling_page.shutdown()
+        if self._audio_trim_page is not None:
+            self._audio_trim_page.shutdown()
         if self._tempo_key_page is not None:
             self._tempo_key_page.shutdown()
         if self._mood_page is not None:

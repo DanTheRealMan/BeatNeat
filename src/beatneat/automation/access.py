@@ -6,11 +6,15 @@ there was one full-access token. This module holds:
 
 * **Tokens.** The full-access token is ``--token``, else ``BEATNEAT_API_TOKEN``, else a stable
   generated token kept in the OS credential store (Windows Credential Manager through ``keyring``,
-  service ``mp3-cleaner``, user ``automation-api-token``), so clients survive restarts. A
+  service ``beatneat``, user ``automation-api-token``), so clients survive restarts. A
   playback-only token (user ``automation-api-playback-token``, or
   ``BEATNEAT_API_PLAYBACK_TOKEN``) is issued beside it when the setting
   ``automation_playback_token_enabled`` is on. A credential store that cannot be used leaves an
   ephemeral token for this server run (said so on stderr, never printing the token).
+* **One token for every program** (0.9.1). The token of 0.9.0 and earlier (service
+  ``mp3-cleaner``) is copied, never replaced by a new one. Of two servers that start at the same
+  moment without a token, one stores it and the other uses that one. A store that can't be read
+  may hold a token other programs use, so nothing is written to it then.
 * **Scopes.** ``full`` may call everything; ``playback`` only the operations in
   ``SCOPE_OPERATIONS["playback"]`` (play, stop, pause, resume, status, Plex track links, the
   readiness endpoints and the read-only status). A further scope is one more entry there.
@@ -39,11 +43,11 @@ from typing import Any, Final, Literal, Protocol
 from beatneat import __version__, data_folders, platform_paths
 from beatneat.config import UserSettings
 from beatneat.environment_names import environment_value
+from beatneat.providers import credential_entries
 
 type TokenScope = Literal["full", "playback"]
 type TokenSource = Literal["argument", "environment", "credential_store", "generated", "ephemeral"]
 
-KEYRING_SERVICE: Final = "mp3-cleaner"
 FULL_TOKEN_KEY: Final = "automation-api-token"
 PLAYBACK_TOKEN_KEY: Final = "automation-api-playback-token"
 TOKEN_ENVIRONMENT: Final = "BEATNEAT_API_TOKEN"
@@ -103,15 +107,11 @@ class KeyringTokenStore:
     """The OS credential store (Windows Credential Manager) through ``keyring``."""
 
     def get(self, key: str) -> str | None:
-        import keyring
-
-        value = keyring.get_password(KEYRING_SERVICE, key)
-        return value.strip() if value and value.strip() else None
+        value = credential_entries.read_entry(credential_entries.CREDENTIAL_SERVICE, key)
+        return value.strip() if value else None
 
     def set(self, key: str, value: str) -> None:
-        import keyring
-
-        keyring.set_password(KEYRING_SERVICE, key, value)
+        credential_entries.write_entry(credential_entries.CREDENTIAL_SERVICE, key, value)
 
 
 # Tests replace this factory; production uses the OS credential store.
@@ -148,6 +148,10 @@ class ApiTokens:
         }
 
 
+def _usable_token(value: str | None) -> str | None:
+    return value if value is not None and len(value) >= MINIMUM_TOKEN_LENGTH else None
+
+
 def generate_token() -> str:
     """A new random bearer token (256 bits, URL-safe)."""
 
@@ -173,26 +177,26 @@ def resolve_api_tokens(
             resolved_store = None
 
     def stored(key: str, label: str) -> tuple[str, TokenSource]:
-        if resolved_store is not None:
-            try:
-                existing = resolved_store.get(key)
-            except Exception:
-                existing = None
-                warnings.append(f"the credential store could not be read for the {label} token")
-            if existing is not None and len(existing) >= MINIMUM_TOKEN_LENGTH:
-                return existing, "credential_store"
+        if resolved_store is None:
+            warnings.append(f"no credential store; the {label} token lasts for this run")
+            return generate_token(), "ephemeral"
         token = generate_token()
-        if resolved_store is not None:
-            try:
-                resolved_store.set(key, token)
-            except Exception:
-                warnings.append(
-                    f"the credential store is unavailable; the {label} token lasts for this run"
-                )
-                return token, "ephemeral"
-            return token, "generated"
-        warnings.append(f"no credential store; the {label} token lasts for this run")
-        return token, "ephemeral"
+        try:
+            existing = _usable_token(resolved_store.get(key))
+            if existing is None:
+                with credential_entries.exclusive():
+                    # Another server may have stored its token since: both use that one.
+                    existing = _usable_token(resolved_store.get(key))
+                    if existing is None:
+                        resolved_store.set(key, token)
+                        return token, "generated"
+            return existing, "credential_store"
+        except Exception:
+            # A store that can't be read may hold the token other programs use: never replace it.
+            warnings.append(
+                f"the credential store is unavailable; the {label} token lasts for this run"
+            )
+            return token, "ephemeral"
 
     full_from_environment = (environment_value(TOKEN_ENVIRONMENT, environment=env) or "").strip()
     full: str

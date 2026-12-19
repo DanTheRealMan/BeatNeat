@@ -100,6 +100,23 @@ def _package(folder: Path, key: Ed25519PrivateKey, **manifest: Any) -> Any:
     return build_package(folder, key, manifest=manifest_text(**manifest))
 
 
+def test_a_key_of_an_earlier_version_is_used_copied_and_never_replaced(
+    keyring: FakeKeyring,
+) -> None:
+    made = SigningKeys(keyring).create("reviewer")
+    [(entry, stored)] = keyring.values.items()
+    assert entry == ("BeatNeat plugin signing", "reviewer-ed25519")
+    earlier = ("MP3 Cleaner plugin signing", "reviewer-ed25519")
+    keyring.values = {earlier: stored}
+
+    keys = SigningKeys(keyring)
+    with pytest.raises(SigningError, match="never replaced"):
+        keys.create("reviewer")
+    assert keys.export("reviewer") == made
+    assert set(keyring.values) == {entry, earlier}
+    assert keyring.values[entry] == keyring.values[earlier] == stored
+
+
 def test_a_key_is_made_once_in_the_keyring_and_only_its_public_half_leaves(
     keyring: FakeKeyring,
 ) -> None:

@@ -978,6 +978,7 @@ class FullAutoController(JobController):
         albums = preview["albums"] if isinstance(preview, dict) else []
         companions = preview["companions"] if isinstance(preview, dict) else preview
         playlist_holds = preview.get("playlist_holds", []) if isinstance(preview, dict) else []
+        cue_holds = preview.get("cue_sheet_holds", []) if isinstance(preview, dict) else []
         companion_groups = cast(list[dict[str, Any]], companions)
         rows = tuple(
             ChangeRow(Path(track).name, action, source, target)
@@ -1001,27 +1002,32 @@ class FullAutoController(JobController):
             for album in albums
             for move in album
         )
-        if not albums:
-            rows += tuple(
-                ChangeRow(Path(source).name, "Track location", source, target)
-                for source, target in dict.fromkeys(
-                    (group["path"], group["target_path"])
-                    for group in companion_groups
-                    if group.get("companions")
-                )
+        album_paths = {
+            (move["source"]["path"], move["target_path"]) for album in albums for move in album
+        }
+        rows += tuple(
+            ChangeRow(Path(source).name, "Track location", source, target)
+            for source, target in dict.fromkeys(
+                (group["path"], group["target_path"])
+                for group in companion_groups
+                if group.get("companions") or group.get("retains_album_companions")
             )
+            if (source, target) not in album_paths
+        )
         confirmed = confirm_write(
             self._window,
             WriteConfirmationSpec(
                 title=(
                     "Review Full Auto paths"
-                    if playlist_holds
+                    if playlist_holds or cue_holds
                     else "Review Full Auto album moves"
                     if albums
                     else "Review Full Auto companion moves"
                 ),
                 summary=(
-                    "Apply tracks listed below in Review so you can see the playlist changes."
+                    "Songs listed for cue sheets keep their paths. Tags can still change in place."
+                    if cue_holds
+                    else "Apply tracks listed below in Review so you can see the playlist changes."
                     if playlist_holds
                     else "Review the exact whole-album and companion paths before the move."
                     if albums
@@ -1035,9 +1041,11 @@ class FullAutoController(JobController):
                     if group.get("path_change_hold")
                 ),
                 extra_details="\n".join(
-                    f"{hold['path']} - {hold['reason']}" for hold in playlist_holds
+                    f"{hold['path']} - {hold['reason']}" for hold in (*playlist_holds, *cue_holds)
                 ),
-                extra_details_name="Tracks that need playlist Review",
+                extra_details_name="Paths held for Review"
+                if cue_holds
+                else "Tracks that need playlist Review",
                 steps=(
                     "Recheck the source files, companion contents and destination paths.",
                     "Back up and verify each confirmed companion the run moves or copies.",
@@ -1139,7 +1147,12 @@ class FullAutoController(JobController):
             self.durable.finished()
         else:
             self._forget_server_run()
-        held = int(result.get("media_server_review_count", 0))
+        companions = int(result.get("companion_review_count", 0))
+        held = (
+            int(result.get("media_server_review_count", 0))
+            + int(result.get("cue_sheet_hold_count", 0))
+            + companions
+        )
         self._window.status_label.setText(
             f"Full Auto Process completed · {applied:,} applied · {failed + held:,} need attention"
         )
@@ -1156,7 +1169,9 @@ class FullAutoController(JobController):
         # 0.8.4 (part B): the completion message (a run with failures keeps its warning too).
         self._window.shell.announce(
             f"Wrote {plural(applied, 'track')}.",
-            f"{failed + held:,} need attention in Review."
+            f"Run Full Auto again for {plural(companions, 'track')} to confirm new paths."
+            if companions
+            else f"{failed + held:,} need attention in Review."
             if failed or held
             else "Every write was verified.",
             view=self._window.shell.view_history("file"),

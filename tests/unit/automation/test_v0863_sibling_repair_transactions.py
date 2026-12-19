@@ -29,9 +29,8 @@ from tests.unit.automation.test_v0801_riff_wrapped_mp3 import REAL_VERIFY, SONG
 from tests.unit.automation.test_v0801_riff_wrapped_mp3 import _service as _riff_service
 
 from beatneat.audio import riff_mp3
+from beatneat.automation import media_repairs, recovery_transaction
 from beatneat.automation import mp2_in_mp3_operations as mp2_ops
-from beatneat.automation import recovery_transaction
-from beatneat.automation import riff_wrapped_mp3_operations as riff_ops
 from beatneat.automation.riff_wrapped_mp3_operations import RiffWrappedMp3Operations
 
 
@@ -92,6 +91,33 @@ def _after_event(monkeypatch: pytest.MonkeyPatch, operations: type, event: str, 
     monkeypatch.setattr(operations, "_append", append_then_act)
 
 
+STEPS = pytest.mark.parametrize("step", ["copy_to_backup", "take_off"])
+
+
+def _replaced_before(monkeypatch: pytest.MonkeyPatch, step: str, song: Path) -> list[bytes]:
+    """Another program replaces the song right before one file step."""
+
+    real, replaced = getattr(media_repairs, step), []
+
+    def replace_first(*args: Any, **kwargs: Any) -> Any:
+        replaced.append(_same_stat_replacement(song))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(media_repairs, step, replace_first)
+    return replaced
+
+
+def _crash_after_vacating(patch: pytest.MonkeyPatch, song: Path) -> None:
+    take_off = media_repairs.take_off
+
+    def stopping(swap: Any) -> None:
+        take_off(swap)
+        assert not song.exists()
+        raise _Crash
+
+    patch.setattr(media_repairs, "take_off", stopping)
+
+
 # ---- the MPEG Layer II conversion ---------------------------------------------------------------
 
 
@@ -142,21 +168,15 @@ def test_mp2_undo_never_displaces_the_mp3_when_the_original_copy_is_bad(
 
 
 @needs_lame
+@STEPS
 def test_mp2_move_refuses_a_replacement_after_the_last_outer_check(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
     song = _mp2_song(tmp_path)
-    original_move = mp2_ops._move_to_managed_recovery
-    replaced: list[bytes] = []
-
-    def replace_then_move(**options: Any) -> tuple[Path, str]:
-        if not replaced and options["source"] == song:
-            replaced.append(_same_stat_replacement(song))
-        return original_move(**options)
+    replaced = _replaced_before(monkeypatch, step, song)
 
     service = _mp2_service(tmp_path, [song])
     try:
-        monkeypatch.setattr(mp2_ops, "_move_to_managed_recovery", replace_then_move)
         outcome = _convert(service, song)
     finally:
         service.close()
@@ -164,6 +184,7 @@ def test_mp2_move_refuses_a_replacement_after_the_last_outer_check(
     assert replaced
     assert outcome["state"] == "FAILED"
     assert song.read_bytes() == replaced[0]
+    assert [path.name for path in song.parent.iterdir()] == [song.name]
 
 
 @needs_lame
@@ -172,19 +193,11 @@ def test_mp2_conversion_interrupted_after_vacating_is_undone_from_its_bound_copy
 ) -> None:
     song = _mp2_song(tmp_path)
     original = song.read_bytes()
-    original_move = mp2_ops._move_to_managed_recovery
-
-    def stop_after_vacating(**options: Any) -> tuple[Path, str]:
-        original_move(**options)
-        assert not song.exists()
-        raise _Crash
-
     service = _mp2_service(tmp_path, [song])
     try:
-        monkeypatch.setattr(mp2_ops, "_move_to_managed_recovery", stop_after_vacating)
-        with pytest.raises(_Crash):
+        with monkeypatch.context() as patch, pytest.raises(_Crash):
+            _crash_after_vacating(patch, song)
             _convert(service, song)
-        monkeypatch.setattr(mp2_ops, "_move_to_managed_recovery", original_move)
         (entry,) = service.invoke("library.mp2_in_mp3.journal", {})["entries"]
         assert entry["state"] == "STAGED"
         result = _mp2_undo(service, entry["id"])
@@ -206,7 +219,7 @@ def test_mp2_promotion_never_relies_on_rename_refusing_an_occupied_name(
     late = b"synthetic file delivered while the library name was vacant"
     service = _mp2_service(tmp_path, [song])
     try:
-        monkeypatch.setattr(mp2_ops, "os", _RenameReplaces(), raising=False)
+        monkeypatch.setattr(recovery_transaction, "os", _RenameReplaces())
         _after_event(
             monkeypatch,
             mp2_ops.Mp2InMp3Operations,
@@ -266,10 +279,15 @@ def test_mp2_folder_without_hard_links_is_refused_before_the_original_moves(
 
 
 @needs_lame
-def test_mp2_failed_undo_of_an_interrupted_conversion_is_reported(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("copy", ["intact", "corrupt"])
+def test_mp2_undo_of_an_interrupted_conversion_without_its_hidden_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, copy: str
 ) -> None:
+    """0.9.1: the hidden original beside the song is gone, so only the copy in the backup folder is
+    left. An intact one puts the original back; a corrupt one never takes the name."""
+
     song = _mp2_song(tmp_path)
+    original = song.read_bytes()
     service = _mp2_service(tmp_path, [song])
 
     def crash() -> None:
@@ -281,13 +299,20 @@ def test_mp2_failed_undo_of_an_interrupted_conversion_is_reported(
             _convert(service, song)
         (entry,) = service.invoke("library.mp2_in_mp3.journal", {})["entries"]
         assert entry["state"] == "ORIGINAL_RECOVERED"
-        _flip_last_byte(Path(entry["outcome"]["recovery_path"]))
+        if copy == "corrupt":
+            _flip_last_byte(Path(entry["outcome"]["recovery_path"]))
+        (hidden,) = song.parent.glob(".*.original.mp3")
+        hidden.unlink()
         result = _mp2_undo(service, entry["id"])
+        if copy == "intact":
+            assert result["state"] == "UNDONE" and song.read_bytes() == original
+            assert [path.name for path in song.parent.iterdir()] == [song.name]
+            return
+        assert result["state"] == "ORIGINAL_RECOVERED"
+        assert "does not hold the original's bytes" in result["error"]
+        assert not song.exists()  # no corrupt copy took the name
     finally:
         service.close()
-
-    assert result["state"] == "ORIGINAL_RECOVERED" and "recovery copy" in result["error"]
-    assert not song.exists()  # no corrupt copy took the name
 
 
 # ---- the RIFF-wrapped MP3 remux ------------------------------------------------------------------
@@ -347,36 +372,32 @@ def test_riff_rollback_never_leaves_a_corrupt_recovery_copy_at_the_name(
     service = _riff_service(tmp_path, [riff_song])
     riff = RiffWrappedMp3Operations(service)
 
-    def corrupt_then_refuse(_source: Any, _target: Any) -> None:
+    def corrupt_then_refuse(_swap: Any) -> None:
         (copy,) = (path for path in (tmp_path / "backups").rglob(SONG) if path.is_file())
         _flip_last_byte(copy)
         raise OSError("the share refused the rename")
 
+    original = riff_song.read_bytes()
     try:
-        monkeypatch.setattr(riff_ops, "_publish_without_replace", corrupt_then_refuse)
+        monkeypatch.setattr(media_repairs, "put_in_place", corrupt_then_refuse)
         outcome = _remux(riff, riff_song)
     finally:
         service.close()
 
-    assert outcome["state"] == "ORIGINAL_RECOVERED" and outcome["restored"] is False
-    assert not riff_song.exists()  # no corrupt copy took the name
+    # 0.9.1: the original never left the folder, so it goes back without the copy.
+    assert outcome["state"] == "FAILED" and outcome["restored"] is True
+    assert riff_song.read_bytes() == original
 
 
+@STEPS
 def test_riff_move_refuses_a_replacement_after_the_last_outer_check(
-    tmp_path: Path, riff_song: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, riff_song: Path, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
-    original_move = riff_ops._move_to_managed_recovery
-    replaced: list[bytes] = []
-
-    def replace_then_move(**options: Any) -> tuple[Path, str]:
-        if not replaced and options["source"] == riff_song:
-            replaced.append(_same_stat_replacement(riff_song))
-        return original_move(**options)
+    replaced = _replaced_before(monkeypatch, step, riff_song)
 
     service = _riff_service(tmp_path, [riff_song])
     riff = RiffWrappedMp3Operations(service)
     try:
-        monkeypatch.setattr(riff_ops, "_move_to_managed_recovery", replace_then_move)
         outcome = _remux(riff, riff_song)
     finally:
         service.close()
@@ -384,26 +405,19 @@ def test_riff_move_refuses_a_replacement_after_the_last_outer_check(
     assert replaced
     assert outcome["state"] == "FAILED"
     assert riff_song.read_bytes() == replaced[0]
+    assert [path.name for path in riff_song.parent.iterdir()] == [riff_song.name]
 
 
 def test_riff_remux_interrupted_after_vacating_is_undone_from_its_bound_copy(
     tmp_path: Path, riff_song: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     original = riff_song.read_bytes()
-    original_move = riff_ops._move_to_managed_recovery
-
-    def stop_after_vacating(**options: Any) -> tuple[Path, str]:
-        original_move(**options)
-        assert not riff_song.exists()
-        raise _Crash
-
     service = _riff_service(tmp_path, [riff_song])
     riff = RiffWrappedMp3Operations(service)
     try:
-        monkeypatch.setattr(riff_ops, "_move_to_managed_recovery", stop_after_vacating)
-        with pytest.raises(_Crash):
+        with monkeypatch.context() as patch, pytest.raises(_Crash):
+            _crash_after_vacating(patch, riff_song)
             _remux(riff, riff_song)
-        monkeypatch.setattr(riff_ops, "_move_to_managed_recovery", original_move)
         (entry,) = riff.journal()["entries"]
         assert entry["state"] == "STAGED"
         (result,) = riff.undo(repair_ids=[entry["id"]])["results"]

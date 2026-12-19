@@ -47,12 +47,14 @@ Not drawn, because they stand alone: [`riff_mp3_repair_events`](#riff_mp3_repair
 
 ## `audio_repair_events`
 
-One row per step of a lossless audio repair: a corrected MP3 duration header, a rebuilt FLAC, or a file's audio taken from a better backup copy under its own tags. Each repaired file is one entry of several events, from `STARTED` to `REPAIRED` or `FAILED`, and an Undo adds `UNDONE`.
+One row per step of a lossless audio repair: a corrected MP3 duration header, a rebuilt FLAC, a file's audio taken from a better backup copy under its own tags, or a trim of a song's start and end. Each repaired file is one entry of several events, from `STARTED` to `REPAIRED` or `FAILED`, and an Undo adds `UNDONE`.
 
 - Append-only: triggers refuse every update and delete, and an insert that skips a number, changes the entry's run or path, or makes a step the repair does not allow.
-- The repaired copy is written and verified beside the original first; the original then moves to managed recovery, byte-verified, and is never deleted.
-- When the repaired file cannot take the name and the original cannot go back either (another file holds the name), a second `ORIGINAL_RECOVERED` says why in plain words. The entry stays open, and Undo puts the original back once the name is free.
-- Undo puts the original back and moves the repaired file, unchanged since, to managed recovery. A failed Undo can be tried again.
+- The repaired copy is written and verified beside the original first. The original is then copied to the backup folder, byte-verified, and keeps a hidden name beside its place until the repaired file is there.
+- An entry ends only when the original or the repaired file was seen, byte for byte. Until then another `ORIGINAL_RECOVERED` says in plain words why not, and each start looks again.
+- Undo puts the original back and keeps a copy of the repaired file in the backup folder. A failed Undo can be tried again.
+- An Undo first writes an `UNDO_FAILED` that says it only began, so that the next start can finish it.
+- An entry names the program that works on it. While that program works, no other one finishes or closes the entry.
 
 | | |
 |---|---|
@@ -67,7 +69,7 @@ One row per step of a lossless audio repair: a corrected MP3 duration header, a 
 | `sequence` | `INTEGER` | yes | The event's number in the whole journal, rising with every event; it orders the events of all repairs. *Primary key.* |
 | `repair_id` | `VARCHAR(32)` | yes | The repair's id (32 hexadecimal characters), shared by every event of one file's repair and its Undo. |
 | `event_index` | `INTEGER` | yes | The event's position within its repair: 1, 2, 3 with no gaps. The first event is always `STARTED`. |
-| `event_type` | `VARCHAR(24)` | yes | The step: `STARTED` (the intent, with the source's size, time and SHA-256), `STAGED` (the repaired copy written beside the original and verified), `ORIGINAL_RECOVERED` (the original in managed recovery, byte-verified; a second one says why it stays there), `REPAIRED` (the repaired file has the name), `FAILED` (nothing changed; a moved original was put back), `UNDONE` (the original is back) or `UNDO_FAILED` (the Undo failed and can be tried again). *Allowed: `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `REPAIRED`, `FAILED`, `UNDONE`, `UNDO_FAILED`.* |
+| `event_type` | `VARCHAR(24)` | yes | The step: `STARTED` (the intent, with the source's size, time and SHA-256), `STAGED` (the repaired copy written beside the original and verified), `ORIGINAL_RECOVERED` (the original is in the backup folder, byte-verified; another one says why the entry is still open), `REPAIRED` (the repaired file has the name), `FAILED` (the original is at its place), `UNDONE` (the original is back) or `UNDO_FAILED` (the Undo failed and can be tried again). *Allowed: `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `REPAIRED`, `FAILED`, `UNDONE`, `UNDO_FAILED`.* |
 | `run_id` | `VARCHAR(32)` | yes | The operation run that made the repair (32 hexadecimal characters); every event of one repair has the same run. |
 | `source_path` | `TEXT` | yes | The file's full path when the repair started; the same for every event of the repair. |
 | `payload_document` | `TEXT` (JSON) | yes | The event's message and details, as a JSON object. |
@@ -78,18 +80,31 @@ One row per step of a lossless audio repair: a corrected MP3 duration header, a 
 | Field | Meaning |
 |---|---|
 | `message` | A short sentence for History, at most 4,096 characters. |
-| `details.kind` | On `STARTED`: `duration_header` (a corrected MP3 length header), `flac_rebuild` (a FLAC decoded and encoded again) or `backup_replacement` (the audio of a better backup copy). |
+| `details.kind` | On `STARTED`: `duration_header` (a corrected MP3 length header), `flac_rebuild` (a FLAC decoded and encoded again), `backup_replacement` (the audio of a better backup copy), `mp4_container` (a corrected container size) or `edge_trim` (a song's start or end cut off; `details.plan.request` holds the cut). |
+| `details.library_before` | On `STARTED`, and on the `UNDO_FAILED` of an Undo that only began: the Library row's fingerprint, research run and Review state before the change. The Undo of a trim or of audio from a backup copy gives them back, and so does a start that updates the Library late. |
+| `details.library_behind` | True when the file is right and only the Library could not be updated. The next start does that and closes the entry. |
+| `details.taken_off` | On the `UNDO_FAILED` of an Undo that only began: true once the repaired file had left its place. |
+| `details.looked` | What the last start read while the entry stayed open: each file's drive, number, size, time and SHA-256. A file that is the same is not read again. |
+| `details.recorded_snapshot` | On `STARTED`: the size and time the Library had recorded for the file. When they are not the file's own, the Library's decisions were given for other bytes. |
+| `details.place` | Where the song was when its file was replaced; on `REPAIRED` and `UNDONE` only when that is not the entry's path. |
+| `details.aside_path` | The hidden name the song's own file has beside its place while it is replaced. Once the new file is in the place it ends in `.replaced` and the suffix instead. |
+| `details.left_behind` | Hidden files that could not go when their work was done, such as one that another program held open, each with its `path`, its `sha256` and the backup `copy` that must be there first. Each start removes them. |
+| `details.undo_began` | On `UNDO_FAILED`: true when the Undo had only begun. `details.restore_path` is the original's hidden copy beside the song, `details.parked_path` the repaired file's copy in the backup folder, and `details.repaired_snapshot` the repaired file's size and time. |
+| `details.forward` | On `UNDO_FAILED`: the finished step that the Undo started from, as `state` and `details`. |
+| `details.program` | On `STARTED`, and on the `UNDO_FAILED` of an Undo that only began: the program that works on the entry, as its computer, process number, process start and writer lease. |
 | `details.size_bytes` | On `STARTED`, the source's size in bytes; on `REPAIRED`, the repaired file's. |
 | `details.modified_time_ns` | On `STARTED`, the source's modification time in nanoseconds since 1970. |
 | `details.sha256` | On `STARTED`, the SHA-256 of the source's bytes; on `REPAIRED`, of the repaired file's. |
 | `details.plan` | On `STARTED`, the previewed plan for this file. |
 | `details.recovery_root` | On `STARTED`, the managed recovery folder for this kind of repair. |
 | `details.staged_path` | The repaired copy's hidden name beside the original, with `details.staged_sha256` and `details.staged_size_bytes`. |
-| `details.recovery_path` | Where the original is in managed recovery, with `details.recovery_sha256`, its verified SHA-256. |
+| `details.recovery_path` | Where the original's copy is in the backup folder, with `details.recovery_sha256`, its verified SHA-256. |
 | `details.original_sha256` | On `REPAIRED`, the SHA-256 the original had. |
-| `details.registration` | On `REPAIRED`, how the Library row was updated: the track keeps its row, evidence and decisions, and its facts and fingerprint are read again. |
-| `details.code` | On `FAILED`, why: for example `source_changed` (the file changed after the preview) or `verification_failed`. |
-| `details.kept_in_recovery` | On the second `ORIGINAL_RECOVERED`, why the original stays in recovery: `name_taken` (another file holds the name) or `restore_failed` (it could not be put back at its free name). `details.problem` holds the technical words and `details.rollback` what the put-back attempt found. |
+| `details.registration` | On `REPAIRED`, how the Library row was updated: the track keeps its row, evidence and decisions, and its facts and fingerprint are read again. `retry_at_start` is true when the Library could not be written. |
+| `details.code` | On `FAILED`, why: for example `source_changed` (the file changed after the preview or during the repair), `verification_failed`, `promotion_failed` (a step failed) or `interrupted` (the program stopped). |
+| `details.restored` | On `FAILED`, whether the original had left its place and went back. |
+| `details.problem` | On another `ORIGINAL_RECOVERED` and on `UNDO_FAILED`, the reason in plain words. |
+| `details.kept_in_recovery` | Until 0.9.0, on the second `ORIGINAL_RECOVERED`: `name_taken` (another file holds the name) or `restore_failed` (the original could not be put back at its free name). |
 | `details.restored_path` | On `UNDONE`, the path the original was restored to, with `details.restored_sha256`. |
 
 **Keys, indexes and triggers**
@@ -156,8 +171,8 @@ One row per truncated final frame repair: an MP3 whose last MPEG frame was cut s
 
 One row per step of repairing an MP3 whose audio sits inside a RIFF/WAVE container (a WAV wrapper) under an `.mp3` name, which players and ffmpeg refuse. The repair copies the ID3 tags and the MPEG frames byte for byte into a plain MP3, with no re-encoding. It is offered when **Damaged sources: RIFF-wrapped MP3s** allows it.
 
-- Append-only, with the same steps and guards as the audio repair journal: `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `REPAIRED`, or `FAILED`; Undo adds `UNDONE` or `UNDO_FAILED`. A second `ORIGINAL_RECOVERED` says why an original stays in recovery.
-- The staged MP3 must have the same frame count, duration, frame bytes and tags as the wrapped stream, and decode cleanly, before the original moves to managed recovery.
+- Append-only, with the same steps and guards as the audio repair journal: `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `REPAIRED`, or `FAILED`; Undo adds `UNDONE` or `UNDO_FAILED`. Another `ORIGINAL_RECOVERED` says why the entry is still open. An entry ends on the same proof, and an Undo begins in the same way.
+- The staged MP3 must have the same frame count, duration, frame bytes and tags as the wrapped stream, and decode cleanly, before the original leaves its place.
 
 | | |
 |---|---|
@@ -172,7 +187,7 @@ One row per step of repairing an MP3 whose audio sits inside a RIFF/WAVE contain
 | `sequence` | `INTEGER` | yes | The event's number in the whole journal, rising with every event. *Primary key.* |
 | `repair_id` | `VARCHAR(32)` | yes | The repair's id (32 hexadecimal characters), shared by every event of one file's repair and its Undo. |
 | `event_index` | `INTEGER` | yes | The event's position within its repair: 1, 2, 3 with no gaps, starting with `STARTED`. |
-| `event_type` | `VARCHAR(24)` | yes | The step: `STARTED` (the intent, with the source's identity and layout), `STAGED` (the plain MP3 written beside it and checked), `ORIGINAL_RECOVERED` (the original in managed recovery), `REPAIRED` (the plain MP3 has the name), `FAILED` (nothing changed), `UNDONE` or `UNDO_FAILED` (can be tried again). *Allowed: `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `REPAIRED`, `FAILED`, `UNDONE`, `UNDO_FAILED`.* |
+| `event_type` | `VARCHAR(24)` | yes | The step: `STARTED` (the intent, with the source's identity and layout), `STAGED` (the plain MP3 written beside it and checked), `ORIGINAL_RECOVERED` (the original is in the backup folder), `REPAIRED` (the plain MP3 has the name), `FAILED` (the original is at its place), `UNDONE` or `UNDO_FAILED` (can be tried again). *Allowed: `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `REPAIRED`, `FAILED`, `UNDONE`, `UNDO_FAILED`.* |
 | `run_id` | `VARCHAR(32)` | yes | The operation run that made the repair (32 hexadecimal characters). |
 | `source_path` | `TEXT` | yes | The file's full path when the repair started; the same for every event of the repair. |
 | `payload_document` | `TEXT` (JSON) | yes | The event's message and details, as a JSON object. |
@@ -190,7 +205,7 @@ One row per step of repairing an MP3 whose audio sits inside a RIFF/WAVE contain
 | `details.tags` | On `STARTED`, the tags the file carries, which the plain MP3 must keep. |
 | `details.recovery_root` | On `STARTED`, the managed recovery folder for these repairs. |
 | `details.staged_path` | The plain MP3's hidden name beside the original, with its SHA-256. |
-| `details.recovery_path` | Where the original is in managed recovery, with its verified SHA-256. |
+| `details.recovery_path` | Where the original's copy is in the backup folder, with its verified SHA-256. The other file names are those of [`audio_repair_events`](#audio_repair_events). |
 | `details.registration` | On `REPAIRED`, how the Library row was updated; the track keeps its row and decisions. |
 
 **Keys, indexes and triggers**
@@ -206,7 +221,7 @@ One row per step of repairing an MP3 whose audio sits inside a RIFF/WAVE contain
 
 One row per step of fixing an MPEG Layer II file that has an `.mp3` name, which the MP3 tag writer refuses. As **MPEG Layer II under .mp3** says, the file is converted to a real MP3 (Layer III) or, when that cannot be done, renamed to `.mp2`.
 
-- Append-only, with transition guards. A conversion goes `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `CONVERTED`; a rename goes `STARTED`, `RENAMED`. Either may end in `FAILED`, and Undo adds `UNDONE` or `UNDO_FAILED`. A second `ORIGINAL_RECOVERED` says why an original stays in recovery.
+- Append-only, with transition guards. A conversion goes `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `CONVERTED`; a rename goes `STARTED`, `RENAMED`. Either may end in `FAILED`, and Undo adds `UNDONE` or `UNDO_FAILED`. Another `ORIGINAL_RECOVERED` says why the entry is still open. An entry ends on the same proof, and an Undo begins in the same way.
 - A rename is carried out by the file rename transaction, with its own journal entry, backup and playlist carry; this journal names that entry.
 
 | | |
@@ -222,7 +237,7 @@ One row per step of fixing an MPEG Layer II file that has an `.mp3` name, which 
 | `sequence` | `INTEGER` | yes | The event's number in the whole journal, rising with every event. *Primary key.* |
 | `conversion_id` | `VARCHAR(32)` | yes | The fix's id (32 hexadecimal characters), shared by every event of one file's conversion or rename and its Undo. |
 | `event_index` | `INTEGER` | yes | The event's position within its fix: 1, 2, 3 with no gaps, starting with `STARTED`. |
-| `event_type` | `VARCHAR(24)` | yes | The step: `STARTED`, `STAGED` (the Layer III copy encoded beside the file, with the same tag frames, and checked), `ORIGINAL_RECOVERED` (the original in managed recovery), `CONVERTED` (the MP3 has the name), `RENAMED` (the file was renamed to `.mp2` instead), `FAILED` (nothing changed), `UNDONE` or `UNDO_FAILED` (can be tried again). *Allowed: `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `CONVERTED`, `RENAMED`, `FAILED`, `UNDONE`, `UNDO_FAILED`.* |
+| `event_type` | `VARCHAR(24)` | yes | The step: `STARTED`, `STAGED` (the Layer III copy encoded beside the file, with the same tag frames, and checked), `ORIGINAL_RECOVERED` (the original is in the backup folder), `CONVERTED` (the MP3 has the name), `RENAMED` (the file was renamed to `.mp2` instead), `FAILED` (the original is at its place), `UNDONE` or `UNDO_FAILED` (can be tried again). *Allowed: `STARTED`, `STAGED`, `ORIGINAL_RECOVERED`, `CONVERTED`, `RENAMED`, `FAILED`, `UNDONE`, `UNDO_FAILED`.* |
 | `run_id` | `VARCHAR(32)` | yes | The operation run that made the fix (32 hexadecimal characters). |
 | `source_path` | `TEXT` | yes | The file's full path when the fix started; the same for every event of the fix. |
 | `payload_document` | `TEXT` (JSON) | yes | The event's message and details, as a JSON object. |
@@ -239,7 +254,7 @@ One row per step of fixing an MPEG Layer II file that has an `.mp3` name, which 
 | `details.layer3` | On `STARTED`, the planned MP3 encoding, such as its bit rate; empty for a rename. |
 | `details.rename_target` | On `STARTED`, the `.mp2` name a rename gives the file. |
 | `details.recovery_root` | On `STARTED`, the managed recovery folder for these conversions. |
-| `details.recovery_path` | Where the original is in managed recovery, with its verified SHA-256. |
+| `details.recovery_path` | Where the original's copy is in the backup folder, with its verified SHA-256. The other file names are those of [`audio_repair_events`](#audio_repair_events). |
 | `details.filename_operation_id` | On `RENAMED`, the file rename transaction's entry that renamed the file, with `details.fallback_reason` when a conversion was not possible. |
 | `details.registration` | On `CONVERTED`, how the Library row was updated; the track keeps its row, path and decisions. |
 

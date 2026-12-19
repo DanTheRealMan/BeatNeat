@@ -5,9 +5,9 @@
 | Capability | Current behavior |
 |---|---|
 | Library check-up | Derived counts and dirty ID ranges are transactional with the inventory and fingerprints. Downgrading discards these counts. |
-| Schema | SQLite with 154 Alembic revisions to `0186_album_cover_groups` and plain SQL CHECK constraints. Database triggers guard append-only History and the custom-column export generation. |
+| Schema | SQLite with 156 Alembic revisions to `0188_audio_trim_findings` and plain SQL CHECK constraints. Database triggers guard append-only History and the custom-column export generation. |
 | SQLite library | The bundled pysqlite3 is the single SQLite library, with Python's own as a self-tested fallback (`sqlite_library`, `system.sqlite_status`, `system.sqlite_update_check`) |
-| Writer lease | One writer process at a time (90 s lease renewed every 20 s); others run read-only |
+| Writer lease | One writer at a time, including a one-shot terminal change. A local writer keeps its place through sleep. |
 | Backup and restore | `maintenance.database.backup`, `.preview_restore` and `.restore` with verified, staged, atomic promotion |
 | Retention | `maintenance.database.preview_prune` / `.prune` thin superseded research runs and expired cache |
 | Compaction | `maintenance.database.compact` writes a verified `VACUUM INTO` copy, or (`at_next_start`) schedules the compaction the next start applies while nothing else has the file open: copy, check, swap, previous file kept |
@@ -80,9 +80,9 @@
 - **Bundled SQLite.** A release monitor and a staged, verified, reversible update
   (`sqlite_auto_update`: `automatic`, `notify`, `off`); `scripts/check_sqlite_package.py` checks the
   bundled package.
-- **Writer lease** (90 s TTL, renewed every 20 s). A second server runs read-only and names the
-  holder; a server takes the lease at once when the recorded holder process no longer exists on this
-  computer; short-lived processes are unaffected. Server startup recovery never runs while the
+- **Writer lease** (renewed every 20 s). A second server runs read-only and names the holder.
+  It waits for a local writer to let go or exit, even after a long sleep. Remote and older
+  leases expire after 90 seconds. Server startup recovery never runs while the
   server is read-only, and a recovery error never stops the server. A due schema upgrade is
   refused while another live process holds the lease (0.8.37, `MigrationRefusedError`): the
   desktop says so and exits, the terminal and the servers print it and exit 2, and nothing is

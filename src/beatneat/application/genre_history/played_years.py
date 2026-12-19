@@ -73,6 +73,7 @@ from beatneat.domain.genre_marks import (
     GenreMark,
     PlaysRule,
     YearSpan,
+    figure_mark,
 )
 
 
@@ -99,7 +100,7 @@ class PlayedYearRow:
     track_share: float
     track_count: int
     undated: float
-    mark: GenreMark
+    mark: GenreMark | None
     undated_mark: GenreMark | None = None
     undated_ids: tuple[int, ...] = ()
 
@@ -222,7 +223,13 @@ def _source_plays(
     return found, tuple(infos)
 
 
-def _account(sources: Sequence[PlaysSource]) -> str | None:
+def since_of(sources: Sequence[PlaysSource]) -> int | None:
+    """The first moment whose plays count (Unix seconds), or None for all time."""
+
+    return next((source.since for source in sources if isinstance(source, PlexPlays)), None)
+
+
+def account_of(sources: Sequence[PlaysSource]) -> str | None:
     """Whose Plex plays the figure counts (None: everyone)."""
 
     for source in sources:
@@ -347,7 +354,7 @@ def _count_index(cube: GenreCube, sources: Sequence[PlaysSource]) -> PlayedIndex
         tracks,
         infos,
         next((source for source in order if source in dated), None),
-        _account(sources),
+        account_of(sources),
         failed or any(info.unreadable for info in infos),
         source_values=source_plays,
     )
@@ -422,7 +429,7 @@ def played_mark(
     period: str,
     account: str | None,
     since: int | None = None,
-) -> GenreMark:
+) -> GenreMark | None:
     """The mark of one bar: ``key``'s plays in ``period`` (a year, or ``UNKNOWN_PERIOD``
     for the plays without a date); with the range of the tracks' own years the figure was
     counted in (the plays without a date too: their tracks are of that range)."""
@@ -440,7 +447,7 @@ def played_mark(
             plays=plays_rule(cube),
             **rules,
         )
-    return GenreMark(
+    return figure_mark(
         "played",
         family=family,
         genre=key,
@@ -468,7 +475,7 @@ def played_by_year(
         raise ValueError("A range of the tracks' own years comes as their cube.")
     index = played_index(cube, plays_sources)
     account = index.account
-    since = next((s.since for s in plays_sources if isinstance(s, PlexPlays)), None)
+    since = since_of(plays_sources)
     combine = cube.rules.plays
     owned: dict[str, float] = defaultdict(float)
     counts: Counter[str] = Counter()

@@ -259,12 +259,10 @@ open receipt with its Undo, and a rolled-back one as stopped. Library history co
 receipt but a rolled-back one.
 
 **`ORIGINAL_RECOVERED` after itself** in `audio_repair_events`, `mp2_container_events` and
-`riff_mp3_repair_events` (`media_repair_journal.KEPT_IN_RECOVERY`). A promotion that cannot take
-the name and cannot put the original back journals why
-(`recovery_transaction.journal_kept_after_promotion`): the message in plain words, and in the
-details `kept_in_recovery` (`name_taken` or `restore_failed`), `problem`, `rollback` and the same
-recovery and staged copies Undo reads. The three insert guards are made again with the new
-transition; nothing else in them changes.
+`riff_mp3_repair_events` (`media_repair_journal.KEPT_IN_RECOVERY`). A repair that stopped and cannot
+be settled yet journals why (`MediaRepairs._stays_open`): the message in plain words, `problem`, and
+the same files Undo reads. Until 0.9.0 the details also had `kept_in_recovery` and `rollback`. The
+three insert guards are made again with the new transition; nothing else in them changes.
 
 - **A retry completes:** a column is added only when missing; the index and each guard are dropped
   if present and made again.
@@ -721,6 +719,8 @@ Tests: `tests/unit/db/test_v0794_*.py`.
     its bytes.
   - Desktop: `ui/audio_tools_controller.py` (job `lossless_repair`) and `ui/lossless_repair_flow.py`
     (the confirmation and outcome words); Activity rows from `activity_feed._lossless_repair_entries`.
+    `db/trim_runs.py` reads the newest 200 trims by run and only each song's newest event; a trim of
+    several songs is one row (`_trim_run_entry`), kept in the process until its run has a new event.
 - `db/plex_repair_journal.py` (`RepairJournal`, `JournalEntry`, `NewJournalEvent`,
   `validate_hex_id`, `PLEX_POSTER_REPAIR_SPEC`) and `db/media_repair_journal.py`
   (`RIFF_MP3_REPAIR_SPEC`) describe each journal's events and transitions; migration

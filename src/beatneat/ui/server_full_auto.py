@@ -26,6 +26,12 @@ from beatneat.automation.desktop_server import (
 from beatneat.db.inventory_scope import normalize_path
 
 EXECUTE = "library.full_auto.execute"
+_SEGMENT_LISTS: Final = {
+    "items",
+    "album_undo_groups",
+    "companion_review_paths",
+    "cue_sheet_hold_paths",
+}
 # Why a paused Full Auto run can no longer continue from this window, by its status now.
 NOT_PAUSED: Final = {
     "completed": "it finished on the automation server meanwhile",
@@ -153,7 +159,7 @@ class ServerFullAuto:
         for key, previous in self._partial_summary.items():
             if key == "count" or key.endswith("_count"):
                 summary[key] = previous + int(result.get(key, 0))
-            elif key in {"items", "album_undo_groups"}:
+            elif key in _SEGMENT_LISTS:
                 summary[key] = [*previous, *result.get(key, ())]
         if self._partial_summary and (count := summary.get("media_server_review_count")):
             summary.update(
@@ -171,7 +177,7 @@ class ServerFullAuto:
                 for key, value in summary.items()
                 if ((key == "count" or key.endswith("_count")) and type(value) is int)
                 or (
-                    key in {"items", "album_undo_groups", "media_server_review_servers"}
+                    (key in _SEGMENT_LISTS or key == "media_server_review_servers")
                     and isinstance(value, list)
                 )
             }

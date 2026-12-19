@@ -105,24 +105,25 @@ def test_bytes_before_the_first_frame_are_left_out(tmp_path: Path) -> None:
 
 
 @needs_lame
-def test_a_wrong_tlen_is_set_to_the_decoded_length(tmp_path: Path) -> None:
+def test_a_long_tlen_alone_is_a_warning_not_a_repeated_tag_rewrite(tmp_path: Path) -> None:
     source = fx.tlen_mp3(tmp_path / "tlen.mp3")
     data = source.read_bytes()
     layout = mhr.read_layout(data)
     assert layout is not None and layout.tlen is not None
     assert layout.tlen.milliseconds == 999_999
     diagnosis = mhr.diagnose(layout, mhr.reader_view(data), decoded_seconds=layout.seconds)
-    assert "tlen_wrong" in diagnosis.problems
+    assert not diagnosis.problems
+    assert "May be missing audio" in " ".join(diagnosis.messages())
     rebuilt = mhr.rebuild(data, layout, decoded_seconds=layout.seconds)
     target = tmp_path / "repaired.mp3"
     target.write_bytes(rebuilt.data)
 
     assert rebuilt.tlen_before_ms == 999_999
-    assert rebuilt.tlen_after_ms == round(layout.seconds * 1000)
+    assert rebuilt.tlen_after_ms == 999_999
     after = mhr.read_layout(target.read_bytes())
     assert after is not None and after.tlen is not None
-    assert after.tlen.milliseconds == round(layout.seconds * 1000)
-    _same_tags(source, target, "key:ID3:TLEN")
+    assert after.tlen.milliseconds == 999_999
+    _same_tags(source, target)
     assert fx.decode(source)[0] == fx.decode(target)[0]
 
 

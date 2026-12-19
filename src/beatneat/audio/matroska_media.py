@@ -900,15 +900,19 @@ def snapshot_items(file: MatroskaFile) -> list[tuple[str, str, str | None]]:
 # -- reading for the Library --------------------------------------------------------------------
 
 
-def _technical(file: MatroskaFile) -> TechnicalMetadata:
-    track = file.main_audio
-    seconds = None
-    duration = file.info.duration
+def _duration_seconds(info: Info) -> float | None:
+    duration = info.duration
     # An infinite or not-a-number Duration (a damaged Info) is an unknown length.
     if duration is not None and math.isfinite(duration) and duration > 0:
-        seconds = duration * file.info.timestamp_scale / 1_000_000_000
-        if not math.isfinite(seconds):
-            seconds = None
+        seconds = duration * info.timestamp_scale / 1_000_000_000
+        if math.isfinite(seconds):
+            return seconds
+    return None
+
+
+def _technical(file: MatroskaFile) -> TechnicalMetadata:
+    track = file.main_audio
+    seconds = _duration_seconds(file.info)
     audio_bytes = file.layout.cluster_bytes
     bitrate = round(audio_bytes * 8 / seconds) if seconds and audio_bytes else None
     rate = None if track is None or not track.sample_rate else round(track.sample_rate)
@@ -1894,6 +1898,47 @@ def header_facts(path: Path) -> HeaderFacts:
         else None,
         replaygain=any("REPLAYGAIN" in name.upper() for name, _text in tag_pairs(file)),
     )
+
+
+def truncated_duration(path: Path) -> float | None:
+    """For a decode only. Recover Info and Tracks before the first Cluster of a short copy.
+
+    Duration belongs to the whole Segment. Only use it for a single audio track, and only
+    from complete elements (including their CRC checks). Never return a writable layout.
+    """
+
+    with path.open("rb") as stream:
+        limit = min(path.stat().st_size, 1024 * 1024)
+        _, reader, _, segment, _ = ml.read_segment_header(stream, limit)
+        if segment.size is not None:
+            limit = min(limit, segment.end)
+        position = segment.data_start
+        stored: dict[int, bytes] = {}
+        for _ in range(64):
+            item = reader.header(position, limit)
+            if item.id == ml.CLUSTER:
+                break
+            if item.size is None or item.end > limit:
+                return None
+            if item.id in {ml.INFO, ml.TRACKS}:
+                if item.id in stored:
+                    return None
+                element = ml.TopElement(item.id, item.start, item.data_start, item.end)
+                stored[item.id] = ml.read_element(stream, element, limit)
+            position = item.end
+        else:
+            return None
+    if ml.INFO not in stored or ml.TRACKS not in stored:
+        return None
+    tracks = [
+        _parse_track(part)
+        for part_id, part in ml.child_parts(stored[ml.TRACKS])
+        if part_id == ml.TRACK_ENTRY
+    ]
+    if len(tracks) != 1 or tracks[0].kind != _AUDIO:
+        return None
+    seconds = _duration_seconds(_parse_info(stored[ml.INFO]))
+    return round(seconds, 3) if seconds else None
 
 
 def matroska_lossless(path: str | PathLike[str]) -> bool:

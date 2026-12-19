@@ -35,8 +35,9 @@ _PLAYED: Final = (
     "mark is a mark by the year played (`select` counts its tracks again from the plays)"
 )
 _MARKS: Final = (
-    "Each mark carries a `mark` (its kind and fields, and the `facet` the Library's drill-down "
-    "takes) and the exact `tracks` it opens: `analytics.genres.select` lists them."
+    "Pass a `mark` to `analytics.genres.select` to list its exact tracks. It includes a "
+    "`facet` for Library. If the full genre names do not fit, the count stays and `mark` "
+    "is null. Skip null marks."
 )
 _LIMITS: Final = (
     "Limits: one shared read of the Library's tracks (about 1.5 s for 150,000 tracks), "
@@ -58,7 +59,9 @@ GENRE_HISTORY_SUMMARIES: Final[dict[str, str]] = {
         "`periods`, `keys`, `labels`, `cells` (period, key, value, share, tracks, mark and each "
         "source's plays), the `unknown` year's cells (with `played`: the plays without a date), "
         "totals, `key_tracks` (with `played`: each key's tracks, each once), `plays_sources`, "
-        f"`plays_account` and the data `version`. {_MARKS} Safety: read-only. {_LIMITS}"
+        f"`plays_account` and the data `version`. {_MARKS} With many named genres (about 35 "
+        "or more of ordinary length), Other genres can have a null `mark`. Ask again with a "
+        f"smaller `top` to open it. Safety: read-only. {_LIMITS}"
     ),
     "analytics.genres.overview": (
         "Read every genre of the Library with its family, its depth in the family tree and its "
@@ -102,7 +105,9 @@ GENRE_HISTORY_SUMMARIES: Final[dict[str, str]] = {
         "their spellings, tracks and albums. Arguments: `text` (part of a name; empty lists the "
         "artists with the most tracks), `limit` (1-200, default 20), `matching` (`variants`: "
         "spellings that differ only slightly together, or `exact`; default the "
-        f"`genres_over_time_artist_names` setting), {_YEARS}, {_FILTERS}. Safety: read-only."
+        "`genres_over_time_artist_names` setting), `albums_and_songs` (true also finds `albums` "
+        "and `songs` by title, with `limit` for each), "
+        f"{_YEARS}, {_FILTERS}. Safety: read-only."
     ),
     "analytics.genres.evolution": (
         "Read how one or more artists' genres changed over time: their albums in release order "
@@ -125,7 +130,10 @@ GENRE_HISTORY_SUMMARIES: Final[dict[str, str]] = {
         "`by_year` comparison adds each year's plays, the share of tracks you own, and plays "
         "without dates (all years only). Its `rows` and `cells` include marks and track counts. "
         "`track_count` and `played_tracks` always count distinct tracks owned and played at "
-        "least once, in every row and across all rows. Set `period` to `all_time` for original "
+        "least once, in every row and across all rows. `most_played` names up to three artists, "
+        "and a row's `played_mark` opens its songs played at least once. Add `released` (such as "
+        "`1965-1975`) to a row's `mark` or `played_mark` to keep the songs first released in "
+        "those years. Set `period` to `all_time` for original "
         "release-year ownership and plays and the total plays without dates. `last_12_months` "
         "keeps the first day counted in each played mark as `plays_since` (Unix seconds), "
         "excludes plays without dates and "
@@ -141,22 +149,28 @@ GENRE_HISTORY_SUMMARIES: Final[dict[str, str]] = {
         "defaults) or the key and tempo wheel (`rows_by` `key`): the tracks of each cell with "
         "their family mix. A key by tempo grid adds `key_wheel`, the relative major and minor "
         "keys by wheel number, four tempo bands, exact grouped marks, and compatibility reasons. "
+        "A key's `tempos` counts its tracks in steps of 5 BPM from 60 to 200. "
         "Use `mood_axis` (`brightness` or `intensity`) for a tempo density "
-        "map with genre family centres. Pass `mood_box` as four ordered numbers (minimum and "
-        "maximum BPM, then minimum and maximum mood) for its track and artist counts, middle "
-        "years and top families and moods. The inclusive limits in `extent` and `box` keep "
+        "map with genre family centres. `mood_across` `energy` puts the energy reading across "
+        "the brightness map instead of the tempo. `style` adds the centre of one genre. Pass "
+        "`mood_box` as four ordered numbers (minimum and "
+        "maximum BPM, or energy, then minimum and maximum mood) for its track and artist counts, "
+        "middle years and top families and moods. The inclusive limits in `extent` and `box` keep "
         "their full precision. A key mark can group equivalent spellings in `keys`. "
-        "Arguments: `rows_by`, `columns_by`, `mood_axis`, "
-        "`mood_box`, `family`, "
+        "Arguments: `rows_by`, `columns_by`, `mood_axis`, `mood_across`, "
+        "`mood_box`, `style`, `family`, "
         f"{_YEARS}, {_FILTERS}. {_MARKS} "
         "Safety: read-only."
     ),
     "analytics.genres.fingerprints": (
-        "Read artist shares on the Library's 21 most common genre styles, or all styles if "
-        "fewer. Other is excluded. The styles stay in family and name order across filters. "
-        "Each artist includes the share outside these styles. Likeness needs three styles. "
-        "Arguments: `artists` (1-100, default 24), `genres` (1-50, default 8), `similar_to` "
-        "(an artist key from this figure), `sort` (`tracks` default or `similarity`). "
+        "Read artists' genre fingerprints: their shares on one wheel of seven families "
+        "(`wheel_families`), each with up to three of its most common styles (`spokes`). The "
+        "wheel stays the same across filters. Likeness (`likeness_pct`) is half the families and "
+        "half the styles two artists share, and needs a fifth of an artist's songs on the wheel. "
+        "Arguments: `artists` (1-100, default 24), `genres` (1-50, default 8), `pins` (up to 24 "
+        "objects with one `artist` name, `album` key or `song` track id, returned in `pinned`), "
+        "`similar_to` (an artist or album key from this figure), `sort` (`tracks` default or "
+        "`similarity`). "
         f"`matching`, {_YEARS}, {_FILTERS}. Safety: read-only."
     ),
     "analytics.genres.lifecycles": (

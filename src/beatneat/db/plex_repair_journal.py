@@ -501,6 +501,69 @@ class RepairJournal:
         validate_hex_id(entry_id, f"A {self.spec.label} id")
         return tuple(self._rows(f"{self.spec.entry_column} = :entry", {"entry": entry_id}))
 
+    def newest_sequences(self, scopes: Sequence[str]) -> dict[str, int]:
+        """0.9.1: the number of each scope's newest event; a scope without one is left out. An entry
+        that ended ``FAILED`` changed nothing, so it does not count."""
+
+        found: dict[str, int] = {}
+        column, table, entry = self.spec.scope_column, self.spec.table, self.spec.entry_column
+        with self._session_factory() as session:
+            for start in range(0, len(scopes), 500):
+                chunk = {f"s{n}": scope for n, scope in enumerate(scopes[start : start + 500])}
+                names = ",".join(f":{name}" for name in chunk)
+                rows = session.execute(
+                    text(
+                        f"SELECT {column}, MAX(sequence) FROM {table} event "  # nosec B608
+                        f"WHERE {column} IN ({names}) AND NOT EXISTS (SELECT 1 FROM {table} ended "
+                        f"WHERE ended.{entry} = event.{entry} AND ended.event_type = 'FAILED') "
+                        f"GROUP BY {column}"
+                    ),
+                    chunk,
+                )
+                found.update((str(scope), int(sequence)) for scope, sequence in rows)
+        return found
+
+    def failed_after(self, step: str) -> tuple[tuple[JournalEntry, dict[str, Any]], ...]:
+        """0.9.1: the entries that ended ``FAILED`` after ``step``, with that step's details."""
+
+        spec = self.spec
+        if step not in spec.event_types:
+            raise ValueError(f"Unknown {spec.label} event: {step!r}.")
+        with self._session_factory() as session:
+            identifiers = [
+                str(row[0])
+                for row in session.execute(
+                    text(
+                        f"SELECT ended.{spec.entry_column} FROM {spec.table} ended "  # nosec B608
+                        f"JOIN {spec.table} made ON made.{spec.entry_column} = "
+                        f"ended.{spec.entry_column} AND made.event_type = :step "
+                        "WHERE ended.event_type = 'FAILED' ORDER BY ended.sequence"
+                    ),
+                    {"step": step},
+                )
+            ]
+        found = []
+        for identifier in dict.fromkeys(identifiers):
+            events = self.events(identifier)
+            details = next(event.details for event in events if event.event_type == step)
+            found.append((fold_entry(list(events)), details))
+        return tuple(found)
+
+    def left_behind(self) -> tuple[dict[str, Any], ...]:
+        """0.9.1: the hidden files that finished entries could not remove, as their last event names
+        them (``left_behind``)."""
+
+        rows = self._rows(
+            "event_type NOT IN ('STARTED', 'STAGED') AND payload_document LIKE :named",
+            {"named": '%"left_behind":[%'},
+        )
+        return tuple(
+            dict(item)
+            for row in rows
+            for item in row.details.get("left_behind") or ()
+            if isinstance(item, dict)
+        )
+
     def run_entries(self, run_id: str) -> tuple[JournalEntry, ...]:
         """Every entry of one run, in the order they began."""
 
@@ -532,20 +595,25 @@ class RepairJournal:
                     {"limit": limit if wanted is None else 5_000, "run_id": run_id},
                 ).all()
             ]
+        entries = self.entries(identifiers)
+        if wanted is not None:
+            entries = tuple(entry for entry in entries if entry.state in wanted)
+        return entries[:limit]
+
+    def entries(self, identifiers: Sequence[str]) -> tuple[JournalEntry, ...]:
+        """These entries, in this order; one that is not in the journal is left out."""
+
         entries: list[JournalEntry] = []
         for start in range(0, len(identifiers), 500):
             chunk = identifiers[start : start + 500]
             names = ",".join(f":e{index}" for index in range(len(chunk)))
             events = self._rows(
-                f"{spec.entry_column} IN ({names})",
+                f"{self.spec.entry_column} IN ({names})",
                 {f"e{index}": value for index, value in enumerate(chunk)},
             )
             entries.extend(_folded(events))
         order = {identifier: position for position, identifier in enumerate(identifiers)}
-        entries.sort(key=lambda entry: order.get(entry.entry_id, 0))
-        if wanted is not None:
-            entries = [entry for entry in entries if entry.state in wanted]
-        return tuple(entries[:limit])
+        return tuple(sorted(entries, key=lambda entry: order.get(entry.entry_id, 0)))
 
     def head_entries(
         self, states: Sequence[str], *, limit: int = 5_000

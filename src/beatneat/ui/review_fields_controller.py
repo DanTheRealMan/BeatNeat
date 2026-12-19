@@ -1158,7 +1158,8 @@ class ReviewFieldsController(WindowController):
         if self._window.review_page.lock_date_field_checkbox.isChecked():
             return None
         if self._date_choices is not None and not self._date_choices.isHidden():
-            return self._date_choices.currentText() or None
+            date = self._date_choices.currentData()
+            return date if isinstance(date, str) else None
         return self._date_proposed
 
     def _update_date_choices(self, item: ReviewQueueItem, candidate: CandidateRecord) -> None:
@@ -1198,12 +1199,13 @@ class ReviewFieldsController(WindowController):
             layout.addWidget(combo, 0, PROPOSED_COLUMN)
             self._date_choices = combo
         combo = self._date_choices
-        active = combo.currentText() if same_candidate else ""
+        active = combo.currentData() if same_candidate else None
         combo.blockSignals(True)
         combo.clear()
-        combo.addItems(list(choices[1:]))
+        for date in choices[1:]:
+            combo.addItem(date, date)
         if active in choices[1:]:
-            combo.setCurrentText(active)
+            combo.setCurrentIndex(combo.findData(active))
         combo.blockSignals(False)
         keep = self._window.review_page.lock_date_field_checkbox
         combo.setEnabled(not keep.isChecked() and keep.property("policyLocked") is not True)
@@ -1240,17 +1242,17 @@ class ReviewFieldsController(WindowController):
             ),
             (
                 page.proposed_composer_value,
-                page.current_composer_value.text(),
+                None if current_tags is None else current_tags.composer,
                 composer,
             ),
             (
                 page.proposed_producer_value,
-                page.current_producer_value.text(),
+                None if current_tags is None else current_tags.producer,
                 producer,
             ),
             (
                 page.proposed_publisher_value,
-                page.current_publisher_value.text(),
+                None if current_tags is None else current_tags.publisher,
                 publisher,
             ),
         )
@@ -1641,7 +1643,11 @@ class ReviewFieldsController(WindowController):
         every_change_kept = item.review_state == ReviewState.REQUIRED.value and (
             self.all_proposed_changes_are_explicitly_kept(item, candidate)
         )
-        if every_change_kept and page.approve_button.text() == "Approve as is":
+        if (
+            every_change_kept
+            and page.review_inline_values.target is None
+            and self.nothing_is_proposed(item, candidate)
+        ):
             # The song leaves Review as Up to date.
             page.review_action_status.setText(
                 "Every proposed change is kept back · Approve as is records that the file is "

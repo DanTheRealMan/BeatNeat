@@ -95,6 +95,7 @@ for the CLI, HTTP API and MCP server.
   - [Your own MusicBrainz mirror (optional)](user-guide/providers-and-accounts.md#your-own-musicbrainz-mirror-optional)
   - [AcoustID](user-guide/providers-and-accounts.md#acoustid)
   - [Other credentials](user-guide/providers-and-accounts.md#other-credentials)
+  - [Where your keys are kept](user-guide/providers-and-accounts.md#where-your-keys-are-kept)
   - [Request rates and the cache](user-guide/providers-and-accounts.md#request-rates-and-the-cache)
   - [Retries, outages and circuit breakers](user-guide/providers-and-accounts.md#retries-outages-and-circuit-breakers)
 - [Identification and research](user-guide/identification-and-research.md)
@@ -606,12 +607,12 @@ Developers and release testers can create a completely isolated sandbox for writ
 without changing normal application state or copying real media.
 
 ```powershell
-$UatRoot = Join-Path $env:TEMP ("mp3-cleaner-uat-" + [guid]::NewGuid())
+$UatRoot = Join-Path $env:TEMP ("beatneat-uat-" + [guid]::NewGuid())
 uv run beatneat seed-uat --root $UatRoot
 uv run beatneat launch-uat --root $UatRoot
 ```
 
-- The root must be absolute, must not exist yet, and its name must start with `mp3-cleaner-uat-`.
+- The root must be absolute, must not exist yet, and its name must start with `beatneat-uat-`.
 - Seeding creates one synthetic, tag-bearing MP3 that the sandbox owns (or, with `--format flac`,
   `ogg`, `ape`, `mp2` or `wma`, a synthetic file of that format), isolated application data, an
   external backup directory, and a provider-backed Review proposal made through the same public

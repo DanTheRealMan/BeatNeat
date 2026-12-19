@@ -67,11 +67,14 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
-VERIFY_VERSION: Final = "decode-verify-v2"
+VERIFY_VERSION: Final = "decode-verify-v3"
 # 0.8.64: the version before the warning kinds and the stream check. Its results stay current
 # (CURRENT_VERSIONS); due_for_glitch_check says which of them are measured again.
 EARLIER_VERSION: Final = "decode-verify-v1"
-CURRENT_VERSIONS: Final[tuple[str, ...]] = (VERIFY_VERSION, EARLIER_VERSION)
+# An older Verified result with no readable header may have missed a short decode in
+# WavPack, Matroska or WebM. The store selects those alone for another header check.
+BEFORE_DECLARED_LENGTH: Final = ("decode-verify-v2", EARLIER_VERSION)
+CURRENT_VERSIONS: Final[tuple[str, ...]] = (VERIFY_VERSION, *BEFORE_DECLARED_LENGTH)
 # 0.8.64: an earlier result is due again for the stream check when it is an MP3 whose decode
 # logged at least this many warnings (all of them overreads). In the 0.8.64
 # sample both MP3s whose stream jumps, and every MP3 with a stream break at all, had warnings;
@@ -695,6 +698,7 @@ def has_glitches(judgement: Judgement) -> bool:
 
 
 __all__ = [
+    "BEFORE_DECLARED_LENGTH",
     "CRC_MIN_FRAMES",
     "CRC_MISMATCH_KIND",
     "CRC_PLACEHOLDER_SHARE",

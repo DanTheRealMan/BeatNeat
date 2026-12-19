@@ -524,8 +524,10 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
 **Measured:** the decoder errors (with CRC checks) and errors a minute, non-conformant frames
 (counted apart, never damage), for a FLAC file whether the decoded audio matches the MD5 signature
 in its STREAMINFO, dropouts, runs of digital silence inside the music, and the decoded length
-against the header's. Judged by `decode_verify_sensitivity` into `verified`, `attention`, `damaged`
-or `undecodable`, each finding in plain words.
+against the header's. A `decoded_short` finding gives the missing seconds even when ffmpeg played
+the surviving part of a WavPack, Matroska or WebM file with a readable duration. Judged by
+`decode_verify_sensitivity` into `verified`, `attention`, `damaged` or `undecodable`, each finding
+in plain words.
 
 - **Arguments:** `paths`, *`reverify`*. `paths` (1-256); `reverify` (ignore a current result).
 - **Result:** each file's verdict, findings and measurement, and for a damaged MP3 or FLAC the
@@ -637,13 +639,14 @@ bulk ID (`review.bulk_undo`) for Undo.
 <summary><code>library.decode_verify.audit</code>: Verify the Library by a full decode of each file, as <code>library.decode_verify.check</code> does, and store each result by file identity.</summary>
 
 - **Arguments:** *`count_only`*, *`include_failed`*, *`limit`*, *`mode`*, *`paths`*, *`roots`*,
-  *`since`*, *`workers`*. `mode` `missing` (default: the files without a current result, so a re-run
-  decodes only new and changed files), `not_verified_since` (also the files last verified before
-  `since`, an ISO date) or `all` (every file again), or `stream_only` (the glitch check alone,
-  without a decode, of the MP3 results that have a decode but no stream check; `workers` files read
-  at once, 1-8, 2 by default, at most `nas_read_lanes`; it adds Plays with glitches beside the
-  decode result and never changes the decode's verdict or judges another file again; a decode whose
-  findings were judged under another `decode_verify_sensitivity` waits for the next decode run
+  *`since`*, *`workers`*. `mode` `missing` (default: the files without a current result and those
+  due for another measurement, including Verified WavPack, Matroska and WebM files whose headers an
+  earlier check could not read), `not_verified_since` (also the files last verified before `since`,
+  an ISO date) or `all` (every file again), or `stream_only` (the glitch check alone, without a
+  decode, of the MP3 results that have a decode but no stream check; `workers` files read at once,
+  1-8, 2 by default, at most `nas_read_lanes`; it adds Plays with glitches beside the decode result
+  and never changes the decode's verdict or judges another file again; a decode whose findings were
+  judged under another `decode_verify_sensitivity` waits for the next decode run
   (`waiting_for_full_check`); when the share cannot be reached it pauses (`source_unreachable`) and
   goes on when the share answers); optionally only the named `paths` or the files below `roots`;
   `include_failed` (also the files that could not be decoded before); `limit`; `count_only` (only

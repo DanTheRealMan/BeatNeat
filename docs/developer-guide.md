@@ -79,7 +79,8 @@ The check includes tracked filenames, UTF-16 text with a byte-order mark, Python
 literal joins and f-strings, and wrapped paragraphs with emphasis or inline markup.
 Review these matches by hand. The rewrite command only changes single, literal
 display names in editable UTF-8 text.
-Document each stable identifier in `scripts/rename_allowlist.toml`.
+Document each stable identifier in `scripts/rename_allowlist.toml`. The developer reference says
+[which names stay and how saved keys move](developer-reference/providers-and-network.md#saved-keys).
 
 Run `uv run python scripts/build_brand_assets.py --write` to rebuild the packaged artwork
 and both 1280 × 640 GitHub social previews offline. Use `--check` to compare them with
@@ -152,10 +153,10 @@ Then:
 | Package version | `0.9.0` | `pyproject.toml`, `src/beatneat/__init__.py` |
 | Python | `>=3.12`; CI and releases use 3.12.10 | `pyproject.toml`, `.github/workflows/ci.yml` |
 | Package manager | uv 0.12.1 with the committed `uv.lock` | `.github/workflows/ci.yml` |
-| Schema head | `0186_album_cover_groups` (154 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v108` | `application/settings_profile.PROFILE_SCHEMA` |
+| Schema head | `0188_audio_trim_findings` (156 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v109` | `application/settings_profile.PROFILE_SCHEMA` |
 | Deep Research resolver | `42-identification-fixes` | `application/deep_research_service.DEEP_RESEARCH_RESOLVER_VERSION` |
-| Automation operations | 581 catalog entries | `automation/service._CAPABILITIES` |
+| Automation operations | 587 catalog entries | `automation/service._CAPABILITIES` |
 | Minimum SQLite | 3.37.2 | `db/sqlite_library.MINIMUM_SQLITE_VERSION` |
 
 Query Git and GitHub for the current commit, tree, CI runs, tags, releases and issues; do not infer
@@ -246,11 +247,11 @@ explicit scope -> discovery -> tag and audio inspection -> Chromaprint fingerpri
 | Area | Technology and role |
 |---|---|
 | Language and runtime | Python 3.12+, strict mypy (`platform = "win32"`) |
-| Desktop UI | PySide6 6.11 (Qt): accessible, high-DPI, reduced-motion-aware shell |
+| Desktop UI | PySide6 6.12 (Qt): accessible, high-DPI, reduced-motion-aware shell |
 | Media tags | Mutagen 1.48: ID3, MP4 atoms, FLAC/Vorbis comments, APEv2 and ASF, with unrelated-tag preservation and audio-digest verification |
 | Fingerprinting | External Chromaprint `fpcalc` 1.6, argument-list subprocess |
 | Audio tools | External `ffmpeg`/`ffprobe` for conversions, decoding checks and audio-quality analysis |
-| Persistence | SQLite in WAL mode (the bundled `pysqlite3` by default), SQLAlchemy 2.0, Alembic 1.14 |
+| Persistence | SQLite in WAL mode (the bundled `pysqlite3` by default), SQLAlchemy 2.1, Alembic 1.20 |
 | Validation and settings | Pydantic 2, pydantic-settings, `SecretStr` boundaries |
 | Paths and runtime data | platformdirs: versioned data, cache and log folders |
 | Credentials | OS keyring through `keyring`; the database stores opaque `keyring:` references only |
@@ -260,11 +261,11 @@ explicit scope -> discovery -> tag and audio inspection -> Chromaprint fingerpri
 | HTTP and security | A purpose-built bounded HTTPS transport: DNS classification, address pinning, TLS/SNI checks, redirect validation |
 | Optional add-on | `faster-whisper` speech recognition (`uv sync --frozen --extra speech`) |
 | Local file locking | The default install includes `filelock` to guard list layout saves and database restore staging |
-| Plugins | wasmtime 50.0.1, the optional `plugins` add-on (`uv sync --frozen --extra plugins`), runs each plugin as a WebAssembly component; `cryptography` 50.0.0 checks their Ed25519 signatures |
-| Build | uv lock, sync, run and build; Hatchling 1.31.0 |
+| Plugins | wasmtime 51.0.0, the optional `plugins` add-on (`uv sync --frozen --extra plugins`), runs each plugin as a WebAssembly component; `cryptography` 51.0.1 checks their Ed25519 signatures |
+| Build | uv lock, sync, run and build; Hatchling 1.33.0 |
 | Tests | pytest 9, pytest-xdist, pytest-qt, pytest-timeout, Coverage.py branch mode |
 | Static and security checks | Ruff, strict mypy, Bandit, pip-audit |
-| Packaging | PyInstaller 6.21 one-folder build and a per-user Inno Setup installer |
+| Packaging | PyInstaller 6.22 one-folder build and a per-user Inno Setup installer |
 | Architecture graph | Graphify, built locally into `graphify-out/` on request (ignored by Git) |
 | CI | GitHub Actions on hosted Linux runners or a [configured private pool](testing-ci-release.md#linux-ci-runners), with pinned Python, uv and action revisions |
 
@@ -440,10 +441,20 @@ into the verified Apply plan. The raw spreadsheet stays outside the operation-ru
 - Metadata Apply and artwork embedding stay unavailable until **Settings > Backups and recovery** has a backup
   folder outside the library scope. Transaction-backup retention is manual: a protected dry run
   and a second confirmation remove old transaction-owned backups; nothing prunes automatically.
-- One process at a time holds the database writer lease (`db/writer_lease.py`): the desktop or an
-  automation server. The other opens read-only or waits; the desktop can take over writing from a
-  running server. Supported tools can send confirmed work to the verified local API writer
+- One process at a time holds the database writer lease (`db/writer_lease.py`). The desktop,
+  API and MCP recover interrupted work only after acquiring it. A one-shot `automation call`
+  takes and renews it for operations marked `mutates_database` or `mutates_media` in the catalog.
+  If the local API server holds it, `automation/call_client.py` sends changes and the three
+  [previews held in memory](automation/servers-clients-and-runs.md#terminal-calls) through
+  `DesktopServer`. The terminal checks path arguments before dispatch and never retries a POST.
+  The desktop can take over writing from a running server. Supported tools can send confirmed work to the verified local API writer
   while the desktop keeps its read-only database connection. See [Desktop UI](developer-reference/desktop-ui.md).
+- The local holder id includes the process start time. A delayed heartbeat alone cannot allow
+  startup recovery, a schema upgrade or a scheduled restore while that process lives. A different
+  start time proves process number reuse. If the start time is unavailable, wait for release or
+  process exit. Older rows and leases from another computer still expire after 90 seconds.
+  Do not open a shared database for writing on two computers. After a long pause the other
+  computer could start recovery during a file change.
 
 ## Conventions
 
@@ -1032,7 +1043,7 @@ changes nothing and applies only to that row: the driver begins the transaction 
 SQLite's write lock is held from the check to the commit (a plain read would not bind it). A
 row naming another acquisition, or a lock it can't get, raises `PluginWritesClosed`: the batch
 keeps nothing and the run pauses as `writer_unavailable` with its place kept. Without a writer
-lease (a one-shot command) the permit is the cached check alone.
+lease the permit uses the cached check alone.
 
 **The close-window seam.** `ui/server_job_on_close.server_job_on_window_close(settings)` returns
 what closing the window does to a server job this window follows: `keep_running` (today's
@@ -1058,20 +1069,20 @@ the test; `default_backend` (the real keyring) is patched to fail in them.
 
 **Pins.** `uv.lock` holds every wheel's hash; these are the ones checked here.
 
-- `cryptography==50.0.0` (a direct dependency): sdist
-  `eeac2acb5a20ed25e0ad6d1df9891a520b78b404266b6d11778f25d5d691a6c9`; `cp311-abi3-win_amd64`
-  `bd1c592e4d5974f0d08d4888e432157adba757c66da0246918e43677fafa2d30`;
+- `cryptography==51.0.1` (a direct dependency): sdist
+  `1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483`; `cp311-abi3-win_amd64`
+  `4cff43c6fde29acf0466adca952a9be5832e08fc4486d2e2bc500578b15c4854`;
   `cp311-abi3-manylinux_2_34_x86_64`
-  `82148ec5bddac30b51a5b3c1945075f896fa022cb93f8e4a01e9f6ee95292c5f`;
+  `17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54`;
   `cp311-abi3-macosx_11_0_arm64`
-  `031e2d5dd4bb9caa3ca9c82e5a197fd8ae680232cee62603d1a813f3f07e3d03`. It is imported only when
+  `bd30acaa76c9f3a0037cb2a9250558bf207b98b9fc97dc1322654986f8a789c2`. It is imported only when
   a signature is checked and fails closed without it.
-- `wasmtime==50.0.1` (the `plugins` extra): sdist
-  `d9a1eb530e5c4a55853784ae6bff0053db3cad89299097ad00e352e3d48c3cc1`; `win_amd64`
-  `a8999581230471f4ff62073b1111eff3a01d45ccec0a908da3f2ae3a499d459c`; `manylinux1_x86_64`
-  `cc14c3a17654e0394e0225b11813532ef0cd7bd1e222a0c5494cdedaabeddac4`; `macosx_11_0_arm64`
-  `ff4fc58ed3cbdb919d056accd4d280be13962a542754aaefd8a9b4654efa9bd9`; `macosx_10_13_x86_64`
-  `13fe813b922712a9e10fe0f48b2c56da06432eea4b24269bb7cd3a6b2720560b`.
+- `wasmtime==51.0.0` (the `plugins` extra): sdist
+  `36f2c67d8d951b1724d64d7a0f5a6c5464cc404e416e6325dd766d278fecacf9`; `win_amd64`
+  `ee0f1c5da515e1b8caaeb755102421a610704777830771d06290fb1e37a9cc49`; `manylinux1_x86_64`
+  `cb4a48bae3de3c0ca99a67e05debbe4bfe48bea7f25ac71ee42fb3fd681ef93c`; `macosx_11_0_arm64`
+  `ace48412f269c8f29eb9f160b5259c7895720f986f99a8e84a625bba2d457913`; `macosx_10_13_x86_64`
+  `caa082345cef1a9d70d493a105f620e3c881b9e9a515b153b1d4a5e5bc14e5aa`.
 - componentize-py 0.25.1 (author tool, not in `uv.lock`): `cp39-abi3-win_amd64`
   `c7fd552fb0849858b0c1e8981543ed5dff4b0cc1597a8ea0bc26a495786dc0c6`, and five more in the
   script.
@@ -1313,8 +1324,8 @@ original XML, and accepting the confirmation submits the same single-use preview
 
 ### Migrations
 
-The schema has 154 additive Alembic revisions, `0001_phase_1_foundation` to
-`0186_album_cover_groups`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
+The schema has 156 additive Alembic revisions, `0001_phase_1_foundation` to
+`0188_audio_trim_findings`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
 0141 to 0149, 0151 to 0159, 0162 to 0164 and 0166 to 0169. The revisions
 reserved as 0123 to 0126 shipped as 0130 to 0133 in 0.8.60. The plugins kept their number
 0140 after 0.8.62's 0136 and 0137. The 0.8.63 media server
@@ -1464,6 +1475,8 @@ of the journals, guards and indexes.
 | `0184_reviewed_sidecar_settlement` | Records confirmed choices after a local album cover, artist picture or NFO conflict. Updates the three guards without changing existing receipts. Downgrade requires an empty settlement journal. |
 | `0185_provider_read_indexes` | Indexes lookup jobs by provider and status and cache entries by provider. Downgrade drops only those indexes. |
 | `0186_album_cover_groups` | Records album picture selections, exact child receipts and fresh Undo subsets. The file journal accepts two more JPEG destinations. A group or version 2 receipt prevents downgrade. |
+| `0187_usual_tempo` | Puts measured tempos under 75 BPM at double and those from 165 BPM at half, as listeners count them. It measures nothing again. |
+| `0188_audio_trim_findings` | Adds `audio_trim_scans`, what the start and end of each file sound like, and `audio_trim_findings`, the cuts proposed from it. Both are derived; a downgrade drops them. |
 
 JRiver treats a journal head at an entry backup or an entry outcome as an interrupted send.
 Continue reconciles the saved key, mapped file and values with the original backup and intended
@@ -1488,6 +1501,8 @@ fields are kept in `_PRE_..._MACHINE_LOCAL_FIELDS` lists.
 `V0869_SERVER_HISTORY_MACHINE_LOCAL_FIELDS` keeps `full_auto_media_server_history`
 on this computer. The [server history checks](developer-reference/media-servers.md#history-warnings-before-a-write)
 use local folder mappings. This addition leaves profile v108 unchanged.
+`V0910_CUE_MACHINE_LOCAL_FIELDS` keeps `full_auto_cue_sheets` local in the same way.
+See [Full Auto](automation/full-auto.md#running-a-full-auto-batch) for the confirmation flow.
 
 Version 83 exports `V0838CXB_PROFILE_FIELDS` (the confidence percentage, hidden-folder scanning
 and leading album article settings). The duplicate audio analysis worker count is now machine-local.
@@ -1595,6 +1610,7 @@ Versions 52 to 82 can still carry the old worker count. Import keeps this machin
 | v104 | `V0861_PROFILE_FIELDS`, the union of `V0861_MISSING_ALBUMS_PROFILE_FIELDS` (3), `V0861_AAC_GAIN_PROFILE_FIELDS` (1), `V0861_FORMAT_TAGS_PROFILE_FIELDS` (3), `V0861_MUSICBRAINZ_RECHECK_PROFILE_FIELDS` (1), `V0861_BACK_FORWARD_PROFILE_FIELDS` (1), `V0861_ANALYTICS_FILTERS_PROFILE_FIELDS` (1), `V0861_VIDEO_DUPLICATES_PROFILE_FIELDS` (1), `V0861_REPAIR_ON_APPLY_PROFILE_FIELDS` (1), `V0861_STUCK_APPLY_PROFILE_FIELDS` (1) and `V0861_PLAYLIST_INDEX_PROFILE_FIELDS` (2); no machine-local field or display preference | The Missing albums report: `missing_albums_types`, `missing_albums_official_only`, `missing_albums_title_match`; what the lossless gain method does to AAC files: `audio_leveling_aac_gain`; WAV tags and processing: `wav_riff_info_tags`, `wav_riff_info_text`, `wav_processing`; how old a MusicBrainz match must be before it is checked again: `musicbrainz_recheck_age`; what Back and Forward step through: `navigation_history_scope`; what a click on an Analytics chart does: `analytics_chart_click`; whether files with a video track take part in Duplicates: `duplicate_copies_video_tracks`; what Apply does with a damaged approved file: `approved_damage_handling`; how long a check before an Apply may go without progress: `apply_checks_stall_minutes`; the playlist index: `playlist_index_enabled`, `playlist_index_full_listing_days`. A v103 or older profile imports without them and the receiving computer keeps its own values. |
 | v105 | `V0862_PROFILE_FIELDS`, the union of `V0862_BROWSER_REVIEW_PROFILE_FIELDS` (0), `V0862_JOB_CONTROLS_PROFILE_FIELDS` (1), `V0862_PLUGINS_PROFILE_FIELDS` (4), `V0862_MATROSKA_TAGS_PROFILE_FIELDS` (1) and `V0862_MKA_RENAME_PROFILE_FIELDS` (1); `V0862_MACHINE_LOCAL_FIELDS` (19, machine-local: `V0862_BROWSER_REVIEW_MACHINE_LOCAL_FIELDS` 12 and `V0862_PLUGINS_MACHINE_LOCAL_FIELDS` 7) | What closing the window does to a server job it started or continued: `server_job_on_window_close`; the plugins' proposal limits, removal choice and Deep Research choice: `plugin_proposals_per_run`, `plugin_proposals_per_day`, `plugin_removal_proposals`, `plugin_evidence_in_deep_research`; Matroska and WebM: `matroska_ffmpeg_names`, `matroska_rename_to_mka`. Review in a browser and Apply from browser Review add no portable setting; their twelve settings and whether plugins may run, their folder, developer mode, automation installs and each batch's time, memory and processor share stay on this computer, so a profile never turns the browser or plugins on. A v104 or older profile imports without the 0.8.62 fields and the receiving computer keeps its own values. |
 | v106 | `V0863_PROFILE_FIELDS`, the union of `V0863_MEDIA_SERVERS_PROFILE_FIELDS` (10), `V0863_GENRES_PROFILE_FIELDS` (5) and `V0863_LAYER_II_APPLY_PROFILE_FIELDS` (1); `V0863_MEDIA_SERVER_MACHINE_LOCAL_FIELDS` (3, machine-local) | JRiver Media Center's and Kodi's behaviour choices: `jriver_update_mode`, `jriver_moved_files`, `media_server_history_copy`, `media_server_request_pace`, `kodi_update_mode`, `kodi_scan_old_folders`, `kodi_carry_history`, `kodi_rating_field`, `kodi_clean` and `kodi_refresh_covers`; how the Genre explorer counts: `genres_over_time_year`, `genres_over_time_counting`, `genres_over_time_other`, `genres_over_time_artist_names` and `genres_over_time_plays`; whether Apply converts an approved MPEG Layer II file under .mp3 first: `approved_layer_ii_handling`. The JRiver connection (`media_server_jriver`), the Kodi devices (`media_server_kodi`) and the trusted certificates (`media_server_trusted_certificates`) stay on this computer. A v105 or older profile imports without the 0.8.63 fields and the receiving computer keeps its own values. |
+| v109 | `V0910_PROFILE_FIELDS`, the union of `V0910_AUDIO_TRIM_PROFILE_FIELDS` (3) | What Trim song starts and ends looks for: `audio_trim_silence_seconds`, `audio_trim_keep_seconds` and `audio_trim_silence_level_db`. A v108 or older profile imports without them and the receiving computer keeps its own values. |
 | v108 | `V0865_PLEX_FOLLOWUP_PROFILE_FIELDS` (1) | `plex_nightly_followup` controls the overnight Plex check. A v107 profile preserves the receiving computer's setting. |
 | v107 | `V0864_PROFILE_FIELDS`, the union of `V0864_OVERNIGHT_MEASURE_PROFILE_FIELDS` (5), `V0864_PLAYLIST_CHECK_PROFILE_FIELDS` (1) `V0864_JRIVER_PROFILE_FIELDS` (3) and `V0864_PLEX_PLAYS_PROFILE_FIELDS` (1); `V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS` (1, machine-local) | Measuring mood, tempo and key overnight: `overnight_measure`, `overnight_measure_start`, `overnight_measure_end`, `overnight_measure_tempo_key` and `overnight_measure_mood`; when the playlist index checks the whole library: `playlist_index_check_mode`; what JRiver gets when Duplicates removes a copy: `jriver_history_to_carry`, `jriver_own_fields` and `jriver_old_entries`; how often Plex's whole play history is read again on its own: `plex_plays_read_all_again`. Whose Plex plays count (`genres_over_time_plays_account`) stays on this computer. A v106 or older profile imports without the 0.8.64 fields and the receiving computer keeps its own values. |
 | v70 | `V08XAV_PROFILE_FIELDS` (2) + `V08XAF_PROFILE_FIELDS` (2) | the Albums view: `albums_small_cover_min_pixels` (its Small cover threshold), `albums_live_show_detection` (how it tells a live show); the cover facts: `cover_facts_read_workers` (files the Read cover facts job reads at once), `cover_facts_at_scan` (whether a scan records cover facts) |

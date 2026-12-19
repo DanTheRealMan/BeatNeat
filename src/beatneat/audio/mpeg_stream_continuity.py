@@ -68,7 +68,6 @@ from beatneat.audio.mpeg_duration import (
     parse_frame_header,
     read_vbr_header,
 )
-from beatneat.audio.mpeg_header_repair import _mpeg_checksum
 
 # A frame overlapping its predecessor by less than this is an encoder's rounding (seen: 4-8 bits
 # in an intact file), never a lost frame.
@@ -410,6 +409,8 @@ def _metadata(data: bytes, offset: int) -> bool:
 
 
 def _walk(window: _Window, tally: _Tally) -> None:
+    from beatneat.audio.mpeg_header_repair import _mpeg_checksum
+
     data = window.data
     offset = 0
     signature: tuple[int, int, int] | None = None  # the run's kind of stream; None: no run

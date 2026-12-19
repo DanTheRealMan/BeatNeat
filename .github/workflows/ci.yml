@@ -171,11 +171,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12.10"
       - name: Install the system libraries (GitHub-hosted runner)
@@ -239,6 +239,18 @@ jobs:
           uv run python -c "import sqlite3; from beatneat.db import sqlite_library as s;
           st = s.activate(); print('Python SQLite', sqlite3.sqlite_version, '| active', st.active,
           st.sqlite_version, st.module, st.package_version, '| fallback', st.fallback_reason)"
+      - name: Reserve a private test directory on the self-hosted runner
+        id: test_temp
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        env:
+          SYSTEM_TEMP: /tmp
+        run: |
+          dir="$(mktemp -d "${RUNNER_TEMP:?}/pytest.XXXXXXXX")"
+          # Each runner container handles one job. Remember existing names, including links.
+          shopt -s nullglob
+          printf '%s\0' "$SYSTEM_TEMP"/qa-* "$SYSTEM_TEMP"/mp3-cleaner-* > "$dir/before"
+          printf 'dir=%s\n' "$dir" >> "$GITHUB_OUTPUT"
       - name: Python's own SQLite (fallback floor)
         # 0.7.95: sqlite_library = python (and the fallback when the bundled SQLite fails its
         # self-test) runs on this Python's SQLite (3.37.2 on the runners): the migration chain,
@@ -248,10 +260,13 @@ jobs:
         shell: bash
         env:
           BEATNEAT_SQLITE_LIBRARY: python
+          TEST_TEMP: ${{ steps.test_temp.outputs.dir }}
         run: |
           eatmydata="$(ls /usr/lib/x86_64-linux-gnu/libeatmydata.so* 2>/dev/null | head -n 1 || true)"
           if [ -n "$eatmydata" ]; then export LD_PRELOAD="$eatmydata"; fi
-          uv run pytest -q -p no:cacheprovider --timeout=480 \
+          base=()
+          if [ -n "$TEST_TEMP" ]; then base=(--basetemp="$TEST_TEMP/sqlite"); fi
+          uv run pytest -q -p no:cacheprovider --timeout=480 "${base[@]}" \
             tests/unit/db/test_v0794_sqlite_portability.py \
             tests/unit/db/test_v0794_portable_guards_indexes.py \
             tests/unit/db/test_v0795_sqlite_library.py
@@ -259,6 +274,8 @@ jobs:
         run: uv run python scripts/ci_test_plan.py --check --summary
       - name: Run test lane with timings, timeout, and branch coverage
         shell: pwsh
+        env:
+          TEST_TEMP: ${{ steps.test_temp.outputs.dir }}
         run: |
           $eatmydata = Get-ChildItem /usr/lib/x86_64-linux-gnu/libeatmydata.so* -ErrorAction SilentlyContinue |
             Select-Object -First 1
@@ -282,10 +299,22 @@ jobs:
             "--ci-shard-count=${{ matrix.shard_count }}",
             "--ci-shard-durations=.github/ci-test-durations.json"
           )
+          # Raising a timeout inside a Qt callback can leave the coverage lock held on Linux.
+          if ("${{ matrix.lane }}" -eq "serial-qt") {
+            $common += "--timeout-method=thread"
+            $qtRecord = Join-Path $env:RUNNER_TEMP ([System.IO.Path]::GetRandomFileName())
+            $common += "--ci-current-test-file=$qtRecord"
+          }
+          if ($env:TEST_TEMP) { $common += "--basetemp=$env:TEST_TEMP/lane" }
           if ([int]"${{ matrix.workers }}" -gt 0) {
             uv run pytest @common -n "${{ matrix.workers }}" --dist worksteal
           } else {
             uv run pytest @common
+            $result = $LASTEXITCODE
+            if ($result -ne 0 -and $qtRecord -and (Test-Path -LiteralPath "$qtRecord-main.txt")) {
+              Get-Content -LiteralPath "$qtRecord-main.txt"
+            }
+            exit $result
           }
       - name: Keep per-test timings and shard coverage on the runners' shared volume
         id: keep
@@ -311,7 +340,7 @@ jobs:
       - name: Upload per-test timings and shard coverage
         # Only when the shared volume is missing (or keeping the files there failed).
         if: always() && steps.keep.outputs.volume != 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-evidence-${{ matrix.shard }}
           path: |
@@ -322,6 +351,26 @@ jobs:
           # Only the quality job of the same run reads these. Artifacts count against the
           # account's Actions storage (0.5 GB on this plan), and 90 days of them held 2.2 GB.
           retention-days: 3
+      - name: Remove this job's test directories
+        if: always() && runner.environment == 'self-hosted' && steps.test_temp.outcome == 'success'
+        shell: bash
+        env:
+          SYSTEM_TEMP: /tmp
+          TEST_TEMP: ${{ steps.test_temp.outputs.dir }}
+        run: |
+          [[ "${TEST_TEMP%/*}" == "${RUNNER_TEMP:?}" ]] || exit 1
+          [[ "${TEST_TEMP##*/}" =~ ^pytest\.[[:alnum:]]{8}$ ]] || exit 1
+          [[ -d "$TEST_TEMP" && ! -L "$TEST_TEMP" ]] || exit 1
+          [[ -f "$TEST_TEMP/before" && ! -L "$TEST_TEMP/before" ]] || exit 1
+          mapfile -d '' -t before < "$TEST_TEMP/before"
+          for path in "${SYSTEM_TEMP:?}"/qa-* "$SYSTEM_TEMP"/mp3-cleaner-*; do
+            [[ -d "$path" && ! -L "$path" && -O "$path" ]] || continue
+            for old in "${before[@]}"; do
+              [[ "$path" == "$old" ]] && continue 2
+            done
+            rm -rf -- "$path"
+          done
+          rm -rf -- "$TEST_TEMP"
 
   test-unit:
     name: Tests (${{ matrix.shard }})
@@ -397,12 +446,12 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
           enable-cache: false
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12.10"
       - name: Install and launch the desktop in an offscreen sandbox
@@ -448,11 +497,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12.10"
       - name: Install dependencies
@@ -486,7 +535,7 @@ jobs:
       - name: Download shard evidence
         # Only the lanes whose runner had no shared volume uploaded an artifact.
         if: steps.evidence.outputs.missing != ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: test-evidence-*
           path: ${{ runner.temp }}/mp3-cleaner-test-evidence
@@ -546,7 +595,7 @@ jobs:
       - name: Upload combined coverage and timing evidence
         # Only when the shared volume is missing (or keeping the files there failed).
         if: steps.keep_combined.outputs.volume != 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: combined-test-evidence
           path: |
@@ -604,7 +653,7 @@ jobs:
           github.event_name == 'push' && github.event.repository.visibility == 'public' &&
           toJSON(github.event.repository.fork) == 'false' &&
           github.repository == 'DanTheRealMan/BeatNeat'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-distribution
           path: dist/
@@ -624,12 +673,12 @@ jobs:
       attestations: write
     steps:
       - name: Download the verified distribution from this run
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: verified-distribution
           path: dist/
       - name: Attest release artifacts and SBOM
-        uses: actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d # v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             dist/*.whl

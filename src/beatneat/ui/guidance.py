@@ -68,6 +68,7 @@ from beatneat.ui.help_topics import (
     CONTROL_TOPICS,
     FULL_GUIDE_KEY,
     STATE_BADGES_TOPIC_ID,
+    TOOL_PAGE_TOPICS,
     WORKSPACE_TOPICS,
     setting_references_by_control,
 )
@@ -341,6 +342,8 @@ class GuidanceController(QObject):
             name = node.objectName()
             if name in CONTROL_TOPICS:
                 return CONTROL_TOPICS[name]
+            if name in TOOL_PAGE_TOPICS:
+                return TOOL_PAGE_TOPICS[name]
             if name in WORKSPACE_TOPICS and node.parentWidget() is self._stack:
                 return WORKSPACE_TOPICS[name]
             node = node.parentWidget()

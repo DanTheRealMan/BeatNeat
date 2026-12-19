@@ -12,6 +12,7 @@ from sqlalchemy import insert
 
 from beatneat.application.duplicate_service import DuplicateAnalysisService
 from beatneat.db.engine import create_database, create_session_factory
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import FingerprintModel, InventoryRecordModel
 
 # Scale proofs are slow and time-bound; select them with -m performance and skip them in
@@ -42,7 +43,7 @@ def test_high_duplication_group_remains_sql_counted_and_member_bounded(tmp_path:
             [
                 {
                     "path": str(synthetic_root / f"track-{index:05}.mp3"),
-                    "normalized_path": str(synthetic_root / f"track-{index:05}.mp3").casefold(),
+                    "normalized_path": normalize_path(synthetic_root / f"track-{index:05}.mp3"),
                     "filename": f"track-{index:05}.mp3",
                     "size_bytes": 1_000_000 + index,
                     "modified_time_ns": index + 1,

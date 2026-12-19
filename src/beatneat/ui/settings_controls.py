@@ -87,6 +87,7 @@ from beatneat.ui.artist_naming_settings import ArtistNamingSettingsGroup
 from beatneat.ui.artwork_source_settings import ArtworkSourceSettingsGroup
 from beatneat.ui.artwork_write_settings import ArtworkWriteSettingsGroup
 from beatneat.ui.assistant_settings import AssistantSettingsGroup
+from beatneat.ui.audio_trim_settings import AudioTrimSettingsGroup
 from beatneat.ui.automation_access_settings import (
     AutomationAccessSettingsGroup,
     TagHistorySettingsGroup,
@@ -651,6 +652,10 @@ class SettingsControls(WindowController):
             self._add_settings_group(
                 form, LoudnessSettingsGroup, "loudness_tags_", "audio_leveling_"
             )
+        )
+        # 0.9.1: Trim song starts and ends (ui/audio_trim_settings.py).
+        self.audio_trim_settings: AudioTrimSettingsGroup | DeferredSettingsGroup = (
+            self._add_settings_group(form, AudioTrimSettingsGroup, "audio_trim_")
         )
         self.full_auto_execution_settings: (
             FullAutoExecutionSettingsGroup | DeferredSettingsGroup
@@ -1926,7 +1931,7 @@ class SettingsControls(WindowController):
         toggle.setToolTip(tooltip)
         reference_edit = QLineEdit(reference or "")
         reference_edit.setObjectName(f"{key}{purpose.title()}CredentialRefEdit")
-        reference_edit.setPlaceholderText(f"keyring:mp3-cleaner/{key}")
+        reference_edit.setPlaceholderText(f"keyring:beatneat/{key}")
         reference_edit.setToolTip(
             f"Opaque Windows credential reference for {label}; the secret is never saved here."
         )
@@ -2028,7 +2033,7 @@ class SettingsControls(WindowController):
             self._window._user_settings.plex_credential_ref or ""
         )
         self.plex_credential_setting.setObjectName("plexCredentialRefEdit")
-        self.plex_credential_setting.setPlaceholderText("keyring:mp3-cleaner/plex")
+        self.plex_credential_setting.setPlaceholderText("keyring:beatneat/plex")
         credential_row = QWidget()
         credential_layout = QHBoxLayout(credential_row)
         credential_layout.setContentsMargins(0, 0, 0, 0)

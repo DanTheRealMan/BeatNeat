@@ -31,6 +31,7 @@ from beatneat.application.settings_profile import (
     V0863_PROFILE_FIELDS,
     V0864_PROFILE_FIELDS,
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
+    V0910_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -95,7 +96,13 @@ def test_v106_joins_every_topic_of_0863() -> None:
         assert values[field] == value, field
     # v106's portable fields are v107's but 0.8.64's, and v105's are v106's but 0.8.63's.
     v106 = set(settings_profile._V106_PORTABLE_FIELDS)
-    assert v106 == set(values) - V0864_PROFILE_FIELDS - V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+    assert (
+        v106
+        == set(values)
+        - V0864_PROFILE_FIELDS
+        - V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+        - V0910_PROFILE_FIELDS
+    )
     assert set(settings_profile._V105_PORTABLE_FIELDS) == v106 - V0863_PROFILE_FIELDS
 
 
@@ -118,7 +125,8 @@ def _older_document(schema: str, settings: UserSettings) -> dict[str, object]:
     values = document["settings"]
     assert isinstance(values, dict)
     stripped = (
-        V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+        V0910_PROFILE_FIELDS
+        | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
         | V0864_PROFILE_FIELDS
         | V0863_PROFILE_FIELDS
         | (V0862_PROFILE_FIELDS if schema == "v104" else frozenset())
@@ -156,7 +164,7 @@ def test_a_v105_profile_cannot_name_a_0863_choice_and_the_current_must() -> None
     assert isinstance(current_values, dict)
     current_values.pop("jriver_update_mode")
     current["schema"] = "mp3-cleaner-settings-profile-v106"
-    for field in V0864_PROFILE_FIELDS | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS:
+    for field in V0864_PROFILE_FIELDS | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS | V0910_PROFILE_FIELDS:
         current_values.pop(field)
     with pytest.raises(SettingsProfileError, match="field set"):
         SettingsProfileService().preview_document(current, UserSettings())

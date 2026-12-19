@@ -230,7 +230,7 @@ def _wal_check(module: Any, work_dir: Path | None) -> None:
     from beatneat.db.sqlite_uri import sqlite_file_uri
 
     base = None if work_dir is None else str(work_dir)
-    with tempfile.TemporaryDirectory(prefix="mp3-cleaner-sqlite-", dir=base) as folder:
+    with tempfile.TemporaryDirectory(prefix="beatneat-sqlite-", dir=base) as folder:
         path = Path(folder) / "self-test.sqlite3"
         with contextlib.closing(module.connect(str(path), timeout=5.0)) as writer:
             mode = str(writer.execute("PRAGMA journal_mode=WAL").fetchone()[0]).lower()

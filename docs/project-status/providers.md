@@ -39,7 +39,7 @@
     days; the recording-search cache is `normalized-v4`.
   - Fanart.tv's MusicBrainz release-group lookup runs on the MusicBrainz client (its rate, breaker
     or the mirror).
-- **Discogs.** The token reference `keyring:mp3-cleaner/discogs` (Settings > Identification and research > Online sources > Discogs catalog) also authenticates linked-release artwork; its MusicBrainz lookup uses MusicBrainz's
+- **Discogs.** The token reference `keyring:beatneat/discogs` (Settings > Identification and research > Online sources > Discogs catalog) also authenticates linked-release artwork; its MusicBrainz lookup uses MusicBrainz's
   quota and breaker; master tracklists are cached for at least 365 days; Discogs keyword search
   otherwise stays a user-opened aid.
 - **Apple and Wikidata.** Apple evidence keeps a validated duration and a separate collection

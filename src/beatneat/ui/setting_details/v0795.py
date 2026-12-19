@@ -238,8 +238,8 @@ DETAILS: dict[str, SettingDetails] = {
         decides=(
             "Which SQLite library every database connection of BeatNeat uses. The bundled "
             "library keeps SQLite current as new versions come out: it is the pysqlite3 package, "
-            "the standard library's sqlite3 module built with a current SQLite (pysqlite3 0.6.1 "
-            "carries SQLite 3.53.4); Python's own is CPython's sqlite3 (3.49.1 in Python "
+            "the standard library's sqlite3 module built with a current SQLite (pysqlite3 0.6.2 "
+            "carries SQLite 3.54.1); Python's own is CPython's sqlite3 (3.49.1 in Python "
             "3.12.10). The choice is read once at start, before the first connection, from "
             "sqlite-library.json beside the database, so a change applies after a restart."
         ),
@@ -263,7 +263,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         example=(
             "On a Windows computer with Python 3.12.10, Bundled current SQLite runs SQLite "
-            "3.53.4 and System status names it; switching to Python's own and restarting runs "
+            "3.54.1 and System status names it; switching to Python's own and restarting runs "
             "3.49.1 on the same database file, which needs no migration either way."
         ),
         interactions=(

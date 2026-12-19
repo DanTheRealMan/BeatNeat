@@ -42,7 +42,7 @@ from beatneat.audio.mp4_container_repair import (
     verify_corrected,
     write_corrected,
 )
-from beatneat.automation import apply_repairs, recovery_transaction
+from beatneat.automation import apply_repairs, media_repairs, recovery_transaction
 from beatneat.automation import audio_repair_operations as repair_ops
 
 
@@ -162,42 +162,43 @@ def test_a_rollback_never_leaves_a_corrupt_recovery_copy_at_the_name(tmp_path: P
     name = tmp_path / "Music" / "song.m4a"
     name.parent.mkdir()
 
-    restored = recovery_transaction.restore_original(
-        name, recovery, hashlib.sha256(original).hexdigest()
-    )
+    digest = hashlib.sha256(original).hexdigest()
+    swap = recovery_transaction.Swap(name, digest, "the new file's")
+    with pytest.raises(OSError, match="does not hold the original's bytes"):
+        recovery_transaction.give_back(swap, recovery)
 
-    assert restored is False
     assert not name.exists()
     assert list(name.parent.iterdir()) == []
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize("step", ["copy_to_backup", "take_off"])
 def test_mp4_recovery_refuses_replacement_after_last_outer_sha_check(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
     source = _aac_m4a(tmp_path / "Music" / "Original.m4a")
     original_bytes = _stale_media_size(source)
     replacement = original_bytes[:-1] + bytes([original_bytes[-1] ^ 1])
     original_stat = source.stat()
-    original_move = repair_ops._move_to_managed_recovery
+    real = getattr(media_repairs, step)
     inserted = False
 
-    def replace_at_recovery(**kwargs):
+    def replace_before(*args, **kwargs):
         nonlocal inserted
-        if not inserted and kwargs["source"] == source:
-            inserted = True
-            source.write_bytes(replacement)
-            os.utime(source, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
-        return original_move(**kwargs)
+        inserted = True
+        source.write_bytes(replacement)
+        os.utime(source, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        return real(*args, **kwargs)
 
     with closing(_library_service(tmp_path)) as service:
         confirmation = _preview_mp4(service, source)
-        monkeypatch.setattr(repair_ops, "_move_to_managed_recovery", replace_at_recovery)
+        monkeypatch.setattr(media_repairs, step, replace_before)
         result = _execute_mp4(service, source, confirmation)
 
     assert inserted
-    assert result["state"] != "REPAIRED"
+    assert result["state"] == "FAILED"
     assert source.read_bytes() == replacement
+    assert [path.name for path in source.parent.iterdir()] == [source.name]
 
 
 def test_the_move_to_recovery_refuses_other_bytes_than_the_confirmed(tmp_path: Path) -> None:
@@ -309,13 +310,13 @@ def test_mp4_promotion_never_relies_on_rename_refusing_an_occupied_name(
 
     with closing(_library_service(tmp_path)) as service:
         confirmation = _preview_mp4(service, source)
-        monkeypatch.setattr(repair_ops, "os", _RenameReplaces())
+        monkeypatch.setattr(recovery_transaction, "os", _RenameReplaces())
         _deliver_late_arrival(monkeypatch, source, late)
         result = _execute_mp4(service, source, confirmation)
 
     assert (result["state"], result["code"], result["restored"]) == (
         "ORIGINAL_RECOVERED",
-        "promotion_failed",
+        "name_taken",
         False,
     )
     assert source.read_bytes() == late
@@ -328,20 +329,20 @@ def test_mp4_same_path_recovery_is_durably_bound_before_vacating(
 ) -> None:
     source = _aac_m4a(tmp_path / "Music" / "Original.m4a")
     original_bytes = _stale_media_size(source)
-    original_move = repair_ops._move_to_managed_recovery
+    take_off = media_repairs.take_off
 
-    def stop_after_vacating(**kwargs):
-        recovery, _digest = original_move(**kwargs)
+    def stop_after_vacating(swap):
+        take_off(swap)
         assert not source.exists()
-        assert recovery.read_bytes() == original_bytes
         raise KeyboardInterrupt("synthetic interruption after verified recovery")
 
     with closing(_library_service(tmp_path)) as service:
         confirmation = _preview_mp4(service, source)
-        monkeypatch.setattr(repair_ops, "_move_to_managed_recovery", stop_after_vacating)
+        monkeypatch.setattr(media_repairs, "take_off", stop_after_vacating)
         with pytest.raises(KeyboardInterrupt, match="synthetic interruption"):
             _execute_mp4(service, source, confirmation)
-        monkeypatch.setattr(repair_ops, "_move_to_managed_recovery", original_move)
+        (copy,) = (path for path in (tmp_path / "backups").rglob("*") if path.is_file())
+        assert copy.read_bytes() == original_bytes
         entries = service._audio_repairs().journal()["entries"]
         (interrupted,) = [entry for entry in entries if entry["scope"] == str(source)]
         assert interrupted["state"] == "STAGED"
@@ -349,7 +350,7 @@ def test_mp4_same_path_recovery_is_durably_bound_before_vacating(
 
         assert undone["undone_count"] == 1
         assert source.read_bytes() == original_bytes
-        # The staged repair the interruption left is in recovery, not beside the file.
+        # The hidden files the interruption left beside it are gone.
         assert sorted(path.name for path in source.parent.iterdir()) == [source.name]
 
 
@@ -359,19 +360,19 @@ def test_a_move_that_fails_after_vacating_puts_the_original_back(
 ) -> None:
     source = _aac_m4a(tmp_path / "Music" / "Original.m4a")
     original_bytes = _stale_media_size(source)
-    original_move = repair_ops._move_to_managed_recovery
+    take_off = media_repairs.take_off
 
-    def fail_after_vacating(**kwargs):
-        original_move(**kwargs)
+    def fail_after_vacating(swap):
+        take_off(swap)
         raise RuntimeError("synthetic failure after the original left its name")
 
     with closing(_library_service(tmp_path)) as service:
         confirmation = _preview_mp4(service, source)
-        monkeypatch.setattr(repair_ops, "_move_to_managed_recovery", fail_after_vacating)
+        monkeypatch.setattr(media_repairs, "take_off", fail_after_vacating)
         result = _execute_mp4(service, source, confirmation)
         (entry,) = service._audio_repairs().journal()["entries"]
 
-    assert (result["state"], result["code"]) == ("FAILED", "recovery_failed")
+    assert (result["state"], result["code"]) == ("FAILED", "promotion_failed")
     assert source.read_bytes() == original_bytes
     assert entry["outcome"]["restored"] is True
     assert Path(entry["outcome"]["recovery_path"]).read_bytes() == original_bytes
@@ -384,12 +385,12 @@ def test_a_repair_interrupted_before_the_original_moved_is_closed_unchanged(
     source = _aac_m4a(tmp_path / "Music" / "Original.m4a")
     original_bytes = _stale_media_size(source)
 
-    def stop_before_moving(**kwargs):
+    def stop_before_moving(*args, **kwargs):
         raise KeyboardInterrupt("synthetic interruption before the move")
 
     with closing(_library_service(tmp_path)) as service:
         confirmation = _preview_mp4(service, source)
-        monkeypatch.setattr(repair_ops, "_move_to_managed_recovery", stop_before_moving)
+        monkeypatch.setattr(media_repairs, "copy_to_backup", stop_before_moving)
         with pytest.raises(KeyboardInterrupt, match="synthetic interruption"):
             _execute_mp4(service, source, confirmation)
         (interrupted,) = service._audio_repairs().journal()["entries"]
@@ -399,7 +400,7 @@ def test_a_repair_interrupted_before_the_original_moved_is_closed_unchanged(
 
         (result,) = undone["results"]
         assert (result["state"], result["resumed"]) == ("FAILED", True)
-        assert "nothing changed" in result["message"]
+        assert "The original is at its place" in result["message"]
         assert source.read_bytes() == original_bytes
         assert sorted(path.name for path in source.parent.iterdir()) == [source.name]
 

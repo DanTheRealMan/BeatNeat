@@ -1094,20 +1094,50 @@ incorrect Xing/Info or VBRI counts, VBRI seek entries, and MPEG frame checksums 
 | A header with no byte count | "Never Met A Dog" showed no bit rate |
 | Bytes that are not audio between the tags and the audio | "Hard to Say" showed 11 kHz and 15:59 for 3:58 |
 
-The repair writes the counted frame and byte totals and corrects an existing length tag (TLEN).
-For VBRI it updates the counts and seek table in the original header frame and keeps the
-encoder's delay and quality values.
+The repair writes the counted frame and byte totals. If the length tag (TLEN) will change,
+the confirmation shows its old and new values in milliseconds.
+For VBRI it normally updates the counts and seek table in the original header frame and keeps
+the encoder's delay and quality values.
+
+The manual preview can offer three more repairs. Each needs your confirmation.
+
+| What the preview shows | What the repair does |
+|---|---|
+| A VBRI seek table that cannot be rebuilt in place | Replace the header with Xing for a variable bit rate or Info for a constant bit rate. The old VBRI delay and quality fields go with it. |
+| A cut-short or invalid first frame, or one with another sample rate or MPEG layer | Show its size and duration. Remove it only if the decoder skips it and all the remaining frames are intact. |
+| Zero bytes between frames | Show each gap's position, byte count and estimated time at the nearby bit rates. Remove the zero bytes and, if needed, correct the header in the same repair. |
+| More than 4,096 zero bytes before the first frame | Show how many bytes would go. Choose the file yourself after listening. Shorter runs of up to 4,096 bytes count as padding. |
+
+Zeros can mean part of a song was lost. A header added after a gap can count those zeros
+as part of the file. That count cannot tell you what was there before. A length tag alone
+cannot prove the zeros are padding either. In either case the file starts unchecked.
+
+If the length tag says the song was longer by more than two frames, BeatNeat refuses to
+remove a first frame or a gap. The preview estimates how much may be missing and says where
+when it can. Replace that file with a complete copy. A header repair that keeps all the
+music can go ahead. It keeps the longer tag and shows both the tag's length and what plays.
+If replacing VBRI would leave that tag as the only clue to the loss, the file starts unchecked.
+
+When you see **May be missing audio**, listen first. To include an unchecked file, select
+it in **Tools > Audio files > Repair MP3 duration headers** and preview again. Removing
+zero bytes cannot restore a missing part of a song. On Windows, removing a gap lets
+Media Foundation play the next frame that it would otherwise skip.
+
+An ordinary header repair keeps padding and tags after the last frame. It can also keep
+stray bytes between frames or a live recording's first frames that depend on earlier audio.
+Gap removal needs stricter checks. Extra data after the last frame or a recording that
+needs sound from before its start can prevent it.
+**Activity** keeps the repair locations and offers Undo. No repair here re-encodes the music.
 
 A frame checksum checks the header and decoding information for that MPEG frame. The manual
 preview lists how many checksums it can correct. The repair requires a clean source decode,
 changes just the two checksum bytes of each affected audio frame, and enables checksum
-verification for the staged decode. For either repair, both decodes must produce identical audio.
+verification for the staged decode. Every repair must produce identical decoded audio.
 The file stays in place if proof fails, frame boundaries are incomplete for the chosen repair, or
 the header claims enough extra or missing audio to suggest a cut or joined recording.
 
-The integrity audit calls such a file **Repairable** ("The file's header gives a playing time of
-1355.7 s; its frames play 339.1 s"). It is not damaged: an approval or a tool writes it as usual.
-Review's Apply repairs the header first, as its own confirmed step, under **When an approved file
+The integrity audit can call an ordinary playing-time error **Repairable**. Review's Apply
+repairs that header first, as its own confirmed step, under **When an approved file
 is damaged** (see [Damaged files at Apply](review-and-apply.md#damaged-files-at-apply)).
 **Settings > Backups and recovery > Writes > Wrong duration header** decides what Full Auto does with it:
 
@@ -1117,7 +1147,14 @@ is damaged** (see [Damaged files at Apply](review-and-apply.md#damaged-files-at-
 | **Write tags without repairing** | Writes the tags around the untouched audio; players keep showing the wrong length. |
 | **Skip the file** | Leaves the file for you; it is reported as **Source Recovery Required**. |
 
-Frame checksum corrections require the manual **Repair duration header…** confirmation.
+Frame checksum corrections, VBRI replacement, first-frame removal and gap removal require
+manual confirmation in **Repair duration header…**. Full Auto, Apply and duplicate cleanup
+leave those repairs for you. They can still add a missing header while keeping a gap in place.
+The desktop allows up to 15 minutes for the server to preview a batch. You cannot cancel
+this preview once it starts. Choose a smaller batch if other work needs to run soon.
+If you close the window while Library is checking a duration header, a FLAC repair or a
+backup copy, the check can finish in the background. No confirmation opens and the file
+stays as it was. Open a fresh preview when you return.
 
 **Repair FLAC…** is for a FLAC file whose frames don't verify. The preview decodes it and says how
 many samples, if any, the decoder already drops. When the only problem is a padding block the tags

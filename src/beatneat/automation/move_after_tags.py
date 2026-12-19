@@ -22,6 +22,7 @@ from beatneat.db.navidrome_moves import SongKey, song_key
 if TYPE_CHECKING:
     from beatneat.application.bulk_metadata_mutation import BulkMutationMember
     from beatneat.application.companion_files import ConfirmedCompanionMoves
+    from beatneat.application.filename_rename import FilenameRenamePlan
     from beatneat.application.mutation_plan import SourceIdentity
     from beatneat.audio.id3_writer import ManagedID3Values
     from beatneat.automation.service import AutomationService
@@ -166,6 +167,7 @@ def move_after_tags(
     by_album: bool = False,
     filename_only: Mapping[Path, SourceIdentity] | None = None,
     confirmed_companions: Mapping[str, ConfirmedCompanionMoves] | None = None,
+    review_paths: Callable[[FilenameRenamePlan], set[Path]] | None = None,
     naming_template: str | None = None,
     path_update_mode: Literal["standardized", "keep_current"] | None = None,
     is_cancelled: Callable[[], bool] | None = None,
@@ -192,6 +194,7 @@ def move_after_tags(
             applied=applied or {},
             filename_only=filename_only or {},
             confirmed_companions=confirmed_companions or {},
+            review_paths=review_paths,
             naming_template=naming_template,
             path_update_mode=path_update_mode,
             is_cancelled=cancelled,

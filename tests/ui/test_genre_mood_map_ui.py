@@ -11,6 +11,7 @@ from PySide6.QtTest import QTest
 from tests.unit.application.genre_history_support import build_library
 from tests.unit.application.test_genre_mood_map import _measure
 
+from beatneat.domain.mood_map import COLUMNS, ROWS
 from beatneat.ui.genres_mood_map import MoodTempoChart
 from beatneat.ui.genres_time_data import GenreHistorySource
 from beatneat.ui.genres_time_section import GenresTimeSection
@@ -41,7 +42,7 @@ def test_mouse_and_keyboard_select_the_same_exact_range(
 
     boxes = []
     chart.box_requested.connect(boxes.append)
-    start, finish = centre(0, 0), centre(41, 29)
+    start, finish = centre(0, 0), centre(COLUMNS - 1, ROWS - 1)
     QTest.mousePress(chart, Qt.MouseButton.LeftButton, pos=start)
     QTest.mouseRelease(chart, Qt.MouseButton.LeftButton, pos=finish)
     assert len(boxes) == 1
@@ -51,12 +52,13 @@ def test_mouse_and_keyboard_select_the_same_exact_range(
 
     section.clear_button.click()
     assert not section.selection.picks()
+    # The keyboard goes on where the pointer was: the box's far corner.
     chart.setFocus()
     QTest.keyClick(chart, Qt.Key.Key_Space)
-    for _ in range(41):
-        QTest.keyClick(chart, Qt.Key.Key_Right)
-    for _ in range(29):
-        QTest.keyClick(chart, Qt.Key.Key_Up)
+    for _ in range(COLUMNS - 1):
+        QTest.keyClick(chart, Qt.Key.Key_Left)
+    for _ in range(ROWS - 1):
+        QTest.keyClick(chart, Qt.Key.Key_Down)
     QTest.keyClick(chart, Qt.Key.Key_Return)
     assert len(boxes) == 2 and boxes[0] == boxes[1]
     assert chart.map_figure.selection is not None
@@ -129,11 +131,18 @@ def test_mood_cells_use_the_same_bounds_at_every_width_and_include_each_song_onc
     for width in range(700, 1301):
         chart.resize(width, 411)
         chart._relayout()
-        chart._send((0, 0), (20, 29))
+        chart._send((0, 0), (30, ROWS - 1))
     assert len(set(boxes)) == 1
     assert boxes[0].bpm_max < 130
-    for low, high, n in ((0, 20, 3), (21, 41, 4), (0, 41, 7), (0, 0, 1), (41, 41, 2)):
-        chart._send((high, 29), (low, 0))
+    last = COLUMNS - 1
+    for low, high, n in (
+        (0, 30, 3),
+        (31, last, 4),
+        (0, last, 7),
+        (0, 0, 2),
+        (last, last, 2),
+    ):
+        chart._send((high, ROWS - 1), (low, 0))
         selection = reads.read_mood_map(factory, box=boxes[-1]).selection
         assert (
             selection.tracks
@@ -221,7 +230,7 @@ def test_a_new_mood_scope_discards_the_previous_box_and_table_row(qtbot, tmp_pat
     section = _section(qtbot, GenreHistorySource(lambda: factory))
     section.show_view("moodtempo")
     chart = section.chart("moodtempo")
-    chart._send((0, 0), (41, 29))
+    chart._send((0, 0), (COLUMNS - 1, ROWS - 1))
     assert section.selection.picks()
     if change == "filter":
         section.set_filters(AnalyticsFilters(year_from=1977))
@@ -247,11 +256,11 @@ def test_new_range_or_family_cannot_restore_a_stale_box(qtbot, tmp_path, monkeyp
     if change == "range_while_drawing":
         with monkeypatch.context() as patch:
             patch.setattr(section, "load_current", lambda: None)
-            chart._send((0, 0), (41, 29))
+            chart._send((0, 0), (COLUMNS - 1, ROWS - 1))
             assert section._pending_mood_box is not None
         section.set_year_range(1977, 2000)
     else:
-        chart._send((0, 0), (41, 29))
+        chart._send((0, 0), (COLUMNS - 1, ROWS - 1))
         section.selection.select_only(chart.targets()[0].pick)
     assert section._mood_box is None and section._pending_mood_box is None
     assert chart.map_figure.selection is None

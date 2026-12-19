@@ -194,6 +194,7 @@ with "." (hidden on a QNAP NAS and to Plex). Nor does it inventory a file named 
 | Tag Undo | `.{stem}.{operation}.undo-stage.mp3` |
 | Filename rename | `.{stem}.{operation}.rename-stage.mp3`; a case-only rename `.{operation}.case-rename.mp3` |
 | Truncated-frame repair | `.{operation}.frame-repair.mp3`, `.{operation}-undo.frame-restore.mp3`, `.{operation}-put-back.frame-restore.mp3`; the private folders `.{operation}.frame-retired` (until the repair is recorded as finished) and `.{operation}-undo.frame-retired` (while the Undo's swap runs); after a stop, until the next start or Undo settles the receipt |
+| Repairs that replace a song's file, and their Undo | The new file `.{stem}.{entry}.repair.mp3` or `.stage.mp3`, the original `.{stem}.{entry}.original.mp3`, then `.replaced.mp3`; when the original goes back, `.unused.mp3` and `.copied.mp3`; for Undo `.restore.mp3` and `.repaired.mp3`. [Until the new file is in its place](data-safety/audio-repairs-and-conversions.md#one-repair-from-start-to-undo) |
 | Artwork, rollback, recycle restore, temporary files | `.{name}.{operation}.stage`, `.{name}.rollback`, `.{name}.{id}.restore`, `.{name}.{id}.tmp` (no media suffix) |
 
 </details>
@@ -524,7 +525,7 @@ duplicated recording is kept, how other formats are converted, and how Plex foll
 
 ## <img src="../src/beatneat/assets/icons/settings.svg" width="28" alt=""> Settings reference
 
-Settings profiles use schema v108 and carry every portable setting. The rest, including
+Settings profiles use schema v109 and carry every portable setting. The rest, including
 `conversion_workers`, are
 machine-local and stay on the computer (the tables below mark them). Every persisted `UserSettings`
 field (`src/beatneat/config.py`) is listed here by Settings group: a folded table of the
@@ -683,10 +684,10 @@ Generated from `src/beatneat/ui/setting_details` and the settings summaries by `
 | [Tags and names](business-logic/settings/names.md) | 76 | What can change in tags, file and folder names, credits and genres. |
 | [Covers and art](business-logic/settings/covers.md) | 72 | Where covers come from and when they can be written into a file. |
 | [Duplicates](business-logic/settings/duplicates.md) | 65 | How copies are compared, which copy is kept and what moves to it. |
-| [Audio and formats](business-logic/settings/audio.md) | 55 | Conversion, playback loudness, and damaged or unsupported files. |
+| [Audio and formats](business-logic/settings/audio.md) | 58 | Conversion, playback loudness, song starts and ends, and damaged or unsupported files. |
 | [Plex and media servers](business-logic/settings/plex.md) | 110 | Connections to Plex and other media servers, and what a sync changes there. |
 | [AI providers](business-logic/settings/ai.md) | 30 | The Assistant, the AI apps that may use BeatNeat, and AI evidence. |
-| [Automation](business-logic/settings/automation.md) | 59 | Full Auto, batches and runs, and access for the API, MCP and command line. |
+| [Automation](business-logic/settings/automation.md) | 60 | Full Auto, batches and runs, and access for the API, MCP and command line. |
 | [Plugins](business-logic/settings/plugins.md) | 11 | Whether reviewed plugins may run, their limits and the plugins on this computer. |
 | [Backups and recovery](business-logic/settings/safety.md) | 35 | Backups, Undo, recovery space and the checks around every write. |
 | [Appearance](business-logic/settings/appearance.md) | 28 | How the window looks, what shows on Home and which notifications appear. |

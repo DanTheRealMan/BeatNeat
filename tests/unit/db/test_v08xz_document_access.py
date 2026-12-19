@@ -60,6 +60,9 @@ ALLOWED: dict[tuple[str, str], str] = {
         "the conversion reads and writes the stored forms, and verifies every value it writes"
     ),
     ("application/cover_facts.py", "f.fingerprint"): "cover_facts.fingerprint, not compressed",
+    ("application/audio_trim_copies.py", "SELECT cache_key, payload FROM provider_cache_entries"): (
+        "_stored_text decodes it, so that a damaged answer costs its own song only"
+    ),
     ("db/cover_facts_repository.py", "fingerprint"): "cover_facts.fingerprint, not compressed",
     ("db/compressed_text.py", ""): "the read helpers themselves",
     ("db/models.py", "length("): "a CHECK on the stored length (a BLOB's bytes)",

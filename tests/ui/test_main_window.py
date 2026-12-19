@@ -2603,7 +2603,7 @@ def test_plex_sync_requires_secure_token_and_current_verified_setup(
     assert not window.library_page.plex_setup_button.isHidden()
 
     window._user_settings = window._user_settings.model_copy(
-        update={"plex_credential_ref": "keyring:mp3-cleaner/plex"}
+        update={"plex_credential_ref": "keyring:beatneat/plex"}
     )
     window.library_actions_controller.update_library_actions()
 
@@ -2630,7 +2630,7 @@ def test_persisted_live_plex_verification_enables_and_dispatches_both_sync_contr
     song.parent.mkdir()
     settings = UserSettings(
         plex_enabled=True,
-        plex_credential_ref="keyring:mp3-cleaner/plex",
+        plex_credential_ref="keyring:beatneat/plex",
         plex_library_key="1",
         plex_windows_root=str(song.parent),
         plex_server_root="/music",
@@ -2686,7 +2686,7 @@ def test_saving_verified_plex_setup_persists_restart_readiness_and_edits_revoke_
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     settings = UserSettings(
         plex_enabled=True,
-        plex_credential_ref="keyring:mp3-cleaner/plex",
+        plex_credential_ref="keyring:beatneat/plex",
         plex_library_key="1",
         plex_windows_root=str(tmp_path / "Music"),
         plex_server_root="/music",
@@ -2726,7 +2726,7 @@ def test_replacing_plex_token_immediately_revokes_persisted_sync_readiness(
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     settings = UserSettings(
         plex_enabled=True,
-        plex_credential_ref="keyring:mp3-cleaner/plex",
+        plex_credential_ref="keyring:beatneat/plex",
         plex_library_key="1",
         plex_windows_root=str(tmp_path / "Music"),
         plex_server_root="/music",
@@ -2752,7 +2752,7 @@ def test_replacing_plex_token_immediately_revokes_persisted_sync_readiness(
     assert window._plex_verified_configuration == signature
     window.findChild(QPushButton, "storePlexCredentialButton").click()
 
-    assert stored == [("keyring:mp3-cleaner/plex", "replacement-token")]
+    assert stored == [("keyring:beatneat/plex", "replacement-token")]
     assert window._plex_verified_configuration is None
     assert not window.library_page.sync_plex_button.isEnabled()
     with session_factory() as session:
@@ -2771,7 +2771,7 @@ def test_plex_progress_renders_verbose_eta_and_automatic_queue_has_no_256_limit(
             plex_windows_root=str(tmp_path / "Music"),
             plex_server_root="/music",
             # 0.8.20: an automatic sync without a stored token is reported, not queued.
-            plex_credential_ref="keyring:mp3-cleaner/plex",
+            plex_credential_ref="keyring:beatneat/plex",
         ),
     )
     qtbot.addWidget(window)
@@ -9455,7 +9455,7 @@ def test_settings_controls_save_and_reload_validated_operational_values(
     automatic.setChecked(True)
     window.findChild(QCheckBox, "onlineLookupCheckBox").setChecked(True)
     window.findChild(QCheckBox, "acoustidEnabledCheckBox").setChecked(True)
-    window.findChild(QLineEdit, "acoustidCredentialRefEdit").setText("keyring:mp3-cleaner/acoustid")
+    window.findChild(QLineEdit, "acoustidCredentialRefEdit").setText("keyring:beatneat/acoustid")
     window.findChild(QDoubleSpinBox, "providerRateSpinBox").setValue(1.5)
     window.findChild(QLineEdit, "namingTemplateEdit").setText(
         "{album_artist}/{album}/{disc_track} - {title}.mp3"
@@ -9474,7 +9474,7 @@ def test_settings_controls_save_and_reload_validated_operational_values(
     window.findChild(QSpinBox, "artworkParallelSourcesSpinBox").setValue(4)
     window.findChild(QCheckBox, "fanarttvArtworkEnabledCheckBox").setChecked(True)
     window.findChild(QLineEdit, "fanarttvArtworkCredentialRefEdit").setText(
-        "keyring:mp3-cleaner/fanarttv"
+        "keyring:beatneat/fanarttv"
     )
     window.findChild(QLineEdit, "backupDirectoryEdit").setText(str(tmp_path / "Backups"))
     window.findChild(QComboBox, "backupStrategyComboBox").setCurrentIndex(1)
@@ -9515,7 +9515,7 @@ def test_settings_controls_save_and_reload_validated_operational_values(
     assert reopened.findChild(QSpinBox, "artworkParallelSourcesSpinBox").value() == 4
     assert reopened.findChild(QCheckBox, "fanarttvArtworkEnabledCheckBox").isChecked()
     assert reopened.findChild(QLineEdit, "fanarttvArtworkCredentialRefEdit").text() == (
-        "keyring:mp3-cleaner/fanarttv"
+        "keyring:beatneat/fanarttv"
     )
     assert reopened.findChild(QComboBox, "recoveryLimitModeComboBox").currentData() == (
         "file_count"
@@ -9533,7 +9533,7 @@ def test_settings_profile_import_previews_and_preserves_machine_local_values(
     current = UserSettings(
         default_library_location=r"\\server\music",
         fingerprint_executable="custom-fpcalc",
-        acoustid_credential_ref="keyring:mp3-cleaner/acoustid",
+        acoustid_credential_ref="keyring:beatneat/acoustid",
         backup_directory=str(tmp_path / "Backups"),
     )
     with session_factory() as session:
@@ -9607,8 +9607,8 @@ def test_provider_settings_store_acoustid_key_without_persisting_secret_text(
     window.findChild(QPushButton, "storeAcoustidCredentialButton").click()
 
     reference = window.findChild(QLineEdit, "acoustidCredentialRefEdit")
-    assert reference.text() == "keyring:mp3-cleaner/acoustid"
-    assert stored == [("keyring:mp3-cleaner/acoustid", "synthetic-client-key")]
+    assert reference.text() == "keyring:beatneat/acoustid"
+    assert stored == [("keyring:beatneat/acoustid", "synthetic-client-key")]
     assert (
         "synthetic-client-key"
         not in window.findChild(QLabel, "acoustidCredentialStatusLabel").text()
@@ -9735,16 +9735,14 @@ def test_album_change_track_numbers_and_discogs_catalog_settings_persist(
 
     combo.setCurrentIndex(combo.findData("keep"))
     window.settings_controls.discogs_research_enabled_setting.setChecked(True)
-    window.settings_controls.discogs_research_credential_setting.setText(
-        "keyring:mp3-cleaner/discogs"
-    )
+    window.settings_controls.discogs_research_credential_setting.setText("keyring:beatneat/discogs")
     window.save_settings()
 
     with session_factory() as session:
         settings = UserSettingsRepository(session).load()
     assert settings.album_change_track_numbers == "keep"
     assert settings.discogs_search_enabled
-    assert settings.discogs_credential_ref == "keyring:mp3-cleaner/discogs"
+    assert settings.discogs_credential_ref == "keyring:beatneat/discogs"
 
 
 @pytest.mark.parametrize("with_companion", [False, True])

@@ -922,9 +922,7 @@ class SavedViews:
                         model.id, model.normalized_path, model.size_bytes, model.modified_time_ns
                     ).where(model.id.in_(group))
                 )
-                facts = self._exact_plex_facts(
-                    tuple(SavedViewTrackIdentity(*row) for row in rows.tuples())
-                )
+                facts = self._exact_plex_facts(tuple(SavedViewTrackIdentity(*row) for row in rows))
                 resolved.update(
                     (key, fact.album_key)
                     for key, fact in facts.items()

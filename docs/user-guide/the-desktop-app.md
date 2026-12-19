@@ -321,7 +321,7 @@ workspaces show the button in their title row (see [Needs you and notices](#need
     replaced, and a link to all of them.
   - An Audio leveling or Format conversion run lists its files; **Undo single files in
     Activity** opens its row there, where each file has its tool's own Undo. A run with files
-    undone since says how many.
+    undone since says how many. A trim of several songs is one row too.
   - **Undo…** appears where [Activity](activity-undo-and-recovery.md#activity) offers it, with
     the same confirmation. **View** opens the row in Activity. **All activity** opens the full
     list.

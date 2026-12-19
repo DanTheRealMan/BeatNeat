@@ -58,13 +58,13 @@ def test_artwork_runtime_wires_optional_sources_only_when_enabled(tmp_path: Path
         UserSettings(
             online_lookup_enabled=True,
             fanarttv_enabled=True,
-            fanarttv_credential_ref="keyring:mp3-cleaner/fanarttv",
+            fanarttv_credential_ref="keyring:beatneat/fanarttv",
             theaudiodb_enabled=True,
-            theaudiodb_credential_ref="keyring:mp3-cleaner/theaudiodb",
+            theaudiodb_credential_ref="keyring:beatneat/theaudiodb",
             lastfm_enabled=True,
-            lastfm_credential_ref="keyring:mp3-cleaner/lastfm",
+            lastfm_credential_ref="keyring:beatneat/lastfm",
             brave_image_search_enabled=True,
-            brave_search_credential_ref="keyring:mp3-cleaner/brave",
+            brave_search_credential_ref="keyring:beatneat/brave",
         ),
     )
 

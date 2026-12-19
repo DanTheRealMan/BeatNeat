@@ -1442,7 +1442,7 @@ class TempoKeyPage(QWidget):
             step = STEP_AUDIT
         if self.steps.current != step:
             self.steps.set_current(step)
-        self.pages.currentWidget().setEnabled(not busy)
+        cast(QWidget, self.pages.currentWidget()).setEnabled(not busy)
         self.back_button.setEnabled(not busy or phase == "plan")
         self.count_button.setVisible(screen == _SCOPE)
         self.count_button.setEnabled(not busy and not self._blocked_reason)

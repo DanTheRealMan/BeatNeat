@@ -71,7 +71,7 @@ def test_the_migration_round_trips(tmp_path: Path) -> None:
 
 
 def test_v80_profile_predates_the_several_genres_format(tmp_path: Path) -> None:
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v108"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v109"
     assert {"genre_multi_value_format"} == settings_profile.V0836LM_PROFILE_FIELDS
     # One v81 for parts AC, LM and DQ (0.8.36): a v80 profile names none of their settings.
     v81_fields = (
@@ -122,6 +122,7 @@ def test_v80_profile_predates_the_several_genres_format(tmp_path: Path) -> None:
         | settings_profile.V0863_PROFILE_FIELDS
         | settings_profile.V0864_PROFILE_FIELDS
         | settings_profile.V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+        | settings_profile.V0910_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

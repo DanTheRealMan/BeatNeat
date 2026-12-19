@@ -73,6 +73,16 @@ class FullAutoExecutionSettingsGroup(ScalarSettingsEditors):
             tooltip="Keep affected songs in Review unless you accept the risk to server history.",
         ),
         ScalarSettingRow(
+            "full_auto_cue_sheets",
+            "When moving a song could break a cue sheet",
+            "fullAutoCueSheetsComboBox",
+            "When moving a song could break a cue sheet",
+            "choice",
+            (("Hold for Review", "review"), ("Move anyway", "change_anyway")),
+            terms=(".cue", "cue sheet", "FILE", "rename", "move", "companion"),
+            tooltip="Keep the current path if a cue sheet names this song or cannot be checked.",
+        ),
+        ScalarSettingRow(
             "full_auto_album_move_undo",
             "Full Auto album move Undo",
             "fullAutoAlbumMoveUndoCheckBox",

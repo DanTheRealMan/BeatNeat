@@ -16,7 +16,7 @@ from beatneat.application.plex_followup import (
     settle_nightly_retries,
 )
 from beatneat.application.plex_integration import PlexPathMapper, PlexTrack
-from beatneat.application.settings_profile import SettingsProfileService
+from beatneat.application.settings_profile import V0910_PROFILE_FIELDS, SettingsProfileService
 from beatneat.automation import plex_followup_nightly as nightly
 from beatneat.automation.plex_followup_nightly import nightly_window, probe_nightly_plex
 from beatneat.config import UserSettings
@@ -124,7 +124,7 @@ def test_the_server_retries_only_as_writer_and_escalates_only_the_failed_file(
         plex_sync_mode="automatic",
         plex_library_key="1",
         plex_server_url="http://plex.invalid",
-        plex_credential_ref="keyring:mp3-cleaner/test",
+        plex_credential_ref="keyring:beatneat/test",
         plex_windows_root=str(tmp_path),
         plex_server_root="/music",
         overnight_measure_start="22:00",
@@ -216,5 +216,6 @@ def test_older_profile_preserves_the_receiving_overnight_plex_choice() -> None:
     assert current["settings"]["plex_nightly_followup"] is True
     assert profiles.preview_document(current, local).settings.plex_nightly_followup is True
     current["schema"] = "mp3-cleaner-settings-profile-v107"
-    current["settings"].pop("plex_nightly_followup")
+    for field in ("plex_nightly_followup", *V0910_PROFILE_FIELDS):
+        current["settings"].pop(field)
     assert profiles.preview_document(current, local).settings.plex_nightly_followup is False

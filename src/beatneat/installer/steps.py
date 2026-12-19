@@ -160,7 +160,7 @@ class LayoutCreate(Step):
             if not layout.marker.is_file():
                 raise StepFailed(f"refused to delete {layout.root}: it is not an installation")
             if ctx.log.path is not None and is_within(ctx.log.path, layout.root):
-                ctx.log.move_to(ctx.env.locations.temp / f"mp3-cleaner-{ctx.log.path.name}")
+                ctx.log.move_to(ctx.env.locations.temp / f"beatneat-{ctx.log.path.name}")
             ctx.env.guard(layout.root)
             shutil.rmtree(check_program_files(layout.root))
             remove_empty(list(record.get("parents_created", [])))
@@ -1493,13 +1493,12 @@ class _SignIn(Step):
             if not self.removing:
                 ctx.manifest.startup_digest = fingerprint(*before)
                 return
-        elif before[1]:
-            if (
-                not self.params.get("repair")
-                or path.suffix == ".lnk"
-                or json.loads(before[1].data) != spec.to_json()
-            ):
-                raise OSError("Another description occupies the sign-in destination.")
+        elif before[1] and (
+            not self.params.get("repair")
+            or path.suffix == ".lnk"
+            or json.loads(before[1].data) != spec.to_json()
+        ):
+            raise OSError("Another description occupies the sign-in destination.")
         after: tuple[Image | None, Image | None] = (
             (None, None) if self.removing else prepared(ctx.system, spec, sandbox=ctx.env.sandbox)
         )

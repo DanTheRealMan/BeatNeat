@@ -45,6 +45,26 @@ LEASE_MOVED_ON: Final = (
     "This program no longer holds the database writer lease this measurement started under, "
     "so it stopped without saving its last tracks. The program that writes carries it on."
 )
+# A saved result that still suggests a tag. Results from before 0.9.1 could suggest half or twice a
+# tempo; read at the usual tempo (``domain/usual_tempo``), the tag can already say it. This is
+# ``tempo_key_comparison.with_usual_tempo`` in SQL, for the counts and the pages; the saved result
+# itself stays as it was measured.
+_SAVED_BPM: Final = "json_extract(track.measurement_document, '$.bpm')"
+STILL_SUGGESTS: Final = (
+    "(CASE WHEN track.has_suggestion IS NOT 1 THEN 0 "  # nosec B608
+    # Most suggestions are for songs without a BPM tag: nothing to compare, and nothing to parse.
+    """WHEN instr(track.measurement_document, '"bpm": []') THEN 1 """
+    "WHEN NOT json_valid(track.measurement_document) THEN 1 "
+    f"WHEN ({_SAVED_BPM} < 75 OR {_SAVED_BPM} >= 165) "
+    "AND (SELECT count(*) FROM json_each(track.measurement_document, '$.tag_comparison.proposed')) "
+    "= 1 "
+    "AND json_extract(track.measurement_document, '$.tag_comparison.proposed.bpm') IS NOT NULL "
+    "AND json_array_length(track.measurement_document, '$.tag_comparison.current.bpm') = 1 "
+    "AND trim(json_extract(track.measurement_document, '$.tag_comparison.current.bpm[0]')) = "
+    f"CAST(CAST(round(CASE WHEN {_SAVED_BPM} < 75 THEN {_SAVED_BPM} * 2 ELSE {_SAVED_BPM} / 2 END, "
+    "1) + 0.5 AS INTEGER) AS TEXT) THEN 0 ELSE 1 END)"
+)
+
 _TRACKS = table(
     "tempo_key_batch_tracks",
     column("run_id"),
@@ -356,8 +376,8 @@ class TempoKeyBatchRepository:
         self,
         run_id: str,
         resumed_from: str | None,
-        scope: Select[tuple[int]],
-        candidates: Select[tuple[int]] | None,
+        scope: Select[int],
+        candidates: Select[int] | None,
         *,
         fence: Callable[[Session], bool] | None = None,
     ) -> None:
@@ -462,9 +482,9 @@ class TempoKeyBatchRepository:
                 )
             row = session.execute(
                 text(
-                    "SELECT batch.scope_count, batch.candidate_count, "
+                    "SELECT batch.scope_count, batch.candidate_count, "  # nosec B608
                     "count(track.outcome), coalesce(sum(track.outcome = 'measured'), 0), "
-                    "coalesce(sum(track.has_suggestion), 0), "
+                    f"coalesce(sum({STILL_SUGGESTS}), 0), "
                     "coalesce(sum(track.outcome IN "
                     "('decode_failed', 'read_failed', 'tag_read_failed')), 0), "
                     "coalesce(sum(track.outcome = 'source_changed'), 0), "
@@ -604,7 +624,7 @@ class TempoKeyBatchRepository:
         with self._sessions() as session:
             rows = session.execute(
                 text(
-                    "SELECT CASE WHEN inventory.id IS NULL THEN "
+                    "SELECT CASE WHEN inventory.id IS NULL THEN "  # nosec B608
                     "json_remove(track.measurement_document, '$.retained_bpm', "
                     "'$.retained_initial_key') ELSE track.measurement_document END, "
                     "track.size_bytes, CASE WHEN track.outcome = 'decode_failed' AND "
@@ -619,7 +639,7 @@ class TempoKeyBatchRepository:
                     "AND inventory.modified_time_ns = track.modified_time_ns "
                     "AND inventory.status NOT IN ('missing', 'unavailable') "
                     "WHERE track.run_id = :run AND track.outcome IS NOT NULL "
-                    "AND (:suggestions_only = 0 OR track.has_suggestion = 1) "
+                    f"AND (:suggestions_only = 0 OR {STILL_SUGGESTS}) "
                     "ORDER BY track.ordinal LIMIT :limit OFFSET :offset"
                 ),
                 {

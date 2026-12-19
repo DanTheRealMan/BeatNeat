@@ -409,19 +409,18 @@ def test_the_setup_walks_six_steps_and_saves_without_touching_the_library(
     _button(dialog, "firstRunFinishButton").click()
 
     assert not dialog.isVisible()
-    assert stored == [("keyring:mp3-cleaner/acoustid", "client-key-123")]
+    assert stored == [("keyring:beatneat/acoustid", "client-key-123")]
     with session_factory() as session:
         settings = UserSettingsRepository(session).load()
         roots = [root.path for root in RootRepository(session).list_roots()]
     assert settings.online_lookup_enabled and settings.acoustid_enabled
     assert settings.musicbrainz_enabled
-    assert settings.acoustid_credential_ref == "keyring:mp3-cleaner/acoustid"
+    assert settings.acoustid_credential_ref == "keyring:beatneat/acoustid"
     assert roots == [music]
     # The Settings controls show the saved values.
     assert window.settings_controls.online_lookup_setting.isChecked()
     assert (
-        window.settings_controls.acoustid_credential_setting.text()
-        == "keyring:mp3-cleaner/acoustid"
+        window.settings_controls.acoustid_credential_setting.text() == "keyring:beatneat/acoustid"
     )
     # No scan was chosen, no tour either; the music folder is exactly as it was.
     QApplication.processEvents()
@@ -577,7 +576,7 @@ def test_an_existing_profile_shows_its_folders_and_keeps_its_keys(
             UserSettings(
                 online_lookup_enabled=True,
                 acoustid_enabled=True,
-                acoustid_credential_ref="keyring:mp3-cleaner/acoustid",
+                acoustid_credential_ref="keyring:beatneat/acoustid",
             )
         )
         RootRepository(session).upsert_root(ScanRoot(music, recursive=True), available=True)
@@ -603,7 +602,7 @@ def test_an_existing_profile_shows_its_folders_and_keeps_its_keys(
 
     # Nothing changed: no secret stored, the reference and the folder kept.
     assert stored == []
-    assert window._user_settings.acoustid_credential_ref == "keyring:mp3-cleaner/acoustid"
+    assert window._user_settings.acoustid_credential_ref == "keyring:beatneat/acoustid"
     with session_factory() as session:
         assert [root.path for root in RootRepository(session).list_roots()] == [music]
 
@@ -636,10 +635,10 @@ def test_plex_needs_an_address_and_stores_its_token(
 
     _button(dialog, "firstRunFinishButton").click()
 
-    assert stored == [("keyring:mp3-cleaner/plex", "plex-token")]
+    assert stored == [("keyring:beatneat/plex", "plex-token")]
     assert window._user_settings.plex_enabled
     assert window._user_settings.plex_server_url == "http://plex.local:32400"
-    assert window._user_settings.plex_credential_ref == "keyring:mp3-cleaner/plex"
+    assert window._user_settings.plex_credential_ref == "keyring:beatneat/plex"
     assert window.settings_controls.plex_enabled_setting.isChecked()
 
 
@@ -723,7 +722,7 @@ def test_the_plan_is_applied_secrets_first_then_settings_then_folders(tmp_path: 
     )
 
     assert order == [
-        "secret keyring:mp3-cleaner/acoustid",
+        "secret keyring:beatneat/acoustid",
         "settings",
         "root A False",
         "root B False",

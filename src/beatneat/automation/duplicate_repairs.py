@@ -107,9 +107,12 @@ def _duration_headers(
     ready = [Path(str(item["path"])) for item in items if item.get("status") == "ready"]
     for item in items:
         if item.get("status") != "ready":
-            results.setdefault(str(item["path"]), {"path": str(item["path"])})[
-                "duration_header"
-            ] = "not_needed" if item.get("status") in {"not_needed", "skipped"} else "refused"
+            detail = results.setdefault(str(item["path"]), {"path": str(item["path"])})
+            detail["duration_header"] = (
+                "not_needed" if item.get("status") in {"not_needed", "skipped"} else "refused"
+            )
+            if item.get("manual_hint"):
+                detail["duration_header_error"] = item["manual_hint"]
     confirmation = preview.get("confirmation_id")
     if not ready or not confirmation or not preview.get("executable", True):
         return

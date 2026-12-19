@@ -48,6 +48,15 @@ it reads, binds its backup to them and verifies them before promotion, so a writ
 over bytes it did not back up. A change that keeps both the size and the modification time is not
 seen by the confirmation itself; `rehash` hashes every file again for the confirmation.
 
+If research finds a new lyrics or image destination, that song waits for a
+[fresh preview and confirmation](../automation/full-auto.md#running-a-full-auto-batch).
+The proposed paths in the result cannot authorize a write. After a Navidrome scan,
+Full Auto checks the move again. A completed tag write keeps its receipt and Undo.
+
+By default Full Auto also keeps the song in place when a `.cue` file beside it names it
+or cannot be checked. Tags can still change in place. Full Auto never follows a file
+path from a cue sheet or rewrites the sheet. Manual Apply and Rename have no such check.
+
 ## Tranche jobs
 
 - A tranche `frames_only` row is written only when its Apply preview changes nothing but the

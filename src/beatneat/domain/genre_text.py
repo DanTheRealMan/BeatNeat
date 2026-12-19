@@ -66,6 +66,17 @@ def compact_genre(value: str | None) -> str | None:
     return compact or None
 
 
+BRACKETS: Final = ("<>", "()", "[]", "{}")
+
+
+def without_brackets(value: str) -> str:
+    """``value`` without one pair of brackets around all of it ("<Unknown>" -> "Unknown")."""
+
+    if len(value) > 2 and value[0] + value[-1] in BRACKETS:
+        return value[1:-1].strip()
+    return value
+
+
 def genre_components(value: str) -> tuple[str, ...]:
     """The genres one stored value names ("Alternative Rock/BadMusic" -> two)."""
 
@@ -75,10 +86,12 @@ def genre_components(value: str) -> tuple[str, ...]:
 
 
 __all__ = [
+    "BRACKETS",
     "compact_genre",
     "decade_key",
     "genre_components",
     "genre_key",
     "same_characters",
     "spelling_key",
+    "without_brackets",
 ]

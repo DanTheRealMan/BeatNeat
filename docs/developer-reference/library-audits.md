@@ -280,16 +280,123 @@ Tests: `tests/unit/automation/test_v0746_artist_names.py` (fake Plex),
   by `PcmScanner`: 10 ms frame levels for the dropouts, whole zero frames for the zero runs; the
   FLAC MD5 through ffmpeg's `md5` muxer at the file's bit depth), `verify_detached` (a worker
   process of `application/parallel_work`). The runner is `quality_analysis._run` with
-  `on_stdout`.
+  `on_stdout`. The decode reads the duration directly from the file. For an incomplete
+  WavPack block, `wavpack_decode_header` uses the sample count and rate. For a truncated
+  Matroska segment, `truncated_duration` accepts a complete duration and a single audio
+  track near the start. The strict readers for other operations keep their checks.
 - `domain/decode_verify.py`: `DecodeMeasurement`, `verdict` (`THRESHOLDS` per sensitivity),
   plain-words `Finding`s.
 - `db/decode_verify_repository.py` (`decode_verifications`, migration 0101): keyed by the
   normalized path, current while the Library row's size and modification time are the measured
   ones; `summary_in` (joins the Library), `counts_in` (Analytics, no join), `rejudge`, `prune`,
-  `damaged_keys`.
+  `damaged_keys`. `duration_recheck_keys` selects only Verified v1 and v2 decodes missing
+  both codec and length for `.wv`, `.mka`, `.mkv` and `.webm`. A v3 measurement settles
+  that recheck even when no length is available.
 - `automation/decode_verify_runs.py`: `library.decode_verify.check` (cache-only research),
   `.audit` (a run; chunks admitted as `.check`), `.findings`. `application/decode_damage.py`
-  feeds Damaged sources, Approve All, Full Auto's source health and Home.
+  feeds Damaged sources, Approve All, Full Auto's source health and Home. During a targeted
+  recheck, `_Verifier.kept_reason` requires two matching results for a readable file at
+  its Library size and modification time before replacing Verified with Can't be decoded.
+
+</details>
+
+<details>
+<summary><strong>Finding songs to trim</strong></summary>
+
+A wrong proposal is worse than a missed one: every rule below leaves a song alone when it is in doubt.
+
+| Module | What it does |
+|---|---|
+| `domain/audio_trim.py` | `TrimRequest`: the one planned cut the trim tool takes |
+| `domain/edge_silence.py` | Silence at an edge from the levels of 10 ms frames: exact zeros, or under the level setting |
+| `domain/trim_evidence.py` | Another song at an edge: the evidence, what is held back and why |
+| `domain/trim_plan.py` | One proposal per file, from both, and how certain it is |
+| `audio/edge_audio.py` | `read_edges` (a seek to each end) and `read_whole` (one decode: the levels, the exact length in samples, both ends) |
+| `audio/edge_texture.py` | `EdgeSound`: whether a quiet stretch holds a tone or hum (no add-on needed) |
+| `audio/song_edges.py` | Lines a file up with another copy to the sample; how much the sound changes at a place |
+| `application/audio_trim_copies.py` | Pairs of copies lined up by their stored fingerprints; reads no file |
+| `application/audio_trim_reads.py` | The reads, in worker processes |
+| `application/audio_trim_find.py` | The job, a folder at a time |
+| `db/audio_trim_repository.py` | `audio_trim_scans` (measurements by size and time) and `audio_trim_findings` (migration 0188) |
+| `automation/audio_trim_find_operations.py` | `audio.trim.find`, `.findings`, `.dismiss` |
+| `ui/audio_trim_page.py` | The page; `audio_trim_detail.py` the chosen song, `trim_waveform.py` its picture, `audio_trim_work.py` the calls (`SongTrimmer`, `CutBook`) |
+
+**Where the song begins.** The two copies' spectra are lined up at five places, so a copy that runs a
+little faster still fits; the waveform then gives the sample. The cut goes where the file's bands hold
+no more than the copy explains: from there the other song can no longer be heard. At a hard switch
+that is the song's first sample. Levels are the louder channel's and spectra the sum of both, so an
+intro in opposite phase is heard. The end is the start of the same song played backwards.
+
+**Hidden files are no songs.** A repair keeps the original and the new file beside a song under a hidden
+name for a moment, or until the next start after a stop. Scans leave such names out, and so does
+`load_songs`, whatever the Library holds: they are not read, listed, counted or taken for another copy.
+
+**Another song is always Check it yourself.** Two files that differ never tell which one is damaged: an
+extended mix, an album version and a copy that lost its first seconds all look alike. Tags don't tell
+either: a comment or a label can hold the name of a radio program. So `RecordingVerdict` has no
+confidence at all, `plan_trim` gives such a proposal `check`, and the table refuses any other
+(`ck_audio_trim_findings_certain`).
+
+Beside another copy it is a question only with one of these; otherwise it is left alone
+(`longer_version`):
+
+- **A break and another sound:** a pause between the two songs, and a sound of its own for the other one.
+- **The shift** (`recorders_shift`), and two other songs of the folder with about the same one: another
+  song at one edge, about as much of the own song missing at the other, both in the middle of sound, and
+  a copy that begins and ends naturally.
+
+**What always holds.** Any difference in the title, its labels or the bracketed labels of the file name
+makes another version (`same_version`). Speech always holds a cut. Music after two seconds of silence at
+the end is a hidden track, whatever else speaks for a recording.
+
+**What is offered** (`TrimOffer`). With another copy the two files are to be compared (`compare`), and
+`CutBook` gives no request until the song is chosen. A file as long as its recording is not cut.
+
+**Shown without a cut.** Speech and the right length hold a cut, but they do not hide a file that shows
+the shift with at least `SHIFTED_SECONDS` at both ends, the smaller of the two at least two thirds of the
+larger. That one is a `compare` on **Check it yourself** with no cut and no request. Its first reason
+says what was measured. It calls the copy complete only when that is as long as the recording
+(`copy_is_complete`): a copy that lost its first seconds looks the same. Two cases stay unmentioned:
+
+- nothing is missing at the other end, such as beside a spoken intro;
+- the file only holds more music, which may be what the other copy lost.
+
+**Sounds in a silence.** A click is short and broadband. A tonal sound is music, however short, and the
+silence ends there. A faint tone or hum under the level setting makes the silence **Check it yourself**.
+
+**One odd song is its own result.** `unreadable` is the decoder's finding about the file. Every other
+read that goes wrong is `failed`: it is listed (`AudioTrimRepository.not_read`), never used, and tried
+again by the next run, and an earlier finding stands. Only a decoder that cannot start is raised. The
+finder judges and saves each song by itself when something about it breaks, and names it in `problems`.
+A stored finding that cannot be read is an item with a `problem`.
+
+**Nothing is proposed for a song before its whole album was looked at**, so a pause in the middle never
+leaves a cut inside an album that plays on. What was read is kept earlier: at the end of each folder, and
+at least every 30 seconds while files are read. A killed run loses no more than that.
+
+**After a trim that did not finish** the page takes nothing from the run, only from the journal
+(`unfinished_trims`):
+
+- It counts the songs of the run. The page says so once and opens Activity for Undo. For a run that failed
+  or was refused while the page was open, that is at once, with the error.
+- It names each trim that a start looks at again (`repair_owners.looked_at_again`), with the words
+  Activity has for it (`activity_feed.not_finished`), for as long as it is open. The page does not look
+  at the files itself: [the recovery](../data-safety/audio-repairs-and-conversions.md#one-repair-from-start-to-undo)
+  does, and writes the reason into the journal.
+- A refused run (`refused`) is followed by a new preview of the songs that were agreed to, which names
+  the ones that changed.
+
+**A dismissal belongs to the audio** (`audio_identity`, a hash of the decoded samples). It moves with a
+file that gets another name or other tags. A finding whose other copy has left the Library is not shown.
+
+**Positions** are counted from exact frame places (`edge_silence.frame_place`): at 22,050 Hz a frame of
+10 ms is 220.5 samples.
+
+**Scans.** Raise `SCAN_VERSION` when a measurement changes. The judgement is made again from the
+kept measurement on every run, so a changed rule or setting needs no new version.
+
+**Test songs** are made in `tests/trim_songs.py`: sustained chords with a lead voice, crowds, hiss,
+crossfades and a station's sound. Add the case a rule must leave alone there before the rule.
 
 </details>
 

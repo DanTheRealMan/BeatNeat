@@ -47,7 +47,7 @@ Computes each file's acoustic fingerprint with fpcalc, for identification and du
 
 Decodes files to check their integrity, their true quality and whether a lossless file came from a lossy one.
 
-- **Writes:** [`inventory_records`](scan-and-inventory.md#inventory_records), [`file_check_memory`](scan-and-inventory.md#file_check_memory), [`data_generations`](scan-and-inventory.md#data_generations), [`audio_quality_profiles`](duplicates-and-removals.md#audio_quality_profiles), [`decode_verifications`](analysis-and-check-up.md#decode_verifications), [`lossy_origin_results`](analysis-and-check-up.md#lossy_origin_results).
+- **Writes:** [`inventory_records`](scan-and-inventory.md#inventory_records), [`file_check_memory`](scan-and-inventory.md#file_check_memory), [`data_generations`](scan-and-inventory.md#data_generations), [`audio_quality_profiles`](duplicates-and-removals.md#audio_quality_profiles), [`decode_verifications`](analysis-and-check-up.md#decode_verifications), [`lossy_origin_results`](analysis-and-check-up.md#lossy_origin_results), [`audio_trim_scans`](analysis-and-check-up.md#audio_trim_scans), [`audio_trim_findings`](analysis-and-check-up.md#audio_trim_findings).
 - **Reads:** [`inventory_path_history`](scan-and-inventory.md#inventory_path_history).
 
 ### Cover facts

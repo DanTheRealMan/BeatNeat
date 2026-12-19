@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -182,6 +183,26 @@ def test_a_different_sourced_date_is_available_without_losing_keep(
     assert fields.effective_review_values(item, candidate)[-1] == "2020-02-04"
     page.lock_date_field_checkbox.click()
     assert fields.effective_review_values(item, candidate)[-1] == "2020-03-06"
+
+
+@pytest.mark.parametrize("pane_window", ["dated source"], indirect=True)
+def test_review_date_and_refresh_ignore_the_combo_caption(pane_window: MainWindow) -> None:
+    fields = pane_window.review_fields_controller
+    item = pane_window._review_items[0]
+    candidates = pane_window.review_selection.candidates
+    candidate = replace(
+        candidates[0], original_release_date="2020-03-06", date_evidence=("2020-05-04",)
+    )
+    candidates[0] = candidate
+    fields.refresh_review_field_presentation(item, candidate)
+    combo = pane_window.findChild(QComboBox, "reviewProposedDateChoices")
+    assert combo is not None and combo.count() == 2
+    combo.setCurrentIndex(1)
+    combo.setItemText(1, "Glimble")
+    assert fields.effective_review_values(item, candidate)[-1] == "2020-05-04"
+    fields.refresh_review_field_presentation(item, candidate)
+    assert combo.currentIndex() == 1
+    assert fields.review_date_choice(candidate) == "2020-05-04"
 
 
 @pytest.mark.parametrize("pane_window", ["capitalization"], indirect=True)

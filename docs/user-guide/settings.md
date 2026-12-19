@@ -227,6 +227,7 @@ intake check is scheduled and no folder is held back for hand management.
 | Setting | Key |
 |---|---|
 | Intake folders | `intake_folders` |
+| When moving a song could break a cue sheet | `full_auto_cue_sheets` |
 | Jellyfin connection | `media_server_jellyfin` |
 | Emby connection | `media_server_emby` |
 | Navidrome connection | `media_server_navidrome` |
@@ -415,12 +416,13 @@ How copies are compared, which copy is kept and what moves to it.
 
 ### Audio and formats
 
-Conversion, playback loudness, and damaged or unsupported files.
+Conversion, playback loudness, song starts and ends, and damaged or unsupported files.
 
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
 | Formats and conversion | **Lossless conversion**, **Converted originals**, **ffmpeg executable**, **Mood Review**, **Numeric mood ranges include low-confidence scores**, **CLAP model folder override**, **Measure mood, tempo and key overnight**, **Overnight: starts at**, **Overnight: ends at**, **Overnight: tempo and key**, **Overnight: mood** | 8 | [Scanning and the library](scanning-and-the-library.md), [Mood, tempo and key overnight](tools.md#mood-tempo-and-key-overnight) |
 | Playback loudness | **Allow loudness tag writes**, **Album gain and peak**, **Existing loudness tags**, **Leveling method**, **Leveling mode**, **Leveling target loudness**, **Skip tracks with loudness tags** | 5 | [Playback loudness tags](scanning-and-the-library.md#playback-loudness-tags), [Audio leveling](tools.md#audio-leveling) |
+| Song starts and ends | **Shortest silence to report**, **Silence kept at a cut** | 1 | [Trim song starts and ends](tools.md#trim-song-starts-and-ends) |
 | Damaged and unsupported files | — | 18 | [Scanning and the library](scanning-and-the-library.md), [Activity, Undo and recovery](activity-undo-and-recovery.md) |
 
 **Playback loudness** controls opt-in [ReplayGain writes](scanning-and-the-library.md#playback-loudness-tags)
@@ -430,6 +432,15 @@ and the defaults for [Audio leveling](tools.md#audio-leveling). Leveling starts 
 then measure and write playback tags. **AAC files with lossless gain** chooses, in every leveling
 mode, whether the lossless method gives AAC-LC files lossless gain (the default) or playback tags
 only.
+
+**Song starts and ends** holds what [Trim song starts and ends](tools.md#trim-song-starts-and-ends)
+looks for:
+
+- **Shortest silence to report** is how long a silence must be to be listed.
+- **Silence kept at a cut** is the short pause a trimmed song keeps.
+- **Loudest background noise** decides how quiet a stretch must be to count as silence.
+
+A change takes effect the next time you look for songs to trim. No file is read again for it.
 
 ### Plex and media servers
 

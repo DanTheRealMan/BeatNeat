@@ -1,10 +1,10 @@
 [build-system]
-requires = ["hatchling==1.31.0"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
 name = "beatneat"
-version = "0.9.0"
+version = "0.9.1"
 description = "Deep, safe, explainable identification, metadata and artwork cleanup, and library organization for MP3, M4A, FLAC, Ogg Vorbis, APE, MP2 and WMA."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -12,9 +12,9 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE.md"]
 authors = [{ name = "DanTheRealMan" }]
 dependencies = [
-  "alembic==1.14.1",
-  "cryptography==50.0.0",
-  "fastapi==0.141.1",
+  "alembic==1.20.1",
+  "cryptography==51.0.1",
+  "fastapi==0.168.0",
   "filelock>=4.2.1,<5",
   "httpx2>=2.12,<3",
   "keyring>=25,<26",
@@ -24,12 +24,12 @@ dependencies = [
   "platformdirs>=4.3,<5",
   "pydantic>=2.10,<3",
   "pydantic-settings>=2.7,<3",
-  "pyside6>=6.8,<7",
+  "pyside6>=6.12,<7",
   "pysqlite3>=0.6.1,<0.7",
-  "send2trash>=1.8,<2",
-  "sqlalchemy>=2.0,<3",
-  "structlog>=24.4,<26",
-  "uvicorn==0.52.1",
+  "send2trash>=1.8,<3",
+  "sqlalchemy>=2.1,<3",
+  "structlog>=24.4,<27",
+  "uvicorn==0.56.0",
 ]
 
 [project.optional-dependencies]
@@ -45,15 +45,15 @@ audio-analysis = ["numpy>=2.5,<3"]
 mood = [
   "numpy>=2.5,<3",
   "torch==2.15.0",
-  "transformers==5.24.1",
-  "onnxruntime==1.31.1",
+  "transformers==5.27.1",
+  "onnxruntime==1.32.0",
   # Keep the add-on's transitive runtime packages above their published security fixes.
   "setuptools>=84.1.0,<85",
 ]
 # Plugins that propose: the WebAssembly runtime (wasmtime's Python bindings, pinned exactly). Install
 # with `uv sync --frozen --extra plugins`. Without the extra the app works and every plugin start
 # fails closed with a plain message.
-plugins = ["wasmtime==50.0.1"]
+plugins = ["wasmtime==51.0.0"]
 
 [project.urls]
 Homepage = "https://github.com/DanTheRealMan/beatneat"
@@ -70,15 +70,15 @@ beatneat = "beatneat.__main__:main"
 docs = ["zensical==0.1.5", "markdown-it-py==4.2.0"]
 dev = [
   "bandit>=1.8,<2",
-  "hatchling==1.31.0",
-  "mypy>=1.14,<2",
+  "hatchling==1.33.0",
+  "mypy>=2.4.1,<3",
   "numpy>=2.5,<3",
-  "packaging>=24,<26",
+  "packaging>=24,<27",
   "pip>=26.2,<27",
   "pip-audit>=2.7,<3",
-  "pyinstaller==6.21.0",
+  "pyinstaller==6.22.3",
   "pytest>=9.0.3,<10",
-  "pytest-cov>=6,<7",
+  "pytest-cov>=7.1,<8",
   "pytest-qt>=4.4,<5",
   "pytest-timeout>=2.4,<3",
   "pytest-xdist>=3.8,<4",
@@ -87,9 +87,9 @@ dev = [
 # 0.8.62 (T0913): headless browser tests of Review in a browser, test-only (never shipped).
 # Install with `uv sync --frozen --group browser-tests`. The browsers are not downloaded into the
 # repository: the tests use Playwright's own installed build when present, else the installed
-# Microsoft Edge (channel msedge), else they skip. Pins: Playwright 1.65.2; its Chromium is
-# 159.0.8154.6 (revision 1255) and its Firefox 159.0 (see tests/browser/test_v0862_browser_review.py).
-browser-tests = ["playwright==1.65.2"]
+# Microsoft Edge (channel msedge), else they skip. Pins: Playwright 1.66.0; its Chromium is
+# 160.0.8195.19 (revision 1259) and its Firefox 162.0 (see tests/browser/test_v0862_browser_review.py).
+browser-tests = ["playwright==1.66.0"]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu" }
@@ -100,9 +100,11 @@ url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.hatch.build.targets.wheel]
+core-metadata-version = "2.4"
 packages = ["src/beatneat", "src/mp3_cleaner"]
 
 [tool.hatch.build.targets.sdist]
+core-metadata-version = "2.4"
 exclude = [
   "/.env",
   "/.uv-cache*",
@@ -133,6 +135,8 @@ qt_api = "pyside6"
 faulthandler_timeout = 600
 
 [tool.coverage.run]
+# pytest-cov 7 delegates child-process measurement to Coverage.py.
+patch = ["subprocess"]
 branch = true
 source = ["beatneat"]
 omit = ["src/beatneat/db/migrations/*"]

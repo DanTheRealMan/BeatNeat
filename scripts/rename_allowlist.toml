@@ -88,17 +88,24 @@ pattern = '(?i)DanTheRealMan[/\\]+mp3 cleaner\b|["\x27]DanTheRealMan["\x27]\s*/\
 
 [[allow]]
 category = "Credentials and discovery"
-reason = "Read credentials by their existing keyring service and stored reference."
+reason = "Read, update and clear the keys that 0.9.0 and earlier saved. Only this module names their services."
 review_by = "kept"
-paths = ["*"]
-pattern = '\bkeyring:mp3-cleaner/|\bmp3-cleaner/automation-api-(?:playback-)?token\b'
+paths = ["src/beatneat/providers/credential_entries.py", "src/beatneat/automation/access.py"]
+pattern = '"mp3-cleaner"|``mp3-cleaner``|"MP3 Cleaner plugin signing"'
 
 [[allow]]
 category = "Credentials and discovery"
-reason = "Preserve the keyring service identity for API authentication and plugin signing."
+reason = "Tell people which earlier entries stay and how to remove them."
 review_by = "kept"
-paths = ["src/beatneat/automation/access.py", "src/beatneat/application/plugin_signing.py", "docs/privacy.md", "docs/data-model/outside-the-database.md"]
-pattern = '\bKEYRING_SERVICE: Final = "(?:mp3-cleaner|MP3 Cleaner plugin signing)"|service `{0,2}mp3-cleaner\b|\bMP3 Cleaner plugin signing\b'
+paths = ["CHANGELOG.md", "SECURITY.md", "docs/automation.md", "docs/automation/*.md", "docs/data-model/outside-the-database.md", "docs/developer-reference/providers-and-network.md", "docs/privacy.md", "docs/user-guide/providers-and-accounts.md"]
+pattern = '`mp3-cleaner`|keyring (?:set|del) mp3-cleaner\b|`keyring:mp3-cleaner/plex`'
+
+[[allow]]
+category = "Credentials and discovery"
+reason = "Saved settings references and synthetic earlier keys must keep working."
+review_by = "kept"
+paths = ["tests/*"]
+pattern = '\bkeyring:mp3-cleaner/|"MP3 Cleaner plugin signing"'
 
 [[allow]]
 category = "Credentials and discovery"
@@ -286,24 +293,17 @@ pattern = '"X-Plex-Product": "MP3 Cleaner"'
 
 [[allow]]
 category = "Media and provider identities"
-reason = "Existing artwork payloads, plugin user agents, and writer negotiation headers must compare byte for byte."
+reason = "Existing artwork payloads and writer negotiation headers must compare byte for byte."
 review_by = "kept"
 paths = ["src/*", "tests/*"]
-pattern = 'MP3 Cleaner (?:Attribution)|MP3-Cleaner-plugin/|X-MP3-Cleaner-Desktop-Writer'
-
-[[allow]]
-category = "Credentials and discovery"
-reason = "The service name in keyring commands and references identifies already stored credentials."
-review_by = "kept"
-paths = ["src/*", "tests/*", "README.md", "docs/*", "SECURITY.md"]
-pattern = '(?:keyring(?: set| get| delete|:)|service) ?[\x60"]?mp3-cleaner\b|\bmp3-cleaner(?:/|\s+)(?:github|acoustid(?:-user)?|musicbrainz|discogs|lastfm|openai|anthropic|gemini|plex|spotify)\b'
+pattern = 'MP3 Cleaner (?:Attribution)|X-MP3-Cleaner-Desktop-Writer'
 
 [[allow]]
 category = "Persisted schemas"
-reason = "Internal worker names, persistent file prefixes, analysis jobs and proof schemas are consumed by existing tools and diagnostics."
+reason = "Internal worker names, analysis jobs, setup's own working folders and proof schemas are consumed by existing tools and diagnostics."
 review_by = "kept"
 paths = ["src/*", "tests/*", "scripts/*", "docs/*", ".github/*", "packaging/*"]
-pattern = '\bmp3-cleaner-(?:accuracy|album|bench|cache|ci|clear|container|cover|coverage|credit|csv|data|database|decoded|deep|desktop|diagnostics|downloads|fingerprint|genre|headless|installation|intake|library|linux|macos|md5|media|musicbrainz|original|overnight|parent|playlist|plex|provider|recovery|removed|removing|research|responsiveness|run|sqlite|stop|swap|unify|update|various|verify|volume|writer)-'
+pattern = '\bmp3-cleaner-(?:accuracy|album|bench|cache|ci|container|cover|coverage|credit|data|database|deep|desktop|downloads|genre|headless|installation|intake|library|linux|macos|media|musicbrainz|original|overnight|parent|playlist|plex|provider|recovery|removed|removing|research|responsiveness|run|sqlite|swap|unify|update|various|volume|writer)-'
 
 [[allow]]
 category = "Operating system and installer"
@@ -374,13 +374,6 @@ reason = "Keep bridge identities and MCP registration names used by earlier clie
 review_by = "kept"
 paths = ["src/beatneat/cli.py", "src/beatneat/automation/*", "src/beatneat/ui/documentation_ai_examples.py", "docs/*"]
 pattern = 'mp3-cleaner-playback\b|mcp add --scope user mp3-cleaner\b|"mp3-cleaner": \{'
-
-[[allow]]
-category = "Credentials and discovery"
-reason = "The keyring account is a service/name pair and cannot follow a display rename."
-review_by = "kept"
-paths = ["docs/data-model/outside-the-database.md"]
-pattern = '\x60mp3-cleaner\x60 and a name such as'
 
 [[allow]]
 category = "Persisted schemas"

@@ -1,99 +1,282 @@
-"""The managed-recovery transaction the media repairs share (0.8.63).
+"""How a repair puts a new file in a song's place, and what the files say after a stop (0.9.1).
 
-The lossless audio repairs (``audio_repair_operations``), the MPEG Layer II conversion
-(``mp2_in_mp3_operations``) and the RIFF-wrapped MP3 remux (``riff_wrapped_mp3_operations``) each
-replace a file's bytes the same way: the new file is staged beside the original and verified
-(``STAGED``), the original moves to managed recovery (``ORIGINAL_RECOVERED``), the new file takes
-the free name, and Undo puts the original back. A write-path review found the same edges in all
-three; these helpers close them once:
+The trim and the other lossless repairs (``audio_repair_operations``), the MPEG Layer II conversion
+(``mp2_in_mp3_operations``) and the RIFF-wrapped MP3 remux (``riff_wrapped_mp3_operations``) all
+replace a song's file, and so does their Undo, the other way round. Each replacement is one
+:class:`Swap`, done in the same steps (``media_repairs`` journals them):
 
-* :func:`bound_recovery` and :func:`intent_check`: ``STAGED`` journals the exact recovery copy
-  (``<backup>/<namespace>/<entry>/<name>``) and the confirmed SHA-256 before the original leaves
-  its name; the move (``_move_to_managed_recovery`` with ``expected_sha256``) proves its copy and
-  the retired file against them.
-* :func:`require_publication_without_replace`: on POSIX a free name is taken with a hard link
-  (``_publish_without_replace``); a file system without hard links is refused before anything at
-  the name moves.
-* :func:`reinstate`, :func:`restore_original` and :func:`roll_back_promotion`: Undo and a failed
-  promotion prove the recovery copy and stage it beside the name before the file there moves; a
-  missing or different copy changes nothing, and the displaced file is the verified rollback.
-* :func:`after_failed_move`: a move that failed after the original left its name puts it back.
-* :func:`journal_kept_after_promotion` (0.8.64): an original that stays in recovery after a failed
-  promotion journals why, in plain words.
-* :func:`resume_staged`: Undo finishes an entry interrupted at ``STAGED`` from the copy it named.
+1. The new file is made and proven beside the song under a hidden name (``incoming``).
+2. The song's file is copied to the backup folder and proven there (:func:`copy_to_backup`).
+3. The song's file gets a hidden name (``aside``), an atomic rename (:func:`take_off`).
+4. The new file takes the free place, never over another file (:func:`put_in_place`), and the hidden
+   song gets its second name (``replaced``). If the song goes back instead (:func:`give_back`), the
+   new file gets its second name (``unused``) first.
+5. The hidden files go (:func:`discard`). One that cannot go now is left for a later start and
+   changes nothing about the result.
+
+Nothing is deleted before step 5, so after a stop anywhere the files themselves say what happened,
+and :func:`standing` reads it from them:
+
+* The place has the old bytes (``old``): the new file never took it.
+* The place has the new bytes (``new``): it did.
+* The place is empty and BeatNeat's to fill (``halfway``): the song still has its first hidden name,
+  a stop between steps 3 and 4. Or that file is missing, but the new one is still hidden, and the
+  journal says that the song had left its place (``taken_off``).
+* The place is empty and nothing of this is so (``gone``): the song was moved or deleted since.
+* The place has other bytes (``taken``): another song, or a later change of this one.
+
+For the last two, BeatNeat's own path history can lead to the old or the new bytes at another
+place. That counts like the song's own place.
+
+Only bytes (their SHA-256) identify a file, never a name. A look that fails says nothing:
+:func:`seen` raises for every error, and for a file that is missing together with its folder, which
+is how Windows reports a share that just went away. A start reads no file twice (:class:`Looks`).
 """
 
 from __future__ import annotations
 
+import errno
 import os
+import stat
 import uuid
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final, Literal
 
+from sqlalchemy.exc import SQLAlchemyError
+
+from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import path_present
-from beatneat.application.duplicate_recycle import (
-    DuplicateRecycleError,
-    _copy_verified,
-    _move_to_managed_recovery,
-)
+from beatneat.application.duplicate_recycle import _copy_to_managed_recovery, _copy_verified
 from beatneat.application.filename_rename import _publish_without_replace
-from beatneat.application.metadata_mutation import (
-    capture_file_identity,
-    capture_source_identity,
-)
-from beatneat.application.mutation_plan import SourceIdentity
-from beatneat.db.plex_repair_journal import JournalEntry
+from beatneat.application.metadata_mutation import _retry_access_denied, capture_file_identity
+from beatneat.db.operation_run_repository import is_busy
 from beatneat.domain.path_limits import bounded_operation_name
+from beatneat.platform_paths import managed_path
 
-Append = Callable[[str, str, str, str, str, "dict[str, Any] | None"], None]
-
-
-class RollbackIncomplete(OSError):
-    """Putting the original back failed after the file at the name moved, and that file could not
-    take its name again either. The message says where each copy is; ``details`` holds the same
-    (``rollback_path``, ``rollback_sha256``, ``original_recovery_path``) for the journal."""
-
-    def __init__(self, message: str, *, details: dict[str, Any] | None = None) -> None:
-        super().__init__(message)
-        self.details = details or {}
+type Standing = Literal["old", "new", "halfway", "taken", "gone", "unknown"]
 
 
-def proves(path: Path, sha256: object) -> bool:
-    """Whether ``path`` is a regular file holding exactly ``sha256``'s bytes."""
+class CannotSee(OSError):
+    """A look at a file that says nothing about it."""
 
-    if not isinstance(sha256, str) or not sha256:
-        return False
+
+class SongChanged(OSError):
+    """The song is not the one BeatNeat began with. It is back at its place, as it is now."""
+
+    def __init__(self) -> None:
+        super().__init__("The song changed while BeatNeat worked on it.")
+
+
+@dataclass(frozen=True, slots=True)
+class Swap:
+    """One file put in another's place (see the module). ``old`` and ``new`` are SHA-256 digests.
+    An older BeatNeat had no ``aside``: it deleted the song from its place.
+    ``sizes``: what is known of their sizes; a file with another one need not be read."""
+
+    place: Path
+    old: str
+    new: str
+    incoming: Path | None = None
+    aside: Path | None = None
+    sizes: tuple[int, ...] = ()
+
+    # The second names tell a song that somebody moves or deletes later from one that BeatNeat took
+    # away: a stop can come right after a file got the place, before the journal says so.
+
+    @property
+    def replaced(self) -> Path | None:
+        """The name ``aside`` gets once the new file is in the place."""
+
+        return _marked(self.aside, "replaced")
+
+    @property
+    def unused(self) -> Path | None:
+        """The name ``incoming`` gets right before the song goes back to its place."""
+
+        return _marked(self.incoming, "unused")
+
+    @property
+    def copied(self) -> Path | None:
+        """Where a copy of the backup is made; proven, it gets the name ``aside``."""
+
+        return _marked(self.aside, "copied")
+
+
+def _marked(path: Path | None, marker: str) -> Path | None:
+    """The hidden name ``path`` with another marker."""
+
+    return None if path is None else path.with_name(f"{Path(path.stem).stem}.{marker}{path.suffix}")
+
+
+class Looks:
+    """The files one start has read. It reads none twice: size, time and file id tell that a file is
+    the one it knows. What an earlier start had read (``earlier``, from the journal) counts as long
+    as nothing is decided on it."""
+
+    def __init__(self) -> None:
+        self._read: dict[tuple[Any, ...], str] = {}
+        self._earlier: dict[tuple[Any, ...], str] = {}
+        self._used: dict[tuple[Any, ...], str] = {}
+
+    def begin(self, earlier: object) -> None:
+        """The next entry begins, with what its journal knows (:meth:`document`)."""
+
+        known = earlier if isinstance(earlier, list) else []
+        self._earlier = {tuple(look[:-1]): str(look[-1]) for look in known}
+        self._used = {}
+
+    def document(self) -> list[list[Any]]:
+        return [[*look, digest] for look, digest in self._used.items()]
+
+    def digest(self, path: Path, decides: tuple[str, ...]) -> str:
+        look = self._look(path)
+        found = self._read.get(look) or self._earlier.get(look)
+        if found is None or (found in decides and look not in self._read):
+            found = capture_file_identity(path).sha256_hex
+            if look != self._look(path):  # it changes at this moment: nothing to remember
+                return found
+            self._read[look] = found
+        self._used[look] = found
+        return found
+
+    @staticmethod
+    def _look(path: Path) -> tuple[Any, ...]:
+        there = path.lstat()
+        name = there.st_ino or os.path.normcase(path)  # some drives give a file no id
+        return there.st_dev, name, there.st_size, there.st_mtime_ns
+
+
+_LOOKS: Final[ContextVar[Looks | None]] = ContextVar("repair_looks", default=None)
+
+
+@contextmanager
+def remembering() -> Iterator[Looks]:
+    """One start: each file is read once (:class:`Looks`)."""
+
+    looks = Looks()
+    token = _LOOKS.set(looks)
     try:
-        return capture_file_identity(path).sha256_hex == sha256
-    except (OSError, ValueError, RuntimeError):
-        return False
+        yield looks
+    finally:
+        _LOOKS.reset(token)
 
 
-def vacant(path: Path) -> bool:
+def looked() -> list[list[Any]]:
+    """What this start has read for its current entry; nothing outside a start."""
+
+    looks = _LOOKS.get()
+    return [] if looks is None else looks.document()
+
+
+def is_write_protected(path: Path) -> bool:
+    """Whether the person protected the file. BeatNeat never takes that protection away."""
+
     try:
-        return not path_present(path)
+        return not path.stat().st_mode & stat.S_IWRITE
     except OSError:
-        return False
+        return False  # the step that follows says what is wrong with it
 
 
-def bound_recovery(backup: Path, namespace: str, entry: str, path: Path) -> Path:
-    """Where ``_move_to_managed_recovery`` puts ``path`` with ``operation_id=entry``."""
+def hidden_name(path: Path, token: str, marker: str) -> Path:
+    """A hidden name beside ``path``. Scans leave it out, and ``token`` makes it this step's own."""
 
-    return backup / namespace / entry / path.name
+    return path.parent / bounded_operation_name(
+        stem=path.stem, token=token, marker=marker, suffix=path.suffix, parent=path.parent
+    )
 
 
-def intent_check(bound: Path, sha256: str) -> Callable[[Path, str], None]:
-    """The move's ``bind_intent``: its copy must be the one ``STAGED`` journaled."""
+def _named(path: Path) -> list[str]:
+    """The names in the folder that are ``path``'s: Windows takes upper and lower case for one."""
 
-    def check(copy: Path, digest: str) -> None:
-        if copy != bound or digest != sha256:
-            raise DuplicateRecycleError(
-                "The recovery copy is not the one the journal names; the original stays."
+    wanted = os.path.normcase(path.name)
+    with os.scandir(path.parent) as entries:
+        return [entry.name for entry in entries if os.path.normcase(entry.name) == wanted]
+
+
+def on_disk(path: Path) -> Path:
+    """``path`` in the upper and lower case that the folder has."""
+
+    names = _named(path)
+    return path if path.name in names or len(names) != 1 else path.with_name(names[0])
+
+
+def seen(path: Path, *decides: str) -> str | None:
+    """The SHA-256 of the file at ``path``; None when its folder is there and it is not. Anything
+    else raises. ``decides``: the digests that something is done on. A start reads a file again
+    before it takes it for one of them."""
+
+    if not availability.drives_answer(path):
+        raise CannotSee(_away(path))
+    try:
+        if path_present(path):
+            looks = _LOOKS.get()
+            return (
+                capture_file_identity(path).sha256_hex
+                if looks is None
+                else (looks.digest(path, decides))
             )
+        names = _named(path)
+    except FileNotFoundError as error:
+        raise CannotSee(
+            _away(path)
+            if availability.unavailable(error)  # a lost share can look like a missing file too
+            else f"The folder {path.parent} is not there. It was moved or renamed, or its drive is "
+            "not connected."
+        ) from error
+    if names:
+        raise CannotSee(f"{path} could not be read.")
+    return None
 
-    return check
+
+def standing(
+    swap: Swap,
+    elsewhere: Callable[[str], Path | None],
+    *,
+    never_placed: bool = False,
+    taken_off: bool = False,
+) -> tuple[Standing, Path]:
+    """What the files say about ``swap``, and where its file is now. ``elsewhere`` follows bytes to
+    the place BeatNeat moved them to. What the journal knows: the song had left its place
+    (``taken_off``), and the new file did not get it (``never_placed``)."""
+
+    at = _at_place(swap)
+    if at is not None and at in (swap.old, swap.new):
+        return ("old" if at == swap.old else "new"), swap.place
+    if at is None and swap.aside is not None and seen(swap.aside, swap.old) is not None:
+        return "halfway", swap.place
+    if swap.new and (found := elsewhere(swap.new)) is not None:
+        return "new", found
+    if swap.old and (found := elsewhere(swap.old)) is not None:
+        return "old", found
+    if at is None and ours(swap, never_placed=never_placed, taken_off=taken_off):
+        return "halfway", swap.place
+    return ("gone" if at is None else "taken"), swap.place
+
+
+def _at_place(swap: Swap) -> str | None:
+    """The SHA-256 of the file at the place; "other" for one that its size already tells apart."""
+
+    if swap.sizes and availability.drives_answer(swap.place):
+        with suppress(OSError):
+            if swap.place.lstat().st_size not in swap.sizes:
+                return "other"
+    return seen(swap.place, swap.old, swap.new)
+
+
+def ours(
+    swap: Swap, *, never_placed: bool = False, taken_off: bool = False, now: bool = True
+) -> bool:
+    """Whether the place is BeatNeat's to fill once it is empty: the song left it, and the new file
+    never got it. ``now``: it is empty, so the answer decides something."""
+
+    old, new = ((swap.old,), (swap.new,)) if now else ((), ())
+    if never_placed or (swap.aside is not None and seen(swap.aside, *old) is not None):
+        return True
+    return taken_off and swap.incoming is not None and seen(swap.incoming, *new) == swap.new
 
 
 def require_publication_without_replace(staged: Path) -> None:
@@ -105,468 +288,254 @@ def require_publication_without_replace(staged: Path) -> None:
     probe = staged.parent / f".{uuid.uuid4().hex}.link-check"
     try:
         os.link(staged, probe)
-    except OSError as error:
+    except OSError:
         raise OSError(
             "This folder's file system cannot take a name without the risk of replacing a file, "
-            f"so nothing was changed ({error.strerror or type(error).__name__})."
-        ) from error
+            "so nothing was changed."
+        ) from None
     os.unlink(probe)
 
 
-def stage_copy(path: Path, recovery_path: Path, sha256: str) -> Path:
-    """A proven copy of ``recovery_path`` beside ``path`` under a new hidden name. The recovery
-    copy must hold ``sha256`` before anything is written, and the staged copy after; nothing at
-    ``path`` is touched."""
+def copy_to_backup(path: Path, copy: Path, *, size: int, modified: int, sha256: str) -> None:
+    """A proven copy of ``path`` at ``copy``, in a folder of its own. ``path`` stays."""
 
-    from beatneat.platform_paths import managed_path
-
-    recovery_path = managed_path(recovery_path)
-    if not proves(recovery_path, sha256):
-        raise OSError(
-            "The recovery copy is missing or does not hold the original's bytes, so nothing "
-            "was changed."
-        )
-    staging = path.parent / bounded_operation_name(
-        stem=path.stem,
-        token=uuid.uuid4().hex,
-        marker="restore",
-        suffix=path.suffix,
-        parent=path.parent,
-    )
     try:
-        if _copy_verified(recovery_path, staging) != sha256:
-            raise OSError("The recovery copy changed while it was staged, so nothing was changed.")
-    except FileExistsError:
-        raise  # never this operation's file
+        _copy_to_managed_recovery(
+            source=path,
+            recovery_path=copy,
+            source_stat=path.lstat(),
+            expected_size=size,
+            expected_mtime_ns=modified,
+            expected_sha256=sha256,
+        )
     except BaseException:
-        staging.unlink(missing_ok=True)
+        _drop_unfinished(copy, sha256)
+        raise
+
+
+def stage_copy(path: Path, copy: Path, sha256: str, *, staging: Path | None = None) -> Path:
+    """A proven copy of the backup ``copy`` beside ``path``, under a hidden name. The backup must
+    hold ``sha256`` before anything is written, and the new copy after. ``path`` stays."""
+
+    copy = managed_path(copy)
+    # The drive first: a folder that cannot be seen is not a missing copy.
+    held = seen(copy, sha256) if seen_folder(copy) else None
+    if held != sha256:
+        what = "is missing" if held is None else "does not hold the original's bytes"
+        raise CannotSee(f"The copy in the backup folder {what}: {copy}")
+    staging = staging or hidden_name(path, uuid.uuid4().hex, "restore")
+    try:
+        if _copy_verified(copy, staging) != sha256:
+            raise OSError("The copy in the backup folder changed while it was read.")
+    except FileExistsError:
+        raise  # never this step's file
+    except BaseException:
+        _drop_unfinished(staging, None)
         raise
     return staging
 
 
-def restore_original(path: Path, recovery_path: Path, sha256: str) -> bool:
-    """Put the proven recovery copy back at the free name ``path``; False when it could not. The
-    copy is proven and staged beside the name first, so a missing or different copy never leaves
-    a partial or wrong file at the name; it is published never over a file."""
+def seen_folder(path: Path) -> bool:
+    """Whether the folder of ``path`` is there, on a drive that answers."""
+
+    if not availability.drives_answer(path):
+        raise CannotSee(_away(path))
+    return path.parent.is_dir()
+
+
+def _away(path: Path | None) -> str:
+    drive = "The drive" if path is None or not path.anchor else f"The drive {path.anchor}"
+    return f"{drive} is not connected or does not answer."
+
+
+def _drop_unfinished(path: Path, sha256: str | None) -> None:
+    """Remove the copy that a failed step was making here; one that holds ``sha256`` stays."""
 
     try:
-        if path_present(path):
-            return False
-        staging = stage_copy(path, recovery_path, sha256)
-    except Exception:
-        return False
-    try:
-        _publish_without_replace(staging, path)
-        return proves(path, sha256)
-    except Exception:
-        return False
-    finally:
+        if sha256 is None:
+            path.unlink(missing_ok=True)
+        elif capture_file_identity(path).sha256_hex != sha256:
+            path.unlink()
+            path.parent.rmdir()
+    except (OSError, ValueError, RuntimeError):
+        return
+
+
+def take_off(swap: Swap) -> None:
+    """Give the file at the place its hidden name. If it is another file by now, it goes back."""
+
+    if swap.aside is None:  # narrowed: every new swap has one
+        raise ValueError("A file leaves its place only for a hidden name.")
+    os.rename(swap.place, swap.aside)
+    if (held := seen(swap.aside, swap.old)) != swap.old:
+        give_back(swap)
+        if held is not None and seen(swap.place) == held:
+            raise SongChanged
+        raise CannotSee(f"{swap.place} could not be read.")
+
+
+def give_back(swap: Swap, copy: Path | None = None) -> None:
+    """Put the song back at its free place: what :func:`take_off` took, or else a copy of the backup
+    ``copy``."""
+
+    aside = swap.aside or hidden_name(swap.place, uuid.uuid4().hex, "original")
+    copied, incoming, unused = _marked(aside, "copied"), swap.incoming, swap.unused
+    if copied is not None and not path_present(aside):
+        if copy is None:
+            raise CannotSee("The journal names no copy in the backup folder.")
+        discard(copied, None, [])  # an unfinished one, after a stop right here
+        os.rename(stage_copy(swap.place, copy, swap.old, staging=copied), aside)
+    if incoming is not None and unused is not None:
         with suppress(OSError):
-            staging.unlink(missing_ok=True)
-
-
-def reinstate(
-    path: Path,
-    recovery_path: Path,
-    sha256: str,
-    *,
-    backup: Path,
-    namespace: str,
-    displaced: SourceIdentity | None,
-) -> tuple[Path, str] | None:
-    """Put the proven original back at ``path`` (Undo, and a failed promotion's rollback).
-
-    The recovery copy is proven and staged beside the name first, while the file at the name
-    stays. Only then does ``displaced`` (the new file at the name, or None when the name is free)
-    move to managed recovery, byte-verified against its identity: the rollback. The staged
-    original takes the free name, never over a file, and is verified. When that fails, the
-    displaced file is put back from its recovery copy and the error raised. Returns where the
-    displaced file went (its recovery copy and SHA-256)."""
-
-    staging = stage_copy(path, recovery_path, sha256)
-    parked: tuple[Path, str] | None = None
+            os.rename(incoming, unused)
     try:
-        if displaced is not None:
-            require_publication_without_replace(staging)
-            parked = _move_displaced(
-                path, displaced, recovery_path, backup=backup, namespace=namespace
-            )
-        try:
-            _publish_without_replace(staging, path)
-            if not proves(path, sha256):
-                raise OSError("The restored original failed byte verification.")
-        except Exception as error:
-            if parked is None:
-                raise
-            if restore_original(path, *parked):
-                raise OSError(
-                    f"The original could not take its name ({error}); the file that was there "
-                    "was put back."
-                ) from error
-            raise RollbackIncomplete(
-                f"The original could not take its name ({error}), and the file that was there "
-                f"could not either; it is in recovery at {parked[0]}, and the original at "
-                f"{recovery_path}.",
-                details=_rollback_details(parked, recovery_path),
-            ) from error
-    finally:
-        with suppress(OSError):
-            staging.unlink(missing_ok=True)
-    return parked
-
-
-def _move_displaced(
-    path: Path,
-    displaced: SourceIdentity,
-    recovery_path: Path,
-    *,
-    backup: Path,
-    namespace: str,
-) -> tuple[Path, str]:
-    """Move the file at the name (``displaced``) to managed recovery, the rollback (0.8.63). Where
-    it goes is chosen before it moves, so a move that fails once it left its name still finds
-    it: it goes back when the name is free, or the error names where it is (another file took the
-    name). A move that never took it from its name raises as it is: nothing changed."""
-
-    operation = uuid.uuid4().hex
-    rollback = bound_recovery(backup, namespace, operation, path)
-    try:
-        return _move_to_managed_recovery(
-            source=path,
-            recovery_directory=backup,
-            expected_size=displaced.size_bytes,
-            expected_mtime_ns=displaced.modified_time_ns,
-            recovery_namespace=namespace,
-            operation_id=operation,
-            expected_sha256=displaced.sha256_hex,
-            bind_intent=intent_check(rollback, displaced.sha256_hex),
-        )
-    except Exception as error:
-        if not proves(rollback, displaced.sha256_hex) or proves(path, displaced.sha256_hex):
-            raise
-        free = vacant(path)
-        if free and restore_original(path, rollback, displaced.sha256_hex):
-            raise OSError(
-                f"The file at the name could not move to recovery ({error}); it was put back, so "
-                "nothing changed."
-            ) from error
-        taken = (
-            "it could not be put back" if free else "another file took the name and was left there"
-        )
-        raise RollbackIncomplete(
-            f"The file at the name left it, but its move to recovery did not complete ({error}), "
-            f"and {taken}. The file that was at the name is in recovery at {rollback}, and the "
-            f"original at {recovery_path}.",
-            details=_rollback_details((rollback, displaced.sha256_hex), recovery_path),
-        ) from error
-
-
-def _rollback_details(parked: tuple[Path, str], recovery_path: Path) -> dict[str, Any]:
-    return {
-        "rollback_path": str(parked[0]),
-        "rollback_sha256": parked[1],
-        "original_recovery_path": str(recovery_path),
-    }
-
-
-def roll_back_promotion(
-    path: Path,
-    staged_sha: str,
-    recovery_path: Path,
-    original_sha: str,
-    *,
-    backup: Path,
-    namespace: str,
-) -> dict[str, Any]:
-    """After a failed promotion: ``restored`` (the original is back at its name) and
-    ``parked_path`` (where the promoted file went). Only the file this entry published is
-    displaced, and only once the original is staged and proven beside it; a file another program
-    put at the name stays, and the original then stays in recovery."""
-
-    outcome: dict[str, Any] = {"restored": False, "parked_path": None}
-    try:
-        current = capture_source_identity(path) if path_present(path) else None
-    except (OSError, ValueError, RuntimeError) as error:
-        return {**outcome, "rollback_problem": str(error)[:300]}
-    if current is None:
-        return {**outcome, "restored": restore_original(path, recovery_path, original_sha)}
-    if current.sha256_hex != staged_sha:
-        return {**outcome, "rollback_problem": "Another file holds the name; it was left there."}
-    try:
-        parked = reinstate(
-            path,
-            recovery_path,
-            original_sha,
-            backup=backup,
-            namespace=namespace,
-            displaced=current,
-        )
-    except Exception as error:
-        return {**outcome, "rollback_problem": str(error)[:300]}
-    return {"restored": True, "parked_path": None if parked is None else str(parked[0])}
-
-
-def after_failed_move(path: Path, bound: Path, sha256: str) -> dict[str, Any] | None:
-    """After a move to recovery raised: None when the original never left its name (it is still
-    there, or no proven copy of it was made). Otherwise its retirement is proven: ``restored``
-    (put back from the journaled copy, when the name was free) and ``recovery_path``; with
-    ``name_taken``, another file took the name after the original left it."""
-
-    if not proves(bound, sha256) or proves(path, sha256):
-        return None
-    if vacant(path):
-        return {"restored": restore_original(path, bound, sha256), "recovery_path": str(bound)}
-    return {"restored": False, "recovery_path": str(bound), "name_taken": True}
-
-
-def failed_move_message(outcome: dict[str, Any] | None) -> str:
-    if outcome is None:
-        return "The original could not be moved to recovery; nothing changed: "
-    if outcome["restored"]:
-        return (
-            "The original left its name but the move did not complete; it was put back from "
-            "recovery: "
-        )
-    return "The original left its name but the move did not complete, and it is still in recovery: "
-
-
-def journal_failed_move(
-    append: Append,
-    *,
-    entry: str,
-    run: str,
-    scope: str,
-    error: BaseException,
-    path: Path,
-    bound: Path,
-    sha256: str,
-    staged: Path,
-    staged_sha256: str,
-) -> dict[str, Any]:
-    """Journal a move to recovery that raised (0.8.63) and say how it ended: ``FAILED`` when the
-    original never left its name or was put back (nothing changed), else ``ORIGINAL_RECOVERED``:
-    its retirement is proven and it is in recovery, but it could not take its name again (another
-    file took it). That entry stays open, so Undo puts the original back once the name is free; a
-    terminal ``FAILED`` would leave it in recovery for good. Returns ``state``, ``error`` and,
-    when kept, ``code`` and ``recovery_path``."""
-
-    outcome = after_failed_move(path, bound, sha256)
-    if outcome is None or outcome["restored"]:
-        append(entry, "FAILED", run, scope, f"{failed_move_message(outcome)}{error}"[:500], outcome)
-        return {"state": "FAILED", "error": str(error)[:300]}
-    reason = (
-        "another file took its name before the move completed"
-        if outcome.get("name_taken")
-        else "putting it back at its free name failed"
-    )
-    message = (
-        f"The original is in managed recovery (byte-verified), but {reason}; nothing more was "
-        "done. Undo puts the original back once its name is free."
-    )
-    append(
-        entry,
-        "ORIGINAL_RECOVERED",
-        run,
-        scope,
-        message,
-        {
-            "recovery_path": str(bound),
-            "recovery_sha256": sha256,
-            "staged_path": str(staged),
-            "staged_sha256": staged_sha256,
-            "name_taken": bool(outcome.get("name_taken")),
-            "problem": f"{type(error).__name__}: {error}"[:300],
-        },
-    )
-    return {
-        "state": "ORIGINAL_RECOVERED",
-        "code": "name_taken" if outcome.get("name_taken") else "restore_failed",
-        "error": message,
-        "recovery_path": str(bound),
-    }
-
-
-def kept_after_promotion(recovery_path: Path, error: BaseException) -> str:
-    """The technical words of a failed promotion that could not put the original back (0.8.63),
-    kept in the journal event's details (:func:`journal_kept_after_promotion`)."""
-
-    return (
-        f"The new file could not take the name ({error}), and the original could not go back "
-        f"either (another file holds the name?); it is kept in managed recovery at "
-        f"{recovery_path}. Undo puts it back once the name is free."
-    )[:500]
-
-
-def journal_kept_after_promotion(
-    append: Append,
-    *,
-    entry: str,
-    run: str,
-    scope: str,
-    error: BaseException,
-    recovery_path: Path,
-    recovery_sha256: str,
-    staged: Path,
-    staged_sha256: str,
-    rollback: dict[str, Any],
-) -> str:
-    """Journal why the original stays in recovery after a failed promotion (0.8.64).
-
-    The new file could not take the name and the original could not go back either, so the
-    entry stays at ``ORIGINAL_RECOVERED`` for Undo. Until 0.8.64 nothing more was journaled
-    there, so the entry showed only the move's words and no reason. A second
-    ``ORIGINAL_RECOVERED`` event (migration 0165 lets it follow the first) now gives the reason
-    in plain words, with the same recovery and staged copies Undo reads. Returns its message,
-    which the result shows too."""
-
-    try:
-        occupied = path_present(Path(scope))
+        _publish_without_replace(aside, swap.place)
     except OSError:
-        occupied = False
-    reason = (
-        "the original could not go back either: another file holds the name"
-        if occupied
-        else "the original could not be put back at its free name"
-    )
-    message = (
-        f"The new file could not take the name, and {reason}. The original is kept in managed "
-        "recovery (byte-verified); nothing more was changed. Undo puts it back once the name is "
-        "free."
-    )
-    append(
-        entry,
-        "ORIGINAL_RECOVERED",
-        run,
-        scope,
-        message,
-        {
-            "recovery_path": str(recovery_path),
-            "recovery_sha256": recovery_sha256,
-            "staged_path": str(staged),
-            "staged_sha256": staged_sha256,
-            "kept_in_recovery": "name_taken" if occupied else "restore_failed",
-            "problem": kept_after_promotion(recovery_path, error),
-            "rollback": {key: value for key, value in rollback.items() if value is not None},
-        },
-    )
-    return message
+        if swap.aside is None:
+            discard(aside, swap.old, [])  # nobody would look for it
+        raise
 
 
-def rollback_of(error: BaseException) -> dict[str, Any]:
-    """The rollback copy an Undo's failure left (``RollbackIncomplete.details``), for the
-    ``UNDO_FAILED`` event and the result; else nothing."""
+def put_in_place(swap: Swap) -> None:
+    """The new file takes the free place, never over a file, and is proven there."""
 
-    return dict(error.details) if isinstance(error, RollbackIncomplete) else {}
-
-
-def resume_staged(
-    entry: JournalEntry,
-    *,
-    append: Append,
-    reload: Callable[[str], JournalEntry | None],
-    noun: str,
-) -> JournalEntry:
-    """An entry interrupted at ``STAGED``, whose journal names the recovery copy it bound before
-    the original left its name, gets the forward step that is proven, so Undo can finish it. The
-    bound copy holds the original's bytes: ``ORIGINAL_RECOVERED`` (Undo then restores the
-    original, or finds it still at its name). No such copy, while the original is still at its
-    name: ``FAILED`` (it never moved; nothing changed). An entry without a bound copy (before
-    0.8.63) is returned as it is; when neither copy verifies, nothing changes and the reason is
-    raised. ``noun`` names the operation in the journal ("repair", "conversion")."""
-
-    details = entry.outcome
-    original_sha = str(entry.started.get("sha256") or "")
-    recovery_text = details.get("recovery_path")
-    if (
-        not isinstance(recovery_text, str)
-        or not original_sha
-        or details.get("recovery_sha256") != original_sha
-    ):
-        return entry
-    path = Path(entry.scope)
-    staged_text = details.get("staged_path")
-    if proves(Path(recovery_text), original_sha):
-        append(
-            entry.entry_id,
-            "ORIGINAL_RECOVERED",
-            entry.run_id,
-            entry.scope,
-            "Resumed after an interruption: the original is in managed recovery "
-            "(byte-verified), where the journal named it before it left its name.",
-            {
-                "recovery_path": recovery_text,
-                "recovery_sha256": original_sha,
-                "staged_path": staged_text,
-                "staged_sha256": details.get("staged_sha256"),
-                "resumed": True,
-            },
-        )
-    elif proves(path, original_sha):
-        staged = Path(staged_text) if isinstance(staged_text, str) else None
-        if staged is not None and proves(staged, details.get("staged_sha256")):
-            staged.unlink(missing_ok=True)  # this entry's own staged copy
-        append(
-            entry.entry_id,
-            "FAILED",
-            entry.run_id,
-            entry.scope,
-            f"The {noun} was interrupted before the original left its name; nothing changed.",
-            {"resumed": True},
-        )
-    else:
-        raise OSError(
-            f"The {noun} was interrupted, and neither the original at its name nor its "
-            "recovery copy verifies; nothing was changed."
-        )
-    found = reload(entry.entry_id)
-    if found is None:  # pragma: no cover - the entry was just appended to
-        raise OSError(f"The resumed {noun} is missing from the journal.")
-    return found
+    incoming, aside, replaced = swap.incoming, swap.aside, swap.replaced
+    if incoming is None:  # narrowed: every new swap has one
+        raise ValueError("There is no new file for this place.")
+    # A scanner that opens the new file at once has it for a moment.
+    _retry_access_denied(lambda: _publish_without_replace(incoming, swap.place))
+    if aside is not None and replaced is not None:
+        with suppress(OSError):
+            _retry_access_denied(lambda: os.rename(aside, replaced))
+    if seen(swap.place, swap.new) != swap.new:
+        raise CannotSee("The new file could not be verified at its place.")
 
 
-def leftover_to_recovery(
-    staged: Path, staged_sha: object, *, backup: Path, namespace: str
-) -> dict[str, Any]:
-    """Move an interrupted entry's staged copy (still its own bytes) to recovery, once the
-    original is back: ``staged_recovery_path``, or ``staged_left_in_place`` when it cannot move
-    (named, never an error)."""
+def discard_old(swap: Swap, left: list[dict[str, Any]], copy: Path | None = None) -> None:
+    """:func:`discard` for the hidden song, whichever name it has."""
 
+    for path in (swap.aside, swap.replaced):
+        discard(path, swap.old, left, copy)
+    discard(swap.copied, None, left)
+
+
+def discard_new(swap: Swap, left: list[dict[str, Any]]) -> None:
+    """:func:`discard` for the hidden new file, whichever name it has."""
+
+    for path in (swap.incoming, swap.unused):
+        discard(path, swap.new or None, left)
+
+
+def discard(
+    path: Path | None, sha256: str | None, left: list[dict[str, Any]], copy: Path | None = None
+) -> None:
+    """Remove a hidden file of BeatNeat's that nothing needs any more: only the bytes it was made
+    with (``sha256`` None: an unfinished file, known by the entry's id in its name), and with
+    ``copy`` only when that backup copy was seen with the same bytes. Never raises: one that has to
+    stay is added to ``left``, for a later start. A start tries it once and waits for nobody."""
+
+    if path is None:
+        return
     try:
-        if not staged.exists():
-            return {}
-        leftover = capture_source_identity(staged)
-        if leftover.sha256_hex != staged_sha:
-            return {}
-        moved, _digest = _move_to_managed_recovery(
-            source=staged,
-            recovery_directory=backup,
-            expected_size=leftover.size_bytes,
-            expected_mtime_ns=leftover.modified_time_ns,
-            recovery_namespace=namespace,
-            expected_sha256=leftover.sha256_hex,
+        there = seen_folder(path) and path_present(path)
+        if there and is_write_protected(path):
+            raise CannotSee(f"{path} is write-protected.")
+        if not (there if sha256 is None else seen(path, sha256) == sha256):
+            return
+        if copy is not None and seen(managed_path(copy), str(sha256)) != sha256:
+            raise CannotSee(f"The copy in the backup folder is not complete: {copy}")
+        path.unlink() if _LOOKS.get() is not None else _retry_access_denied(path.unlink)
+    except Exception:
+        left.append(
+            {"path": str(path), "sha256": sha256, "copy": None if copy is None else str(copy)}
         )
-    except Exception as error:
-        return {"staged_left_in_place": f"{staged}: {error}"[:300]}
-    return {"staged_recovery_path": str(moved)}
+
+
+# What went wrong, as a person reads it ---------------------------------------------------------
+
+_IN_USE: Final = frozenset({5, 32, 33})
+_FULL: Final = frozenset({39, 112, 1295})
+_WRITE_PROTECTED: Final = 19
+_EXISTS: Final = 183
+
+
+def words(error: BaseException) -> str:
+    """Why a step failed, without class names and error numbers: the system's reason behind it when
+    there is one, else BeatNeat's own sentence."""
+
+    for cause in _causes(error):
+        if isinstance(cause, CannotSee):
+            return str(cause)
+        if is_busy(cause):
+            return "Another program keeps the library locked."
+        if isinstance(cause, SQLAlchemyError):
+            return "The library could not be written."
+        if isinstance(cause, OSError) and (cause.errno or getattr(cause, "winerror", None)):
+            return _system_words(cause)
+    if isinstance(error, (ValueError, OSError)) or type(error).__module__.startswith("beatneat."):
+        return str(error)[:700]
+    return "An unexpected problem stopped it."
+
+
+def not_registered(error: BaseException) -> dict[str, Any]:
+    """What a registration says of ``error``. A library that could not be written, such as one that
+    another program keeps locked, gets it at the next start (``retry_at_start``)."""
+
+    library = any(isinstance(cause, SQLAlchemyError) for cause in _causes(error))
+    return {"error": words(error), **({"retry_at_start": True} if library else {})}
+
+
+def _causes(error: BaseException) -> Iterator[BaseException]:
+    known: set[int] = set()
+    cause: BaseException | None = error
+    while cause is not None and id(cause) not in known:
+        known.add(id(cause))
+        yield cause
+        cause = cause.__cause__ or (None if cause.__suppress_context__ else cause.__context__)
+
+
+def _system_words(error: OSError) -> str:
+    code, number = getattr(error, "winerror", None), error.errno
+    path = Path(error.filename) if isinstance(error.filename, str) else None
+    name = "A file" if path is None else str(path)
+    if code in _FULL or number in {errno.ENOSPC, errno.EDQUOT}:
+        return "There is not enough free space on the drive."
+    if code == _WRITE_PROTECTED or number == errno.EROFS:
+        return "The drive is write-protected."
+    if code in _IN_USE or (code is None and number in {errno.EACCES, errno.EPERM, errno.EBUSY}):
+        return f"{name} is open in another program, or BeatNeat may not change it."
+    if code == _EXISTS or number == errno.EEXIST:
+        return f"Another file has the name {name if path is None else error.filename2 or name}."
+    if availability.unavailable(error):  # first: Windows counts a lost share as a missing file too
+        return _away(path)
+    if number == errno.ENOENT:
+        return f"{name} is not there."
+    return f"{name} could not be changed: {error.strerror or 'the system refused it'}."
 
 
 __all__ = [
-    "RollbackIncomplete",
-    "after_failed_move",
-    "bound_recovery",
-    "failed_move_message",
-    "intent_check",
-    "journal_failed_move",
-    "journal_kept_after_promotion",
-    "kept_after_promotion",
-    "leftover_to_recovery",
-    "proves",
-    "reinstate",
+    "CannotSee",
+    "Looks",
+    "SongChanged",
+    "Standing",
+    "Swap",
+    "copy_to_backup",
+    "discard",
+    "discard_new",
+    "discard_old",
+    "give_back",
+    "hidden_name",
+    "is_write_protected",
+    "looked",
+    "not_registered",
+    "on_disk",
+    "ours",
+    "put_in_place",
+    "remembering",
     "require_publication_without_replace",
-    "restore_original",
-    "resume_staged",
-    "roll_back_promotion",
-    "rollback_of",
+    "seen",
     "stage_copy",
-    "vacant",
+    "standing",
+    "take_off",
+    "words",
 ]

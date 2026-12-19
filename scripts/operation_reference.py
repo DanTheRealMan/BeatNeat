@@ -182,8 +182,8 @@ class _Collector:
             and self._is_values(node.args[0])
             and (model := self._models.get(function.value.id)) is not None
         ):
-            for field in model.required:
-                reads.add(field, required=field not in guarded)
+            for key in model.required:
+                reads.add(key, required=key not in guarded)
             reads.optional.update(model.optional)
             return
         name = function.id if isinstance(function, ast.Name) else None

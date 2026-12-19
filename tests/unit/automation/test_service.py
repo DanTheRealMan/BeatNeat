@@ -5131,6 +5131,95 @@ def test_full_auto_uses_saved_filename_settings_for_no_change_tracks_and_can_und
         service.close()
 
 
+def test_full_auto_late_filename_companion_holds_only_its_song(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-late-filename")
+    source = seeded.source_path
+    original = source.read_bytes()
+    sidecar = source.with_suffix(".lrc")
+    other = source.with_name("Second.mp3")
+    shutil.copy2(source, other)
+    tags = ID3(other)
+    tags.setall("TIT2", [TIT2(encoding=3, text=["Second Song"])])
+    tags.save(other)
+    service = AutomationService.open(seeded.app_paths)
+    try:
+        assert service.scan(selected_files=[other])["files_seen"] == 1
+        service.update_settings(
+            {
+                "full_auto_processing_enabled": True,
+                "online_lookup_enabled": True,
+                "embed_artwork": True,
+                "path_update_mode": "standardized",
+                "naming_template": "{artist} - {title}.mp3",
+            }
+        )
+        with service.session_factory.begin() as session:
+            IdentificationReviewRepository(session).replace_candidates(
+                other,
+                (
+                    CandidateProposal(
+                        provider="synthetic",
+                        provider_recording_id="synthetic-second",
+                        provider_release_id="synthetic-release",
+                        title="Second Song",
+                        artist="MP3 Cleaner UAT",
+                        album=inspect_mp3(other).metadata.album,
+                        release_group_id="synthetic-release-group",
+                        release_date="2026-01-01",
+                        original_release_date="2026-01-01",
+                        edition="Synthetic",
+                        source_url=None,
+                        confidence_score=0.95,
+                        rank=1,
+                        query_summary="Synthetic second song",
+                        retrieved_at=datetime.now(UTC),
+                    ),
+                ),
+            )
+            for inventory in session.scalars(select(InventoryRecordModel)):
+                inventory.review_state = "not_ready"
+                inventory.identification_state = "identified"
+                inventory.provider_lookup_state = "completed"
+
+        def research(*_args, **_kwargs):
+            if not sidecar.exists():
+                sidecar.write_bytes(b"new lyrics")
+            return {"requested": 2}
+
+        monkeypatch.setattr(service, "process_library", research)
+        monkeypatch.setattr(service, "_review_queue_item", lambda _path: None)
+        paths = [str(source), str(other)]
+        preview = service.invoke("library.full_auto.preview", {"paths": paths})
+        assert "companion_moves" not in preview["preview"]
+        result = service.invoke(
+            "library.full_auto.execute",
+            {"paths": paths, "confirmation_id": preview["confirmation_id"]},
+        )
+        assert result["failed_count"] == 0 and result["applied_count"] == 1, [
+            (item["outcome"], item["warnings"]) for item in result["items"]
+        ]
+        assert result["companion_review_count"] == 1
+        assert source.read_bytes() == original and sidecar.read_bytes() == b"new lyrics"
+        assert not other.exists() and other.with_name("MP3 Cleaner UAT - Second Song.mp3").exists()
+        held = next(item for item in result["items"] if item["path"] == str(source))
+        assert held["outcome"] == "companion_review_required"
+        assert held["filename_operation_id"] is None
+        planned = held["companion_review"]
+        assert planned["companions"][0]["source"]["path"] == str(sidecar)
+        retry = service.preview_full_auto([source])
+        assert retry["preview"]["companion_moves"][0]["companions"] == planned["companions"]
+        status = sidecar.stat()
+        sidecar.write_bytes(b"bad lyrics")
+        os.utime(sidecar, ns=(status.st_atime_ns, status.st_mtime_ns))
+        with pytest.raises(ValueError, match="current exact batch"):
+            service.execute_full_auto([source], confirmation_id=retry["confirmation_id"])
+        assert source.read_bytes() == original and sidecar.read_bytes() == b"bad lyrics"
+    finally:
+        service.close()
+
+
 @pytest.mark.parametrize("already_approved", [False, True])
 @pytest.mark.parametrize("companion_name", [".lrc", "Folder.jpg"])
 def test_full_auto_metadata_carries_only_companions_bound_before_identification(
@@ -5189,19 +5278,39 @@ def test_full_auto_metadata_carries_only_companions_bound_before_identification(
         )
         assert result["failed_count"] == 0
         item = result["items"][0]
+        if not already_approved:
+            assert item["outcome"] == "companion_review_required", item
+            assert item["requires_attention"] and not item["applied"]
+            assert "Full Auto" in item["path_change_hold"]
+            assert result["companion_review_paths"] == [str(source)]
+            assert item["metadata_operation_id"] is None
+            assert source.read_bytes() == original
+            assert sidecar.read_bytes() == b"Synthetic exact companion bytes"
+            pending = item["companion_review"]
+            destination = Path(pending["target_path"])
+            assert destination != source and not destination.exists()
+            assert pending["companions"][0]["target_path"] == str(companion_of(destination))
+            retry = service.preview_full_auto([source])
+            assert retry["confirmation_id"] != preview["confirmation_id"]
+            assert any(
+                plan["target_path"] == str(destination)
+                and plan["companions"] == pending["companions"]
+                for plan in retry["preview"]["companion_moves"]
+            )
+            with pytest.raises(ValueError, match="current exact batch"):
+                service.execute_full_auto([source], confirmation_id=preview["confirmation_id"])
+            monkeypatch.setattr(service, "process_library", lambda *_a, **_k: {"requested": 1})
+            result = service.execute_full_auto([source], confirmation_id=retry["confirmation_id"])
+            item = result["items"][0]
         assert isinstance(item["metadata_operation_id"], str), item
         target = Path(item["target_path"])
         assert inspect_mp3(target).metadata.title == "Synthetic Verified Title"
-        if already_approved:
-            assert target != source and not source.exists()
-            assert not sidecar.exists()
-            assert companion_of(target).read_bytes() == b"Synthetic exact companion bytes"
-            assert item["backup_retained"] is True
-            service.undo_review_apply(item["metadata_operation_id"])
-            assert source.read_bytes() == original
-        else:
-            assert target == source
-            assert "has companion files: use Rename" in item["path_change_hold"]
+        assert target != source and not source.exists()
+        assert not sidecar.exists()
+        assert companion_of(target).read_bytes() == b"Synthetic exact companion bytes"
+        assert item["backup_retained"] is True
+        service.undo_review_apply(item["metadata_operation_id"])
+        assert source.read_bytes() == original
         assert sidecar.read_bytes() == b"Synthetic exact companion bytes"
     finally:
         service.close()
@@ -6902,7 +7011,7 @@ def test_plex_path_identity_cache_survives_restart_and_refreshes_live_metadata(
     paths = AppPaths.from_base(tmp_path / "persistent-plex-path-cache")
     configuration = (
         "http://plex.test:32400",
-        "keyring:mp3-cleaner/plex",
+        "keyring:beatneat/plex",
         "1",
         "M:/Music",
         "/music",
@@ -8009,16 +8118,24 @@ def test_apply_moving_confirmation_is_stale_when_a_companion_appears(tmp_path: P
         service.close()
 
 
+@pytest.mark.parametrize(("late_image", "lyrics"), [(False, False), (True, False), (True, True)])
 @pytest.mark.parametrize("metadata_route", [True, False])
 def test_full_auto_copies_confirmed_partial_album_images(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, metadata_route: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    metadata_route: bool,
+    late_image: bool,
+    lyrics: bool,
 ) -> None:
     seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-full-auto-image-copy")
     source = seeded.source_path
     remaining = source.with_name("Synthetic Remaining.mp3")
     shutil.copy2(source, remaining)
     image = source.with_name("disc.png")
-    image.write_bytes(b"synthetic disc image")
+    if lyrics:
+        source.with_suffix(".lrc").write_bytes(b"synthetic lyrics")
+    if not late_image:
+        image.write_bytes(b"synthetic disc image")
     service = AutomationService.open(seeded.app_paths)
     try:
         service.update_settings(
@@ -8050,12 +8167,28 @@ def test_full_auto_copies_confirmed_partial_album_images(
                 record.provider_lookup_state = "completed"
             monkeypatch.setattr(service, "_review_queue_item", lambda _path: None)
         preview = service.preview_full_auto([source])
+        if late_image:
+
+            def research(*_args, **_kwargs):
+                image.write_bytes(b"synthetic disc image")
+                return {"requested": 1}
+
+            monkeypatch.setattr(service, "process_library", research)
+            result = service.execute_full_auto([source], confirmation_id=preview["confirmation_id"])
+            assert source.is_file() and remaining.is_file()
+            pending = result["items"][0]["companion_review"]["companions"]
+            (review_copy,) = [move for move in pending if move.get("copy")]
+            assert review_copy["copy"] and review_copy["source"]["path"] == str(image)
+            preview = service.preview_full_auto([source])
+            monkeypatch.setattr(service, "process_library", lambda *_a, **_k: {"requested": 1})
         (copy,) = [
             move
             for option in preview["preview"]["companion_moves"]
             for move in option["companions"]
             if move.get("copy")
         ]
+        if late_image:
+            assert review_copy == copy
         target_image = Path(copy["target_path"])
         assert not target_image.exists()
         result = service.execute_full_auto([source], confirmation_id=preview["confirmation_id"])
@@ -9228,7 +9361,7 @@ def test_automation_settings_change_revokes_desktop_plex_verification(
         settings = service._settings().model_copy(
             update={
                 "plex_enabled": True,
-                "plex_credential_ref": "keyring:mp3-cleaner/plex",
+                "plex_credential_ref": "keyring:beatneat/plex",
                 "plex_library_key": "1",
                 "plex_windows_root": str(tmp_path / "Music"),
                 "plex_server_root": "/music",

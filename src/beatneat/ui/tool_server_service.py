@@ -149,6 +149,11 @@ _INVOKE: Final = frozenset(
         "library.leveling.plan",
         "library.leveling.preview",
         "library.leveling.undo",
+        # 0.9.1: Trim song starts and ends.
+        "audio.trim.findings",
+        "audio.trim.dismiss",
+        "audio.trim.preview",
+        "audio.trim.undo",
         "library.tempo_key.preview",
         "library.tempo_key.execute",
         "library.tempo_key.batch.plan",
@@ -164,6 +169,8 @@ _INVOKE: Final = frozenset(
         "review.decisions.batch.record",
     }
 )
+# 0.9.1: these read each song whole, and an Undo copies it too.
+_LONG_TRIM_CALLS: Final = frozenset({"audio.trim.preview", "audio.trim.undo"})
 _PLAYLIST_RECIPE_RUNS: Final = frozenset(
     f"plex.playlists.recipes.{action}"
     for action in ("preview", "execute", "undo", "delete.preview", "delete")
@@ -188,6 +195,8 @@ _SUBMIT_RUNS: Final = frozenset(
         "library.convert_formats.execute",
         "library.leveling.measure",
         "library.leveling.execute",
+        "audio.trim.find",
+        "audio.trim.execute",
         "library.tempo_key.batch.measure",
         "library.tempo_key.batch.execute",
         "library.mood.batch.measure",
@@ -235,7 +244,7 @@ class ToolServerService:
                     control=lambda: server_control(controls.is_cancelled),
                 )
             return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
-        if operation == "media_servers.kodi.album_covers.scan.preview":
+        if operation in {"media_servers.kodi.album_covers.scan.preview", *_LONG_TRIM_CALLS}:
             return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
         if operation in _LONG_PLEX_REPEAT_CALLS or (
             operation == "plex.playlists.repeats.audit"
@@ -322,8 +331,12 @@ class ToolServerService:
                         progress=progress,
                         control=lambda: server_control(control),
                     )
-            if operation == "library.duplicates.remove.preview":
-                # The exact preview can read every static Plex playlist for memberships.
+            if operation in {
+                "library.duplicates.remove.preview",
+                "audio.repair_duration_header.preview",
+            }:
+                # An exact preview can read every static playlist or decode every
+                # selected MP3, twice for a possible unplayed first frame.
                 return self._server.call(operation, encoded, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
             return self._server.call(operation, encoded)
 

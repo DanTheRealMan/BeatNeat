@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from beatneat.application import move_warnings
+from beatneat.application.cue_sheets import CueSheetPlan
 from beatneat.application.metadata_comparison import metadata_write_differs
 from beatneat.application.write_readiness import identity_write_refusal
 from beatneat.db.rehearsal import is_busy_error, rehearse
@@ -222,7 +223,16 @@ class FullAutoPlanner:
             row["path"]: move_warnings.hold(row["servers"])
             for row in replacements.get("media_server_review_holds", ())
         }
+        cues = CueSheetPlan()
+        protect = settings.full_auto_cue_sheets == "review"
         for item in items:
+            if (
+                protect
+                and settings.lossless_conversion_enabled
+                and settings.lossless_conversion_replace_originals
+                and (reason := cues.reason(Path(item["path"])))
+            ):
+                held[item["path"]] = {"outcome": "cue_sheet_review_required", "message": reason}
             if hold := held.get(item["path"]):
                 item.update(
                     expected_outcome=hold["outcome"],
@@ -238,6 +248,14 @@ class FullAutoPlanner:
             if progress is not None:
                 progress(position - 1, len(absolute_paths), str(source))
             planned = self._plan_track_with_retries(source, position, context)
+            if (
+                protect
+                and (planned.get("filename") or {}).get("rename")
+                and (reason := cues.reason(source))
+            ):
+                planned["filename"] = {"rename": False, "reason": reason}
+                planned["requires_attention"] = True
+                planned.setdefault("notes", []).append(reason)
             planned["index"] = position - 1
             items.append(planned)
         if progress is not None and not cancelled:
@@ -792,6 +810,9 @@ class FullAutoPlanner:
                 lock_album=False,
                 naming_template=context.naming_template,
                 path_update_mode=context.path_update_mode,
+                carry_companions=True,
+                defer_album_copies=True,
+                tags_first=False,
             ).manifest
         except Exception as error:
             return {"rename": None, "reason": f"{type(error).__name__}: {error}"[:300]}

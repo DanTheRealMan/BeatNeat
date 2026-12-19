@@ -1556,7 +1556,7 @@ class TrackMenuController(WindowController):
             keep = [
                 action
                 for action in comparison.keep_menu.actions()
-                if not action.isSeparator() and action.toolTip() == card.copy.path
+                if not action.isSeparator() and action.data() == card.copy.path
             ]
             check = card.remove_check
             items: list[TrackMenuItem | None] = [

@@ -754,7 +754,7 @@ def test_acoustid_probes_do_not_disclose_the_user_key_as_the_application(
 ):
     packaged_acoustid.write_bytes(b"A1b2C3d4E5")
     settings = UserSettings(
-        online_lookup_enabled=True, acoustid_credential_ref="keyring:mp3-cleaner/acoustid-user"
+        online_lookup_enabled=True, acoustid_credential_ref="keyring:beatneat/acoustid-user"
     )
     store, transport = FakeCredentials(), FakeTransport()
     result = verify(settings, provider, resolver=store, transport=transport)

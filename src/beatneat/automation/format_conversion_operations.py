@@ -705,10 +705,10 @@ class FormatConversionOperations:
                     == scope.album_artist.lower()
                 )
         with self._sessions() as session:
-            for path, album_artist, artist, album in session.execute(
+            for stored_path, album_artist, artist, album in session.execute(
                 query.order_by(inventory.id).execution_options(yield_per=1_000)
             ):
-                item = candidate(Path(path), album_artist, artist, album)
+                item = candidate(Path(stored_path), album_artist, artist, album)
                 if item:
                     yield item
         if scope.library and suffixes & {".wav", ".wave", ".shn"}:

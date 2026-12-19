@@ -59,7 +59,7 @@ from beatneat.providers.http import HttpRequest, HttpResponse, JsonHttpClient, R
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
 
 _NOW = datetime(2026, 11, 27, 9, 1, tzinfo=UTC)
-_APPLICATION_REFERENCE = "keyring:mp3-cleaner/acoustid"
+_APPLICATION_REFERENCE = "keyring:beatneat/acoustid"
 # Made-up keys: none may appear in any message, record or log.
 _SAME = "synthetic-same-key-0001"
 _APPLICATION = "synthetic-application-key-0002"
@@ -103,9 +103,9 @@ def memory_keyring(monkeypatch: pytest.MonkeyPatch) -> Iterator[_MemoryKeyring]:
 
 def _store(store: _MemoryKeyring, application: str | None, user: str | None) -> None:
     if application is not None:
-        store.entries[("mp3-cleaner", "acoustid")] = application
+        store.entries[("beatneat", "acoustid")] = application
     if user is not None:
-        store.entries[("mp3-cleaner", "acoustid-user")] = user
+        store.entries[("beatneat", "acoustid-user")] = user
 
 
 class _Clock:

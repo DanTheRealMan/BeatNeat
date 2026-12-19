@@ -63,7 +63,7 @@ def recovery_journal_mark(session_factory: SessionFactory) -> tuple[int, ...]:
     with session_factory() as session:
         for name in RECOVERY_JOURNALS:
             highest = func.coalesce(func.max(literal_column("rowid", Integer)), 0)
-            statement: Select[tuple[int]] = select(highest).select_from(table(name))
+            statement: Select[int] = select(highest).select_from(table(name))
             try:
                 values.append(int(session.execute(statement).scalar_one()))
             except SQLAlchemyError:

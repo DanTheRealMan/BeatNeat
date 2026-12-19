@@ -24,7 +24,7 @@ import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QWidget
 
 from beatneat.application.genre_history import samples
 from beatneat.domain.analytics import AnalyticsFilters
@@ -32,7 +32,9 @@ from beatneat.domain.genre_marks import GENRE_MARK_DIMENSION
 from beatneat.ui.analytics_workspace import AnalyticsSection, AnalyticsWorkspace
 from beatneat.ui.genre_palette import FAMILY_SLOTS, family_palette, other_fill
 from beatneat.ui.genres_band_evolution import BandChart, BandEvolutionView, prepare_band
-from beatneat.ui.genres_extras import FingerprintsView, OwnedPlayedView
+from beatneat.ui.genres_extras import OwnedPlayedView
+from beatneat.ui.genres_fingerprints import FingerprintsView
+from beatneat.ui.genres_mood_view import MoodTempoView
 from beatneat.ui.genres_time_charts import (
     DecadeGrid,
     LifecycleChart,
@@ -88,9 +90,8 @@ def _chart(section: GenresTimeSection, view: str) -> Any:
     content = card.content
     if isinstance(content, BandEvolutionView):
         return content.charts[0]
-    if isinstance(content, (LifecycleView, SwarmView, OwnedPlayedView, FingerprintsView)):
-        return content.chart
-    return content
+    views = (LifecycleView, SwarmView, OwnedPlayedView, FingerprintsView, MoodTempoView)
+    return content.chart if isinstance(content, views) else content
 
 
 def _flush(qtbot: Any) -> None:
@@ -726,7 +727,7 @@ def test_fingerprint_likeness_sort_reuses_the_worker_figure(qtbot: Any) -> None:
     chart = _chart(section, "fingerprints")
     card = section.card("fingerprints")
     assert card is not None and isinstance(card.content, FingerprintsView)
-    assert len(chart.figure.spokes) == 21 and len(chart.legend_entries()) == 10
+    assert len(chart.figure.spokes) == 21 and len(card.content.key_wheel.names()) == 7
     original_reads = source.calls.count("fingerprints")
     rank = chart.table_model()
     target = chart.targets()[4]
@@ -737,7 +738,7 @@ def test_fingerprint_likeness_sort_reuses_the_worker_figure(qtbot: Any) -> None:
     ordered = chart.table_model()
     assert ordered.picks[0][0].key == reference_key
     assert section.selection.keys() == {reference_key}
-    assert card.content.closest.text().startswith("Most like ")
+    assert card.content.closest_title.text() == f"Most like {target.pick.label}"
     assert "%" in card.content.closest.text()
     assert any(row[-1][0].endswith("%") for row in ordered.rows[1:])
     card.content.sort.setCurrentIndex(0)
@@ -750,7 +751,7 @@ def test_fingerprints_fill_free_space_and_name_the_hovered_spoke(qtbot: Any) -> 
     chart = _chart(section, "fingerprints")
     chart.set_available_height(270)
     small = chart._diameter
-    chart.set_available_height(550)
+    chart.set_available_height(1600)
     assert chart._diameter > small
     target = chart.targets()[0]
     assert target.pick is not None
@@ -758,7 +759,7 @@ def test_fingerprints_fill_free_space_and_name_the_hovered_spoke(qtbot: Any) -> 
     assert section.panel.detail.text().startswith("1 artist · ")
     for index in (0, 5):
         target = chart.targets()[0]
-        angle = math.tau * index / len(chart.figure.spokes)
+        angle = chart._shape.spokes[index]
         point = target.centre + QPointF(math.sin(angle), -math.cos(angle)) * (chart._diameter / 3)
         tooltip = chart._pointer_tooltip(0, point)
         assert tooltip.startswith(f"<b>{chart.figure.spokes[index].label} ")
@@ -771,7 +772,7 @@ def test_extra_controls_keep_the_card_surface(qtbot: Any, theme: str, view: str)
     section = _section(qtbot, theme=theme)
     chart = _chart(section, view)
     if view == "keywheel":
-        label = chart.findChild(QLabel, "genreKeyWheelMatches")
+        label = chart.findChild(QWidget, "genreKeyWheelMatches")
         panel = label.parentWidget()
         local = QPoint(panel.width() - 12, panel.height() - 12)
     else:
@@ -807,14 +808,14 @@ def test_key_wheel_names_numbers_table_and_selection_share_the_same_cells(
     qtbot.waitUntil(section.show_button.isEnabled)
     selection = section.selection.keys()
     assert selection == {targets[0].pick.key}
-    details = chart.findChild(QLabel, "genreKeyWheelMatches")
+    details = chart.findChild(QWidget, "genreKeyWheelMatches")
     assert details is not None
     heading = chart.findChild(QLabel, "genreKeyWheelHeading")
-    assert heading is not None and heading.text() == "Mixes well with A minor (slow)"
+    assert heading is not None and heading.text() == "A minor, under 90 BPM"
     lines = details.text().splitlines()
     assert len(lines) == 3
-    assert lines[0].startswith("E minor") and lines[0].endswith("Next key clockwise")
-    assert lines[2].startswith("C major") and lines[2].endswith("Relative major")
+    assert lines[0].startswith("E minor, Next key clockwise, ")
+    assert lines[2].startswith("C major, Relative major, ")
     assert heading.accessibleName() == heading.text()
     inner, major, band_width = chart._rings
     for row, key in enumerate(chart.figure.wheel.keys[:12]):

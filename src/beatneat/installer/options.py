@@ -49,7 +49,7 @@ CREDENTIALS: Final = (
     CredentialSpec(
         "acoustid",
         "AcoustID application API key",
-        "keyring:mp3-cleaner/acoustid",
+        "keyring:beatneat/acoustid",
         "acoustid_credential_ref",
         "Lets fingerprints identify tracks online: the API key of the application you register "
         "at https://acoustid.org/new-application (not the key on the API key page).",
@@ -57,14 +57,14 @@ CREDENTIALS: Final = (
     CredentialSpec(
         "discogs",
         "Discogs personal access token",
-        "keyring:mp3-cleaner/discogs",
+        "keyring:beatneat/discogs",
         "discogs_credential_ref",
         "Adds Discogs release details to research (optional).",
     ),
     CredentialSpec(
         "plex",
         "Plex token",
-        "keyring:mp3-cleaner/plex",
+        "keyring:beatneat/plex",
         "plex_credential_ref",
         "Lets BeatNeat keep your Plex library in step (optional).",
     ),

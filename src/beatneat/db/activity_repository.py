@@ -28,7 +28,7 @@ import json
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, cast
 
 from sqlalchemy import ColumnElement, case, func, select, text
 from sqlalchemy.orm import Session, aliased
@@ -544,7 +544,8 @@ class ActivityRepository:
                 model.operation_id.in_({members[0], members[-1]})
             )
         ).one()
-        if bounds[0] is None:
+        # MIN over an empty set is NULL even for a non-nullable sequence column.
+        if cast(int | None, bounds[0]) is None:
             return []
         wanted = set(members)
         rows = (

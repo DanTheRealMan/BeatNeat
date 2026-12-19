@@ -69,8 +69,8 @@ from beatneat.ui.removal_recovery import (
     recovery_limit_text,
 )
 
-ACOUSTID_REFERENCE = "keyring:mp3-cleaner/acoustid"
-PLEX_REFERENCE = "keyring:mp3-cleaner/plex"
+ACOUSTID_REFERENCE = "keyring:beatneat/acoustid"
+PLEX_REFERENCE = "keyring:beatneat/plex"
 CHROMAPRINT_URL = "https://acoustid.org/chromaprint"
 ACOUSTID_KEY_URL = ACOUSTID_APPLICATION_KEY_URL
 

@@ -424,9 +424,7 @@ class AudioLevelingOperations:
             "paths": [str(item.source) for item in binding.items],
         }
 
-    def _scope(
-        self, scope: LevelingScope, settings: UserSettings
-    ) -> Select[tuple[InventoryRecordModel]]:
+    def _scope(self, scope: LevelingScope, settings: UserSettings) -> Select[InventoryRecordModel]:
         model = InventoryRecordModel
         roots = self.roots(settings)
         query = select(model).where(model.status != "unavailable").order_by(model.normalized_path)

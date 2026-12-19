@@ -34,7 +34,7 @@ ADDON_REQUIRED: Final = (
     "Mood analysis needs the optional mood add-on. "
     "Open Add or remove add-ons in Settings to use the guided uv installer."
 )
-_RUNTIME: Final = {"torch": "2.15.0", "transformers": "5.24.1", "onnxruntime": "1.31.1"}
+_RUNTIME: Final = {"torch": "2.15.0", "transformers": "5.27.1", "onnxruntime": "1.32.0"}
 _INFERENCE_LOCK = Lock()
 
 

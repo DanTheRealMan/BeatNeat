@@ -638,7 +638,7 @@ def test_safe_mode_offers_no_key_storage_and_says_why(qtbot: Any, tmp_path: Path
     shown: list[str] = []
     window.credential_references.settle(
         "acoustid_credential_ref",
-        "keyring:mp3-cleaner/acoustid",
+        "keyring:beatneat/acoustid",
         show=shown.append,
         saved_text="saved",
         unsaved_text="unsaved",

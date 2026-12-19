@@ -365,7 +365,8 @@ DETAILS: dict[str, SettingDetails] = {
             "Either way, the selected marks of one chart open together: the Library lists the "
             "tracks of any of them, and each mark becomes a chip there that you can remove on "
             "its own. A right-click, the Menu key, Shift+F10 or a long press opens the chart's "
-            "menu."
+            "menu. In the Genre explorer a click always selects, so that its analysis shows; a "
+            "double-click, Enter or Show tracks opens the Library."
         ),
         when_to_change="Choose Selects it if you often open several bars together.",
         safety="Presentation only. Analytics never changes files.",
@@ -921,6 +922,38 @@ DETAILS: dict[str, SettingDetails] = {
             "Renaming one track: the Apply asks the track's album folder, its artist folder and "
             "the library folder whether they changed, reads the album's playlist, and uses the "
             "index for the other 25,000 folders."
+        ),
+    ),
+    "full_auto_cue_sheets": SettingDetails(
+        decides=(
+            "Whether Full Auto may move or rename a song when a .cue file in the same folder "
+            "names it or cannot be checked."
+        ),
+        options=(
+            choice(
+                "review",
+                "Hold for Review",
+                "Keep the song in place. Tags can still change if they can be written there.",
+            ),
+            choice(
+                "change_anyway",
+                "Move anyway",
+                "Allow the move even if the cue sheet will no longer find the song.",
+            ),
+        ),
+        default="Hold for Review keeps the names in your cue sheets working.",
+        interactions=(
+            "A settings profile cannot change this choice. Manual Apply and Rename stay "
+            "available. All other Full Auto checks still apply."
+        ),
+        when_to_change="Choose Move anyway only if you accept the risk of broken cue sheets.",
+        safety=(
+            "Full Auto never changes a cue sheet. It checks FILE lines by file name, ignoring "
+            "case and folders. It treats a broken sheet or one over 1 MiB as uncertain."
+        ),
+        example=(
+            "Album.cue names Part One.mp3. Full Auto keeps that name but can rename Part Two.mp3 "
+            "if no sheet names it."
         ),
     ),
     "full_auto_media_server_history": SettingDetails(

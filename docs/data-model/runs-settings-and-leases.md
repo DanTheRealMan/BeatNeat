@@ -415,9 +415,9 @@ What planned batches refused, per operation and item, so the next plan skips an 
 
 ## `writer_leases`
 
-The single-writer lease: at most one row, naming the one process allowed to write to the library and the database. The desktop app and the automation servers take it; a second process started while it is held opens read-only.
+At most one row names the process allowed to write. The desktop, automation servers and one-shot terminal changes take this lease. A second server opens read-only.
 
-- The holder renews its heartbeat every 20 seconds. A lease not renewed for 90 seconds, or whose process on this computer has ended, can be taken over.
+- The holder renews its heartbeat every 20 seconds. A local writer keeps its lease until it releases it or exits. Only older rows and other computers time out after 90 seconds.
 - A server that takes the lease runs startup recovery before it accepts writes.
 - The table can hold only the row with `id` 1.
 
@@ -432,8 +432,8 @@ The single-writer lease: at most one row, naming the one process allowed to writ
 | Column | Type | Required | Meaning |
 |---|---|---|---|
 | `id` | `INTEGER` | yes | Always 1: there is one lease. *Primary key.* |
-| `holder` | `TEXT` | yes | The holding process: the computer's name, its process number and a random suffix. |
-| `kind` | `TEXT` | yes | What holds it, in plain words: `desktop app`, `automation API server`, `automation MCP server`, or a short-lived tool such as the guided installer's check. |
+| `holder` | `TEXT` | yes | The computer name, process number and a random identifier with the process start time when available. The start time distinguishes a reused process number. |
+| `kind` | `TEXT` | yes | Which program holds it, such as `desktop app`, `automation API server`, `automation MCP server` or `automation call`. |
 | `process_id` | `INTEGER` | yes | The operating system's number of the holding process. |
 | `acquired_at` | `TEXT` | yes | When the holder took the lease, as UTC text. |
 | `heartbeat_at` | `TEXT` | yes | When the holder last renewed it, as UTC text. |
@@ -446,7 +446,7 @@ The single-writer lease: at most one row, naming the one process allowed to writ
 
 A small store of named documents: the settings, the named settings profiles, saved views, and the interface's remembered state (column widths, dividers, the guided tour). Each row is one key and its value, most of them JSON.
 
-- The settings document holds no key or token value: credentials live in the operating system's credential store, and the settings hold only a reference to each, such as `keyring:mp3-cleaner/plex`.
+- The settings document holds no key or token value: credentials live in the operating system's credential store, and the settings hold only a reference to each, such as `keyring:beatneat/plex`.
 - Interface state is per user and is not a setting: settings profiles do not carry it.
 - A change to the cover retries document moves the cover change generation, so views that remember covers read again.
 

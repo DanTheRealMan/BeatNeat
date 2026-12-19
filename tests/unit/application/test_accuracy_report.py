@@ -38,6 +38,7 @@ from beatneat.application.settings_profile import (
     V0863_PROFILE_FIELDS,
     V0864_PROFILE_FIELDS,
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
+    V0910_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -191,7 +192,7 @@ def test_the_report_settings_default_and_travel_with_profiles(tmp_path: Path) ->
     path = tmp_path / "profile.json"
     service.export(chosen, path)
     content = json.loads(path.read_text(encoding="utf-8"))
-    assert content["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v108"
+    assert content["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v109"
     imported = service.preview_import(path, UserSettings()).settings
     assert (
         imported.accuracy_report_schedule,
@@ -226,6 +227,7 @@ def test_the_report_settings_default_and_travel_with_profiles(tmp_path: Path) ->
         | V0863_PROFILE_FIELDS
         | V0864_PROFILE_FIELDS
         | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+        | V0910_PROFILE_FIELDS
     ):
         del content["settings"][field]
     path.write_text(json.dumps(content), encoding="utf-8")

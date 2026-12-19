@@ -3,11 +3,13 @@
 The API and MCP servers take the lease when they start and renew it every 20 seconds. A
 second server started while the lease is fresh (renewed within 90 seconds) runs read-only:
 every INSERT, UPDATE or DELETE it attempts raises ``WriterLeaseUnavailableError`` until the
-holder stops or its lease goes stale. Another app may relaunch an MCP server while the API
+holder lets go or its lease expires. Another app may relaunch an MCP server while the API
 server is writing; this makes that second process harmless.
 
-Short-lived processes (tests, one-shot CLI calls, maintenance scripts) do not take the lease
-and are not guarded.
+A one-shot automation call that changes the library takes the lease for the call too. A new
+local holder records its process start in the last component of its id. Sleep, a slow disk
+or a long pause can delay a heartbeat without ending a file change. Do not start recovery
+under that program. Older rows and remote holders still expire after 90 seconds.
 
 0.7.69: a server that takes the lease later (by its heartbeat or a write's retry, after the
 holder stopped) used to skip startup recovery, which ran only when the lease was taken at start
@@ -41,7 +43,7 @@ import time
 import weakref
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
@@ -53,7 +55,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 from beatneat.db import sqlite_library
 from beatneat.db.sqlite_uri import sqlite_file_uri
-from beatneat.process_alive import process_is_running
+from beatneat.process_alive import process_is_running, process_started_at
 
 LEASE_TTL = timedelta(seconds=90)
 HEARTBEAT_SECONDS = 20.0
@@ -93,6 +95,7 @@ class LeaseHolder:
     kind: str
     process_id: int | None
     holder: str
+    quiet_since: str | None = field(default=None, compare=False)
 
     @property
     def host(self) -> str:
@@ -101,19 +104,30 @@ class LeaseHolder:
         return self.holder.split(":", 1)[0]
 
     def describe(self) -> str:
+        if self.quiet_since:
+            return (
+                f"{self.kind} (process {self.process_id}) has not answered since "
+                f"{self.quiet_since}. It may still be changing files. Wait for it to respond "
+                "or close it if you can. Ending that program frees writing. "
+                "BeatNeat never ends it for you."
+            )
         return f"{self.kind} (process {self.process_id}, {self.holder})"
 
 
-def _holder_process_is_gone(holder: str, process_id: int | None) -> bool:
-    """The holder ran on this computer and its process no longer exists (0.7.12).
-
-    A restarted server then takes over at once instead of waiting out the 90-second lease; a
-    holder on another computer, or one whose liveness cannot be checked, still has to go stale.
-    """
-
-    if not process_id or holder.split(":", 1)[0] != socket.gethostname():
+def _local_owner(holder: str, process_id: int | None) -> bool | None:
+    """True for a living local owner, False for a dead one, None for timeout-based rows."""
+    host, _, identity = holder.partition(":")
+    if not process_id or host.casefold() != socket.gethostname().casefold():
+        return None
+    if not _process_exists(process_id):
         return False
-    return not _process_exists(int(process_id))
+    pid, _, token = identity.partition(":")
+    _, marker, birth = token.partition(".p")
+    if pid != str(process_id) or not marker or not (birth.isdecimal() or birth == "unknown"):
+        return None
+    # Failure to read a start time is not evidence that the process ended.
+    started = process_started_at(process_id)
+    return started is None or birth == "unknown" or str(started) == birth
 
 
 def _process_exists(process_id: int) -> bool:
@@ -140,7 +154,10 @@ class WriterLease:
     ) -> None:
         self._engine = engine
         self.kind = kind
-        self.holder = f"{socket.gethostname()}:{os.getpid()}:{uuid4().hex[:8]}"
+        pid = os.getpid()
+        started = process_started_at(pid)
+        birth = "unknown" if started is None else str(started)
+        self.holder = f"{socket.gethostname()}:{pid}:{uuid4().hex[:8]}.p{birth}"
         self._now = now or _utc_now
         self._heartbeat_seconds = heartbeat_seconds
         # 0.7.80: whether the heartbeat takes a lease it does not hold (the servers) or only
@@ -173,6 +190,11 @@ class WriterLease:
     def database_path(self) -> Path | None:
         database = self._engine.url.database
         return None if database is None or database in {"", ":memory:"} else Path(database)
+
+    @property
+    def waiting_for_owner(self) -> str | None:
+        record = self.other_holder_record
+        return record.describe() if record and record.quiet_since else None
 
     def writes_admitted(self) -> bool:
         """0.8.64 review (T1013i): whether a write through this lease's guard would be admitted
@@ -213,7 +235,7 @@ class WriterLease:
             return self._acquisition_identity
 
     def acquire(self) -> bool:
-        """Take the lease when it is free, stale or already ours; report the other holder.
+        """Take the lease when it is free, expired or already ours. Report the other holder.
 
         0.7.69: a transition from not held to held calls ``on_acquired`` after the lock is
         released (``at_start`` is true only inside ``start``).
@@ -272,11 +294,7 @@ class WriterLease:
                             ),
                             values,
                         ).rowcount
-                    elif (
-                        row.holder == self.holder
-                        or _is_stale(row.heartbeat_at, now)
-                        or _holder_process_is_gone(row.holder, row.process_id)
-                    ):
+                    elif row.holder == self.holder or _live_lease_record(row, now=now) is None:
                         claimed = connection.execute(
                             text(
                                 "UPDATE writer_leases SET holder = :holder, kind = :kind, "
@@ -291,6 +309,9 @@ class WriterLease:
                             },
                         ).rowcount
                     else:
+                        if _is_stale(row.heartbeat_at, now):
+                            # The paused process may have released while we checked its id.
+                            row = connection.execute(text(_LEASE_HOLDER_SQL)).first()
                         self._refused_by(row)
                         return False, None
                     if claimed != 1:
@@ -322,12 +343,8 @@ class WriterLease:
             self.other_holder = None
             self.other_holder_record = None
             return
-        record = LeaseHolder(
-            str(row.kind),
-            None if row.process_id is None else int(row.process_id),
-            str(row.holder),
-        )
-        self.other_holder = record.describe()
+        record = _live_lease_record(row, now=self._now())
+        self.other_holder = None if record is None else record.describe()
         self.other_holder_record = record
 
     def renew(self) -> bool:
@@ -417,6 +434,9 @@ class WriterLease:
                 self.renew()
             elif self._acquire_in_background:
                 self.acquire()
+            elif self.other_holder_record is not None:
+                # Refresh the read-only desktop's chip without taking over writing.
+                self.observe()
 
     # ---- guard -------------------------------------------------------------------------------
     @contextmanager
@@ -467,12 +487,14 @@ class WriterLease:
                 if self.admit is not None:
                     self.admit()
             return
+        if reason := self.waiting_for_owner:
+            raise WriterRecoveringError(reason)
         raise WriterLeaseUnavailableError(
             self._acquisition_refusal
             or (
                 "Another BeatNeat process holds the database write lease: "
                 f"{self.other_holder or 'unknown holder'}. This {self.kind} is read-only until "
-                "that process stops or its lease goes stale."
+                "that process stops or releases writing."
             )
         )
 
@@ -492,7 +514,7 @@ def started_lease(engine: Engine) -> WriterLease | None:
 def live_holder(database_path: Path, *, now: datetime | None = None) -> str | None:
     """Who holds a lease no new process may take over, read without writing (0.7.80).
 
-    ``None`` when nobody does: no row, a stale lease, a holder whose process on this computer is
+    ``None`` when nobody does: no row, an expired remote or legacy lease, a local holder who is
     gone, or no readable lease at all (no database file, no ``writer_leases`` table, a database
     that cannot be read). The desktop asks before it applies a scheduled database restore, which
     replaces the file before any engine (or lease) exists.
@@ -519,12 +541,25 @@ def _live_lease_record(row: Sequence[Any] | None, *, now: datetime | None) -> Le
     if row is None:
         return None
     holder, kind, process_id, heartbeat = row
-    if _is_stale(heartbeat, now or _utc_now()) or _holder_process_is_gone(str(holder), process_id):
+    local = _local_owner(str(holder), process_id)
+    if local is False:
         return None
+    quiet = None
+    if _is_stale(heartbeat, now or _utc_now()):
+        if local is None:
+            return None
+        try:
+            stamp = datetime.fromisoformat(str(heartbeat))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=UTC)
+            quiet = stamp.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+        except (ValueError, OverflowError):
+            quiet = "an unknown time"
     return LeaseHolder(
         kind=str(kind),
         process_id=None if process_id is None else int(process_id),
         holder=str(holder),
+        quiet_since=quiet,
     )
 
 

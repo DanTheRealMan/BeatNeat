@@ -175,7 +175,8 @@ showed them across seven tabs; Activity groups them into the one thing you did:
 - consecutive Review decisions of one kind are one row, and approvals an Apply used within two
   minutes ("Approve and apply now") are part of that Apply's row;
 - a scan, a Plex sync, an identification run, an Apply that was refused, a conversion to FLAC, a
-  final-frame repair and a Plex artist or album repair are a row each.
+  final-frame repair and a Plex artist or album repair are a row each;
+- a trim of several songs is one row.
 
 **Undo a group of Review writes.** If you wrote songs one at a time and they share an
 Activity row, choose **Undo…** on that row. The preview names the files, newest first,
@@ -244,6 +245,18 @@ can still undo has its own amber **Undo this track…** (leveling) or **Undo thi
 - The changed file goes to managed recovery and the original is in its place again.
 - A file that stopped, and an album the app stopped in the middle of, offer no Undo here. BeatNeat settles such an album at the next start. A file changed since is refused with the
   reason.
+
+**A trim of several songs** ([Trim song starts and ends](tools.md#trim-song-starts-and-ends)) is one row,
+such as *Trimmed 250 songs*:
+
+- **Undo all 250…** puts the originals of all its songs back. A song that changed since is left as it
+  is and named.
+- Open the row for its songs, each with **Undo this song…**. The row then reads *Trimmed 247 of 250
+  songs · 3 undone*.
+- A song whose trim is not finished is named first, with the reason and the place of its original in
+  your backup folder.
+- **Search activity** finds the row by the name or the folder of any of its songs.
+- A trim that you paused and continued has a row for each part.
 
 What a write replaced reads old → new, for example *Title: "afterglow" → "Afterglow"; Album: "Old
 Album" → "Copper Fields"*. It compares the title, artist, album, album artist, date, genre and

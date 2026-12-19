@@ -117,7 +117,7 @@ def _utc(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-def _matched_records(cutoff: datetime | None) -> Select[tuple[int]]:
+def _matched_records(cutoff: datetime | None) -> Select[int]:
     """The ids of every record whose newest approval is an applied MusicBrainz match (made, or
     last checked, no later than ``cutoff`` when given)."""
 
@@ -161,13 +161,13 @@ def _matched_records(cutoff: datetime | None) -> Select[tuple[int]]:
     return query
 
 
-def matched_in(scope: Select[tuple[int]]) -> Select[tuple[int]]:
+def matched_in(scope: Select[int]) -> Select[int]:
     """The scope's records that are matched to MusicBrainz (see the module)."""
 
     return scope.where(InventoryRecordModel.id.in_(_matched_records(None)))
 
 
-def due_in(scope: Select[tuple[int]], cutoff: datetime | None) -> Select[tuple[int]]:
+def due_in(scope: Select[int], cutoff: datetime | None) -> Select[int]:
     """The scope's matched records whose match is old enough to check (all with no cutoff)."""
 
     return scope.where(InventoryRecordModel.id.in_(_matched_records(cutoff)))

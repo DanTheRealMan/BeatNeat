@@ -119,9 +119,9 @@ class NamesBoard(GenreChart):
             self._loose_rows.append(rect)
             pick = (
                 None
-                if not loose.tracks
+                if not loose.tracks or (loose.mark is None and loose.drill is None)
                 else Pick(
-                    ("name", loose.text),
+                    ("name", loose.key or loose.text),
                     loose.text,
                     loose.tracks,
                     loose.drill,
@@ -389,7 +389,7 @@ class NamesBoard(GenreChart):
                 loose = figure.loose[target.column]
                 rows.append(
                     (
-                        (loose.text, loose.text.casefold()),
+                        (loose.text, (loose.key or loose.text).casefold()),
                         (f"Not in the map (counts in {loose.counts_in})", "zz"),
                         ("", 0.0),
                         ("1", 1.0),

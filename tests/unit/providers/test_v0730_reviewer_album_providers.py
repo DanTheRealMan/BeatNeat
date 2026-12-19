@@ -494,7 +494,7 @@ def test_the_master_search_is_wired_only_with_the_discogs_catalog_and_a_token(
         UserSettings(
             online_lookup_enabled=True,
             discogs_search_enabled=True,
-            discogs_credential_ref="keyring:mp3-cleaner/discogs",
+            discogs_credential_ref="keyring:beatneat/discogs",
         ),
     )
     disabled = create_artwork_discovery_service(

@@ -133,8 +133,11 @@ test, together with `default_token_directory`.
 <details>
 <summary><strong>Credential fakes</strong></summary>
 
-- Tests that touch credentials use fakes only: an in-memory `keyring` module placed in
-  `sys.modules`, never the user's credential store.
+- No test can reach the user's credential store. `tests/conftest.py` gives each test an empty
+  store in memory (`isolate_credential_store`, `tests/memory_keyring.py`), and
+  `PYTHON_KEYRING_BACKEND` gives an empty one to every program a test starts.
+- A test can put its own in-memory `keyring` module in `sys.modules`. `MemoryKeyring.refuse` makes
+  the store fail at a chosen call.
 
 </details>
 

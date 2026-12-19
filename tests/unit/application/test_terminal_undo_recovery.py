@@ -83,7 +83,7 @@ def test_cover_recheck_needs_the_unresolved_checkpoint_and_exact_payload(tmp_pat
     engine = store.session_factory.kw["bind"]
     config = Config()
     config.set_main_option("script_location", str(migration_scripts().dir))
-    config.set_main_option("sqlalchemy.url", str(engine.url))
+    config.set_main_option("sqlalchemy.url", str(engine.url).replace("%", "%%"))
     # Preserve the entire receipt, including the stored lookup fields.
     sql = """
         INSERT INTO artwork_transaction_events

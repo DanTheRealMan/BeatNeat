@@ -390,6 +390,25 @@ def _timed_out(
 # --- the chip ----------------------------------------------------------------------------------
 
 
+def test_writer_chip_explains_a_quiet_process_until_it_answers(qtbot: Any, tmp_path: Path) -> None:
+    window, writer, lease, *_ = _window(qtbot, tmp_path)
+    controller = window.writer_lease_controller
+    before = controller._writer_facts()
+    lease.other_holder_record = replace(SERVER, quiet_since="2026-01-02 03:04:05 UTC")
+    lease.other_holder = lease.other_holder_record.describe()
+    assert controller._writer_facts() != before
+    controller.show_database_writer_state()
+    chip = window.top_bar.writer_chip
+    assert chip.text() == "Read-only"
+    for detail in (API_SERVER_KIND, str(SERVER_PID), "03:04:05 UTC", "Ending that program"):
+        assert detail in chip.toolTip()
+    lease.other_holder_record = SERVER
+    lease.other_holder = SERVER.describe()
+    controller.show_database_writer_state()
+    assert "03:04:05 UTC" not in chip.toolTip()
+    assert writer.state == "read_only"
+
+
 def test_the_read_only_chip_offers_take_over_writing(qtbot: Any, tmp_path: Path) -> None:
     window, *_rest = _window(qtbot, tmp_path)
     bar = window.top_bar

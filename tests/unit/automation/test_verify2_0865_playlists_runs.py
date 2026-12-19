@@ -16,6 +16,7 @@ from tests.unit.automation import test_verify_0865_playlists_scale as _scale
 from beatneat.application.plex_integration import PlexTrack
 from beatneat.automation import plex_playlist_recipes
 from beatneat.automation.plex_playlist_recipes import PlexPlaylistRecipes
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.settings_repository import UserSettingsRepository
 
 playlist_fixture = _playlist_tests.playlist_fixture
@@ -96,7 +97,8 @@ def test_a_500_song_preview_and_its_result_survive_the_run(playlist_fixture) -> 
             {
                 "id": "1000 + n.i",
                 "path": f"'{folder}clone ' || printf('%06d', n.i) || '.mp3'",
-                "normalized_path": f"lower('{folder}clone ' || printf('%06d', n.i) || '.mp3')",
+                "normalized_path": f"'{normalize_path(folder + 'clone')} ' || "
+                "printf('%06d', n.i) || '.mp3'",
                 "filename": "'clone ' || printf('%06d', n.i) || '.mp3'",
                 "title": "'A fairly long synthetic song title number ' || n.i || ' (remastered)'",
                 "current_identification_run_id": "NULL",

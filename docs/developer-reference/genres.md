@@ -161,12 +161,24 @@ setting is on and the Discogs release gateway exists (a token and `discogs_relea
 
 ## Genre explorer figures
 
+Use `domain.genre_marks.figure_mark` to make or refine a mark that contains stored genre
+names. It checks both the full keys and the encoded facet, including any year or artist
+added by the desktop. If a name or the complete facet exceeds the limit, the figure keeps
+the count and returns `None` for that mark. The desktop shortens labels with `short_name`
+and keeps full keys for lookups. Incoming selectors still use the strict `GenreMark` readers.
+
 `application/genre_history/mood_map.py` keeps the newest read's tempo, brightness and intensity
 in numeric arrays in track order, with shared mood labels. An unchanged SQLite connection
 can reuse them. On another connection or after a write, bounded batches of observation IDs
 check whether they still match. A mood box uses grid cell numbers, so resizing preserves
 its exact tracks. The inclusive Library predicate uses the preceding representable number
-below each excluded upper edge.
+below each excluded upper edge. The tempo axis covers `domain/usual_tempo`'s range with five BPM
+to spare at each end, so a measured tempo never falls in an outer column. An energy box has no
+tempo limit and its Library predicate asks for none.
+
+`ui/genres_mood_map.py` draws the map and `ui/genres_mood_view.py` holds its key, the style to
+mark and the card of the selected box. The card reads only the figure and the selected keys. The
+figure carries every style's centre for the desktop (`_styles`), so marking one reads nothing.
 
 `boards._library_spokes` ranks styles by distinct track count across the unfiltered Library,
 folds case, spaces and dashes, and skips Other. The 21 most common styles stay ordered by

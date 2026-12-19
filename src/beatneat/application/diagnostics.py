@@ -215,6 +215,8 @@ _SUPPORTED_SCHEMA_REVISIONS = frozenset(
         "0184_reviewed_sidecar_settlement",
         "0185_provider_read_indexes",
         "0186_album_cover_groups",
+        "0187_usual_tempo",
+        "0188_audio_trim_findings",
     }
 )
 
@@ -310,7 +312,7 @@ def _diagnostic_database_uri(database_path: Path) -> Iterator[str]:
     for _attempt in range(3):
         try:
             before = (_file_identity(resolved), _file_identity(wal_path))
-            with tempfile.TemporaryDirectory(prefix="mp3-cleaner-diagnostics-") as directory:
+            with tempfile.TemporaryDirectory(prefix="beatneat-diagnostics-") as directory:
                 snapshot_path = Path(directory) / resolved.name
                 shutil.copyfile(resolved, snapshot_path)
                 shutil.copyfile(wal_path, snapshot_path.with_name(snapshot_path.name + "-wal"))

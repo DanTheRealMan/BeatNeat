@@ -21,6 +21,7 @@ from beatneat.application.plex_playlist_selection import (
     selected_review_playlist_basis,
 )
 from beatneat.automation.plex_playlist_recipes import PlexPlaylistRecipes
+from beatneat.db.inventory_scope import normalize_path
 
 playlist_fixture = _playlist_tests.playlist_fixture
 ROWS = int(os.environ.get("VERIFY_ROWS", "0"))
@@ -56,7 +57,8 @@ def test_review_selection_beside_a_writer(playlist_fixture) -> None:
             {
                 "id": "100000 + n.i",
                 "path": f"'{folder}' || 'clone ' || printf('%06d', n.i) || '.mp3'",
-                "normalized_path": f"lower('{folder}' || 'clone ' || printf('%06d', n.i) || '.mp3')",
+                "normalized_path": f"'{normalize_path(folder + 'clone')} ' || "
+                "printf('%06d', n.i) || '.mp3'",
                 "filename": "'clone ' || printf('%06d', n.i) || '.mp3'",
                 "current_identification_run_id": "NULL",
                 "review_state": "'required'",

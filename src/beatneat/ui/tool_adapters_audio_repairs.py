@@ -159,6 +159,7 @@ class AudioIntegrityTool:
 class _RepairPreview:
     paths: tuple[Path, ...]
     confirmation_id: str
+    accept_uncertain_gaps: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,11 +207,15 @@ class AudioRepairTool:
     def write_blocker(self, paths: Sequence[Path]) -> str | None:
         return self._blocker()
 
-    def _read_preview(self, service: Any, paths: tuple[Path, ...]) -> dict[str, Any]:
+    def _read_preview(
+        self, service: Any, paths: tuple[Path, ...], chosen: tuple[Path, ...] = ()
+    ) -> dict[str, Any]:
         if self.key == "final_frames":
             result = service.preview_truncated_frame_repair(list(paths))
         else:
-            result = getattr(service, _REPAIRS[self.key][0])(list(paths))
+            result = getattr(service, _REPAIRS[self.key][0])(
+                list(paths), **lossless_repair_flow.manual_options(self.key, service, chosen)
+            )
             if result.get("kind") != self.key:
                 raise ValueError("The preview returned a different kind of repair.")
         planned = entries(result.get("items"))
@@ -223,6 +228,7 @@ class AudioRepairTool:
         rows = []
         for item in entries(preview.get("items")):
             path = str(item["path"])
+            uncertain = self.key == "duration_header" and item.get("status") == "needs_choice"
             if self.key == "final_frames":
                 ready = bool(item.get("repairable"))
                 reason = (
@@ -237,12 +243,21 @@ class AudioRepairTool:
                     if ready
                     else lossless_repair_flow.left_out((item,))[0].split(": ", maxsplit=1)[1]
                 )
+            if uncertain:
+                plan = item["plan"]
+                reason = plan.get("tlen_warning") or "May be missing audio. " + " ".join(
+                    hit["message"] for hit in plan.get("damage", ())
+                )
+            status = (
+                "Ready to preview" if ready else "Needs your choice" if uncertain else "No repair"
+            )
             rows.append(
                 ToolRow(
                     path,
-                    (PureWindowsPath(path).name, "Ready to preview" if ready else "No repair"),
+                    (PureWindowsPath(path).name, status),
                     reason,
-                    selectable=ready,
+                    selectable=ready or uncertain,
+                    needs_choice=uncertain,
                     tooltip=path,
                 )
             )
@@ -271,7 +286,8 @@ class AudioRepairTool:
 
     def preview(self, service: Any, rows: Sequence[ToolRow]) -> PreviewOutcome:
         paths = tuple(Path(row.key) for row in rows)
-        preview = self._read_preview(service, paths)
+        chosen = tuple(Path(row.key) for row in rows if row.needs_choice)
+        preview = self._read_preview(service, paths, chosen)
         items = entries(preview.get("items"))
         if self.key == "final_frames":
             ready = tuple(item for item in items if item.get("repairable"))
@@ -300,7 +316,7 @@ class AudioRepairTool:
             spec,
             len(ready),
             f"{plural(len(ready), 'file')} ready. Apply opens the exact confirmation.",
-            _RepairPreview(exact_paths, token),
+            _RepairPreview(exact_paths, token, chosen),
             notes,
         )
 
@@ -323,7 +339,12 @@ class AudioRepairTool:
             headline = f"Repaired {plural(int(result['repaired_count']), 'file')}"
         else:
             result = getattr(service, _REPAIRS[self.key][1])(
-                list(bound.paths), confirmation_id=bound.confirmation_id, progress=progress
+                list(bound.paths),
+                confirmation_id=bound.confirmation_id,
+                progress=progress,
+                **lossless_repair_flow.manual_options(
+                    self.key, service, bound.accept_uncertain_gaps
+                ),
             )
             items = entries(result.get("results"))
             self._receipts = tuple(
@@ -340,12 +361,12 @@ class AudioRepairTool:
         undo_id = self._undo_anchor = self._receipts[0].operation if self._receipts else None
         failed = int(result["failed_count"])
         problems: tuple[str, ...] = (f"{plural(failed, 'file')} refused.",) if failed else ()
-        # 0.8.63: an original kept in recovery because another file took its name (Undo).
+        # 0.9.1: a repair that stopped and could not be settled yet.
         kept = int(result.get("kept_in_recovery_count") or 0)
         if kept:
             problems += (
-                f"{plural(kept, 'original')} kept in recovery: another file holds the name. "
-                "Undo in Activity puts it back once the name is free.",
+                f"{plural(kept, 'repair')} not finished. Activity gives the reason and the place "
+                "of the original's copy in the backup folder.",
             )
         return ApplyOutcome(headline, undo_id, int(result["repaired_count"]), problems, lines)
 

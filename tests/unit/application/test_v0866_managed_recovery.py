@@ -10,7 +10,9 @@ import pytest
 
 from beatneat import platform_paths
 from beatneat.application import interrupted_stage, library_history
-from beatneat.automation.recovery_transaction import restore_original
+from beatneat.application.metadata_mutation import MetadataMutationError
+from beatneat.automation import recovery_transaction
+from beatneat.automation.recovery_transaction import CannotSee, Swap, give_back
 
 
 def _locations(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
@@ -86,18 +88,22 @@ def test_restore_still_requires_matching_bytes_and_an_unoccupied_destination(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     former, active = _locations(tmp_path, monkeypatch)
+    monkeypatch.setattr(recovery_transaction, "managed_path", platform_paths.managed_path)
     original = tmp_path / "song.mp3"
     recorded = former / "saved.mp3"
     physical = active / recorded.name
     digest = hashlib.sha256(b"good").hexdigest()
     physical.write_bytes(b"nope")
-    assert not restore_original(original, recorded, digest)
+    swap = Swap(original, digest, "the new file's")
+    with pytest.raises(CannotSee, match="does not hold"):
+        give_back(swap, recorded)
     assert not original.exists()
     physical.write_bytes(b"good")
     original.write_bytes(b"owned")
-    assert not restore_original(original, recorded, digest)
+    with pytest.raises((OSError, MetadataMutationError)):  # the second on Linux and macOS
+        give_back(swap, recorded)
     assert original.read_bytes() == b"owned"
     original.unlink()
-    assert restore_original(original, recorded, digest)
+    give_back(swap, recorded)
     assert original.read_bytes() == physical.read_bytes() == b"good"
     assert former.is_file()

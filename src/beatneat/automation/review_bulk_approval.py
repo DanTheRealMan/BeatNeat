@@ -195,9 +195,9 @@ class ReviewBulkApproval:
                     changed_ids.extend(changed)
                     track = InventoryRecordModel
                     changed_paths.update(
-                        session.execute(select(track.id, track.path).where(track.id.in_(changed)))
-                        .tuples()
-                        .all()
+                        session.execute(
+                            select(track.id, track.path).where(track.id.in_(changed))
+                        ).all()
                     )
         result = {
             "status": "stopped" if stop_reason else "completed",

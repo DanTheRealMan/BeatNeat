@@ -239,7 +239,8 @@ LASTFM_DESKTOP_CONFIRMATION = (
     "Turn on Last.fm covers once in desktop Settings to review and confirm the API terms."
 )
 
-PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v108"
+PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v109"
+_V108_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v108"
 _V107_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v107"
 _V106_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v106"
 _V105_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v105"
@@ -575,6 +576,7 @@ V0863_MEDIA_SERVER_MACHINE_LOCAL_FIELDS = frozenset(
 V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS = frozenset({"genres_over_time_plays_account"})
 # Permission to risk history belongs to this computer's server mappings only.
 V0869_SERVER_HISTORY_MACHINE_LOCAL_FIELDS = frozenset({"full_auto_media_server_history"})
+V0910_CUE_MACHINE_LOCAL_FIELDS = frozenset({"full_auto_cue_sheets"})
 _MACHINE_LOCAL_FIELDS = (
     _PROFILE_MACHINE_LOCAL_FIELDS
     | _LOCAL_DISPLAY_FIELDS
@@ -583,6 +585,7 @@ _MACHINE_LOCAL_FIELDS = (
     | V0863_MEDIA_SERVER_MACHINE_LOCAL_FIELDS
     | V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS
     | V0869_SERVER_HISTORY_MACHINE_LOCAL_FIELDS
+    | V0910_CUE_MACHINE_LOCAL_FIELDS
 )
 # 0.8.37 (part AI): the AI evidence's Ollama models and address are this computer's.
 V0837AI_MACHINE_LOCAL_FIELDS = frozenset(
@@ -1832,8 +1835,21 @@ V0864_PROFILE_FIELDS: frozenset[str] = frozenset().union(
 )
 # Profiles from 0.8.64 predate the overnight Plex follow-up choice.
 V0865_PLEX_FOLLOWUP_PROFILE_FIELDS = frozenset({"plex_nightly_followup"})
+# 0.9.1 (v109, the release's one profile version). Each topic names the portable fields it adds
+# in its own V0910_*_PROFILE_FIELDS set and V0910_PROFILE_FIELDS joins them (one argument per
+# topic); tests strip the whole set when they simulate a v108 or older profile, which predates
+# all of them. Machine-local settings and display preferences never go here.
+# 0.9.1: what Trim song starts and ends looks for.
+V0910_AUDIO_TRIM_PROFILE_FIELDS = frozenset(
+    {"audio_trim_silence_seconds", "audio_trim_keep_seconds", "audio_trim_silence_level_db"}
+)
+V0910_PROFILE_FIELDS: frozenset[str] = frozenset().union(V0910_AUDIO_TRIM_PROFILE_FIELDS)
+# The fields a v108 profile (0.9.0) holds: every v109 field but 0.9.1's.
+_V108_PORTABLE_FIELDS = tuple(
+    field for field in _PORTABLE_FIELDS if field not in V0910_PROFILE_FIELDS
+)
 _V107_PORTABLE_FIELDS = tuple(
-    field for field in _PORTABLE_FIELDS if field not in V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+    field for field in _V108_PORTABLE_FIELDS if field not in V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
 )
 # The fields a v106 profile (0.8.63) holds: every v107 field but 0.8.64's.
 _V106_PORTABLE_FIELDS = tuple(
@@ -1944,7 +1960,9 @@ _V82_PORTABLE_FIELDS = tuple(
     and field not in V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS
     and field not in V0864_PROFILE_FIELDS
     and field not in V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+    and field not in V0910_PROFILE_FIELDS
     and field not in V0869_SERVER_HISTORY_MACHINE_LOCAL_FIELDS
+    and field not in V0910_CUE_MACHINE_LOCAL_FIELDS
 )
 
 _V81_PORTABLE_FIELDS = tuple(
@@ -2582,6 +2600,7 @@ class SettingsProfileService:
         schema = document["schema"]
         if not isinstance(schema, str) or schema not in {
             PROFILE_SCHEMA,
+            _V108_PROFILE_SCHEMA,
             _V107_PROFILE_SCHEMA,
             _V106_PROFILE_SCHEMA,
             _V105_PROFILE_SCHEMA,
@@ -2905,6 +2924,8 @@ class SettingsProfileService:
             if schema == _V106_PROFILE_SCHEMA
             else _V107_PORTABLE_FIELDS
             if schema == _V107_PROFILE_SCHEMA
+            else _V108_PORTABLE_FIELDS
+            if schema == _V108_PROFILE_SCHEMA
             else _PORTABLE_FIELDS
         )
         if not isinstance(values, dict) or set(values) != set(expected_fields):
@@ -2914,6 +2935,7 @@ class SettingsProfileService:
             if schema
             in {
                 PROFILE_SCHEMA,
+                _V108_PROFILE_SCHEMA,
                 _V107_PROFILE_SCHEMA,
                 _V106_PROFILE_SCHEMA,
                 _V105_PROFILE_SCHEMA,
@@ -3000,6 +3022,7 @@ class SettingsProfileService:
         ]
         if schema in {
             PROFILE_SCHEMA,
+            _V108_PROFILE_SCHEMA,
             _V107_PROFILE_SCHEMA,
             _V106_PROFILE_SCHEMA,
             _V105_PROFILE_SCHEMA,
@@ -3013,6 +3036,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_PROFILE_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V108_PROFILE_SCHEMA,
             _V107_PROFILE_SCHEMA,
             _V106_PROFILE_SCHEMA,
             _V105_PROFILE_SCHEMA,
@@ -3099,6 +3123,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_V25_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V108_PROFILE_SCHEMA,
             _V107_PROFILE_SCHEMA,
             _V106_PROFILE_SCHEMA,
             _V105_PROFILE_SCHEMA,
@@ -3192,6 +3217,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_V18_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V108_PROFILE_SCHEMA,
             _V107_PROFILE_SCHEMA,
             _V106_PROFILE_SCHEMA,
             _V105_PROFILE_SCHEMA,

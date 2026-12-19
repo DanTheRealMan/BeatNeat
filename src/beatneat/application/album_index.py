@@ -1025,7 +1025,7 @@ def _driver_chunks(session: Session, statement: Any) -> Iterator[Sequence[Sequen
     positions = getattr(compiled, "positiontup", None)
     driver = getattr(connection.connection, "driver_connection", None)
     if driver is None or positions is None:  # pragma: no cover - every supported engine has both
-        result = session.execute(statement).tuples()
+        result = session.execute(statement)
         while chunk := result.fetchmany(FETCH_ROWS):
             yield chunk
         return

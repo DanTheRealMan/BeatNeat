@@ -77,7 +77,7 @@ _MAXIMUM_REPAIR_COPY_SOURCE_BYTES = 256 * 1024 * 1024
 # The copy must still be (almost) the whole track: when more than a tenth of the audio region
 # would be dropped, its fingerprint could describe only part of the recording.
 _MINIMUM_COPY_AUDIO_SHARE = 0.9
-_TEMPORARY_COPY_PREFIX = "mp3-cleaner-fingerprint-"
+_TEMPORARY_COPY_PREFIX = "beatneat-fingerprint-"
 _TEMPORARY_COPY_REMOVE_ATTEMPTS = 5
 # 0.7.97 part A: fpcalc fingerprints the first 120 s; a fingerprint covering
 # less than this share of min(duration, 120 s) stopped early (example: 57 sub-fingerprints

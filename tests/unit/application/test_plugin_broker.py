@@ -166,7 +166,7 @@ def test_a_declared_and_granted_host_is_fetched_with_the_plugins_user_agent(
     }
     [request] = transport.requests
     assert request.method == "GET" and request.body is None
-    assert request.headers["User-Agent"] == "MP3-Cleaner-plugin/example-tag-tidy/1.2.0"
+    assert request.headers["User-Agent"] == "BeatNeat-plugin/example-tag-tidy/1.2.0"
     assert request.maximum_response_bytes == 5_000_000
     assert broker.refusals == () and broker.fetches == 1
 

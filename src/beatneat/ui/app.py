@@ -87,6 +87,7 @@ from beatneat.installation_guard import (
     check_published_installation,
 )
 from beatneat.logging import configure_logging, diagnostic_event, diagnostic_log_files
+from beatneat.providers.credential_entries import copy_earlier_entries
 from beatneat.ui import thread_lifetime
 from beatneat.ui.action_icons import deferred_tints, tint_deferred
 from beatneat.ui.appearance import install_window_appearance, keyed_window_stylesheet
@@ -890,6 +891,7 @@ def launch_app(*, paths: AppPaths | None = None, safe_mode: bool = False) -> int
     sys.setswitchinterval(GUI_SWITCH_INTERVAL_SECONDS)
     restore_timer = request_fine_timer()
     walk_recovery_folders_in_child_process(True)
+    copy_earlier_entries(not safe_mode)
     try:
         paths = AppPaths.from_platform() if paths is None else paths
         if early is not None:

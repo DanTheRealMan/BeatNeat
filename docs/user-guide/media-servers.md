@@ -109,6 +109,12 @@ original in place. Server versions and settings can affect the result.
 After Undo, a server scan can bring back play counts and favourites, but you still
 need to put the songs back in the playlists.
 
+**Jellyfin still shows old details?** In a test with Jellyfin 12.4, a song whose tags changed
+in place showed only its new title. The album, artist, numbers and genre stayed old. In Jellyfin,
+open the album's menu, choose **Refresh metadata**, then **Replace all metadata**. In the test this
+showed the new details and kept play counts, favourites and playlists. It can also replace details you
+edited in Jellyfin itself. A song that moved shows all its new tags.
+
 ## What the servers refresh
 
 | Server | What BeatNeat requests |
@@ -480,8 +486,9 @@ until they are given to a kept copy:
   gets a second copy.
 - **For past removals** (made while JRiver was off or not yet verified), open **Tools > JRiver
   playlists**. **Find** lists each place, the kept copy that takes it and the Smartlists.
-  **Repair…** shows one confirmation and runs in Activity with "X of Y playlists done", the time
-  left, Pause, Continue and Cancel. **Undo the repair…** rebuilds each playlist exactly.
+  **Repair…** starts right after the preview, without another question, and runs in Activity with
+  "X of Y playlists done", the time left, Pause, Continue and Cancel. **Undo the repair…** rebuilds each
+  playlist exactly.
 - **Find checks only the removals since the last repair** by default, so it stays quick. Choose
   **Removals to check: All past removals** and Find again to look at older ones too, for example
   a kept copy JRiver lacked at the last repair, or a playlist that was refused then.
@@ -799,8 +806,8 @@ runs on its own.
 
 1. Open **Tools > Kodi library** and choose **Clean the library**.
 2. Choose **Audit**. The results list the exact songs Clean would remove, with their history.
-3. Choose **Preview**, then **Run in Kodi**. Activity shows its progress, with **Pause**,
-   **Continue** and **Cancel**.
+3. Choose **Preview** and read it, then **Run in Kodi**, which starts at once. Activity shows its
+   progress, with **Pause**, **Continue** and **Cancel**.
 
 Clean is refused, with the reason, while a mapped folder is not reachable on this computer,
 while a Kodi music source looks missing from it or Kodi's own library no longer knows one

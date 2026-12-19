@@ -238,7 +238,7 @@ def test_artwork_discovery_asks_musicbrainz_only_while_it_is_enabled(
             online_lookup_enabled=True,
             musicbrainz_enabled=musicbrainz,
             fanarttv_enabled=True,
-            fanarttv_credential_ref="keyring:mp3-cleaner/fanarttv",
+            fanarttv_credential_ref="keyring:beatneat/fanarttv",
         ),
     )
     names = {

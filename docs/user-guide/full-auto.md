@@ -73,8 +73,17 @@ before each desktop batch. CLI, API and MCP calls always need the preview's conf
 
 When Full Auto can determine companion paths from current or already approved tags, the desktop
 shows the exact lyrics and image paths for confirmation. Their verified backups stay available
-for Undo. If research later chooses a different destination, the track keeps its path and the
-result explains that its companion move needs a fresh preview.
+for Undo.
+
+If a lyrics file or picture appears, changes or needs a different destination during processing,
+Full Auto leaves that song for you and continues with the others. The results show the proposed
+paths. Select the song again, run Full Auto and confirm the paths in the new preview. If Navidrome
+already read new tags before the move was held, those tags keep their own Undo.
+
+A cue sheet (`.cue`) tells a player which files to play. By default, Full Auto keeps the name
+and folder of a song listed in a nearby cue sheet, also when the sheet lists it in another audio
+format (`Song.wav` for `Song.mp3`). It also keeps the path if it cannot check the sheet. A sheet that names only a single long album file leaves the separate songs free to
+move. Tags can still change in place. Full Auto never edits or moves the sheet.
 
 When every track in an album folder is confirmed to go to one directory, the last track to leave
 carries the shared folder images. Activity identifies that track. Undo the other tracks first,
@@ -289,6 +298,7 @@ Each of these is a setting (search Settings for its name), on by default unless 
 | Setting | Key | What Full Auto does |
 |---|---|---|
 | **When a change would lose history in Jellyfin or Emby** | `full_auto_media_server_history` | **Ask me in Review** holds possible moves before research and checks Emby tag changes before approval. The summary tells you how many songs wait in Review. [What each server can lose](media-servers.md#before-a-song-moves-or-its-tags-change). |
+| **When moving a song could break a cue sheet** | `full_auto_cue_sheets` | **Hold for Review** keeps the song in place. **Move anyway** can leave the player unable to find it. This choice stays on this computer. |
 | **Unreliable file header** | `full_auto_unreliable_header_duration` | Leaves for Review a track whose file header claims another length than its audio. |
 | **Placeholder titles** | `full_auto_placeholder_title` | Leaves for Review a proposal matched only on a placeholder title such as "Track01". |
 | **Catalog album the fingerprint disputes** | `full_auto_fingerprint_disagrees_release` | Does not take its catalog route for a proposal the file's fingerprint does not name; the confident title and artist may still be written. |

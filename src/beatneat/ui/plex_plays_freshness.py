@@ -110,7 +110,9 @@ class DesktopPlexPlays:
         reading = bool(status.get("reading"))
         last = _later_attempt(local.get("last_attempt"), status.get("last_attempt"))
         shown = {**status, "reading_on_server": reading, "last_attempt": last}
-        facts = {key: shown[key] for key in (*_SERVER_FACTS, "last_attempt") if key in shown}
+        facts: dict[str, Any] = {
+            key: shown[key] for key in (*_SERVER_FACTS, "last_attempt") if key in shown
+        }
         self._server_said = (status.get("read_key"), reading, facts)
         return shown
 

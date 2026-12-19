@@ -569,7 +569,7 @@ Your music folders, scanning, disk space and cache. This page explains the 30 se
 
 **Example.** Choose Selects it to click the 1950s and the 1960s columns, then press Enter to see both decades' tracks in Library.
 
-**Works with other settings.** Either way, the selected marks of one chart open together: the Library lists the tracks of any of them, and each mark becomes a chip there that you can remove on its own. A right-click, the Menu key, Shift+F10 or a long press opens the chart's menu.
+**Works with other settings.** Either way, the selected marks of one chart open together: the Library lists the tracks of any of them, and each mark becomes a chip there that you can remove on its own. A right-click, the Menu key, Shift+F10 or a long press opens the chart's menu. In the Genre explorer a click always selects, so that its analysis shows; a double-click, Enter or Show tracks opens the Library.
 
 **When to change it.** Choose Selects it if you often open several bars together.
 

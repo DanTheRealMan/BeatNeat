@@ -25,6 +25,7 @@ from beatneat.ui.genres_extras import (
     OwnedPlayedView,
     PlayedByYearFigure,
 )
+from beatneat.ui.genres_release_strip import ReleaseTotals, release_pick
 from beatneat.ui.genres_time_section import GenresTimeSection
 from beatneat.ui.genres_time_source import SyntheticGenresSource
 
@@ -296,17 +297,27 @@ def test_release_year_table_selects_the_same_family_as_the_map(qtbot: Any) -> No
     figure = source.owned_played(AnalyticsFilters(), "families")
     assert isinstance(figure, OwnedPlayedFigure)
     row = replace(figure.rows[0], played_tracks=1)
-    release = OwnedReleaseYear(1990, row.key, 1.0, 1.0, 2.0)
+    release = OwnedReleaseYear(1990, row.key, 1.0, 1.0, 1.0, 2, 1, (7,))
     view = OwnedPlayedView()
     qtbot.addWidget(view)
     view.resize(980, 620)
     view.show()
-    view.chart.set_figure(replace(figure, rows=(row, *figure.rows[1:]), release_years=(release,)))
-    view.release_box.setCurrentIndex(view.release_box.findData("plays"))
-    map_pick = view.chart.targets()[0].pick
+    totals = ReleaseTotals(2, 1, 1.0, (), (7,))
+    pick = release_pick(row, "1990-1990", totals, played=False)
+    view.set_figure(
+        replace(
+            figure,
+            rows=(row, *figure.rows[1:]),
+            release_years=(release,),
+            release_picks={(1990, row.key): pick},
+        )
+    )
+    view.set_release_mode("owned")
+    view.chart.set_table_kind("years")
+    map_pick = view.strip.targets()[0].pick
     table_pick = view.chart.table_model().picks[0][1]
     assert map_pick is not None and table_pick == map_pick
-    assert map_pick.detail == "1 played at least once"
+    assert map_pick.detail.startswith("1 played at least once")
 
 
 def test_plays_note_is_readable_above_the_chart_at_1080(qtbot: Any) -> None:

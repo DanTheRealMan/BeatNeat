@@ -289,6 +289,25 @@ deduplication.
 </details>
 
 <details>
+<summary><strong>Companion paths and cue sheets</strong></summary>
+
+`_full_auto_companion_previews` binds possible moves from current and approved tags.
+Full Auto supplies a mapping of confirmed plans, even when empty. If lyrics or pictures
+need a new destination, `CompanionReviewRequired` carries the proposed paths back to the
+caller. The next preview still verifies the sources, destinations and shared ownership.
+See [the confirmation flow](../automation/full-auto.md#running-a-full-auto-batch).
+
+`application/cue_sheets.py` checks immediate `.cue` neighbours for possible path changes.
+`CueSheetPlan` reads each regular sheet up to 1 MiB once per plan. It accepts UTF-8,
+UTF-16 with a byte order mark and Windows-1252. It compares only the last name in a
+`FILE` line, ignoring case. An unreadable or ambiguous sheet holds the folder's paths.
+Names, file identities, sizes and timestamps are checked again before a move. Changes
+trigger another read. An in-place edit preserving all these attributes can escape detection.
+A hold from the confirmed preview remains in force even if the sheet disappears.
+
+</details>
+
+<details>
 <summary><strong>Predicted write refusals</strong></summary>
 
 Full Auto predicts the writer's refusals before it writes: `_full_auto_planned_write_refusal` runs

@@ -249,7 +249,7 @@ def test_shared_cancel_discards_progress_only_after_confirmation(
 ) -> None:
     runs = FakeRuns()
     controls = runs.runs["run-audit"]["controls"]
-    controls["labels"]["cancel"] = "Cancel"
+    controls["labels"]["cancel"] = "Glimble"
     controls["cancel"] = True
     monkeypatch.setattr(review.service, "operation_runs", runs, raising=False)
     review.settings(browser_review_job_controls=True)

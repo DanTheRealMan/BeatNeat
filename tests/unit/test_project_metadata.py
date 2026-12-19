@@ -1,5 +1,6 @@
 """Release metadata regressions."""
 
+import ast
 import re
 import tomllib
 from pathlib import Path
@@ -132,8 +133,12 @@ def test_release_configuration_enforces_byte_stable_archives_and_package_gates()
     assert "--output-file $auditRequirements" in workflow
     assert "pip-audit -r $auditRequirements" in workflow
     assert "uv run bandit" in workflow
-    assert build_requirements == ["hatchling==1.31.0"]
-    assert "hatchling==1.31.0" in dev_dependencies
+    assert build_requirements == ["hatchling==1.33.0"]
+    assert "hatchling==1.33.0" in dev_dependencies
+    for target in ("wheel", "sdist"):
+        assert (
+            metadata["tool"]["hatch"]["build"]["targets"][target]["core-metadata-version"] == "2.4"
+        )
     assert "uv build --no-build-isolation --wheel --sdist" in workflow
     assert re.search(r"uses:\s+\S+@v\d+", workflow) is None
     assert _jobs_running_on(workflow, CI_RUNS_ON) == CI_POOLED_JOBS
@@ -141,9 +146,21 @@ def test_release_configuration_enforces_byte_stable_archives_and_package_gates()
     assert "windows-2025" not in workflow
     assert "windows-latest" not in workflow
     assert "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" in workflow
-    assert "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97" in workflow
-    assert "astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9" in workflow
-    assert "actions/attest@508db95dd578ae2727ebd6217d5ba78e4fbda05d" in workflow
+    pins = {
+        "astral-sh/setup-uv": "36300bab3f61b84e19f32b6bd26b7897f3c7e951",
+        "actions/setup-python": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+        "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+        "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+        "actions/attest": "1e69f48acb82d1966a394da916b4c1698aa569d6",
+    }
+    for action, sha in pins.items():
+        assert f"{action}@{sha}" in workflow
+    for path in (PROJECT_ROOT / ".github/workflows").glob("*.yml"):
+        for job in yaml.safe_load(path.read_text("utf-8"))["jobs"].values():
+            for step in job.get("steps", []):
+                action, _, ref = step.get("uses", "").partition("@")
+                if action in pins:
+                    assert ref == pins[action], (path.name, action)
     assert 'version: "0.12.1"' in workflow
     assert 'python-version: "3.12.10"' in workflow
     assert "verify_release_artifacts.py --tree HEAD" in workflow
@@ -157,6 +174,8 @@ def test_release_configuration_enforces_byte_stable_archives_and_package_gates()
 
 
 def test_ci_runs_exhaustive_timed_shards_and_combines_coverage() -> None:
+    config = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text("utf-8"))
+    assert "subprocess" in config["tool"]["coverage"]["run"]["patch"]
     workflow = (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 
     assert re.search(r"(?m)^  test-shards:\s*$", workflow)
@@ -170,6 +189,13 @@ def test_ci_runs_exhaustive_timed_shards_and_combines_coverage() -> None:
     assert "lane: serial-stateful" in workflow
     assert "lane: serial-qt" in workflow
     assert '"--timeout=180"' in workflow
+    assert (
+        'if ("${{ matrix.lane }}" -eq "serial-qt") { $common += "--timeout-method=thread"'
+        in " ".join(workflow.split())
+    )
+    assert workflow.count("--timeout-method") == 1
+    assert "--ci-current-test-file=$qtRecord" in workflow
+    assert 'Get-Content -LiteralPath "$qtRecord-main.txt"' in workflow
     assert '"--durations=50"' in workflow
     assert '"--junitxml=junit-${{ matrix.shard }}.xml"' in workflow
     assert 'uv run pytest @common -n "${{ matrix.workers }}" --dist worksteal' in workflow
@@ -570,6 +596,34 @@ def test_packaging_uses_the_approved_beatneat_icons() -> None:
         )
 
 
+def test_windows_licenses_cover_qt_and_only_require_installed_distributions() -> None:
+    """The setup workflow syncs the default environment without the browser test group."""
+    lock = tomllib.loads((PROJECT_ROOT / "uv.lock").read_text("utf-8"))
+    dependencies: dict[str, set[str]] = {}
+    for package in lock["package"]:
+        dependencies.setdefault(package["name"], set()).update(
+            item["name"] for item in package.get("dependencies", ())
+        )
+    runtime = set()
+    pending = {"beatneat"}
+    while pending:
+        name = pending.pop()
+        runtime.add(name)
+        pending.update(dependencies[name] - runtime)
+
+    spec = (PROJECT_ROOT / "packaging/windows/beatneat.spec").read_text("utf-8")
+    [names] = [
+        ast.literal_eval(node.value)
+        for node in ast.parse(spec).body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and node.targets[0].id == "RUNTIME_DISTRIBUTIONS"
+    ]
+    required = {name.lower().replace("_", "-") for name in names}
+    assert dependencies["pyside6"] <= required
+    assert required <= runtime
+
+
 def test_windows_packaging_is_pinned_per_user_licensed_and_keeps_fpcalc_external() -> None:
     metadata = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     dev_dependencies = metadata["dependency-groups"]["dev"]
@@ -577,7 +631,7 @@ def test_windows_packaging_is_pinned_per_user_licensed_and_keeps_fpcalc_external
     installer = (PROJECT_ROOT / "packaging/windows/beatneat.iss").read_text(encoding="utf-8")
     notices = (PROJECT_ROOT / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
 
-    assert "pyinstaller==6.21.0" in dev_dependencies
+    assert "pyinstaller==6.22.3" in dev_dependencies
     assert 'build_executable("BeatNeat Desktop", console=False)' in spec
     assert 'build_executable("beatneat", console=True)' in spec
     assert 'build_executable("mp3-cleaner"' not in spec

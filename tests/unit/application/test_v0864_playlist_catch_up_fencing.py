@@ -130,7 +130,7 @@ def _different_id_reader(path: Path) -> Any:
 
 
 class _Takeover:
-    """A window's lease on a clock the test moves, and a second program that takes it over."""
+    """An older window's lease still expires, allowing a real takeover during publication."""
 
     def __init__(self, world: _World) -> None:
         self.clock = [datetime.now(UTC)]
@@ -139,6 +139,7 @@ class _Takeover:
         self.lease = WriterLease(
             engine, kind="desktop", now=lambda: self.clock[0], heartbeat_seconds=3600
         )
+        self.lease.holder = self.lease.holder.rsplit(".p", 1)[0]  # No process start in old rows.
         self.successor = WriterLease(
             self.successor_engine, kind="automation", now=lambda: self.clock[0]
         )

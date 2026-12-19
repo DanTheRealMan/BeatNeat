@@ -948,13 +948,18 @@ class DecisionsPanel(QFrame):
             grid.removeWidget(widget)
         grid.addWidget(self._pace_group, 0, 0, Qt.AlignmentFlag.AlignLeft)
         # One line beside the pace when wide; wrapped on a line of its own when narrow.
-        self._weeks_text.setWordWrap(self._compact)
+        self._wrap_weeks()
         if self._compact:
             grid.addWidget(self._weeks_group, 1, 0, Qt.AlignmentFlag.AlignLeft)
             grid.setColumnStretch(1, 0)
         else:
             grid.addWidget(self._weeks_group, 0, 2, Qt.AlignmentFlag.AlignRight)
             grid.setColumnStretch(1, 1)
+
+    def _wrap_weeks(self) -> None:
+        """Only the sentence of an empty footer wraps: "12 decided in 8 weeks" stays one line."""
+
+        self._weeks_text.setWordWrap(self._compact and self._spark.isHidden())
 
     # Width ---------------------------------------------------------------------------------
 
@@ -1068,6 +1073,7 @@ class DecisionsPanel(QFrame):
             if total
             else "No manual decisions in the last eight weeks."
         )
+        self._wrap_weeks()
         self._weeks_text.setToolTip(
             f"{approved:,} approved, {kept:,} kept as is: your manual Review decisions by week "
             "(Full Auto's are not counted)."

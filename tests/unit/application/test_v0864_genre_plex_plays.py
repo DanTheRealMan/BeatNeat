@@ -137,7 +137,7 @@ def test_one_account_and_the_setting_default(library: Any) -> None:
 
     settings = UserSettings(
         plex_enabled=True,
-        plex_credential_ref="keyring:mp3-cleaner/plex",
+        plex_credential_ref="keyring:beatneat/plex",
         plex_library_key="7",
         plex_windows_root=str(cache.parent / "Music"),
         plex_server_root=PLEX_ROOT,

@@ -34,13 +34,17 @@ every row).
 ## The credential store
 
 Keys and tokens are kept in the operating system's credential store: Windows Credential Manager on
-Windows, and the platform's keyring elsewhere. BeatNeat stores each under the service
-`mp3-cleaner` and a name such as `acoustid`, `discogs`, `plex`, `github`, `assistant-claude` or
+Windows, and the platform's keyring elsewhere. BeatNeat stores each under the service `beatneat`
+and a name such as `acoustid`, `discogs`, `plex`, `github`, `assistant-claude` or
 `automation-api-token`.
+
+BeatNeat 0.9.0 and earlier used the service `mp3-cleaner`. Those entries are copied when first
+needed and stay for going back. A reference with the former name in saved settings means the same
+key ([Where your keys are kept](../user-guide/providers-and-accounts.md#where-your-keys-are-kept)).
 
 > [!IMPORTANT]
 > The database, the settings, the logs and every export hold only a reference to a key, of the form
-> `keyring:mp3-cleaner/<name>`, never the key itself. A key is read only when the request that
+> `keyring:beatneat/<name>`, never the key itself. A key is read only when the request that
 > needs it is sent, and it is never shown, logged or returned by an interface.
 
 The automation API also publishes its current access tokens in files only your user account can
@@ -59,6 +63,7 @@ The application data folder holds the database and the files that belong with it
 | `reports/` | Audit and repair reports, each a new file that never replaces another. |
 | `manifests/` | Library manifests you export: each file's size and SHA-256, for checking a backup. |
 | `database-retention/` | Saved database-retention plans, between their preview and their execution. |
+| `credentials.lock` | An empty file. BeatNeat's programs take turns with it when they change a saved key. |
 | State files (`*.json`) | Small records of when something last ran or what is pending: the update check, SQLite updates, the accuracy report, the intake and manifest checks, the deep check-up, the overnight measurement of mood, tempo and key, Plex and mirror health, a scheduled database restore or compaction, and a server restart. |
 
 > [!NOTE]

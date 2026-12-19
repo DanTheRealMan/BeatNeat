@@ -48,12 +48,14 @@ from beatneat.db.analytics_expressions import (
 )
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.genre_marks import (
+    ANY_PERIOD,
     NO_ALBUM_KEY,
     NO_GENRE_FAMILY,
     UNKNOWN_PERIOD,
     DateBasis,
     GenreMark,
     Grain,
+    released_years,
 )
 
 type Columns = Any
@@ -193,6 +195,14 @@ def tempo_value(c: Columns) -> ColumnElement[Any]:
         if below is not None:
             whens.append((bpm < below, key))
     return case(*whens, else_=TEMPO_BANDS[-1][0])
+
+
+def tempo_band(bpm: float | None) -> str:
+    """``tempo_value`` of a tempo already read (``tempo_bpm``)."""
+
+    if bpm is None or bpm <= 0:
+        return UNKNOWN_GROUP
+    return next(key for key, _label, below in TEMPO_BANDS if below is None or bpm < below)
 
 
 def musical_key(c: Columns) -> ColumnElement[Any]:
@@ -471,15 +481,18 @@ def _mood_box_match(mark: GenreMark, c: Columns) -> ColumnElement[bool]:
     box = MoodBox.decode(mark.group or "")
     mood = TrackMoodObservationModel
     axis = mood.valence_raw if box.axis == "brightness" else mood.energy_raw
-    measured = exists(
-        select(literal(1)).where(
-            mood.track_id == c.id,
-            mood.size_bytes == c.size_bytes,
-            mood.modified_time_ns == c.modified_time_ns,
-            axis.between(box.mood_min, box.mood_max),
-        )
-    )
+    wanted = [
+        mood.track_id == c.id,
+        mood.size_bytes == c.size_bytes,
+        mood.modified_time_ns == c.modified_time_ns,
+        axis.between(box.mood_min, box.mood_max),
+    ]
+    if box.across == "energy":
+        # The energy map holds every song with both readings, also one without a tempo.
+        wanted.append(mood.energy_raw.between(*box.across_limits))
+        return exists(select(literal(1)).where(*wanted))
     bpm = tempo_bpm(c)
+    measured = exists(select(literal(1)).where(*wanted))
     return and_(bpm > 0, bpm.between(box.bpm_min, box.bpm_max), measured)
 
 
@@ -505,6 +518,16 @@ def genre_mark_expression(
     kind = mark.kind
     if mark.basis == "played" and kind != "played":
         return _played_basis(mark, c, junk, tracks)
+    if mark.released is not None and kind != "played":
+        # (A played mark's tracks were counted inside its release years.)
+        years = released_years(mark.released)
+        year = basis_year(c, "original")
+        return and_(
+            genre_mark_expression(
+                replace(mark, released=None), c, where_for, junk, families, tracks=tracks
+            ),
+            year.is_(None) if years is None else year.between(*years),
+        )
     if mark.year_from is not None and mark.year_to is not None:
         inner = replace(mark, year_from=None, year_to=None, range_basis=None)
 
@@ -517,8 +540,9 @@ def genre_mark_expression(
         )
     if kind == "played":
         if tracks is None:
+            where = "" if mark.period == ANY_PERIOD else " with Played in"
             raise ValueError(
-                "Open Owned & played with Played in again to list the tracks the figure counted."
+                f"Open Owned & played{where} again to list the tracks the figure counted."
             )
         rows = func.json_each(json.dumps(list(tracks))).table_valued("value")
         played: ColumnElement[bool] = c.id.in_(select(rows.c.value))
@@ -575,7 +599,13 @@ def genre_mark_expression(
         return found
     if kind == "mood_box":
         found = _mood_box_match(mark, c)
-        return found if mark.family is None else and_(found, has_key(keys, "f", mark.family))
+        if mark.genre is not None:
+            found = and_(found, has_key(keys, "g", mark.genre))
+        # A dot of one family's map holds only the tracks with both families.
+        for family in dict.fromkeys((mark.family, mark.within)):
+            if family is not None:
+                found = and_(found, has_key(keys, "f", family))
+        return found
     if kind == "pair":
         if mark.genre is None or mark.other_genre is None:
             raise ValueError("A genre mark is missing a field its kind needs.")
@@ -659,6 +689,8 @@ __all__ = [
     "original_year",
     "period_key",
     "rest_tracks",
+    "tempo_band",
+    "tempo_bpm",
     "tempo_value",
     "unit_of",
 ]

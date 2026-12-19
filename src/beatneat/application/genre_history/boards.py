@@ -14,19 +14,20 @@ Every mark's count is its tracks, as the Library lists them (``db/genre_history_
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any, Final
 
 from beatneat.application.genre_history import figures
 from beatneat.application.genre_history.cube import GenreCube, paced
-from beatneat.application.genre_history.families import SCALE
-from beatneat.application.genre_history.key_wheel import build_key_wheel
+from beatneat.application.genre_history.families import SCALE, artist_match_key
+from beatneat.application.genre_history.key_wheel import build_key_wheel, tempo_field
 from beatneat.application.genre_history.models import (
     ArtistComparison,
     ArtistEvolution,
     ArtistFingerprint,
     ArtistFingerprints,
+    ArtistMatch,
     FactCell,
     FactGrid,
     GenreLifecycle,
@@ -35,17 +36,24 @@ from beatneat.application.genre_history.models import (
     OwnedPlayed,
     OwnedPlayedRow,
     OwnedReleaseYear,
+    PlayedArtist,
     SeriesLevel,
+    SongMatch,
 )
 from beatneat.application.genre_history.plays import PlaysSource, combine_plays, unread_note
 from beatneat.db.analytics_expressions import VARIOUS_ARTISTS
 from beatneat.db.genre_history_expressions import TEMPO_BANDS, UNKNOWN_GROUP
 from beatneat.domain.genre_fingerprints import (
+    SPOKES_PER_FAMILY,
+    WHEEL_FAMILIES,
+    FingerprintPin,
     FingerprintSpoke,
     likeness_note,
     spoke_key,
+    wheel_name,
 )
 from beatneat.domain.genre_marks import (
+    ANY_PERIOD,
     NO_GENRE_FAMILY,
     OTHER_FAMILY,
     ArtistMatching,
@@ -53,6 +61,7 @@ from beatneat.domain.genre_marks import (
     GenreMark,
     LaneGrouping,
     YearSpan,
+    figure_mark,
 )
 from beatneat.domain.musical_tag_values import MOODS
 
@@ -81,10 +90,10 @@ def _weights(cube: GenreCube, index: int, level: SeriesLevel, family: str | None
     )
 
 
-def _key_mark(cube: GenreCube, level: SeriesLevel, key: str) -> GenreMark:
+def _key_mark(cube: GenreCube, level: SeriesLevel, key: str) -> GenreMark | None:
     if level == "family" or key == NO_GENRE_FAMILY:
         return GenreMark("family", family=key, **_rules(cube))
-    return GenreMark("genre", genre=key, **_rules(cube))
+    return figure_mark("genre", genre=key, **_rules(cube))
 
 
 def _label(cube: GenreCube, level: SeriesLevel, key: str) -> str:
@@ -101,6 +110,24 @@ class _ReleaseCounts:
     plays: int = 0
     tracks: int = 0
     played_ids: list[int] = field(default_factory=list)
+    # Each played artist's plays (times ``SCALE``) by artist key.
+    artists: dict[str, int] = field(default_factory=dict)
+
+
+# How many of the most played artists a result names.
+MOST_PLAYED: Final = 3
+
+
+def ranked_artists(artists: Iterable[PlayedArtist]) -> tuple[PlayedArtist, ...]:
+    """The artists with their plays added up, the most played first."""
+
+    totals: dict[str, float] = {}
+    for artist in artists:
+        totals[artist.name] = totals.get(artist.name, 0.0) + artist.plays
+    return tuple(
+        PlayedArtist(name, plays)
+        for name, plays in sorted(totals.items(), key=lambda item: (-item[1], item[0]))
+    )
 
 
 def _combined(cube: GenreCube, sources: dict[str, list[int]]) -> list[int]:
@@ -123,10 +150,10 @@ def owned_played(
     ``played_span`` (a range of years played) keeps the plays of those years
     (``played_years.played_index``; only Plex has dates), every track you own still counted."""
 
+    from beatneat.application.genre_history import played_years
+
     undated = None
     if played_span is not None or release_details:
-        from beatneat.application.genre_history import played_years
-
         counted = played_years.played_index(cube, plays_sources)
         infos = played_years.ranged_sources(counted, played_span)
         if not counted.failed:
@@ -151,6 +178,7 @@ def owned_played(
     by_year: dict[tuple[int | None, str], _ReleaseCounts] = defaultdict(_ReleaseCounts)
     years = cube.years("original") if release_details else ()
     one_source = next(iter(source_plays)) if len(source_plays) == 1 else None
+    names: dict[str, str] = {}
     # Accumulate each weighted track once. Fold the fields into family totals afterwards,
     # keeping the integer split weights until the figures are ready.
     for index in paced(range(len(cube))):
@@ -164,8 +192,12 @@ def owned_played(
         year = years[index] if release_details else None
         track_count += 1
         count = plays[index]
+        artist = ""
         if count:
             played_count += 1
+            artist = cube.artist_key[index] or ""
+            if artist:
+                names.setdefault(artist, cube.artist[index] or "")
         for key, weight in weights:
             totals = by_year[year, key]
             totals.owned += weight
@@ -174,11 +206,20 @@ def owned_played(
                 totals.played_ids.append(cube.ids[index])
                 totals.played += weight
                 totals.plays += count * weight
+                if artist:
+                    totals.artists[artist] = totals.artists.get(artist, 0) + count * weight
                 if one_source is None:
                     for source, values in source_plays.items():
                         if values[index]:
                             by_source[key][source] += values[index] * weight / SCALE
+    played_artists: dict[str, list[PlayedArtist]] = defaultdict(list)
+    field_artists: dict[tuple[int | None, str], tuple[PlayedArtist, ...]] = {}
     for (_year, key), totals in by_year.items():
+        found_artists = ranked_artists(
+            PlayedArtist(names[artist], plays / SCALE) for artist, plays in totals.artists.items()
+        )
+        field_artists[_year, key] = found_artists
+        played_artists[key].extend(found_artists)
         owned[key] += totals.owned / SCALE
         counts[key] += totals.tracks
         played[key] += totals.plays / SCALE
@@ -192,6 +233,8 @@ def owned_played(
         owned,
         key=lambda key: (order.get(key, 999), key) if level == "family" else (-owned[key], key),
     )
+    account = played_years.account_of(plays_sources)
+    since = played_years.since_of(plays_sources)
     rows = tuple(
         OwnedPlayedRow(
             key=key,
@@ -205,6 +248,13 @@ def owned_played(
             mark=_key_mark(cube, level, key),
             played_tracks=len(played_ids[key]),
             _played_ids=tuple(played_ids[key]),
+            # A range of years played names its plays by those years (``played`` marks).
+            played_mark=played_years.played_mark(
+                cube, level, family, key, ANY_PERIOD, account, since
+            )
+            if played_ids[key] and played_span is None
+            else None,
+            most_played=ranked_artists(played_artists[key])[:MOST_PLAYED],
         )
         for key in keys
     )
@@ -217,9 +267,7 @@ def owned_played(
         else "No plays have been read from Plex, JRiver or Kodi for this Library yet."
     )
     if played_span is not None:
-        from beatneat.application.genre_history.played_years import range_note
-
-        words = range_note(played_span)
+        words = played_years.range_note(played_span)
         if unread:
             words += f" {unread}"
         elif not plays_total:
@@ -251,6 +299,8 @@ def owned_played(
                 values.tracks,
                 len(values.played_ids),
                 tuple(values.played_ids),
+                field_artists[year, key][:MOST_PLAYED],
+                field_artists[year, key],
             )
             for (year, key), values in sorted(
                 by_year.items() if release_details else (),
@@ -304,6 +354,9 @@ def fact_grid(
     mix_tracks: dict[tuple[str, str], Counter[str]] = defaultdict(Counter)
     unknown = 0
     total = 0
+    wheel = (rows_by, columns_by) == ("key", "tempo")
+    speeds = facts.get("bpm") or [None] * len(cube)
+    tempos: dict[str, Counter[int]] = defaultdict(Counter)
     for index in paced(range(len(cube))):
         found = cube.genres[index]
         if family is not None and family not in found.family_ids:
@@ -322,6 +375,8 @@ def fact_grid(
         if cell == (UNKNOWN_GROUP, UNKNOWN_GROUP):
             unknown += 1
         tracks[cell] += 1
+        if wheel and (speed := speeds[index]) is not None:
+            tempos[cell[0]][tempo_field(speed)] += 1
         for key, weight in found.families:
             mixes[cell][key] += weight / SCALE
             mix_tracks[cell][key] += 1
@@ -369,9 +424,7 @@ def fact_grid(
         span=cube.span,
         measured_tempo=measured_tempo,
         measured_key=measured_key,
-        key_wheel=build_key_wheel(cells, total)
-        if (rows_by, columns_by) == ("key", "tempo")
-        else None,
+        key_wheel=build_key_wheel(cells, total, tempos) if wheel else None,
         retained_tempo=retained_tempo,
         retained_key=retained_key,
     )
@@ -388,8 +441,21 @@ def _mix(
 
 
 # ---- fingerprints -------------------------------------------------------------------------
-def _library_spokes(cube: GenreCube) -> tuple[FingerprintSpoke, ...]:
-    """Rank by distinct songs in the full library, before artist, filter or year choices."""
+@dataclass(frozen=True, slots=True)
+class _Wheel:
+    """The library's wheel: its spokes, where each style stands on it (by ``spoke_key``), the
+    families' own names without a spoke, and each style's most common spelling."""
+
+    spokes: tuple[FingerprintSpoke, ...]
+    families: tuple[str, ...]
+    places: Mapping[str, int]
+    plain: frozenset[str]
+    names: Mapping[str, str]
+
+
+def _library_wheel(cube: GenreCube) -> _Wheel:
+    """Ranked by distinct songs in the full library, before artist, filter or year choices."""
+
     labels = figures.labels_of(cube)
     variants: dict[str, Counter[str]] = defaultdict(Counter)
     family: dict[str, str] = {}
@@ -411,19 +477,172 @@ def _library_spokes(cube: GenreCube) -> tuple[FingerprintSpoke, ...]:
             if style not in seen:
                 seen.add(style)
                 counts[style] += n
-    order = cube.family_map.order
-    ranked = []
+    names: dict[str, str] = {}
+    styles: dict[str, list[str]] = defaultdict(list)
     for style in sorted(counts, key=lambda k: (-counts[k], k)):
         best = min(
             variants[style], key=lambda k: (family[k] == OTHER_FAMILY, -variants[style][k], k)
         )
+        names[style] = best
         if family[best] not in {NO_GENRE_FAMILY, OTHER_FAMILY}:
-            ranked.append(FingerprintSpoke(best, labels.label(best), family[best]))
-        if len(ranked) == 21:
-            break
-    return tuple(
-        sorted(ranked, key=lambda item: (order.get(item.family, 999), item.label.casefold()))
+            styles[family[best]].append(style)
+    order = cube.family_map.order
+    others = sorted(
+        (key for key in styles if key not in WHEEL_FAMILIES),
+        key=lambda key: (-sum(counts[style] for style in styles[key]), order.get(key, 999)),
     )
+    chosen: list[str] = [key for key in WHEEL_FAMILIES if key in styles]
+    chosen += others[: len(WHEEL_FAMILIES) - len(chosen)]
+    spokes: list[FingerprintSpoke] = []
+    plain: set[str] = set()
+    for key in chosen:
+        own = spoke_key(wheel_name(cube.family_map.label(key)))
+        taken = [style for style in styles[key] if style != own][:SPOKES_PER_FAMILY]
+        if own in styles[key]:
+            if len(taken) < SPOKES_PER_FAMILY:
+                taken.append(own)
+            else:
+                plain.add(own)
+        found = [FingerprintSpoke(names[s], labels.label(names[s]), key) for s in taken]
+        spokes.extend(sorted(found, key=lambda item: item.label.casefold()))
+    # The other families have no place on the wheel, but their own names are no styles either.
+    plain.update(spoke_key(wheel_name(cube.family_map.label(key))) for key in others)
+    places = {spoke_key(item.key): i for i, item in enumerate(spokes)}
+    return _Wheel(tuple(spokes), tuple(chosen), places, frozenset(plain - places.keys()), names)
+
+
+def _fingerprint(
+    cube: GenreCube,
+    wheel: _Wheel,
+    match: ArtistMatch,
+    indexes: Sequence[int],
+    genres: int,
+) -> ArtistFingerprint:
+    labels = figures.labels_of(cube)
+    family_labels = {item.family_id: item.label for item in cube.family_map.families}
+    family_weights: dict[str, float] = defaultdict(float)
+    family_tracks: Counter[str] = Counter()
+    genre_weights: dict[str, float] = defaultdict(float)
+    genre_tracks: Counter[str] = Counter()
+    styles: dict[str, float] = defaultdict(float)
+    spoke_tracks = [0] * len(wheel.spokes)
+    on_wheel = frozenset(wheel.families)
+    outside = 0
+    for index in indexes:
+        item = cube.genres[index]
+        for key, weight in item.families:
+            family_weights[key] += weight / SCALE
+            family_tracks[key] += 1
+        if on_wheel.isdisjoint(item.family_ids):
+            outside += 1
+        seen: set[int] = set()
+        for (key, weight), place in zip(item.genres, item.places, strict=True):
+            genre_weights[key] += weight / SCALE
+            genre_tracks[key] += 1
+            style = spoke_key(key)
+            spoke = wheel.places.get(style)
+            if spoke is not None and spoke not in seen:
+                spoke_tracks[spoke] += 1
+                seen.add(spoke)
+            if place.family != OTHER_FAMILY and style not in wheel.plain:
+                styles[wheel.names.get(style, key)] += weight / SCALE
+    known = sum(
+        weight
+        for key, weight in family_weights.items()
+        if key not in {NO_GENRE_FAMILY, OTHER_FAMILY}
+    )
+    count = max(1, len(indexes))
+    return ArtistFingerprint(
+        match,
+        _mix(family_weights, family_tracks, family_labels),
+        _mix(genre_weights, genre_tracks, {key: labels.label(key) for key in genre_weights})[
+            : max(1, genres)
+        ],
+        tuple(tracks / count for tracks in spoke_tracks),
+        outside_share=outside / count,
+        family_shares=tuple(family_tracks[key] / count for key in wheel.families),
+        styles=tuple(
+            (key, weight / known)
+            for key, weight in sorted(styles.items(), key=lambda item: (-item[1], item[0]))
+        )
+        if known
+        else (),
+    )
+
+
+def _no_match(cube: GenreCube, name: str, matching: ArtistMatching) -> ArtistMatch:
+    """An artist without a song in the years and filters chosen."""
+
+    # A mark names an artist. The one of a song nobody is named for lists nothing either way.
+    shown = name.strip() or "Unknown artist"
+    mark = GenreMark("artists", artists=(shown,), matching=matching, **_rules(cube))
+    return ArtistMatch(artist_match_key(name, matching) or "", name, (), 0, 0, 0, 0, mark)
+
+
+def _pinned(
+    cube: GenreCube, wheel: _Wheel, pin: FingerprintPin, genres: int, matching: ArtistMatching
+) -> ArtistFingerprint:
+    """A fingerprint asked for by name. Nothing found gives one without songs, so a pinned card
+    keeps its place while the years or filters change."""
+
+    if pin.kind == "album":
+        indexes = figures.albums_of(cube).get(pin.key, ())
+        title = next((cube.album_title[i] for i in indexes if cube.album_title[i]), None)
+        mark = GenreMark("album", album=pin.key, **_rules(cube))
+        match = ArtistMatch(pin.key, title or pin.name, (), len(indexes), 1, 0, 0, mark)
+        by = next((cube.owner[i] for i in indexes if cube.owner[i]), None)
+        found = _fingerprint(cube, wheel, match, indexes, genres)
+        return replace(found, kind="album", by=by or pin.by)
+    name, position = pin.key, None
+    if pin.kind == "song":
+        position = figures.positions_of(cube).get(int(pin.key)) if pin.key.isdecimal() else None
+        name = pin.by
+        if position is not None:
+            name = cube.artist[position] or cube.album_artist[position] or pin.by
+    tracks = figures.tracks_of_artists(cube, [name], matching) if name else []
+    known = figures.match_of(cube, name, matching) if tracks else None
+    found = _fingerprint(cube, wheel, known or _no_match(cube, name, matching), tracks, genres)
+    if pin.kind != "song":
+        return found
+    if position is None:
+        return replace(found, song=SongMatch(0, pin.name, name, ""))
+    item = cube.genres[position]
+    spokes = {
+        spoke for key, _ in item.genres if (spoke := wheel.places.get(spoke_key(key))) is not None
+    }
+    labels = figures.labels_of(cube)
+    return replace(
+        found,
+        song=SongMatch(
+            int(pin.key),
+            pin.name,
+            name,
+            cube.album_title[position] or "",
+            tuple(labels.label(key) for key, _ in item.genres),
+        ),
+        song_spokes=tuple(sorted(spokes)),
+        song_families=tuple(key for key in wheel.families if key in item.family_ids),
+    )
+
+
+def _wheel_of(cube: GenreCube, library: GenreCube | None) -> _Wheel:
+    full = library if library is not None else cube.root
+    found: _Wheel = full.remembered(("fingerprint wheel",), lambda: _library_wheel(full))
+    return found
+
+
+def pinned_fingerprints(
+    cube: GenreCube,
+    pins: Sequence[FingerprintPin],
+    *,
+    genres: int = 8,
+    matching: ArtistMatching = "variants",
+    library: GenreCube | None = None,
+) -> tuple[ArtistFingerprint, ...]:
+    """The fingerprints asked for by name, in their order."""
+
+    wheel = _wheel_of(cube, library)
+    return tuple(_pinned(cube, wheel, pin, genres, matching) for pin in pins)
 
 
 def fingerprints(
@@ -435,67 +654,30 @@ def fingerprints(
     matching: ArtistMatching = "variants",
     library: GenreCube | None = None,
 ) -> ArtistFingerprints:
-    full = library if library is not None else cube.root
-    spokes: tuple[FingerprintSpoke, ...] = full.remembered(
-        ("fingerprint styles",), lambda: _library_spokes(full)
-    )
-    placed = {spoke_key(item.key): i for i, item in enumerate(spokes)}
-    mapping: dict[str, int | None] = {}
+    wheel = _wheel_of(cube, library)
     top = [
         match
         for match in figures.find_artists(cube, "", limit=MAX_ARTISTS * 2, matching=matching)
         if match.key not in VARIOUS_ARTISTS and (match.name or "").casefold() not in VARIOUS_ARTISTS
     ][: max(1, min(artists, MAX_ARTISTS))]
-    labels = figures.labels_of(cube)
-    family_labels = {item.family_id: item.label for item in cube.family_map.families}
-    found: list[ArtistFingerprint] = []
-    for match in top:
-        indexes = figures.tracks_of_artists(cube, [match.name], matching)
-        family_weights: dict[str, float] = defaultdict(float)
-        family_tracks: Counter[str] = Counter()
-        genre_weights: dict[str, float] = defaultdict(float)
-        genre_tracks: Counter[str] = Counter()
-        shares = [0] * len(spokes)
-        outside = 0
-        for index in indexes:
-            item = cube.genres[index]
-            for key, weight in item.families:
-                family_weights[key] += weight / SCALE
-                family_tracks[key] += 1
-            seen: set[int] = set()
-            for key, weight in item.genres:
-                genre_weights[key] += weight / SCALE
-                genre_tracks[key] += 1
-                if key not in mapping:
-                    mapping[key] = placed.get(spoke_key(key))
-                pos = mapping[key]
-                if pos is not None and pos not in seen:
-                    shares[pos] += 1
-                    seen.add(pos)
-            if not seen:
-                outside += 1
-        genre_mix = _mix(
-            genre_weights, genre_tracks, {key: labels.label(key) for key in genre_weights}
-        )
-        found.append(
-            ArtistFingerprint(
-                match,
-                _mix(family_weights, family_tracks, family_labels),
-                genre_mix[: max(1, genres)],
-                tuple(count / len(indexes) for count in shares)
-                if indexes
-                else (0.0,) * len(spokes),
-                outside_share=outside / len(indexes) if indexes else 0.0,
-            )
-        )
     return ArtistFingerprints(
-        tuple(found),
+        tuple(
+            _fingerprint(
+                cube,
+                wheel,
+                match,
+                figures.tracks_of_artists(cube, [match.name], matching),
+                genres,
+            )
+            for match in top
+        ),
         cube.family_map.families,
         figures.version_of(cube, from_memory),
         cube.filters,
         cube.span,
-        spokes=spokes,
-        likeness_explanation=likeness_note(len(spokes)),
+        spokes=wheel.spokes,
+        likeness_explanation=likeness_note(len(wheel.spokes)),
+        wheel_families=wheel.families,
     )
 
 

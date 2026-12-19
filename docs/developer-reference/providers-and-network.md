@@ -5,6 +5,45 @@
 Gateways behind one bounded HTTPS transport, with per-provider rate limits, caches, breakers and
 outage handling. The policy is in [`providers.md`](../providers.md).
 
+## Saved keys
+
+`providers/credential_entries.py` is the only code that reads or changes BeatNeat's entries in
+the credential store. Provider keys (`providers/credentials.py`), the API tokens
+(`automation/access.py`) and the plugin signing keys (`application/plugin_signing.py`) all use it.
+New entries have the service `beatneat`; 0.9.0 and earlier used `mp3-cleaner`.
+
+| Step | What happens | When it fails |
+|---|---|---|
+| Read | The current name, then the earlier one. A key found only there is copied, and the copy is read back. | An error is raised, never "no key". A copy that differs is removed, and the earlier entry stays in use. |
+| Save | The current name first, then an existing earlier entry. | A refused save restores the previous key. An earlier entry that can't be updated is removed, or at least never read first. |
+| Clear | The earlier name first, then the current one. | The error is shown and the current key stays. An old key never comes back. |
+
+Each change holds `credentials.lock` in the data folder. The lock keeps a copy from landing on a
+key that another process has just saved. It also covers the Windows backend of `keyring`, which
+moves an entry when a second one is written to the same service. A read never waits for the lock.
+The file is not created while the data folder is missing, because existing folders decide which
+library opens.
+
+A process that can't copy a key tries again only after a restart. Safe Mode saves nothing, so it
+reads an earlier key without copying it.
+
+**API tokens.** A server without a token stores a new one under the same lock, after looking
+again, so two that start together use one token. When the store can't be read, the server makes a
+token for that run only and stores nothing: the store may hold the token that other programs use.
+
+**References.** Settings keep the reference they were saved with. `keyring_target` gives
+`keyring:mp3-cleaner/plex` and `keyring:beatneat/plex` the same target, so compare targets, never
+reference text.
+
+**Names that stay.** Some identifiers keep the app's former name on purpose: the SQL functions in
+database triggers, checks and indexes (`mp3_cleaner_…`), the schema names of settings profiles,
+journals, manifests and other documents (such as `mp3-cleaner-library-manifest`), hash domains,
+Plex's client identity, the container's paths, and the shipped migrations. So does the code that
+recognizes an earlier installation: its commands, environment variables, data folder, shortcuts
+and the `mp3_cleaner` import alias. Existing databases, exports, files and upgrades are matched by
+these exact names, so a rename would break them. `scripts/rename_allowlist.toml` lists each one
+with its reason.
+
 ## Reviewed AcoustID contributions
 
 `automation/acoustid_contribution_operations.py` loads the current manual approval, its

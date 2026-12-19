@@ -118,5 +118,5 @@ def test_exact_aliases_of_one_wheel_cell_open_as_one_named_chip(tmp_path):
         reads.mark_label(
             GenreMark("mood_box", group=MoodBox("brightness", 100, 120, 0, 1).encoded())
         )
-        == "100 to 120 BPM, bright half"
+        == "100 to 120 BPM, bright"
     )

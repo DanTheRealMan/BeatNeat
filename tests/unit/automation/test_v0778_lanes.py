@@ -59,6 +59,12 @@ def test_every_catalog_operation_has_the_lane_its_effect_gives() -> None:
             [],
         ),
         (
+            "audio.trim.execute",
+            {"requests": [{"path": "C:/a.mp3"}, {"path": "C:/b.mp3"}], "confirmation_id": "c"},
+            ["C:/a.mp3", "C:/b.mp3"],
+            [],
+        ),
+        (
             "library.delete.execute",
             {"paths": ["C:/a.mp3"], "successor_paths": {"C:/a.mp3": "C:/keep.mp3"}},
             ["C:/a.mp3", "C:/keep.mp3"],

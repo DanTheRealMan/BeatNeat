@@ -13,7 +13,9 @@ and in SQL (most weight, then the family order).
 
 from __future__ import annotations
 
+import hashlib
 import statistics
+import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -29,6 +31,7 @@ from beatneat.application.genre_history.families import (
 )
 from beatneat.application.genre_history.models import (
     REST_KEY,
+    AlbumMatch,
     ArtistEvolution,
     ArtistMatch,
     EdgeKind,
@@ -82,6 +85,7 @@ from beatneat.domain.genre_marks import (
     LaneGrouping,
     PairScope,
     YearSpan,
+    figure_mark,
 )
 
 MAX_TOP: Final = 100
@@ -101,6 +105,26 @@ def version_of(cube: GenreCube, from_memory: bool) -> GenreDataVersion:
     if not from_memory:
         return cube.version
     return replace(cube.version, from_memory=True, seconds=0.0)
+
+
+def with_measured(version: GenreDataVersion, measurements: object) -> GenreDataVersion:
+    """``version`` with the identity of the ``measurements`` (their fingerprint, or the readings
+    themselves) a figure counted: the same ones give the same text."""
+
+    found = hashlib.sha256(repr(measurements).encode()).hexdigest()[:16]
+    return replace(version, key=f"{version.key};measured={found}", measured=found)
+
+
+def family_key(cube: GenreCube, family: str | None) -> str | None:
+    """A family filter as the marks name it (" Rock " is ``rock``), so a figure counts the tracks
+    its marks open. An unknown family is refused."""
+
+    if family is None:
+        return None
+    wanted = family.strip().casefold()
+    if wanted not in cube.family_map.by_id:
+        raise ValueError(f"Unknown family: {family!r}")
+    return wanted
 
 
 def period_of(year: int | None, grain: Grain) -> str:
@@ -618,7 +642,7 @@ def series(
     for period, amount in sorted(rest_value.items()):
         whole = period_value.get(period, 0.0)
         own = mark_rules(cube, basis=basis, period=period, span=span)
-        mark = GenreMark(
+        mark = figure_mark(
             "rest",
             grouping="family" if level == "family" else "genre",
             family=family if level == "genre" else None,
@@ -634,11 +658,9 @@ def series(
             # Each track counted fully: the folded cell counts each of its tracks once, as
             # Show N tracks opens them (summing would count a track of two folded genres twice).
             amount = float(opened)
-        try:
-            mark.encoded()
-        except ValueError:
-            # Too many named keys to open in Library (a very large ``top``): the whole period
-            # (or family), as before 0.8.63, and its tracks.
+        if mark is None and level == "family":
+            # Keep the family chart's existing fallback. Other genres always counts just
+            # the folded tracks, even if their exclusions are too long to open in Library.
             mark = (
                 GenreMark("cell", family=family, grain=grain, period=period, **own, **played_rules)
                 if family is not None
@@ -989,11 +1011,11 @@ def _cell_mark(
     counted: Counted = "tracks",
     span: YearSpan | None = None,
     played_rules: Mapping[str, Any] | None = None,
-) -> GenreMark:
+) -> GenreMark | None:
     own = {**mark_rules(cube, basis=basis, period=period, span=span), **(played_rules or {})}
     if level == "family" or key == NO_GENRE_FAMILY:
         return GenreMark("cell", family=key, grain=grain, period=period, counted=counted, **own)
-    return GenreMark("cell", genre=key, grain=grain, period=period, counted=counted, **own)
+    return figure_mark("cell", genre=key, grain=grain, period=period, counted=counted, **own)
 
 
 # ---- every genre ------------------------------------------------------------------------------
@@ -1037,7 +1059,7 @@ def overview(cube: GenreCube, *, from_memory: bool = False) -> GenreOverview:
                 share=tracks / with_genre if with_genre else 0.0,
                 spellings=spellings,
                 parents=place.parents,
-                mark=GenreMark("genre", genre=key, **_rules(cube)),
+                mark=figure_mark("genre", genre=key, **_rules(cube)),
             )
         )
     family_tracks: Counter[str] = Counter()
@@ -1114,7 +1136,7 @@ def _names(cube: GenreCube) -> tuple[tuple[GenreNameRow, ...], int]:
                 genres=tuple(dict.fromkeys(place.key for place in places)),
                 families=tuple(families),
                 source=places[0].source if places else "none",
-                mark=GenreMark("spelling", genre=key, **_rules(cube)),
+                mark=figure_mark("spelling", genre=key, **_rules(cube)),
             )
         )
     return tuple(rows), unplaced
@@ -1340,7 +1362,7 @@ def graph(
     album_tracks = _pair_album_tracks(together_counts, shown) if scope == "album" else {}
     edges: list[GraphEdge] = []
     for first, second, together, lift in shown:
-        mark = GenreMark("pair", genre=first, other_genre=second, scope=scope, **_rules(cube))
+        mark = figure_mark("pair", genre=first, other_genre=second, scope=scope, **_rules(cube))
         tracks = together if scope == "track" else album_tracks.get((first, second), 0)
         edges.append(
             GraphEdge(
@@ -1368,7 +1390,7 @@ def graph(
             places[key].family,
             counts[key],
             degree[key],
-            GenreMark("genre", genre=key, **_rules(cube)),
+            figure_mark("genre", genre=key, **_rules(cube)),
         )
         for key in kept
     )
@@ -1510,7 +1532,7 @@ def taxonomy(
                     spelled[artist].most_common(1)[0][0],
                     artist,
                     tracks,
-                    GenreMark(
+                    figure_mark(
                         "lane",
                         artists=(spelled[artist].most_common(1)[0][0],),
                         matching="exact",
@@ -1531,7 +1553,7 @@ def taxonomy(
                     counts[key] / family_tracks[family],
                     places[key].depth,
                     artists,
-                    GenreMark("genre", genre=key, **_rules(cube)),
+                    figure_mark("genre", genre=key, **_rules(cube)),
                 )
             )
         families.append(
@@ -1596,33 +1618,130 @@ def _index_artists(cube: GenreCube, matching: ArtistMatching) -> _ArtistIndex:
     return {key: tuple(found) for key, found in tracks.items()}, spellings, roles
 
 
+def _artist_of(
+    cube: GenreCube,
+    key: str,
+    indexes: Sequence[int],
+    names: Counter[str],
+    roles: Sequence[int],
+    matching: ArtistMatching,
+) -> ArtistMatch:
+    name = names.most_common(1)[0][0]
+    return ArtistMatch(
+        key=key,
+        name=name,
+        spellings=tuple(spelling for spelling, _count in names.most_common()),
+        tracks=len(indexes),
+        albums=len({cube.album[index] for index in indexes} - {None}),
+        as_artist=roles[0],
+        as_album_artist=roles[1],
+        mark=GenreMark("artists", artists=(name,), matching=matching, **_rules(cube)),
+    )
+
+
+def match_of(cube: GenreCube, name: str, matching: ArtistMatching) -> ArtistMatch | None:
+    """The artist of this name (any spelling ``matching`` joins), or None."""
+
+    key = artist_match_key(name, matching)
+    tracks, spellings, roles = _artist_index(cube, matching)
+    if key is None or key not in tracks:
+        return None
+    return _artist_of(cube, key, tracks[key], spellings[key], roles[key], matching)
+
+
+def positions_of(cube: GenreCube) -> Mapping[int, int]:
+    """Where each track id stands in the cube."""
+
+    found: Mapping[int, int] = cube.remembered(
+        ("track positions",), lambda: {track: index for index, track in enumerate(cube.ids)}
+    )
+    return found
+
+
+def albums_of(cube: GenreCube) -> Mapping[str, tuple[int, ...]]:
+    """The cube indexes of each album's tracks, by album key."""
+
+    def build() -> Mapping[str, tuple[int, ...]]:
+        albums: dict[str, list[int]] = defaultdict(list)
+        for index, key in enumerate(cube.album):
+            if key is not None:
+                albums[key].append(index)
+        return {key: tuple(indexes) for key, indexes in albums.items()}
+
+    found: Mapping[str, tuple[int, ...]] = cube.remembered(("album tracks",), build)
+    return found
+
+
+# Quotes say nothing in a search, and the dashes and colons are written in several ways.
+_SEARCH_MARKS: Final = str.maketrans(
+    {
+        **dict.fromkeys("'\"\u2018\u2019\u201b\u201c\u201d\u02bc\u00b4`"),
+        **dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212", "-"),
+        "\u2236": ":",
+    }
+)
+
+
+def search_key(text: str) -> str:
+    """``text`` as a search compares it: without case, accents and quotes, one kind of dash."""
+
+    low = text.translate(_SEARCH_MARKS).casefold()
+    if low.isascii():
+        return low
+    parts = unicodedata.normalize("NFKD", low)
+    return "".join(char for char in parts if not unicodedata.combining(char))
+
+
+def title_rank(words: Sequence[str], title: str, by: str) -> int | None:
+    """How well a title (of an album or song, ``by`` an artist) answers the words of a search,
+    0 the best, or None. Every word is in the title or the artist's name, and at least one in the
+    title: an artist's name alone does not list all the artist's music. All of them as
+    ``search_key`` writes them."""
+
+    low, artist = title, by
+    if not words or not any(word in low for word in words):
+        return None
+    if not all(word in low or word in artist for word in words):
+        return None
+    text = " ".join(words)
+    return 0 if low == text else 1 if low.startswith(text) else 2 if text in low else 3
+
+
+def find_albums(cube: GenreCube, text: str, *, limit: int = 8) -> tuple[AlbumMatch, ...]:
+    """The albums whose title answers ``text`` (``title_rank``), the closest titles first."""
+
+    words = search_key(text).split()
+    ranked: list[tuple[int, int, str, str, str]] = []
+    for key, indexes in albums_of(cube).items():
+        title = cube.album_title[indexes[0]] or ""
+        by = cube.owner[indexes[0]] or ""
+        rank = title_rank(words, search_key(title), search_key(by))
+        if rank is not None:
+            ranked.append((rank, -len(indexes), title, by, key))
+    ranked.sort()
+    return tuple(
+        AlbumMatch(key, title, by, -count, GenreMark("album", album=key, **_rules(cube)))
+        for _rank, count, title, by, key in ranked[: max(1, limit)]
+    )
+
+
 def find_artists(
     cube: GenreCube, text: str, *, limit: int = 20, matching: ArtistMatching = "variants"
 ) -> tuple[ArtistMatch, ...]:
     wanted = " ".join(text.split()).casefold()
+    folded = " ".join(search_key(text).split())
     loose = artist_match_key(text, "variants") or ""
     tracks, spellings, roles = _artist_index(cube, matching)
     found: list[ArtistMatch] = []
     for key, indexes in tracks.items():
         names = spellings[key]
         if wanted and not (
-            any(wanted in name.casefold() for name in names) or (loose and loose in key)
+            any(wanted in name.casefold() for name in names)
+            or (loose and loose in key)
+            or (folded and any(folded in search_key(name) for name in names))
         ):
             continue
-        name = names.most_common(1)[0][0]
-        albums = {cube.album[index] for index in indexes} - {None}
-        found.append(
-            ArtistMatch(
-                key=key,
-                name=name,
-                spellings=tuple(spelling for spelling, _count in names.most_common()),
-                tracks=len(indexes),
-                albums=len(albums),
-                as_artist=roles[key][0],
-                as_album_artist=roles[key][1],
-                mark=GenreMark("artists", artists=(name,), matching=matching, **_rules(cube)),
-            )
-        )
+        found.append(_artist_of(cube, key, indexes, names, roles[key], matching))
     found.sort(key=lambda item: (-item.tracks, item.name.casefold()))
     return tuple(found[: max(1, limit)])
 
@@ -1762,7 +1881,7 @@ def evolution(
                 value,
                 _group_label(cube, grouping, value, labels),
                 tuple(track(index, value) for index in members),
-                GenreMark(
+                figure_mark(
                     "lane",
                     artists=names,
                     matching=matching,
@@ -1841,7 +1960,7 @@ def evolution(
             _group_label(cube, grouping, value, labels),
             dict(lane_albums.get(value, {})),
             len(found),
-            GenreMark(
+            figure_mark(
                 "lane", artists=names, matching=matching, grouping=grouping, group=value, **rules
             ),
         )
@@ -1867,6 +1986,7 @@ def evolution(
 __all__ = [
     "GenreLabels",
     "evolution",
+    "family_key",
     "find_artists",
     "flow_members",
     "flows",
@@ -1880,4 +2000,5 @@ __all__ = [
     "taxonomy",
     "tempo_label",
     "version_of",
+    "with_measured",
 ]

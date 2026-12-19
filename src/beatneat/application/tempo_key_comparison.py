@@ -5,10 +5,11 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from beatneat.domain.field_policies import Policy, allows_analyzed_field_write
 from beatneat.domain.musical_tag_values import MusicalTagValues
+from beatneat.domain.usual_tempo import usual_tempo
 
 if TYPE_CHECKING:
     from beatneat.audio.tempo_signal import TempoKeyMeasurement
@@ -37,6 +38,30 @@ def proposed_musical_tags(
     if bpm is None and key is None:
         return {}
     return MusicalTagValues(bpm=bpm, initial_key=key).document()
+
+
+def with_usual_tempo(document: dict[str, Any]) -> dict[str, Any]:
+    """A saved measurement with its tempo, and the tag it suggests, at the speed people count
+    (``domain/usual_tempo``): the ones saved before 0.9.1 could name half or twice of it."""
+
+    found = dict(document)
+    for name in ("bpm", "retained_bpm"):
+        value = found.get(name)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            found[name] = usual_tempo(value)
+    comparison = found.get("tag_comparison")
+    if not isinstance(comparison, dict):
+        return found
+    proposed = comparison.get("proposed")
+    if not isinstance(proposed, dict) or "bpm" not in proposed or found["bpm"] == document["bpm"]:
+        return found
+    tag = math.floor(found["bpm"] + 0.5)
+    current = [str(value).strip() for value in comparison.get("current", {}).get("bpm", ())]
+    kept = {name: value for name, value in proposed.items() if name != "bpm"}
+    if current != [str(tag)]:  # the tag says it already: nothing to suggest
+        kept = {**proposed, "bpm": tag}
+    found["tag_comparison"] = {**comparison, "proposed": kept}
+    return found
 
 
 def key_tag(display: str | None) -> str | None:

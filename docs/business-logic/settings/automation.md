@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [AI providers](ai.md) · Next: [Plugins](plugins.md)
 
-Full Auto, batches and runs, and access for the API, MCP and command line. This page explains the 59 settings of **Settings > Automation**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+Full Auto, batches and runs, and access for the API, MCP and command line. This page explains the 60 settings of **Settings > Automation**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 59 Automation settings at a glance</summary>
+<summary>The 60 Automation settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -17,6 +17,7 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 | `kept_release_follow_up` | [Automation → Full Auto → Kept album after an identity-only write](#setting-kept-release-follow-up) | Send its proposal back to Review | `review` · `audit_only` | Send a better proposed album back to Review after Full Auto keeps the current album. | yes |
 | `full_auto_album_move_undo` | [Automation → Full Auto → Full Auto album move Undo](#setting-full-auto-album-move-undo) | Off | On · Off | Offer one verified Undo for the completed tracks and companions of a confirmed album move. | yes |
 | `full_auto_media_server_history` | [Automation → Full Auto → When a change would lose history in Jellyfin or Emby](#setting-full-auto-media-server-history) | Ask me in Review | `review` · `change_anyway` | Keep affected songs in Review unless you accept the risk to their server history. | machine-local |
+| `full_auto_cue_sheets` | [Automation → Full Auto → When moving a song could break a cue sheet](#setting-full-auto-cue-sheets) | Hold for Review | `review` · `change_anyway` | Keep the current path if a cue sheet names this song or cannot be checked. | machine-local |
 | `browser_review_mode` | [Automation → Automation access → Review in a browser](#setting-browser-review-mode) | Off | `off` · `view_only` · `decisions` | Let a browser on this computer read Review, or also make Review decisions. | machine-local |
 | `full_auto_batch_size` | [Automation → Full Auto → Advanced → Full Auto batch](#setting-full-auto-batch-size) | 128 tracks | 1-256 tracks · 128 tracks (default) | Choose the number of tracks in a Full Auto batch while keeping albums together. | yes |
 | `full_auto_plex_tail` | [Automation → Full Auto → Advanced → Full Auto Plex tail](#setting-full-auto-plex-tail) | Write the next batch meanwhile | `overlap_next_batch` · `blocking` | Let Full Auto write the next independent batch while Plex checks the prior batch. | yes |
@@ -220,6 +221,31 @@ Full Auto, batches and runs, and access for the API, MCP and command line. This 
 **What never changes.** Moving a song can remove it from playlists on both servers. Changing the title, album, album artist, track number or disc number can cost you plays and favourites in Emby, and in Jellyfin if the song also moves. Undo cannot guarantee their return. All other Full Auto checks still apply.
 
 *Settings → Automation → Full Auto → When a change would lose history in Jellyfin or Emby · machine-local: settings profiles do not export it.*
+
+</details>
+
+<a id="setting-full-auto-cue-sheets"></a>
+<details>
+<summary><b>When moving a song could break a cue sheet</b> · <code>full_auto_cue_sheets</code> · default: Hold for Review</summary>
+
+**What it decides.** Whether Full Auto may move or rename a song when a .cue file in the same folder names it or cannot be checked.
+
+**Choices and their effect**
+
+- **Hold for Review** (`review`): Keep the song in place. Tags can still change if they can be written there.
+- **Move anyway** (`change_anyway`): Allow the move even if the cue sheet will no longer find the song.
+
+**Default.** Hold for Review keeps the names in your cue sheets working.
+
+**Example.** Album.cue names Part One.mp3. Full Auto keeps that name but can rename Part Two.mp3 if no sheet names it.
+
+**Works with other settings.** A settings profile cannot change this choice. Manual Apply and Rename stay available. All other Full Auto checks still apply.
+
+**When to change it.** Choose Move anyway only if you accept the risk of broken cue sheets.
+
+**What never changes.** Full Auto never changes a cue sheet. It checks FILE lines by file name, ignoring case and folders. It treats a broken sheet or one over 1 MiB as uncertain.
+
+*Settings → Automation → Full Auto → When moving a song could break a cue sheet · machine-local: settings profiles do not export it.*
 
 </details>
 

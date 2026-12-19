@@ -7,22 +7,35 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NoReturn
+from weakref import ref
 
+import keyring
 import pytest
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
 from sqlalchemy import Engine, event, text
 from sqlalchemy.engine import make_url
+from tests.memory_keyring import MemoryKeyring
 from tests.platform_path_isolation import isolate_app_data
 from tests.wall_clock_watch import WallClockWatch
 
 isolation = isolate_app_data()
+
+# No test may open this computer's own credential store (Windows Credential Manager). keyring
+# reads the variable when a process first needs a store, so a program a test starts finds an
+# empty one; this process gets a store in memory, replaced before each test.
+os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
+keyring.set_keyring(MemoryKeyring())
 
 # Production waits 45 s for Plex to settle before re-checking posters; tests opt in explicitly.
 os.environ.setdefault("BEATNEAT_PLEX_ARTWORK_RECHECK_DELAY_SECONDS", "0")
 # 0.8.35 (part QD): at most two worker processes per test process (xdist runs six or eight test
 # processes on one host; the automatic count is the physical cores minus two).
 os.environ.setdefault("BEATNEAT_WORKER_PROCESSES_CAP", "2")
+# On Windows OpenBLAS reserves a large buffer for each thread on import. Workers
+# already run in parallel. Respect an explicit count for multi-threaded tests.
+if os.name == "nt":
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 # Application imports follow the path and worker configuration above.
 import beatneat.db.engine as engine_module  # noqa: E402
@@ -77,8 +90,10 @@ _REAL_MIGRATION_MODULES = frozenset(
         "test_artist_image_migration.py",
         "test_artwork_schema_compatibility.py",
         "test_audio_leveling_migration.py",
+        "test_audio_trim_migration.py",
         "test_checkup_file_change_migration.py",
         "test_tempo_key_batch_migration.py",
+        "test_usual_tempo_migration.py",
         # 0.8.64 (the overnight measurement): migrations 0170 and 0172.
         "test_track_measurements_migration.py",
         "test_measurement_vote_migration.py",
@@ -357,6 +372,15 @@ def database_compression_default(
     compressed_text.set_compression_enabled(True)
 
 
+@pytest.fixture(scope="module")
+def trim_song_cache() -> Iterator[None]:
+    """Keep generated audio only while its test module is running."""
+    from tests.trim_songs import song
+
+    yield
+    song.cache_clear()
+
+
 @pytest.fixture(scope="session")
 def migration_templates() -> dict[str, Path]:
     """Databases the packaged chain migrated from empty, by target revision (0.7.78 part B).
@@ -447,6 +471,17 @@ def reuse_current_schema_database(
             ).scalar_one()
         if table_count:
             return migrate(engine, url, **options)
+        # Each new clone belongs to this test. A session factory can leave SQLite's
+        # page cache in its idle pool until the next full collection. Do not keep a
+        # discarded pool alive, or touch a replacement after an explicit dispose.
+        original_pool = ref(engine.pool)
+
+        def release_clone() -> None:
+            pool = original_pool()
+            if pool is not None:
+                pool.dispose()
+
+        request.addfinalizer(release_clone)
         source = sqlite_library.connect(current_schema_template)
         target = engine.raw_connection()
         try:
@@ -634,6 +669,20 @@ def use_deterministic_recovery_disk_capacity(monkeypatch: pytest.MonkeyPatch) ->
             free=512 * 1024**3,
         ),
     )
+
+
+@pytest.fixture(autouse=True)
+def isolate_credential_store() -> Iterator[MemoryKeyring]:
+    """An empty credential store in memory for each test, whatever the last one left behind."""
+
+    from beatneat.providers import credential_entries
+
+    store = MemoryKeyring()
+    keyring.set_keyring(store)
+    credential_entries.copy_earlier_entries(True)
+    credential_entries._NOT_COPIED.clear()
+    yield store
+    keyring.set_keyring(MemoryKeyring())
 
 
 class _MemoryTokenStore:

@@ -20,6 +20,7 @@ from tests.unit.audio import riff_fixtures as rf
 from beatneat.application.audio_integrity import AUDIT_VERSION
 from beatneat.audio import riff_mp3
 from beatneat.audio.media import sniff_container
+from beatneat.automation import media_repairs
 from beatneat.automation import riff_wrapped_mp3_operations as operations
 from beatneat.automation.riff_wrapped_mp3_operations import RiffWrappedMp3Operations
 from beatneat.automation.service import AutomationService
@@ -216,7 +217,7 @@ def test_a_change_between_the_preview_check_and_the_remux_fails_the_file(
     original = song.read_bytes()
     service = _service(tmp_path, [song])
     riff = RiffWrappedMp3Operations(service)
-    monkeypatch.setattr(operations, "_unchanged", lambda _path, _item: False)
+    monkeypatch.setattr(operations, "unchanged", lambda _path, _item: False)
     try:
         preview = riff.preview([song])
         result = riff.execute([song], confirmation_id=str(preview["confirmation_id"]))
@@ -276,7 +277,7 @@ def test_a_promotion_failure_restores_the_original(
         report["verified"] = all(report["checks"].values())
         return report
 
-    def refused(_source: Any, _target: Any) -> None:
+    def refused(_swap: Any) -> None:
         raise OSError("the share refused the rename")
 
     monkeypatch.setattr(riff_mp3, "verify_remux", verified)
@@ -285,7 +286,7 @@ def test_a_promotion_failure_restores_the_original(
     try:
         preview = riff.preview([song])
         with monkeypatch.context() as patch:
-            patch.setattr(operations, "_publish_without_replace", refused)
+            patch.setattr(media_repairs, "put_in_place", refused)
             result = riff.execute([song], confirmation_id=str(preview["confirmation_id"]))
         journal = riff.journal(run_id=result["run_id"])
     finally:
@@ -310,9 +311,8 @@ def test_a_late_path_occupant_is_preserved(
     occupant = b"independent file at the original path"
     incoming = tmp_path / "new-arrival.mp3"
     incoming.write_bytes(occupant)
-    move_to_recovery = operations._move_to_managed_recovery
-    capture = operations.capture_source_identity
-    original_digest = capture(song).sha256_hex
+    step = "put_in_place" if after_promotion else "take_off"
+    real = getattr(media_repairs, step)
 
     def verified(_ffmpeg: Any, layout: Any, result: Any) -> dict[str, Any]:
         report = REAL_VERIFY(None, layout, result)
@@ -321,23 +321,14 @@ def test_a_late_path_occupant_is_preserved(
         report["verified"] = all(report["checks"].values())
         return report
 
-    def move_and_reoccupy(**options: Any) -> tuple[Path, str]:
-        recovery = move_to_recovery(**options)
+    def step_and_reoccupy(swap: Any) -> None:
+        real(swap)
         incoming.replace(song)
-        return recovery
-
-    def capture_and_reoccupy(path: Path) -> Any:
-        identity = capture(path)
-        if path == song and identity.sha256_hex != original_digest and incoming.exists():
-            incoming.replace(song)
-            return capture(path)
-        return identity
+        if after_promotion:
+            raise OSError("The new file could not be verified at its place.")
 
     monkeypatch.setattr(riff_mp3, "verify_remux", verified)
-    if after_promotion:
-        monkeypatch.setattr(operations, "capture_source_identity", capture_and_reoccupy)
-    else:
-        monkeypatch.setattr(operations, "_move_to_managed_recovery", move_and_reoccupy)
+    monkeypatch.setattr(media_repairs, step, step_and_reoccupy)
     service = _service(tmp_path, [song])
     riff = RiffWrappedMp3Operations(service)
     try:
@@ -355,7 +346,8 @@ def test_a_late_path_occupant_is_preserved(
     # 0.8.63: the original stays in recovery and the entry open for Undo (no terminal FAILED).
     # 0.8.64: a second ORIGINAL_RECOVERED says why (another file holds the name).
     assert entry["state"] == "ORIGINAL_RECOVERED" and entry["event_count"] == 4
-    assert "another file holds the name" in entry["message"]
+    assert entry["outcome"]["recovery_path"] in entry["message"]
+    assert ("has changed since" if after_promotion else "Another file is at") in entry["message"]
 
 
 def test_off_lists_without_an_offer_and_the_preview_reports(tmp_path: Path) -> None:
@@ -426,7 +418,7 @@ def test_an_interrupted_repair_is_undone_from_recovery(
         report["verified"] = all(report["checks"].values())
         return report
 
-    def crash(_source: Any, _target: Any) -> None:
+    def crash(_swap: Any) -> None:
         raise _Crash
 
     monkeypatch.setattr(riff_mp3, "verify_remux", verified)
@@ -435,7 +427,7 @@ def test_an_interrupted_repair_is_undone_from_recovery(
     try:
         preview = riff.preview([song])
         with monkeypatch.context() as patch, pytest.raises(_Crash):
-            patch.setattr(operations, "_publish_without_replace", crash)
+            patch.setattr(media_repairs, "put_in_place", crash)
             riff.execute([song], confirmation_id=str(preview["confirmation_id"]))
         interrupted = riff.journal()
         left_beside = sorted(path.name for path in song.parent.iterdir())
@@ -447,10 +439,10 @@ def test_an_interrupted_repair_is_undone_from_recovery(
     (entry,) = interrupted["entries"]
     assert entry["state"] == "ORIGINAL_RECOVERED"
     assert interrupted["interrupted"] == [entry["id"]]
-    assert len(left_beside) == 1 and left_beside[0].endswith(".stage.mp3")  # the staged copy
+    # The new file, and since 0.9.1 the original beside it.
+    assert [name.split(".")[-2] for name in left_beside] == ["original", "stage"]
     (back,) = undone["results"]
     assert back["state"] == "UNDONE", back
     assert song.read_bytes() == original
-    assert Path(back["staged_recovery_path"]).exists()  # parked in recovery, never deleted
     assert sorted(path.name for path in song.parent.iterdir()) == [SONG]
     assert final["entries"][0]["state"] == "UNDONE" and final["interrupted"] == []

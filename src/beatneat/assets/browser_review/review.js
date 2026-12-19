@@ -17,11 +17,10 @@
     decide: "To decide", approved: "Approved", applied: "Applied", kept: "Kept",
     skipped: "Skipped", all: "All"
   };
-  var KEEP_FIELDS = {
-    Title: "title", Artist: "artist", Album: "album", Date: "date", Genre: "genre",
-    Composer: "composer", Producer: "producer", Publisher: "publisher",
-    "Album artist": "album_artist", Track: "track", Disc: "disc"
-  };
+  var KEEP_FIELDS = new Set([
+    "title", "artist", "album", "album_artist", "date", "genre",
+    "composer", "producer", "publisher", "track", "disc"
+  ]);
 
   function appendComparisonValue(parent, value, runs) {
     if (!runs || !runs.length) {
@@ -414,16 +413,26 @@
   }
 
   function loadDetail(ref) {
+    if (app.detail && app.detail.ref !== ref) { app.detail = null; }
     $("inspector-empty").hidden = true;
     $("inspector-body").hidden = true;
     api("/review/api/rows/" + encodeURIComponent(ref)).then(function (detail) {
       if (app.selected !== ref) { return; }
+      // A mismatched page and server must never guess a field from its caption.
+      var missing = new Set(KEEP_FIELDS);
+      if (!Array.isArray(detail.fields) ||
+          !detail.fields.every(function (field) { return field && missing.delete(field.name); }) ||
+          missing.size || (detail.file_name && detail.file_name.name !== "filename")) {
+        throw new Error("Refresh Review to see the current fields.");
+      }
       app.detail = detail;
       renderDetail(detail);
       loadWhy(ref);
       loadCover(detail);
     }).catch(function (error) {
       if (app.selected !== ref) { return; }
+      app.detail = null;
+      $("inspector-body").hidden = true;
       $("inspector-empty").hidden = false;
       $("inspector-empty").textContent = error.message;
     });
@@ -449,7 +458,7 @@
       var proposed = el("td", { class: "comparison-text" });
       var dates = null;
       appendComparisonValue(now, field.now, field.now_runs);
-      if (field.choices && field.choices.length && canDecide()) {
+      if (field.name === "date" && field.choices && field.choices.length && canDecide()) {
         dates = el("select", { "data-date-choice": "", "aria-label": "Proposed date" });
         field.choices.forEach(function (choice) {
           dates.appendChild(el("option", { value: choice }, choice));
@@ -465,7 +474,7 @@
       if (field.difference) {
         proposed.appendChild(el("small", { class: "comparison-kind" }, field.difference));
       }
-      if (field.label === "Album artist" && detail.album_artist_keeps) {
+      if (field.name === "album_artist" && detail.album_artist_keeps) {
         updateAlbumArtist = function () {
           var checked = function (name) {
             var control = fields.querySelector('input[data-keep="' + name + '"]');
@@ -490,10 +499,10 @@
       tr.appendChild(now);
       tr.appendChild(proposed);
       var keepCell = el("td");
-      if (field.changes && KEEP_FIELDS[field.label] && canDecide()) {
-        var box = el("input", { type: "checkbox", "data-keep": KEEP_FIELDS[field.label] });
+      if (field.changes && canDecide()) {
+        var box = el("input", { type: "checkbox", "data-keep": field.name });
         box.setAttribute("aria-label", "Keep the current " + field.label.toLowerCase());
-        if (field.date_proposed) {
+        if (field.name === "date" && field.date_proposed) {
           box.dataset.dateProposed = field.date_proposed;
           box.checked = Boolean(field.keep_checked);
           if (dates) {
@@ -520,7 +529,7 @@
       }
       if (canDecide()) {
         var keepName = el("label");
-        keepName.appendChild(el("input", { type: "checkbox", "data-keep": "filename" }));
+        keepName.appendChild(el("input", { type: "checkbox", "data-keep": detail.file_name.name }));
         keepName.append(" Keep current file name");
         fileName.appendChild(keepName);
       }

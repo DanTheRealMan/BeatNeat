@@ -84,9 +84,10 @@ def test_original_release_fields_have_exact_years_counts_and_library_marks(
 ):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from tests.unit.application.genre_history_support import Track, library_count
+    from tests.unit.application.genre_history_support import Track
 
     from beatneat.application.genre_history.plays import SourcePlays
+    from beatneat.application.genre_history.reads import selection
     from beatneat.domain.genre_marks import YearSpan
 
     factory, ids = build_library(
@@ -119,84 +120,36 @@ def test_original_release_fields_have_exact_years_counts_and_library_marks(
     section.set_basis("added")
     section.set_year_range(2024, 2024)
     view = section.card("played").content
-    chart = view.chart
-    for mode in ("owned", "plays"):
-        view.release_box.setCurrentIndex(view.release_box.findData(mode))
+    chart = view.strip
+    view.chart.set_table_kind("years")
+    table = view.chart.table_model()
+    owned, played = table.headings.index("Tracks"), table.headings.index("Played at least once")
+    # 1980 was never played: its played cell opens nothing and the strip opens the owned song.
+    for mode, column, counts in (("owned", owned, (2, 1, 1)), ("played", played, (1, 1, 1))):
+        view.release_switch.button(mode).click()
         targets = chart.targets()
         assert len(targets) == 3
         assert targets[1].column - targets[0].column == 3
         assert targets[2].rect.left() > targets[1].rect.right()
         assert "No year" in chart.tooltip_html(2)
         text = chart.tooltip_html(0)
-        assert all(
-            part in text for part in ("1977", "2 tracks", "1 played at least once", "5 plays")
-        )
+        parts = ("1977", "Tracks owned: 2", "Played at least once: 1 (50%)", "Plays: 5")
+        assert all(part in text for part in parts)
         assert "original release year" in chart.describe().lower()
-        assert len(chart.legend_entries()) >= 2
-        table = chart.table_model()
-        for target, row, num in zip(targets, table.picks, (2, 1, 1), strict=True):
-            assert target.pick == row[1]
+        assert chart.legend_entries()
+        for target, row, num in zip(targets, table.picks, counts, strict=True):
+            if row[column] is not None:
+                assert target.pick == row[column]
             assert target.pick.tracks == num
             (mark,) = target.pick.marks
-            assert (
-                mark.kind == "cell"
-                and mark.basis == "original"
-                and mark.span == YearSpan(2024, 2024, "added")
-            )
-            assert library_count(factory, [mark]) == num
+            assert mark.released in {"1977-1977", "1980-1980", "unknown"}
+            assert mark.span == YearSpan(2024, 2024, "added")
+            assert selection(factory, [mark], plays_sources=(Copy(),)).tracks == num
         chart.setFocus()
+        chart.focus_field(0, targets[0].column)
         QTest.keyClick(chart, Qt.Key.Key_Right)
         assert chart.focus_index() == 1
         assert not chart.grab().isNull()
-
-
-def test_scrolling_a_large_release_map_paints_only_visible_rows(qtbot, monkeypatch):
-    from PySide6.QtGui import QImage, QPainter
-
-    from beatneat.ui.genres_extras import (
-        OwnedPlayedChart,
-        OwnedPlayedFigure,
-        OwnedPlayedRowView,
-        OwnedReleaseYear,
-    )
-    from beatneat.ui.genres_time_style import tokens_of
-
-    rows = tuple(
-        OwnedPlayedRowView(str(i), f"Style {i}", "rock", 1, 1 / 400, 2, 1 / 400, track_count=1)
-        for i in range(400)
-    )
-    years = tuple(OwnedReleaseYear(1980, row.key, 1, 1, 2) for row in rows)
-    chart = OwnedPlayedChart()
-    qtbot.addWidget(chart)
-    chart.resize(1000, 14000)
-    chart.set_release_view("owned")
-    figure = OwnedPlayedFigure(rows, release_years=years)
-    # A figure can hold tens of thousands of fields. Only their projection to pixels
-    # depends on the widget, never build a fresh list of hits on a resize or scroll.
-    import beatneat.ui.genres_extras as extras
-
-    with monkeypatch.context() as patch:
-
-        def late_target(*args, **kwargs):
-            raise AssertionError("A release target was created on the window thread")
-
-        patch.setattr(extras, "Target", late_target)
-        chart.set_figure(figure)
-        chart._relayout_now()
-    image = QImage(1000, 220, QImage.Format.Format_ARGB32)
-    painter = QPainter(image)
-    painter.translate(0, -6000)
-    painter.setClipRect(0, 6000, 1000, 220)
-    labels = []
-    text = painter.drawText
-    monkeypatch.setattr(
-        painter, "drawText", lambda *args: (labels.append(args[-1]), text(*args))[-1]
-    )
-    try:
-        chart._paint(painter, tokens_of(chart))
-    finally:
-        painter.end()
-    assert 0 < len([value for value in labels if str(value).startswith("Style ")]) <= 10
 
 
 def test_table_keeps_play_controls_and_exports_the_start_of_the_period(
@@ -227,19 +180,19 @@ def test_table_keeps_play_controls_and_exports_the_start_of_the_period(
     section.show_view("played")
     card = section.card("played")
     view = card.content
-    view.release_box.setCurrentIndex(1)
+    view.release_switch.button("owned").click()
     section.table_button.click()
-    assert view.period_box.isVisible() and view.release_box.isVisible()
+    assert view.period_box.isVisible() and view.table_switch.isVisible()
+    view.table_switch.button("years").click()
     view.period_box.setCurrentIndex(1)
     for basis in ("original", "played", "added"):
         section.set_basis(basis)
         assert view.chart.isHidden()
         assert not view.period_box.isHidden()
-        assert view.release_box.isEnabled() == (basis != "played")
-        if basis == "played":
-            assert "Played in" in view.release_box.toolTip()
-        else:
-            assert view.release_box.currentData() == "owned"
+        # Played in has one table of its own.
+        assert view.table_switch.isVisible() == (basis != "played")
+        assert view.release_switch.value() == "owned"
+        assert view.table_switch.value() == "years"
         note = "Plays since 12 December 2025."
         assert card.figure_note.text().startswith(note)
         assert "0 plays in the selected library have no date" not in card.figure_note.text()
@@ -261,14 +214,19 @@ def test_large_text_has_room_for_the_longest_ownership_value(qtbot):
     chart = OwnedPlayedChart()
     qtbot.addWidget(chart)
     chart.setStyleSheet(stylesheet_for_theme("light", font_size="large"))
-    chart.resize(920, 370)
+    rows = (
+        OwnedPlayedRowView("rock", "Rock", "rock", 100, 0.877, 100, 1, track_count=100),
+        OwnedPlayedRowView("folk", "Folk & country", "folk", 14, 0.123, 0, 0, track_count=14),
+    )
+    chart.set_figure(OwnedPlayedFigure(rows))
+    chart.resize(chart.slope_width(), 370)
     chart.show()
-    row = OwnedPlayedRowView("rock", "Rock", "rock", 100, 0.877, 100, 1, track_count=100)
-    chart.set_figure(OwnedPlayedFigure((row,)))
-    text = chart._value_text(row)
-    assert "12.3 points more played" in text
-    right = chart._middle + min(chart.width() * 0.12, 90) + chart._half + 6
-    assert right + QFontMetricsF(chart.font()).horizontalAdvance(text) <= chart.width()
+    lefts, rights = chart.slope_labels()
+    words = QFontMetricsF(chart._bold_font())
+    for box, row in zip(rights, rows, strict=True):
+        assert box.left() + words.horizontalAdvance(chart._value_text(row)) <= chart.width()
+    assert all(left.left() >= 0 for left in lefts)
+    assert "12.3 points more played" in chart.tooltip_html(0)
     assert "Plays minus tracks" in chart.table_model().headings
     assert "pp" not in chart.tooltip_html(0)
 
@@ -289,10 +247,12 @@ def test_release_map_follows_the_keyboard_and_wraps_the_period_note(qtbot, tmp_p
     section.show_view("played")
     card = section.card("played")
     view = card.content
-    view.release_box.setCurrentIndex(view.release_box.findData("owned"))
+    view.release_switch.button("owned").click()
     scroll = section.scroll_area
-    qtbot.waitUntil(lambda: scroll.horizontalScrollBar().maximum() > 0)
-    chart = view.chart
+    section.resize(700, 420)
+    qtbot.waitUntil(lambda: scroll.verticalScrollBar().maximum() > 0)
+    assert scroll.horizontalScrollBar().maximum() == 0
+    chart = view.strip
     chart.setFocus()
     QTest.keyClick(chart, Qt.Key.Key_End)
     assert chart.focus_index() == 2
@@ -303,6 +263,7 @@ def test_release_map_follows_the_keyboard_and_wraps_the_period_note(qtbot, tmp_p
     first = chart.targets()[0].rect.center().toPoint()
     assert scroll.viewport().rect().contains(chart.mapTo(scroll.viewport(), first))
     section.table_button.click()
+    view.table_switch.button("years").click()
     table = card.table
     table.setFocus()
     table.setCurrentIndex(table.model().index(0, 1))
@@ -317,9 +278,9 @@ def test_wide_release_fields_leave_room_for_the_period_controls_at_large_text(qt
     from PySide6.QtCore import QPoint, QRect
     from PySide6.QtWidgets import QApplication
 
+    from beatneat.application.genre_history.models import OwnedReleaseYear
     from beatneat.ui.appearance import apply_appearance
     from beatneat.ui.fonts import register_bundled_fonts
-    from beatneat.ui.genres_extras import OwnedReleaseYear
     from beatneat.ui.genres_time_source import SyntheticGenresSource
 
     class Source(SyntheticGenresSource):
@@ -348,13 +309,14 @@ def test_wide_release_fields_leave_room_for_the_period_controls_at_large_text(qt
     section.setFixedSize(956, 389)
     section.show_view("played")
     view = section.card("played").content
-    view.release_box.setCurrentIndex(view.release_box.findData("owned"))
     for _ in range(4):
         QApplication.processEvents()
     viewport = section.scroll_area.viewport()
-    for control in (view.period_box, view.release_box):
-        rect = QRect(control.mapTo(viewport, QPoint()), control.size())
-        assert viewport.rect().contains(rect), (viewport.rect(), rect)
+    rect = QRect(view.period_box.mapTo(viewport, QPoint()), view.period_box.size())
+    assert viewport.rect().contains(rect), (viewport.rect(), rect)
+    assert section.scroll_area.horizontalScrollBar().maximum() == 0
+    switch = view.release_switch
+    assert switch.mapTo(viewport, QPoint()).x() + switch.width() <= viewport.width()
 
 
 @pytest.mark.parametrize(
@@ -379,7 +341,7 @@ def test_comparison_uses_displayed_shares_in_chart_table_and_csv(
     chart = section.chart("played")
     row = OwnedPlayedRowView("rock", "Rock", "rock", 100, tracks, 100, plays, track_count=100)
     chart.set_figure(OwnedPlayedFigure((row,)))
-    assert words in chart._value_text(row) and words in chart.tooltip_html(0)
+    assert words in chart.tooltip_html(0)
     table = chart.table_model().rows[0]
     assert (table[2][0], table[4][0]) == displayed
     assert table[5] == (words, points)

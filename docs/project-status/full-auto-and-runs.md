@@ -34,7 +34,11 @@
   preview. It shows any exact audio and companion moves before submitting the run. After a
   Pause, it previews only the tracks left and asks again about those paths. The same writer
   continues the saved run with the accepted preview. A changed companion or new destination
-  occupant requires a fresh preview.
+  occupant requires a fresh preview. When research finds a new destination for lyrics or a
+  picture, Full Auto shows the proposed paths and holds that song for a new confirmation.
+- **Cue sheets.** Full Auto keeps paths named in a local `.cue` file and paths beside a sheet
+  it cannot check. In-place tag changes can proceed. The [setting](../user-guide/full-auto.md)
+  stays on this computer.
 - **Preview binding.** The `preview_id` binds `truncated_frame_handling`,
   `full_auto_moderate_evidence`, `album_change_track_numbers`, `embed_artwork`, `plex_sync_mode`,
   `allow_web_artwork_in_full_auto`, `artwork_choices` (with `image_sha256` for reviewer files),

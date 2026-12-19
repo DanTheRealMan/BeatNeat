@@ -973,7 +973,7 @@ DETAILS: dict[str, SettingDetails] = {
     "github_credential_ref": SettingDetails(
         decides=(
             "Where BeatNeat finds the optional GitHub token its update checks send: a "
-            "keyring reference such as `keyring:mp3-cleaner/github`, never the token itself; "
+            "keyring reference such as `keyring:beatneat/github`, never the token itself; "
             "the token is kept in the Windows Credential Manager. An anonymous check sees the "
             "releases of a public repository at GitHub's anonymous rate limit. A token raises "
             "that limit, and it is needed when GitHub does not show the repository without "
@@ -1013,15 +1013,15 @@ DETAILS: dict[str, SettingDetails] = {
                 "that name their cause in the status line, the CLI and Update status, and are "
                 "retried with the update-check backoff; a configured token is never replaced "
                 "by an anonymous check. Change… on the row asks for the token in a hidden "
-                "field, stores it and fills in `keyring:mp3-cleaner/github` when the field is "
+                "field, stores it and fills in `keyring:beatneat/github` when the field is "
                 "empty; save settings to use it. From a terminal: `uv run keyring set "
-                "mp3-cleaner github`, then set the reference with changing Settings.",
+                "beatneat github`, then set the reference with changing Settings.",
             ),
             level(
                 "Anything else",
                 "Refused when the settings are saved, and by Change… with the same rule: "
                 "a reference must have the form `keyring:<service>/<name>`, so "
-                "`keyring:mp3-cleaner` alone is refused. Enter a token only in the Change… "
+                "`keyring:beatneat` alone is refused. Enter a token only in the Change… "
                 "prompt. The save status explains an invalid reference.",
             ),
         ),

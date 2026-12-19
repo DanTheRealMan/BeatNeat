@@ -155,6 +155,8 @@ def overnight_suggestions(
     bind = session_factory.kw.get("bind")
 
     def read() -> int:
+        from beatneat.db.tempo_key_batch_repository import STILL_SUGGESTS
+
         with session_factory() as session:
             return int(
                 session.execute(
@@ -164,7 +166,7 @@ def overnight_suggestions(
                         "AND inventory.size_bytes = track.size_bytes "
                         "AND inventory.modified_time_ns = track.modified_time_ns "
                         "AND inventory.status <> 'unavailable' "
-                        "WHERE track.run_id = :run AND track.has_suggestion = 1"
+                        f"WHERE track.run_id = :run AND {STILL_SUGGESTS}"  # nosec B608
                     ),
                     {"run": run_id},
                 ).scalar_one()

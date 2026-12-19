@@ -1888,7 +1888,7 @@ class TagHistory:
         with self._session_factory() as session:
             for start in range(0, len(paths), _BATCH):
                 batch = paths[start : start + _BATCH]
-                for path, sequence, decision, reason, origin in session.execute(
+                for path, sequence, decision_kind, reason, origin in session.execute(
                     select(
                         ReviewDecisionModel.path,
                         ReviewDecisionModel.sequence,
@@ -1904,7 +1904,7 @@ class TagHistory:
                     if previous is None or int(sequence) > previous[0]:
                         latest[str(path)] = (
                             int(sequence),
-                            str(decision),
+                            str(decision_kind),
                             reason,
                             None if origin is None else str(origin),
                         )

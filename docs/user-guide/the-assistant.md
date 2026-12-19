@@ -53,7 +53,7 @@ then the panel shows the one step that is missing:
    The model must support tool calls (function calling) to read the Library.
 2. **Store your key** with **Store key…** (in the panel, or **Change…** on the **Assistant key** row in
    Settings): the key is asked for with hidden typing and kept in the Windows Credential Manager
-   (`keyring:mp3-cleaner/assistant-claude` or `…/assistant-openai-compatible`). It is sent only to
+   (`keyring:beatneat/assistant-claude` or `…/assistant-openai-compatible`). It is sent only to
    that provider, and never shown again, saved in settings, logged or exported in a settings
    profile. **Remove key** removes it after a confirmation.
 3. **Confirm what is sent**: the panel names the provider and its address and lists what each

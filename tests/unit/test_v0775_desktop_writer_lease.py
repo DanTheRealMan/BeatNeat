@@ -1015,10 +1015,11 @@ def test_a_servers_heartbeat_still_takes_a_freed_lease(tmp_path: Path) -> None:
 def test_a_desktop_that_loses_its_lease_turns_read_only_and_recovers_when_it_retakes_it(
     tmp_path: Path,
 ) -> None:
-    """A desktop asleep past the 90-second lease: a server took over; the desktop writes nothing."""
+    """An older desktop's lease expired while it slept. It must detect the takeover."""
 
     clock = {"now": datetime(2026, 10, 18, 12, tzinfo=UTC)}
     pair = _pair(tmp_path, now=lambda: clock["now"])
+    pair.desktop_lease.holder = pair.desktop_lease.holder.rsplit(".p", 1)[0]
     pair.server = WriterLease(
         pair.server_engine, kind=SERVER_KIND, now=lambda: clock["now"], heartbeat_seconds=3600
     )

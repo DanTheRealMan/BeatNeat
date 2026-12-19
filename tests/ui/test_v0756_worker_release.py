@@ -224,14 +224,14 @@ def test_the_hanging_uat_test_destroys_its_workers_on_their_threads(
     original = main_window_module.ArtworkMutationWorker.run
     original_start = thread_lifetime.start_worker
 
-    def start(thread: QThread, worker: QObject, slot: str = "run") -> None:
+    def start(thread: QThread, worker: QObject, slot: str = "run", *, asked: bool = True) -> None:
         # 0.7.95: the hooks connect on the GUI thread, where the job connects everything. A
         # connect made on the worker thread with the GIL held waited for a signal-slot lock the
         # GUI thread held while it waited for the GIL (the c-i qt-2 hang of the v0.7.94 runs).
         if isinstance(worker, main_window_module.ArtworkMutationWorker):
             _record_destruction(worker, destroyed_on)
             thread.finished.connect(_preempted_finish, Qt.ConnectionType.DirectConnection)
-        original_start(thread, worker, slot)
+        original_start(thread, worker, slot, asked=asked)
 
     def run(self: main_window_module.ArtworkMutationWorker) -> None:
         original(self)

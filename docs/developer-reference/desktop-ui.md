@@ -1004,6 +1004,21 @@ the engine from a GUI timer.
     read that the page itself doesn't wait for. The journal's tables keep the rows they show
     when a read finds the same ones (`HistoryController._fill_table` compares what the rows are
     built from, with Windows' time zone and time format).
+- 0.8.69, Activity's rows follow changes made elsewhere (`ActivityController.look`): the
+  automation server writes to the same database for an AI app or a script. Each visit, and every
+  `LOOK_SECONDS` (5 s, or 20 times as long as the last read of the rows took) while the page is
+  open, a worker asks `application/activity_changes.newest_numbers`: the newest `sequence` of
+  every journal and a short question for each other table behind the rows, 2 ms at 57,000 and at
+  300,000 songs. `still_waiting` asks about the approvals the page shows as waiting. Only a
+  different answer reads the rows again, and rows that come back the same are not built again.
+  New rows are put into the list in place (`ActivityWorkspace._update_rows`): the others keep
+  their widgets, the keyboard focus and their place on the screen, and open rows stay open with
+  their details read again. From the ninth new row on the list is built anew a few rows at a time,
+  as on a visit; the first row in view and the keyboard focus come back as soon as their rows
+  are built (`_hold_view`), never by building the rest at once. Nothing is replaced under an open menu or question. A new table behind the rows must be a journal with a running `sequence` or be listed
+  in `OTHER_TABLES` (`tests/unit/application/test_v0869_activity_changes.py` asks SQLite which
+  tables are read). The look runs on a `TaskRunner(asked=False)`, so it doesn't count as the
+  user's activity (`gui_yield.desktop_quiet_for`), which Review's maintenance waits for.
   - 0.8.35 (part QB), the Tools audits: every loop of the artist-name model
     (`application/artist_names`: the library, research and alias reads, `build_model`, the
     summary), the release-ID write index and written files (`release_id_audit`), the comment
@@ -1533,8 +1548,9 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
   - `state` is `read_only` whenever the lease is not held (also after a lost lease); `refusal()`
     is the user-facing reason; `check_change()` first `acquire()`s a free lease (for changes that
     do not start with a database write); listeners are called from any thread.
-- `WriterLease(acquire_in_background=False)`: the heartbeat only renews a held lease; the guard
-  still retries at most every `_RETRY_SECONDS` (10 s). The servers keep the default.
+- With `WriterLease(acquire_in_background=False)`, the heartbeat renews a held lease or
+  refreshes the other holder's status for the read-only chip. Only a change tries to take
+  writing, at most every `_RETRY_SECONDS` (10 s). The servers keep the default.
 - `writer_lease.live_holder(path)` reads the lease row through `mode=ro` + `query_only` with the
   same staleness and dead-process rules (`None` when there is no readable lease).
   `WriterLease.other_holder_record` carries the holder's kind, pid and id.

@@ -334,13 +334,10 @@ def read_ebml_header(data: bytes) -> tuple[str, int, int, int]:
     return doc_type, read_version, max_id, max_size
 
 
-def read_layout(stream: BinaryIO, file_size: int, *, quick: bool = False) -> Layout:
-    """Walk the EBML header and every top-level element of the Segment (bounded).
-
-    ``quick`` (a Library scan's read) stops at the first Cluster and adds the elements the
-    SeekHead names after it (Tags and Attachments that mkvmerge stores at the end), so a file
-    costs a few reads whatever its length. Writers always walk the whole Segment.
-    """
+def read_segment_header(
+    stream: BinaryIO, file_size: int
+) -> tuple[str, HeaderReader, Element, Element, int]:
+    """Read through the Segment header. Only read_layout checks that its payload fits."""
 
     if file_size < 8:
         raise NotMatroskaError("The file is too small for a Matroska header.")
@@ -371,6 +368,19 @@ def read_layout(stream: BinaryIO, file_size: int, *, quick: bool = False) -> Lay
         if segment.id != VOID_ID or segment.size is None:
             raise MatroskaStructureError("The EBML header is not followed by a Segment.")
         position = segment.end
+    return doc_type, reader, header, segment, bytes_read
+
+
+def read_layout(stream: BinaryIO, file_size: int, *, quick: bool = False) -> Layout:
+    """Walk the EBML header and every top-level element of the Segment (bounded).
+
+    ``quick`` (a Library scan's read) stops at the first Cluster and adds the elements the
+    SeekHead names after it (Tags and Attachments that mkvmerge stores at the end), so a file
+    costs a few reads whatever its length. Writers always walk the whole Segment.
+    """
+
+    doc_type, reader, header, segment, bytes_read = read_segment_header(stream, file_size)
+    max_id, max_size = reader.max_id, reader.max_size
     unknown = segment.size is None
     segment_end = file_size if segment.size is None else segment.end
     if segment_end > file_size:

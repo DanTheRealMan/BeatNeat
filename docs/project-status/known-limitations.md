@@ -117,6 +117,9 @@ An ordinary database backup covers the main database alone.
 9. The Settings rows are still built by the former tab constructors, controller-owned, and moved
    into their groups by the layout table; the per-row descriptions of the design system's setting
    row (a caption under each name) are not written yet.
+10. On Windows, choose an install folder whose full path has at most 120 characters. Windows can't load
+    some of BeatNeat's files from a deeper one, and setup then goes back to the version before. The
+    suggested folder is far shorter.
 
 ## Deliberate scope limits
 
@@ -231,6 +234,17 @@ An ordinary database backup covers the main database alone.
     removal carries the file's Plex user data and playlist entries to its readable copy but not its
     file rating and play-count frames (the unreadable file's own frames stay in managed recovery
     with it).
+16. Find songs to trim:
+    - A radio recording as long as its song is found only with a clean copy in the library. Without
+      one it is left alone, even when it starts with another song.
+    - Trimming can't bring back a part of the song that a recording lacks. Only a clean copy has it.
+    - Without a clean copy, another song at an edge is found only when a short pause parts the two
+      songs. A crossfade then goes unnoticed.
+    - Speech at an edge can be a spoken intro, so a recording with the presenter talking there can be
+      missed.
+    - A song whose name has a word such as silence, silent or pause is left alone when an end is
+      silent.
+    - M4A, Ogg, Opus and WMA files are not looked at.
 
 ## Identification and research
 
@@ -435,8 +449,9 @@ drops, check the original request in Activity before starting a new one.
    finishes its track.
 5. Restart resumes belong to the background API server; outage resumes (storage or Plex) run in
    any server that holds the writer lease, the API server or an MCP server; a one-shot
-   `automation call` never resumes runs. Lanes are kept per server process, so a one-shot
-   `automation call` in another process is not held back by them; an operation whose arguments name
+   `automation call` never resumes runs on its own. Lanes are kept per server process.
+   [Terminal calls](../automation/servers-clients-and-runs.md#terminal-calls) sent to the
+   API writer share its lanes. An operation whose arguments name
    no files (an Undo by operation id, `duplicates.auto_deduplicate.execute`, an album-cohort cover,
    `library.provider_retries.run_due` without `paths`) counts as every file and blocks the other
    lane.
@@ -558,6 +573,15 @@ drops, check the original request in Activity before starting a new one.
     by keeping the folder as shown closes the conflict without an Undo. This is the
     only choice when a required backup is missing or damaged. Returning to the
     earlier state saves the displaced file for Undo.
+21. After an interrupted repair, a song that you rename or delete before the next start can come back
+    under its old name in two rare cases (0.9.1). Nothing is lost; delete the copy you don't want.
+    - BeatNeat stopped between putting the new file in place and giving the hidden original its second
+      name.
+    - Another program held the new file open and kept the library locked at the same moment.
+22. Review's Apply doesn't notice when another program put a different recording in a song's place after
+    you approved it. The approved tags then go onto the new recording. Undo takes them off again.
+    - Scan the folder after you replaced songs, before you apply: the scan ends the approval.
+    - Full Auto refuses a song that changed since its scan.
 
 ## Artwork limits
 
@@ -893,6 +917,10 @@ move can lose plays.
     late, when the folder was gone). BeatNeat then scans the folder's parent once, inside
     the mapped folder; a folder directly in the mapped folder gets no such scan, and its
     change waits until Kodi lists the file.
+12. **Tools > JRiver playlists** and **Tools > Kodi library** start after the preview without one
+    more question. **Repair…** changes JRiver's playlists and has an Undo. Kodi's **Clean the
+    library** removes songs with their ratings and plays and has none. Read the preview first.
+    Neither changes a music file. A confirmation is planned for the next version.
 
 ## Library audit limits
 

@@ -19,13 +19,16 @@ from typing import Any, Final, cast
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.genre_history import reads
+from beatneat.application.genre_history.families import sql_genre_family
 from beatneat.application.genre_history.models import (
     REST_KEY,
     ArtistEvolution,
+    ArtistFingerprint,
     ArtistFingerprints,
     FactGrid,
     GenreFamily,
     GenreOverview,
+    MusicMatches,
     OwnedPlayed,
     PlayPeriod,
     PlaysSourceInfo,
@@ -38,32 +41,43 @@ from beatneat.application.genre_history.mood_map import MoodMapFigure
 from beatneat.application.genre_history.played_years import PlayedByYear
 from beatneat.application.genre_history.plays import unread_note
 from beatneat.domain.analytics import AnalyticsFilters
+from beatneat.domain.genre_fingerprints import FingerprintPin
 from beatneat.domain.genre_marks import (
     NO_GENRE_FAMILY,
     OTHER_FAMILY,
-    UNKNOWN_PERIOD,
     GenreMark,
     Grain,
     YearSpan,
+    figure_mark,
+    released_text,
 )
-from beatneat.domain.mood_map import MoodAxis, MoodBox
+from beatneat.domain.mood_map import MoodAcross, MoodAxis, MoodBox
 from beatneat.ui.genre_key_wheel import KeyWheelFigure
 from beatneat.ui.genres_extras import (
+    NEUTRAL_FAMILIES,
     FactCellView,
     FactGridFigure,
-    FingerprintsFigure,
-    FingerprintView,
-    OwnedPlayedFigure,
-    OwnedPlayedRowView,
     PlayedByYearFigure,
     PlayedYearRowView,
     PlaysControl,
-    prepare_fingerprints,
+)
+from beatneat.ui.genres_fingerprints import (
+    ARTISTS_SHOWN,
+    FingerprintsFigure,
+    FingerprintView,
+)
+from beatneat.ui.genres_music_search import MATCHES_SHOWN, MusicChoice, MusicChoices
+from beatneat.ui.genres_release_strip import (
+    OwnedPlayedFigure,
+    OwnedPlayedRowView,
+    ReleaseTotals,
+    release_pick,
 )
 from beatneat.ui.genres_time_charts import Pick
 from beatneat.ui.genres_time_models import (
     COLOURED_FAMILIES,
     OTHER_KEY,
+    OTHER_TOO_LONG,
     PLACEMENT_OF_SOURCE,
     PLACEMENTS,
     ArtistChoice,
@@ -83,16 +97,17 @@ from beatneat.ui.genres_time_models import (
     counted_text,
     filter_note,
     period_label,
+    short_name,
 )
 from beatneat.ui.genres_time_source import TimelineQuery
 
 type Drill = dict[str, Any]
 type Factory = sessionmaker[Session]
 
-# The families that never take a colour (their words still name them).
-NEUTRAL_FAMILIES: Final = frozenset({NO_GENRE_FAMILY, OTHER_FAMILY})
 ARTIST_SUGGESTIONS: Final = 2000
 ARTIST_SEARCH: Final = 40
+# The fingerprints read at once: Show more adds them a board at a time.
+FINGERPRINTS_READ: Final = 4 * ARTISTS_SHOWN
 # The deepest level the swarm names; a genre the tree does not reach is drawn as "deeper".
 UNREACHED_DEPTH: Final = 3
 
@@ -121,7 +136,7 @@ def _whole_mark(cells: Mapping[str, Any], span: YearSpan | None) -> GenreMark | 
     chosen = next((mark for mark in marks if mark.kind == "cell"), None)
     if chosen is None:
         return None
-    return replace(
+    return figure_mark(
         chosen,
         kind="family" if chosen.family is not None else "genre",
         grain=None,
@@ -186,7 +201,7 @@ def timeline_from(
     programs = {info.source: info.label for info in series.plays_sources}
     rows: list[GenreSeries] = []
     for key in series.keys:
-        label = series.labels.get(key, key)
+        label = short_name(series.labels.get(key, key))
         own = cells.get(key, {})
         values = [0.0] * len(periods)
         tracks = [0] * len(periods)
@@ -222,12 +237,11 @@ def timeline_from(
             )
         else:
             family, depth = (genre_families or {}).get(key, (series.family or "", 1))
-            whole = (
-                None
-                if other
-                else _whole_mark(own, span)
-                or GenreMark("genre", genre=key, counting=series.counting, **ranged)
-            )
+            # A missing mark cannot be rebuilt with fewer rules. Only an unknown-year
+            # series may have no visible cells to take a whole mark from.
+            whole = None if other else _whole_mark(own, span)
+            if not other and not own:
+                whole = figure_mark("genre", genre=key, counting=series.counting, **ranged)
         rows.append(
             GenreSeries(
                 OTHER_KEY if other else key,
@@ -247,6 +261,10 @@ def timeline_from(
         )
     totals = tuple(float(series.period_totals.get(key, 0.0)) for key in series.periods)
     note = series.note
+    if series.level == "genre" and any(
+        cell.key == REST_KEY and cell.mark is None for cell in series.cells
+    ):
+        note = f"{note} {OTHER_TOO_LONG}".strip()
     # Under Played in the plays without a date are the figure's note (not tracks of no year).
     if series.unknown_tracks and series.basis != "played":
         unknown = counted_text(series.unknown_tracks, "tracks")
@@ -273,12 +291,12 @@ def every_from(overview: GenreOverview, measure: str) -> EveryGenre:
     genres = tuple(
         GenreCount(
             row.genre,
-            row.label,
+            short_name(row.label),
             row.family,
             UNREACHED_DEPTH if row.depth is None else min(row.depth, UNREACHED_DEPTH),
             float(row.tracks),
             row.tracks,
-            mark_drill(row.mark, row.label),
+            mark_drill(row.mark, short_name(row.label)),
             row.mark,
         )
         for row in overview.rows
@@ -315,9 +333,15 @@ def names_from(overview: GenreOverview, families: Sequence[GenreFamily] = ()) ->
             spellings[family] = spellings.get(family, 0) + 1
         if placement == "none":
             counts_in = labels.get(name.families[0], "Other") if name.families else "Other"
+            label = short_name(name.text)
             loose.append(
                 LooseName(
-                    name.text, name.tracks, counts_in, name.mark, mark_drill(name.mark, name.text)
+                    label,
+                    name.tracks,
+                    counts_in,
+                    name.mark,
+                    mark_drill(name.mark, label),
+                    name.text,
                 )
             )
     loose.sort(key=lambda item: (-item.tracks, item.text.casefold()))
@@ -427,25 +451,68 @@ def fact_from(grid: FactGrid) -> FactGridFigure:
     return FactGridFigure(*fields)
 
 
+def _fingerprint_view(item: ArtistFingerprint) -> FingerprintView:
+    return FingerprintView(
+        item.artist.key,
+        item.artist.name,
+        item.artist.tracks,
+        _mix(item.families),
+        tuple((share.label, float(share.share)) for share in item.genres),
+        item.artist.mark,
+        mark_drill(item.artist.mark, item.artist.name),
+        item.spoke_shares,
+        item.outside_share,
+        item.family_shares,
+        item.shape,
+        item.kind,
+        item.by,
+        item.song.title if item.song is not None else "",
+        item.song_spokes,
+        item.song_families,
+    )
+
+
 def fingerprints_from(found: ArtistFingerprints) -> FingerprintsFigure:
-    return prepare_fingerprints(
+    return FingerprintsFigure(
+        tuple(_fingerprint_view(item) for item in found.artists),
+        colour_order(found.families),
+        found.spokes,
+        {family.family_id: family.label for family in found.families},
+        found.wheel_families,
+        tuple(_fingerprint_view(item) for item in found.pinned),
+    )
+
+
+def music_from(found: MusicMatches) -> MusicChoices:
+    """A search's answers with what choosing each pins."""
+
+    def tracks(count: int) -> str:
+        return f"{count:,} {'track' if count == 1 else 'tracks'}"
+
+    return MusicChoices(
         tuple(
-            FingerprintView(
-                item.artist.key,
-                item.artist.name,
-                item.artist.tracks,
-                _mix(item.families),
-                tuple((share.label, float(share.share)) for share in item.genres),
-                item.artist.mark,
-                mark_drill(item.artist.mark, item.artist.name),
-                item.spoke_shares,
-                item.outside_share,
+            MusicChoice(
+                FingerprintPin("artist", item.name, item.name), item.name, "", tracks(item.tracks)
             )
             for item in found.artists
         ),
-        colour_order(found.families),
-        {family.family_id: family.label for family in found.families},
-        found.spokes,
+        tuple(
+            MusicChoice(
+                FingerprintPin("album", item.key, item.title, item.artist),
+                item.title,
+                item.artist,
+                tracks(item.tracks),
+            )
+            for item in found.albums
+        ),
+        tuple(
+            MusicChoice(
+                FingerprintPin("song", str(item.track_id), item.title, item.artist),
+                item.title,
+                " · ".join(part for part in (item.artist, item.album) if part),
+            )
+            for item in found.songs
+        ),
     )
 
 
@@ -463,54 +530,44 @@ def _unread_labels(sources: Sequence[PlaysSourceInfo]) -> tuple[str, ...]:
     return tuple(source.label for source in sources if source.unreadable)
 
 
-def _release_picks(found: OwnedPlayed) -> dict[tuple[int | None, str], Pick]:
-    """Prepare each field's exact Library opening on the worker."""
-    rows = {row.key: row for row in found.rows}
+def _release_picks(
+    found: OwnedPlayed, rows: Sequence[OwnedPlayedRowView], *, played: bool
+) -> dict[tuple[int | None, str], Pick]:
+    """Each release year's exact Library opening, prepared on the worker: every owned song, or
+    (``played``) the songs played at least once."""
+
+    by_key = {row.key: row for row in rows}
     result: dict[tuple[int | None, str], Pick] = {}
     for item in found.release_years:
-        row = rows[item.key]
-        whole = row.mark
-        period = str(item.year) if item.year is not None else UNKNOWN_PERIOD
-        mark = replace(
-            whole,
-            kind="cell",
-            grain="year",
-            period=period,
-            basis="original",
-            range_basis=whole.basis
-            if whole.year_from is not None and whole.basis != "original"
-            else None,
-        )
-        label = f"{row.label}, {item.year if item.year is not None else 'No year'}"
-        result[item.year, item.key] = Pick(
-            ("release_year", period, item.key),
-            label,
+        if played and not item.played_tracks:
+            continue
+        totals = ReleaseTotals(
             item.track_count,
-            mark_drill(mark, label),
-            marks=(mark,),
-            detail=f"{item.played_tracks:,} played at least once · {item.plays:,.1f} plays",
-            played_ids=item._played_ids,
+            item.played_tracks,
+            item.plays,
+            tuple(artist.name for artist in item.most_played),
+            item._played_ids,
         )
+        released = released_text(item.year, item.year)
+        pick = release_pick(by_key[item.key], released, totals, played=played)
+        if pick is not None:
+            result[item.year, item.key] = pick
     return result
 
 
-def owned_from(found: OwnedPlayed) -> OwnedPlayedFigure:
-    if _unreadable(found.sources):
-        return OwnedPlayedFigure(
-            (),
-            tuple((s.label, s.plays, s.tracks, s.note) for s in found.sources),
-            found.combine,
-            colour_order(found.families),
-            found.note or unread_note(found.sources),
-            unreadable=True,
-            unreadable_sources=_unread_labels(found.sources),
-        )
+def _style_family(key: str) -> str:
+    """The family a style wears the colour of."""
+
+    return key if key in NEUTRAL_FAMILIES else sql_genre_family(key) or OTHER_FAMILY
+
+
+def _owned_rows(found: OwnedPlayed) -> tuple[OwnedPlayedRowView, ...]:
     labels = {source.source: source.label for source in found.sources}
-    rows = tuple(
+    return tuple(
         OwnedPlayedRowView(
             row.key,
-            row.label,
-            row.key if found.level == "family" else (found.family or ""),
+            short_name(row.label),
+            row.key if found.level == "family" else _style_family(row.key),
             float(row.tracks),
             float(row.track_share),
             float(row.plays),
@@ -521,13 +578,32 @@ def owned_from(found: OwnedPlayed) -> OwnedPlayedFigure:
             ),
             row.track_count,
             row.mark,
-            mark_drill(row.mark, row.label),
+            mark_drill(row.mark, short_name(row.label)),
             row.played_tracks,
             row._played_ids,
+            row.played_mark,
+            row.most_played,
         )
         for row in found.rows
     )
+
+
+def owned_from(found: OwnedPlayed, families: OwnedPlayed | None = None) -> OwnedPlayedFigure:
+    """The view's figure. ``families``: the same songs by family when ``found`` counts styles
+    (the slope chart keeps the families)."""
+
+    if _unreadable(found.sources):
+        return OwnedPlayedFigure(
+            (),
+            tuple((s.label, s.plays, s.tracks, s.note) for s in found.sources),
+            found.combine,
+            colour_order(found.families),
+            found.note or unread_note(found.sources),
+            unreadable=True,
+            unreadable_sources=_unread_labels(found.sources),
+        )
     sources = tuple((s.label, s.plays, s.tracks, s.note) for s in found.sources)
+    rows = _owned_rows(found)
     note = found.note or plays_note(found.sources, found.combine)
     if found.track_count:
         note += (
@@ -542,7 +618,9 @@ def owned_from(found: OwnedPlayed) -> OwnedPlayedFigure:
         colour_order(found.families),
         note.strip(),
         release_years=found.release_years,
-        release_picks=_release_picks(found),
+        release_picks=_release_picks(found, rows, played=False),
+        played_picks=_release_picks(found, rows, played=True),
+        families_rows=() if families is None else _owned_rows(families),
         period_note=found.period_note,
     )
 
@@ -589,19 +667,21 @@ def years_from(found: PlayedByYear) -> PlayedByYearFigure:
             unreadable=True,
             unreadable_sources=_unread_labels(found.sources),
         )
-    labels = {row.key: row.label for row in found.rows}
+    labels = {row.key: short_name(row.label) for row in found.rows}
     rows = tuple(
         PlayedYearRowView(
             row.key,
-            row.label,
+            labels[row.key],
             row.key if found.level == "family" else (found.family or ""),
             float(row.track_share),
             row.track_count,
             float(row.undated),
             row.mark,
-            mark_drill(row.mark, row.label),
+            mark_drill(row.mark, labels[row.key]),
             row.undated_mark,
-            played_drill(row.undated_mark, f"{row.label}, plays without a date", row.undated_ids),
+            played_drill(
+                row.undated_mark, f"{labels[row.key]}, plays without a date", row.undated_ids
+            ),
             len(row.undated_ids),
         )
         for row in found.rows
@@ -665,12 +745,19 @@ def band_from(evolution: ArtistEvolution) -> BandEvolution:
                         genres=track.genres,
                     )
                 )
-        base = album.groups[0].mark if album.groups else evolution.mark
+        # The selection names the artists, even on an album whose first group has no mark.
         for share in album.genres:
-            if base is not None:
-                lane_marks[(album.album_key, share.key)] = replace(
-                    base, kind="lane", grouping="genre", group=share.key, album=album.album_key
-                )
+            if evolution.mark is None:
+                continue
+            mark = figure_mark(
+                evolution.mark,
+                kind="lane",
+                grouping="genre",
+                group=share.key,
+                album=album.album_key,
+            )
+            if mark is not None:
+                lane_marks[(album.album_key, share.key)] = mark
         albums.append(
             BandAlbum(
                 album.album_key,
@@ -680,7 +767,7 @@ def band_from(evolution: ArtistEvolution) -> BandEvolution:
                 cover_record_id=album.cover_record_id,
                 drill=mark_drill(album.mark, album.title),
                 mark=album.mark,
-                genre_mix=tuple((share.key, share.label, share.tracks) for share in album.genres),
+                genre_mix=tuple((s.key, short_name(s.label), s.tracks) for s in album.genres),
             )
         )
     for group in evolution.loose_tracks:
@@ -706,7 +793,9 @@ def band_from(evolution: ArtistEvolution) -> BandEvolution:
         family_labels={family.family_id: family.label for family in evolution.families},
         genre_families=genre_families,
         grouping=evolution.grouping,
-        lanes=tuple(BandLaneInfo(lane.value, lane.label, lane.mark) for lane in evolution.lanes),
+        lanes=tuple(
+            BandLaneInfo(lane.value, short_name(lane.label), lane.mark) for lane in evolution.lanes
+        ),
         lane_marks=lane_marks,
         note="" if evolution.albums or evolution.loose_tracks else "No tracks for these filters.",
     )
@@ -837,6 +926,7 @@ class GenreHistorySource:
         filters: AnalyticsFilters,
         axis: MoodAxis,
         *,
+        across: MoodAcross = "tempo",
         box: MoodBox | None = None,
         years: YearSpan | None = None,
     ) -> MoodMapFigure:
@@ -846,6 +936,7 @@ class GenreHistorySource:
                 "read_mood_map",
                 self._factory(),
                 axis=axis,
+                across=across,
                 box=box,
                 filters=self._filters(filters),
                 span=years,
@@ -853,11 +944,36 @@ class GenreHistorySource:
         )
 
     def fingerprints(
-        self, filters: AnalyticsFilters, *, years: YearSpan | None = None
+        self,
+        filters: AnalyticsFilters,
+        *,
+        years: YearSpan | None = None,
+        pins: tuple[FingerprintPin, ...] = (),
     ) -> FingerprintsFigure:
         return fingerprints_from(
             self._read(
-                "read_fingerprints", self._factory(), filters=self._filters(filters), span=years
+                "read_fingerprints",
+                self._factory(),
+                artists=FINGERPRINTS_READ,
+                filters=self._filters(filters),
+                span=years,
+                pins=pins,
+            )
+        )
+
+    def find_music(
+        self, text: str, filters: AnalyticsFilters, *, years: YearSpan | None = None
+    ) -> MusicChoices:
+        """The artists, albums and songs that answer ``text``."""
+
+        return music_from(
+            self._read(
+                "find_music",
+                self._factory(),
+                text,
+                limit=MATCHES_SHOWN,
+                filters=self._filters(filters),
+                span=years,
             )
         )
 
@@ -871,16 +987,21 @@ class GenreHistorySource:
         period: PlayPeriod | None = "all_time",
     ) -> OwnedPlayedFigure:
         factory = self._factory()
-        found = self._read(
-            "read_owned_played",
-            factory,
-            level="family" if level == "families" else "genre",
-            filters=self._filters(filters),
-            plays_sources=self._plays(factory, account),
-            span=years,
-            period=period,
-        )
-        return owned_from(found)
+        options: dict[str, Any] = {
+            "filters": self._filters(filters),
+            "plays_sources": self._plays(factory, account),
+            "span": years,
+            "period": period,
+        }
+        families = self._read("read_owned_played", factory, level="family", **options)
+        if level == "families":
+            return owned_from(families)
+        # The strip and the table follow the styles; the slope chart keeps the families. Plays
+        # read again between the two reads would set one against the other: read both again.
+        styles = self._read("read_owned_played", factory, level="genre", **options)
+        if (families.version, families.sources) != (styles.version, styles.sources):
+            families = self._read("read_owned_played", factory, level="family", **options)
+        return owned_from(styles, families)
 
     def played_by_year(
         self,
@@ -1022,6 +1143,7 @@ __all__ = [
     "fact_from",
     "fingerprints_from",
     "mark_drill",
+    "music_from",
     "names_from",
     "owned_from",
     "plays_note",

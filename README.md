@@ -49,7 +49,7 @@ five spellings of one artist, missing covers, file names that disagree with thei
 same song in three folders. BeatNeat cleans that up, carefully, and it is built from the ground
 up to work with AI.
 
-- 🤖 **It's AI-forward.** All 581 of its operations are open to AI agents through an MCP server,
+- 🤖 **It's AI-forward.** All 587 of its operations are open to AI agents through an MCP server,
   the command line and a local HTTP API, with the same previews, confirmations and Undo as the
   app. Connect Claude, Codex or ChatGPT in one step and look after your library from a chat,
   without opening the window. [See how](#run-it-from-your-ai-agent).
@@ -335,7 +335,10 @@ and in the app's full guide (**Help**, `F1`, then **Open the full guide**).
   the file* are the alternatives. **Library > Repair Frames** offers the same repair for selected
   files, and Undo is available while full-file backups are kept.
 - **Lossless repairs.** **Repair duration header…** corrects an MP3's playing-time header, VBRI
-  seek table or MPEG frame checksums. The repair must produce identical decoded audio.
+  seek table or MPEG frame checksums. Manual repair can also replace a damaged VBRI header,
+  drop an unplayed first frame or remove zero bytes before or between frames. The preview warns
+  about missing audio and leaves uncertain files unchecked. The repair must produce identical
+  decoded audio.
   **Settings > Backups and recovery > Wrong duration header** controls the header repair before Full
   Auto writes such a file. **Repair FLAC…** joins a forgotten padding block to a FLAC's tags or encodes
   it again with the same rate, depth and channels. **Take audio from a backup copy…** gives a file
@@ -786,7 +789,8 @@ or play history on either server.
   holder. The desktop app takes it too: opened beside a writing server it is read-only until the
   lease is free. **Take over writing…** in the window drains a local API server (by default once it
   has been idle for 2 minutes) and then takes the lease, and **Let the server continue** cancels
-  that drain. Short-lived CLI calls are unaffected.
+  that drain. [Terminal calls](docs/automation/servers-clients-and-runs.md#terminal-calls)
+  take the lease for changes or send them to the verified local API server that holds it.
   When the desktop takes writing, you can browse while it checks interrupted changes.
   Home names the current check. Changes wait until the checks finish. If recovery fails,
   the window stays read-only and explains how to try again.
@@ -985,13 +989,13 @@ Nothing is saved until you press **Save**.
   machine-local paths.
 
 Credentials are never stored in settings. Settings hold only an OS-keyring **reference**, such as
-`keyring:mp3-cleaner/acoustid`, `keyring:mp3-cleaner/discogs`, `keyring:mp3-cleaner/plex` or
-`keyring:mp3-cleaner/github`, and the secret itself lives in Windows Credential Manager. Use the
+`keyring:beatneat/acoustid`, `keyring:beatneat/discogs`, `keyring:beatneat/plex` or
+`keyring:beatneat/github`, and the secret itself lives in Windows Credential Manager. Use the
 **Store Key Securely…** and **Store Token…** buttons in Settings, or a terminal:
 
 ```powershell
-uv run keyring set mp3-cleaner acoustid
-uv run keyring set mp3-cleaner acoustid-user
+uv run keyring set beatneat acoustid
+uv run keyring set beatneat acoustid-user
 ```
 
 The GitHub token for update checks is optional: GitHub answers anonymous checks for a public

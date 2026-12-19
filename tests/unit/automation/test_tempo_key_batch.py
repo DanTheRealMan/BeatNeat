@@ -247,6 +247,48 @@ def test_batch_measures_protected_tags_and_skips_unsupported_formats(tmp_path, m
         assert {path: path.read_bytes() for path in originals} == originals
 
 
+@pytest.mark.usefixtures("temporary_worker_limit")
+def test_an_earlier_result_whose_tag_already_fits_is_no_suggestion(tmp_path, monkeypatch) -> None:
+    """Results from before 0.9.1 hold half or twice a tempo: count, page and preview agree."""
+
+    from mutagen.id3 import ID3, TBPM
+
+    seeded = seed_synthetic_uat(tmp_path / "beatneat-uat-tempo-earlier")
+    found = {"01-fits.mp3": (60.0, "120"), "02-half.mp3": (60.0, None), "03-tie.mp3": (166.9, None)}
+    songs = []
+    for name, (_bpm, tag) in found.items():
+        path = _candidate(seeded.source_path, name)
+        if tag is not None:
+            tags = ID3(path)
+            tags.add(TBPM(encoding=3, text=[tag]))
+            tags.save(path, v2_version=4)
+        songs.append(path)
+    _estimate_patches(monkeypatch)
+    monkeypatch.setattr(
+        tempo_key_batch,
+        "analyse_file",
+        lambda path, **_options: TempoKeyMeasurement(
+            "measured", found[path.name][0], None, 45.0, (sha256(b"fixture PCM").hexdigest(),)
+        ),
+    )
+    with closing(AutomationService.open(seeded.app_paths)) as service:
+        service.scan(roots=[songs[0].parent])
+        service.update_settings({"worker_processes": 1, "field_policy_bpm": "propose"})
+        batch = TempoKeyBatchOperations(service)
+        scope = TempoKeyScope(paths=songs)
+        controls = _Controls("5" * 32, batch.arguments_for_measurement(scope))
+        _record_run(service, controls)
+        assert batch.measure(scope, controls)["suggestion_count"] == 2
+        page = batch.results(controls.run_id, suggestions_only=True)
+        assert page["total"] == 2
+        assert [(item["bpm"], item["tag_comparison"]["proposed"]) for item in page["items"]] == [
+            (120.0, {"bpm": 120}),
+            (83.5, {"bpm": 84}),
+        ]
+        fits = batch.results(controls.run_id)["items"][0]
+        assert fits["bpm"] == 120.0 and fits["tag_comparison"]["proposed"] == {}
+
+
 def test_excluded_policies_need_no_media_probes(tmp_path, monkeypatch) -> None:
     seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-tempo-batch")
 

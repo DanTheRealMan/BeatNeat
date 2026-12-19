@@ -65,9 +65,12 @@ class TaskRunner(QObject):
     progress = Signal(str, int, int, str)
     busy_changed = Signal(bool)
 
-    def __init__(self, parent: QObject) -> None:
+    def __init__(self, parent: QObject, *, asked: bool = True) -> None:
+        """``asked=False`` (0.8.69): nobody asked for its calls (``thread_lifetime``)."""
+
         super().__init__(parent)
         self._owner = parent
+        self._asked = asked
         self._generation = 0
         self._thread: QThread | None = None
         self._task: _ServiceTask | None = None
@@ -111,7 +114,7 @@ class TaskRunner(QObject):
         self._thread = thread
         self._task = task
         self.busy_changed.emit(True)
-        thread_lifetime.start_worker(thread, task)
+        thread_lifetime.start_worker(thread, task, asked=self._asked)
         return True
 
     def discard(self) -> None:

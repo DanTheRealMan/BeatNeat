@@ -1,7 +1,7 @@
 """Review in a browser in real headless browsers (0.8.62, T0913).
 
-Test-only and pinned: Playwright 1.65.2 (``uv sync --frozen --group browser-tests``), whose
-Chromium build is 159.0.8154.6 (revision 1255) and whose Firefox is 159.0. No browser is
+Test-only and pinned: Playwright 1.66.0 (``uv sync --frozen --group browser-tests``), whose
+Chromium build is 160.0.8195.19 (revision 1259) and whose Firefox is 162.0. No browser is
 downloaded into the repository: the tests use Playwright's own installed build of that revision
 when it is present, else the installed Microsoft Edge or Google Chrome (``channel``), and Firefox
 only when its pinned build is installed; otherwise they skip, saying why. Set
@@ -42,6 +42,7 @@ from sqlalchemy import update
 
 playwright_api = pytest.importorskip("playwright.sync_api")
 
+from beatneat.application.review_rows import REVIEW_FIELD_LABELS  # noqa: E402
 from beatneat.application.uat_seed import seed_synthetic_uat  # noqa: E402
 from beatneat.automation.browser_review.app import (  # noqa: E402
     BrowserReviewRuntime,
@@ -53,11 +54,11 @@ from beatneat.automation.browser_review.listener import (  # noqa: E402
 )
 from beatneat.automation.browser_review.sessions import authentication_generation  # noqa: E402
 from beatneat.automation.service import AutomationService  # noqa: E402
-from beatneat.db.models import InventoryRecordModel  # noqa: E402
+from beatneat.db.models import IdentificationCandidateModel, InventoryRecordModel  # noqa: E402
 
 pytestmark = pytest.mark.allow_loopback
 HOSTILE = '<img src=x onerror="window.__owned=1">Hostile & "quoted"'
-CHROMIUM_REVISION = "1255"
+CHROMIUM_REVISION = "1259"
 
 
 LOCAL_APP_DATA = uuid.UUID("F1B32785-6FBA-4FCF-9D55-7B8E7F157091")  # FOLDERID_LocalAppData
@@ -140,7 +141,7 @@ def served(tmp_path: Path) -> Iterator[Served]:
         service.close()
 
 
-FIREFOX_REVISION = "1572"  # Playwright 1.65.2's Firefox 159.0
+FIREFOX_REVISION = "1586"  # Playwright 1.66.0's Firefox 162.0
 
 
 def _firefox_executable() -> str | None:
@@ -236,6 +237,89 @@ def test_hostile_library_text_is_shown_as_text(browser: Any, served: Served) -> 
         assert page.evaluate("window.__owned") is None
         assert page.locator("#queue-rows img").count() == 0
         assert HOSTILE in page.locator("#detail-fields").inner_text()
+    finally:
+        context.close()
+
+
+def test_keep_uses_field_names_with_identical_captions(
+    browser: Any, served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in REVIEW_FIELD_LABELS:
+        monkeypatch.setitem(REVIEW_FIELD_LABELS, name, "Glimble")
+    context, page, _requested = _sign_in(browser, served)
+    try:
+        page.locator("#queue-rows tr").first.click()
+        page.locator("#inspector-body").wait_for(timeout=5000)
+        title = page.locator("#detail-fields tr").filter(has_text=HOSTILE)
+        assert title.locator("th").inner_text() == "Glimble"
+        assert title.locator("input").count() == 1
+        title.locator("input").check()
+        with page.expect_response("**/review/api/decide") as answer:
+            page.locator("[data-action='approve']").click()
+        assert answer.value.request.post_data_json["keep"] == ["title"]
+        assert answer.value.ok
+    finally:
+        context.close()
+
+
+def test_album_artist_follows_policy_and_manual_keeps_under_another_caption(
+    browser: Any, served: Served, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    served.service.update_settings({"field_policy_artist": "never_change"})
+    with served.service.session_factory.begin() as session:
+        session.execute(
+            update(InventoryRecordModel).values(
+                artist="Copper Lines", album_artist="Various Artists", album="Harbor Songs"
+            )
+        )
+        session.execute(
+            update(IdentificationCandidateModel).values(
+                artist="The Glass Harbor", album_artist=None, album="The Glass Harbor LP"
+            )
+        )
+    served.runtime.model.revision.bump()
+    for name in ("album", "artist", "album_artist"):
+        monkeypatch.setitem(REVIEW_FIELD_LABELS, name, "Glimble")
+    context, page, _requested = _sign_in(browser, served)
+    try:
+        page.locator("#queue-rows tr").first.click()
+        page.locator("#inspector-body").wait_for(timeout=5000)
+        album_artist = page.locator("#detail-fields tr").filter(has_text="Various Artists")
+        assert album_artist.locator("th").inner_text() == "Glimble"
+        proposed = album_artist.locator("td").nth(1)
+        assert "Copper Lines" in proposed.inner_text()
+        assert page.locator("input[data-keep='artist']").count() == 0
+        album = page.locator("input[data-keep='album']")
+        album.check()
+        assert "Various Artists" in proposed.inner_text()
+        album.uncheck()
+        assert "Copper Lines" in proposed.inner_text()
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("invalid", [None, "constructor", "artist"])
+def test_detail_with_missing_unknown_or_duplicate_names_refuses_decisions(
+    browser: Any, served: Served, monkeypatch: pytest.MonkeyPatch, invalid: str | None
+) -> None:
+    original = served.runtime.detail
+
+    def malformed(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        detail = original(*args, **kwargs)
+        if invalid is None:
+            detail["fields"][0].pop("name", None)
+        else:
+            detail["fields"][0]["name"] = invalid
+        return detail
+
+    monkeypatch.setattr(served.runtime, "detail", malformed)
+    context, page, requested = _sign_in(browser, served)
+    try:
+        page.locator("#queue-rows tr").first.click()
+        page.get_by_text("Refresh Review to see the current fields.").wait_for(timeout=5000)
+        assert page.locator("#inspector-body").is_hidden()
+        page.keyboard.press("a")
+        assert not any(url.endswith("/review/api/decide") for url in requested)
     finally:
         context.close()
 

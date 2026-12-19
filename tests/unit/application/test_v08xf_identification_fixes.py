@@ -360,7 +360,7 @@ class _Credentials:
         self.user_key = user_key
 
     def resolve(self, reference: str) -> str | None:
-        if reference == "keyring:mp3-cleaner/acoustid-user":
+        if reference == "keyring:beatneat/acoustid-user":
             return self.user_key
         return self.value
 
@@ -383,7 +383,7 @@ def _gateway(
         http_client=client,
         cache=cache,
         credentials=_Credentials(key),
-        credential_reference="keyring:mp3-cleaner/acoustid",
+        credential_reference="keyring:beatneat/acoustid",
         now=lambda: _NOW,
         credential_health=health,
     )

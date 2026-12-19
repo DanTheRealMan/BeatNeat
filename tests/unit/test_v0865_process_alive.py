@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -19,6 +20,7 @@ from typing import Any
 import pytest
 
 from beatneat import process_alive
+from beatneat.application import local_peer
 from beatneat.application.crash_reporting import CrashReportStore
 from beatneat.db import writer_lease
 
@@ -50,6 +52,7 @@ class FakeWindowsProcesses:
         self.denied = denied or set()
         self.unreadable: set[int] = set()
         self.started: dict[int, int] = {}
+        self.unopened: dict[int, int] = {}
         self.opened: list[int] = []
         self.closed: list[int] = []
         self._error = 0
@@ -72,6 +75,9 @@ class FakeWindowsProcesses:
 
     def created(self, handle: int) -> int | None:
         return self.started.get(handle - 1)
+
+    def created_unopened(self, pid: int) -> int | None:
+        return self.unopened.get(pid)
 
     def close(self, handle: int) -> None:
         self.closed.append(handle - 1)
@@ -261,8 +267,6 @@ def test_a_real_zombie_is_not_running_on_linux() -> None:
 
 
 def test_this_process_has_a_start_time_that_stays_the_same() -> None:
-    if sys.platform == "darwin":
-        pytest.skip("macOS has no /proc")
     first = process_alive.process_started_at(os.getpid())
 
     assert isinstance(first, int) and first > 0
@@ -305,3 +309,60 @@ def test_the_session_marker_records_when_this_process_started(tmp_path: Path) ->
     (marker,) = tmp_path.glob(f"session-{os.getpid()}-*.json")
     document = json.loads(marker.read_text(encoding="utf-8"))
     assert document["process_started"] == process_alive.process_started_at(os.getpid())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="asks the real Windows kernel")
+def test_windows_tells_the_start_of_programs_this_one_may_not_open() -> None:
+    """0.9.1: of 438 running programs 131 hid their start, most of them Windows services."""
+
+    process_alive._windows_processes.cache_clear()
+    processes = process_alive._windows_processes()
+    own = os.getpid()
+    assert processes.created_unopened(own) == process_alive.process_started_at(own)
+    assert processes.created_unopened(NO_SUCH_PID) is None
+    closed = [pid for pid in range(8, 4_000, 4) if _is_closed_to_us(processes, pid)]
+    unknown = [pid for pid in closed if not _start_known_or_ended(pid)]
+    if unknown:
+        # A program that ends while the test looks keeps its number a moment after it has left
+        # the system's list (0.9.1: one in 438 on the laptop). Look again, then allow one in 50.
+        time.sleep(1)
+        unknown = [pid for pid in unknown if not _start_known_or_ended(pid)]
+    assert len(unknown) <= max(1, len(closed) // 50), (unknown, len(closed))
+
+
+def _start_known_or_ended(pid: int) -> bool:
+    return bool(process_alive.process_started_at(pid)) or not process_alive.process_is_running(pid)
+
+
+def _is_closed_to_us(processes: process_alive._WindowsProcesses, pid: int) -> bool:
+    if handle := processes.open(pid):
+        processes.close(handle)
+        return False
+    return processes.last_error() != process_alive._ERROR_INVALID_PARAMETER
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="asks the real macOS kernel")
+def test_macos_tells_the_start_of_programs_of_other_accounts() -> None:
+    own = os.getpid()
+    assert process_alive.process_started_at(own) == local_peer.birth_of(own)
+    assert process_alive.process_started_at(1)  # launchd runs as root
+    assert local_peer.birth_of(1) is None
+
+
+def test_an_old_id_that_a_system_program_has_now_frees_writing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a power cut the old writer's id can belong to a Windows service. BeatNeat would have
+    stayed read-only, asking for a program to be closed that nobody can close."""
+
+    service = NO_SUCH_PID + 8
+    fake = FakeWindowsProcesses(live=set(), finished=set(), denied={service})
+    fake.unopened = {service: 900}
+    host = socket.gethostname()
+    with monkeypatch.context() as patch:
+        _as_windows(patch, fake)
+        reused = writer_lease._local_owner(f"{host}:{service}:1234abcd.p500", service)
+        same = writer_lease._local_owner(f"{host}:{service}:1234abcd.p900", service)
+        fake.unopened = {}
+        unreadable = writer_lease._local_owner(f"{host}:{service}:1234abcd.p500", service)
+    assert (reused, same, unreadable) == (False, True, True)

@@ -6,6 +6,74 @@ The format registry (`audio/formats.py`) maps each extension to a backend with t
 container check before staging, managed values read back and an audio digest that must not change.
 Conversions and repairs are separate journaled operations with managed recovery and Undo.
 
+## Trimming the start and end of a song
+
+The parts, from the contract to the interfaces:
+
+| Module | What it does |
+|---|---|
+| `domain/audio_trim.py` | `TrimRequest`: one planned cut, in samples, bound to the file's size and time |
+| `audio/mp3_trim.py` | `read_stream`, `plan_cut`, `build_cut`: the frames, the numbers and the new stream. Pure functions over bytes |
+| `audio/flac_trim.py`, `audio/pcm_trim.py` | The same for FLAC, WAV and AIFF |
+| `audio/trim_tags.py` | Which tags go, which are set and which refuse the file |
+| `audio/audio_trim.py` | `plan_trim` (reads only) and `write_trimmed` (writes a copy and proves it) |
+| `application/audio_trim.py` | One preview item in plain words, the files beside the song, the space needed |
+| `db/trimmed_audio.py` | Which fingerprint and which research the Library row has after a trim and after its Undo |
+| `automation/audio_trim_operations.py` | `audio.trim.*` over the lossless repairs' transaction |
+| `automation/media_repairs.py` | `MediaRepairs`: the confirmed batch, the steps, the recovery and the Undo of every repair |
+| `automation/recovery_transaction.py` | The file steps, what the files say after a stop (`standing`), and why a step failed (`words`) |
+| `automation/repair_owners.py` | Which program works on a repair (`at_work`), and whether this one may still write |
+| `automation/repair_recovery.py` | The start: `MediaRepairs.recover` for each kind of repair |
+
+**How an MP3 is cut to the sample.** A decoder drops the encoder delay plus 529 samples at the start
+and the padding minus 529 at the end (the LAME header). `plan_cut` chooses the frames and fills those
+two numbers, 12 bits each:
+
+- The first kept frame starts at least 1,056 samples before the cut: 576 for the half of the previous
+  granule that overlaps, 480 for the filter bank's memory. Those samples are hidden.
+- A frame's data can begin up to 511 bytes before it (255 in MPEG-2), in space earlier frames left
+  free. When the first kept frame needs such bytes, a silent frame of the same kind goes in front and
+  carries them at its end. Its side information has no data of its own.
+- A stream recorder's first frames can point to data before the file. A frame no decoder can play is
+  replaced by a silent one of the same length in samples. A frame of which half can be played cannot
+  be kept or replaced exactly, so the cut is refused with the shortest start cut that works.
+- Windows' decoder plays a new `Info` header frame as music, and would take its bytes for the data of
+  a frame that points before the file. So the rule above also holds for the file's own first frame.
+- A file without a gapless header gets one. Without its own LAME record the header says `Lavf` and
+  nothing else: FFmpeg reads the delay and padding only behind a name it knows. The quality analysis
+  reads a bare `Lavf` as no encoder.
+
+A decoder that ignores the header plays the silent frame, 1,056 to 2,207 samples before the cut and
+less than a frame after it. In a file that had no header frame it can play that one too, as silence.
+`Mp3Cut.document()` gives the exact numbers (`header_ignored`).
+
+**What may not be trimmed yet.** Other formats, 8-bit and 32-bit FLAC, float or compressed WAV, RF64,
+free-format MP3. Add one only with a proof like `tests/unit/audio/test_mp3_trim.py`, which compares
+every kept sample of real encoder output.
+
+**Adding a tag that describes the whole audio:** `trim_tags.stale_value` names it, and the plan then
+removes it. `tests/unit/audio/test_audio_trim.py` lists what goes and what stays.
+
+**Adding a tag that holds places in the audio:** `trim_tags._dj_data` or `_TIMED` names it, and the
+file is refused; `pcm_trim._PLACES` does the same for a WAV or AIFF chunk.
+
+**Adding a repair that replaces a song's file:** make it a subclass of `MediaRepairs`. It names its
+journal, makes and verifies the new file inside `_working`, hands it to `_swap_in`, and says how the
+Library follows (`_follow`, `_follow_original`). It writes no step of its own. All of it runs inside
+`_alone`, which refuses a write-protected song and one that another repair works on. A repair whose
+record keeps its decisions journals the record (`library_before`, `_remembered`), so a start can still
+update it after a scan. Then:
+
+- add it to `repair_recovery.recover_repairs`;
+- add it to `MORE_KINDS` in `tests/unit/automation/repair_bench.py`. `test_v0910_repair_kills.py` stops it
+  at every step, and asks after a start, an Undo, a rename, a deletion and a cleanup of one hidden file
+  whether the song is there once.
+
+**Writing tags in a trim:** cut the bytes, do not read and write them again. mutagen drops a comment
+without a name, replaces Latin-1 text, and knows only one of two APEv2 names that differ in case
+(`tests/unit/audio/test_audio_trim_metadata.py`). `trim_tags.rehearse` does everything but the write,
+so the preview refuses what the trim could not do.
+
 ## Tempo and initial key
 
 `audio/tempo_signal.py` uses local FFmpeg and optional NumPy to measure onset periodicity
@@ -144,6 +212,34 @@ single-core hours. Both projections are estimates and omit the inventory and ful
   and every byte outside the counts and table stay the same.
   [FFmpeg MP3 demuxer](https://www.ffmpeg.org/doxygen/trunk/mp3dec_8c_source.html),
   [Android VBRI seeker](https://android.googlesource.com/platform/frameworks/av/+/22831131c9d770933ac68d83588691ff3878e33e/media/extractors/mp3/VBRISeeker.cpp)
+- Only the explicit duration repair asks for the new manual repairs. A skipped version 1 VBRI
+  frame with empty side information and an unusable table can be replaced with Xing or Info.
+  A broken first frame requires equal native PCM with and without that prefix. In either case
+  the remaining stream must be complete. Manual gap removal can rebuild a missing or
+  malformed header from the final frame positions. The automatic path retains the gaps.
+- `audio/mpeg_frame_damage.py` reports structural damage by frame, byte offset, time and
+  duration. It checks side information and the bit reservoir. A header-only repair can
+  keep borrowed frames at the start and uninterpreted bytes between confirmed runs. It
+  verifies all retained bytes and the decoded PCM. Gap removal requires intact frames,
+  at most 20 locations and no conflicting length evidence. Leading zero padding over
+  4,096 bytes is a gap requiring a choice.
+- `check_lengths` compares frame and byte counts, LAME music length and TLEN. A VBRI
+  count can include its own frame if the byte count fits. Clearing an internal gap without
+  an extra choice requires an exact frame count and a byte count that excludes the gap.
+  A count including gaps could come from a later repair. A count starting at the first
+  audio frame can also include some gaps yet equal the count starting at the seek header.
+  The check considers sums of complete gaps up to one header's size. Either ambiguity
+  leaves the file unchecked.
+- TLEN alone never proves padding. If it exceeds the surviving audio by more than two
+  stream frames, even a single unplayed first frame or a gap cannot be removed. A
+  header-only repair keeps the longer tag byte for byte and reports both durations in
+  `tlen_warning`. A replacement VBRI header also requires the listener's choice then.
+  `needs_choice` excludes uncertain files from execution.
+  After approval, send just those paths in `accept_uncertain_gaps` for both a fresh preview
+  and execution. The receipt and Activity retain the locations.
+- The desktop uses the long server timeout for this synchronous preview. Only execution
+  has an operation run with cancellation. Cancelling the preview would need a server run
+  and cancellation checks in the preview itself.
 - The MPEG checksum covers the low 16 bits of the header and the audio frame's side information.
   Verification checks exact before-and-after bytes outside each listed checksum. The MPEG CRC
   uses polynomial `0x8005` and initial value `0xffff`. The LAME tag's own CRC follows a different
@@ -152,7 +248,10 @@ single-core hours. Both projections are estimates and omit the inventory and ful
 - `automation/audio_repair_operations.py` binds the plan to the source and stages the confirmed
   repair. For checksum work, it requires a clean source decode and a clean staged decode with
   ffmpeg's checksum verification enabled. It compares PCM length and SHA-256 and checks tag
-  preservation before promotion. Automatic duration header repairs leave MPEG checksums alone.
+  preservation before promotion. Manual replacements, first frames and gaps require clean
+  native float PCM with the expected sample count. The staged file must match the digest of
+  the verified bytes. A TLEN change must match the exact values in the preview. Automatic
+  duration header repairs leave MPEG checksums alone.
   [FFmpeg MPEG audio decoder](https://www.ffmpeg.org/doxygen/trunk/mpegaudiodec__template_8c_source.html)
 
 </details>

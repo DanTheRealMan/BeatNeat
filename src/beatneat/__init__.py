@@ -7,7 +7,7 @@ database connections, and Qt objects are created only by explicit bootstrap func
 APP_NAME = "BeatNeat"
 # Stable for the installer (standard library only), credentials and history.
 DATA_FOLDER_NAME = "MP3 Cleaner"
-__version__ = "0.9.0"
+__version__ = "0.9.1"
 # Clear this one label and run scripts/release_labels.py --write when the preview ends.
 RELEASE_STAGE = "Beta"
 RELEASE_ADVICE = (

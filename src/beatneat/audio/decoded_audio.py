@@ -12,6 +12,7 @@ time; nothing is written to disk.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,6 +35,13 @@ _CODECS: Final[dict[str, tuple[str, int]]] = {
 _MINIMUM_TIMEOUT_SECONDS: Final = 120.0
 _SECONDS_PER_MEBIBYTE: Final = 4.0
 _SAMPLE_LINES: Final = 3
+# ffmpeg opens the cover too, and names the reader that complains: "[png @ 0000013a] Invalid ...".
+_PICTURE_LINE: Final = re.compile(
+    r"\[(?:png|apng|mjpegb?|ljpeg|jpeg2000|jpegls|gif|bmp|webp|tiff)(?:_pipe)? @"
+    r"|\[[^]]*\].*\bpicture\b",  # "[in#0 @ 0000013a] Invalid picture type: 99."
+    re.IGNORECASE,
+)
+_REPEATED: Final = re.compile(r"Last message repeated \d+ times")
 
 
 class DecodeUnavailableError(RuntimeError):
@@ -88,6 +96,7 @@ def decode_audio(
     sample_rate: int,
     require_valid_frame_checksums: bool = False,
     local_audio_only: bool = False,
+    skip_initial_bytes: int = 0,
     is_cancelled: Callable[[], bool] | None = None,
     runner: StreamingRunner = run_streaming,
 ) -> DecodedAudio:
@@ -104,6 +113,12 @@ def decode_audio(
         command.extend(("-err_detect", "crccheck+explode"))
     if local_audio_only:
         command.extend(LOCAL_AUDIO_INPUT_OPTIONS)
+    if skip_initial_bytes:
+        # Read the same local source from the retained stream's first frame for a
+        # read-only comparison. Do not force an input codec, channel count or rate.
+        if skip_initial_bytes < 0 or not local_audio_only:
+            raise ValueError("A frame offset requires a local audio file.")
+        command.extend(("-skip_initial_bytes", str(skip_initial_bytes)))
     command.extend(("-i", str(path), "-map", "0:a:0", "-c:a", codec, "-f", sample_format, "pipe:1"))
     return decode_pcm_command(
         command,
@@ -163,6 +178,20 @@ def decode_pcm_command(
     )
 
 
+def audio_complaints(stderr: str) -> str:
+    """0.9.1: ffmpeg's error lines without those about a cover or another picture in the file: a
+    picture with a wrong type is no damage to the audio."""
+
+    kept: list[str] = []
+    about_picture = False
+    for line in stderr.splitlines():
+        if _REPEATED.search(line) is None:
+            about_picture = _PICTURE_LINE.match(line.strip()) is not None
+        if not about_picture:
+            kept.append(line)
+    return "\n".join(kept)
+
+
 def decode_timeout(path: Path) -> float:
     try:
         size = path.stat().st_size
@@ -171,4 +200,10 @@ def decode_timeout(path: Path) -> float:
     return max(_MINIMUM_TIMEOUT_SECONDS, size / (1024 * 1024) * _SECONDS_PER_MEBIBYTE)
 
 
-__all__ = ["DecodeUnavailableError", "DecodedAudio", "SampleFormat", "decode_audio"]
+__all__ = [
+    "DecodeUnavailableError",
+    "DecodedAudio",
+    "SampleFormat",
+    "audio_complaints",
+    "decode_audio",
+]

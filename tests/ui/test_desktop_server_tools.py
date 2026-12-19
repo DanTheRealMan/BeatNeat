@@ -4,7 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from beatneat.automation.desktop_server import DesktopServerUnavailable
+from beatneat.automation.desktop_server import (
+    LONG_PREVIEW_TIMEOUT_SECONDS,
+    DesktopServerUnavailable,
+)
 from beatneat.ui.folder_art_review import FolderPicture, FolderReview
 from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
 from beatneat.ui.tool_run import ToolRow
@@ -107,6 +110,21 @@ def test_repeat_calls_allow_time_for_paging_and_verified_steps(suffix, arguments
     operation = f"plex.playlists.repeats.{suffix}"
     assert tools.invoke(operation, arguments) == {"authority": "server"}
     assert calls == [(operation, arguments, timeout)]
+
+
+@pytest.mark.parametrize("operation", ["audio.trim.preview", "audio.trim.undo"])
+def test_a_trim_of_many_songs_gets_the_time_it_needs(operation):
+    """Each song is read, and an Undo copies it: 250 take longer than one answer usually may."""
+
+    waited = []
+
+    class Server:
+        def call(self, _operation, _arguments, *, timeout=None):
+            waited.append(timeout)
+            return {}
+
+    ToolServerService(object(), Server()).invoke(operation, {})  # type: ignore[arg-type]
+    assert waited == [LONG_PREVIEW_TIMEOUT_SECONDS]
 
 
 def test_repeat_undo_never_reissues_a_lost_request():

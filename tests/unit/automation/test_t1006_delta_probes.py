@@ -7,7 +7,6 @@ helper ``audio_repair_operations._reinstate`` became).
 
 from __future__ import annotations
 
-import hashlib
 import struct
 from contextlib import closing
 from pathlib import Path
@@ -31,10 +30,9 @@ from tests.unit.automation.test_v0863_repair_transactions import (
     needs_ffmpeg,
 )
 
-from beatneat.application import duplicate_recycle
 from beatneat.audio.mp4_container_repair import Mp4ContainerRepairError, plan_media_size
 from beatneat.automation import audio_repair_operations as repair_ops
-from beatneat.automation import recovery_transaction
+from beatneat.automation import media_repairs
 
 
 @needs_lame
@@ -56,36 +54,41 @@ def test_undo_together_keeps_playable_mp3_if_the_mp2_recovery_copy_is_wrong(
         assert _layer(source) == (3, 320)
 
 
-def test_reinstate_names_verified_rollback_if_the_recovery_move_reports_late_arrival(
+@needs_ffmpeg
+def test_undo_names_the_original_if_a_late_arrival_takes_the_free_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = tmp_path / "song.m4a"
-    recovery = tmp_path / "original.m4a"
-    source.write_bytes(b"repaired bytes")
-    recovery.write_bytes(b"original bytes")
-    backup = tmp_path / "backups"
-    displaced = repair_ops.capture_source_identity(source)
-    retire = duplicate_recycle._remove_verified_source
+    source = _aac_m4a(tmp_path / "Music" / "Song.m4a")
+    _stale_media_size(source)
+    original = source.read_bytes()
+    with closing(_library_service(tmp_path)) as service:
+        done = _execute_mp4(service, source, _preview_mp4(service, source))
+        repaired = source.read_bytes()
+        with monkeypatch.context() as patch:
+            _late_arrival(patch, source)
+            (refused,) = service.undo_lossless_repairs(repair_ids=[done["repair_id"]])["results"]
+        assert refused["state"] == "UNDO_FAILED"
+        assert source.read_bytes() == b"late arrival"
+        assert Path(done["recovery_path"]).read_bytes() == original
+        assert done["recovery_path"] in refused["error"]
+        assert Path(refused["repaired_recovery_path"]).read_bytes() == repaired
+        # Once the name is free again, the Undo goes on where it stopped.
+        source.rename(source.with_name("arrival.m4a"))
+        undone = service.undo_lossless_repairs(repair_ids=[done["repair_id"]])
+        assert undone["undone_count"] == 1 and source.read_bytes() == original
 
-    def retire_then_arrival(*args: Any, **kwargs: Any) -> None:
-        retire(*args, **kwargs)
+
+def _late_arrival(patch: pytest.MonkeyPatch, source: Path) -> None:
+    """Another file takes the name in the moment in which it is free."""
+
+    take_off = media_repairs.take_off
+
+    def take_off_then_arrival(swap: Any) -> None:
+        take_off(swap)
         assert not source.exists()
         source.write_bytes(b"late arrival")
 
-    monkeypatch.setattr(duplicate_recycle, "_remove_verified_source", retire_then_arrival)
-    with pytest.raises((OSError, duplicate_recycle.DuplicateRecycleError)) as problem:
-        recovery_transaction.reinstate(
-            source,
-            recovery,
-            hashlib.sha256(recovery.read_bytes()).hexdigest(),
-            backup=backup,
-            namespace=repair_ops.RECOVERY_NAMESPACE,
-            displaced=displaced,
-        )
-    assert source.read_bytes() == b"late arrival"
-    (parked,) = backup.rglob(source.name)
-    assert parked.read_bytes() == b"repaired bytes"
-    assert str(parked) in str(problem.value)
+    patch.setattr(media_repairs, "take_off", take_off_then_arrival)
 
 
 @needs_ffmpeg
@@ -95,17 +98,10 @@ def test_late_arrival_does_not_end_the_original_recovery_before_undo_can_retry(
     source = _aac_m4a(tmp_path / "Music" / "Song.m4a")
     _stale_media_size(source)
     original = source.read_bytes()
-    retire = duplicate_recycle._remove_verified_source
-
-    def retire_then_arrival(*args: Any, **kwargs: Any) -> None:
-        retire(*args, **kwargs)
-        assert not source.exists()
-        source.write_bytes(b"late arrival")
-
     with closing(_library_service(tmp_path)) as service:
         confirmation = _preview_mp4(service, source)
         with monkeypatch.context() as patch:
-            patch.setattr(duplicate_recycle, "_remove_verified_source", retire_then_arrival)
+            _late_arrival(patch, source)
             refused = _execute_mp4(service, source, confirmation)
         assert refused["state"] != "REPAIRED"
         assert source.read_bytes() == b"late arrival"

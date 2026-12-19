@@ -56,6 +56,13 @@ After the update, open a new terminal and run `beatneat --version`. On Windows, 
 full path, run the installation's `beatneat.exe` with `--version`. Check that it reports the
 version you installed.
 
+## Your saved keys
+
+You don't have to enter your keys and tokens again. After 0.9.0, BeatNeat saves them under its
+own name. It copies each earlier key when it first needs it. The earlier entry stays for the
+version you came from. See
+[where your keys are kept](user-guide/providers-and-accounts.md#where-your-keys-are-kept).
+
 ## Windows installer notes
 
 - Setup needs Windows PowerShell, even for a first installation. If your organization
@@ -81,6 +88,10 @@ Close the desktop and stop the server. If you used guided setup, choose
 [Roll back](user-guide.md#update-modify-repair-roll-back-and-uninstall). It returns to the
 previous version. When the update upgraded the database, it also restores the backup taken
 before the update.
+
+Your keys work in the earlier version too, including a key you replaced since. It may ask again
+for one you first saved in the newer version. If you change a key while you use the earlier
+version, enter it again after you update.
 
 ## Missing from Installed apps
 

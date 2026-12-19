@@ -1695,6 +1695,11 @@ class BatchedOperations:
                 for proposal in companion_moves
                 for move in proposal["companions"]
             }
+            cue_holds = [
+                row
+                for scope in (confirmation, confirmation.get("full_auto") or {})
+                for row in scope.get("cue_sheet_holds", ())
+            ]
             batches.append(
                 {
                     "index": len(batches),
@@ -1706,6 +1711,7 @@ class BatchedOperations:
                         [confirmation, confirmation.get("full_auto") or {}]
                     ),
                     **({"companion_moves": companion_moves} if companion_moves else {}),
+                    **({"cue_sheet_holds": cue_holds} if cue_holds else {}),
                     "component_count": len(batch.components),
                     # 0.7.88 (part A): one full-file backup per track it may write (an upper
                     # bound: a track Full Auto does not write needs none).
@@ -1898,7 +1904,7 @@ class BatchedOperations:
                 elif key.endswith("_paths") and isinstance(value, list):
                     path_lists.setdefault(key, []).extend(str(path) for path in value)
             for item in cast(list[dict[str, Any]], result.get("items") or []):
-                compact = (
+                compact: dict[str, Any] = (
                     {**item, "batch": position}
                     if keep_item_details
                     else {
@@ -1912,6 +1918,11 @@ class BatchedOperations:
                         "filename_operation_id": item.get("filename_operation_id"),
                         "artwork_operation_ids": item.get("artwork_operation_ids"),
                         "message": item.get("message"),
+                        **{
+                            key: item[key]
+                            for key in ("path_change_hold", "companion_review", "cue_sheet_hold")
+                            if key in item
+                        },
                     }
                 )
                 items.append(compact)

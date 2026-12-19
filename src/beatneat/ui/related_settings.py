@@ -18,6 +18,7 @@ _MAIN_GROUP = {
     "apply": "safety",
     "cover-only": "covers",
     "cover-facts": "covers",
+    "trim-songs": "audio",
     "tool-backup-compare": "audio",
     "settings": "appearance",
     "maintenance": "updates",

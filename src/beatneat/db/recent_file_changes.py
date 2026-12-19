@@ -58,7 +58,7 @@ def format_export_proofs(session: Session) -> FormatExportProofs:
                   AND undone.event_type = 'UNDONE'
               )
         """)
-    ).tuples()
+    )
     proofs: FormatExportProofs = {}
     for target, size, modified, digest in rows:
         if (
@@ -235,7 +235,7 @@ def _read_recent_verified_changes(
                 WHERE event_type = 'UNDONE' AND julianday(occurred_at) >= julianday(:cutoff)
             """),
                 {"cutoff": cutoff.isoformat()},
-            ).tuples()
+            )
         )
     for operation, occurred in (*renames, *conversions_and_repairs, *restores):
         for path, action in media_changes_for_operation(reader, operation):

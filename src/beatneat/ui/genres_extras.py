@@ -5,12 +5,13 @@
   its largest family.
 * :class:`FingerprintsChart`: the largest artists on one fixed set of genre spokes, with nearby
   artists ranked by normalized likeness.
-* :class:`OwnedPlayedChart`: each family's share of the tracks you own (left) against its share of
-  the plays (right), every plays source counted (Plex, JRiver, Kodi) and named in the tooltip;
+* :class:`OwnedPlayedChart`: a line per family from its share of the tracks you own to its share
+  of the plays, every plays source counted (Plex, JRiver, Kodi) and named in the tooltip;
   0.8.64: By year played (a :class:`PlayedByYearFigure`) draws one bar per year played, under a
   bar of what you own and above the plays without a date.
-* :class:`OwnedPlayedView` (0.8.64): the chart under its own controls: whose plays (Everyone or
-  one account), Read plays from Plex now and when Plex's plays were read.
+* :class:`OwnedPlayedView` (0.8.64): that chart beside the release-year strip
+  (``ui/genres_release_strip.py``), under their own controls: whose plays (Everyone or one
+  account), Read plays from Plex now and when Plex's plays were read.
 
 Figures come from the data layer through ``ui/genres_time_data.py`` (``read_fact_grid``,
 ``read_fingerprints``, ``read_owned_played``, ``read_played_by_year``), read and shaped on a
@@ -22,13 +23,12 @@ from __future__ import annotations
 
 import html
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
-from itertools import groupby
 from typing import Any, Final, Protocol
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -36,11 +36,12 @@ from PySide6.QtGui import (
     QHideEvent,
     QPainter,
     QPainterPath,
-    QPaintEvent,
     QPen,
+    QResizeEvent,
     QShowEvent,
 )
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QComboBox,
     QHBoxLayout,
     QLabel,
@@ -50,27 +51,25 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.application.genre_history.models import OwnedReleaseYear
-from beatneat.domain.genre_fingerprints import (
-    FINGERPRINT_SPOKES,
-    LIKENESS_EXPLANATION,
-    FingerprintSort,
-    FingerprintSpoke,
-    likeness_note,
-    likeness_pct,
-)
-from beatneat.domain.genre_marks import UNKNOWN_PERIOD
+from beatneat.domain.genre_marks import NO_GENRE_FAMILY, OTHER_FAMILY, UNKNOWN_PERIOD
 from beatneat.domain.measurement_notes import RETAINED_NOTE
 from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
 from beatneat.ui.documentation_rendering import FlowLayout
-from beatneat.ui.genre_palette import MIN_PATTERN_SIDE, pattern_brush
+from beatneat.ui.genre_palette import MIN_PATTERN_SIDE
+from beatneat.ui.genres_release_strip import (
+    OwnedPlayedFigure,
+    OwnedPlayedRowView,
+    ReleaseStripChart,
+    StripMode,
+)
+from beatneat.ui.genres_segmented import Segmented
 from beatneat.ui.genres_time_charts import (
     GenreChart,
     Pick,
-    PickKey,
     TableModel,
     Target,
     short_count,
+    spread_labels,
 )
 from beatneat.ui.genres_time_models import displayed_percent, share_text
 from beatneat.ui.genres_time_style import fill_patterned, label_ink, mix, theme_of, tokens_of
@@ -78,7 +77,10 @@ from beatneat.ui.job_choices import CancelQuestion, ask_cancel
 from beatneat.ui.service_task import TaskRunner
 
 type Drill = dict[str, Any]
-FINGERPRINT_SIDE: Final = 98.0
+# The families without a colour of their own.
+NEUTRAL_FAMILIES: Final = frozenset({NO_GENRE_FAMILY, OTHER_FAMILY})
+# Qt's own "no widest width" of a widget (``QWIDGETSIZE_MAX``).
+_NO_LIMIT: Final = 16_777_215
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,141 +114,6 @@ class FactGridFigure:
 
     def label(self, key: str, axis: str = "row") -> str:
         return self.labels.get(f"{axis}:{key}", self.labels.get(key, key))
-
-
-@dataclass(frozen=True, slots=True)
-class FingerprintView:
-    key: str
-    name: str
-    tracks: int
-    families: tuple[tuple[str, str, float], ...]
-    genres: tuple[tuple[str, float], ...] = ()
-    mark: object | None = None
-    drill: Drill | None = None
-    spoke_shares: tuple[float, ...] = ()
-    outside_share: float = 0.0
-
-    def coverage(self) -> str:
-        return f"{self.outside_share * 100:.0f} % of these songs have other or no genres"
-
-
-@dataclass(frozen=True, slots=True)
-class FingerprintsFigure:
-    artists: tuple[FingerprintView, ...]
-    families: tuple[str, ...] = ()
-    spokes: tuple[FingerprintSpoke, ...] = FINGERPRINT_SPOKES
-    family_labels: Mapping[str, str] = field(default_factory=dict)
-    likeness: Mapping[str, Mapping[str, float]] = field(default_factory=dict)
-
-    @property
-    def empty(self) -> bool:
-        return not self.artists
-
-
-def prepare_fingerprints(
-    artists: tuple[FingerprintView, ...],
-    families: tuple[str, ...],
-    family_labels: Mapping[str, str],
-    spokes: tuple[FingerprintSpoke, ...] = FINGERPRINT_SPOKES,
-) -> FingerprintsFigure:
-    scores: dict[str, dict[str, float]] = {artist.key: {} for artist in artists}
-    for index, left in enumerate(artists if len(spokes) >= 3 else ()):
-        for right in artists[index + 1 :]:
-            score = likeness_pct(left.spoke_shares, right.spoke_shares)
-            if score is not None:
-                scores[left.key][right.key] = score
-                scores[right.key][left.key] = score
-    return FingerprintsFigure(artists, families, spokes, family_labels, scores)
-
-
-@dataclass(frozen=True, slots=True)
-class OwnedPlayedRowView:
-    key: str
-    label: str
-    family: str
-    tracks: float
-    track_share: float
-    plays: float
-    play_share: float
-    by_source: tuple[tuple[str, float], ...] = ()
-    track_count: int = 0
-    mark: object | None = None
-    drill: Drill | None = None
-    played_tracks: int = 0
-    played_ids: tuple[int, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class _ReleaseLayout:
-    """Field positions in year and style units, prepared once on the reader thread."""
-
-    rows: list[list[OwnedReleaseYear]]
-    first_year: int
-    year_count: int
-    has_unknown: bool
-    owned_peak: float
-    plays_peak: float
-    ranges: list[range]
-    targets: list[Target]
-
-
-def _release_fields(figure: OwnedPlayedFigure) -> _ReleaseLayout:
-    cells = figure.release_years
-    years = [item.year for item in cells if item.year is not None]
-    first_year = min(years, default=0)
-    year_count = max(years) - first_year + 1 if years else 0
-    grouped: dict[str, list[OwnedReleaseYear]] = {row.key: [] for row in figure.rows}
-    for item in cells:
-        grouped[item.key].append(item)
-    ranges: list[range] = []
-    targets: list[Target] = []
-    for row, items in enumerate(grouped.values()):
-        first = len(targets)
-        for item in items:
-            column = item.year - first_year if item.year is not None else year_count + 1
-            pick = figure.release_picks.get((item.year, item.key))
-            rect = QRectF(column, row, 1, 1)
-            targets.append(Target(pick, rect, row=row, column=column, centre=rect.center()))
-        ranges.append(range(first, len(targets)))
-    return _ReleaseLayout(
-        list(grouped.values()),
-        first_year,
-        year_count,
-        len(years) < len(cells),
-        max(item.owned for item in cells) or 1.0,
-        max(item.plays for item in cells) or 1.0,
-        ranges,
-        targets,
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class OwnedPlayedFigure:
-    rows: tuple[OwnedPlayedRowView, ...]
-    # Each plays source: (label, plays, tracks, note).
-    sources: tuple[tuple[str, int, int, str], ...] = ()
-    combine: str = "sum"
-    families: tuple[str, ...] = ()
-    note: str = ""
-    totals: Mapping[str, float] = field(default_factory=dict)
-    # 0.8.64 (review T1016g): its plays could not be read: no rows, the note says so.
-    # Review T1016h: whose (each program's name).
-    unreadable: bool = False
-    unreadable_sources: tuple[str, ...] = ()
-    period_note: str = ""
-    release_years: tuple[OwnedReleaseYear, ...] = ()
-    release_picks: Mapping[tuple[int | None, str], Pick] = field(default_factory=dict)
-    release_layout: _ReleaseLayout | None = field(
-        default=None, init=False, repr=False, compare=False
-    )
-
-    def __post_init__(self) -> None:
-        if self.release_years:
-            object.__setattr__(self, "release_layout", _release_fields(self))
-
-    @property
-    def empty(self) -> bool:
-        return not any(row.tracks or row.plays for row in self.rows)
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,7 +167,7 @@ class PlayedByYearFigure:
 def _pick(
     key: tuple[str, ...], label: str, tracks: int, mark: object | None, drill: Drill | None
 ) -> Pick | None:
-    if not tracks:
+    if not tracks or (mark is None and drill is None):
         return None
     drawn = drill.get("played") if drill else None
     tracks_drawn = tuple(next(iter(drawn.values()))) if drawn else ()
@@ -412,8 +279,9 @@ class FactGridChart(GenreChart):
             if first is not None:
                 painter.setPen(QColor(tokens["muted"]))
                 painter.drawText(
-                    QRectF(first.rect.left(), 0, first.rect.width(), line * 1.8),
-                    int(Qt.AlignmentFlag.AlignCenter),
+                    QRectF(first.rect.left(), 0, first.rect.width(), line * 1.9),
+                    # In a narrow window a tempo band's name takes two lines.
+                    int(Qt.AlignmentFlag.AlignCenter) | int(Qt.TextFlag.TextWordWrap),
                     figure.label(column, "column"),
                 )
         painter.setFont(self.font())
@@ -526,415 +394,31 @@ class FactGridChart(GenreChart):
         return TableModel(headings, tuple(rows), tuple(picks))
 
 
-class FingerprintsChart(GenreChart):
-    """The largest artists' genre fingerprints (see the module)."""
+@dataclass(frozen=True, slots=True)
+class _Slope:
+    """One family's line: its ends and where its two labels stand."""
 
-    title = "Genre fingerprints"
-    likeness_changed = Signal()
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._figure: FingerprintsFigure | None = None
-        self._diameter = 0.0
-        self._artists: tuple[FingerprintView, ...] = ()
-        self._sort: FingerprintSort = "tracks"
-        self._anchor: FingerprintView | None = None
-        self._scores: Mapping[str, float] = {}
-
-    def set_figure(self, figure: FingerprintsFigure | None) -> None:
-        self._figure = figure
-        self._reorder(new_figure=True)
-
-    def set_sort(self, sort: FingerprintSort) -> None:
-        if sort != self._sort:
-            self._sort = sort
-            self._reorder()
-
-    def set_selected_keys(self, keys: frozenset[PickKey]) -> None:
-        if keys != self.selected_keys():
-            super().set_selected_keys(keys)
-            self._reorder()
-
-    def _reorder(self, *, new_figure: bool = False) -> None:
-        previous = self._artists
-        focus = previous[self._focus].key if self._focus < len(previous) else None
-        figure = self._figure
-        artists = figure.artists if figure else ()
-        selected = [artist for artist in artists if ("artist", artist.key) in self.selected_keys()]
-        self._anchor = selected[0] if len(selected) == 1 else None
-        self._scores = figure.likeness.get(self._anchor.key, {}) if figure and self._anchor else {}
-        self._artists = artists
-        if self._sort == "similarity" and self._anchor is not None:
-            self._artists = tuple(
-                sorted(
-                    artists,
-                    key=lambda artist: (
-                        artist is not self._anchor,
-                        artist.key not in self._scores,
-                        -self._scores.get(artist.key, 0.0),
-                    ),
-                )
-            )
-        if new_figure or self._artists != previous:
-            self._figure_changed()
-            if focus is not None:
-                self._focus = next(
-                    (i for i, item in enumerate(self._artists) if item.key == focus), 0
-                )
-        else:
-            self.update()
-        self.likeness_changed.emit()
-
-    def likeness_text(self) -> str:
-        if self._anchor is None:
-            return "Select one artist to compare shapes."
-        related = sorted(
-            (artist for artist in self._artists if artist.key in self._scores),
-            key=lambda artist: -self._scores[artist.key],
-        )[:5]
-        if not related:
-            return f"No comparable shapes for {self._anchor.name} in this view."
-        names = " · ".join(f"{artist.name} {self._scores[artist.key]:.0f}%" for artist in related)
-        return f"Most like {self._anchor.name}\n{names}"
-
-    @property
-    def figure(self) -> FingerprintsFigure | None:
-        return self._figure
-
-    def has_figure(self) -> bool:
-        return self._figure is not None and not self._figure.empty
-
-    def _grid(self) -> tuple[int, float]:
-        minimum = max(136.0, FINGERPRINT_SIDE * self._scale())
-        # Use the room for two rows before scrolling for the rest of the artists.
-        free_per_row = self._available / 2 - self._line() * 3.2 - 12
-        preferred = min(minimum * 1.85, max(minimum, free_per_row))
-        columns = max(1, min(len(self._artists), int(self.width() // (preferred + 16))))
-        side = min(preferred, max(1.0, self.width() / columns - 16))
-        return columns, side
-
-    def preferred_height(self) -> int:
-        figure = self._figure
-        if figure is None:
-            return round(self._line() * 4)
-        columns, side = self._grid()
-        rows = math.ceil(len(self._artists) / columns)
-        return round(rows * (side + self._line() * 5.2 + 12))
-
-    def _relayout(self) -> None:
-        self._targets = []
-        figure = self._figure
-        if figure is None or self.width() <= 0:
-            return
-        columns, side = self._grid()
-        self._diameter = side * 0.84
-        cell_height = side + self._line() * 5.2 + 12
-        width = self.width() / columns
-        for index, artist in enumerate(self._artists):
-            row, column = divmod(index, columns)
-            rect = QRectF(column * width, row * cell_height, width, cell_height)
-            pick = _pick(
-                ("artist", artist.key), artist.name, artist.tracks, artist.mark, artist.drill
-            )
-            self._targets.append(
-                Target(
-                    pick,
-                    rect.adjusted(4, 4, -4, -4),
-                    row=row,
-                    column=index,
-                    centre=QPointF(rect.center().x(), rect.top() + side / 2 + 6),
-                )
-            )
-
-    def _paint(self, painter: QPainter, tokens: dict[str, str]) -> None:
-        figure = self._figure
-        if figure is None:
-            return
-        colours = self.colours(figure.families)
-        outer = self._diameter / 2
-        spokes = figure.spokes
-        step = 360 / max(1, len(spokes))
-        axis = QColor(tokens["muted"])
-        axis.setAlpha(92)
-        groups = [
-            (family, sum(1 for _ in group))
-            for family, group in groupby(spokes, key=lambda spoke: spoke.family)
-        ]
-        dimmed = self._dimmed()
-        metrics = self._metrics()
-        for index, target in enumerate(self._targets):
-            artist = self._artists[target.column]
-            painter.setOpacity(0.45 if dimmed and not self._is_selected(target) else 1.0)
-            if index == self._hover:
-                painter.fillRect(target.rect, QColor(tokens["raised"]))
-            centre = target.centre
-            box = QRectF(centre.x() - outer, centre.y() - outer, outer * 2, outer * 2)
-            start = 90.0 + step / 2
-            if len(spokes) < 3:
-                self._paint_bars(painter, artist, spokes, box, tokens)
-            for family, count in groups if len(spokes) >= 3 else ():
-                painter.setPen(QPen(colours.family(family), 2))
-                painter.drawArc(box, round((start - 2) * 16), round((4 - step * count) * 16))
-                start -= step * count
-            for spoke_index, spoke in enumerate(spokes if len(spokes) >= 3 else ()):
-                start = 90.0 - step * spoke_index
-                radians = math.radians(start)
-                painter.setPen(QPen(axis, 1))
-                painter.drawLine(
-                    centre,
-                    centre + QPointF(math.cos(radians), -math.sin(radians)) * (outer - 5),
-                )
-                share = (
-                    artist.spoke_shares[spoke_index]
-                    if spoke_index < len(artist.spoke_shares)
-                    else 0.0
-                )
-                if share <= 0:
-                    continue
-                radius = (outer - 5) * share
-                area = QRectF(centre.x() - radius, centre.y() - radius, radius * 2, radius * 2)
-                wedge = QPainterPath(centre)
-                wedge.arcTo(area, start + step * 0.42, -step * 0.84)
-                wedge.closeSubpath()
-                fill_patterned(
-                    painter,
-                    wedge,
-                    colours.family(spoke.family),
-                    colours.pattern(spoke.family),
-                    theme_of(self),
-                    self._scale(),
-                )
-            painter.setOpacity(1.0)
-            top = centre.y() + outer + 6
-            bold = QFont(self.font())
-            bold.setWeight(QFont.Weight.DemiBold)
-            painter.setFont(bold)
-            painter.setPen(QColor(tokens["text"]))
-            painter.drawText(
-                QRectF(target.rect.left(), top, target.rect.width(), self._line()),
-                int(Qt.AlignmentFlag.AlignHCenter),
-                metrics.elidedText(
-                    artist.name, Qt.TextElideMode.ElideRight, target.rect.width() - 4
-                ),
-            )
-            painter.setFont(self._small_font())
-            painter.setPen(QColor(tokens["muted"]))
-            genres = ", ".join(label for label, _share in artist.genres[:2])
-            caption = (
-                f"{artist.tracks:,} tracks · {genres}" if genres else f"{artist.tracks:,} tracks"
-            )
-            if not any(artist.spoke_shares):
-                caption = self._empty_caption()
-            painter.drawText(
-                QRectF(
-                    target.rect.left(), top + self._line(), target.rect.width(), self._line() * 4
-                ),
-                int(Qt.AlignmentFlag.AlignHCenter | Qt.TextFlag.TextWordWrap),
-                f"{caption}\n{artist.coverage()}" if artist.outside_share else caption,
-            )
-            painter.setFont(self.font())
-            if self._is_selected(target):
-                self._paint_selected(painter, tokens, target.rect)
-
-    def _empty_caption(self) -> str:
-        count = len(self._figure.spokes) if self._figure else 0
-        if count == 0:
-            return "No styles to compare"
-        return f"None of these {count} styles" if count != 1 else "No songs in this style"
-
-    def _paint_bars(
-        self,
-        painter: QPainter,
-        artist: FingerprintView,
-        spokes: tuple[FingerprintSpoke, ...],
-        box: QRectF,
-        tokens: dict[str, str],
-    ) -> None:
-        if self._figure is None:
-            return
-        colours = self.colours(self._figure.families)
-        painter.setFont(self._small_font())
-        painter.setPen(QColor(tokens["text"]))
-        for i, spoke in enumerate(spokes):
-            share = artist.spoke_shares[i]
-            y = box.top() + i * box.height() / 2
-            painter.drawText(
-                QRectF(box.left(), y, box.width(), self._line() * 2),
-                int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
-                f"{spoke.label} {share_text(share)}",
-            )
-            bar = QRectF(box.left(), y + self._line() * 2, box.width(), 10)
-            painter.fillRect(bar, QColor(tokens["raised"]))
-            bar.setWidth(bar.width() * share)
-            painter.fillRect(bar, colours.family(spoke.family))
-
-    def _pointer_tooltip(self, index: int, position: QPointF) -> str:
-        figure = self._figure
-        target = self._targets[index]
-        offset = position - target.centre
-        radius = math.hypot(offset.x(), offset.y())
-        if figure is None or len(figure.spokes) < 3 or not 12 <= radius <= self._diameter / 2 + 2:
-            return self.tooltip_html(index)
-        spokes = figure.spokes
-        angle = math.atan2(offset.x(), -offset.y())
-        spoke_index = round(angle / math.tau * len(spokes)) % len(spokes)
-        artist = self._artists[target.column]
-        shares = artist.spoke_shares
-        share = shares[spoke_index] if spoke_index < len(shares) else 0.0
-        label = html.escape(f"{spokes[spoke_index].label} {share_text(share)}")
-        return f"<b>{label}</b><br>{html.escape(artist.name)}"
-
-    def tooltip_html(self, index: int) -> str:
-        figure = self._figure
-        if figure is None or not 0 <= index < len(self._targets):
-            return ""
-        artist = self._artists[self._targets[index].column]
-        lines = [f"<b>{artist.tracks:,} tracks</b>", html.escape(artist.name)]
-        if artist.key in self._scores:
-            lines.append(f"Likeness {self._scores[artist.key]:.0f}%")
-        lines.extend(html.escape(line) for line in self._spoke_labels(artist))
-        lines.append(artist.coverage())
-        lines.extend(
-            html.escape(f"{share_text(share)} {label}") for _f, label, share in artist.families[:5]
-        )
-        if artist.genres:
-            lines.append(
-                html.escape("Genres: " + ", ".join(label for label, _s in artist.genres[:5]))
-            )
-        lines.extend(html.escape(text) for text in self._actions_text(self._targets[index].pick))
-        return "<br>".join(lines)
-
-    def legend_entries(self) -> list[tuple[str, QColor, bool]]:
-        figure = self._figure
-        if figure is None:
-            return []
-        colours = self.colours(figure.families)
-        return [
-            (label, colours.family(family), False) for family, label in self._spoke_families(figure)
-        ]
-
-    def legend_patterns(self) -> dict[str, str]:
-        figure = self._figure
-        if figure is None:
-            return {}
-        colours = self.colours(figure.families)
-        return {label: colours.pattern(family) for family, label in self._spoke_families(figure)}
-
-    @staticmethod
-    def _spoke_families(figure: FingerprintsFigure) -> list[tuple[str, str]]:
-        return [
-            (family, figure.family_labels.get(family, family.capitalize()))
-            for family in dict.fromkeys(spoke.family for spoke in figure.spokes)
-        ]
-
-    def _spoke_labels(self, artist: FingerprintView) -> tuple[str, ...]:
-        if self._figure is None:
-            return ()
-        return tuple(
-            f"{spoke.label} {share_text(share)}"
-            for spoke, share in zip(self._figure.spokes, artist.spoke_shares, strict=False)
-            if share
-        ) or (self._empty_caption(),)
-
-    def describe(self) -> str:
-        figure = self._figure
-        if figure is None or figure.empty:
-            return self.empty_text()
-        return " ".join(
-            f"{a.name}: "
-            + (", ".join(self._spoke_labels(a)) or "no tracks on the displayed spokes")
-            + "."
-            for a in self._artists[:10]
-        )
-
-    def table_model(self) -> TableModel:
-        figure = self._figure
-        if figure is None:
-            return TableModel((), (), ())
-        rows: list[tuple[tuple[str, float | str], ...]] = []
-        picks: list[tuple[Pick | None, ...]] = []
-        for target, artist in zip(self._targets, self._artists, strict=False):
-            mix_text = ", ".join(
-                f"{label} {share_text(share)}" for _f, label, share in artist.families
-            )
-            rows.append(
-                (
-                    (artist.name, artist.name.casefold()),
-                    (f"{artist.tracks:,}", float(artist.tracks)),
-                    (mix_text, mix_text),
-                    (", ".join(label for label, _s in artist.genres[:5]), ""),
-                    (", ".join(self._spoke_labels(artist)), ""),
-                    (f"{self._scores[artist.key]:.0f}%", self._scores[artist.key])
-                    if artist.key in self._scores
-                    else ("", -1.0),
-                )
-            )
-            picks.append((target.pick, target.pick, None, None, None, None))
-        headings = ("Artist", "Tracks", "Families", "Genres", "Spokes", "Likeness")
-        return TableModel(headings, tuple(rows), tuple(picks))
-
-
-class FingerprintsView(QWidget):
-    """The artist fingerprints, with controls that reuse the loaded figure."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Sort", self))
-        self.sort = QComboBox(self)
-        self.sort.setObjectName("genreFingerprintSort")
-        self.sort.setAccessibleName("Sort artist fingerprints")
-        self.sort.addItem("Most tracks", "tracks")
-        self.sort.addItem("Most like the selected", "similarity")
-        row.addWidget(self.sort)
-        row.addStretch(1)
-        layout.addLayout(row)
-        self.explanation = QLabel(LIKENESS_EXPLANATION, self)
-        self.explanation.setWordWrap(True)
-        layout.addWidget(self.explanation)
-        self.closest = QLabel(self)
-        self.closest.setObjectName("genreFingerprintClosest")
-        self.closest.setTextFormat(Qt.TextFormat.PlainText)
-        self.closest.setWordWrap(True)
-        layout.addWidget(self.closest)
-        self.chart = FingerprintsChart(self)
-        layout.addWidget(self.chart)
-        self.sort.currentIndexChanged.connect(self._sort_changed)
-        self.chart.likeness_changed.connect(self._refresh_closest)
-        self._refresh_closest()
-
-    def _sort_changed(self, _index: int) -> None:
-        self.chart.set_sort("similarity" if self.sort.currentData() == "similarity" else "tracks")
-
-    def _refresh_closest(self) -> None:
-        figure = self.chart.figure
-        count = len(figure.spokes) if figure is not None else 0
-        self.explanation.setText(likeness_note(count))
-        self.sort.setEnabled(count >= 3)
-        self.sort.setToolTip("" if count >= 3 else self.explanation.text())
-        self.closest.setText(self.chart.likeness_text() if count >= 3 else "")
+    row: OwnedPlayedRowView
+    start: QPointF
+    end: QPointF
+    left: QRectF
+    right: QRectF
 
 
 class OwnedPlayedChart(GenreChart):
-    """Each family's share of what you own against its share of what you play."""
+    """Each family's share of what you own, joined to its share of what you play."""
 
     title = "What you own and what you play"
-    field_focused = Signal(QPointF)
+    # The table gives the shares, or (``years``) the counts of every release year.
+    TABLES: Final = (("shares", "Shares"), ("years", "Release years"))
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._figure: OwnedPlayedFigure | None = None
         # 0.8.64: By year played draws a PlayedByYearFigure instead (``_years_*``).
         self._years: PlayedByYearFigure | None = None
-        self._release_mode = "shares"
-        self._release_rows: list[list[OwnedReleaseYear]] = []
-        self._target_ranges: list[range] = []
-        self._paint_area: QRectF | None = None
-        self._middle = 0.0
-        self._half = 0.0
-        self._top = 1.0
+        self._slopes: list[_Slope] = []
+        self._table_kind = "shares"
 
     @staticmethod
     def _difference_points(row: OwnedPlayedRowView) -> float:
@@ -949,37 +433,26 @@ class OwnedPlayedChart(GenreChart):
         point = "point" if abs(gap) == 1 else "points"
         return f"{abs(gap):.1f} {point} {direction} played"
 
-    def _value_text(self, row: OwnedPlayedRowView) -> str:
-        return f"{share_text(row.play_share)}  {self._difference(row)}"
+    @classmethod
+    def _rises(cls, row: OwnedPlayedRowView) -> bool:
+        """Played more than owned, by a point or more: a thicker line and bold words."""
 
-    def set_release_view(self, mode: str) -> None:
-        if self._release_mode == mode:
-            return
-        self._release_mode = mode
-        self._figure_changed()
+        return cls._difference_points(row) >= 1.0
+
+    def set_table_kind(self, kind: str) -> None:
+        self._table_kind = kind
 
     def set_figure(self, figure: OwnedPlayedFigure | PlayedByYearFigure | None) -> None:
         self._years = figure if isinstance(figure, PlayedByYearFigure) else None
         self._figure = figure if isinstance(figure, OwnedPlayedFigure) else None
-        self._release_rows = []
-        if self._figure is not None:
-            fields = self._figure.release_layout
-            if fields is not None:
-                self._first_year = fields.first_year
-                self._year_count = fields.year_count
-                self._has_unknown = fields.has_unknown
-                self._owned_peak = fields.owned_peak
-                self._plays_peak = fields.plays_peak
-                self._release_rows = fields.rows
-            self._top = (
-                max((max(r.track_share, r.play_share) for r in self._figure.rows), default=1.0)
-                or 1.0
-            )
         self._figure_changed()
 
     @property
     def figure(self) -> OwnedPlayedFigure | PlayedByYearFigure | None:
         return self._years if self._years is not None else self._figure
+
+    def slope_rows(self) -> tuple[OwnedPlayedRowView, ...]:
+        return () if self._figure is None else self._figure.slope_rows
 
     def has_figure(self) -> bool:
         if self._years is not None:
@@ -995,346 +468,217 @@ class OwnedPlayedChart(GenreChart):
     def _row(self) -> float:
         return max(30.0, self._line() * 2.0)
 
+    def _label_step(self) -> float:
+        return QFontMetricsF(self._small_font()).height() + 4
+
     def preferred_height(self) -> int:
         if self._years is not None:
             lines = 1 + len(self._years.years) + (1 if self._years.undated else 0)
             return round(self._line() * 2.4 + lines * self._row() + 8)
-        figure = self._figure
-        rows = len(figure.rows) if figure else 2
-        return round(self._line() * 2.4 + rows * self._row() + 8)
+        rows = max(2, len(self.slope_rows()))
+        return max(round(self._line() * 2.2 + rows * self._label_step() + 8), self._available)
+
+    def slope_width(self) -> int:
+        """The width its labels and lines want beside the strip."""
+
+        left, right = self._label_widths()
+        return round(left + right + 44 + 130 * self._scale())
+
+    def _label_widths(self) -> tuple[float, float]:
+        rows = self.slope_rows()
+        plain = QFontMetricsF(self._small_font())
+        bold = QFontMetricsF(self._bold_font())
+        return (
+            max((plain.horizontalAdvance(share_text(r.track_share)) for r in rows), default=0.0),
+            max((bold.horizontalAdvance(self._value_text(r)) for r in rows), default=0.0),
+        )
+
+    @staticmethod
+    def _value_text(row: OwnedPlayedRowView) -> str:
+        return f"{share_text(row.play_share)} {row.label}"
+
+    def _bold_font(self) -> QFont:
+        font = self._small_font()
+        font.setWeight(QFont.Weight.DemiBold)
+        return font
 
     def _relayout(self) -> None:
         self._targets = []
-        self._target_ranges = []
-        if self._figure is not None and self._release_rows and self._release_mode != "shares":
-            self._release_layout(self._figure)
-            return
-        self.setMinimumWidth(0)
+        self._slopes = []
         if self._years is not None:
             self._years_relayout(self._years)
             return
-        figure = self._figure
-        if figure is None or self.width() <= 0:
+        rows = self.slope_rows()
+        if not rows or self.width() <= 0:
             return
-        label_half = min(self.width() * 0.12, 90.0)
-        metrics = QFontMetricsF(self.font())
-        value_width = max(
-            (metrics.horizontalAdvance(self._value_text(row)) for row in figure.rows), default=0.0
+        left_width, right_width = self._label_widths()
+        width = min(float(self.width()), self.slope_width() * 1.8)
+        start, end = left_width + 22, max(left_width + 62, width - right_width - 22)
+        step = self._label_step()
+        top, bottom = self._line() * 2.2 + step / 2, self.height() - 8 - step / 2
+        highest = max(max(r.track_share, r.play_share) for r in rows) or 1.0
+
+        def place(share: float) -> float:
+            # By the square root: one large family leaves the small ones room to be told apart.
+            return bottom - math.sqrt(share / highest) * (bottom - top)
+
+        owned = [place(row.track_share) for row in rows]
+        played = [place(row.play_share) for row in rows]
+        lefts = spread_labels(owned, step, top, bottom)
+        rights = spread_labels(played, step, top, bottom)
+        # A stepped gap narrower than a label's row keeps the rows apart (a very small window).
+        tall = min(step, (bottom - top) / max(1, len(rows) - 1))
+        for _y, row, first, last, low, high in sorted(
+            zip(rights, rows, owned, played, lefts, rights, strict=True), key=lambda item: item[0]
+        ):
+            index = len(self._slopes)
+            slope = _Slope(
+                row,
+                QPointF(start, first),
+                QPointF(end, last),
+                QRectF(0, low - tall / 2, left_width + 4, tall),
+                QRectF(end + 18, high - tall / 2, right_width + 4, tall),
+            )
+            self._slopes.append(slope)
+            self._targets.append(
+                Target(self._owned_pick(row), slope.right, row=index, centre=slope.right.center())
+            )
+
+    def slope_labels(self) -> tuple[list[QRectF], list[QRectF]]:
+        """Where the shares of tracks and the shares of plays are written."""
+
+        self._ensure_layout()
+        return [slope.left for slope in self._slopes], [slope.right for slope in self._slopes]
+
+    def _owned_pick(self, row: OwnedPlayedRowView) -> Pick | None:
+        pick = _pick(("owned", row.key), row.label, row.track_count, row.mark, row.drill)
+        if pick is None or self._figure is None or not self._figure.release_years:
+            return pick
+        return replace(
+            pick,
+            detail=f"{row.played_tracks:,} played at least once",
+            played_ids=row.played_ids,
+            facts=row.totals().lines(),
         )
-        left_width = max(
-            (metrics.horizontalAdvance(share_text(row.track_share)) for row in figure.rows),
-            default=0.0,
-        )
-        self._middle = (self.width() + left_width - value_width) / 2
-        self._half = max(12.0, self._middle - label_half - left_width - 10)
-        top = self._line() * 2.0
-        for index, row in enumerate(figure.rows):
-            rect = QRectF(0, top + index * self._row(), self.width(), self._row())
-            pick = _pick(("owned", row.key), row.label, row.track_count, row.mark, row.drill)
-            if pick is not None and figure.release_years:
-                pick = replace(
-                    pick,
-                    detail=f"{row.played_tracks:,} played at least once",
-                    played_ids=row.played_ids,
-                )
-            self._targets.append(Target(pick, rect, row=index, column=0, centre=rect.center()))
+
+    def _target_at(self, position: QPointF) -> int | None:
+        if self._years is not None or not self._slopes:
+            return super()._target_at(position)
+        first, last = self._slopes[0].start.x(), self._slopes[0].end.x()
+        if not first <= position.x() <= last:
+            return next(
+                (
+                    index
+                    for index, slope in enumerate(self._slopes)
+                    if slope.right.contains(position) or slope.left.contains(position)
+                ),
+                None,
+            )
+        along = (position.x() - first) / max(1.0, last - first)
+        away = [
+            abs(slope.start.y() + (slope.end.y() - slope.start.y()) * along - position.y())
+            for slope in self._slopes
+        ]
+        nearest = min(range(len(away)), key=lambda index: away[index])
+        return nearest if away[nearest] <= 12 else None
 
     def _paint(self, painter: QPainter, tokens: dict[str, str]) -> None:
         if self._years is not None:
             self._years_paint(self._years, painter, tokens)
             return
         figure = self._figure
-        if figure is None:
-            return
-        if self._release_mode != "shares" and figure.release_years:
-            self._paint_release_years(figure, painter, tokens)
+        if figure is None or not self._slopes:
             return
         colours = self.colours(figure.families)
-        label_half = min(self.width() * 0.12, 90.0)
+        start, end = self._slopes[0].start.x(), self._slopes[0].end.x()
         painter.setFont(self._small_font())
+        metrics = QFontMetricsF(painter.font())
         painter.setPen(QColor(tokens["muted"]))
-        painter.drawText(
-            QRectF(0, 0, self._middle - label_half, self._line() * 1.6),
-            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-            "Share of the tracks you own",
-        )
-        painter.drawText(
-            QRectF(self._middle + label_half, 0, self._middle, self._line() * 1.6),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            "Share of the plays",
-        )
-        painter.setFont(self.font())
+        heads = ((start, "Share of tracks"), (end, "Share of plays"))
+        for x, text in heads:
+            wide = metrics.horizontalAdvance(text)
+            left = min(max(x - wide / 2, 0.0), self.width() - wide)
+            painter.drawText(QPointF(left, metrics.ascent() + 2), text)
+        painter.setPen(QPen(QColor(tokens["line"]), 1))
+        for x, _text in heads:
+            painter.drawLine(QPointF(x, self._line() * 1.5), QPointF(x, self.height() - 6))
         dimmed = self._dimmed()
-        for index, target in enumerate(self._targets):
-            row = figure.rows[target.row]
-            rect = target.rect
-            if index == self._hover:
-                painter.fillRect(rect, QColor(tokens["raised"]))
-            painter.setOpacity(0.45 if dimmed and not self._is_selected(target) else 1.0)
-            colour, pattern = colours.family(row.family), colours.pattern(row.family)
-            height = max(MIN_PATTERN_SIDE, rect.height() * 0.42)
-            owned = self._half * row.track_share / self._top
-            played = self._half * row.play_share / self._top
-            left = QPainterPath()
-            left.addRoundedRect(
-                QRectF(
-                    self._middle - label_half - owned, rect.center().y() - height / 2, owned, height
-                ),
-                2,
-                2,
+        # Thicker lines over the others, the one pointed at over them all.
+        order = sorted(
+            range(len(self._slopes)),
+            key=lambda index: (index == self._hover, self._rises(self._slopes[index].row)),
+        )
+        middle = int(Qt.AlignmentFlag.AlignVCenter)
+        for index in order:
+            slope = self._slopes[index]
+            selected = self._is_selected(self._targets[index])
+            strong = selected or index == self._hover or self._rises(slope.row)
+            colour = (
+                QColor(tokens["muted"])
+                if slope.row.family in NEUTRAL_FAMILIES
+                else colours.family(slope.row.family)
             )
-            right = QPainterPath()
-            right.addRoundedRect(
-                QRectF(self._middle + label_half, rect.center().y() - height / 2, played, height),
-                2,
-                2,
+            painter.setOpacity(0.45 if dimmed and not selected else 1.0 if strong else 0.75)
+            painter.setPen(QPen(colour, 3.2 if strong else 1.7, c=Qt.PenCapStyle.RoundCap))
+            painter.drawLine(slope.start, slope.end)
+            painter.setPen(QPen(QColor(tokens["muted"]), 1))
+            painter.drawLine(
+                QPointF(slope.left.right() + 1, slope.left.center().y()),
+                slope.start - QPointF(6, 0),
             )
-            fill_patterned(painter, left, colour, pattern, theme_of(self), self._scale())
-            fill_patterned(painter, right, colour, pattern, theme_of(self), self._scale())
-            painter.setOpacity(1.0)
+            painter.drawLine(
+                slope.end + QPointF(6, 0),
+                QPointF(slope.right.left() - 3, slope.right.center().y()),
+            )
+            painter.setPen(QPen(QColor(tokens["surface"]), 1.5))
+            painter.setBrush(colour)
+            for point in (slope.start, slope.end):
+                painter.drawEllipse(point, 4.5, 4.5)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QColor(tokens["text2"]))
+            painter.setFont(self._small_font())
             painter.drawText(
-                QRectF(self._middle - label_half, rect.top(), label_half * 2, rect.height()),
-                int(Qt.AlignmentFlag.AlignCenter),
-                row.label,
+                slope.left.adjusted(0, 0, -4, 0),
+                int(Qt.AlignmentFlag.AlignRight) | middle,
+                share_text(slope.row.track_share),
             )
-            painter.setPen(QColor(tokens["text"]))
+            if strong:
+                painter.setPen(QColor(tokens["text"]))
+                painter.setFont(self._bold_font())
             painter.drawText(
-                QRectF(0, rect.top(), self._middle - label_half - owned - 6, rect.height()),
-                int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-                share_text(row.track_share),
+                slope.right, int(Qt.AlignmentFlag.AlignLeft) | middle, self._value_text(slope.row)
             )
-            painter.drawText(
-                QRectF(
-                    self._middle + label_half + played + 6,
-                    rect.top(),
-                    self.width() - self._middle - label_half - played - 6,
-                    rect.height(),
-                ),
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                self._value_text(row),
-            )
-            if self._is_selected(target):
-                self._paint_selected(painter, tokens, rect.adjusted(2, 2, -2, -2))
-
-    def _release_layout(self, figure: OwnedPlayedFigure) -> None:
-        self._release_left = int(min(max(126, self._line() * 8), 205))
-        no_year = (
-            max(self.fontMetrics().horizontalAdvance("No year") + 22, 80)
-            if self._has_unknown
-            else 0
-        )
-        years = self._year_count
-        self.setMinimumWidth(self._release_left + 24 * years + no_year + 12)
-        width = max(24.0, (self.width() - self._release_left - no_year - 12) / max(1, years))
-        self._field_width = width
-        self._field_height = self._row()
-        self._field_top = 2 * self._line()
-        self._unknown_width = no_year - 14
-        layout = figure.release_layout
-        if layout is not None:
-            self._targets = layout.targets
-            self._target_ranges = layout.ranges
-
-    def _target_rect(self, target: Target) -> QRectF:
-        if not self._target_ranges:
-            return target.rect
-        width = self._field_width
-        left = self._release_left + min(target.column, self._year_count) * width
-        if target.column > self._year_count:
-            left += 14
-            width = self._unknown_width
-        return QRectF(
-            left, self._field_top + target.row * self._field_height, width, self._field_height
-        )
-
-    def targets(self) -> list[Target]:
-        self._ensure_layout()
-        if not self._target_ranges:
-            return super().targets()
-        # Public callers get pixel positions. Painting and keyboard use project just the
-        # fields in sight or under the cursor, regardless of the number of styles.
-        return [
-            replace(target, rect=rect, centre=rect.center())
-            for target in self._targets
-            for rect in (self._target_rect(target),)
-        ]
-
-    def _show_focus_tip(self) -> None:
-        if self._target_ranges and self._targets and self.isVisible():
-            self.field_focused.emit(self._target_rect(self._targets[self._focus]).center())
-        super()._show_focus_tip()
-
-    def _move_focus(self, key: int) -> int | None:
-        if not self._target_ranges:
-            return super()._move_focus(key)
-        current = self._targets[self._focus]
-        if key in {Qt.Key.Key_Left, Qt.Key.Key_Right}:
-            span = self._target_ranges[current.row]
-            step = -1 if key == Qt.Key.Key_Left else 1
-            return max(span.start, min(span.stop - 1, self._focus + step))
-        if key in {Qt.Key.Key_Up, Qt.Key.Key_Down}:
-            step = -1 if key == Qt.Key.Key_Up else 1
-            row = current.row + step
-            while 0 <= row < len(self._target_ranges):
-                span = self._target_ranges[row]
-                if span:
-                    return min(span, key=lambda i: abs(self._targets[i].column - current.column))
-                row += step
-            return self._focus
-        return None
-
-    def _target_at(self, position: QPointF) -> int | None:
-        if not self._target_ranges:
-            return super()._target_at(position)
-        row = math.floor((position.y() - self._line() * 2) / self._row())
-        if 0 <= row < len(self._target_ranges):
-            for i in self._target_ranges[row]:
-                if self._target_rect(self._targets[i]).contains(position):
-                    return i
-        return None
-
-    def _release_item(self, index: int) -> OwnedReleaseYear:
-        row = self._targets[index].row
-        return self._release_rows[row][index - self._target_ranges[row].start]
-
-    def paintEvent(self, event: QPaintEvent) -> None:
-        self._paint_area = QRectF(event.rect())
-        try:
-            super().paintEvent(event)
-        finally:
-            self._paint_area = None
-
-    def _paint_release_years(
-        self, figure: OwnedPlayedFigure, painter: QPainter, tokens: dict[str, str]
-    ) -> None:
-        area = (
-            painter.clipBoundingRect()
-            if painter.hasClipping()
-            else self._paint_area or QRectF(self.visibleRegion().boundingRect())
-        )
-        if area.isEmpty():
-            return
-        owned = self._release_mode == "owned"
-        peak = self._owned_peak if owned else self._plays_peak
-        line = self._line()
-        label = self._release_left
-        width = self._field_width
-        colours = self.colours(figure.families)
-        painter.setFont(self._small_font())
-        painter.setPen(QColor(tokens["text2"]))
-        align = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        if area.top() < 2 * line:
-            painter.drawText(
-                QRectF(label, 0, self.width() - label, line),
-                align,
-                "Tracks owned by original release year"
-                if owned
-                else "Plays by original release year",
-            )
-            step = max(1, math.ceil((self.fontMetrics().horizontalAdvance("2000") + 8) / width))
-            for offset in range(0, self._year_count, step):
-                x = label + offset * width
-                if area.left() - width * step <= x <= area.right():
-                    painter.drawText(
-                        QRectF(x, line, width * step, line), align, str(self._first_year + offset)
-                    )
-            if self._has_unknown:
-                x = label + self._year_count * width + 14
-                painter.drawText(QRectF(x, line, self.width() - x, line), align, "No year")
-        first = max(0, math.floor((area.top() - 2 * line) / self._row()))
-        last = min(len(figure.rows), math.ceil((area.bottom() - 2 * line) / self._row()))
-        scale = self._scale()
-        dpr = self.devicePixelRatioF()
-        first_column = max(0, math.floor((area.left() - label) / width))
-        last_column = math.ceil((area.right() - label) / width)
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        for index in range(first, last):
-            row = figure.rows[index]
-            colour = colours.family(row.family)
-            brush = pattern_brush(colours.pattern(row.family), colours.ink(row.family), scale, dpr)
-            y = 2 * line + index * self._row()
-            painter.setPen(QColor(tokens["text2"]))
-            painter.drawText(
-                QRectF(4, y, label - 8, self._row()),
-                align,
-                self.fontMetrics().elidedText(row.label, Qt.TextElideMode.ElideRight, label - 8),
-            )
-            span = self._target_ranges[index]
-            for i, item in zip(span, self._release_rows[index], strict=True):
-                target = self._targets[i]
-                if item.year is not None and not first_column <= target.column < last_column:
-                    continue
-                amount = item.owned if owned else item.plays
-                rect = self._target_rect(target).adjusted(1, 3, -1, -3)
-                if amount:
-                    painter.setOpacity(0.18 + 0.82 * math.sqrt(amount / peak))
-                    painter.fillRect(rect, colour)
-                    if brush is not None and min(rect.width(), rect.height()) >= MIN_PATTERN_SIDE:
-                        painter.fillRect(rect, brush)
-                else:
-                    painter.setOpacity(1.0)
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.setPen(QPen(QColor(tokens["muted"]), 1, Qt.PenStyle.DotLine))
-                    painter.drawRect(rect)
-                if self._is_selected(target):
-                    painter.setOpacity(1.0)
-                    self._paint_selected(painter, tokens, rect)
             painter.setOpacity(1.0)
-        painter.restore()
+            if selected:
+                self._paint_selected(painter, tokens, slope.right.adjusted(-2, 2, 2, -2))
+        painter.setFont(self.font())
 
     def tooltip_html(self, index: int) -> str:
         if self._years is not None:
             return self._years_tooltip(self._years, index)
         figure = self._figure
-        if figure is None or not 0 <= index < len(self._targets):
+        if figure is None or not 0 <= index < len(self._slopes):
             return ""
-        row = figure.rows[self._targets[index].row]
-        if self._target_ranges:
-            item = self._release_item(index)
-            when = str(item.year) if item.year is not None else "No year"
-            plays = f"{item.plays:,.1f}".removesuffix(".0")
-            return "<br>".join(
-                (
-                    f"<b>{html.escape(row.label)} · {when}</b>",
-                    f"{item.track_count:,} tracks · {item.played_tracks:,} played at least once",
-                    f"{plays} plays",
-                    *self._actions_text(self._targets[index].pick),
-                )
-            )
+        row = self._slopes[index].row
         lines = [
             f"<b>{share_text(row.track_share)} of the tracks · "
             f"{share_text(row.play_share)} of the plays</b>",
-            html.escape(row.label),
-            html.escape(f"{row.track_count:,} tracks, {row.plays:,.0f} plays"),
+            html.escape(f"{row.label}: {self._difference(row)}"),
         ]
         if figure.release_years:
-            lines.append(
-                html.escape(f"Played at least once: {row.played_tracks:,} of {row.track_count:,}")
-            )
-        lines.append(html.escape(self._difference(row)))
+            lines.extend(html.escape(text) for text in row.totals().lines())
+        else:
+            lines.append(html.escape(f"{row.track_count:,} tracks, {row.plays:,.0f} plays"))
         lines.extend(html.escape(f"{label}: {plays:,.0f} plays") for label, plays in row.by_source)
         lines.extend(html.escape(text) for text in self._actions_text(self._targets[index].pick))
         return "<br>".join(lines)
 
     def legend_entries(self) -> list[tuple[str, QColor, bool]]:
-        if self._release_mode != "shares" and self._release_rows:
-            tokens = tokens_of(self)
-            unit = "tracks" if self._release_mode == "owned" else "plays"
-            return [
-                (f"Fewer {unit}", heat(tokens, 0.15), False),
-                (f"More {unit}", heat(tokens, 1.0), False),
-            ]
-        return []
+        if self._years is not None or not any(self._rises(row) for row in self.slope_rows()):
+            return []
+        return [("Thick line · Played more than owned", QColor(tokens_of(self)["text"]), True)]
 
     def describe(self) -> str:
-        if self._release_mode != "shares" and self._release_rows:
-            unit = "tracks owned" if self._release_mode == "owned" else "plays"
-            return (
-                f"By original release year. Stronger colours show more {unit}. "
-                "Use the arrow keys to move between fields."
-            )
         if self._years is not None:
             return self._years_describe(self._years)
         figure = self._figure
@@ -1343,8 +687,17 @@ class OwnedPlayedChart(GenreChart):
         return " ".join(
             f"{r.label}: {share_text(r.track_share)} of the tracks, "
             f"{share_text(r.play_share)} of the plays."
-            for r in figure.rows
+            for r in figure.slope_rows
         )
+
+    def redrawn_picks(self, wanted: Sequence[Pick]) -> Iterator[Pick]:
+        if self._figure is None:
+            yield from super().redrawn_picks(wanted)
+            return
+        for row in {row.key: row for row in (*self._figure.rows, *self.slope_rows())}.values():
+            pick = self._owned_pick(row)
+            if pick is not None:
+                yield pick
 
     def table_model(self) -> TableModel:
         model = self._amount_table()
@@ -1363,13 +716,14 @@ class OwnedPlayedChart(GenreChart):
         figure = self._figure
         if figure is None:
             return TableModel((), (), ())
-        if self._release_mode != "shares" and figure.release_years:
+        if self._table_kind == "years":
             return self._release_table(figure)
         sources = [label for label, _plays, _tracks, _note in figure.sources]
         rows: list[tuple[tuple[str, float | str], ...]] = []
         picks: list[tuple[Pick | None, ...]] = []
-        for target, row in zip(self._targets, figure.rows, strict=False):
+        for row in figure.rows:
             per = dict(row.by_source)
+            pick = self._owned_pick(row)
             rows.append(
                 (
                     (row.label, row.label.casefold()),
@@ -1377,10 +731,7 @@ class OwnedPlayedChart(GenreChart):
                     (share_text(row.track_share), row.track_share),
                     (f"{row.plays:,.0f}", row.plays),
                     (share_text(row.play_share), row.play_share),
-                    (
-                        self._difference(row),
-                        self._difference_points(row),
-                    ),
+                    (self._difference(row), self._difference_points(row)),
                     (
                         f"{row.played_tracks:,}" if figure.release_years else "",
                         float(row.played_tracks),
@@ -1388,12 +739,10 @@ class OwnedPlayedChart(GenreChart):
                     *((f"{per.get(s, 0):,.0f}", per.get(s, 0.0)) for s in sources),
                 )
             )
-            picks.append(
-                (target.pick, target.pick, None, None, None, None, None, *(None for _s in sources))
-            )
+            picks.append((pick, pick, None, None, None, None, None, *(None for _s in sources)))
         return TableModel(
             (
-                "Family",
+                "Style" if figure.families_rows else "Family",
                 "Tracks",
                 "Share of tracks",
                 "Plays",
@@ -1420,10 +769,16 @@ class OwnedPlayedChart(GenreChart):
             )
             for item in figure.release_years
         )
+        picks = []
+        for item in figure.release_years:
+            # The owned counts open every song, the played ones the songs played at least once.
+            owned = figure.release_picks.get((item.year, item.key))
+            played = figure.played_picks.get((item.year, item.key))
+            picks.append((owned, owned, owned, played, played, owned, played))
         return TableModel(
             (
                 "Original release year",
-                "Family",
+                "Style" if figure.families_rows else "Family",
                 "Tracks",
                 "Played at least once",
                 "Plays",
@@ -1431,10 +786,7 @@ class OwnedPlayedChart(GenreChart):
                 "Weighted played",
             ),
             rows,
-            tuple(
-                (figure.release_picks.get((item.year, item.key)),) * 7
-                for item in figure.release_years
-            ),
+            tuple(picks),
         )
 
     # -- 0.8.64: By year played ---------------------------------------------------------------
@@ -1822,6 +1174,9 @@ class OwnedPlayedView(QWidget):
 
     changed = Signal()
     period_changed = Signal()
+    # The strip shows the other of Owned and Played; the table gives the other figure.
+    release_changed = Signal()
+    table_changed = Signal()
 
     def __init__(
         self,
@@ -1931,25 +1286,55 @@ class OwnedPlayedView(QWidget):
         choices.setObjectName("genresPlayedChoices")
         choices.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         choices_layout = FlowLayout(choices, fit_width=True)
-        self.period_box = QComboBox()
-        self.period_box.setMinimumHeight(24)
-        self.period_box.setAccessibleName("Play history period")
-        self.period_box.addItem("All time", "all_time")
-        self.period_box.addItem("Last 12 months", "last_12_months")
-        self.release_box = QComboBox()
-        self.release_box.setMinimumHeight(24)
-        self.release_box.setAccessibleName("Owned and played figure")
-        self.release_box.addItem("Compare shares", "shares")
-        self.release_box.addItem("Owned by original release year", "owned")
-        self.release_box.addItem("Plays by original release year", "plays")
+        self.period_box = Segmented(
+            "genresPlayedPeriod",
+            "Play history period",
+            (("all_time", "All time"), ("last_12_months", "Last 12 months")),
+        )
+        # The table gives one figure at a time (its switch shows with it).
+        self.table_switch = Segmented("genresPlayedTable", "Table of", OwnedPlayedChart.TABLES)
         choices_layout.addWidget(self.period_box)
-        choices_layout.addWidget(self.release_box)
+        choices_layout.addWidget(self.table_switch)
+        self.table_switch.hide()
+        self._choices = choices
         layout.addWidget(choices)
         self.chart = OwnedPlayedChart()
-        self.period_box.currentIndexChanged.connect(lambda _index: self.period_changed.emit())
+        self.strip = ReleaseStripChart()
+        self.release_panel = QWidget()
+        self.release_panel.setObjectName("genresReleasePanel")
+        panel = QVBoxLayout(self.release_panel)
+        panel.setContentsMargins(0, 0, 0, 0)
+        panel.setSpacing(6)
+        self._release_head = QWidget()
+        self._release_head.setObjectName("genresReleaseHead")
+        head = QHBoxLayout(self._release_head)
+        head.setContentsMargins(0, 0, 0, 0)
+        head.setSpacing(10)
+        self.release_title = QLabel()
+        self.release_title.setObjectName("genresReleaseTitle")
+        self.release_title.setWordWrap(True)
+        self.release_switch = Segmented(
+            "genresReleaseStrip", "Release years of", (("owned", "Owned"), ("played", "Played"))
+        )
+        head.addWidget(self.release_title, 1)
+        head.addWidget(self.release_switch)
+        panel.addWidget(self._release_head)
+        panel.addWidget(self.strip)
+        panel.addStretch(1)
+        # The two figures side by side, or one above the other in a narrow window.
+        self._figures = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._figures.setSpacing(16)
+        self._figures.addWidget(self.chart, 0, Qt.AlignmentFlag.AlignTop)
+        self._figures.addWidget(self.release_panel, 1, Qt.AlignmentFlag.AlignTop)
+        self.release_switch.set_value("played", quiet=True)
+        self._name_release_panel()
+        self.period_box.changed.connect(lambda _value: self.period_changed.emit())
+        self.release_switch.changed.connect(self._release_switched)
+        self.table_switch.changed.connect(self._table_switched)
         self._table_shown = False
         self._charts_hidden = False
-        layout.addWidget(self.chart, 1)
+        self._room = 0
+        layout.addLayout(self._figures, 1)
         self._status_runner = TaskRunner(self)
         self._status_runner.succeeded.connect(self._finished)
         self._status_runner.failed.connect(self._failed)
@@ -1981,6 +1366,96 @@ class OwnedPlayedView(QWidget):
 
     def period(self) -> str:
         return str(self.period_box.currentData())
+
+    # -- the two figures --------------------------------------------------------------------------
+    @property
+    def charts(self) -> tuple[GenreChart, ...]:
+        """The figures drawn: the shares and the release-year strip, or Played in's bars."""
+
+        return (self.chart,) if self._by_year_played() else (self.chart, self.strip)
+
+    def _by_year_played(self) -> bool:
+        return isinstance(self.chart.figure, PlayedByYearFigure)
+
+    def set_figure(self, figure: OwnedPlayedFigure | PlayedByYearFigure | None) -> None:
+        self.chart.set_figure(figure)
+        self.strip.set_figure(figure if isinstance(figure, OwnedPlayedFigure) else None)
+        self._arrange()
+
+    def set_release_mode(self, mode: str) -> None:
+        """Show the strip of the tracks owned, or of the plays."""
+
+        self.release_switch.set_value(mode, quiet=True)
+        self._name_release_panel()
+
+    def _name_release_panel(self) -> None:
+        mode: StripMode = "owned" if self.release_switch.value() == "owned" else "played"
+        verb = "own" if mode == "owned" else "play"
+        title = f"When the music you {verb} was released"
+        self.release_title.setText(title)
+        self.strip.title = title
+        self.strip.set_mode(mode)
+
+    def _release_switched(self, _value: str) -> None:
+        self._name_release_panel()
+        self.release_changed.emit()
+
+    def _table_switched(self, value: str) -> None:
+        self.chart.set_table_kind(value)
+        self.table_changed.emit()
+
+    def set_available_height(self, height: int) -> None:
+        """The height the view's panel offers: the figures take what the controls leave."""
+
+        self._room = height
+        self._fit_height()
+
+    def _fit_height(self) -> None:
+        spacing = 8
+        bars = [part for part in (self.bar, self.lines, self._choices) if not part.isHidden()]
+        room = self._room - sum(part.sizeHint().height() + spacing for part in bars)
+        head = self._release_head.sizeHint().height() + 6
+        beside = self._figures.direction() == QBoxLayout.Direction.LeftToRight
+        self.strip.set_available_height(max(0, room - head) if beside else 0)
+        # The lines end with the strip, or with the window when many styles make that longer.
+        strip = self.strip.preferred_height() + head
+        self.chart.set_available_height(min(strip, max(room, head)) if beside else 0)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._arrange()
+
+    def minimumSizeHint(self) -> QSize:
+        # Side by side the figures ask for more than a narrow window has: it could then never
+        # become narrow enough to stack them.
+        return QSize(
+            max(280, self.bar.minimumSizeHint().width()), super().minimumSizeHint().height()
+        )
+
+    def _arrange(self) -> None:
+        """Side by side where the strip keeps room for its years, else one above the other."""
+
+        slope = self.chart.slope_width()
+        line = QFontMetricsF(self.font()).height()
+        both = not self._by_year_played()
+        beside = both and self.width() >= slope + 16 + line * 30
+        direction = QBoxLayout.Direction.LeftToRight if beside else QBoxLayout.Direction.TopToBottom
+        if self._figures.direction() != direction:
+            self._figures.setDirection(direction)
+        widest = slope if beside else _NO_LIMIT
+        if self.chart.maximumWidth() != widest:
+            self.chart.setMinimumWidth(slope if beside else 0)
+            self.chart.setMaximumWidth(widest)
+        self._show_charts()
+        self._fit_height()
+
+    def _show_charts(self) -> None:
+        shown = not self._table_shown and not self._charts_hidden
+        self.chart.setVisible(shown)
+        self.release_panel.setVisible(shown and not self._by_year_played())
+        self.table_switch.setVisible(
+            self._table_shown and not self._charts_hidden and not self._by_year_played()
+        )
 
     def apply_status(self, status: Mapping[str, Any] | None, *, unreadable: bool) -> None:
         self._unreadable = unreadable
@@ -2017,13 +1492,13 @@ class OwnedPlayedView(QWidget):
                 empty = PlayedByYearFigure((), (), {}, {}, families=kind.families, unreadable=True)
             else:
                 empty = OwnedPlayedFigure((), unreadable=True)
-            self.chart.set_figure(empty)
+            self.set_figure(empty)
         self._charts_hidden = hidden
-        self.chart.setVisible(not hidden and not self._table_shown)
+        self._show_charts()
 
     def show_table(self, shown: bool) -> None:
         self._table_shown = shown
-        self.chart.setVisible(not shown and not self._charts_hidden)
+        self._show_charts()
 
     def _keep_polling(self, interval: int) -> None:
         """Ask for the status again every ``interval`` ms while shown (or while a failure
@@ -2278,13 +1753,10 @@ class OwnedPlayedView(QWidget):
 
 __all__ = [
     "EVERYONE_TEXT",
+    "NEUTRAL_FAMILIES",
     "FactCellView",
     "FactGridChart",
     "FactGridFigure",
-    "FingerprintView",
-    "FingerprintsChart",
-    "FingerprintsFigure",
-    "FingerprintsView",
     "OwnedPlayedChart",
     "OwnedPlayedFigure",
     "OwnedPlayedRowView",

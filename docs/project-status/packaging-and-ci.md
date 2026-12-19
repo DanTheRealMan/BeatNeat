@@ -4,7 +4,7 @@
 
 | Capability | Current behavior |
 |---|---|
-| Builds | Wheel and sdist; a pinned PyInstaller 6.21.0 one-directory build and a non-elevating Inno Setup per-user installer with icon, migrations, assets, third-party notices and upstream license files |
+| Builds | Wheel and sdist; a pinned PyInstaller 6.22.3 one-directory build and a non-elevating Inno Setup per-user installer with icon, migrations, assets, third-party notices and upstream license files |
 | Guided installer | `install.ps1`, `install.cmd`, `install.sh` and `src/beatneat/installer`: side-by-side versions behind a pointer file, a journaled transaction with undo per step, a validation checklist, verified GitHub, folder, archive or git sources ([Testing, CI and release](../testing-ci-release.md#the-guided-installer)) |
 | Supply chain | SHA-256 checksums, a CycloneDX 1.6 SBOM and in-toto/SLSA provenance; public-repository CI uses a commit-pinned attestation action |
 | CI | Eight lanes on GitHub-hosted Ubuntu 22.04 or an explicitly configured private pool, with branch coverage gates and checked-in duration balancing |

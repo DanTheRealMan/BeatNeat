@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from typing import Final
 
 from beatneat.application.genre_history.models import (
+    TEMPO_FIELDS,
+    TEMPO_FROM,
+    TEMPO_STEP,
     FactCell,
     KeyWheel,
     KeyWheelCell,
@@ -99,8 +102,24 @@ def _combine(key: str, band: str, cells: Sequence[FactCell]) -> KeyWheelCell:
     )
 
 
-def build_key_wheel(cells: Sequence[FactCell], total: int) -> KeyWheel:
-    """Combine tag aliases using only the aggregated cells, retaining each counted mark."""
+def tempo_field(bpm: float) -> int:
+    """The field of a key's tempo histogram that ``bpm`` falls in."""
+
+    return min(TEMPO_FIELDS - 1, max(0, int((bpm - TEMPO_FROM) // TEMPO_STEP)))
+
+
+def build_key_wheel(
+    cells: Sequence[FactCell],
+    total: int,
+    tempos: Mapping[str, Counter[int]] | None = None,
+) -> KeyWheel:
+    """Combine tag aliases using only the aggregated cells, retaining each counted mark.
+    ``tempos``: each stored key's tracks by ``tempo_field``."""
+
+    fields: dict[str, Counter[int]] = defaultdict(Counter)
+    for stored, counted in (tempos or {}).items():
+        if (spelled := CamelotKey.parse(stored)) is not None:
+            fields[spelled.label].update(counted)
     bands = tuple((key, label) for key, label, _below in TEMPO_BANDS)
     band_keys = {key for key, _label in bands}
     groups: dict[tuple[str, str], list[FactCell]] = defaultdict(list)
@@ -115,7 +134,12 @@ def build_key_wheel(cells: Sequence[FactCell], total: int) -> KeyWheel:
             unreadable += cell.tracks
         if cell.column in band_keys and key is not None:
             groups[(key.label, cell.column)].append(cell)
-    keys = tuple(_key(number, side) for side in _SIDES for number in (*range(8, 13), *range(1, 8)))
+    keys = tuple(
+        replace(key, tempos=tuple(fields[key.key][field] for field in range(TEMPO_FIELDS)))
+        for key in (
+            _key(number, side) for side in _SIDES for number in (*range(8, 13), *range(1, 8))
+        )
+    )
     projected = tuple(
         _combine(key.key, band, selected)
         for key in keys

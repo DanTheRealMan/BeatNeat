@@ -33,6 +33,48 @@ def test_platform_defaults_resolve_inside_the_pytest_session(isolated_app_data: 
         assert path.is_relative_to(isolated_app_data)
 
 
+def test_the_redirect_outside_windows_needs_no_private_function_of_platformdirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runs on Windows too: platformdirs 4.14 changed the function the redirect called, and only
+    the Linux lanes noticed."""
+
+    from platformdirs.api import PlatformDirsABC
+    from platformdirs.unix import Unix
+    from tests.platform_path_isolation import AppDataIsolation
+
+    isolation = object.__new__(AppDataIsolation)
+    isolation.root = tmp_path
+    monkeypatch.setattr(Unix, "user_data_dir", isolation._redirected_property("data"))
+    for name in [name for name in vars(PlatformDirsABC) if name.startswith("_append")]:
+        monkeypatch.delattr(PlatformDirsABC, name)
+    assert Unix().user_data_dir == str(tmp_path / "data")
+    assert Unix("App", "Author").user_data_dir == str(tmp_path / "data" / "App")
+    versioned = Unix("App", "Author", version="v1", ensure_exists=True)
+    assert versioned.user_data_path == tmp_path / "data" / "App" / "v1"
+    assert versioned.user_data_path.is_dir()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows shell folders")
+def test_inherited_overrides_cannot_hide_shell_folders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from platformdirs import windows
+    from tests.platform_path_isolation import _directory_key, _user_app_data_bases
+
+    shell = {
+        "CSIDL_LOCAL_APPDATA": str(tmp_path / "shell-local"),
+        "CSIDL_APPDATA": str(tmp_path / "shell-roaming"),
+    }
+    monkeypatch.setattr(windows, "get_win_folder_via_ctypes", shell.__getitem__)
+    monkeypatch.setenv("MP3_CLEANER_PYTEST_APPDATA", str(tmp_path / "parent"))
+    for folder in ("LOCAL_APPDATA", "APPDATA"):
+        monkeypatch.setenv(f"WIN_PD_OVERRIDE_{folder}", str(tmp_path / "parent" / folder))
+    protected = _user_app_data_bases()
+    for path in shell.values():
+        assert _directory_key(path) + os.sep in protected
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="platformdirs reads XDG_* elsewhere")
 def test_a_child_process_resolves_the_application_folders_inside_the_session(
     isolated_app_data: Path,

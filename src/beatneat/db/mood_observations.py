@@ -76,7 +76,7 @@ class MoodObservations:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def _query(self) -> Select[tuple[TrackMoodObservationModel, str, str | None, str | None]]:
+    def _query(self) -> Select[TrackMoodObservationModel, str, str | None, str | None]:
         return (
             select(
                 TrackMoodObservationModel,

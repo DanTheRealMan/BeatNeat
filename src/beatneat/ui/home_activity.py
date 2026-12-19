@@ -595,7 +595,7 @@ class HomeActivityRow(QFrame):
 
         entry = self.entry
         settling = entry.undo_operation == SETTLEMENT_PREVIEW
-        offered = can_undo and (settling or entry.outcome not in {"undone", "failed", "stopped"})
+        offered = can_undo and (settling or entry.undo_applies)
         if not offered:
             if self.undo_button is not None:
                 self._actions_layout.removeWidget(self.undo_button)

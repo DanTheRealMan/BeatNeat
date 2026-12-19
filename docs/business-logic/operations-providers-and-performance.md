@@ -306,11 +306,12 @@ track.
 
 Only one process writes at a time. The desktop allows one Process To Approval batch beside one
 disjoint Full Auto batch, with up to eight more disjoint Process To Approval selections queued. The
-HTTP API and MCP servers hold a database writer lease (90 s TTL, renewed every 20 s;
-`db/writer_lease.py`).
+HTTP API and MCP servers renew the database writer lease every 20 seconds
+(`db/writer_lease.py`). A one-shot terminal change holds it for the call.
 
-- A server started after its predecessor exited takes the lease at once when the recorded holder
-  process no longer exists on this computer; otherwise it waits for the lease to go stale.
+- A server takes over when the local holder exits or releases writing. The process start time
+  distinguishes a reused process number. Only older rows and other computers use a 90-second
+  timeout for a missing heartbeat.
 - Once it holds the lease, a server runs the same startup recovery as the desktop app. For
   interrupted artwork, file and bulk transactions, a destination that already holds the promoted
   content is recorded as committed, an untouched source as not promoted, and anything else as
@@ -728,7 +729,7 @@ by default, installs a newer bundled library for the next start while no write r
 
 | What | Behavior | Setting |
 |---|---|---|
-| Which SQLite | The bundled pysqlite3 (pysqlite3 0.6.1 carries SQLite 3.53.4; Python 3.12.10's own is 3.49.1), chosen once per process before the first connection from `sqlite-library.json` beside the database (the environment variable `BEATNEAT_SQLITE_LIBRARY` overrides it). A bundled library that cannot be imported or fails its self-test (version at least 3.37.2, JSON1, a WAL database, deterministic functions, backup, read-only URIs) falls back to Python's own and says why. The database file needs no migration either way; a change applies after a restart | [`sqlite_library`](settings/updates.md#setting-sqlite-library) (`bundled`; `python`; machine-local) |
+| Which SQLite | The bundled pysqlite3 (pysqlite3 0.6.2 carries SQLite 3.54.1; Python 3.12.10's own is 3.49.1), chosen once per process before the first connection from `sqlite-library.json` beside the database (the environment variable `BEATNEAT_SQLITE_LIBRARY` overrides it). A bundled library that cannot be imported or fails its self-test (version at least 3.37.2, JSON1, a WAL database, deterministic functions, backup, read-only URIs) falls back to Python's own and says why. The database file needs no migration either way; a change applies after a restart | [`sqlite_library`](settings/updates.md#setting-sqlite-library) (`bundled`; `python`; machine-local) |
 | Monitoring | sqlite.org's product data and PyPI's pysqlite3 index, paced by `update_check_schedule` with the update check's backoff (`sqlite-update-state.json`). The running version, the bundled package, the latest SQLite and package, an update staged for the next start and the notice appear in `system.status`, `system.capabilities`, `system.sqlite_status`, `system.update_status`, the desktop's Maintenance area and the activity strip's SQLite notice. Check SQLite Now, `system.sqlite_update_check` and `beatneat update-check --sqlite` check on request | [`sqlite_auto_update`](settings/updates.md#setting-sqlite-auto-update) |
 | Updating | A source or uv installation installs a newer wheel beside the database (`sqlite-library/pysqlite3-<version>`: PyPI's file host only, size and SHA-256 equal to PyPI's, safe extraction, a self-test in a separate Python) only while no write runs; it is used from the next start and withdrawn when it fails or never confirms its start. An installer build announces it, and the release process upgrades the package (`scripts/check_sqlite_package.py`, run by the Windows build; CI warns when `uv.lock` is behind) | `sqlite_auto_update` (`automatic`; `notify` checks and announces only; `off` never checks) |
 | The oldest SQLite supported | 3.37.2. A static scan keeps every SQL text within it. Database guards write literal messages (an expression as RAISE's message needs SQLite 3.47 or later); migration `0075_portable_guards_indexes` recreates the operation-run guard trigger of migration 0067 in existing databases | — |

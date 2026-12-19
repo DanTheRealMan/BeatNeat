@@ -14,6 +14,7 @@ from uuid import uuid4
 from beatneat.application.metadata_mutation import MetadataMutationError
 from beatneat.application.mutation_plan import deserialize_mutation_manifest
 from beatneat.application.path_readiness import settings_backup_root
+from beatneat.application.tempo_key_comparison import with_usual_tempo
 from beatneat.automation.format_conversion_operations import MAX_EXPLICIT_SCOPE_TRACKS
 from beatneat.automation.tempo_key_operations import TempoKeyOperations
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
@@ -66,7 +67,7 @@ class TempoKeyBatchWrite:
             if raw is None:
                 items.append(_blocked(path, "This track has no result in the selected run."))
                 continue
-            document = json.loads(raw)
+            document = with_usual_tempo(json.loads(raw))
             try:
                 manifest, payload = self.tags.preview_measured_track(
                     Path(document["path"]), document, settings

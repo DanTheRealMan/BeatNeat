@@ -7,7 +7,7 @@ AcoustID names two keys (https://acoustid.org/webservice, "API Keys"):
   **AcoustID application API key** (the keyring reference ``acoustid_credential_ref``);
 * the **user key** (``user``, "user's API key"): shown, as "API key", on
   https://acoustid.org/api-key after signing in. Lookups need it from 1 January 2027. The row is
-  **AcoustID user API key** (the fixed keyring entry ``mp3-cleaner/acoustid-user``).
+  **AcoustID user API key** (the fixed keyring entry ``beatneat/acoustid-user``).
 
 Example: the "API key" copied from the API key page went into the
 application key's row. AcoustID answered every lookup with error 4 ("invalid API key") while the

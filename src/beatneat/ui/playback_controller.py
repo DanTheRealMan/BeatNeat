@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal, Slot
 
-from beatneat.audio.playback import PlaybackUnavailable
+from beatneat.audio.playback import MAX_PREVIEW_SECONDS, PlaybackUnavailable
 
 if TYPE_CHECKING:
     from beatneat.automation.playback_operations import PlaybackOperations
@@ -103,6 +103,17 @@ class DesktopPlaybackController(QObject):
     def play(self, path: Path) -> None:
         self._clear_samples()
         self._start(path)
+
+    def play_part(self, path: Path, start_seconds: float, seconds: float) -> None:
+        """0.9.1: play one stretch of a file, such as what a trim would remove. The player's
+        shortest stretch is a second."""
+
+        self._clear_samples()
+        self._start(
+            path,
+            start_seconds=max(0.0, start_seconds),
+            preview_seconds=min(MAX_PREVIEW_SECONDS, max(1.0, seconds)),
+        )
 
     def play_samples(self, paths: Sequence[Path]) -> None:
         self._clear_samples()

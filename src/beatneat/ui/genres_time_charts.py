@@ -120,6 +120,8 @@ class Pick:
     # A line about it for the selection panel ("18% of 1984's tracks").
     detail: str = ""
     played_ids: tuple[int, ...] | None = None
+    # What it holds, a line each: the selection panel shows them in place of ``detail``.
+    facts: tuple[str, ...] = ()
 
     @property
     def kind(self) -> str:
@@ -196,8 +198,8 @@ def genre_key(series_key: str) -> PickKey:
 def cell_pick(timeline: GenreTimeline, series: GenreSeries, period: int) -> Pick | None:
     if not 0 <= period < len(timeline.periods):
         return None
-    if series.other and series.cell_mark(period) is None:
-        # A fold without a data-layer mark (no exact tracks to open).
+    if series.cell_mark(period) is None and (series.other or series.marks):
+        # An unavailable mark has no exact tracks to open.
         return None
     tracks = series.tracks[period] if period < len(series.tracks) else 0
     if not tracks:
@@ -223,7 +225,7 @@ def cell_pick(timeline: GenreTimeline, series: GenreSeries, period: int) -> Pick
 
 
 def series_pick(series: GenreSeries) -> Pick | None:
-    if series.other or not series.total_tracks:
+    if series.other or not series.total_tracks or (series.marks and series.mark is None):
         return None
     drill = None if series.drill is None else {**series.drill, "label": series.label}
     marks = () if series.mark is None else (series.mark,)
@@ -328,6 +330,33 @@ def placed(path: QPainterPath, plot: QRectF) -> QPainterPath:
     """A unit-square path scaled and moved onto ``plot`` (one map in Qt, not per point here)."""
 
     return QTransform(plot.width(), 0, 0, plot.height(), plot.left(), plot.top()).map(path)
+
+
+def spread_labels(centres: Sequence[float], gap: float, low: float, high: float) -> list[float]:
+    """The labels' centres moved as little as it takes to leave ``gap`` between them, inside
+    ``low`` to ``high`` (a smaller gap where they don't all fit), in their own order."""
+
+    count = len(centres)
+    if not count:
+        return []
+    gap = min(gap, max(0.0, high - low) / max(1, count - 1))
+    order = sorted(range(count), key=lambda index: centres[index])
+    # Runs of labels that touch, each placed around the middle of where its labels belong.
+    runs: list[list[float]] = []
+    for place, index in enumerate(order):
+        runs.append([centres[index] - place * gap, 1.0])
+        while len(runs) > 1 and runs[-2][0] >= runs[-1][0]:
+            middle, size = runs.pop()
+            earlier, held = runs[-1]
+            runs[-1] = [(earlier * held + middle * size) / (held + size), held + size]
+    last = high - (count - 1) * gap
+    found = [0.0] * count
+    place = 0
+    for middle, size in runs:
+        for _ in range(int(size)):
+            found[order[place]] = min(max(middle, low), last) + place * gap
+            place += 1
+    return found
 
 
 # How long after the last step of a window resize a chart draws its picture again in full.
@@ -436,6 +465,22 @@ class GenreChart(QWidget):
 
     def table_model(self) -> TableModel:
         return TableModel((), (), ())
+
+    def redrawn_picks(self, wanted: Sequence[Pick]) -> Iterator[Pick]:
+        """The drawn figure's own picks a selection made before it was redrawn can become
+        (``wanted``: the selected ones)."""
+
+        for row in self.table_model().picks:
+            for pick in row:
+                if pick is not None:
+                    yield pick
+
+    @property
+    def legend_below(self) -> bool:
+        """Whether the legend below the chart shows ``legend_entries`` (no: the chart names its
+        marks where they stand, and only its table wears their swatches)."""
+
+        return True
 
     def legend_entries(self) -> list[tuple[str, QColor, bool]]:
         return []
@@ -645,14 +690,17 @@ class GenreChart(QWidget):
             self._preferred = wanted
             self.updateGeometry()
 
+    def _selected_labels(self) -> list[str]:
+        return [
+            target.pick.label
+            for target in self._targets
+            if target.pick is not None and target.pick.key in self._selected
+        ]
+
     def _announce(self) -> None:
         self.setAccessibleName(self.title)
         text = self.describe()
-        picked = [
-            target.pick.label
-            for target in (self._targets if self._selected else ())
-            if target.pick is not None and target.pick.key in self._selected
-        ]
+        picked = self._selected_labels() if self._selected else []
         if picked:
             text += f" {len(picked):,} selected: {', '.join(picked[:DESCRIBED])}."
         self.setAccessibleDescription(text)
@@ -2816,7 +2864,7 @@ def prepare_swarm(
 def swarm_pick(item: GenreCount) -> Pick | None:
     """One genre's pick in the swarm (made on the worker for every genre)."""
 
-    if not item.tracks:
+    if not item.tracks or (item.mark is None and item.drill is None):
         return None
     drill = None if item.drill is None else {**item.drill, "label": item.label}
     marks = () if item.mark is None else (item.mark,)

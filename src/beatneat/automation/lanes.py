@@ -55,6 +55,8 @@ RESEARCH_OPERATIONS: Final = frozenset(
         # 0.8.37 (part RP): the full-decode verification of named files.
         "library.decode_verify.check",
         "library.lossy_origin.audit",
+        # 0.9.1: reads audio files and keeps what was found at their starts and ends.
+        "audio.trim.find",
         "library.tempo_key.preview",
         "library.mood.preview",
         "library.tempo_key.batch.preview",
@@ -81,6 +83,7 @@ CACHE_ONLY_OPERATIONS: Final = frozenset(
         "library.audio_quality.analyze",
         "library.decode_verify.check",
         "library.lossy_origin.audit",
+        "audio.trim.find",
         "library.tempo_key.batch.measure",
         "library.mood.batch.measure",
         "library.lyrics.batch.lookup",
@@ -94,8 +97,9 @@ _PATH_KEYS: Final = frozenset({"path", "paths", "playlist_successor", "selected_
 # Arguments naming folders an operation covers (every file below them).
 _ROOT_KEYS: Final = frozenset({"folders", "roots", "scan_roots"})
 # Lists of objects whose ``path`` fields count (review.apply.bulk_execute, discover_many;
-# 0.7.82: the ``batches`` of a planned execute, each with its ``paths``).
-_NESTED_KEYS: Final = frozenset({"selections", "items", "batches"})
+# 0.7.82: the ``batches`` of a planned execute, each with its ``paths``; 0.9.1: a trim's
+# ``requests``).
+_NESTED_KEYS: Final = frozenset({"selections", "items", "batches", "requests"})
 # Mappings whose keys and values are paths (library.delete.execute's successors).
 _PATH_MAPPING_KEYS: Final = frozenset({"successor_paths"})
 REFRESH_SECONDS: Final = 30.0

@@ -17,10 +17,13 @@ too. Damaged-looking files in one library were five kinds of the same problem:
 This module reads the stream (:func:`read_layout`), says what is wrong (:func:`diagnose`) and
 builds the repaired bytes (:func:`rebuild`): the ID3v2 tag (with any TLEN frame set to the decoded
 length), one new Xing (or Info, for a constant bit rate) frame with the counted frames, bytes and a
-seek table, then every audio frame byte for byte, any bytes after them and the trailer tags. A VBR
-frame decoders already skip is replaced; any other first frame is kept (decoders play it) and the
-new header goes in front. A VBR frame with a LAME/Lavf gapless tag or a supported VBRI layout is
-patched in place. The manual repair can also correct a complete frame's two-byte MPEG checksum.
+seek table, then every playable audio frame, any bytes after them and the trailer tags. A VBR
+frame decoders already skip is replaced. Normally the first audio frame is kept and the new
+header goes in front. A VBR frame with a LAME/Lavf gapless tag or a supported VBRI layout is
+patched in place. A version 1 VBRI metadata frame whose seek table won't fit can be replaced
+with Xing or Info on manual confirmation. The manual repair can also correct a complete
+frame's two-byte MPEG checksum, drop one unplayed broken first frame, or remove only zero
+bytes between complete audio frames after checking recorded lengths.
 The caller proves by decoding both files that the audio is identical. Nothing here reads or
 writes a file.
 """
@@ -34,16 +37,25 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal, cast
 
 from beatneat.audio.mpeg_duration import FrameHeader, parse_frame_header
+from beatneat.audio.mpeg_frame_damage import (
+    FrameCheck,
+    FrameDamage,
+    LengthCheck,
+    check_lengths,
+    leading_damage,
+)
 
 # A sync point counts after this many consecutive frames of one stream (or a shorter run that
 # ends exactly at the audio end), so tag or picture bytes are never mistaken for audio.
 _CONFIRMED_FRAMES: Final = 4
+# Damage that leaves the frames around it whole: lost or spliced frames, junk and zeros.
+_BETWEEN_INTACT_FRAMES: Final = frozenset({"reservoir", "overlap", "damaged_bytes", "zero_gap"})
 # The new header's fields: frames, bytes and a 100-entry seek table.
 _XING_FLAGS: Final = 0x0000_0007
 _TOC_ENTRIES: Final = 100
 # The readers' tolerance: a header length within this of the frames' length is right.
 LENGTH_TOLERANCE_SECONDS: Final = 1.0
-# A TLEN frame this far from the decoded length (milliseconds) is rewritten.
+# Correct a short TLEN beyond this tolerance. A longer claim may signal lost audio.
 TLEN_TOLERANCE_MS: Final = 1_000
 # A VBR header's byte count this far from the stream's describes another stream.
 CLAIM_TOLERANCE: Final = 0.10
@@ -53,6 +65,7 @@ _VBRI_OFFSET: Final = 36
 _VBRI_COUNTS: Final = _VBRI_OFFSET + 10
 _VBRI_TABLE: Final = _VBRI_OFFSET + 26
 _MPEG_CHECKSUM_PROBLEM: Final = "mpeg_crc_mismatch"
+type ManualRepair = Literal["replace_vbri", "drop_leading_frame", "remove_zero_gaps"]
 
 Problem = Literal[
     "vbr_header_missing",
@@ -60,6 +73,9 @@ Problem = Literal[
     "vbr_header_frames_wrong",
     "vbr_header_bytes_wrong",
     "leading_junk",
+    "broken_leading_frame",
+    "leading_zeros",
+    "zero_gaps",
     "header_misread",
     "tlen_wrong",
     "vbri_seek_table_wrong",
@@ -76,6 +92,12 @@ Refusal = Literal[
     "vbri_incomplete_stream",
     "mpeg_crc_incomplete_stream",
     "tag_block_before_audio",
+    "damaged_audio_frames",
+    "gap_borrowed_start",
+    "gap_trailing_data",
+    "leading_audio_unverified",
+    "audio_missing",
+    "length_unverified",
 ]
 
 PROBLEM_TEXT: Final[dict[str, str]] = {
@@ -85,6 +107,9 @@ PROBLEM_TEXT: Final[dict[str, str]] = {
     "vbr_header_frames_wrong": "The VBR header's frame count is not the stream's.",
     "vbr_header_bytes_wrong": "The VBR header's byte count is not the stream's.",
     "leading_junk": "There are stray bytes between the ID3 tag and the first MPEG frame.",
+    "broken_leading_frame": "A broken or different first frame precedes the audio.",
+    "zero_gaps": "Zero bytes separate complete frames.",
+    "leading_zeros": "A long stretch of zero bytes precedes the first frame.",
     "header_misread": "Readers take a wrong length, bit rate or sample rate from the start of "
     "the file.",
     "tlen_wrong": "The ID3 length frame (TLEN) gives another playing time.",
@@ -105,6 +130,17 @@ REFUSAL_TEXT: Final[dict[str, str]] = {
     "vbri_layout": "The VBRI header or its seek table cannot be rebuilt within the original frame.",
     "vbri_incomplete_stream": "The VBRI repair needs complete, consecutive audio frames.",
     "mpeg_crc_incomplete_stream": "The MPEG checksum repair needs complete, consecutive frames.",
+    "damaged_audio_frames": "The damaged frames may contain sound. Replace this file with a "
+    "complete copy.",
+    "gap_borrowed_start": "The first frames need data from before the start of this recording. "
+    "BeatNeat cannot verify gap removal.",
+    "gap_trailing_data": "Extra bytes after the last frame prevent verification of gap removal.",
+    "leading_audio_unverified": "Removing the first frame could change what you hear. "
+    "Keep this file or replace it with a complete copy.",
+    "audio_missing": "Some audio appears to be missing. Replace this file with a complete copy.",
+    "length_unverified": "The file's length information cannot be verified.",
+    "decode_length_unverified": "The decoder did not play the expected samples cleanly. "
+    "The file is left as it is.",
     "tag_block_before_audio": "A tag block lies between the ID3 tag and the first frame; it is "
     "not removed.",
 }
@@ -142,6 +178,9 @@ class VbrFrame:
     # ffmpeg skips the frame (a frame or byte count is set); otherwise it decodes it as audio.
     skipped_by_decoders: bool
     vbri_seek: VbriSeekTable | None = None
+    vbri_metadata_only: bool = False
+    music_bytes: int | None = None
+    trim_samples: int | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -152,6 +191,8 @@ class VbrFrame:
             "bytes": self.byte_count,
             "gapless": self.gapless,
             "skipped_by_decoders": self.skipped_by_decoders,
+            "lame_music_bytes": self.music_bytes,
+            "gapless_trim_samples": self.trim_samples,
         }
 
 
@@ -191,6 +232,13 @@ class MpegStreamLayout:
     leading_tag_block: bool = False
     leading_junk_nonzero: bool = False
     mpeg_crc_patches: tuple[tuple[int, bytes], ...] = ()
+    damage: tuple[FrameDamage, ...] = ()
+    damage_count: int = 0
+    broken_leading_frame: bool = False
+    ambiguous_tlen: bool = False
+    retain_zero_gaps: bool = False
+    # Read for a repair nobody asked for by name (Full Auto, Apply, duplicate cleanup).
+    automatic: bool = False
 
     @property
     def frame_count(self) -> int:
@@ -201,12 +249,31 @@ class MpegStreamLayout:
         return self.frame_count * self.samples_per_frame
 
     @property
+    def decoded_samples(self) -> int:
+        return self.samples - ((self.vbr.trim_samples or 0) if self.vbr else 0)
+
+    @property
     def seconds(self) -> float:
         return self.samples / self.sample_rate if self.sample_rate else 0.0
 
     @property
     def leading_junk(self) -> int:
         return self.first_frame - self.audio_start
+
+    @property
+    def leading_gap_bytes(self) -> int:
+        if self.damage and self.damage[0].kind == "leading_zeros":
+            return self.damage[0].size
+        return 0
+
+    @property
+    def prefix_exceeds_one_remnant(self) -> bool:
+        """A cut can leave part of even the longest padded frame for this stream."""
+        if not self.leading_junk_nonzero:
+            return False
+        version = (self.header_bytes[1] >> 3) & 3
+        longest = _frame_length(version, _bitrate_table(version)[-1], self.sample_rate) + 1
+        return self.leading_junk >= longest
 
     @property
     def trailing_bytes(self) -> int:
@@ -219,6 +286,22 @@ class MpegStreamLayout:
     @property
     def complete_stream(self) -> bool:
         return not (self.gap_bytes or self.trailing_bytes or self.truncated_final_frame)
+
+    @property
+    def manual_repair(self) -> ManualRepair | None:
+        """Repairs that need their own explicit Repair duration header confirmation."""
+
+        if self.broken_leading_frame:
+            return "drop_leading_frame"
+        if self.leading_gap_bytes or (
+            not self.retain_zero_gaps and any(hit.kind == "zero_gap" for hit in self.damage)
+        ):
+            return "remove_zero_gaps"
+        if self.vbr is not None and self.vbr.kind == "VBRI":
+            table = self.vbr.vbri_seek
+            if table is None or _updated_vbri_table(self, table) is None:
+                return "replace_vbri"
+        return None
 
     @property
     def stream_bytes(self) -> int:
@@ -239,12 +322,14 @@ class MpegStreamLayout:
             "sample_rate": self.sample_rate,
             "bitrates_kbps": sorted(self.bitrates),
             "variable_bitrate": self.variable_bitrate,
-            "gap_bytes": self.gap_bytes,
+            "gap_bytes": self.gap_bytes + self.leading_gap_bytes,
             "trailing_bytes": self.trailing_bytes,
             "truncated_final_frame": self.truncated_final_frame,
             "lame_leftover_frame": self.lame_leftover,
             "tlen_ms": None if self.tlen is None else self.tlen.milliseconds,
             "mpeg_checksum_mismatches": len(self.mpeg_crc_patches),
+            "damage_count": self.damage_count,
+            "damage": [hit.document() for hit in self.damage],
         }
 
 
@@ -271,6 +356,7 @@ class Diagnosis:
     problems: tuple[str, ...] = ()
     refusal: str | None = None
     reader: ReaderView | None = None
+    length_message: str | None = None
 
     @property
     def repairable(self) -> bool:
@@ -278,7 +364,13 @@ class Diagnosis:
 
     def messages(self) -> list[str]:
         texts = [PROBLEM_TEXT.get(code, code) for code in self.problems]
-        if self.refusal:
+        if self.length_message:
+            texts.append(self.length_message)
+        if self.refusal and not (
+            self.length_message
+            and self.refusal
+            in {"audio_missing", "length_unverified", "header_claims_longer_stream"}
+        ):
             texts.append(REFUSAL_TEXT.get(self.refusal, self.refusal))
         return texts
 
@@ -300,6 +392,10 @@ class Rebuild:
     result_audio_from: int
     notes: tuple[str, ...] = field(default_factory=tuple)
     mpeg_checksums_repaired: int = 0
+    manual_repair: ManualRepair | None = None
+    damage: tuple[FrameDamage, ...] = ()
+    length_evidence: str | None = None
+    tlen_warning: str | None = None
 
     def document(self) -> dict[str, Any]:
         return {
@@ -313,6 +409,10 @@ class Rebuild:
             "size_bytes": len(self.data),
             "notes": list(self.notes),
             "mpeg_checksums_repaired": self.mpeg_checksums_repaired,
+            **({"manual_repair": self.manual_repair} if self.manual_repair else {}),
+            **({"damage": [hit.document() for hit in self.damage]} if self.damage else {}),
+            **({"length_evidence": self.length_evidence} if self.length_evidence else {}),
+            **({"tlen_warning": self.tlen_warning} if self.tlen_warning else {}),
         }
 
 
@@ -403,6 +503,11 @@ def _vbr_frame(data: bytes, offset: int, header: FrameHeader) -> VbrFrame | None
         if flags & 0x8:
             position += 4
         gapless = frame[position : position + 4] in _GAPLESS_ENCODERS
+        music_bytes = trim_samples = None
+        if gapless and position + 36 <= len(frame):
+            delay, padding = divmod(int.from_bytes(frame[position + 21 : position + 24]), 4096)
+            trim_samples = delay + padding
+            music_bytes = int.from_bytes(frame[position + 28 : position + 32])
         return VbrFrame(
             offset=offset,
             length=header.length,
@@ -412,6 +517,8 @@ def _vbr_frame(data: bytes, offset: int, header: FrameHeader) -> VbrFrame | None
             flags=flags,
             gapless=gapless,
             skipped_by_decoders=bool(frames) or bool(byte_count),
+            music_bytes=music_bytes,
+            trim_samples=trim_samples,
         )
     if frame[_VBRI_OFFSET : _VBRI_OFFSET + 4] == b"VBRI":
         version_one = frame[40:42] == b"\x00\x01"
@@ -430,6 +537,9 @@ def _vbr_frame(data: bytes, offset: int, header: FrameHeader) -> VbrFrame | None
             gapless=False,
             skipped_by_decoders=version_one and bool(frames or byte_count),
             vbri_seek=_read_vbri_table(frame) if version_one else None,
+            # Replacement discards the old frame. Require an unprotected frame with
+            # completely empty side information, not just the four marker bytes.
+            vbri_metadata_only=bool(frame[1] & 1) and not any(frame[4:xing]),
         )
     return None
 
@@ -520,7 +630,7 @@ def find_tlen(data: bytes, audio_start: int) -> TlenFrame | None:
 
 
 def _tlen_value(body: bytes) -> int | None:
-    if not body:
+    if not body or len(body) > 128 or body[0] > 3:
         return None
     encoding, text = body[0], body[1:]
     try:
@@ -528,13 +638,13 @@ def _tlen_value(body: bytes) -> int | None:
             value = text.decode("utf-16" if encoding == 1 else "utf-16-be")
         else:
             value = text.decode("latin-1")
-    except UnicodeDecodeError:
+    except UnicodeError:
         return None
     digits = value.strip("\x00").strip()
-    return int(digits) if digits.isdigit() else None
+    return int(digits) if len(digits) <= 16 and digits.isascii() and digits.isdigit() else None
 
 
-def read_layout(data: bytes) -> MpegStreamLayout | None:
+def read_layout(data: bytes, *, retain_zero_gaps: bool = False) -> MpegStreamLayout | None:
     """Walk the stream: tags, junk, the VBR frame and every complete audio frame (or None)."""
 
     audio_start = id3v2_end(data)
@@ -547,6 +657,21 @@ def read_layout(data: bytes) -> MpegStreamLayout | None:
     header = parse_frame_header(data, first)
     if header is None or header.layer != 3:
         return None
+    if first > audio_start:
+        initial = parse_frame_header(data, audio_start)
+        if (
+            initial is not None
+            and initial.signature == header.signature
+            and audio_start + initial.length <= first
+        ):
+            # A gap after one or two good frames (possibly the seek header) must not
+            # turn those frames into disposable junk before the first confirmed run.
+            first, header = audio_start, initial
+    junk = data[audio_start:first]
+    damage = FrameCheck(header)
+    leading = leading_damage(junk, audio_start, header)
+    if leading:
+        damage.add(leading)
     vbr = _vbr_frame(data, first, header)
     frames_start = first + header.length if vbr is not None and vbr.skipped_by_decoders else first
     signature = header.signature
@@ -564,6 +689,7 @@ def read_layout(data: bytes) -> MpegStreamLayout | None:
             and current.layer == 3
             and position + current.length <= audio_end
         ):
+            damage.frame(data, position, current, len(offsets))
             offsets.append(position)
             bitrates.add(current.kbps)
             if not data[position + 1] & 1:
@@ -585,14 +711,23 @@ def read_layout(data: bytes) -> MpegStreamLayout | None:
                 and position + current.length > audio_end
             )
             break
+        damage.gap(data, position, resume, len(offsets))
         gap += resume - position
         position = resume
     if len(offsets) < 2:
         return None
+    if position < audio_end and not truncated:
+        damage.tail(data, position, audio_end, len(offsets), header)
     first_audio = parse_frame_header(data, offsets[0])
     xing = 4 + _side_info_size(header)
-    lame_leftover = vbr is None and data[first + xing : first + xing + 4] in _GAPLESS_ENCODERS
-    junk = data[audio_start:first]
+    # A header frame never filled in has empty side information. LAME also writes its name as
+    # padding into a silent first frame: that one is audio.
+    lame_leftover = (
+        vbr is None
+        and data[first + xing : first + xing + 4] in _GAPLESS_ENCODERS
+        and not any(data[first + 4 : first + xing])
+    )
+    tlen = find_tlen(data, audio_start)
     return MpegStreamLayout(
         size=len(data),
         audio_start=audio_start,
@@ -612,10 +747,23 @@ def read_layout(data: bytes) -> MpegStreamLayout | None:
         else bytes(data[first : first + 4]),
         lame_leftover=lame_leftover,
         truncated_final_frame=truncated,
-        tlen=find_tlen(data, audio_start),
+        tlen=tlen,
+        # ID3v2.2 length frames use TLE. A tag version we cannot read, duplicate
+        # TLEN frames or a TLEN we could not parse cannot validate a gap.
+        ambiguous_tlen=(
+            (audio_start > 0 and data[3] not in {3, 4})
+            or data.count(b"TLEN", 0, audio_start) != int(tlen is not None)
+        ),
         leading_tag_block=any(marker in junk for marker in (b"ID3", b"APETAGEX", b"TAG")),
         leading_junk_nonzero=any(junk),
         mpeg_crc_patches=tuple(crc_patches),
+        damage=tuple(damage.damage),
+        damage_count=damage.count,
+        broken_leading_frame=leading is not None and leading.kind != "leading_zeros",
+        # Automatic repairs have always left the audio region (including gaps) intact.
+        # VBRI needs a complete stream, so it can only be combined with manual gap removal.
+        retain_zero_gaps=retain_zero_gaps and not (vbr and vbr.kind == "VBRI"),
+        automatic=retain_zero_gaps,
     )
 
 
@@ -651,10 +799,25 @@ def diagnose(
     """
 
     problems: list[str] = []
+    length = check_lengths(layout, decoded_seconds=decoded_seconds)
+    refusal = _refusal(layout, length, repair_checksums=repair_checksums)
+    if layout.manual_repair == "remove_zero_gaps":
+        if layout.leading_gap_bytes:
+            problems.append("leading_zeros")
+        if layout.gap_bytes:
+            problems.append("zero_gaps")
+        return Diagnosis(
+            problems=tuple(problems),
+            refusal=refusal,
+            reader=reader,
+            length_message=length.message,
+        )
     counted = layout.seconds
     vbr = layout.vbr
     complete_stream = layout.complete_stream
-    if complete_stream and layout.audio_start and layout.leading_junk_nonzero:
+    if layout.broken_leading_frame:
+        problems.append("broken_leading_frame")
+    elif complete_stream and layout.audio_start and layout.leading_junk_nonzero:
         problems.append("leading_junk")
     if vbr is None or not vbr.skipped_by_decoders:
         if layout.variable_bitrate:
@@ -689,31 +852,140 @@ def diagnose(
     ):
         problems.append("header_misread")
     length_ms = round((decoded_seconds if decoded_seconds else counted) * 1000)
-    if layout.tlen is not None and (
-        layout.tlen.milliseconds is None
-        or abs(layout.tlen.milliseconds - length_ms) > TLEN_TOLERANCE_MS
+    if (
+        layout.tlen is not None
+        and not length.keep_tlen
+        and (
+            layout.tlen.milliseconds is None
+            or abs(layout.tlen.milliseconds - length_ms) > TLEN_TOLERANCE_MS
+        )
     ):
         problems.append("tlen_wrong")
     if repair_checksums and layout.mpeg_crc_patches:
         problems.append(_MPEG_CHECKSUM_PROBLEM)
-    refusal = _refusal(layout, repair_checksums=repair_checksums)
-    return Diagnosis(problems=tuple(dict.fromkeys(problems)), refusal=refusal, reader=reader)
+    if refusal == "damaged_audio_frames" and _damage_allows_the_header(
+        layout, problems, repair_checksums=repair_checksums
+    ):
+        refusal = _refusal(layout, length, repair_checksums=repair_checksums, damage_allowed=True)
+    return Diagnosis(
+        problems=tuple(dict.fromkeys(problems)),
+        refusal=refusal,
+        reader=reader,
+        length_message=length.message
+        if length.keep_tlen or (refusal and refusal == length.refusal)
+        else None,
+    )
 
 
-def _refusal(layout: MpegStreamLayout, *, repair_checksums: bool) -> str | None:
+def _kept_by_header_repair(layout: MpegStreamLayout) -> bool:
+    """A header-only rebuild keeps every byte from the first audio frame to EOF.
+
+    A recording cut from a live stream may start with a remnant followed by
+    frames that depend on earlier audio. Intervening bytes of any size stay
+    between the intact runs. Staging still requires identical decoded sound.
+    """
+    if layout.manual_repair or layout.mpeg_crc_patches or layout.damage_count != len(layout.damage):
+        return False
+    for index, hit in enumerate(layout.damage):
+        if hit.kind == "reservoir":
+            continue
+        if hit.kind == "zero_gap" and layout.retain_zero_gaps and hit.frame > 1:
+            continue
+        if hit.frame <= _CONFIRMED_FRAMES or (layout.vbr is None and not layout.variable_bitrate):
+            return False
+        if hit.kind == "damaged_bytes":
+            continue
+        # The walk did not count the bytes of an unparseable frame toward the
+        # reservoir. Only the first frame after that span can show this overlap.
+        if index and hit.kind == "overlap":
+            prior = layout.damage[index - 1]
+            if prior.kind == "damaged_bytes" and prior.offset + prior.size == hit.offset:
+                continue
+        return False
+    return True
+
+
+def _damage_allows_the_header(
+    layout: MpegStreamLayout, problems: Sequence[str], *, repair_checksums: bool
+) -> bool:
+    """Whether a wrong header may be written although the audio further on is damaged.
+
+    Every byte from the first audio frame to the end stays then, and staging still requires the
+    same decoded sound, so damage is no reason for an automatic repair to stop (or to hold up the
+    write that asked for it). A person who looks at a file whose header needs nothing is told
+    where it is damaged; with a header to write, lost or spliced frames, junk and kept zeros
+    don't hinder it either.
+    """
+
+    if layout.manual_repair or (repair_checksums and layout.mpeg_crc_patches):
+        return False
+    if layout.automatic:
+        return True
+    return (
+        bool(problems)
+        and layout.damage_count == len(layout.damage)
+        and all(hit.kind in _BETWEEN_INTACT_FRAMES for hit in layout.damage)
+    )
+
+
+def _refusal(
+    layout: MpegStreamLayout,
+    length: LengthCheck,
+    *,
+    repair_checksums: bool,
+    damage_allowed: bool = False,
+) -> str | None:
     vbr = layout.vbr
     if layout.leading_tag_block:
         return "tag_block_before_audio"
+    if layout.manual_repair == "remove_zero_gaps":
+        if length.refusal:
+            return length.refusal
+        if any(hit.kind == "reservoir" for hit in layout.damage):
+            return "gap_borrowed_start"
+        if layout.trailing_bytes and not layout.truncated_final_frame:
+            return "gap_trailing_data"
+        if (
+            vbr
+            and vbr.kind == "VBRI"
+            and (
+                not vbr.skipped_by_decoders
+                or not vbr.vbri_metadata_only
+                or layout.stream_bytes > 0xFFFF_FFFF
+            )
+        ):
+            return "vbri_layout"
+        if (
+            layout.damage_count > len(layout.damage)
+            or any(
+                hit.kind != "leading_zeros" and (hit.kind != "zero_gap" or hit.frame <= 1)
+                for hit in layout.damage
+            )
+            or layout.leading_junk != layout.leading_gap_bytes
+            or layout.truncated_final_frame
+            or layout.mpeg_crc_patches
+        ):
+            return "damaged_audio_frames"
+        return None
+    if layout.damage_count > int(layout.broken_leading_frame) and not (
+        damage_allowed or _kept_by_header_repair(layout)
+    ):
+        return "damaged_audio_frames"
+    if layout.broken_leading_frame and (
+        layout.damage[0].kind == "ambiguous_prefix" or not layout.complete_stream or vbr is not None
+    ):
+        return "leading_audio_unverified"
     if vbr is not None and vbr.kind == "VBRI":
         if not layout.complete_stream:
             return "vbri_incomplete_stream"
         if (
             not vbr.skipped_by_decoders
-            or vbr.vbri_seek is None
-            or _updated_vbri_table(layout, vbr.vbri_seek) is None
+            or (layout.manual_repair == "replace_vbri" and not vbr.vbri_metadata_only)
             or layout.stream_bytes > 0xFFFF_FFFF
         ):
             return "vbri_layout"
+    if length.refusal:
+        return length.refusal
     if repair_checksums and layout.mpeg_crc_patches and not layout.complete_stream:
         return "mpeg_crc_incomplete_stream"
     if vbr is None or not vbr.skipped_by_decoders:
@@ -724,6 +996,8 @@ def _refusal(layout: MpegStreamLayout, *, repair_checksums: bool) -> str | None:
             return "header_claims_longer_stream"
         if vbr.byte_count < actual * (1 - CLAIM_TOLERANCE):
             return "header_claims_shorter_stream"
+        if _lost_frames_left_their_place(layout, vbr):
+            return "header_claims_longer_stream"
     if vbr.frames and (not vbr.byte_count or vbr.kind == "VBRI"):
         drift = layout.frame_count * CLAIM_TOLERANCE
         if vbr.kind == "VBRI":
@@ -738,6 +1012,18 @@ def _refusal(layout: MpegStreamLayout, *, repair_checksums: bool) -> str | None:
         if vbr.kind == "VBRI" or vbr.flags is None or vbr.flags & 0x3 != 0x3:
             return "vbr_header_layout"
     return None
+
+
+def _lost_frames_left_their_place(layout: MpegStreamLayout, vbr: VbrFrame) -> bool:
+    """The header counts more frames than there are, and bytes that hold no audio stand where they
+    were (an unfinished download, blocks a disk lost): writing the count that is left would hide
+    that audio is missing. A count that is wrong without such bytes is only a wrong header."""
+
+    if not vbr.frames or vbr.frames <= layout.frame_count + 2:
+        return False
+    audio = layout.frames_end - layout.frames_start - layout.gap_bytes
+    lost = (vbr.frames - layout.frame_count) * audio / max(1, layout.frame_count)
+    return layout.gap_bytes + layout.trailing_bytes >= lost / 2
 
 
 # -- rebuilding ------------------------------------------------------------------------------
@@ -937,9 +1223,20 @@ def rebuild(
 ) -> Rebuild:
     """The repaired bytes (see the module); raises ``HeaderRepairError`` for a refused file."""
 
-    refusal = _refusal(layout, repair_checksums=repair_checksums)
+    length = check_lengths(layout, decoded_seconds=decoded_seconds)
+    refusal = _refusal(layout, length, repair_checksums=repair_checksums)
+    if refusal == "damaged_audio_frames":  # only the whole diagnosis knows whether it matters
+        refusal = diagnose(
+            layout,
+            reader_view(data),
+            decoded_seconds=decoded_seconds,
+            repair_checksums=repair_checksums,
+        ).refusal
     if refusal is not None:
-        raise HeaderRepairError(REFUSAL_TEXT[refusal], code=refusal)
+        reason = length.message if refusal == length.refusal else REFUSAL_TEXT[refusal]
+        raise HeaderRepairError(reason, code=refusal)
+    if layout.manual_repair == "remove_zero_gaps":
+        return _remove_zero_gaps(data, layout, length)
     checksums = layout.mpeg_crc_patches if repair_checksums else ()
     if checksums and diagnose(
         layout, reader_view(data), decoded_seconds=decoded_seconds
@@ -959,7 +1256,17 @@ def rebuild(
             result_audio_from=layout.frames_start,
         )
     else:
-        rebuilt = _rebuild_duration(data, layout, decoded_seconds=decoded_seconds)
+        rebuilt = _rebuild_duration(
+            data, layout, decoded_seconds=decoded_seconds, keep_tlen=length.keep_tlen
+        )
+    if length.keep_tlen:
+        # Replacing VBRI discards its counts. A longer surviving tag requires
+        # the listener's choice even when the VBRI frame contains no audio.
+        rebuilt = replace(
+            rebuilt,
+            tlen_warning=length.message,
+            length_evidence="unknown" if layout.manual_repair == "replace_vbri" else None,
+        )
     if not checksums:
         return rebuilt
     patched = bytearray(rebuilt.data)
@@ -969,8 +1276,64 @@ def rebuild(
     return replace(rebuilt, data=bytes(patched), mpeg_checksums_repaired=len(checksums))
 
 
+def _remove_zero_gaps(data: bytes, layout: MpegStreamLayout, length: LengthCheck) -> Rebuild:
+    """Keep tags and audio frames. Build any needed header from the final frame positions."""
+
+    parts: list[memoryview] = []
+    source = memoryview(data)
+    start = 0
+    for hit in layout.damage:
+        stop = hit.offset + hit.size
+        if hit.offset < start or data.count(0, hit.offset, stop) != hit.size:
+            raise HeaderRepairError("The gap no longer matches the preview.", code="gap_changed")
+        parts.append(source[start : hit.offset])
+        start = stop
+    parts.append(source[start:])
+    tlen = layout.tlen.milliseconds if layout.tlen else None
+    cleaned = b"".join(parts)
+    stream = read_layout(cleaned)
+    if (
+        stream is None
+        or not stream.complete_stream
+        or stream.frame_count != layout.frame_count
+        or stream.frames_start != layout.frames_start - layout.leading_gap_bytes
+        or stream.damage_count
+    ):
+        raise HeaderRepairError(REFUSAL_TEXT["damaged_audio_frames"], code="damaged_audio_frames")
+    # A header added by a previous repair can count the gap bytes, and a VBRI
+    # table may need to be rebuilt or replaced. No tag edit is part of this repair.
+    stream = replace(stream, tlen=None)
+    if diagnose(stream, reader_view(cleaned)).problems:
+        rebuilt = _rebuild_duration(cleaned, stream, decoded_seconds=None)
+        return replace(
+            rebuilt,
+            dropped_leading_bytes=layout.leading_gap_bytes,
+            source_audio_from=layout.frames_start,
+            tlen_before_ms=tlen,
+            tlen_after_ms=tlen,
+            manual_repair="remove_zero_gaps",
+            damage=layout.damage,
+            length_evidence=length.evidence,
+        )
+    return Rebuild(
+        data=cleaned,
+        header_kind=layout.vbr.kind if layout.vbr else None,
+        header_action="unchanged",
+        header_frames=layout.frame_count,
+        header_bytes=layout.stream_bytes - layout.gap_bytes,
+        dropped_leading_bytes=layout.leading_gap_bytes,
+        tlen_before_ms=tlen,
+        tlen_after_ms=tlen,
+        source_audio_from=layout.frames_start,
+        result_audio_from=stream.frames_start,
+        manual_repair="remove_zero_gaps",
+        damage=layout.damage,
+        length_evidence=length.evidence,
+    )
+
+
 def _rebuild_duration(
-    data: bytes, layout: MpegStreamLayout, *, decoded_seconds: float | None
+    data: bytes, layout: MpegStreamLayout, *, decoded_seconds: float | None, keep_tlen: bool = False
 ) -> Rebuild:
     frames = layout.frame_count
     xing_kind: Literal["Xing", "Info"] = "Xing" if layout.variable_bitrate else "Info"
@@ -980,8 +1343,10 @@ def _rebuild_duration(
     tag = data[: layout.audio_start]
     tlen_after = tlen_before
     notes: list[str] = []
-    if layout.tlen is not None and (
-        tlen_before is None or abs(tlen_before - length_ms) > TLEN_TOLERANCE_MS
+    if (
+        layout.tlen is not None
+        and not keep_tlen
+        and (tlen_before is None or abs(tlen_before - length_ms) > TLEN_TOLERANCE_MS)
     ):
         if layout.tlen.patchable:
             tag = _patched_tag(data, layout, length_ms)
@@ -990,7 +1355,8 @@ def _rebuild_duration(
             notes.append("The TLEN frame uses frame flags or an unsynchronised tag; it is kept.")
     vbr = layout.vbr
     first_audio = layout.frame_offsets[0]
-    if vbr is not None and vbr.kind == "VBRI":
+    manual = layout.manual_repair
+    if vbr is not None and vbr.kind == "VBRI" and manual != "replace_vbri":
         frame = _patch_vbri_frame(data, layout, vbr)
         source_from = vbr.offset + vbr.length
         result = tag + frame + data[source_from:]
@@ -1016,13 +1382,19 @@ def _rebuild_duration(
         header_bytes_total = total
         kind = vbr.kind
     else:
+        if manual == "replace_vbri":
+            notes.append(
+                f"Replace the damaged VBRI seek table and header frame with {xing_kind}. "
+                "The VBRI delay and quality fields do not carry over. Keep every audio frame."
+            )
         source_from = (
             vbr.offset + vbr.length
             if vbr is not None and vbr.skipped_by_decoders
             else layout.first_frame
         )
-        if source_from != first_audio:
-            # Only possible when the kept first frame is not the first audio frame.
+        if source_from != first_audio and not (vbr is not None and vbr.skipped_by_decoders):
+            # Junk or zeros right behind a header frame stay where they are. Without one, the kept
+            # first frame is always the first audio frame.
             raise HeaderRepairError(
                 "The audio does not start where the header would go.", code="vbr_layout"
             )
@@ -1049,6 +1421,8 @@ def _rebuild_duration(
         source_audio_from=source_from,
         result_audio_from=len(tag) + len(frame),
         notes=tuple(notes),
+        manual_repair=manual,
+        damage=layout.damage,
     )
 
 
@@ -1059,7 +1433,26 @@ def verify_rebuild(source: bytes, layout: MpegStreamLayout, rebuilt: Rebuild) ->
     data = rebuilt.data
     after = read_layout(data)
     checks["layout_reads"] = after is not None
-    if rebuilt.mpeg_checksums_repaired:
+    if rebuilt.manual_repair == "remove_zero_gaps":
+        checks["only_zero_gaps_removed"] = (
+            after is not None
+            and after.complete_stream
+            and not after.leading_junk
+            and rebuilt.dropped_leading_bytes == layout.leading_gap_bytes
+            and not after.damage_count
+            and not rebuilt.mpeg_checksums_repaired
+            and len(source) - layout.frames_start - (len(data) - after.frames_start)
+            == layout.gap_bytes
+            and source[: layout.audio_start] == data[: after.audio_start]
+            and source[layout.frames_end :] == data[after.frames_end :]
+            and _matching_frames(source, layout, data, after)
+        )
+        if after and (vbr := after.vbr) and vbr.kind == "VBRI":
+            table = vbr.vbri_seek
+            checks["vbri_seek_table_verified"] = (
+                table is not None and table.data == _updated_vbri_table(after, table)
+            )
+    elif rebuilt.mpeg_checksums_repaired:
         checks["audio_bytes_except_checksums_identical"] = _verify_checksum_patches(
             source, layout, rebuilt
         )
@@ -1069,13 +1462,24 @@ def verify_rebuild(source: bytes, layout: MpegStreamLayout, rebuilt: Rebuild) ->
             source[rebuilt.source_audio_from :] == data[rebuilt.result_audio_from :]
         )
     if after is not None:
+        if rebuilt.tlen_warning:
+            checks["long_tlen_kept"] = source[: layout.audio_start] == data[: after.audio_start]
+        checks["manual_repair_matches"] = rebuilt.manual_repair == layout.manual_repair
+        checks["damage_matches"] = rebuilt.damage == layout.damage and (
+            rebuilt.header_action == "unchanged"
+            or rebuilt.dropped_leading_bytes == layout.leading_junk
+        )
         checks["same_frames"] = after.frame_count == layout.frame_count
         checks["audio_start_verified"] = (
             rebuilt.source_audio_from == layout.frames_start
             and rebuilt.result_audio_from == after.frames_start
         )
         if rebuilt.header_action == "unchanged":
-            checks["prefix_identical"] = source[: layout.frames_start] == data[: after.frames_start]
+            checks["prefix_identical"] = (
+                source[: layout.audio_start]
+                + source[layout.audio_start + layout.leading_gap_bytes : layout.frames_start]
+                == data[: after.frames_start]
+            )
         else:
             checks["header_counts_frames"] = (
                 after.vbr is not None
@@ -1086,7 +1490,31 @@ def verify_rebuild(source: bytes, layout: MpegStreamLayout, rebuilt: Rebuild) ->
                 after.vbr is not None and after.vbr.byte_count == rebuilt.header_bytes
             )
             checks["leading_junk_removed"] = after.leading_junk == 0
-            if (vbr := layout.vbr) is not None and vbr.kind == "VBRI":
+            if rebuilt.manual_repair == "remove_zero_gaps":
+                # Recompute the expected header independently of the proposed bytes.
+                # This also checks every seek entry, even when the counts look right.
+                expected_header = _remove_zero_gaps(source, layout, check_lengths(layout))
+                checks["gap_header_verified"] = (
+                    rebuilt.header_action == expected_header.header_action
+                    and rebuilt.header_kind == expected_header.header_kind
+                    and data[: after.frames_start]
+                    == expected_header.data[: expected_header.result_audio_from]
+                )
+            elif layout.manual_repair == "replace_vbri":
+                kind: Literal["Xing", "Info"] = "Xing" if layout.variable_bitrate else "Info"
+                expected = build_xing_frame(
+                    layout.header_bytes,
+                    kind=kind,
+                    frames=layout.frame_count,
+                    stream_bytes_after=layout.audio_end - layout.frames_start,
+                    audio_offsets=[offset - layout.frames_start for offset in layout.frame_offsets],
+                )
+                checks["vbri_replacement_verified"] = (
+                    rebuilt.header_kind == kind
+                    and rebuilt.header_action == "replaced"
+                    and data[after.first_frame : after.frames_start] == expected
+                )
+            elif (vbr := layout.vbr) is not None and vbr.kind == "VBRI":
                 checks["vbri_frame_verified"] = (
                     after.vbr is not None
                     and after.vbr.kind == "VBRI"
@@ -1105,6 +1533,18 @@ def verify_rebuild(source: bytes, layout: MpegStreamLayout, rebuilt: Rebuild) ->
         "checks": checks,
         "reader_after": reader.document(),
     }
+
+
+def _matching_frames(
+    source: bytes, before: MpegStreamLayout, data: bytes, after: MpegStreamLayout
+) -> bool:
+    if before.frame_count != after.frame_count:
+        return False
+    for old, new in zip(before.frame_offsets, after.frame_offsets, strict=True):
+        frame = parse_frame_header(source, old)
+        if frame is None or source[old : old + frame.length] != data[new : new + frame.length]:
+            return False
+    return True
 
 
 def _verify_checksum_patches(source: bytes, layout: MpegStreamLayout, rebuilt: Rebuild) -> bool:

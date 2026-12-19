@@ -33,6 +33,7 @@ from beatneat.audio.measurement_windows import (
     WindowSource,
     read_window,
 )
+from beatneat.domain.usual_tempo import usual_tempo
 
 if TYPE_CHECKING:
     import numpy as np
@@ -342,6 +343,7 @@ def _analyse_pcm(
 
 def _vote(evidence: list[_WindowEvidence], *, planned: int) -> TempoKeyMeasurement:
     bpm, bpm_agreements = _vote_bpm([item.pulse for item in evidence if item.pulse is not None])
+    bpm = None if bpm is None else usual_tempo(bpm)
     key, key_agreements = _vote_key(
         [item.key for item in evidence if item.key is not None], planned
     )
@@ -431,6 +433,15 @@ def _hann(size: int) -> NDArray[np.float32]:
     import numpy as np
 
     return np.hanning(size).astype(np.float32)
+
+
+def pulse_and_key(samples: NDArray[np.float32]) -> tuple[float | None, str | None]:
+    """The tempo and the key of one stretch at :data:`SAMPLE_RATE`, each None when unclear."""
+    if len(samples) < 2 * SAMPLE_RATE:
+        return None, None
+    pulse = _estimate_bpm(samples)
+    key = _estimate_initial_key(samples, seconds=MAX_DECODE_SECONDS)
+    return None if pulse is None else pulse.bpm, None if key is None else key.name
 
 
 def _estimate_bpm(samples: NDArray[np.float32]) -> _Pulse | None:

@@ -19,7 +19,7 @@ and [Data safety](../data-safety.md) give the full rules; this page points to th
 
 - **Key and token values.** Provider keys, the Plex token, the GitHub token and the Assistant's
   keys are in the operating system's credential store. The database and the settings hold only a
-  reference such as `keyring:mp3-cleaner/discogs` ([The credential
+  reference such as `keyring:beatneat/discogs` ([The credential
   store](outside-the-database.md#the-credential-store)).
 - **Your audio.** No table holds a track's audio. A fingerprint (`fingerprints`) is a compact
   acoustic summary that cannot be played back. The one exception is small: a truncated-frame

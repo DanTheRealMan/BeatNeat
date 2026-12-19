@@ -69,19 +69,25 @@ def resolve_target(
     token: str | None = None,
     connection_file: Path | None = None,
     environment: Mapping[str, str] | None = None,
+    checked_publication: Mapping[str, Any] | None = None,
 ) -> DrainTarget:
     """The server URL and full-access token (see the module); never generates a token."""
 
     env = os.environ if environment is None else environment
     connection_path = connection_file or default_token_directory() / CONNECTION_FILE_NAME
-    verify_file_location(connection_path)
-    try:
-        document = json.loads(connection_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        document = {}
-    if not isinstance(document, dict):
-        document = {}
-    resolved_url = (url or str(document.get("url") or "") or DEFAULT_URL).rstrip("/")
+    if checked_publication is not None:
+        # A writer-bound call already validated this exact private file. Do not reopen
+        # a possibly replaced publication or supply a default address for that call.
+        document = checked_publication
+        resolved_url = str(document["url"]).rstrip("/")
+    else:
+        verify_file_location(connection_path)
+        try:
+            found_document = json.loads(connection_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            found_document = {}
+        document = found_document if isinstance(found_document, dict) else {}
+        resolved_url = (url or str(document.get("url") or "") or DEFAULT_URL).rstrip("/")
     if token is not None and token.strip():
         return DrainTarget(resolved_url, token.strip(), "argument")
     from_environment = (environment_value(TOKEN_ENVIRONMENT, environment=env) or "").strip()

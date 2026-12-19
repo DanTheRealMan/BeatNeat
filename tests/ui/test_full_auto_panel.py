@@ -80,6 +80,109 @@ def test_desktop_full_auto_companion_confirmation_shows_both_exact_paths(
     assert bool(finished[0].get("companion_confirmation_cancelled")) is not accept
 
 
+def test_full_auto_mixed_album_dialog_includes_track_leaving_shared_images(
+    qtbot, tmp_path, monkeypatch
+):
+    source = str(tmp_path / "one.mp3")
+    target = str(tmp_path / "artist" / "one.mp3")
+    preview = {
+        "album_undo_groups": [[{"source": {"path": "a.mp3"}, "target_path": "b.mp3"}]],
+        "companion_moves": [
+            {
+                "path": source,
+                "target_path": target,
+                "retains_album_companions": True,
+                "companions": [],
+            }
+        ],
+    }
+    service = SimpleNamespace(
+        preview_full_auto=lambda _paths: {"confirmation_id": "exact", "preview": preview}
+    )
+    window = QWidget()
+    qtbot.addWidget(window)
+    controller = FullAutoController(window)
+    worker = FullAutoWorker(service, (Path(source),), ScanCancellationToken())
+    controller.job.worker = worker
+    worker.companion_preview.connect(controller._on_companion_preview)
+    seen = []
+
+    def check(parent, spec, **_options):
+        dialog = StructuredWriteDialog(spec, parent)
+        qtbot.addWidget(dialog)
+        table = dialog.panel.table
+        seen.extend(
+            (table.item(row, 2).text(), table.item(row, 3).text())
+            for row in range(table.rowCount())
+        )
+        return False
+
+    monkeypatch.setattr(full_auto_controller, "confirm_write", check)
+    worker.run()
+    assert (source, target) in seen
+
+
+def test_finished_panel_shows_new_destinations_without_authorizing_them(qtbot, tmp_path):
+    panel = FullAutoDecisionPanel()
+    qtbot.addWidget(panel)
+    path = tmp_path / "original.mp3"
+    target = tmp_path / "new.mp3"
+    panel.begin((path,))
+    item = {
+        "path": str(path),
+        "outcome": "companion_review_required",
+        "path_change_hold": "Run Full Auto again to confirm these paths.",
+        "companion_review": {
+            "target_path": str(target),
+            "companions": [
+                {
+                    "source": {"path": str(path.with_suffix(".lrc"))},
+                    "target_path": str(target.with_suffix(".lrc")),
+                }
+            ],
+        },
+    }
+    panel.set_finished({"count": 1, "companion_review_count": 1, "items": [item]})
+    assert panel.state_badge.text() == "Attention"
+    assert panel.queue_model.item(0, 5).text() == "Attention"
+    assert "Full Auto" in panel.detail_evidence.text()
+    for name in (path, target, path.with_suffix(".lrc"), target.with_suffix(".lrc")):
+        assert str(name) in panel.companion_paths.toPlainText()
+        assert str(name) in panel.detail_evidence.toolTip()
+
+
+def test_cue_hold_is_visible_before_and_after_full_auto(qtbot, tmp_path, monkeypatch):
+    path = tmp_path / "one.mp3"
+    reason = "Album.cue names this file. Moving or renaming the song would break the cue sheet."
+    preview = {"cue_sheet_holds": [{"path": str(path), "reason": reason}]}
+    service = SimpleNamespace(
+        preview_full_auto=lambda _paths: {"confirmation_id": "exact", "preview": preview}
+    )
+    window = QWidget()
+    qtbot.addWidget(window)
+    controller = FullAutoController(window)
+    worker = FullAutoWorker(service, (path,), ScanCancellationToken())
+    controller.job.worker = worker
+    worker.companion_preview.connect(controller._on_companion_preview)
+    seen = []
+
+    def check(_parent, spec, **_options):
+        seen.append(spec.extra_details)
+        return False
+
+    monkeypatch.setattr(full_auto_controller, "confirm_write", check)
+    worker.run()
+    assert seen and reason in seen[0] and str(path) in seen[0]
+    panel = FullAutoDecisionPanel()
+    qtbot.addWidget(panel)
+    panel.begin((path,))
+    item = {"path": str(path), "path_change_hold": reason, "cue_sheet_hold": reason}
+    panel.set_finished({"count": 1, "cue_sheet_hold_count": 1, "items": [item]})
+    assert panel.state_badge.text() == "Attention"
+    assert panel.queue_model.item(0, 5).text() == "Attention"
+    assert "Album.cue" in panel.detail_evidence.text()
+
+
 def test_finished_panel_keeps_applied_write_and_exposes_plex_attention(qtbot, tmp_path):
     panel = FullAutoDecisionPanel()
     qtbot.addWidget(panel)
@@ -474,6 +577,40 @@ def test_full_auto_panel_displays_phase_mix_eta(qtbot: object, tmp_path: Path) -
         }
     )
     assert panel.progress.format() == "1 / 2"
+
+
+def test_continued_server_run_keeps_paths_that_need_confirmation(tmp_path, monkeypatch):
+    from tests.ui.test_v0862_round3_paused_server_jobs import _FullAutoServer
+
+    from beatneat.ui.server_full_auto import ServerFullAuto
+
+    first, second = tmp_path / "First.mp3", tmp_path / "Second.mp3"
+    writer = _FullAutoServer("waiting", (second,))
+    replies = iter(
+        [
+            {
+                "desktop_paused_run_id": "waiting",
+                "count": 1,
+                "companion_review_count": 1,
+                "companion_review_paths": [str(first)],
+                "cue_sheet_hold_count": 0,
+                "cue_sheet_hold_paths": [],
+            },
+            {"count": 1, "companion_review_paths": [], "cue_sheet_hold_paths": [str(second)]},
+        ]
+    )
+    monkeypatch.setattr(writer, "run_operation", lambda *a, **kw: next(replies))
+    run = ServerFullAuto(lambda: writer)
+
+    def execute(paths):
+        return run.execute(
+            paths, "fresh", progress=lambda *a: None, control=lambda: None, completed=lambda _: None
+        )
+
+    execute((first, second))
+    summary = execute((second,))
+    assert summary["companion_review_paths"] == [str(first)]
+    assert summary["cue_sheet_hold_paths"] == [str(second)]
 
 
 def test_full_auto_panel_treats_a_filename_only_commit_as_undoable(

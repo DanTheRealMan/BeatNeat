@@ -187,7 +187,7 @@ and what you get. The marks before each step:
 
 > [!TIP]
 > Try the examples on a practice library first:
-> `beatneat seed-uat --root D:\Sandbox\mp3-cleaner-uat-practice` builds one with a synthetic
+> `beatneat seed-uat --root D:\Sandbox\beatneat-uat-practice` builds one with a synthetic
 > song, and your real library is never touched ([recipe](#try-it-on-a-practice-library)).
 
 <a id="clean"></a>
@@ -889,11 +889,11 @@ beatneat smb-check --root \\nas\music --timeout 30
 ### Try it on a practice library
 
 A sandbox with a synthetic song and a ready proposal; your real library is never touched. The folder
-must not exist yet, and its name starts with `mp3-cleaner-uat-`.
+must not exist yet, and its name starts with `beatneat-uat-`.
 
 ```powershell
-beatneat seed-uat   --root D:\Sandbox\mp3-cleaner-uat-practice
-beatneat launch-uat --root D:\Sandbox\mp3-cleaner-uat-practice
+beatneat seed-uat   --root D:\Sandbox\beatneat-uat-practice
+beatneat launch-uat --root D:\Sandbox\beatneat-uat-practice
 ```
 
 ### Use the HTTP API from any language

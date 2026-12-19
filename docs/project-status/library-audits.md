@@ -124,8 +124,10 @@
   to its last (decoder errors and errors a minute, a FLAC's MD5 against its samples, dropouts,
   digital-silence runs, the decoded length against the header), judged by
   `decode_verify_sensitivity` (`standard`).
-- Results kept by file identity (`decode_verifications`, migration 0101): a re-run decodes only new
-  and changed files; `not_verified_since` takes older results too.
+- Results kept by file identity (`decode_verifications`, migration 0101). A repeat check
+  takes new and changed files and [files due for another measurement](../business-logic/full-decode-verification.md#which-files-are-checked-again).
+  These include Verified WavPack, Matroska and WebM files whose headers the earlier reader
+  could not read. `not_verified_since` takes older results too.
 - An operation run in the shared worker pool (`decode_verify_workers` = 8,
   `decode_verify_share_pause_ms` = 0, both machine-local) with Pause, Continue and Cancel.
 - Findings feed Review > Damaged sources, Approve All and Full Auto (`decode_verify_damaged_files` =

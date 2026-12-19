@@ -107,7 +107,8 @@ from beatneat.db.genre_history_expressions import (
     key_value,
     measured_facts,
     mood_value,
-    tempo_value,
+    tempo_band,
+    tempo_bpm,
 )
 from beatneat.db.inventory_scope import scope_expressions
 from beatneat.db.models import InventoryRecordModel
@@ -412,7 +413,7 @@ class GenreCube:
     _source_plays: dict[tuple[str, bool], tuple[object, list[int], SourcePlays]] = field(
         default_factory=dict
     )
-    _facts: dict[str, list[str]] | None = None
+    _facts: dict[str, list[Any]] | None = None
     _facts_version: object = None
     mood_key: object = field(default_factory=object, compare=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -601,8 +602,9 @@ class GenreCube:
             for source in sources
         )
 
-    def facts(self) -> dict[str, list[str]]:
-        """Each track's mood, tempo band and key (``genre_history_expressions``). Kept with
+    def facts(self) -> dict[str, list[Any]]:
+        """Each track's mood, tempo band and key (``genre_history_expressions``), and its tempo
+        in beats per minute (``bpm``, None without one). Kept with
         the mood measurements' fingerprint they were read with (``facts_version``), read again
         when it moved, each time in a transaction that checks the cube's snapshot (a year
         range's: the whole cube's, cut to its rows)."""
@@ -630,6 +632,7 @@ class GenreCube:
                 "tempo": list(unknown),
                 "key": list(unknown),
                 "measured": [""] * len(self.ids),
+                "bpm": [None] * len(self.ids),
             }
         with factory() as session:
             _begin_read(session)
@@ -711,26 +714,34 @@ def _cut(root: GenreCube, positions: tuple[int, ...], span: YearSpan, unknown: b
 
 def _facts_rows(
     session: Session, ids: Sequence[int], filters: AnalyticsFilters, junk: Sequence[str]
-) -> dict[str, list[str]]:
+) -> dict[str, list[Any]]:
     track = InventoryRecordModel
-    by_id: dict[int, tuple[str, str, str, str]] = {}
+    by_id: dict[int, tuple[str, str, str, str, float | None]] = {}
     with _mapped(session):
         statement = select(
             track.id,
             mood_value(track),
-            tempo_value(track),
+            tempo_bpm(track),
             key_value(track),
             measured_facts(track),
         ).where(*_scope(session, filters, junk))
-        for record, mood, tempo, key, measured in session.connection().execute(statement):
-            by_id[int(record)] = (str(mood), str(tempo), str(key), str(measured or ""))
-    rows = [by_id.get(record, ("unknown", "unknown", "unknown", "")) for record in ids]
+        for record, mood, bpm, key, measured in session.connection().execute(statement):
+            tempo = float(bpm) if bpm is not None and bpm > 0 else None
+            by_id[int(record)] = (
+                str(mood),
+                tempo_band(tempo),
+                str(key),
+                str(measured or ""),
+                tempo,
+            )
+    rows = [by_id.get(record, ("unknown", "unknown", "unknown", "", None)) for record in ids]
     return {
         "mood": [row[0] for row in rows],
         "tempo": [row[1] for row in rows],
         "key": [row[2] for row in rows],
         # "t" or "k" for a measurement without a tag. Uppercase marks a retained field.
         "measured": [row[3] for row in rows],
+        "bpm": [row[4] for row in rows],
     }
 
 

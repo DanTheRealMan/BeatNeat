@@ -59,6 +59,7 @@ from beatneat.domain.analytics import (
     DateBasis,
 )
 from beatneat.domain.cover_facts import FACTS_VERSION as COVER_FACTS_VERSION
+from beatneat.domain.genre_text import BRACKETS
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.scope import ScanRoot
 
@@ -112,15 +113,27 @@ def nonempty(value: Any) -> ColumnElement[Any]:
     return func.nullif(func.trim(value), "")
 
 
+def _junk(value: ColumnElement[Any], junk_genres: Sequence[str]) -> ColumnElement[bool]:
+    """``value`` is a junk genre, also in brackets, with or without spaces inside them
+    ("< Unknown >"): ``genre_policy.is_junk_genre`` in SQL."""
+
+    junk = tuple(junk_genres)
+    ends = func.substr(value, 1, 1).op("||")(func.substr(value, -1))
+    inside = func.trim(func.substr(value, 2, func.length(value) - 2))
+    return or_(
+        value.collate("NOCASE").in_(junk),
+        and_(func.length(value) > 2, ends.in_(BRACKETS), inside.collate("NOCASE").in_(junk)),
+    )
+
+
 def genre_of(c: Columns, junk_genres: Sequence[str] = DEFAULT_JUNK_GENRES) -> ColumnElement[Any]:
     """A track's genre: its trimmed text, NULL when empty or a junk genre (``junk_genres``,
     compared without regard to ASCII case, as the genres group)."""
 
     genre = nonempty(c.genre)
-    junk = tuple(junk_genres)
-    if not junk:
+    if not junk_genres:
         return genre
-    return case((genre.collate("NOCASE").in_(junk), null()), else_=genre)
+    return case((_junk(genre, junk_genres), null()), else_=genre)
 
 
 def genre_list(c: Columns) -> ColumnElement[Any]:
@@ -150,9 +163,8 @@ def has_genre(
     each = func.json_each(genre_list(c)).table_valued("value").alias("genre_each")
     value = func.trim(each.c.value).collate("NOCASE")
     condition: ColumnElement[bool] = value.in_(tuple(named))
-    junk = tuple(junk_genres)
-    if junk:
-        condition = and_(condition, value.not_in(junk))
+    if junk_genres:
+        condition = and_(condition, ~_junk(value, junk_genres))
     return exists(select(literal(1)).select_from(each).where(condition))
 
 
@@ -164,9 +176,8 @@ def lacks_genre(
     each = func.json_each(genre_list(c)).table_valued("value").alias("genre_each")
     real = func.nullif(func.trim(each.c.value), "")
     condition: ColumnElement[bool] = real.is_not(None)
-    junk = tuple(junk_genres)
-    if junk:
-        condition = and_(condition, real.collate("NOCASE").not_in(junk))
+    if junk_genres:
+        condition = and_(condition, ~_junk(real, junk_genres))
     return ~exists(select(literal(1)).select_from(each).where(condition))
 
 

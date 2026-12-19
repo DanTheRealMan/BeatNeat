@@ -461,6 +461,17 @@ TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
                 "audio-integrity",
                 search_aliases=("Loudness tags",),
             ),
+            # 0.9.1: silence, and other songs of a radio recording, at the edges of songs.
+            ToolEntry(
+                "audio_trim",
+                "Trim song starts and ends",
+                "Find long silence and parts of other songs at the start and end, listen, and "
+                "cut them off",
+                "audio",
+                "run",
+                "trim-songs",
+                search_aliases=("Silence", "Radio recordings", "Crossfade", "Cut"),
+            ),
             ToolEntry(
                 "tempo_key",
                 "BPM and key",

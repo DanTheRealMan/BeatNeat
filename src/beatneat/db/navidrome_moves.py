@@ -257,19 +257,22 @@ def removed_copies(
         unread = {normalize_path(path): path for path, key in songs.items() if key is None}
         keys = {path: key for path, key in songs.items() if key is not None}
         for part in batched(unread, 500):
-            for path, *tags in session.execute(
+            for path, album_artist, artist, album, disc, track, title in session.execute(
                 select(*columns).where(record.normalized_path.in_(part))
             ):
-                keys[unread[normalize_path(path)]] = song_key(*tags)
+                keys[unread[normalize_path(path)]] = song_key(
+                    album_artist, artist, album, disc, track, title
+                )
         if not keys:
             return frozenset()
         wanted = set(keys.values())
         gone = {
             key
-            for path, *tags in session.execute(
+            for path, album_artist, artist, album, disc, track, title in session.execute(
                 select(*columns).where(record.status == "unavailable")
             )
-            if (key := song_key(*tags)) in wanted and known(Path(path))
+            if (key := song_key(album_artist, artist, album, disc, track, title)) in wanted
+            and known(Path(path))
         }
     return frozenset(path for path, key in keys.items() if key in gone)
 

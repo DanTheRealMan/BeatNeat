@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from PySide6.QtCore import QModelIndex, QPersistentModelIndex, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QStandardItemModel
@@ -875,7 +875,7 @@ class AudioLevelingPage(QWidget):
             step = STEP_REVIEW if screen == _MEASURE and state == "completed" else STEP_AUDIT
         if self.steps.current != step:
             self.steps.set_current(step)
-        self.pages.currentWidget().setEnabled(not busy)
+        cast(QWidget, self.pages.currentWidget()).setEnabled(not busy)
         self.back_button.setEnabled(
             self._runner.phase == "plan"
             or (not busy and (screen != _MEASURE or state not in _ACTIVE))

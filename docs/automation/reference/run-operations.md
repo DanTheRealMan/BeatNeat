@@ -34,8 +34,8 @@ they survive the client and a server restart; a run that a stopped process left 
   confirmation rules; follow it with `operations.runs.get`.
 - **Settings:** `research_lane_concurrent` (whether research runs beside a write),
   `operation_run_retention_days` (how long finished runs are kept).
-- **Limits:** a one-shot terminal `automation call` runs it in the foreground to its end before
-  returning; the terminal client of a running server is `automation runs submit`.
+- **Limits:** `automation call` submits to the verified local API writer when it holds writing. When
+  the terminal holds writing, it runs the job to its end before returning.
 - **Effect:** writes media and database; uses the network.
 - **Interfaces:** MCP `operations_runs_submit` · HTTP `POST /v1/operations/runs/submit` · terminal
   `automation call operations.runs.submit`.

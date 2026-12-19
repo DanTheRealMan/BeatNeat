@@ -275,11 +275,11 @@ def test_install_installs_records_and_validates_everything(
     assert machine.settings["fingerprint_executable"] == fpcalc.path
     assert machine.settings["ffmpeg_executable"] == manifest.tools["ffmpeg"].path
     assert machine.settings["backup_directory"] == str(sandbox / "recovery")
-    assert machine.settings["acoustid_credential_ref"] == "keyring:mp3-cleaner/acoustid"
+    assert machine.settings["acoustid_credential_ref"] == "keyring:beatneat/acoustid"
     assert machine.settings["content_speech_recognition"] == "local_whisper"
     assert machine.roots == [str(sandbox / "music")]
-    assert set(machine.keyring) == {"keyring:mp3-cleaner/acoustid", "keyring:mp3-cleaner/discogs"}
-    assert manifest.credentials == ["keyring:mp3-cleaner/acoustid", "keyring:mp3-cleaner/discogs"]
+    assert set(machine.keyring) == {"keyring:beatneat/acoustid", "keyring:beatneat/discogs"}
+    assert manifest.credentials == ["keyring:beatneat/acoustid", "keyring:beatneat/discogs"]
     for item in [*manifest.shortcuts, manifest.startup]:
         assert item is not None and Path(item["path"]).is_file()
     assert SandboxSystemActions(env).path_contains(layout.bin)
@@ -1107,7 +1107,7 @@ def test_the_install_flow_reads_the_answers_interactively(
         assert "Connect account" in output and "new-application" not in output
         assert "A1b2C3d4E5" not in output + repr(manifest) + repr(machine.settings)
     else:
-        assert machine.keyring == {"keyring:mp3-cleaner/acoustid": ACOUSTID}
+        assert machine.keyring == {"keyring:beatneat/acoustid": ACOUSTID}
     assert ACOUSTID not in output
 
 
@@ -1265,6 +1265,5 @@ def test_setup_respects_network_permission_and_scripted_choice(packaged_acoustid
     packaged_acoustid.write_bytes(b"A1b2C3d4E5")
     secrets.set("acoustid", ACOUSTID)
     assert (
-        settings_changes(options, secrets)["acoustid_credential_ref"]
-        == "keyring:mp3-cleaner/acoustid"
+        settings_changes(options, secrets)["acoustid_credential_ref"] == "keyring:beatneat/acoustid"
     )

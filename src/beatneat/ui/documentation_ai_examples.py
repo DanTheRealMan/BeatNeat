@@ -913,9 +913,9 @@ COMMAND_RECIPES: Final[tuple[CommandRecipe, ...]] = (
     CommandRecipe(
         "Try it on a practice library",
         "A sandbox with a synthetic song and a ready proposal; your real library is never "
-        "touched. The folder must not exist yet, and its name starts with mp3-cleaner-uat-.",
-        "beatneat seed-uat   --root D:\\Sandbox\\mp3-cleaner-uat-practice\n"
-        "beatneat launch-uat --root D:\\Sandbox\\mp3-cleaner-uat-practice",
+        "touched. The folder must not exist yet, and its name starts with beatneat-uat-.",
+        "beatneat seed-uat   --root D:\\Sandbox\\beatneat-uat-practice\n"
+        "beatneat launch-uat --root D:\\Sandbox\\beatneat-uat-practice",
     ),
     CommandRecipe(
         "Use the HTTP API from any language",

@@ -15,7 +15,7 @@ from beatneat.installer.layout import InstallLayout
 from beatneat.installer.steps import BOOTSTRAP_CODE
 from beatneat.installer.ui import Console
 
-_BOOTSTRAP_PREFIX = "mp3-cleaner-setup-window-"
+_BOOTSTRAP_PREFIX = "beatneat-setup-window-"
 _DEPS = frozenset({"pyside6-essentials", "shiboken6"})
 
 

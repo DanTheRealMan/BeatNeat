@@ -12,6 +12,7 @@ from mutagen.id3 import ID3, TALB, TDRC, TPE1, TPE2
 from sqlalchemy import select
 from tests.unit.automation.test_rv1_probe_server_dates import _OWNER_CASES
 
+from beatneat.application.review_rows import REVIEW_FIELD_LABELS
 from beatneat.db.models import (
     IdentificationCandidateModel,
     InventoryRecordModel,
@@ -50,6 +51,36 @@ def _date_the_file(review: Review, **candidate_values: object) -> None:
 
 def _date_row(detail: dict[str, Any]) -> dict[str, Any]:
     return next(field for field in detail["fields"] if field["label"] == "Date")
+
+
+def test_keep_names_survive_identical_labels_and_an_already_loaded_page(
+    review: Review, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _date_the_file(review, release_date="1987-12-05")
+    cookie, proof = review.sign_in()
+    row = review.get("/review/api/queue?state=decide", cookie, proof).json()["rows"][0]
+    route = f"/review/api/rows/{row['ref']}"
+    old = review.get(route, cookie, proof).json()
+    # The old script maps English labels to names and posts those names with its precondition.
+    assert _date_row(old)["date_proposed"] == "1987-12-05"
+    body = {"ref": row["ref"], "action": "approve", "precondition": old["precondition"]}
+    for name in REVIEW_FIELD_LABELS:
+        monkeypatch.setitem(REVIEW_FIELD_LABELS, name, "Glimble")
+    detail = review.get(route, cookie, proof).json()
+    fields = {field["name"]: field for field in detail["fields"]}
+    assert fields.keys() == REVIEW_FIELD_LABELS.keys()
+    assert fields["date"]["date_proposed"] == "1987-12-05"
+    assert all(field["label"] == "Glimble" for field in detail["fields"])
+    assert all(field["name"] == "album_artist" for field in detail["album_artist_keeps"].values())
+    for unknown in ("Glimble", "Album artist", "constructor", "__proto__"):
+        refused = review.post(
+            "/review/api/decide", {**body, "keep": ["title", unknown]}, cookie, proof
+        )
+        assert refused.status_code == 400 and refused.json()["error"] == "keep"
+    approved = review.post("/review/api/decide", {**body, "keep": ["date"]}, cookie, proof)
+    assert approved.status_code == 200, approved.text
+    with review.service.session_factory() as session:
+        assert session.scalar(select(ReviewDecisionModel.proposed_date)) == _FILE_DATE
 
 
 def test_the_browser_writes_no_date_it_showed_as_unchanged(review: Review) -> None:

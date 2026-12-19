@@ -248,6 +248,7 @@ def build_collision_safe_mutation_manifest(
     allow_folder_companions: bool = False,
     copy_shared_album_images: bool = False,
     confirmed_companions: ConfirmedCompanionMoves | None = None,
+    cue_sheet_hold: str | None = None,
     intake_folders: Sequence[str],
 ) -> CollisionSafeMutationManifest:
     """Keep tag Apply available when a requested rename would overwrite another file.
@@ -262,6 +263,8 @@ def build_collision_safe_mutation_manifest(
 
     from beatneat.application.companion_files import (
         CompanionFileError,
+        CompanionReviewRequired,
+        album_copy_deferred,
         apply_companion_moves,
         apply_path_hold,
         matching_companion_plan,
@@ -291,9 +294,10 @@ def build_collision_safe_mutation_manifest(
         if str(source.path) != str(requested.target_path)
         else None
     )
-    hold = wavpack_hold or apply_path_hold(source.path, requested.target_path)
+    hold = cue_sheet_hold or wavpack_hold or apply_path_hold(source.path, requested.target_path)
     if (
         hold is not None
+        and cue_sheet_hold is None
         and wavpack_hold is None
         and carry_companions
         and requested.requires_source_removal
@@ -307,13 +311,8 @@ def build_collision_safe_mutation_manifest(
                 intake_folders=intake_folders,
                 copy_values=managed_values
                 if copy_shared_album_images
-                and (
-                    confirmed_companions is None
-                    or any(
-                        move.get("copy") is True
-                        for plan in confirmed_companions.get(str(requested.target_path), ())
-                        for move in plan.companions
-                    )
+                and not album_copy_deferred(
+                    (confirmed_companions or {}).get(str(requested.target_path), ())
                 )
                 else None,
             )
@@ -323,9 +322,11 @@ def build_collision_safe_mutation_manifest(
                 confirmed_companions or {},
                 retains_album_companions=retains_album_companions,
             )
-            if (companions or retains_album_companions) and (
-                confirmed_companions is None or confirmed_plan is not None
-            ):
+            if companions or retains_album_companions:
+                if confirmed_companions is not None and confirmed_plan is None:
+                    # Full Auto must keep the approval available for a fresh preview.
+                    # Even an in-place tag write would consume it.
+                    raise CompanionReviewRequired(requested.target_path, companions)
                 return CollisionSafeMutationManifest(
                     manifest=bind_mutation_companions(
                         requested,
@@ -1512,14 +1513,11 @@ class MetadataMutationExecutor:
                         operation_id=operation_id,
                         completed=companions_moved,
                     )
-                    _retire_restored_audio(target, receipt.after, operation_id=operation_id)
+                _retire_after_restore(receipt, operation_id=operation_id)
+                if receipt.manifest.companions:
                     require_companion_layout(
                         receipt.manifest, at_target=False, allow_restored_predecessors=True
                     )
-                elif playlist_swaps:
-                    _retire_restored_audio(target, receipt.after, operation_id=operation_id)
-                else:
-                    target.unlink()
                 for swap in playlist_swaps:
                     require_playlist_publication(swap)
             step = "record_completion"
@@ -2303,6 +2301,21 @@ def _rollback_undo(
         return not source.exists() and _holds(target, before)
     except (MetadataMutationError, OSError):
         return False
+
+
+def _retire_after_restore(receipt: MetadataMutationReceipt, *, operation_id: str) -> None:
+    """Hold the verified original while retiring only the exact applied file."""
+    from beatneat.application.filesystem_safety import open_denying_changes
+
+    source = receipt.source_path
+    _assert_no_reparse_components(source)
+    descriptor = open_denying_changes(source)
+    try:
+        if not _same_content(_identity_from_open_handle(source, descriptor), receipt.before):
+            raise MetadataMutationError(f'Undo stopped because "{source.name}" changed.')
+        _retire_restored_audio(receipt.target_path, receipt.after, operation_id=operation_id)
+    finally:
+        os.close(descriptor)
 
 
 def _retire_restored_audio(path: Path, expected: SourceIdentity, *, operation_id: str) -> None:

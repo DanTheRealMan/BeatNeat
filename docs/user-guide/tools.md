@@ -71,7 +71,7 @@ and **Open**:
 |---|---|
 | **Plex** | Plex music sidecars, [Plex playlists](plex.md#rule-based-plex-playlists), Other media servers. After Plex setup, this group also shows Sync to Plex, Plex artist items and Duplicate albums. |
 | **Tags and names** | Artist names, Release IDs, Credits, Comment frames, Genres, Research, Missing albums, Approvals put back by a failed Apply, Check matched tracks against MusicBrainz, Folder artwork, Write a cover, Read cover facts. |
-| **Audio files** | Fingerprint look-alikes, Integrity audit, Check files again, Full decode check, Audio leveling, BPM and key, Mood, Repair final frames, Repair MP3 duration headers, Repair FLAC files, Repair MP4 containers, Format conversion, Files named as another format, Compare with backup copies. |
+| **Audio files** | Fingerprint look-alikes, Integrity audit, Check files again, Full decode check, Audio leveling, Trim song starts and ends, BPM and key, Mood, Repair final frames, Repair MP3 duration headers, Repair FLAC files, Repair MP4 containers, Format conversion, Files named as another format, Compare with backup copies. |
 
 **Read cover facts** and **Full decode check** show the scope, read progress and results on
 the Tools page. The Integrity audit also has three steps and checks up to 256 selected tracks.
@@ -122,7 +122,8 @@ you start by selecting tracks in Library. For **Audio leveling** and **BPM and k
 one way, following the genre settings (Settings > Tags and names > Genres).
 
 - **What counts.** A junk genre (Settings > Tags and names > Genres > **Junk genres**: BadMusic,
-  Other, Unknown, genre, default, Miscellaneous and similar placeholders, plus garbled text) counts
+  Other, Unknown, genre, default, Miscellaneous and similar placeholders, also in brackets as in
+  `<Unknown>`, plus garbled text) counts
   as no genre everywhere: Review shows no genre, and no proposal, approval or tool write carries it
   (duplicates, written twins, your own values, artist names, credits, release IDs, deep research,
   Full Auto, tranches). Typing a junk genre as a value is refused. Each genre takes its most common
@@ -318,6 +319,7 @@ confirmation.
 | Missing albums | The [three steps](#the-three-steps-of-tools-that-only-read): the artist and filters, the discography read from MusicBrainz, then [what your Library lacks](#missing-albums), with **Export as CSV…**. |
 | Approvals put back by a failed Apply | The five steps: [the files a failed Apply put back](#approvals-put-back-by-a-failed-apply), their approvals given back after one confirmation, and Undo. Only the database changes. |
 | Audio leveling | A [five-step workflow](#audio-leveling) with separate measurement and Apply runs. |
+| Trim song starts and ends | One page: [look, listen, trim](#trim-song-starts-and-ends), with a preview, a confirmation and Undo. |
 | Format conversion | A [five-step workflow](review-and-apply.md#format-conversion) that includes the WAV and Shorten preset. |
 | Sync to Plex | **Open** shows scope, comparison, review, Apply and verified results. |
 | Integrity audit | **Open** shows the captured Library selection, the audit and the results. |
@@ -366,8 +368,10 @@ Shorter tracks use one, as do tracks whose duration is unknown.
 
 The results show how many measured windows agree. Tempo estimates within 3 percent support
 each other after accounting for half and double time. The estimate uses the octave chosen by
-most of the agreeing windows, with the earliest window deciding a tie. A single clear tempo has
-lower confidence. Key needs a clear majority, with relative majors and minors voting separately.
+most of the agreeing windows, with the earliest window deciding a tie. A beat can be counted at
+half or twice its speed, so a reading under 75 BPM is doubled and one from 165 BPM up is halved.
+Most songs then agree with how people count them. A very slow or very fast song can still be named
+at twice or half its tempo. A single clear tempo has lower confidence. Key needs a clear majority, with relative majors and minors voting separately.
 A place can vote when the decoder returns at least 90% of the samples and reports at most one
 error line in 15 seconds. More than three lines across the song rule out a result. Other places
 can still vote when one falls short. A note tells you when the decoder skipped a faulty spot.
@@ -761,7 +765,9 @@ find damage inside the audio the integrity audit cannot see. Files are only read
   scope and skips current results saved since the run began.
 - The list shows each damaged, undecodable or worth-a-look file with what the decode found: decoder
   errors, a FLAC whose audio does not match its MD5 signature, runs of digital silence, audio cut
-  short.
+  short. When the audio stops more than a second early, the finding says how many seconds
+  are missing. This works even when ffmpeg plays part of a cut-short WavPack, Matroska or
+  WebM file and its header still gives the playing time.
 - **Plays with glitches**: an MP3 whose music jumps where frames are missing or damaged, with
   where it jumps (0:02, 0:04 and 127 more). It is information: nothing is held or removed for it. Home counts
   these files, Review's reason says where the music jumps, and the Library's State filter **Plays
@@ -772,6 +778,9 @@ find damage inside the audio the integrity audit cannot see. Files are only read
   left the checksums empty; those no longer count as damage). The result says how many were
   checked again. It does not find every file with glitches: [what it leaves
   out](../business-logic/full-decode-verification.md#which-files-are-checked-again).
+- The same choice checks a Verified WavPack, Matroska or WebM file again if the old check
+  could not read its header. For any such recheck, **Can't be decoded** replaces **Verified**
+  only when two decodes agree and the file still matches its Library size and date.
 - **MP3s not checked for glitches yet (no decode)** does only the glitch check, for the MP3s
   checked before it existed. It reads each file's frames and decodes nothing, so it is much faster
   than a full check. Their decode results stay; it can only add Plays with glitches. **Read at
@@ -836,6 +845,120 @@ Repairs never wait for this job:
 
 The same job is `library.integrity_recheck.run` in the [automation guide](../automation.md).
 
+## Trim song starts and ends
+
+**Tools > Audio files > Trim song starts and ends** finds songs with:
+
+- a long silence before the music starts or after it ends;
+- a piece of the previous or next song, on a recording made from the radio.
+
+You see and hear each place, then trim the songs you choose. Nothing looks or trims by itself, and
+Full Auto never trims.
+
+1. **Look.** Choose **Entire Library** or **Selected tracks** (what is selected in Library), then
+   **Look for songs to trim**. This reads files and changes none. The list fills while it runs. You
+   can pause it and go on later. A file that has not changed is not read again.
+2. **Listen.** Select a song. The picture shows the sound around the cut; what goes is shaded.
+   - **Play what is removed**, **Play the new start** and **Play the new end** play that part.
+   - Drag the line to move the cut. With the keyboard, Left and Right move it a hundredth of a
+     second, with Shift a tenth, and Page Up and Page Down a second.
+   - **Put back** returns the line to where it was proposed.
+3. **Trim.** **Trim selected…** lists every cut, the tags that go with it and the songs that can't be
+   trimmed, and asks before anything is written.
+   [What a trim changes in a song](#what-a-trim-changes-in-a-song)
+4. **Undo.** **Undo this trim…** puts the originals back, and so does **Undo** in Activity. Trimming
+   them once more shows a new preview first.
+
+**When a trim can't start,** because a song or a setting changed while you were asked, nothing is
+trimmed. The page names the song and what changed.
+
+**After a crash, a power cut or an error in the middle:**
+
+- A look goes on from the last folder it finished. It loses at most 30 seconds of reading.
+- The page says how many songs were trimmed before a trim stopped, and the error if there was one. **Open
+  Activity** shows the trim as one row, with one Undo for all its songs and one for each.
+- The next start finishes the song that was being trimmed, or puts its original back. While that could
+  not be done, such as while its drive is not connected, the page and Activity name the song with the
+  same words: the reason, and where its original is in your backup folder.
+- When only the Library could not be updated, such as while another program kept it locked, the page asks
+  you to scan the song's folder. The song itself is right.
+
+**How sure** says how far to trust a proposal:
+
+| How sure | What it means |
+|---|---|
+| **Sure** | Exact silence. |
+| **Likely** | Near silence, with faint noise in it. Listen before you trim. |
+| **Check it yourself** | Something points to a cut, and only you can tell. |
+
+**Another song at an end is always Check it yourself,** whatever speaks for it. So the songs under **How
+sure: Sure** only lose silence, also when you select them all.
+
+**A longer start or ending than another copy has proves nothing:** it can be an album version, or the
+other copy can be the damaged one. Often it is not listed at all. That other songs of the folder differ
+from their copies in the same way proves nothing either: every song of an album can have an opening of
+its own.
+
+**When your library has another copy,** it comes first:
+
+- **Compare first:** BeatNeat can't tell which of the two is complete. Compare them.
+- **Compare first, with nothing to cut:** this file starts with something that the other copy does not
+  have and ends about as much earlier (or the other way round), at least 5 seconds each. What plays
+  there is speech, for example, so nothing is cut. The page says how much was measured, and whether the
+  other copy is as long as the recording, and so complete.
+- A recording that starts with another song often stops before its own ending. The page says so.
+  Trimming can't bring that part back; only the other copy has it.
+- **Show both in Library** shows the two files. **Open Duplicates** has the duplicate tools.
+- **Trim selected…** leaves such a file out. To trim it all the same, select it and tick **Trim this
+  file anyway**. The tick holds until you close BeatNeat or the file changes.
+
+**Where two songs overlap,** the cut goes where the other one can no longer be heard. When that is not
+certain, a little of the other song stays rather than a note of this one going. An amber line under the
+picture, and the confirmation, show how much of this song's own start or end may go with it.
+
+**That it is another song is a guess.** The page says *maybe another song*, and the reasons say what was
+measured.
+
+**Left alone,** even with silence or other sound at an end:
+
+- files as long as their recording, unless an end is silent. When another copy shows that both ends are
+  moved, the two are shown as **Compare first**, with nothing to cut;
+- other versions of a song: any other label in the title or the file name counts, such as "(Intro)",
+  "(Album Version)" or "(Extended Mix)" beside the plain title;
+- albums that play on from track to track, and the pause between two movements of one work;
+- live recordings, medleys and mixes;
+- speech at the start or end, also a presenter's, and an intro of only a beat: both can belong to the
+  song. They are never cut, and shown at most as **Compare first**;
+- silent tracks, songs whose name says that silence belongs to them, and hidden tracks after a pause.
+
+A click or a faint tone in the silence, such as mains hum or a held note, makes it **Check it
+yourself**.
+
+**Dismiss** takes a song off the list. The next look does not bring it back, also when the file has
+another name or other tags since. **Show: Dismissed** lists those songs, with **Bring back**.
+
+**To read files again,** for example after a network drive was away:
+
+- When files could not be reached during a look, the page says how many. **Look for songs to trim** reads
+  them once they are there again.
+- **Look again** reads the songs selected in the list, and their other copies.
+- **Look in: Files that could not be read** takes all of those. It is there only when there are some.
+- **Read them again**, beside **Selected tracks**, also reads tracks that were read before.
+
+| Setting (**Settings > Audio and formats > Song starts and ends**) | Standard value |
+|---|---|
+| **Shortest silence to report** | 3 seconds |
+| **Silence kept at a cut** | 0.5 seconds |
+| **Loudest background noise** | -60 dB |
+
+A changed setting applies at the next look, which then reads no unchanged file again.
+
+Only MP3, FLAC, WAV and AIFF files are looked at. Finding other songs needs the audio analysis add-on;
+without it only silence is found, and the page says so.
+
+A file that the last scan could not read is counted and named, and nothing is said about its sound. Repair
+it, then scan its folder.
+
 ## Repair MP4 containers
 
 Audio taken out of a video download can keep a container size that still counts the video
@@ -861,6 +984,67 @@ Both open the same page. It uses the [five steps](#the-five-steps):
 Apply does the same repair first for an approved file under **When an approved file is damaged:
 Repair it first**. The repair is `audio.repair_mp4_container.preview` and `.execute` in the
 [automation guide](../automation.md).
+
+## What a trim changes in a song
+
+A trim cuts silence, or a piece of another song on a radio recording, off a song's start or end.
+BeatNeat never does it by itself: you see what goes, then confirm.
+
+**How exact it is**
+
+| Format | What happens | Where it starts and stops |
+|---|---|---|
+| MP3 | Whole frames (26 ms each) are removed. The others stay byte for byte; nothing is encoded again. | Exactly at the cut in a player with gapless playback. Other players play up to 0.1 s more at the start and 0.03 s more at the end; the preview says how much. |
+| FLAC | The kept part is encoded again without loss. | Exactly at the cut. |
+| WAV, AIFF | The sound data is shortened. | Exactly at the cut. |
+
+M4A, Ogg, Opus, WMA and the other formats are not supported yet.
+
+**What stays and what goes**
+
+- All tags and pictures stay, your ratings included.
+- Values that describe the whole old song are removed, because they are no longer true:
+  - loudness values (ReplayGain), iTunes Sound Check and Windows Media Player's volume values;
+  - an AcoustID fingerprint stored in the tags. The AcoustID itself stays.
+- A length stored in the tags is set to the new length.
+- The preview lists each of these. Measure the album's loudness again afterwards if you use it.
+
+**When a file is left alone**
+
+| The file has | Why |
+|---|---|
+| Chapters, a cue sheet or cue points | Their times would point to the wrong moment. This includes a `.cue` file beside the song that names it, also as `Song.wav` when the song is now `Song.mp3`. |
+| Cue points or a beat grid from Serato, Traktor or another DJ program | The same. BeatNeat does not move them. |
+| Markers, loops, labels or timers in a WAV or AIFF | The same. |
+| Synchronized lyrics, in the tags or an `.lrc` file | The same. They may stay when only the end is cut and every line is still inside. |
+| Damage | Repair or replace it first. A cover with a problem is no damage to the audio: it stays as it is. |
+| Tags that cannot be read or changed safely | Nothing in them may be lost without saying so. |
+| Changed since the cut was planned | Look for the cut again. |
+| A recording that begins in the middle of a stream | An MP3 from a stream recorder can start with frames that need earlier data. The message gives the shortest cut at the start that works. |
+
+**Afterwards**
+
+- The original is in your backup folder, byte for byte. **Undo** in Activity puts it back.
+  - If BeatNeat has renamed or moved the song since, the original takes its present name.
+  - If the song's tags were changed since, undo that change first.
+  - If you moved the song yourself, put it back first. Undo says so, and where the original is.
+  - If the song is gone, Undo brings the original back.
+- The song keeps its file name and its Library entry. Its length and fingerprint are read again, and
+  the duplicate tools compare it by the audio it has now.
+- What the song was identified as stays, and so does your approval. The preview says so when
+  something in Review goes:
+  - A proposal still waiting was made from the old audio. Identifying the song again makes a new one.
+  - An approval goes only when the file had changed after it. Approve the song again.
+- Undo brings all of that back as it was. An approval you gave after the trim stays.
+- Plex keeps its ratings, plays and playlist entries, because the file stays at the same place.
+- If BeatNeat stops in the middle, the next start finishes the trim or puts the original back.
+  - When it cannot, because the drive is not connected for example, Activity says so and names the
+    original's copy in your backup folder. Each start looks again.
+  - A song you renamed, moved or deleted meanwhile stays as you left it.
+- A write-protected song is not trimmed. Remove the protection first.
+
+The operations are in the [automation guide](../automation/library.md#trimming-the-start-and-end-of-songs).
+[How the change is kept safe](../data-safety/audio-repairs-and-conversions.md#trimming-the-start-and-end-of-a-song)
 
 ## Compare with backup copies
 

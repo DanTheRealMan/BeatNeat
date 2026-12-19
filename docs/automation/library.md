@@ -762,7 +762,9 @@ What a decode measures:
   apart and are never damage;
 - for a FLAC whose STREAMINFO carries an MD5 signature, whether the decoded samples match it;
 - dropouts, and runs of exact digital silence of 10 ms to 1.5 s inside the music;
-- the decoded length against the header's.
+- the decoded length against the header's. `decoded_short` gives the missing seconds when
+  the gap exceeds one second, including for an incomplete WavPack, Matroska or WebM file
+  whose header still gives a length. The check uses the file's header each time.
 
 `decode_verify_sensitivity` (`strict`, `standard`, `lenient`) judges each file `verified`,
 `attention`, `damaged` or `undecodable` (ffmpeg decoded no audio). Each finding is said in plain
@@ -786,8 +788,8 @@ stored.
   `missing` (default), `not_verified_since` with `since` (an ISO date) or `all`; `paths`, `roots`,
   `include_failed`, `limit`, `count_only`. Result: `in_scope`, `selected`, `already_current`,
   `failed_before`, `processed`, `stored`, `by_status`, `damaged_paths`, `failures`,
-  `seconds_per_file_measured`, `share_pause_seconds`, `rejudged`, `header_recheck` (current
-  results judged with another header finding than the Library's now: decoded again),
+  `seconds_per_file_measured`, `share_pause_seconds`, `rejudged`, `header_recheck` (a changed
+  integrity finding or a header an earlier check could not read),
   `next_step`. A header finding counts only while today's integrity audit stands behind it
   (review T1008s): one of an older audit version is no hint when a decode is judged, compared
   at a save or checked for a header recheck. Only `stored` files
@@ -967,16 +969,23 @@ stored.
   files with a result about their current bytes), `verified_current` (those decoded to their end
   and checked whole), `not_fully_checked`, `by_status`, `damaged`, `undecodable` (of the damaged,
   those that can't be decoded), `changed_since_verified`, `never_verified`, `oldest_verified_at`,
-  `newest_verified_at`) and `labels`. An item judged with another header finding than today's
-  integrity audit's has `header_recheck` (true) and `header_recheck_note`: the next check
-  measures it again (review T1008t); the desktop marks it "(awaits a header recheck)". Before
+  `newest_verified_at`) and `labels`. An item due for another header check has
+  `header_recheck` (true) and `header_recheck_note`. The next check measures it again.
+  The desktop marks it "(awaits a header recheck)". Before
   0.8.64 `verified_current` was every current result,
   also of a file that can't be decoded. `decoder_missing` is still accepted in `statuses` and lists
   nothing: it was a file earlier releases checked without ffmpeg.
 
 Results are kept by file identity (`decode_verifications`, migration 0101): a result is current
-while the Library row's size and modification time are the ones it measured, so a re-run decodes
-only new and changed files. A changed sensitivity judges the stored measurements again without a
+while the Library row's size and modification time are the ones it measured. A repeat check
+also takes [files due for another measurement](../business-logic/full-decode-verification.md#which-files-are-checked-again).
+These include Verified WavPack, Matroska and WebM results from `decode-verify-v1` or
+`decode-verify-v2` missing both `codec` and `header_seconds`. A targeted recheck changes
+`verified` to `undecodable` only after two matching decodes on a readable file at the
+Library size and modification time. Otherwise the earlier result stays due and
+`not_stored` or `failures` gives the reason.
+
+A changed sensitivity judges the stored measurements again without a
 decode, when a run of `library.decode_verify.audit` starts (not with `count_only`).
 `library.decode_verify.findings` writes nothing: it shows those results judged under the chosen
 sensitivity in memory (`rejudged` says how many), so no read changes a verdict or a hold. It
@@ -1925,7 +1934,7 @@ lists the HTTP routes and MCP tools. CLI clients use the same arguments with `au
 `recovery_capacity` and `confirmation_id`. Each item has:
 
 - `status` `ready` / `skipped` (`not_an_mp3_name`, `no_mpeg_frames`, `not_layer_2`) / `refused`
-  (`no_backup_directory`, `rename_target_exists`, `unreadable`) / `report`;
+  (`no_backup_directory`, `rename_target_exists`, `unreadable`, `write_protected`) / `report`;
 - `action` `convert` / `rename` / `report`;
 - `fallback_reason` `no_encoder`;
 - `stream`, `layer3`, `tags`, `sha256` and `rename_target`.
@@ -1954,6 +1963,69 @@ restored).
 from recovery (the MP3 goes to recovery; refused when the MP3 changed since, e.g. a later tag write:
 undo that first) or the `.mp3` name; `library.mp2_in_mp3.journal` lists the journal. Afterwards
 `plex.check.resync` lets Plex read the new file and the decided tags can be written.
+
+## Finding songs to trim
+
+Three operations find long silence, and the previous or next song on radio recordings, at the start
+and end of songs. They change no audio file. The trim itself is a separate, confirmed step.
+
+**`audio.trim.find`** looks. Submit it as a run (`operations.runs.submit`) for a whole library: the
+run has progress, the time left, Pause, Continue and Cancel. Without `paths` it takes every
+available MP3, FLAC, WAV and AIFF file.
+
+- Copies of a song are compared by their stored fingerprints first, so most files are read only at
+  their two ends.
+- What was measured is kept until the file changes. A run after a changed setting reads nothing
+  again.
+- What was read is kept at the end of each folder, and at least every 30 seconds. A run that stopped or
+  was killed goes on from there.
+- `unreachable` counts the files that could not be reached, such as a folder that went away during the
+  look. The next run reads them.
+- A read that failed for a passing reason, such as a share that was away, is not kept: the next run
+  tries it again, and what was found before stands.
+- `again` reads the files in `paths` although they were read before. `only_unreadable` takes the files
+  the last look could not read. A Continue of such a run starts with the files that are left to read
+  for `only_unreadable`, and from the beginning for `again`.
+- `left_alone` counts the songs that have something at an end but are not proposed, with the reason.
+- `radio_check` is `needs_addon` without the `audio-analysis` add-on. Then only silence is found.
+- A file that can't be read, or a song whose details are damaged, never stops the run. `problems` names
+  the first 50 with the reason; `unreadable` and `not_checked` count them all.
+
+**`audio.trim.findings`** lists what was found, with filters for `state` (`new`, `dismissed`,
+`trimmed`), `reasons` (`silence`, `previous_song`, `next_song`, `compare`) and
+`confidences` (`sure`, `likely`, `check`). The fields that matter most:
+
+| Field | Meaning |
+|---|---|
+| `offer` | `trim`; `compare` when there is another copy and nothing tells which of the two is complete, or when nothing may be cut |
+| `confidence` | `sure` for exact silence and `likely` for near silence; `check` is for a person to judge. **Another song is always `check`** |
+| `reasons` | The evidence in plain words |
+| `other_copy` | With `compare`, the path of the other copy in the library |
+| `overlap_start_seconds`, `overlap_end_seconds` | How much of the song's own sound lies under the other song |
+| `request` | The document `audio.trim.preview` takes. Null when nothing is cut, or the file has changed |
+| `problem` | Why a stored finding can't be read; null for every other one |
+
+With `compare`, show both files and let the person decide which one is complete. Use the `request` only
+when the person asks to trim the file all the same. Never trim another song without asking.
+
+A `compare` without a `request` has nothing to cut. The file starts with something that the other copy
+does not have and ends about as much earlier (or the other way round), at least 5 seconds each. What
+plays there can belong to a song, such as speech. The first of its `reasons` says what was measured, and
+whether the other copy is as long as the recording, and so complete.
+
+`measured_files` counts the files that have been read and `unreadable_files` those that could not be.
+
+```bash
+beatneat automation runs submit audio.trim.find
+beatneat automation call audio.trim.findings --input "{\"confidences\": [\"sure\"], \"limit\": 50}"
+```
+
+**`audio.trim.dismiss`** puts findings aside by `ids`; `restore` brings them back. A dismissal belongs
+to the sound: another name, other tags or another file time do not end it.
+
+In the desktop this is [Trim song starts and ends](../user-guide/tools.md#trim-song-starts-and-ends).
+[Every argument and result](reference/audio-repair-and-conversion-operations.md#op-audio-trim-find)
+Next: [Trimming the start and end of songs](#trimming-the-start-and-end-of-songs).
 
 ## Derived bit rates
 
@@ -2005,6 +2077,95 @@ it. `library.manifest.verify` (`manifest_path`, `against_root`, `depth` `full` o
   unless `library_manifest_check_missed` is `after_start`. The state is
   `<data folder>/manifest-check-state.json`. `status_only` returns the schedule and the latest
   check without reading anything.
+
+## Trimming the start and end of songs
+
+`audio.trim.preview`, `audio.trim.execute` and `audio.trim.undo` cut silence, or another song's audio
+on a radio recording, off the start and end of 1 to 256 songs. Nothing runs them by itself.
+
+**A request** names the file as it was when the cut was planned, and the samples to keep:
+
+```json
+{
+  "requests": [
+    {
+      "path": "D:\\Music\\Artist\\Song.mp3",
+      "size_bytes": 8400123,
+      "modified_time_ns": 1797572963674980300,
+      "sample_rate": 44100,
+      "total_samples": 9261000,
+      "keep_from": 220500,
+      "keep_to": 9129400,
+      "start_reason": "previous_song",
+      "end_reason": "silence"
+    }
+  ]
+}
+```
+
+- Positions are samples per channel of the audio as a gapless decoder plays it. `keep_to` is one past
+  the last kept sample.
+- A reason (`silence`, `previous_song`, `next_song`) is given exactly where something is cut.
+- A file with another size or time, or whose audio has another length, is refused.
+
+**The preview** gives each song a `status`:
+
+- `ready`: `removed` (seconds at each end), `length_before_seconds`, `length_after_seconds`,
+  `plan.tag_changes`, `plan.notes`, and for an MP3 `header_ignored`: how many milliseconds more a
+  player without gapless playback plays. `library_note` says what goes in Review: a waiting proposal,
+  because it was made from the old audio, or an approval the file has changed after. The execute's
+  result repeats it.
+- `not_needed`: `nothing_to_trim`, or `already_trimmed` by this very request.
+- `refused`: a `reason` and an `error` in plain words. One file's problem never stops the others.
+
+The main reasons:
+
+| `reason` | Meaning |
+|---|---|
+| `unsupported_format` | Not MP3, FLAC, WAV or AIFF |
+| `changed_since_plan`, `plan_mismatch` | Another file, or audio of another length or rate, than the request's |
+| `chapters`, `cue_sheet`, `cue_points`, `times_in_tag`, `timed_lyrics`, `timed_sidecar`, `positions_in_audio` | Times the cut would move, in the file or beside it. `cue_points` are a DJ program's |
+| `starts_mid_stream` | The MP3's first frames cannot be kept exactly; the message gives the shortest start cut that works |
+| `header_limit`, `header_mismatch` | The MP3's length header cannot describe the cut, or describes another stream |
+| `damaged`, `truncated_final_frame`, `leading_junk`, `changing_stream` | Repair or replace the file first |
+| `tags_unreadable`, `tags_damaged`, `picture_damaged`, `unreadable` | The tags, a picture or the file cannot be read or kept safely |
+| `open_operation` | An interrupted change of this file is still open |
+| `write_protected` | Remove the write protection first; BeatNeat never does that |
+| `too_short` | Less than a second would be left |
+| `no_space`, `no_backup_directory`, `ffmpeg_unavailable` | What the trim needs is missing |
+
+**The execute** takes the same `requests` and the preview's `confirmation_id`, which is good for one
+execution, also after an Undo. An attempt that failed and changed nothing does not use it up. Each
+song is finished before the next begins. Submit it as a run
+(`operations.runs.submit`) for more than a few songs:
+
+- Pause and Cancel take effect between songs.
+- Continue needs a new preview of the same requests. A song that is already trimmed is
+  `not_needed` there, and stays as it is.
+- The run's items say how each song ended: `completed`, `failed`, or `skipped` with the reason when it
+  was refused.
+
+**The Undo** takes `repair_ids`, a `run_id` or one `operation_id`. `audio.lossless_repairs.undo` and
+`audio.lossless_repairs.journal` cover trims too: an entry's `started.kind` is `edge_trim`. Each
+result has a `state`:
+
+- `UNDONE`: the original is back at `restored_path`, the song's present place. `already_undone` says
+  that it was undone before, and this call changed nothing.
+- `UNDO_FAILED`: the original is not back yet. The `error` gives the reason, such as a song moved without
+  BeatNeat, and the original's place in the backup folder. Try again once the reason is gone.
+- Any other state with an `error`: a BeatNeat program is still working on this song.
+
+A trim that stopped in the middle stays `STAGED` or `ORIGINAL_RECOVERED` while BeatNeat cannot see the
+original or the trimmed song at its place. The `error` gives the reason and the place of the backup
+copy, and `kept_in_recovery_count` counts such songs. Each start looks again, and so does this Undo.
+[What it does then](../data-safety/audio-repairs-and-conversions.md#one-repair-from-start-to-undo)
+
+When another program kept the library locked, the result is `REPAIRED` (or `UNDONE`) and its
+`registration` has the `error`. The journal's entry then stays open with `library_behind` until the next
+start has updated the Library.
+
+The result's `next_step` is `plex.check.resync` for the trimmed files, so Plex reads their new length.
+[Every argument and result](reference/audio-repair-and-conversion-operations.md#op-audio-trim-preview)
 
 ## Compare with backup copies
 
@@ -2242,9 +2403,9 @@ database: nothing is sent anywhere.
   local day (`daily`, within a minute of its start), after a completed scan (`after_scan`), once a
   burst of applied changes has been quiet for five minutes and no write runs (`after_apply`: a
   Full Auto batch yields one snapshot when it ends), and on request (`manual`,
-  `library.statistics.snapshots.take`). A process that does not hold the lease, is recovering or
-  is draining takes none; a one-shot `automation call` of the take is refused while another live
-  process holds the lease (HTTP 503 and MCP name `writer_lease_unavailable` as for every write).
+  `library.statistics.snapshots.take`). Only a ready writer takes a snapshot.
+  [Terminal calls](servers-clients-and-runs.md#terminal-calls) send this request to the local
+  API server when it holds writing.
 - **What one holds.** Scalar figures (`track_count`, `album_count`, `artist_count`,
   `total_bytes`, `total_duration_seconds`) and the metric groups: `formats` (counts, bytes and
   playing time by extension), `bitrate_bands`, `lengths`, `identification` (fingerprinted,

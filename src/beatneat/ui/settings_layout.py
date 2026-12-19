@@ -177,10 +177,11 @@ SETTINGS_GROUPS: Final[tuple[SettingsGroup, ...]] = (
     SettingsGroup(
         "audio",
         "Audio and formats",
-        "Conversion, playback loudness, and damaged or unsupported files.",
+        "Conversion, playback loudness, song starts and ends, and damaged or unsupported files.",
         _sections(
             ("formats", "Formats and conversion"),
             ("loudness", "Playback loudness"),
+            ("trim", "Song starts and ends"),
             ("damaged", "Damaged and unsupported files"),
         ),
         "settings-audio",
@@ -279,6 +280,7 @@ _SECTION_CATEGORY: Final[Mapping[tuple[str, str], str]] = {
     ("library", "batches"): "automation",
     ("library", "formats"): "audio",
     ("library", "loudness"): "audio",
+    ("library", "trim"): "audio",
     ("library", "damaged"): "audio",
     ("library", "duplicates"): "duplicates",
     ("library", "quality"): "duplicates",
@@ -345,6 +347,7 @@ full_auto_moderate_evidence                      full_auto     E
 kept_release_follow_up                           full_auto     E
 full_auto_album_move_undo                        full_auto     E
 full_auto_media_server_history                     full_auto     E
+full_auto_cue_sheets                               full_auto     E
 full_auto_batch_size                             full_auto     A
 full_auto_plex_tail                              full_auto     A
 full_auto_preview_identity_reuse                 full_auto     A
@@ -396,6 +399,9 @@ loudness_tags_true_peak                          loudness      A
 audio_leveling_allow_lossy_reencode              loudness      A
 audio_leveling_physical_both                     loudness      A
 audio_leveling_aac_gain                          loudness      A
+audio_trim_silence_seconds                       trim          E
+audio_trim_keep_seconds                          trim          E
+audio_trim_silence_level_db                      trim          A
 decode_verify_workers                            damaged       A
 decode_verify_share_pause_ms                     damaged       A
 library_manifest_decoded_md5                     damaged       A
@@ -1912,6 +1918,13 @@ measure | sliders | How loudness is measured
 audio | alert | Changing the audio
     : Lossy re-encoding, Both with audio gain, and AAC files.
     audio_leveling_allow_lossy_reencode audio_leveling_physical_both audio_leveling_aac_gain
+[audio trim]
+silence | wave | Silence at the start and end
+    : What Trim song starts and ends reports, and what a cut leaves.
+    audio_trim_silence_seconds audio_trim_keep_seconds
+noise | sliders | Background noise
+    : How quiet a stretch must be.
+    audio_trim_silence_level_db
 [audio damaged]
 unsupported | alert | Unsupported and empty files
     : Files that cannot be read as audio.
@@ -2062,6 +2075,7 @@ process | bolt | Full Auto Process
     : The one switch that lets BeatNeat approve and write alone.
     full_auto_processing_enabled confirm_full_auto_processing full_auto_moderate_evidence
     kept_release_follow_up full_auto_album_move_undo full_auto_media_server_history
+    full_auto_cue_sheets
 batches | layers | Batches
     : Batch size, the Plex tail and preview reads.
     full_auto_batch_size full_auto_plex_tail full_auto_preview_identity_reuse
@@ -2452,6 +2466,8 @@ SECTION_REASONS: Final[Mapping[tuple[str, str, str], str]] = {
     ("library", "formats", "A"): "Conversion details; the defaults are lossless or standard.",
     ("library", "damaged", "A"): "How damaged and unsupported files are reported.",
     ("library", "loudness", "E"): "Choose playback loudness and what Audio leveling changes.",
+    ("library", "trim", "E"): "What Trim song starts and ends reports and what a cut leaves.",
+    ("library", "trim", "A"): "Only for recordings with audible background noise.",
     ("library", "loudness", "A"): "Measurement choices and how Audio leveling can change audio.",
     ("library", "duplicates", "E"): "Decides which copy of a song is kept.",
     ("library", "duplicates", "A"): "Fine-tuning of duplicate matching and ranking.",
@@ -2570,6 +2586,7 @@ REASONS: Final[Mapping[str, str]] = {
     "confirm_full_auto_processing": "Whether each Full Auto batch asks first.",
     "full_auto_album_move_undo": "Offer one Undo for a completed whole-album move.",
     "full_auto_media_server_history": "Protect playlists and play history on connected servers.",
+    "full_auto_cue_sheets": "Protect cue sheets when Full Auto moves or renames songs.",
     "full_auto_moderate_evidence": "What Full Auto does with moderately sure matches.",
     "kept_release_follow_up": "Sends an album Full Auto kept back to Review.",
     "content_mismatch_files": "Renames files whose content is another format.",

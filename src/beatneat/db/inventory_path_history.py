@@ -117,6 +117,57 @@ def resolve_inventory_path(session: Session, path: Path) -> ResolvedInventoryPat
     return None
 
 
+def same_size_since(session: Session, size_bytes: int, since: datetime) -> dict[Path, bool]:
+    """0.9.1: the files of ``size_bytes`` that the Library knows, and whether it found each one only
+    after ``since``."""
+
+    rows = session.execute(
+        select(InventoryRecordModel.path, InventoryRecordModel.discovered_at).where(
+            InventoryRecordModel.size_bytes == size_bytes,
+            InventoryRecordModel.status != "unavailable",
+        )
+    )
+    return {
+        Path(path): (found if found.tzinfo else found.replace(tzinfo=UTC)) >= since
+        for path, found in rows
+    }
+
+
+def places_since(session: Session, path: Path, since: datetime) -> list[Path]:
+    """0.9.1: where the songs that left ``path`` after ``since`` are now, the first to leave first:
+    that is the one that was there at ``since``. A record that a later write replaced by another one
+    is followed to that one. What is at ``path`` itself now is not asked: the caller knows it is
+    another song."""
+
+    start = _normalize(path)
+    found: list[Path] = []
+    keys, seen = [start], {start}
+    while keys and len(seen) <= _MAXIMUM_HOPS:
+        key = keys.pop(0)
+        rows = session.execute(
+            select(
+                inventory_path_history.c.inventory_record_id, inventory_path_history.c.recorded_at
+            )
+            .where(inventory_path_history.c.normalized_path == key)
+            .order_by(inventory_path_history.c.sequence.desc())
+            .limit(_MAXIMUM_HOPS)
+        ).all()
+        for record_id, recorded_at in reversed(rows):
+            moment = recorded_at if recorded_at.tzinfo else recorded_at.replace(tzinfo=UTC)
+            record = session.get(InventoryRecordModel, int(record_id))
+            if moment < since or record is None:
+                continue
+            place = _normalize(record.path)
+            if place in seen:
+                continue
+            seen.add(place)
+            if record.status == "unavailable":
+                keys.append(place)
+            else:
+                found.append(Path(record.path))
+    return found
+
+
 def former_paths(session: Session, inventory_record_id: int, *, limit: int = 20) -> list[str]:
     """The paths a record left, newest first (at most ``limit``)."""
 
@@ -148,6 +199,7 @@ __all__ = [
     "ResolvedInventoryPath",
     "former_paths",
     "inventory_path_history",
+    "places_since",
     "record_path_left",
     "resolve_inventory_path",
 ]

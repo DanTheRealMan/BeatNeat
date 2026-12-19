@@ -119,7 +119,8 @@ holds the database writer while more requests than the server has worker threads
 
 **Tokens and their files.** At start, `automation api` resolves its full-access token: `--token`,
 else `BEATNEAT_API_TOKEN`, else a stable token generated once and kept in Windows Credential
-Manager (`keyring`, service `mp3-cleaner`, user `automation-api-token`). With
+Manager (`keyring`, service `beatneat`, user `automation-api-token`; a token of 0.9.0 and earlier,
+under `mp3-cleaner`, is copied there). With
 `automation_playback_token_enabled` (default on) it also issues a playback-only token
 (`BEATNEAT_API_PLAYBACK_TOKEN`, else stored as `automation-api-playback-token`). Then it
 publishes, unless `automation_token_file_enabled` is off:
@@ -173,6 +174,37 @@ For the Claude desktop app the same `command` and `args` go into `claude_desktop
 does not edit any Claude configuration. The bridge speaks the MCP `initialize` handshake (protocol
 revisions 2024-11-05 to 2025-11-25); `beatneat automation mcp --client` runs the same bridge.
 
+## Terminal calls
+
+`beatneat automation call` reads the library in the terminal process. For an operation that
+changes the database or files, it takes the writer lease for the call. If the local API server
+already holds writing for this library, the command sends the operation to that server once.
+This works whether you started the server yourself or the desktop started it for you.
+
+The terminal checks the private connection file, uses the same access lookup as
+`automation runs` and verifies the server's process, version, readiness and current writer lease.
+The request names that same lease. A server on a different computer or database cannot take
+the call. If the desktop or another program holds writing, or the server cannot be verified,
+the command names the holder and exits with code 2. Wait for the holder to finish, close it
+or check the API server's published connection.
+
+- **Files.** The terminal reads `--input-file` and `--csv-file` and writes `--csv-output`.
+  These paths can be relative to the terminal's folder. Use absolute paths inside the JSON
+  when sending work to the server, including paths inside lists and nested operations.
+- **Previews.** Use the confirmation returned by the preview. BeatNeat checks saved
+  confirmations again, including those made before the server started. Three read-only
+  previews keep their plans in memory and go to the server while it holds writing.
+  They are `review.approve_all.preview`, `artwork.embed.preview` and
+  `artwork.cover_only.preview`. If the writer changed, run the preview again and review it
+  before confirming. An expired Approve all preview still returns
+  `{"status": "preview_expired"}` with exit code 0. A refused cover write exits with code 2.
+- **Results.** The terminal announces forwarding on stderr. Scripts still get the operation's
+  JSON on stdout. The command returns when the server has finished. If you stop it with Ctrl+C,
+  the server goes on with the change. If the connection breaks, the change may have run. In
+  both cases the command exits with code 2 and never repeats the request. Check **Activity**
+  before trying again.
+  For longer jobs, use [operation runs](#operation-runs) to follow progress.
+
 ## Writer readiness, drain and restart
 
 **While the server is starting or stopped.** A local connection can loop back to the client
@@ -189,6 +221,11 @@ lease later, from its heartbeat or a write's retry, and recovers then: recovery 
 the server answers, else in its own thread as soon as the lease is taken. While recovery runs,
 writes are refused, so a write never meets an unrecovered database.
 
+If a local writer misses 90 seconds of heartbeats, the waiting server checks its process number
+and start time. While that program lives, the server stays read-only. `system.activity` gives
+the program, process number and last response in `writer_lease.other_holder`. Wait for the
+writer to respond or close it to free writing. BeatNeat never ends it for you.
+
 **Refusals instead of a 500.** A write this server cannot run now is refused before it starts
 (the catalog effect `writes media`, `writes database` or `writes media and database`), and a write
 statement that still reaches the database is refused by the lease's guard:
@@ -196,12 +233,13 @@ statement that still reaches the database is refused by the lease's guard:
 | Code | When | HTTP | Retry-After |
 |---|---|---|---|
 | `writer_lease_unavailable` | another BeatNeat process holds the writer lease (this server is read-only) | 503 | 20 |
-| `writer_recovering` | this server took the lease and startup recovery is running | 503 | 10 |
+| `writer_recovering` | startup recovery is running or a local writer has stopped answering | 503 | 10 |
 | `writer_draining` | this server is draining for a restart (`system.drain`) | 503 | 30 |
 | `installation_changed` | the running process detected a change to its installed package | 503 | 20 |
 
 The HTTP body is `{"detail": {"error": "<code>", "message": "...", "retry_after_seconds": N,
-"writer": {...}}}`; MCP and `automation call` report the same message, which starts with the code.
+"writer": {...}}}`. MCP reports the server's message. A [terminal call](#terminal-calls) that
+cannot take the lease or reach its verified local API writer exits with code 2.
 Writer-lease and drain refusals apply to writes. An installation change also stops new reads,
 status calls, playback and previews while the process exits for restart.
 
@@ -221,8 +259,8 @@ status calls, playback and previews while the process exits for restart.
 `state` is `read_only` (another process holds the lease), `recovering`, `ready`, `draining` or
 `drained`; `ready.writes` is true only while new writes are accepted. `recovery.summary` is what
 the last recovery did (`transactions`: the counts the server prints at start, including
-`judgments_remembered`; `interrupted_jobs_released`). `writer` is `null` in a process without a
-writer lease (a terminal `automation call`). The desktop holds the lease too while its window is
+`judgments_remembered`; `interrupted_jobs_released`). `writer` is `null` for a one-shot status
+query. The desktop holds the lease too while its window is
 open, if it was free at start: a server then reports `read_only` with the holder `desktop app`.
 
 **Drain and restart for a deploy.** `system.drain` (HTTP `POST /v1/system/drain`, MCP

@@ -194,6 +194,7 @@ def test_the_setting_reaches_the_limiters_and_system_activity_reports_them(
         assert entry["research_share"] == pytest.approx(0.8)
         # 0.8.37 (part RP): the Full decode check reads files into its own results too.
         assert activity["lanes"]["cache_only_operations"] == [
+            "audio.trim.find",
             "library.audio_quality.analyze",
             "library.decode_verify.check",
             "library.lossy_origin.audit",

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtCore import QThread, Slot
@@ -137,11 +138,23 @@ class AudioToolsController(JobController):
         )
         self._lossless_kind = ""
         self._lossless_service: ToolService | None = None
+        self._preview_lock = Lock()
         self._lossless_preview: _RepairPreview | None = None
         self._lossless_phase = ""
 
     def jobs(self) -> tuple[WindowJob[Any], ...]:
         return (self.integrity_job, self.frame_repair_job, self.lossless_repair_job)
+
+    def shutdown(self) -> None:
+        # The window marks itself closed before calling shutdown. Its controller may
+        # be deleted before a queued completion arrives, so release a waiting preview here.
+        with self._preview_lock:
+            preview, self._lossless_preview = self._lossless_preview, None
+        if preview is not None:
+            preview.service.close()
+
+    def _window_closed(self) -> bool:
+        return bool(self._window.__dict__.get("_components_shut_down"))
 
     def _discard_integrity(self) -> None:
         """0.8.61: Cancel forgets the files a Pause left."""
@@ -357,7 +370,10 @@ class AudioToolsController(JobController):
                 confirm_label=title,
             ),
         ):
-            self._window._show_audio_integrity_status("Frame repair cancelled.")
+            if not self._window_closed():
+                self._window._show_audio_integrity_status("Frame repair cancelled.")
+            return
+        if self._window_closed():
             return
         window = self._window
         lease = window.writer_lease_controller
@@ -455,7 +471,9 @@ class AudioToolsController(JobController):
 
     def _preview_lossless(
         self, kind: str, paths: tuple[Path, ...], holder: LeaseHolder | None
-    ) -> _RepairPreview:
+    ) -> None:
+        if self._window_closed():
+            return
         window = self._window
         server = None
         if holder is not None:
@@ -465,11 +483,19 @@ class AudioToolsController(JobController):
         local = window._create_ui_automation_service()
         service: ToolService = local if server is None else ToolServerService(local, server)
         try:
-            preview = getattr(service, _PREVIEWS[kind])(list(paths))
+            preview = getattr(service, _PREVIEWS[kind])(
+                list(paths), **lossless_repair_flow.manual_options(kind, service)
+            )
         except Exception:
             local.close()
             raise
-        return _RepairPreview(service, holder, paths, preview)
+        # Hand off ownership only while the window can still accept the result.
+        # No decoding, service calls or Qt operations take place under the lock.
+        with self._preview_lock:
+            if not self._window_closed():
+                self._lossless_preview = _RepairPreview(service, holder, paths, preview)
+                return
+        local.close()
 
     def _run_lossless_worker(self, worker: MaintenanceWorker, total: int | None) -> None:
         job = self.lossless_repair_job
@@ -491,15 +517,15 @@ class AudioToolsController(JobController):
 
     @Slot(int, int, str)
     def _on_lossless_progress(self, completed: int, total: int, name: str) -> None:
+        if self._window_closed():
+            return
         self.lossless_repair_job.advance(completed, total)
         action = lossless_repair_flow.ACTIONS[self._lossless_kind]
         self._lossless_status(f"{action.running} · {completed} of {total} · {name}")
 
     @Slot(object)
     def _on_lossless_finished(self, value: object) -> None:
-        if self._lossless_phase == "preview":
-            if isinstance(value, _RepairPreview):
-                self._lossless_preview = value
+        if self._lossless_phase == "preview" or self._window_closed():
             return
         result = value if isinstance(value, dict) else {}
         self._window.inventory_model.reload()
@@ -514,7 +540,8 @@ class AudioToolsController(JobController):
 
     @Slot(str)
     def _on_lossless_failed(self, error: str) -> None:
-        self._lossless_preview = None
+        if self._window_closed():
+            return
         if self._lossless_phase == "preview":
             self._lossless_status("The file check did not finish", error)
         else:
@@ -530,13 +557,15 @@ class AudioToolsController(JobController):
             self._lossless_phase = "confirm"
             self._lossless_service = preview.service
             try:
-                self._confirm_lossless(preview)
+                if not self._window_closed():
+                    self._confirm_lossless(preview)
             finally:
                 if self.lossless_repair_job.thread is None:
                     self._close_lossless_service()
         else:
             self._close_lossless_service()
-        self._window.library_actions_controller.update_library_actions()
+        if not self._window_closed():
+            self._window.library_actions_controller.update_library_actions()
 
     def _close_lossless_service(self) -> None:
         self._lossless_phase = ""
@@ -564,7 +593,15 @@ class AudioToolsController(JobController):
             return
         ready = [item for item in items if item.get("status") == "ready"]
         if not ready:
-            self._lossless_status(action.nothing, "\n".join(lossless_repair_flow.left_out(items)))
+            note = action.nothing
+            if kind == "duration_header" and any(
+                item.get("status") == "needs_choice" for item in items
+            ):
+                note = (
+                    "May be missing audio. Choose files in Tools > Audio files > "
+                    "Repair MP3 duration headers."
+                )
+            self._lossless_status(note, "\n".join(lossless_repair_flow.left_out(items)))
             return
         confirmation_id = preview.get("confirmation_id")
         if not isinstance(confirmation_id, str) or not confirmation_id:
@@ -572,7 +609,10 @@ class AudioToolsController(JobController):
             return
         if not self._lossless_context_current(prepared):
             return
-        if not confirm_write(self._window, lossless_repair_flow.confirmation(kind, preview)):
+        approved = confirm_write(self._window, lossless_repair_flow.confirmation(kind, preview))
+        if self._window_closed():
+            return
+        if not approved:
             self._lossless_status("Repair cancelled · nothing changed")
             return
         if not self._lossless_context_current(prepared):
@@ -582,7 +622,10 @@ class AudioToolsController(JobController):
         def work(progress: Progress) -> dict[str, Any]:
             execute = getattr(service, _EXECUTES[kind])
             result: dict[str, Any] = execute(
-                paths, confirmation_id=confirmation_id, progress=progress
+                paths,
+                confirmation_id=confirmation_id,
+                progress=progress,
+                **lossless_repair_flow.manual_options(kind, service),
             )
             return result
 
@@ -611,6 +654,8 @@ class AudioToolsController(JobController):
             if isinstance(value, _RepairPreview):
                 self._frame_preview = value
             return
+        if self._window_closed():
+            return
         result = value if isinstance(value, dict) else {}
         repaired = int(result.get("repaired_count", 0))
         failed = int(result.get("failed_count", 0))
@@ -637,6 +682,8 @@ class AudioToolsController(JobController):
 
     @Slot(str)
     def _on_frame_repair_failed(self, error: str) -> None:
+        if self._window_closed():
+            return
         if self._frame_phase == "preview":
             self._window._show_audio_integrity_status(f"Frame repair preview failed · {error}")
             return
@@ -650,6 +697,10 @@ class AudioToolsController(JobController):
     def _on_frame_repair_thread_finished(self) -> None:
         self.frame_repair_job.release()
         preview, self._frame_preview = self._frame_preview, None
+        if self._window_closed():
+            # 0.9.1: a closed window asks nothing, so its late preview changes nothing.
+            self._frame_phase = ""
+            return
         if preview is not None:
             self._confirm_frame_repair(preview)
             if self.frame_repair_job.thread is not None:

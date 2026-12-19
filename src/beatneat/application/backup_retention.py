@@ -1089,7 +1089,7 @@ def _recycle_revalidated_entries(
             "The Windows Recycle Bin is unavailable for this network backup location.",
             reason="recycle_bin_unavailable",
         )
-    staging = backup_root / f".mp3-cleaner-clear-{uuid4().hex}"
+    staging = backup_root / f".beatneat-clear-{uuid4().hex}"
     staging.mkdir(exist_ok=False)
     moved: list[BackupRetentionEntry] = []
     try:

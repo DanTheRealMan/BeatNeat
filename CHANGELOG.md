@@ -35,6 +35,327 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.1 (2026-12-19)
+
+**Trim silence and leftover radio songs, and safer repairs.** BeatNeat finds songs that start or end
+with long silence or with a piece of another song, and trims the ones you choose. A repair that a
+crash, a lost network drive or a second program interrupts no longer leaves a song in the backup folder
+only. The Genre explorer's views are finished as designed.
+
+**Upgrade facts.** Two migrations, `0187_usual_tempo` and `0188_audio_trim_findings`, bring the total to
+156 revisions. The catalog grows from 581 to 587 operations. Settings profile v109 adds
+`audio_trim_silence_seconds`, `audio_trim_keep_seconds` and `audio_trim_silence_level_db`. A fourth new
+setting, `full_auto_cue_sheets`, belongs to this computer.
+
+**If a repair in 0.9.0 was interrupted,** by a crash or a lost network drive, the song could stay in the
+backup folder only, while BeatNeat said that nothing had changed. The first start settles the repairs that
+are still open. Where 0.9.0 closed one wrongly, BeatNeat cannot tell that safely: if a song is missing,
+look for it in your backup folder.
+
+### Find songs to trim
+
+**Tools > Audio files > Trim song starts and ends** finds long silence at the start and end of songs,
+and pieces of the previous or next song on recordings made from the radio. Looking changes no file.
+
+- **See and hear each cut.** A picture shows the sound around it, with what goes shaded. Drag the line
+  or move it with the keys, and play what is removed, the new start and the new end.
+- **How sure.** Each song is **Sure**, **Likely** or **Check it yourself**, with the reasons in plain
+  words. Only silence can be **Sure** or **Likely**. Another song is always **Check it yourself**.
+- **The other copy comes first.** When the library has one, you compare the two before trimming. Such a
+  file is trimmed only after you tick **Trim this file anyway**.
+- **Speech is never cut.** When a recording starts with speech and ends about as much earlier than
+  another copy, the page says what was measured and asks you to compare the two.
+- **A guess is called one.** The list says *maybe another song*, and the reasons say what was measured.
+- **Crossfades.** The cut goes where the other song can no longer be heard. The page and the
+  confirmation say how much of the song's own start or end lies under it.
+- **Left alone:** files as long as their recording, other versions of a song, albums that play on from
+  track to track, live recordings, medleys, spoken intros, silent tracks and hidden tracks.
+- **One damaged file never stops a look.** It is named with its reason, and the others go on. **Look
+  again** reads chosen songs, or every file that could not be read, once more.
+- **A long look can pause** and goes on later. A file that has not changed is not read again. After a
+  crash it goes on from the last folder, and files that could not be reached are counted.
+- **A trim that was stopped,** by a crash or an error for example, is told as it is: how many songs were
+  trimmed, with a button to Activity for Undo, and the error. A song whose trim is not finished is named
+  with the reason Activity gives, until it is.
+- **A song that changed while you were asked** is named, and nothing is trimmed.
+- **One row in Activity for a whole trim,** however many songs it has, with one Undo for all and one for
+  each song. Activity lists the newest 200 trims, and a search finds a song inside one.
+- **Nothing runs by itself.** Full Auto never trims.
+- **Automation.** `audio.trim.find`, `audio.trim.findings` and `audio.trim.dismiss`, over HTTP, MCP and
+  the terminal.
+
+[How to use it](docs/user-guide/tools.md#trim-song-starts-and-ends)
+
+### What a trim does to the file
+
+Silence, or a piece of the song before or after it on a radio recording, can be cut off a song's
+start and end. Nothing is trimmed by itself: each cut is previewed and confirmed, and has Undo.
+
+- **MP3 is never encoded again.** Whole frames go, and every kept frame stays byte for byte. The new
+  length header hides the rest of the first and last frame, so a player with gapless playback
+  starts and stops exactly at the cut. In 402 random cuts of files from a real encoder, every
+  kept sample was the same as before.
+- **FLAC, WAV and AIFF** are cut to the sample. Every kept sample is the same.
+- **Tags and pictures stay.** Values measured over the whole old audio go, and the preview names
+  them: ReplayGain, iTunes Sound Check, a stored AcoustID fingerprint.
+- **Left alone:** chapters, cue sheets, cue points and beat grids of DJ programs, synchronized lyrics
+  the cut would move, damaged files and other formats. Each says why, and one such file never stops
+  the others.
+- **Proof before the change.** Both files are decoded and compared. The original then goes to
+  recovery, byte for byte.
+- The song keeps its place, its Library entry and its Plex ratings, plays and playlists. Its length
+  and fingerprint are read again, and the duplicate tools compare the audio it has now. An approval
+  stays, also one given after the trim when the trim is undone. A proposal still waiting in Review
+  goes, because it was made from the old audio.
+- **Automation.** `audio.trim.preview`, `audio.trim.execute` and `audio.trim.undo`, over HTTP, MCP
+  and the terminal. A run pauses between songs.
+
+[What a trim changes](docs/user-guide/tools.md#what-a-trim-changes-in-a-song)
+
+### Repairs survive an interruption
+
+This holds for every repair that puts a new file in a song's place, and for its Undo: the trim, Repair
+duration header, Repair FLAC, Repair MP4 container, Take audio from a backup copy, the conversion of
+MPEG Layer II audio and the repair of an MP3 in a WAVE container.
+
+- **After a stop, BeatNeat looks at the files.** It ends a repair only when it sees the original or the
+  new file, byte for byte. Each start finishes the repair, or puts the original back.
+  - Before, a repair that lost its network drive at the wrong moment could say "nothing changed" while
+    the song was in the backup folder only.
+- **When it cannot see enough, it changes nothing.** The drive does not answer, the song was moved or
+  deleted, or another file has its place. Activity then gives the reason and the place of the backup
+  copy, and each start looks again.
+- **The original stays beside the song, hidden, until the new file is in its place.** So it goes back
+  also when the backup drive is not connected.
+- **An empty place is filled only when BeatNeat emptied it.** A song that you renamed or deleted does not
+  come back as a second one, except in [two rare cases](docs/project-status/known-limitations.md#write-path-and-recovery-limits).
+  - When a cleanup removed the hidden original, the copy in the backup folder takes its place.
+- **A write-protected song is refused before anything starts.** Remove the protection, then repair it.
+- **A song that you change while BeatNeat works on it stays yours.** It goes back as it is, and nothing is
+  repaired. A second repair of the same song at the same time is refused.
+- **Repairs that BeatNeat 0.9.0 left open** are settled as it promised: the original goes back when the
+  file that had its place is gone. An Undo that stopped halfway can be finished.
+- **A library that another program kept locked is updated at the next start.** Until then Activity asks for
+  a scan of the folder. The song keeps its approval either way.
+- **A start reads each file of an open repair once,** and not again while it stays the same. So a large song
+  on a network drive holds up no start.
+- **Undo follows a song that BeatNeat renamed or moved.** Before, it wrote the original to the old place.
+  When the song went somewhere else, it refuses and names the backup copy. When the song is nowhere
+  to be found, such as after a deletion, Undo puts the original back.
+  - The upper and lower case of the file name stays as it is.
+  - Of several Undos at once, one puts the original back and the others say so.
+- **Two programs, or a computer that slept.** A repair that a program works on is left alone. Right before
+  a song leaves its place, the program checks that it may still write and that the backup copy is there.
+- **A virus scanner that holds a file open** does not change the result. A hidden file that cannot go now
+  goes at a later start.
+- **An approval in Review stays with the file it was given for.** When another recording had replaced the
+  file, a repair or its Undo gave it the old song's approval.
+- **A confirmation is good for one execution,** also after an Undo. An attempt that changed nothing, such
+  as with a full backup folder, does not use it up.
+- **Plain reasons.** A file that is open in another program, a full drive and a drive that is not connected
+  are called that.
+- **Activity offers the Undo it names** on the row of a repair that is still open, or whose Undo was
+  refused before. The desktop did not show that button.
+
+[How it works](docs/data-safety/audio-repairs-and-conversions.md#one-repair-from-start-to-undo)
+
+Also for the other repairs and Full Auto:
+
+- **Audio taken from a better backup copy brings its own fingerprint.** The duplicate tools compared
+  the fingerprint of the damaged audio that was replaced. The research of the song moves with it, and
+  back with Undo. When no fingerprint can be made, the song has none until the next one.
+- **A FLAC repair keeps every comment byte for byte.** Comments in an old text encoding or without a
+  name were lost. A block whose size does not fit its picture or comments gets the right size. Tags that
+  cannot be read refuse the file in the preview already, in plain words.
+- **A repair's run lists a refused file as skipped, with the reason,** and no longer as completed.
+- **A cue sheet that names `Song.wav` also holds `Song.mp3`.** Full Auto keeps the place of a song that
+  was converted after its cue sheet was made.
+
+### MP3 stream repairs
+
+**Repair duration header** can replace a damaged VBRI header with Xing or Info, remove a
+broken first frame the decoder skips and clear zero bytes at the start or between frames. These
+repairs require manual confirmation and preserve the decoded samples and Undo. The
+confirmation shows both values of any length tag that changes.
+
+BeatNeat refuses to remove a frame or gap when the length tag indicates lost audio. A header
+repair can leave the longer tag intact. The preview shows both lengths so you can listen
+before deciding. Activity keeps the gap locations after repair.
+
+| Before | Now |
+|---|---|
+| A damaged seek table or a gap could prevent a header repair. | Confirm both changes together. Automatic header repairs keep any gaps in place. |
+| A header added after a gap could make the gap look safe to remove. | The file stays unchecked and says **May be missing audio**. |
+| A long run of zeros at the start could disappear during a header repair. | Above 4,096 bytes, review the size and choose the file yourself. |
+| An ordinary header repair could be blocked by a live recording's cut start or stray bytes between frames. | The repair can go ahead when the decoded audio stays identical. |
+| The desktop could lose a slow preview through the server after 30 seconds. | MP3 previews get the same 15 minutes as other long previews. |
+| A header that counts more audio than there is could be corrected after an unfinished download or a disk error, which hid the loss. | BeatNeat leaves the header alone when bytes without sound stand where the missing audio was. |
+| A repair preview could ask you to confirm after you closed the window. | Closing the window discards any pending confirmation for Repair duration header, Repair FLAC, Take audio from a backup copy and Repair final frames. |
+
+### Genre explorer
+
+**Long genre names.** A single very long tag could stop a whole chart from opening.
+The chart now counts that genre and the other genres still open in Library. **Other genres**
+keeps its exact count even when the list of names it leaves out is too long to open.
+
+**Calm or intense** and **Bright or dark** now spread songs over the whole map. The map drew
+each mood from -1 to 1, but songs measure in a much narrower range, so they filled a thin band.
+
+- **Axis.** The height covers the range songs usually have, the same for every filter. The outer
+  rows gather the few songs beyond it. In a large library, calm to intense went from 8 rows in
+  use to all 28.
+- **Words.** Calm, intense, dark and bright now divide at the measurement's own midpoint, not
+  at 0. A dashed line marks it. At 0, the map called some songs intense or dark
+  that the measurement puts on the other side.
+- A selection saved earlier keeps its songs; its name can change to the corrected word.
+
+**Mood & tempo.** The map now looks and works as designed.
+
+- **Tempo.** The map runs from 70 to 170 BPM, where songs are, not from 40 to 220. Each column is
+  two BPM, so a box has round tempos. The outer columns gather the tags beyond.
+- **Shades.** Four clear shades with their key above the map. Each corner says what it stands for,
+  such as **Slow and dark**. Names stand beside their dots, not in a legend below.
+- **Selected box.** Beside the map you see the box's tracks, artists and years, its families with
+  bars, and its moods. Choose a family to select only its tracks in the box. The Selection panel
+  adds the largest styles.
+- **Energy** can run across the map instead of the tempo. It also places songs without a tempo.
+- **Mark a style** rings the centre of one style, such as Disco.
+- In a narrow window the card goes below the map, and the Grid's tempo names are no longer cut.
+- `analytics.genres.grid` takes `mood_across` and `style`. A box gives `family_tracks` and `styles`.
+  Boxes saved earlier keep their songs.
+- For automation, a map of one `family` names it in each mark's `within`, so a mark opens exactly
+  the tracks it counted. `version.measured` changes when a mood, tempo or key measurement does.
+
+**Clicks.** In the Genre explorer a click now always selects and shows the analysis, as its guide
+says. A double-click, Enter or **Show tracks** opens the Library. Before, the **Clicking a chart**
+setting also applied here, so by default a click left for the Library before the analysis showed.
+
+**Owned & played.** The view now shows both of its figures side by side, without a menu.
+
+- **Lines.** A line per family joins its share of your tracks to its share of your plays, with
+  labels that never overlap. They take the place of the paired bars.
+- **Release years.** The strip fits the window. It starts where the music does, so one song
+  tagged 1800 no longer leaves it opening on an empty stretch. Its shades follow your own play
+  counts.
+- **Most played** marks the years that hold a third of the plays.
+- **Select years.** Drag across a row, or hold Shift with the arrow keys. The tooltip and the
+  Selection panel give the tracks owned, the songs played at least once, the plays and the most
+  played artists. **Show tracks** opens exactly those songs.
+- **Automation.** `analytics.genres.owned_played` adds `most_played` and `played_mark`, and marks
+  accept `released`, such as `1965-1975`.
+
+**Key wheel.** Selecting a key and tempo band now shows its analysis beside the wheel: the track
+count and wheel number, a histogram of every tempo in that key with the band marked, and the keys
+that mix well with it as rows. Choose a row to select that key. `analytics.genres.grid` gives each
+key's `tempos`.
+
+**Fingerprints.** The wheel now uses its whole width and gives each of seven families three spokes.
+
+- **Wheel.** A spoke's length follows the square root of its share, so a quarter of an artist's
+  songs reaches past halfway. A family's own name is no longer a spoke beside its styles: plain Rock
+  songs count in the pale sector and the outer arc of their family.
+- **Cards.** **How to read a fingerprint** has a labelled wheel. **Most like** lists the five
+  closest artists with bars, each to choose from.
+- **Likeness** compares families and styles, each for half. Before, two artists tagged mostly Rock
+  scored 99% or more whatever else they played. An artist hardly on the wheel has no score, and the
+  card says why.
+- **Search.** Find any artist, album or song and pin its fingerprint first. A song outlines its own
+  spokes on its artist's card.
+- **Show more artists** goes beyond the first 24.
+- `analytics.genres.fingerprints` takes `pins` and gives `wheel_families`, `family_shares` and
+  `styles`. `analytics.genres.artists` takes `albums_and_songs`.
+
+**Genre names.** The family map now knows more spellings of real genres, such as A Capella and
+Acapella, Altcountry, ProgRock, Chill-Out, Latino, OST and ポップ. This changes how the Genre
+explorer groups them, not your tags.
+
+**Measured tempos at the speed people count.** A beat can be measured at half or twice its speed.
+A reading under 75 BPM is now doubled, and one from 165 BPM up is halved. Compared with the BPM
+tags of 240 songs, that raised the agreement from 42% to 66%.
+
+- The upgrade puts the tempos already measured right too. Nothing is measured again, and no file
+  changes.
+- Suggested BPM tags from earlier results follow the same rule.
+- A very slow or very fast song can still be named at twice or half its tempo.
+
+### Full Auto, genres and Home
+
+**Full Auto and the files beside a song.** Full Auto no longer moves anything you didn't see.
+
+- If lyrics, a picture or a new destination turn up while it works, it leaves that song and lists
+  the paths. Run it again for those songs to review and confirm them. The other songs go on.
+- A cue sheet lists an album's songs by file name. Full Auto keeps the path of a song that a cue
+  sheet names, or when it can't check the sheet. Tags are still written in place.
+- **When moving a song could break a cue sheet** (Settings > Automation > Full Auto) turns this
+  off. It is **Hold for Review** at first, and belongs to this computer.
+
+**Junk genres in brackets.** A genre such as `<Unknown>`, `(None)` or `[Other]` now counts as the
+junk genre inside the brackets: no genre in the Library and the Genre explorer, and repaired by
+**Genres** like any other.
+
+**Home.** The line with your decisions of the last eight weeks no longer breaks in a narrow window.
+
+### Full decode check
+
+**The finding says how much audio is missing.** A WavPack, Matroska or WebM file could
+pass the check when ffmpeg played the part that survived a broken copy. BeatNeat now compares
+that part with the playing time in the file's header, even when the first WavPack block or the
+Matroska segment is incomplete.
+
+- **Files not verified yet** checks an earlier Verified result for these formats again if the
+  old check could not read the header. Other results keep their usual schedule.
+- **Can't be decoded** replaces Verified during a targeted recheck only when two decodes
+  agree on the same readable file at its Library size and date. An unfinished check keeps the
+  old result and gives a reason to try again.
+
+### A second program, the server and Activity
+
+| Before | Now |
+|---|---|
+| A second program could mistake a paused writer's work for a crash. | It waits for the local writer to exit or release writing, even after sleep. The read-only chip and Activity explain who holds writing. |
+| A terminal call could write while a server started recovery. | A call that changes files or the library holds the writer lease. Reads can continue. |
+| At the end of an Undo that moved a song back, another file that just took the changed song's name could be deleted. | Undo removes only the exact file that BeatNeat wrote. If another file is there, Undo stops and leaves it alone. |
+
+**Scripts that use `automation call`** now send changes to the local API server when it holds
+writing for this library. The terminal announces this on stderr and keeps stdout for JSON.
+Use absolute paths in operation arguments. If the desktop holds writing or BeatNeat cannot
+verify the server, the command names the holder and exits with code 2. If the connection
+breaks, check Activity before trying again. [How terminal calls work](docs/automation/servers-clients-and-runs.md#terminal-calls).
+
+**Activity shows what other programs changed.** When an AI app or a script changes, undoes or
+withdraws something through the local server, its row now appears when you open Activity, or
+within a few seconds while the page is open. Before, it showed only in the journal entries.
+
+### Saved keys under BeatNeat's name
+
+BeatNeat now saves your keys and tokens under its own name, `beatneat`, in Windows Credential
+Manager. Before, they were under `mp3-cleaner`. You don't have to enter any of them again.
+
+**Keys.**
+
+- **Moved when first needed.** BeatNeat copies each earlier key to the new name and reads the copy
+  back. If the copy can't be made, it goes on using the earlier entry.
+- **Going back still works.** The earlier entry stays. When you replace a key, both entries change,
+  so an old key is never used again.
+- **Removing a key removes both entries.** If that stops halfway, the current key stays.
+- **In a terminal,** the name is now `beatneat`, as in `uv run keyring set beatneat acoustid`. A key
+  set under `mp3-cleaner` is no longer read once BeatNeat has its own entry. See
+  [where your keys are kept](docs/user-guide/providers-and-accounts.md#where-your-keys-are-kept).
+
+**API token.** The server and the desktop keep the token they had. Two servers that start at the
+same moment without one now agree on a single token. A server that can't read the saved token no
+longer replaces it; it uses a token of its own until it stops, and says so.
+
+**Other names.** These carry BeatNeat's name now:
+
+- the folder that **Clear all backups…** sends to the Recycle Bin;
+- setup's logs in the temporary folder, and BeatNeat's other temporary files;
+- the name a plugin gives to a website it asks: `BeatNeat-plugin/<plugin>/<version>`;
+- practice folders for `seed-uat`, which start with `beatneat-uat-`. Earlier ones still open.
+
+Names inside the database, exports and saved files stay as they are. Existing libraries and
+upgrades depend on them.
+
 ## 0.9.0 (2026-12-16)
 
 **The first public release, marked beta.** BeatNeat's source, its guide and the

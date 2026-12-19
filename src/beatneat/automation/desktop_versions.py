@@ -52,6 +52,7 @@ COMPATIBLE_READS: Final = frozenset(
         "library.plugins.results",
         "library.musicbrainz_recheck.status",
         "library.lossy_origin.list",
+        "audio.trim.findings",
         "library.cover_facts.summary",
         "library.deep_research.deferred",
         "library.ai_research_report.list",

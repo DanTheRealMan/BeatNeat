@@ -7,9 +7,10 @@ stops between files) and the shared journal and Undo:
 
 * ``audio.repair_duration_header.*`` (D1): an MP3 whose header gives readers a wrong length, bit
   rate or sample rate while its frames are complete gets a correct Xing/Info header
-  (``audio/mpeg_header_repair``): every audio frame is kept byte for byte, the decoded PCM is
-  hashed before and after and must be identical, a TLEN frame is set to the decoded length and
-  every other tag stays.
+  (``audio/mpeg_header_repair``). Manual repairs can also replace an unusable VBRI frame, drop
+  one skipped first frame, remove listed zero gaps or fix frame checksums. Playable frames stay
+  byte for byte apart from listed checksums. The decoded PCM must be identical. Header repairs
+  may correct an existing TLEN frame. Every other tag stays.
 * ``audio.rebuild_flac.*`` (D2): a FLAC whose frames don't verify is decoded and encoded again with
   the same rate, depth and channels (``audio/flac_rebuild``), keeping its Vorbis comments and
   pictures; the preview says how many samples the decoder already dropped. Never automatic.
@@ -23,76 +24,56 @@ stops between files) and the shared journal and Undo:
   tag and the cover) is checked equal, and the decoded PCM is hashed before and after and must be
   identical. A file whose samples run past its end (a truncated copy) is refused.
 
-Every repair goes through the same steps, journaled in ``audio_repair_events``: ``STARTED``; the
-repaired file staged beside the original under a hidden name and verified: ``STAGED``; the
-original moved to managed recovery (``<backup folder>/audio-repair-recovery/<id>/<name>``, a
-byte-verified copy, never deleted): ``ORIGINAL_RECOVERED``; the staged file promoted to the name
-(never over a file) and verified by SHA-256; the inventory row keeps its record, evidence and
-decisions (identification runs move to the new size and time) with its technical facts and
-fingerprint read again, and the file is audited again: ``REPAIRED``. A failed check fails the file
-with nothing changed; a later failure restores the original and journals ``FAILED``. ``.undo`` puts
-the original back (the repaired file, unchanged since, goes to recovery).
+The steps of the write, what happens after a stop, and Undo are the same for every repair:
+``automation/media_repairs``. This journal is ``audio_repair_events``, and the originals are in
+``<backup folder>/audio-repair-recovery``.
 
-0.8.63, the transaction's edges: ``STAGED`` names the exact recovery copy and the confirmed
-SHA-256 before the original leaves its name, and the move proves its copy and the retired file
-against that identity (a same-size, same-time replacement is refused, never adopted). An entry
-interrupted at ``STAGED`` is resumed by ``.undo`` from that copy. The repaired file takes the
-free name never over a file, on every platform. Undo and the rollback of a failed promotion prove
-the recovery copy and stage it beside the name before the file there moves; a missing or
-different copy changes nothing. ``FAILED`` means nothing changed; an original in recovery that
-cannot go back (another file took its name) leaves the entry at ``ORIGINAL_RECOVERED`` for Undo
-(the helpers are in ``automation.recovery_transaction``).
+Afterwards the inventory row keeps its record, evidence and decisions (the identification runs move
+to the new size and time), its technical facts and fingerprint are read again, and the file is
+audited again (:meth:`AudioRepairOperations.register`).
+
+0.9.1: trimming a song's start and end (``automation/audio_trim_operations``) is one more kind of
+entry, ``edge_trim``, of this transaction and journal.
 """
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
-import json
 import os
-import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import Any, Final, Literal
 
-from beatneat.application.companion_files import path_present
-from beatneat.application.duplicate_recycle import _move_to_managed_recovery
-from beatneat.application.filename_rename import _publish_without_replace
+from beatneat.application.audio_trim import done_message
+from beatneat.application.filename_playlist_recovery import guard_rename_paths
 from beatneat.application.metadata_mutation import capture_source_identity
-from beatneat.application.mutation_plan import SourceIdentity
-from beatneat.automation.recovery_transaction import (
-    RollbackIncomplete,
-    bound_recovery,
-    intent_check,
-    journal_failed_move,
-    journal_kept_after_promotion,
-    kept_after_promotion,
-    leftover_to_recovery,
-    reinstate,
-    require_publication_without_replace,
-    resume_staged,
-    roll_back_promotion,
-    rollback_of,
+from beatneat.automation.media_repairs import (
+    MediaRepairs,
+    Progress,
+    Snapshot,
+    bounded,
+    spelled,
+    unchanged,
 )
+from beatneat.automation.recovery_transaction import discard, hidden_name, not_registered, words
 from beatneat.db.media_repair_journal import AUDIO_REPAIR_SPEC
-from beatneat.db.plex_repair_journal import (
-    JournalEntry,
-    NewJournalEvent,
-    RepairJournal,
-    validate_hex_id,
+from beatneat.db.trimmed_audio import (
+    TrimmedAudio,
+    before_trim,
+    follow_audio,
+    put_back_outdated,
 )
-from beatneat.domain.path_limits import bounded_operation_name
 
-if TYPE_CHECKING:
-    from beatneat.automation.service import AutomationService
-
-Kind = Literal["duration_header", "flac_rebuild", "backup_replacement", "mp4_container"]
+Kind = Literal[
+    "duration_header", "flac_rebuild", "backup_replacement", "mp4_container", "edge_trim"
+]
 KINDS: Final[tuple[Kind, ...]] = (
     "duration_header",
     "flac_rebuild",
     "backup_replacement",
     "mp4_container",
+    "edge_trim",
 )
 MAX_PATHS: Final = 256
 RECOVERY_NAMESPACE: Final = "audio-repair-recovery"
@@ -101,15 +82,18 @@ PREVIEW_OPERATIONS: Final[dict[str, str]] = {
     "flac_rebuild": "audio.rebuild_flac.preview",
     "backup_replacement": "audio.replace_from_backup.preview",
     "mp4_container": "audio.repair_mp4_container.preview",
+    "edge_trim": "audio.trim.preview",
 }
 KIND_LABELS: Final[dict[str, str]] = {
     "duration_header": "Duration header repair",
     "flac_rebuild": "FLAC repair",
     "backup_replacement": "Audio from a backup copy",
     "mp4_container": "MP4 container repair",
+    "edge_trim": "Trim of the start and end",
 }
-_STAGE_MARKER: Final = "repair"
-_UNDOABLE: Final = frozenset({"REPAIRED", "ORIGINAL_RECOVERED", "UNDO_FAILED"})
+# The repairs after which the file plays other audio (``db/trimmed_audio``).
+_OTHER_AUDIO: Final = frozenset({"backup_replacement", "edge_trim"})
+type Stage = Callable[[Path, Path, Mapping[str, Any]], dict[str, Any]]
 
 
 def _md5_state(path: Path, decoded: Any, *, reference: Path | None = None) -> str | None:
@@ -141,41 +125,19 @@ class _NeverCancelled:
         return False
 
 
-def own_snapshots(started: Mapping[str, Any]) -> set[tuple[int, int]]:
-    """0.8.64: the (size, time) snapshots that are the original's own, from a journal's STARTED
-    details: the file as the operation read it and, when journaled, the Library's record of it
-    then (a file touched after its scan keeps its bytes but not its time)."""
-
-    own: set[tuple[int, int]] = set()
-    with contextlib.suppress(KeyError, TypeError, ValueError):
-        own.add((int(started["size_bytes"]), int(started["modified_time_ns"])))
-    recorded = started.get("recorded_snapshot")
-    if isinstance(recorded, (list, tuple)) and len(recorded) == 2:
-        with contextlib.suppress(TypeError, ValueError):
-            own.add((int(recorded[0]), int(recorded[1])))
-    return own
-
-
-class AudioRepairOperations:
+class AudioRepairOperations(MediaRepairs):
     """``audio.repair_duration_header.*``, ``audio.rebuild_flac.*``, ``audio.replace_from_backup.*``
     and ``audio.lossless_repairs.undo`` / ``.journal`` (see the module)."""
 
-    def __init__(self, service: AutomationService) -> None:
-        self._service = service
+    SPEC = AUDIO_REPAIR_SPEC
+    NAMESPACE = RECOVERY_NAMESPACE
+    OPERATION = "audio.lossless_repairs"
+    WHAT = "audio repair"
+    STAGE = "repair"
+    BOUND = ("kind", "action", "plan")
+    PARKED = ("repaired_recovery_path", "repaired_sha256")
 
     # -- shared ----------------------------------------------------------------------------------
-
-    def _journal(self) -> RepairJournal:
-        return RepairJournal(self._service.session_factory, AUDIO_REPAIR_SPEC)
-
-    def _ffmpeg(self) -> str | None:
-        from beatneat.audio.quality_analysis import resolve_ffmpeg
-
-        return resolve_ffmpeg(self._service._settings().ffmpeg_executable)
-
-    def _backup(self) -> Path | None:
-        directory = self._service._settings().backup_directory
-        return Path(str(directory)).expanduser().resolve(strict=False) if directory else None
 
     def _paths(self, paths: Sequence[Path], operation: str) -> list[Path]:
         if not 1 <= len(paths) <= MAX_PATHS:
@@ -193,39 +155,18 @@ class AudioRepairOperations:
             "sha256": identity.sha256_hex,
         }
 
-    def _envelope(
+    def _previewed(
         self,
         kind: Kind,
         items: list[dict[str, Any]],
-        settings_bound: dict[str, Any],
+        settings: dict[str, Any],
         backup: Path | None,
         ffmpeg: str | None,
     ) -> dict[str, Any]:
-        ready = [item for item in items if item["status"] == "ready"]
-        capacity = None
-        if ready and backup is not None:
-            from beatneat.automation.serialization import jsonable
-
-            capacity = jsonable(
-                self._service._recovery_capacity(
-                    backup,
-                    planned_file_count=len(ready),
-                    planned_bytes=sum(int(item["size_bytes"]) for item in ready),
-                    reserve=False,
-                )
-            )
         return {
             "kind": kind,
-            "items": items,
-            "count": len(items),
-            "ready_count": len(ready),
-            "settings": settings_bound,
             "ffmpeg": bool(ffmpeg),
-            "recovery_folder": None if backup is None else str(backup / RECOVERY_NAMESPACE),
-            "recovery_capacity": capacity,
-            "confirmation_id": _confirmation(kind, ready, settings_bound) if ready else None,
-            "executable": bool(ready),
-            "media_changed": False,
+            **self._envelope(items, settings, backup),
         }
 
     def _prerequisites(self, item: dict[str, Any], backup: Path | None, ffmpeg: str | None) -> None:
@@ -238,19 +179,40 @@ class AudioRepairOperations:
 
     # -- D1: the MP3 duration header ---------------------------------------------------------------
 
-    def duration_header_preview(self, paths: Sequence[Path]) -> dict[str, Any]:
+    def duration_header_preview(
+        self,
+        paths: Sequence[Path],
+        *,
+        manual: bool = False,
+        accept_uncertain_gaps: Sequence[Path] = (),
+    ) -> dict[str, Any]:
         """Each MP3's header problems and the planned header, bound into a confirmation id."""
 
         files = self._paths(paths, "audio.repair_duration_header")
+        chosen = set(accept_uncertain_gaps)
+        if chosen and (
+            not manual or len(chosen) != len(accept_uncertain_gaps) or not chosen.issubset(files)
+        ):
+            raise ValueError("Choose each selected file with uncertain length only once.")
         backup, ffmpeg = self._backup(), self._ffmpeg()
-        items = [self._duration_item(path) for path in files]
+        items = [self._duration_item(path, manual=manual) for path in files]
         for item in items:
             self._prerequisites(item, backup, ffmpeg)
+            if item["status"] == "ready" and item["plan"].get("length_evidence") == "unknown":
+                path = Path(item["path"])
+                if path in chosen:
+                    chosen.remove(path)
+                else:
+                    item.update(status="needs_choice", reason="may_be_missing_audio")
+        if chosen:
+            raise ValueError("The selected gaps have changed. Preview the files again.")
         settings = self._service._settings()
         bound = {"duration_header_handling": settings.duration_header_handling}
-        return self._envelope("duration_header", items, bound, backup, ffmpeg)
+        return self._previewed("duration_header", items, bound, backup, ffmpeg)
 
-    def _duration_item(self, path: Path, *, repair_checksums: bool = True) -> dict[str, Any]:
+    def _duration_item(
+        self, path: Path, *, repair_checksums: bool = True, manual: bool = False
+    ) -> dict[str, Any]:
         from beatneat.audio import mpeg_header_repair as mhr
 
         item: dict[str, Any] = {"path": str(path), "kind": "duration_header"}
@@ -260,10 +222,10 @@ class AudioRepairOperations:
             data = path.read_bytes()
             item.update(self._identity(path))
         except (OSError, ValueError) as error:
-            return {**item, "status": "refused", "reason": "unreadable", "error": str(error)[:300]}
-        if len(data) != item["size_bytes"]:
+            return {**item, "status": "refused", "reason": "unreadable", "error": words(error)}
+        if len(data) != item["size_bytes"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
             return {**item, "status": "refused", "reason": "changed_while_read"}
-        layout = mhr.read_layout(data)
+        layout = mhr.read_layout(data, retain_zero_gaps=not manual)
         if layout is None:
             return {**item, "status": "refused", "reason": "no_frame_stream"}
         reader = mhr.reader_view(data)
@@ -272,21 +234,92 @@ class AudioRepairOperations:
             layout=layout.document(),
             reader_before=reader.document(),
             problems=list(diagnosis.problems),
-            messages=diagnosis.messages(),
+            messages=[hit.message() for hit in layout.damage] + diagnosis.messages(),
         )
         if diagnosis.refusal is not None:
             return {**item, "status": "refused", "reason": diagnosis.refusal}
+        if layout.manual_repair and not manual:
+            reason, action = {
+                "drop_leading_frame": ("leading_audio_unverified", "check the first frame"),
+                "replace_vbri": ("vbri_layout", "preview replacing the damaged VBRI header"),
+                "remove_zero_gaps": ("damaged_audio_frames", "review the zero bytes"),
+            }[layout.manual_repair]
+            hint = f"Use Repair duration header to {action}."
+            return {
+                **item,
+                "status": "refused",
+                "reason": reason,
+                "manual_hint": hint,
+                "error": hint,
+            }
         if not diagnosis.problems:
-            return {**item, "status": "not_needed", "reason": "header_matches_audio"}
+            reason = "long_length_tag_kept" if diagnosis.length_message else "header_matches_audio"
+            return {**item, "status": "not_needed", "reason": reason}
+        # A length tag can change even in an ordinary header repair. Use exactly
+        # the decoded time that staging will use to calculate the new TLEN value.
+        before = None
+        if (layout.manual_repair or layout.tlen) and (ffmpeg := self._ffmpeg()):
+            from beatneat.audio.decoded_audio import DecodeUnavailableError, decode_audio
+
+            channels = 1 if layout.channel_mode == 3 else 2
+            leading = layout.manual_repair == "drop_leading_frame"
+            try:
+                before = decode_audio(
+                    path,
+                    ffmpeg=ffmpeg,
+                    sample_format="f32le",
+                    channels=channels,
+                    sample_rate=layout.sample_rate,
+                    local_audio_only=True,
+                )
+                kept = (
+                    decode_audio(
+                        path,
+                        ffmpeg=ffmpeg,
+                        sample_format="f32le",
+                        channels=channels,
+                        sample_rate=layout.sample_rate,
+                        local_audio_only=True,
+                        skip_initial_bytes=layout.frames_start,
+                    )
+                    if leading
+                    else before
+                )
+            except DecodeUnavailableError:
+                return {**item, "status": "refused", "reason": "decode_unavailable"}
+            if layout.manual_repair and (
+                not before.clean
+                or not kept.clean
+                or before.byte_count != layout.decoded_samples * channels * 4
+                or before.byte_count != kept.byte_count
+                or before.sha256 != kept.sha256
+            ):
+                reason = "leading_audio_unverified" if leading else "decode_length_unverified"
+                item["messages"].append(mhr.REFUSAL_TEXT[reason])
+                return {**item, "status": "refused", "reason": reason}
         try:
-            rebuilt = mhr.rebuild(data, layout, repair_checksums=repair_checksums)
+            rebuilt = mhr.rebuild(
+                data,
+                layout,
+                repair_checksums=repair_checksums,
+                decoded_seconds=before.seconds if before is not None else None,
+            )
         except mhr.HeaderRepairError as error:
             return {**item, "status": "refused", "reason": error.code, "error": str(error)}
         check = mhr.verify_rebuild(data, layout, rebuilt)
+        if rebuilt.tlen_warning:
+            # Prefer the exact decoded time to the initial frame estimate.
+            if diagnosis.length_message:
+                item["messages"].remove(diagnosis.length_message)
+            item["messages"].append(rebuilt.tlen_warning)
         item.update(plan=rebuilt.document(), reader_after=check["reader_after"])
         if not check["verified"]:
             return {**item, "status": "refused", "reason": "rebuild_unverified", "check": check}
-        action = "repair_checksums" if rebuilt.header_action == "unchanged" else "rebuild_header"
+        if layout.manual_repair and before is not None:
+            item["plan"]["pcm_sha256"] = before.sha256
+        action = layout.manual_repair or (
+            "repair_checksums" if rebuilt.header_action == "unchanged" else "rebuild_header"
+        )
         return {**item, "status": "ready", "action": action}
 
     def duration_header_execute(
@@ -294,10 +327,14 @@ class AudioRepairOperations:
         paths: Sequence[Path],
         *,
         confirmation_id: str,
+        manual: bool = False,
+        accept_uncertain_gaps: Sequence[Path] = (),
         is_cancelled: Callable[[], bool] | None = None,
         progress: Callable[[int, int, str], None] | None = None,
     ) -> dict[str, Any]:
-        current = self.duration_header_preview(paths)
+        current = self.duration_header_preview(
+            paths, manual=manual, accept_uncertain_gaps=accept_uncertain_gaps
+        )
         return self._execute(
             current, confirmation_id, self._stage_duration_header, is_cancelled, progress
         )
@@ -316,9 +353,11 @@ class AudioRepairOperations:
         data = path.read_bytes()
         if hashlib.sha256(data).hexdigest() != item["sha256"]:
             raise StageError("The file changed after the preview.", code="source_changed")
-        layout = mhr.read_layout(data)
+        layout = mhr.read_layout(data, retain_zero_gaps=not item["plan"].get("manual_repair"))
         if layout is None:
             raise StageError("No confirmed run of MPEG frames was found.", code="no_frame_stream")
+        if layout.manual_repair != item["plan"].get("manual_repair"):
+            raise StageError("The repair differs from the preview.", code="repair_changed")
         channels = 1 if layout.channel_mode == 3 else 2
         try:
             before = decode_audio(
@@ -327,15 +366,21 @@ class AudioRepairOperations:
                 sample_format="f32le",
                 channels=channels,
                 sample_rate=layout.sample_rate,
+                local_audio_only=True,
             )
         except DecodeUnavailableError as error:
             raise StageError(str(error), code="decode_unavailable") from error
         if before.byte_count == 0:
             raise StageError("The file decodes to no audio.", code="no_audio")
+        if layout.manual_repair and (
+            item["plan"].get("pcm_sha256") != before.sha256
+            or before.byte_count != layout.decoded_samples * channels * 4
+        ):
+            raise StageError("The audio differs from the preview.", code="repair_changed")
         expected_checksums = int(item["plan"].get("mpeg_checksums_repaired") or 0)
-        if expected_checksums and not before.clean:
+        if (expected_checksums or layout.manual_repair) and not before.clean:
             raise StageError(
-                "The source must decode cleanly before its frame checksums can be repaired.",
+                "The source must decode cleanly before this repair.",
                 code="source_decode_failed",
                 details={"decode_before": before.document()},
             )
@@ -350,6 +395,11 @@ class AudioRepairOperations:
             raise StageError(str(error), code=error.code) from error
         if rebuilt.mpeg_checksums_repaired != expected_checksums:
             raise StageError("The checksum work differs from the preview.", code="repair_changed")
+        plan = rebuilt.document()
+        if layout.manual_repair:
+            plan["pcm_sha256"] = before.sha256
+        if item["plan"] != plan:
+            raise StageError("The repair differs from the preview.", code="repair_changed")
         check = mhr.verify_rebuild(data, layout, rebuilt)
         if not check["verified"]:
             raise StageError(
@@ -364,11 +414,13 @@ class AudioRepairOperations:
                 channels=channels,
                 sample_rate=layout.sample_rate,
                 require_valid_frame_checksums=bool(expected_checksums),
+                local_audio_only=True,
             )
         except DecodeUnavailableError as error:
             raise StageError(str(error), code="decode_unavailable") from error
         details: dict[str, Any] = {
             "plan": rebuilt.document(),
+            "rebuilt_sha256": hashlib.sha256(rebuilt.data).hexdigest(),
             "byte_checks": check["checks"],
             "reader_after": check["reader_after"],
             "decode_before": before.document(),
@@ -384,6 +436,12 @@ class AudioRepairOperations:
             raise StageError(
                 "The repaired file failed the decode with frame checks enabled.",
                 code="checksum_decode_failed",
+                details=details,
+            )
+        if layout.manual_repair and not after.clean:
+            raise StageError(
+                "The repaired file did not decode cleanly. Nothing changed.",
+                code="decode_failed",
                 details=details,
             )
         if after.error_lines > before.error_lines:
@@ -428,11 +486,15 @@ class AudioRepairOperations:
             self._prerequisites(item, backup, ffmpeg)
         settings = self._service._settings()
         bound = {"flac_compression_level": settings.flac_compression_level}
-        return self._envelope("flac_rebuild", items, bound, backup, ffmpeg)
+        return self._previewed("flac_rebuild", items, bound, backup, ffmpeg)
 
     def _flac_item(self, path: Path, ffmpeg: str | None) -> dict[str, Any]:
         from beatneat.audio.decoded_audio import DecodeUnavailableError
-        from beatneat.audio.flac_rebuild import FlacRebuildError, inspect_flac_source
+        from beatneat.audio.flac_rebuild import (
+            FlacRebuildError,
+            carried_blocks,
+            inspect_flac_source,
+        )
 
         item: dict[str, Any] = {"path": str(path), "kind": "flac_rebuild"}
         if path.suffix.casefold() != ".flac":
@@ -445,12 +507,16 @@ class AudioRepairOperations:
         except FlacRebuildError as error:
             return {**item, "status": "refused", "reason": error.code, "error": str(error)}
         except (DecodeUnavailableError, OSError, ValueError) as error:
-            return {**item, "status": "refused", "reason": "unreadable", "error": str(error)[:300]}
+            return {**item, "status": "refused", "reason": "unreadable", "error": words(error)}
         item["facts"] = facts.document()
         if not facts.needs_rebuild:
             return {**item, "status": "not_needed", "reason": "frames_verify"}
         if facts.decode.sample_frames == 0:
             return {**item, "status": "refused", "reason": "no_audio"}
+        try:
+            carried_blocks(path)  # 0.9.1: the preview refuses tags that the new file cannot get
+        except FlacRebuildError as error:
+            return {**item, "status": "refused", "reason": error.code, "error": str(error)}
         item["plan"] = {
             "method": facts.method,
             "decoded_samples": facts.decode.sample_frames,
@@ -526,7 +592,7 @@ class AudioRepairOperations:
         items = [self._mp4_container_item(path) for path in files]
         for item in items:
             self._prerequisites(item, backup, ffmpeg)
-        return self._envelope("mp4_container", items, {}, backup, ffmpeg)
+        return self._previewed("mp4_container", items, {}, backup, ffmpeg)
 
     def _mp4_container_item(self, path: Path) -> dict[str, Any]:
         from beatneat.audio.media import MP4_MEDIA_SUFFIXES
@@ -544,7 +610,7 @@ class AudioRepairOperations:
         except Mp4ContainerRepairError as error:
             return {**item, "status": "refused", "reason": error.code, "error": str(error)}
         except (OSError, ValueError) as error:
-            return {**item, "status": "refused", "reason": "unreadable", "error": str(error)[:300]}
+            return {**item, "status": "refused", "reason": "unreadable", "error": words(error)}
         if plan is None:
             return {**item, "status": "not_needed", "reason": "sizes_match"}
         if plan.file_bytes != item["size_bytes"]:
@@ -631,7 +697,7 @@ class AudioRepairOperations:
         for item in items:
             self._prerequisites(item, backup, ffmpeg)
         bound = {"genre_restore_mirror_roots": [root.text for root in roots]}
-        result = self._envelope("backup_replacement", items, bound, backup, ffmpeg)
+        result = self._previewed("backup_replacement", items, bound, backup, ffmpeg)
         if not roots:
             result["note"] = (
                 "Set the backup mirror folders for each Library root in Settings on this computer."
@@ -679,7 +745,7 @@ class AudioRepairOperations:
             item.update(self._identity(path))
             library = self._decode_any(path, ffmpeg)
         except (DecodeUnavailableError, OSError, ValueError) as error:
-            return {**item, "status": "refused", "reason": "unreadable", "error": str(error)[:300]}
+            return {**item, "status": "refused", "reason": "unreadable", "error": words(error)}
         item["library_decode"] = library.document()
         # 0.8.37 (part RP): a FLAC whose samples no longer match its MD5 signature (the Full
         # decode check's damage) is replaced by a copy that matches its own, even when neither
@@ -699,7 +765,7 @@ class AudioRepairOperations:
                     continue
                 decoded = self._decode_any(candidate.path, ffmpeg)
             except (DecodeUnavailableError, OSError, ValueError) as error:
-                entry.update(usable=False, reason="unreadable", error=str(error)[:200])
+                entry.update(usable=False, reason="unreadable", error=words(error))
                 compared.append(entry)
                 continue
             entry["decode"] = decoded.document()
@@ -825,320 +891,120 @@ class AudioRepairOperations:
         self,
         current: dict[str, Any],
         confirmation_id: str,
-        stage: Callable[[Path, Path, Mapping[str, Any]], dict[str, Any]],
+        stage: Stage,
         is_cancelled: Callable[[], bool] | None,
-        progress: Callable[[int, int, str], None] | None,
+        progress: Progress | None,
     ) -> dict[str, Any]:
         kind = str(current["kind"])
-        if not current["executable"] or current["confirmation_id"] != confirmation_id:
-            raise ValueError(
-                f"The confirmation does not match the current {KIND_LABELS[kind].lower()} preview."
-            )
-        backup = self._backup()
-        if backup is None:  # narrowed: a ready item needs one
-            raise ValueError("Choose a backup folder in Settings first.")
-        ready = [item for item in current["items"] if item["status"] == "ready"]
-        self._service._require_recovery_capacity(
-            self._service._recovery_capacity(
-                backup,
-                planned_file_count=len(ready),
-                planned_bytes=sum(int(item["size_bytes"]) for item in ready),
-            )
-        )
-        run = uuid.uuid4().hex
-        results: list[dict[str, Any]] = []
-        for number, item in enumerate(ready, start=1):
-            if is_cancelled is not None and is_cancelled():
-                results.append({"path": item["path"], "state": "not_started", "cancelled": True})
-                continue
-            if progress is not None:
-                progress(number - 1, len(ready), Path(item["path"]).name)
-            started = time.monotonic()
-            result = self.repair_one(kind, item, run=run, backup=backup, stage=stage)
-            result["elapsed_seconds"] = round(time.monotonic() - started, 3)
-            results.append(result)
-        if progress is not None:
-            progress(len(ready), len(ready), "done")
-        counts: dict[str, int] = {}
-        for result in results:
-            counts[str(result["state"])] = counts.get(str(result["state"]), 0) + 1
-        repaired = [str(result["path"]) for result in results if result["state"] == "REPAIRED"]
-        return {
-            "kind": kind,
-            "run_id": run,
-            "results": results,
-            "counts": counts,
-            "repaired_count": len(repaired),
-            "failed_count": counts.get("FAILED", 0),
-            # 0.8.63: originals kept in recovery because another file holds the name (Undo).
-            "kept_in_recovery_count": counts.get("ORIGINAL_RECOVERED", 0),
-            "not_ready": [item for item in current["items"] if item["status"] != "ready"],
-            "journal": {
-                "operation": "audio.lossless_repairs.journal",
-                "arguments": {"run_id": run},
-            },
-            "undo": {"operation": "audio.lossless_repairs.undo", "arguments": {"run_id": run}},
-            "next_step": (
-                {
-                    "operation": "plex.check.resync",
-                    "arguments": {"paths": repaired},
-                    "note": "Plex reads the repaired files' new length when it rescans them.",
-                }
-                if repaired
-                else None
+        done = self._execute_confirmed(
+            current,
+            confirmation_id,
+            lambda item, run, backup: self.repair_one(
+                kind, item, run=run, backup=backup, stage=stage
             ),
-            "media_changed": bool(repaired),
-        }
-
-    def _append(
-        self,
-        entry: str,
-        event: str,
-        run: str,
-        path: str,
-        message: str,
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        self._journal().append(NewJournalEvent(entry, event, run, path, message, details))
+            is_cancelled,
+            progress,
+        )
+        return {"kind": kind, **done}
 
     def repair_one(
-        self,
-        kind: str,
-        item: Mapping[str, Any],
-        *,
-        run: str,
-        backup: Path,
-        stage: Callable[[Path, Path, Mapping[str, Any]], dict[str, Any]],
+        self, kind: str, item: Mapping[str, Any], *, run: str, backup: Path, stage: Stage
     ) -> dict[str, Any]:
-        """Stage, verify, recover the original, promote and register one file (see the module)."""
+        """Make and verify one repaired file and put it in the song's place."""
 
-        entry = uuid.uuid4().hex
+        return self._alone(item, lambda: self._repair(kind, item, run, backup, stage))
+
+    def _repair(
+        self, kind: str, item: Mapping[str, Any], run: str, backup: Path, stage: Stage
+    ) -> dict[str, Any]:
         path = Path(str(item["path"]))
-        from beatneat.application.filename_playlist_recovery import guard_rename_paths
-
-        guard_rename_paths(self._service.session_factory, (path,))
-        scope = str(item["path"])
-        label = KIND_LABELS.get(kind, kind)
-        self._append(
-            entry,
-            "STARTED",
-            run,
-            scope,
-            f"{label} of {path.name}.",
-            {
-                "kind": kind,
-                "path": scope,
-                "size_bytes": item["size_bytes"],
-                "modified_time_ns": item["modified_time_ns"],
-                "sha256": item["sha256"],
-                "plan": item.get("plan"),
-                "recovery_root": str(backup / RECOVERY_NAMESPACE),
-                # 0.8.64: the Library's own snapshot of the file (its decisions are bound to
-                # it), so a put-back recognises the original's record even when the file was
-                # touched after its scan.
-                "recorded_snapshot": self.library_snapshot(path),
-            },
-        )
-        staged = path.parent / bounded_operation_name(
-            stem=path.stem,
-            token=entry,
-            marker=_STAGE_MARKER,
-            suffix=path.suffix,
-            parent=path.parent,
-        )
-        made = False
-        try:
-            if not _unchanged(path, item):
-                raise StageError("The file changed after the preview.", code="source_changed")
-            if staged.exists():
-                raise StageError("The staging name is taken.", code="staging_exists")
-            made = True
-            details = stage(path, staged, item)
-            staged_identity = capture_source_identity(staged)
-        except (StageError, OSError, ValueError) as error:
-            if made:
-                staged.unlink(missing_ok=True)  # the staged copy made here, never the original
-            code = error.code if isinstance(error, StageError) else "repair_failed"
-            problem = f"{error}"[:500]
-            extra = error.details if isinstance(error, StageError) else {}
-            self._append(
+        factory = self._service.session_factory
+        guard_rename_paths(factory, (path,))
+        before = before_trim(factory, path)
+        with self._working(
+            item,
+            run=run,
+            backup=backup,
+            message=f"{KIND_LABELS.get(kind, kind)} of {path.name}.",
+            kind=kind,
+            plan=item.get("plan"),
+            **({"library_before": before} if before else {}),
+        ) as entry:
+            named = {"path": entry.scope, "repair_id": entry.entry_id, "kind": kind}
+            place = spelled(path)
+            staged = hidden_name(place, entry.entry_id, self.STAGE)
+            made = False
+            try:
+                if not unchanged(place, item):
+                    raise StageError("The file changed after the preview.", code="source_changed")
+                if staged.exists():
+                    raise StageError("The staging name is taken.", code="staging_exists")
+                made = True
+                details = stage(place, staged, item)
+                new = capture_source_identity(staged)
+                # Bind the staged file to the bytes whose frames and tags were verified.
+                # A second writer could have changed it while the decoder was finishing.
+                if kind == "duration_header" and details.get("rebuilt_sha256") != new.sha256_hex:
+                    raise StageError(
+                        "The staged MP3 changed during verification. Nothing changed in the "
+                        "library.",
+                        code="stage_changed",
+                    )
+            except (StageError, OSError, ValueError) as error:
+                left: list[dict[str, Any]] = []
+                discard(staged if made else None, None, left)  # the copy made here
+                code = error.code if isinstance(error, StageError) else "repair_failed"
+                extra = error.details if isinstance(error, StageError) else {}
+                told = {**bounded(extra), "left_behind": left}
+                refused = self._refused(entry, words(error), code, **told)
+                return {**named, **refused, "details": extra}
+            result = self._swap_in(
                 entry,
-                "FAILED",
-                run,
-                scope,
-                f"The repair was refused; nothing changed: {problem}",
-                {"code": code, **_bounded(extra)},
-            )
-            return {
-                "path": scope,
-                "repair_id": entry,
-                "kind": kind,
-                "state": "FAILED",
-                "code": code,
-                "error": problem,
-                "details": extra,
-            }
-        # 0.8.63: where the original goes, and the bytes it must have, are journaled (durably)
-        # before it leaves its name, so an interruption after that still finds it; the move's
-        # intent check proves the copy is exactly that before the original is retired.
-        bound = bound_recovery(backup, RECOVERY_NAMESPACE, entry, path)
-        original_sha = str(item["sha256"])
-        self._append(
-            entry,
-            "STAGED",
-            run,
-            scope,
-            "The repaired file is written and verified beside the original.",
-            {
-                "staged_path": str(staged),
-                "staged_sha256": staged_identity.sha256_hex,
-                "staged_size_bytes": staged_identity.size_bytes,
-                "recovery_path": str(bound),
-                "recovery_sha256": original_sha,
-                **_bounded(details),
-            },
-        )
-        try:
-            if not _unchanged(path, item):
-                raise OSError("The file changed while it was repaired.")
-            require_publication_without_replace(staged)
-            recovery_path, digest = _move_to_managed_recovery(
-                source=path,
-                recovery_directory=backup,
-                expected_size=int(item["size_bytes"]),
-                expected_mtime_ns=int(item["modified_time_ns"]),
-                recovery_namespace=RECOVERY_NAMESPACE,
-                operation_id=entry,
-                expected_sha256=original_sha,
-                bind_intent=intent_check(bound, original_sha),
-            )
-        except Exception as error:
-            staged.unlink(missing_ok=True)
-            # 0.8.63: a failure after the original left its name never ends the entry with the
-            # original only in recovery: it is put back from the journaled copy, or the entry
-            # stays open (ORIGINAL_RECOVERED) for Undo when another file took the name.
-            ended = journal_failed_move(
-                self._append,
-                entry=entry,
-                run=run,
-                scope=scope,
-                error=error,
-                path=path,
-                bound=bound,
-                sha256=original_sha,
-                staged=staged,
-                staged_sha256=staged_identity.sha256_hex,
-            )
-            return {
-                "path": scope,
-                "repair_id": entry,
-                "kind": kind,
-                "code": "recovery_failed",
-                **ended,
-            }
-        self._append(
-            entry,
-            "ORIGINAL_RECOVERED",
-            run,
-            scope,
-            "The original is in managed recovery (byte-verified).",
-            {
-                "recovery_path": str(recovery_path),
-                "recovery_sha256": digest,
-                "staged_path": str(staged),
-                "staged_sha256": staged_identity.sha256_hex,
-            },
-        )
-        try:
-            # 0.8.63: atomically never over a file (POSIX rename would replace one that arrived
-            # at the free name since the move).
-            _publish_without_replace(staged, path)
-            promoted = capture_source_identity(path)
-            if promoted.sha256_hex != staged_identity.sha256_hex:
-                raise OSError("The promoted file failed byte verification.")
-        except Exception as error:
-            rollback = roll_back_promotion(
-                path,
-                staged_identity.sha256_hex,
-                recovery_path,
-                original_sha,
                 backup=backup,
-                namespace=RECOVERY_NAMESPACE,
+                place=place,
+                staged=staged,
+                made=new,
+                message="The repaired file is written and verified beside the original.",
+                details=bounded(details),
             )
-            staged.unlink(missing_ok=True)
-            failed = {
-                "path": scope,
-                "repair_id": entry,
-                "kind": kind,
-                "code": "promotion_failed",
-                "restored": bool(rollback["restored"]),
-                "recovery_path": str(recovery_path),
-            }
-            if not rollback["restored"]:
-                # 0.8.63: the original is only in recovery, so the entry stays open at
-                # ORIGINAL_RECOVERED: Undo puts it back once the name is free (FAILED is final).
-                # 0.8.64: the journal says why (a second ORIGINAL_RECOVERED event).
-                reason = journal_kept_after_promotion(
-                    self._append,
-                    entry=entry,
-                    run=run,
-                    scope=scope,
-                    error=error,
-                    recovery_path=recovery_path,
-                    recovery_sha256=digest,
-                    staged=staged,
-                    staged_sha256=staged_identity.sha256_hex,
-                    rollback=rollback,
-                )
-                return {
-                    **failed,
-                    "state": "ORIGINAL_RECOVERED",
-                    "error": reason,
-                    "detail": kept_after_promotion(recovery_path, error),
-                    "rollback": rollback,
-                }
-            self._append(
-                entry,
-                "FAILED",
-                run,
-                scope,
-                "The repaired file could not take the name; the original was restored: "
-                + str(error)[:300],
-                {"recovery_path": str(recovery_path), **rollback},
-            )
-            return {**failed, "state": "FAILED"}
-        registration = self.register(
-            path,
-            previous=(int(item["size_bytes"]), int(item["modified_time_ns"])),
-            fingerprint_duration=details.get("fingerprint_duration_seconds"),
+            return {**result, "kind": kind, "details": details}
+
+    # -- the Library -----------------------------------------------------------------------------
+
+    def _noun(self, started: Mapping[str, Any]) -> str:
+        return "trim" if started.get("kind") == "edge_trim" else "repair"
+
+    def _done(
+        self, started: Mapping[str, Any], staged: Mapping[str, Any]
+    ) -> tuple[str, dict[str, Any]]:
+        kind = str(started.get("kind"))
+        if kind == "edge_trim":
+            return done_message(started.get("plan")), {}
+        return f"{KIND_LABELS.get(kind, kind)} done; the original is in the backup folder.", {}
+
+    def _follow(
+        self, started: Mapping[str, Any], staged: Mapping[str, Any], place: Path
+    ) -> dict[str, Any]:
+        return self.register(
+            place,
+            previous=(int(started["size_bytes"]), int(started["modified_time_ns"])),
+            fingerprint_duration=staged.get("fingerprint_duration_seconds"),
+            trim=_other_audio(started),
         )
-        self._append(
-            entry,
-            "REPAIRED",
-            run,
-            scope,
-            f"{label} done; the original is in recovery.",
-            {
-                "sha256": promoted.sha256_hex,
-                "size_bytes": promoted.size_bytes,
-                "recovery_path": str(recovery_path),
-                "original_sha256": item["sha256"],
-                "registration": registration,
-            },
-        )
-        return {
-            "path": scope,
-            "repair_id": entry,
-            "kind": kind,
-            "state": "REPAIRED",
-            "recovery_path": str(recovery_path),
-            "before_sha256": item["sha256"],
-            "before_size_bytes": int(item["size_bytes"]),
-            "after_sha256": promoted.sha256_hex,
-            "after_size_bytes": promoted.size_bytes,
-            "details": details,
-            "registration": registration,
-        }
+
+    def _follow_original(
+        self, started: Mapping[str, Any], place: Path, previous: Snapshot
+    ) -> dict[str, Any]:
+        return self.register(place, previous=previous, trim=_other_audio(started, undone=True))
+
+    def _remembered(self, started: Mapping[str, Any], place: Path) -> dict[str, Any] | None:
+        return before_trim(self._service.session_factory, place)
+
+    def _outdated_original(self, started: Mapping[str, Any], place: Path) -> dict[str, Any]:
+        before = started.get("library_before")
+        if before and put_back_outdated(self._service.session_factory, place, before):
+            return {"inventory": "kept"}
+        return super()._outdated_original(started, place)
 
     def register(
         self,
@@ -1146,6 +1012,7 @@ class AudioRepairOperations:
         *,
         previous: tuple[int, int],
         fingerprint_duration: object = None,
+        trim: TrimmedAudio | None = None,
     ) -> dict[str, Any]:
         """Project the repaired (or restored) file onto its inventory row and audit it again.
 
@@ -1153,6 +1020,9 @@ class AudioRepairOperations:
         previous size and time move to the new ones (as after a truncated-frame repair), the
         technical facts are read again and the fingerprint computed again (its length is what
         readers now report), then the integrity audit runs.
+
+        0.9.1: ``trim`` is for a trim, audio from a backup copy, and their Undo: the file plays
+        other audio than before, so the record is linked to the new audio (``db/trimmed_audio``).
         """
 
         from beatneat.application.audio_integrity import AudioIntegrityAuditService
@@ -1167,17 +1037,22 @@ class AudioRepairOperations:
             stat_result = path.stat()
             technical = inspect_media(path).technical
         except OSError as error:
-            return {"error": f"{type(error).__name__}: {error}"[:300]}
+            return {"error": words(error)}
         fingerprint: str | None = None
         fingerprint_seconds: float | None = None
         try:
-            computed = ChromaprintAdapter(
-                executable=service._settings().fingerprint_executable
-            ).fingerprint(path)
-            fingerprint, fingerprint_seconds = computed.fingerprint, computed.duration_seconds
+            if trim is None or trim.needs_fingerprint(service.session_factory):
+                computed = ChromaprintAdapter(
+                    executable=service._settings().fingerprint_executable
+                ).fingerprint(path)
+                fingerprint, fingerprint_seconds = computed.fingerprint, computed.duration_seconds
+                if trim is not None and trim.follows(fingerprint):
+                    trim = None  # the same recording: its research moves to the new fingerprint
             outcome["fingerprint"] = "done"
         except Exception as error:
-            outcome["fingerprint"] = f"{type(error).__name__}: {error}"[:200]
+            outcome["fingerprint"] = words(error)
+            if trim is not None:
+                fingerprint_duration = None  # the stored fingerprint is the old audio's
             if isinstance(fingerprint_duration, (int, float)):
                 outcome["fingerprint_duration"] = "decoded length"
         try:
@@ -1203,20 +1078,35 @@ class AudioRepairOperations:
                     bitrate=technical.bitrate,
                     sample_rate=technical.sample_rate,
                     channels=technical.channels,
-                    fingerprint=fingerprint,
+                    fingerprint=fingerprint if trim is None else None,
                     fingerprint_duration_seconds=fingerprint_seconds,
                 )
-                moved = IdentificationWorkRepository(session).rebind_runs_to_source_snapshot(
-                    inventory_record_id=record.id,
-                    previous_size_bytes=previous[0],
-                    previous_modified_time_ns=previous[1],
-                    size_bytes=stat_result.st_size,
-                    modified_time_ns=stat_result.st_mtime_ns,
+                if trim is not None:
+                    outcome.update(
+                        trim.project(
+                            session,
+                            record_id=record.id,
+                            previous=previous,
+                            fingerprint=fingerprint,
+                            fingerprint_seconds=fingerprint_seconds,
+                        )
+                    )
+                moved = (
+                    IdentificationWorkRepository(session).rebind_runs_to_source_snapshot(
+                        inventory_record_id=record.id,
+                        previous_size_bytes=previous[0],
+                        previous_modified_time_ns=previous[1],
+                        size_bytes=stat_result.st_size,
+                        modified_time_ns=stat_result.st_mtime_ns,
+                    )
+                    if trim is None
+                    else 0
                 )
+                if trim is None and outcome["fingerprint"] == "done":
+                    follow_audio(session, record.id, fingerprint, fingerprint_seconds)
             outcome.update(inventory="projected", identification_runs_moved=moved)
         except Exception as error:
-            outcome["inventory"] = f"{type(error).__name__}: {error}"[:300]
-            return outcome
+            return {**outcome, "inventory": words(error), **not_registered(error)}
         try:
             with service.session_factory() as session:
                 refreshed = InventoryRepository(session).get_by_path(path)
@@ -1232,7 +1122,7 @@ class AudioRepairOperations:
                     else "fail"
                 )
         except Exception as error:
-            outcome["integrity_audit"] = f"{type(error).__name__}: {error}"[:300]
+            outcome["integrity_audit"] = words(error)
         return outcome
 
     # -- undo and journal --------------------------------------------------------------------------
@@ -1240,246 +1130,9 @@ class AudioRepairOperations:
     def undo(
         self, *, repair_ids: Sequence[str] | None = None, run_id: str | None = None
     ) -> dict[str, Any]:
-        """Put repaired files back to their original bytes (see the module)."""
+        """Put repaired files back to their original bytes."""
 
-        journal = self._journal()
-        if (not repair_ids) == (run_id is None):
-            raise ValueError("Name repair_ids or a run_id.")
-        entries: list[JournalEntry] = []
-        if run_id is not None:
-            validate_hex_id(run_id, "A run id")
-            entries = list(journal.run_entries(run_id))
-        else:
-            for value in repair_ids or ():
-                validate_hex_id(value, "A repair id")
-                found = journal.entry(value)
-                if found is not None:
-                    entries.append(found)
-        if not entries:
-            raise ValueError("No such audio repair in the journal.")
-        backup = self._backup()
-        if backup is None:
-            raise ValueError("Choose a backup folder in Settings first.")
-        results: list[dict[str, Any]] = []
-        for entry in entries:
-            resumed = False
-            if entry.state == "STAGED":
-                try:
-                    found = resume_staged(
-                        entry, append=self._append, reload=journal.entry, noun="repair"
-                    )
-                except Exception as error:
-                    results.append(
-                        {
-                            "repair_id": entry.entry_id,
-                            "state": entry.state,
-                            "error": f"{type(error).__name__}: {error}"[:500],
-                            "journaled": False,
-                        }
-                    )
-                    continue
-                resumed, entry = found is not entry, found
-            if entry.state not in _UNDOABLE:
-                result: dict[str, Any] = {"repair_id": entry.entry_id, "state": entry.state}
-                if resumed:
-                    result.update(resumed=True, message=entry.message)
-                results.append(result)
-                continue
-            forward = _forward(entry)
-            try:
-                details = self._undo_repair(entry, forward, backup)
-            except Exception as error:
-                problem = f"{type(error).__name__}: {error}"[:500]
-                journaled = (entry.state, "UNDO_FAILED") in AUDIO_REPAIR_SPEC.transitions
-                if journaled:
-                    lead = (
-                        "Undo failed"
-                        if isinstance(error, RollbackIncomplete)
-                        else "Undo failed; nothing more changed"
-                    )
-                    self._append(
-                        entry.entry_id,
-                        "UNDO_FAILED",
-                        entry.run_id,
-                        entry.scope,
-                        f"{lead}: {problem}",
-                        {"forward": forward, "problem": problem, **rollback_of(error)},
-                    )
-                results.append(
-                    {
-                        "repair_id": entry.entry_id,
-                        "state": "UNDO_FAILED" if journaled else entry.state,
-                        "error": problem,
-                        **rollback_of(error),
-                        "journaled": journaled,
-                    }
-                )
-                continue
-            if resumed:
-                details["resumed"] = True
-            try:
-                self._append(
-                    entry.entry_id,
-                    "UNDONE",
-                    entry.run_id,
-                    entry.scope,
-                    "The original file is back.",
-                    details,
-                )
-            except Exception as error:
-                # 0.8.64: the original is back and any copy parked: the result names them (so
-                # they are counted) and says the Undo was not recorded. The entry stays open;
-                # its next Undo finds the original in place and records it.
-                results.append(
-                    {
-                        **details,
-                        "repair_id": entry.entry_id,
-                        "state": entry.state,
-                        "message": "The original file is back, but its Undo could not be recorded.",
-                        "error": f"{type(error).__name__}: {error}"[:500],
-                        "journaled": False,
-                        "restored": True,
-                    }
-                )
-                continue
-            results.append({"repair_id": entry.entry_id, "state": "UNDONE", **details})
-        return {
-            "results": results,
-            "count": len(results),
-            "undone_count": sum(1 for result in results if result["state"] == "UNDONE"),
-            # 0.8.64: an original put back whose Undo could not be recorded changed media too.
-            "media_changed": any(
-                result["state"] == "UNDONE" or result.get("restored") for result in results
-            ),
-        }
-
-    def _undo_repair(
-        self, entry: JournalEntry, forward: Mapping[str, Any], backup: Path
-    ) -> dict[str, Any]:
-        path = Path(entry.scope)
-        from beatneat.application.filename_playlist_recovery import guard_rename_paths
-
-        guard_rename_paths(self._service.session_factory, (path,))
-        details = dict(forward["details"])
-        recovery_path = Path(str(details["recovery_path"]))
-        original_sha = str(entry.started["sha256"])
-        repaired_sha = details.get("sha256") if forward["state"] == "REPAIRED" else None
-        staged_sha = details.get("staged_sha256")
-        displaced: SourceIdentity | None = None
-        already_original = False
-        previous: tuple[int, int] | None = None
-        if path_present(path):
-            current = capture_source_identity(path)
-            if current.sha256_hex == original_sha:
-                already_original = True
-            elif current.sha256_hex in {repaired_sha, staged_sha} - {None}:
-                previous = (current.size_bytes, current.modified_time_ns)
-                displaced = current
-            else:
-                raise ValueError(
-                    "The file changed after the repair (a later write?); undo that first, then "
-                    "undo the repair."
-                )
-        # 0.8.63: the original is proven and staged beside the name before the repaired file
-        # moves; a missing or different recovery copy changes nothing.
-        moved: dict[str, Any] = {}
-        if not already_original:
-            parked = reinstate(
-                path,
-                recovery_path,
-                original_sha,
-                backup=backup,
-                namespace=RECOVERY_NAMESPACE,
-                displaced=displaced,
-            )
-            if parked is not None:
-                moved = {"repaired_recovery_path": str(parked[0]), "repaired_sha256": parked[1]}
-        staged = Path(str(details["staged_path"])) if details.get("staged_path") else None
-        if forward["state"] == "ORIGINAL_RECOVERED" and staged is not None:
-            # The original is back by now: a leftover that cannot move is named, not an error.
-            moved.update(
-                leftover_to_recovery(
-                    staged, staged_sha, backup=backup, namespace=RECOVERY_NAMESPACE
-                )
-            )
-        rescan = False
-        if previous is None and not already_original:
-            # 0.8.64 (T1010b): the name was empty (stopped before the repaired file took it):
-            # the restored original is registered from the record's own snapshot, so its
-            # decisions stay bound to it. A record of another file at the name is read again
-            # instead: its decisions never carry over to the restored original.
-            previous = self.recorded_snapshot(path, entry.started)
-            rescan = previous is None
-        try:
-            if previous is not None:
-                registration = self.register(path, previous=previous)
-            elif rescan:
-                registration = self.rescan(path)
-            else:
-                registration = {"inventory": "kept"}
-        except Exception as error:
-            # 0.8.64: the original is back: a registration that fails never makes the Undo look
-            # failed (Activity says what is on disk).
-            registration = {"error": f"{type(error).__name__}: {error}"[:300]}
-        return {
-            **moved,
-            "restored_path": str(path),
-            "restored_sha256": original_sha,
-            "already_original": already_original,
-            "registration": registration,
-        }
-
-    def recorded_snapshot(self, path: Path, started: Mapping[str, Any]) -> tuple[int, int] | None:
-        """0.8.64 (T1010b): the (size, time) the Library records for ``path``, the snapshot its
-        research and decisions are bound to, when it is the original's own (:func:`own_snapshots`
-        of the journal's ``started``: the file as the repair read it, or the record as it was
-        then). None: no record, or a record of another file (one put at the empty name and
-        scanned meanwhile), whose decisions never belong to the restored original."""
-
-        snapshot = self.library_snapshot(path)
-        return snapshot if snapshot is not None and snapshot in own_snapshots(started) else None
-
-    def library_snapshot(self, path: Path) -> tuple[int, int] | None:
-        """0.8.64: the (size, time) the Library records for ``path`` (None: no record)."""
-
-        from beatneat.db.repositories import InventoryRepository
-
-        with self._service.session_factory() as session:
-            record = InventoryRepository(session).get_by_path(path)
-        return None if record is None else (int(record.size_bytes), int(record.modified_time_ns))
-
-    def rescan(self, path: Path) -> dict[str, Any]:
-        """0.8.64: read a restored original as a new file (its record belonged to another file):
-        scan, audit and fingerprint it. The other file's decisions stop applying (the scan sends
-        the record back to review)."""
-
-        service = self._service
-        outcome: dict[str, Any] = {"inventory": "scanned"}
-        steps: tuple[tuple[str, Callable[[], object]], ...] = (
-            ("scan", lambda: service.scan(selected_files=[path])),
-            ("integrity_audit", lambda: service.integrity_audit([path])),
-            ("fingerprint", lambda: service.fingerprint([path])),
-        )
-        for name, step in steps:
-            try:
-                step()
-                outcome[name] = "done"
-            except Exception as error:
-                outcome[name] = f"{type(error).__name__}: {error}"[:300]
-        return outcome
-
-    def journal(self, *, run_id: str | None = None, limit: int = 200) -> dict[str, Any]:
-        entries = self._journal().list_recent(limit=limit, run_id=run_id)
-        return {
-            "entries": [entry.document() for entry in entries],
-            "count": len(entries),
-            "runs": self._journal().runs(limit=20),
-            "interrupted": [
-                entry.entry_id
-                for entry in entries
-                if entry.state in {"STARTED", "STAGED", "ORIGINAL_RECOVERED"}
-            ],
-        }
+        return self._undo(repair_ids, run_id)
 
     # -- Full Auto: the duration header repaired just before a write -----------------------------
 
@@ -1529,52 +1182,15 @@ def _write_new(path: Path, data: bytes) -> None:
         os.fsync(handle.fileno())
 
 
-def _bounded(details: Mapping[str, Any]) -> dict[str, Any]:
-    """Details small enough for one journal event (64 KB): long lists are cut."""
+def _other_audio(started: Mapping[str, Any], *, undone: bool = False) -> TrimmedAudio | None:
+    """How this repair changes the Library's record of its song; None: as a repair that keeps the
+    audio (also the Undo of one journaled before 0.9.1)."""
 
-    text = json.dumps(details, default=str)
-    if len(text) <= 48_000:
-        return dict(details)
-    return {"summary": text[:4_000], "truncated": True}
-
-
-def _forward(entry: JournalEntry) -> dict[str, Any]:
-    if entry.state == "UNDO_FAILED":
-        forward = entry.outcome.get("forward")
-        if isinstance(forward, Mapping):
-            return dict(forward)
-    return {"state": entry.state, "details": dict(entry.outcome)}
-
-
-def _unchanged(path: Path, item: Mapping[str, Any]) -> bool:
-    try:
-        current = capture_source_identity(path)
-    except (OSError, ValueError):
-        return False
-    return current.size_bytes == int(item["size_bytes"]) and current.sha256_hex == item["sha256"]
-
-
-def _confirmation(kind: str, items: Sequence[Mapping[str, Any]], bound: Mapping[str, Any]) -> str:
-    payload = json.dumps(
-        {
-            "kind": kind,
-            "settings": dict(bound),
-            "items": [
-                {
-                    "path": item["path"],
-                    "sha256": item["sha256"],
-                    "size_bytes": item["size_bytes"],
-                    "modified_time_ns": item["modified_time_ns"],
-                    "action": item.get("action"),
-                    "plan": item.get("plan"),
-                }
-                for item in items
-            ],
-        },
-        sort_keys=True,
-        default=str,
-    )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
+    kind, before = started.get("kind"), started.get("library_before")
+    known = before if isinstance(before, Mapping) else {}
+    if kind not in _OTHER_AUDIO or (kind != "edge_trim" and not known):
+        return None
+    return TrimmedAudio(known, undone=undone, same_recording=kind != "edge_trim")
 
 
 __all__ = [

@@ -331,6 +331,60 @@ def test_full_auto_moves_its_files_once_after_the_last_tag(
         assert server.plays(seeded.source_path) == 5
 
 
+@pytest.mark.parametrize("suffix", [".cue", ".lrc"])
+def test_full_auto_rechecks_companions_after_navidrome_reads_the_tags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-navidrome-late")
+    first = seeded.source_path
+    sidecar = first.with_suffix(suffix)
+    raw = f'FILE "{first.name}" MP3'.encode() if suffix == ".cue" else b"Synthetic lyrics"
+    with closing(AutomationService.open(seeded.app_paths)) as service:
+        second, candidate = _second_track(service, seeded, "Second.mp3", "Second Title")
+        server = _with_navidrome(service, _music(service))
+        scan = server.request_scan
+
+        def add_during_scan(**options: Any) -> None:
+            scan(**options)
+            sidecar.write_bytes(raw)
+
+        monkeypatch.setattr(server, "request_scan", add_during_scan)
+        service.update_settings(
+            {
+                "full_auto_processing_enabled": True,
+                "online_lookup_enabled": True,
+                "embed_artwork": True,
+                "naming_template": "{artist}/{title}.mp3",
+            }
+        )
+        reviews = {}
+        for source, choice in [(first, seeded.candidate_id), (second, candidate)]:
+            service.approve(source, choice, lock_album=True, lock_artist=True)
+            row = service._review_queue_item(source)
+            assert row is not None
+            reviews[source] = replace(row, current_artwork_count=1)
+        monkeypatch.setattr(service, "process_library", lambda *_a, **_k: {"requested": 2})
+        monkeypatch.setattr(service, "discover_artwork", lambda *_a, **_k: {})
+        monkeypatch.setattr(
+            service, "_full_auto_review_selection", lambda path: (reviews[path], True)
+        )
+        preview = service.preview_full_auto([first, second])
+        result = service.execute_full_auto(
+            [first, second], confirmation_id=preview["confirmation_id"]
+        )
+        assert result["failed_count"] == 0
+        assert first.exists() and sidecar.read_bytes() == raw and not second.exists()
+        held = next(row for row in result["items"] if row["path"] == str(first))
+        assert held["requires_attention"] and held["metadata_operation_id"]
+        assert held["target_path"] == str(first)
+        if suffix == ".cue":
+            assert sidecar.name in held["cue_sheet_hold"]
+        else:
+            pending = held["companion_review"]
+            assert pending["companions"][0]["source"]["path"] == str(sidecar)
+            assert Path(pending["target_path"]) != first
+
+
 def test_full_auto_leaves_the_files_when_navidrome_is_away(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

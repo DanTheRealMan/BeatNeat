@@ -1,11 +1,34 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 
-from sqlalchemy import inspect, text
+import pytest
+from sqlalchemy import Engine, inspect, text
 from tests.conftest import _REAL_MIGRATION_MODULES
 
 from beatneat.db.engine import create_database
+
+
+@pytest.fixture(scope="module")
+def retired_clones() -> Iterator[list[Engine]]:
+    """Observe the pools after the function-scoped template fixture has unwound."""
+    engines: list[Engine] = []
+    try:
+        yield engines
+        assert all(engine.pool.checkedin() == 0 for engine in engines)
+    finally:
+        for engine in engines:
+            engine.dispose()
+
+
+def test_temporary_databases_release_idle_connections_after_the_test(
+    tmp_path: Path, retired_clones: list[Engine]
+) -> None:
+    for name in ("first", "second"):
+        engine = create_database(tmp_path / f"{name}.sqlite3")
+        retired_clones.append(engine)
+        assert engine.pool.checkedin() == 1
 
 
 def test_current_schema_template_clones_are_current_and_isolated(tmp_path: Path) -> None:

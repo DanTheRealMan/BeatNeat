@@ -501,6 +501,7 @@ def test_every_tool_window_job_is_on_the_job_base_and_in_the_strip(window: MainW
     assert window.tools_workspace.run_page is not None
     window.tools_wiring.open_format_conversion()
     window.tools_wiring.open_audio_leveling()
+    window.tools_wiring.open_audio_trim()
     window.tools_wiring.open_tempo_key()
     window.tools_wiring.open_tempo_key(mood=True)
     dialogs = _open_tool_windows(window)

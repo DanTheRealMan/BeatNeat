@@ -210,7 +210,17 @@ def _failed_run(run: _Run, samples: int, timeout: float) -> str | None:
         return f"ffmpeg did not finish within {timeout:,.0f} seconds"
     if run.read_error is not None:
         return f"the file could not be read to its end ({run.read_error})"
-    completed = run.returncode in _COMPLETE_EXITS or run.returncode is None
+    # A signal or a Windows exception can come after an input message. FFmpeg also
+    # returns its own (unsigned on Windows) errors, e.g. 0xBEBBB1B7 for invalid data.
+    code = run.returncode
+    if (
+        code is None
+        or code < 0
+        or 0x80000000 <= code < 0x90000000
+        or 0xC0000000 <= code < 0xD0000000
+    ):
+        return "ffmpeg did not exit normally"
+    completed = code in _COMPLETE_EXITS
     if samples and not completed:
         return f"ffmpeg ended with exit code {run.returncode} before the decode was complete"
     if samples or run.no_audio or (completed and run.opened):
@@ -225,6 +235,24 @@ def _md5_codec(header: HeaderFacts | None) -> str | None:
     if header is None or header.codec != "flac" or not header.md5_present:
         return None
     return _MD5_CODECS.get(header.bits_per_sample or 16)
+
+
+def _decode_header(path: Path) -> HeaderFacts:
+    if path.suffix.casefold() == ".wv":
+        from beatneat.audio.wavpack_media import wavpack_decode_header
+
+        return wavpack_decode_header(path)
+    if path.suffix.casefold() in {".mka", ".mkv", ".webm"}:
+        from beatneat.audio.matroska_layout import MatroskaStructureError
+        from beatneat.audio.matroska_media import truncated_duration
+
+        try:
+            return read_header(path)
+        except MatroskaStructureError as error:
+            if not error.truncated:
+                raise
+            return HeaderFacts(duration_seconds=truncated_duration(path))
+    return read_header(path)
 
 
 def verify_file(
@@ -247,7 +275,7 @@ def verify_file(
 
     header: HeaderFacts | None
     try:
-        header = read_header(path)
+        header = _decode_header(path)
     except Exception:
         header = None
     codec = None if header is None else header.codec
@@ -272,7 +300,7 @@ def verify_file(
     expected_md5 = flac_md5(path) if md5_codec is not None else None
     md5_target: Path | None = None
     if expected_md5 is not None and md5_codec is not None:
-        handle, name = tempfile.mkstemp(prefix="mp3-cleaner-verify-", suffix=".txt")
+        handle, name = tempfile.mkstemp(prefix="beatneat-verify-", suffix=".txt")
         os.close(handle)
         md5_target = Path(name)
         md5_target.unlink(missing_ok=True)

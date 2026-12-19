@@ -835,7 +835,7 @@ DOCUMENTATION_SECTIONS = (
             "feat. (recommended), featuring, or ft. format while retaining raw evidence.",
             "Deep Research also consults structured catalogs: Wikidata, the Apple and Deezer "
             "public catalogs, and—when Discogs catalog is enabled with a personal access token "
-            "stored at keyring:mp3-cleaner/discogs—Discogs masters. A Discogs "
+            "stored at keyring:beatneat/discogs—Discogs masters. A Discogs "
             "master confirms the song on its own tracklist (exact catalog track plus duration), "
             "and the same token authenticates exact linked-release artwork; the MusicBrainz "
             "lookup behind that artwork uses MusicBrainz's own rate limit. Discogs "
@@ -1298,7 +1298,7 @@ DOCUMENTATION_SECTIONS = (
                 "library root, trying the root you entered, the default location and the saved "
                 "library roots with the folders above them.",
                 "On a QNAP NAS, for example, D:\\Music maps to /share/Music.",
-                "Store a Plex token behind keyring:mp3-cleaner/plex. The token is sent only in the "
+                "Store a Plex token behind keyring:beatneat/plex. The token is sent only in the "
                 "Plex request header and is never exported, logged, or returned by automation.",
                 "Plex comparison and synchronization never run without a stored token.",
             ),
@@ -1417,7 +1417,7 @@ DOCUMENTATION_SECTIONS = (
                     (
                         "<b>Change…</b>",
                         "Save the Plex token to Windows credential "
-                        "storage (keyring:mp3-cleaner/plex).",
+                        "storage (keyring:beatneat/plex).",
                     ),
                     (
                         "<b>Test &amp; Discover</b>",
@@ -3102,6 +3102,78 @@ DOCUMENTATION_SECTIONS = (
             "cover_facts_read_workers", "cover_facts_at_scan", "cover_facts_at_write"
         ),
     ),
+    # 0.9.1: silence, and other songs of a radio recording, at the edges of songs.
+    DocumentationSection(
+        "trim-songs",
+        "Trim song starts and ends",
+        "library",
+        (
+            "Find long silence, and parts of the previous or next song on radio recordings, at the "
+            "start and end of songs; see and hear each cut, then trim the ones you choose."
+        ),
+        (),
+        Workspace.TOOLS,
+        "Open Tools",
+        blocks=(
+            DocText(
+                "Open it from Tools &gt; Audio files &gt; Trim song starts and ends. <b>Look for "
+                "songs to trim</b> reads the entire Library, or the tracks selected there, and "
+                "changes no file. Nothing looks or trims by itself, and Full Auto never trims."
+            ),
+            DocTable(
+                ("How sure", "What it means"),
+                (
+                    ("<b>Sure</b>", "Exact silence."),
+                    (
+                        "<b>Likely</b>",
+                        "Near silence, with faint noise in it. Listen before you trim.",
+                    ),
+                    (
+                        "<b>Check it yourself</b>",
+                        "Something points to a cut, and only you can tell. <b>Another song at an "
+                        "end is always here</b>, whatever speaks for it.",
+                    ),
+                ),
+                stretch=(1, 4),
+            ),
+            DocHeading("Look, listen, trim"),
+            bullets(
+                "The picture shows the sound around the cut, with what goes shaded. Drag the line, "
+                "or use Left and Right (a hundredth of a second), with Shift a tenth, and Page Up "
+                "and Page Down a second. <b>Put back</b> returns it to where it was proposed.",
+                "<b>Play what is removed</b>, <b>Play the new start</b> and <b>Play the new end</b>"
+                " play that part of the original file.",
+                "<b>Another copy in your library</b> comes first: compare the two, as BeatNeat "
+                "can't tell which one is complete. Trim selected leaves such a file out until you "
+                "tick <b>Trim this file anyway</b>.",
+                "<b>Compare first</b> can also stand beside a file with nothing to cut: it starts "
+                "with speech, for example, and ends about as much earlier than the other copy.",
+                "Where two songs overlap, the cut goes where the other one can no longer be heard. "
+                "The preview says how much of this song's own start or end was under it.",
+                "<b>Trim selected…</b> shows every cut and asks. The original goes to the backup "
+                "folder, and Undo puts it back.",
+                "When a trim stops in the middle, the page says how many songs were trimmed and "
+                "names a song that is not finished yet, with the reason Activity gives. The next "
+                "start finishes it or puts the original back.",
+                "Activity has each trim as one row, with one Undo for all its songs. Open the row "
+                "to undo one song.",
+                "<b>Dismiss</b> takes a song off the list; Show: Dismissed brings it back.",
+                "<b>Look again</b> reads the selected songs once more. Look in: Files that could "
+                "not be read takes all of those.",
+                _AUTOMATION + ": look for songs to trim; list what was found; dismiss a song.",
+            ),
+            DocCallout(
+                "info",
+                "What is left alone",
+                "Files as long as their recording, other versions of a song, albums that play on "
+                "from track to track, live recordings, medleys, spoken intros, songs whose name "
+                "says that silence belongs to them, and hidden tracks.",
+            ),
+        ),
+        settings_links=_fields(
+            "audio_trim_silence_seconds", "audio_trim_keep_seconds", "audio_trim_silence_level_db"
+        ),
+    ),
     # 0.8.61: corrections made on MusicBrainz after a track was matched, into Review.
     DocumentationSection(
         "musicbrainz-recheck",
@@ -4489,7 +4561,7 @@ DOCUMENTATION_SECTIONS = (
             ),
             bullets(
                 "The token is kept in the Windows Credential Manager (settings hold only its "
-                "reference, <code>keyring:mp3-cleaner/github</code>), is never shown, exported or "
+                "reference, <code>keyring:beatneat/github</code>), is never shown, exported or "
                 "logged, and every update check sends it to api.github.com only.",
                 "A refused token, a rate limit or a token that cannot be read is named in the "
                 "status line. <b>Remove Token</b> removes it after a confirmation.",

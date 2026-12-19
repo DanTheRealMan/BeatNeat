@@ -91,6 +91,33 @@ def test_preview_shows_exact_values_and_refusals_before_apply(qtbot: QtBot, tmp_
     assert "History" in dialog.status.text()
 
 
+def test_remove_mapping_uses_the_original_csv_column(qtbot: QtBot, tmp_path: Path) -> None:
+    source = tmp_path / "example.csv"
+    source.write_bytes(b"Track,Tag,Other\n8,After,West")
+    dialog = TagImportDialog(
+        source,
+        invoke=lambda *_: {},
+        field_labels={"title": "Title", "artist": "Artist"},
+        max_rows=50,
+    )
+    qtbot.addWidget(dialog)
+    dialog.show()
+    dialog.read_button.click()
+    qtbot.waitUntil(lambda: dialog.identity_column.count() == 4)
+    dialog.identity_kind.setCurrentIndex(dialog.identity_kind.findData("id"))
+    dialog.identity_column.setCurrentIndex(dialog.identity_column.findData("Track"))
+    for column, field in (("Tag", "title"), ("Other", "artist")):
+        dialog.field_column.setCurrentIndex(dialog.field_column.findData(column))
+        dialog.field_name.setCurrentIndex(dialog.field_name.findData(field))
+        dialog.map_button.click()
+    assert dialog.mappings.rowCount() == 2
+    dialog.mappings.item(0, 0).setText("Glimble")
+    dialog.mappings.selectRow(0)
+    dialog.remove_button.click()
+    assert dialog.mappings.rowCount() == 1
+    assert dialog._mapping == {"Other": "artist"}
+
+
 def test_switching_encoding_clears_the_previous_column_choices(
     qtbot: QtBot, tmp_path: Path
 ) -> None:

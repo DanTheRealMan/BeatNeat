@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import functools
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,9 @@ _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 _ERROR_INVALID_PARAMETER = 87
 # GetExitCodeProcess's code for a process that has not ended.
 _STILL_ACTIVE = 259
+# NtQuerySystemInformation's list of every process, and its answer when the buffer is too short.
+_PROCESS_LIST = 5
+_LIST_IS_LONGER = 0xC000_0004
 # /proc/<id>/stat's states of a process that has ended: a zombie nobody has collected yet, and
 # a dead one.
 _ENDED_STATES = frozenset({"Z", "X"})
@@ -55,9 +59,12 @@ def process_is_running(pid: int) -> bool:
 
 def process_started_at(pid: int) -> int | None:
     """When process ``pid`` started, as an opaque number to compare with an earlier reading of
-    the same process (Windows: its creation time; Linux: its start in clock ticks since boot),
-    or None when it can't be read (gone, no access, or no /proc). Two readings that differ mean
-    the id now belongs to another process."""
+    the same process (Windows: its creation time; Linux: its start in clock ticks since boot;
+    macOS: microseconds since 1970), or None when it can't be read (gone, or the system doesn't
+    say). Two readings that differ mean the id now belongs to another process.
+
+    0.9.1: a system program tells it too, though this program may not open it. After a power cut
+    an old id often belongs to one, and the old program must not look as if it still ran."""
 
     if pid <= 0 or pid > _LARGEST_PROCESS_ID:
         return None
@@ -66,18 +73,38 @@ def process_started_at(pid: int) -> int | None:
             processes = _windows_processes()
         except (AttributeError, KeyError, OSError, ValueError):
             return None
-        handle = processes.open(pid)
-        if not handle:
-            return None
-        try:
-            return processes.created(handle)
-        finally:
-            processes.close(handle)
+        if handle := processes.open(pid):
+            try:
+                return processes.created(handle)
+            finally:
+                processes.close(handle)
+        if processes.last_error() == _ERROR_INVALID_PARAMETER:
+            return None  # no process has the id
+        return processes.created_unopened(pid)
+    if sys.platform == "darwin":
+        return _macos_started_at(pid)
     fields = _proc_fields(pid)
     # Field 22 of /proc/<pid>/stat; the fields here start at field 3 (the state).
     if fields is None or len(fields) < 20 or not fields[19].isdigit():
         return None
     return int(fields[19])
+
+
+def _macos_started_at(pid: int) -> int | None:
+    """The start the macOS kernel keeps for every account's programs (``sysctl``). Not for
+    checking who a program belongs to: ``local_peer`` reads only this account's."""
+
+    import ctypes
+    from struct import unpack_from
+
+    entry = ctypes.create_string_buffer(1024)
+    size = ctypes.c_size_t(len(entry))
+    name = (ctypes.c_int * 4)(1, 14, 1, pid)  # CTL_KERN, KERN_PROC, KERN_PROC_PID
+    if ctypes.CDLL(None).sysctl(name, 4, entry, ctypes.byref(size), None, 0) or size.value < 16:
+        return None  # an id nobody has gives an empty answer
+    # kinfo_proc begins with the process start time (a timeval).
+    seconds, micros = unpack_from("=qi", entry.raw, 0)
+    return int(seconds * 1_000_000 + micros) or None
 
 
 def _proc_fields(pid: int) -> list[str] | None:
@@ -146,6 +173,37 @@ class _WindowsProcesses:
         self._filetime = wintypes.FILETIME
         self._kernel32 = kernel32
 
+        class Entry(ctypes.Structure):
+            """The start of SYSTEM_PROCESS_INFORMATION, up to the process id."""
+
+            _fields_ = (
+                ("next_entry", wintypes.ULONG),
+                ("threads", wintypes.ULONG),
+                ("private_working_set", ctypes.c_int64),
+                ("hard_faults", wintypes.ULONG),
+                ("most_threads", wintypes.ULONG),
+                ("cycles", ctypes.c_uint64),
+                ("created", ctypes.c_int64),
+                ("user_time", ctypes.c_int64),
+                ("kernel_time", ctypes.c_int64),
+                ("name_length", wintypes.USHORT),
+                ("name_capacity", wintypes.USHORT),
+                ("name", ctypes.c_void_p),
+                ("priority", wintypes.LONG),
+                ("process_id", ctypes.c_size_t),
+            )
+
+        self._entry = Entry
+        query: Any = vars(ctypes)["WinDLL"]("ntdll").NtQuerySystemInformation
+        query.argtypes = (
+            wintypes.ULONG,
+            ctypes.c_void_p,
+            wintypes.ULONG,
+            ctypes.POINTER(wintypes.ULONG),
+        )
+        query.restype = wintypes.ULONG
+        self._query = query
+
     def open(self, pid: int) -> int | None:
         handle = self._kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
         return int(handle) if handle else None
@@ -170,6 +228,30 @@ class _WindowsProcesses:
         ):
             return None
         return (int(times[0].dwHighDateTime) << 32) | int(times[0].dwLowDateTime)
+
+    def created_unopened(self, pid: int) -> int | None:
+        """The creation time of a process this program may not open, from the system's own list
+        (the same number), or None when the list can't be read or doesn't hold it."""
+
+        ctypes = self._ctypes
+        size, needed = 1 << 20, self._dword()
+        for _ in range(6):  # the list can grow between two calls
+            buffer = ctypes.create_string_buffer(size)
+            status = self._query(_PROCESS_LIST, buffer, size, ctypes.byref(needed))
+            if status != _LIST_IS_LONGER:
+                break
+            size = max(size * 2, int(needed.value) + (1 << 16))
+        if status:
+            return None
+        offset = 0
+        while offset + ctypes.sizeof(self._entry) <= size:
+            entry = self._entry.from_buffer(buffer, offset)
+            if entry.process_id == pid:
+                return int(entry.created) or None
+            if not entry.next_entry:
+                break
+            offset += entry.next_entry
+        return None
 
     def close(self, handle: int) -> None:
         self._kernel32.CloseHandle(handle)

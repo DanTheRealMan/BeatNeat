@@ -35,7 +35,9 @@ from beatneat.domain.scope import OperationScope, ScanRoot
 from beatneat.providers.acoustid import AcoustIdLookup, AcoustIdMatch
 from beatneat.providers.musicbrainz import MusicBrainzRecording, MusicBrainzRelease
 
-UAT_ROOT_PREFIX = "mp3-cleaner-uat-"
+UAT_ROOT_PREFIX = "beatneat-uat-"
+# Practice folders made by earlier versions, and by the scripts that check this name, still open.
+_UAT_ROOT_PREFIXES = (UAT_ROOT_PREFIX, "mp3-cleaner-uat-")
 UAT_EVIDENCE_NAME = "uat-sandbox.json"
 _INCOMPLETE_MARKER_NAME = ".uat-seed-incomplete"
 _FIXED_TIME = datetime(2026, 1, 1, tzinfo=UTC)
@@ -380,7 +382,7 @@ def _validate_new_root(root: Path) -> Path:
         raise ValueError("Synthetic UAT root must be absolute.")
     parent = root.parent.resolve(strict=True)
     sandbox_root = parent / root.name
-    if not sandbox_root.name.startswith(UAT_ROOT_PREFIX):
+    if not sandbox_root.name.startswith(_UAT_ROOT_PREFIXES):
         raise ValueError(f"Synthetic UAT root name must start with '{UAT_ROOT_PREFIX}'.")
     if sandbox_root.exists():
         raise ValueError("Synthetic UAT root must not already exist.")
@@ -391,7 +393,7 @@ def _validate_existing_root(root: Path) -> Path:
     if not root.is_absolute():
         raise ValueError("Synthetic UAT root must be absolute.")
     sandbox_root = root.resolve(strict=True)
-    if not sandbox_root.is_dir() or not sandbox_root.name.startswith(UAT_ROOT_PREFIX):
+    if not sandbox_root.is_dir() or not sandbox_root.name.startswith(_UAT_ROOT_PREFIXES):
         raise ValueError("Synthetic UAT root is not a supported sandbox directory.")
     return sandbox_root
 

@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable
+from contextlib import nullcontext
 from typing import Final
 
 import shiboken6
@@ -87,7 +88,9 @@ def _ended(thread: QThread) -> bool:
         return True
 
 
-def start_worker(thread: QThread, worker: QObject, slot: str = "run") -> None:
+def start_worker(
+    thread: QThread, worker: QObject, slot: str = "run", *, asked: bool = True
+) -> None:
     """Start ``thread`` and run ``worker.<slot>()`` on it (0.7.95).
 
     Use it instead of ``thread.started.connect(worker.run)`` and ``thread.start()`` (see the
@@ -98,7 +101,9 @@ def start_worker(thread: QThread, worker: QObject, slot: str = "run") -> None:
     when the thread starts. Raises ValueError, before anything starts, when there is none.
 
     0.8.65: while the slot runs, disposable maintenance (Review's deferred check) gives way to it,
-    as to the user's input: every job the user asks for starts here.
+    as to the user's input: every job the user asks for starts here. 0.8.69: ``asked=False`` is
+    for a short look that nobody asked for and that comes back every few seconds (an open page
+    that asks whether anything is new); it would keep that maintenance from ever finishing.
     """
 
     if not callable(getattr(worker, slot, None)):
@@ -111,7 +116,7 @@ def start_worker(thread: QThread, worker: QObject, slot: str = "run") -> None:
         if not pending:
             return
         target = pending.pop()
-        with desktop_task():
+        with desktop_task() if asked else nullcontext():
             getattr(target, slot)()
 
     thread.started.connect(run_worker, Qt.ConnectionType.DirectConnection)

@@ -387,7 +387,7 @@ def test_redaction_removes_credentials_ids_and_paths_inside_text() -> None:
         {
             "plex_token": "secret",
             "api_key": "secret",
-            "github_credential_ref": "keyring:mp3-cleaner/github",
+            "github_credential_ref": "keyring:beatneat/github",
             "fingerprint": "AQAD",
             "message": "Could not read C:\\Users\\me\\Music\\Song.mp3",
             "share": "Copied from \\\\nas\\music\\a.mp3",

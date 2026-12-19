@@ -76,6 +76,7 @@ def test_the_analysis_is_admitted_beside_a_tranche_and_a_write_of_its_own_files(
         policy.admit(WRITE_SAME, [research])
     document = policy.document([analysis, TRANCHE])
     assert document["cache_only_operations"] == [
+        "audio.trim.find",
         "library.audio_quality.analyze",
         # 0.8.37 (part RP): the full-decode verification of named files.
         "library.decode_verify.check",

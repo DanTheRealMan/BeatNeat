@@ -728,6 +728,9 @@ class Guards:
 
             keyring.set_password = refused_keyring
             keyring.delete_password = refused_keyring
+            from beatneat.providers.credential_entries import copy_earlier_entries
+
+            copy_earlier_entries(False)  # a key of an earlier version is read, not copied
 
     # -- processes, URLs, playback, take-over ------------------------------------------------
 

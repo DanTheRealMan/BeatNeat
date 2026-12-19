@@ -520,6 +520,32 @@ def test_plex_columns_use_only_the_exact_current_inventory_identity(
     assert page.rows == ((7.5, "11", 4, 2), (None, None, None, None), (None, None, None, None))
 
 
+@pytest.mark.filterwarnings("error::sqlalchemy.exc.SADeprecationWarning:beatneat.application")
+def test_album_keys_use_current_result_rows_and_skip_a_stale_track(
+    sessions: SessionFactory,
+) -> None:
+    from beatneat.application.saved_views import (
+        SavedViewPlexFact,
+        SavedViews,
+        SavedViewTrackIdentity,
+    )
+    from beatneat.domain.saved_views import AlbumViewLayout
+
+    def facts(identities: tuple[SavedViewTrackIdentity, ...]) -> dict[int, SavedViewPlexFact]:
+        current, stale = identities
+        return {
+            current.inventory_id: SavedViewPlexFact(current, track_key="11", album_key="15"),
+            stale.inventory_id: SavedViewPlexFact(
+                replace(stale, modified_time_ns=5), track_key="12", album_key="16"
+            ),
+        }
+
+    page = SavedViews(sessions, plex_facts=facts).read(
+        layout=AlbumViewLayout(columns=("album", "plex_album_key"), text="Northern")
+    )
+    assert page.rows == (("Northern Lights", "15"),)
+
+
 def test_custom_view_columns_join_current_text_and_protect_csv(
     sessions: SessionFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -712,9 +738,7 @@ def test_bpm_and_key_show_the_measured_values_when_the_file_has_no_tag(
                 InventoryRecordModel.__table__.select()
                 .with_only_columns(InventoryRecordModel.filename, InventoryRecordModel.id)
                 .where(InventoryRecordModel.filename.in_(("01.mp3", "02.mp3", "03.flac")))
-            )
-            .tuples()
-            .all()
+            ).all()
         )
         # 01 keeps its tags; 02 has no BPM and no key tag; 03 has a key tag but no BPM.
         session.execute(

@@ -73,8 +73,8 @@ def read_queue_rows(
     rows: list[ReviewQueueItem] = []
     gone: list[int] = []
     for record_id in ordered:
-        path = located.get(record_id)
-        item = None if path is None else repository.get_queue_item(Path(path))
+        located_path = located.get(record_id)
+        item = None if located_path is None else repository.get_queue_item(Path(located_path))
         if item is None:
             gone.append(record_id)
         else:

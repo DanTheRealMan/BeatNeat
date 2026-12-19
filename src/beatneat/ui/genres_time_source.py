@@ -13,26 +13,30 @@ from __future__ import annotations
 
 import math
 import random
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final, Protocol
 
 from beatneat.application.genre_history.models import PlayPeriod
 from beatneat.domain.analytics import AnalyticsFilters
-from beatneat.domain.genre_fingerprints import FINGERPRINT_SPOKES
+from beatneat.domain.genre_fingerprints import (
+    FINGERPRINT_SPOKES,
+    FingerprintPin,
+    GenreShape,
+)
 from beatneat.domain.genre_marks import YearSpan
 from beatneat.ui.genre_key_wheel import KeyWheelFigure
 from beatneat.ui.genres_extras import (
     FactCellView,
     FactGridFigure,
-    FingerprintsFigure,
-    FingerprintView,
     OwnedPlayedFigure,
     OwnedPlayedRowView,
     PlayedByYearFigure,
     PlayedYearRowView,
-    prepare_fingerprints,
 )
+from beatneat.ui.genres_fingerprints import FingerprintsFigure, FingerprintView
+from beatneat.ui.genres_music_search import MusicChoice, MusicChoices
 from beatneat.ui.genres_time_models import (
     ArtistChoice,
     BandAlbum,
@@ -118,9 +122,19 @@ class GenresTimeSource(Protocol):
         ...
 
     def fingerprints(
-        self, filters: AnalyticsFilters, *, years: YearSpan | None = None
+        self,
+        filters: AnalyticsFilters,
+        *,
+        years: YearSpan | None = None,
+        pins: tuple[FingerprintPin, ...] = (),
     ) -> FingerprintsFigure:
-        """The largest artists' family and genre mixes."""
+        """The largest artists' family and genre mixes, and those of ``pins``."""
+        ...
+
+    def find_music(
+        self, text: str, filters: AnalyticsFilters, *, years: YearSpan | None = None
+    ) -> MusicChoices:
+        """The artists, albums and songs that answer ``text``."""
         ...
 
     def owned_played(
@@ -752,13 +766,47 @@ class SyntheticGenresSource:
                 cells.append(FactCell(key, band, count, (mix,), mark))
         excluded = int(self.scale * share * 0.04)
         total = sum(cell.tracks for cell in cells) + excluded
-        wheel = build_key_wheel(cells, total)
+        # Each key's tempos, invented to add up to its bands.
+        bands = {"slow": range(6), "moderate": range(6, 12), "fast": range(12, 18)}
+        tempos: dict[str, Counter[int]] = {}
+        for cell in cells:
+            fields = bands.get(cell.column, range(18, 28))
+            spread = Counter(rng.choices(fields, k=cell.tracks))
+            tempos[cell.row] = tempos.get(cell.row, Counter()) + spread
+        wheel = build_key_wheel(cells, total, tempos)
         return KeyWheelFigure(
             "key", "tempo", (), (), {}, (), total, excluded, families, wheel=wheel
         )
 
+    def find_music(
+        self, text: str, filters: AnalyticsFilters, *, years: YearSpan | None = None
+    ) -> MusicChoices:
+        self.calls.append(f"music:{text}")
+        wanted = text.casefold()
+        artists = [
+            artist
+            for artist in self.fingerprints(filters, years=years).artists
+            if wanted in artist.name.casefold()
+        ]
+        self.calls.pop()
+        return MusicChoices(
+            tuple(
+                MusicChoice(
+                    FingerprintPin("artist", artist.name, artist.name),
+                    artist.name,
+                    "",
+                    f"{artist.tracks:,} tracks",
+                )
+                for artist in artists
+            )
+        )
+
     def fingerprints(
-        self, filters: AnalyticsFilters, *, years: YearSpan | None = None
+        self,
+        filters: AnalyticsFilters,
+        *,
+        years: YearSpan | None = None,
+        pins: tuple[FingerprintPin, ...] = (),
     ) -> FingerprintsFigure:
         self.calls.append("fingerprints")
         share = self._share(filters, years)
@@ -779,26 +827,43 @@ class SyntheticGenresSource:
             "Second Summer",
             "Night Ferry",
         )
+        wheel = tuple(dict.fromkeys(spoke.family for spoke in FINGERPRINT_SPOKES))
         artists = []
         for index, name in enumerate(invented):
-            chosen = rng.sample(families[:10], 3)
+            chosen = rng.sample(wheel, 3)
             weights = sorted((rng.random() for _ in chosen), reverse=True)
             total = sum(weights)
+            mix = {f: w / total for f, w in zip(chosen, weights, strict=True)}
+            shares = tuple(
+                rng.uniform(0.04, 0.5) if spoke.family in mix else 0.0
+                for spoke in FINGERPRINT_SPOKES
+            )
+            styles = {
+                spoke.key: share / sum(shares)
+                for spoke, share in zip(FINGERPRINT_SPOKES, shares, strict=True)
+                if share
+            }
             artists.append(
                 FingerprintView(
                     name.casefold(),
                     name,
                     round((400 - index * 23) * share),
-                    tuple((f, names[f], w / total) for f, w in zip(chosen, weights, strict=True)),
+                    tuple((family, names[family], amount) for family, amount in mix.items()),
                     (("Indie Rock", 0.4), ("Dream Pop", 0.2)),
                     drill=_library_drill("artist", name, name),
-                    spoke_shares=tuple(
-                        rng.uniform(0.12, 0.85) if spoke.family in chosen else 0.0
-                        for spoke in FINGERPRINT_SPOKES
-                    ),
+                    spoke_shares=shares,
+                    family_shares=tuple(min(1.0, mix.get(family, 0.0) * 1.2) for family in wheel),
+                    shape=GenreShape(mix, styles, 1.0),
                 )
             )
-        return prepare_fingerprints(tuple(artists), tuple(families), names)
+        found = {artist.name: artist for artist in artists}
+        return FingerprintsFigure(
+            tuple(artists),
+            tuple(families),
+            family_labels=names,
+            wheel_families=wheel,
+            pinned=tuple(found[pin.name] for pin in pins if pin.name in found),
+        )
 
     def owned_played(
         self,

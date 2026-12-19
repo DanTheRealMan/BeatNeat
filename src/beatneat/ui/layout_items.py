@@ -54,7 +54,7 @@ def layout_entries(layout: QLayout) -> list[tuple[int, QWidget | QLayout]]:
     layout's order. An index that is left out holds a spacer. The layout must be on a widget:
     before that its widgets have no parent to be found through."""
 
-    holder = cast(QWidget | None, layout.parentWidget())
+    holder = layout.parentWidget()
     if holder is None:
         if layout.count():
             raise ValueError("The layout is not on a widget yet, so its widgets can't be listed.")

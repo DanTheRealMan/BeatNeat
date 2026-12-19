@@ -18,6 +18,7 @@ pin and a mismatch stays pending and reported.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import Mock
 
@@ -51,8 +52,13 @@ from beatneat.providers.artwork import ArtworkUnsafeDimensionsError, validate_ar
 from beatneat.providers.http import ProviderResponseError
 from beatneat.providers.reviewer_artwork import ReviewerImageChoice
 
-TOO_LARGE = ProviderResponseError("Artwork image was empty or exceeded the configured limit.")
-UNSAFE = ArtworkUnsafeDimensionsError("Artwork decoded dimensions exceeded the safe limit.")
+
+def _too_large() -> ProviderResponseError:
+    return ProviderResponseError("Artwork image was empty or exceeded the configured limit.")
+
+
+def _unsafe() -> ArtworkUnsafeDimensionsError:
+    return ArtworkUnsafeDimensionsError("Artwork decoded dimensions exceeded the safe limit.")
 
 
 def _original_candidate(
@@ -88,10 +94,10 @@ def test_the_settings_and_their_defaults() -> None:
     assert settings.cover_retry_verification == "perceptual_check"
 
 
-@pytest.mark.parametrize("failure", [TOO_LARGE, UNSAFE], ids=["too_large", "unsafe"])
+@pytest.mark.parametrize("failure", [_too_large, _unsafe], ids=["too_large", "unsafe"])
 @pytest.mark.parametrize("preview", [None, _CAA_500], ids=["no_preview", "preview_500"])
 def test_a_too_large_original_falls_back_to_the_pinned_rendition_every_time(
-    failure: Exception, preview: bytes | None
+    failure: Callable[[], Exception], preview: bytes | None
 ) -> None:
     client = _Images({_ORIGINAL: failure, _PINNED_1200: _CAA_1200, _THUMB_500: _CAA_500})
     service, discovery, candidate = _original_candidate(client, preview=preview)
@@ -128,7 +134,7 @@ def test_a_usable_original_is_still_asked_for_first() -> None:
 
 
 def test_a_remembered_too_large_original_asks_for_its_renditions_first() -> None:
-    client = _Images({_ORIGINAL: TOO_LARGE, _PINNED_1200: _CAA_1200})
+    client = _Images({_ORIGINAL: _too_large, _PINNED_1200: _CAA_1200})
     service, discovery, candidate = _original_candidate(client)
     automation = AutomationService.__new__(AutomationService)
     automation._failed_renditions = FailedRenditions()
@@ -160,7 +166,7 @@ def test_a_remembered_too_large_original_asks_for_its_renditions_first() -> None
 
 
 def test_drop_keeps_the_0793_behaviour() -> None:
-    client = _Images({_ORIGINAL: TOO_LARGE, _PINNED_1200: _CAA_1200})
+    client = _Images({_ORIGINAL: _too_large, _PINNED_1200: _CAA_1200})
     service, discovery, candidate = _original_candidate(client)
 
     with pytest.raises(RuntimeError, match="no safely decoded rendition"):
@@ -187,7 +193,7 @@ class _Renditions:
 def test_the_larger_rendition_step_does_not_download_a_remembered_too_large_original(
     setting: str,
 ) -> None:
-    client = _Images({_ORIGINAL: TOO_LARGE})
+    client = _Images({_ORIGINAL: _too_large})
     automation = AutomationService.__new__(AutomationService)
     automation._failed_renditions = FailedRenditions()
     settings = UserSettings(reviewed_cover_caa_large_original=setting)

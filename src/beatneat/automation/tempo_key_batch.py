@@ -33,7 +33,11 @@ from beatneat.application.metadata_mutation import MetadataMutationError, checke
 from beatneat.application.overnight_measure import SCHEDULE_NAME
 from beatneat.application.parallel_work import file_read_processes, ordered_map
 from beatneat.application.source_revision import Revision, SourceChangedError, source_revision
-from beatneat.application.tempo_key_comparison import key_tag, proposed_musical_tags
+from beatneat.application.tempo_key_comparison import (
+    key_tag,
+    proposed_musical_tags,
+    with_usual_tempo,
+)
 from beatneat.application.tool_run_activity import record_summary
 from beatneat.audio.formats import SUPPORTED_MEDIA_SUFFIXES
 from beatneat.audio.id3_writer import ID3WriteError
@@ -175,7 +179,7 @@ class TempoKeyBatchOperations:
         *,
         check_selection: bool = True,
         for_nightly: bool = False,
-    ) -> Select[tuple[int]]:
+    ) -> Select[int]:
         return _scope_query(
             scope,
             roots,
@@ -557,7 +561,7 @@ class TempoKeyBatchOperations:
         missing: tuple[Path, ...],
         *,
         for_nightly: bool,
-    ) -> Select[tuple[int]]:
+    ) -> Select[int]:
         # Snapshot the whole run once, even when a disk is away. Its rows stay pending.
         return self._query(scope, roots + missing, check_selection=False, for_nightly=for_nightly)
 
@@ -623,7 +627,7 @@ def stop_asked(stop_file: str | None) -> bool:
 def stop_file_in(scratch: Path | None) -> Path:
     """A new stop file's path (the file is made only when the work is told to stop)."""
 
-    return (scratch or Path(tempfile.gettempdir())) / f"mp3-cleaner-stop-{uuid.uuid4().hex}"
+    return (scratch or Path(tempfile.gettempdir())) / f"beatneat-stop-{uuid.uuid4().hex}"
 
 
 def tell_to_stop(
@@ -901,7 +905,7 @@ def _scope_query(
     check_selection: bool = True,
     unmeasured_kind: MeasurementKind | None = None,
     for_nightly: bool = False,
-) -> Select[tuple[int]]:
+) -> Select[int]:
     model = InventoryRecordModel
     query = select(model.id).where(
         model.status != "unavailable",
@@ -950,7 +954,7 @@ def _suffixes(suffixes: Sequence[str] | frozenset[str]) -> ColumnElement[bool]:
     return or_(*(column.endswith(suffix, autoescape=True) for suffix in sorted(suffixes)))
 
 
-def _candidate_query(scope: Select[tuple[int]], *, enabled: bool) -> Select[tuple[int]] | None:
+def _candidate_query(scope: Select[int], *, enabled: bool) -> Select[int] | None:
     return scope.where(_suffixes(_TAG_SUFFIXES)) if enabled else None
 
 
@@ -1025,7 +1029,7 @@ def _mark_retained(document: dict[str, Any]) -> None:
 
 
 def _measurement_document(saved: SavedMeasurement) -> dict[str, Any]:
-    document: dict[str, Any] = json.loads(saved.document)
+    document = with_usual_tempo(json.loads(saved.document))
     _mark_retained(document)
     reason = measurement_failure_reason(
         document.get("status", ""),

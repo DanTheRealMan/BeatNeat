@@ -404,6 +404,8 @@ class DesktopWriter:
         if state == "ready":
             return None
         if state == "read_only":
+            if (record := self.holder_record) is not None and record.quiet_since:
+                return record.describe()
             return self._before_acquire() or read_only_reason(self._lease.other_holder)
         try:
             self.admit()

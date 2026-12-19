@@ -6,8 +6,8 @@
 * ``library.statistics.snapshots.get`` (read-only): one snapshot, by id or the latest, whole.
 * ``library.statistics.snapshots.take`` (writes the database): one ``manual`` snapshot now, then
   the retention. Refused, like every write, while this process cannot write: a server or desktop
-  without the writer lease, recovering or draining; a one-shot ``automation call`` while another
-  live process holds the lease (the snapshot is then that process's to take).
+  without the writer lease, recovering or draining. A terminal call can send the request to
+  the verified local API writer.
 * ``library.statistics.trend`` (read-only): the latest snapshot compared with the one taken
   ``days`` ago (the latest at or before then; the oldest when none is that old), per metric, and
   the changes applied in between (the difference of the cumulative totals).

@@ -18,6 +18,7 @@ from beatneat.application.settings_profile import (
     V0863_PROFILE_FIELDS,
     V0864_PROFILE_FIELDS,
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
+    V0910_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -29,7 +30,7 @@ def test_startup_screen_choice_survives_a_settings_profile(tmp_path: Path, mode:
     service = SettingsProfileService()
     profile = tmp_path / "settings.json"
     service.export(UserSettings.model_validate({"startup_screen": mode}), profile)
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v108"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v109"
     assert service.preview_import(profile, UserSettings()).settings.startup_screen == mode
 
 
@@ -56,6 +57,7 @@ def test_v95_can_load_without_changing_the_current_startup_screen_mode(tmp_path:
         | V0863_PROFILE_FIELDS
         | V0864_PROFILE_FIELDS
         | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+        | V0910_PROFILE_FIELDS
         | {"startup_screen"}
     ):
         legacy["settings"].pop(field)
@@ -116,6 +118,7 @@ def test_v96_keeps_home_tools_and_machine_local_choices(tmp_path: Path) -> None:
         | V0863_PROFILE_FIELDS
         | V0864_PROFILE_FIELDS
         | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+        | V0910_PROFILE_FIELDS
     ):
         del legacy["settings"][field]
     profile.write_text(json.dumps(legacy), encoding="utf-8")

@@ -129,6 +129,9 @@ from beatneat.domain.identification import (
 
 if TYPE_CHECKING:
     from beatneat.application.playlist_catch_up import CatchUpState
+    from beatneat.automation.repair_owners import Stands
+    from beatneat.db.plex_repair_journal import JournalEntry
+    from beatneat.db.trim_runs import TrimmedSong, TrimRun
 
 ActivityFilter = Literal[
     "everything", "file_changes", "decisions", "duplicates", "plex", "tools", "scans"
@@ -170,6 +173,11 @@ _FACT_CACHE: Final[WeakKeyDictionary[Any, dict[str, FileWriteFacts]]] = WeakKeyD
 _PATH_CACHE: Final[WeakKeyDictionary[Any, dict[str, tuple[str | None, str | None]]]] = (
     WeakKeyDictionary()
 )
+# 0.9.1: the rows of the trims, each with the number of its run's newest event (a trim of one song:
+# its entry's id). A trim can have hundreds of songs, and most never change again.
+_TRIM_CACHE: Final[WeakKeyDictionary[Any, dict[str, tuple[int, ActivityEntry | str]]]] = (
+    WeakKeyDictionary()
+)
 MAX_HEAD_LIMIT: Final = MAX_JOURNAL_HEADS
 
 # The decision providers that name a tool (their writes are the tool's), and each tool's name.
@@ -201,6 +209,8 @@ TOOL_UNDO_OPERATIONS: Final[dict[str, str]] = {
     "audio_repair": "audio.repair.undo",
     # 0.8.x (part D): the duration header, FLAC and backup-copy repairs (one entry each).
     "lossless_audio_repair": "audio.lossless_repairs.undo",
+    # 0.9.1: a trim of several songs (its run, ``run_id``).
+    "audio_trim_run": "audio.trim.undo",
     "plex_nfo": "plex.nfo.undo",
     "album_cover_file": "media_servers.kodi.album_covers.undo",
     "album_cover_group": "media_servers.kodi.album_covers.group.undo.preview",
@@ -226,6 +236,29 @@ _LOSSLESS_REPAIR_TITLES: Final[dict[str, tuple[str, str, str]]] = {
         "Repaired an MP4 container",
         "Undid an MP4 container repair",
         "MP4 container repair stopped",
+    ),
+    # 0.9.1: silence or another song's audio cut off a song's start or end.
+    "edge_trim": (
+        "Trimmed a song's start or end",
+        "Undid the trim of a song",
+        "Trim of a song stopped",
+    ),
+}
+_MANUAL_MP3_TITLES: Final[dict[str, tuple[str, str, str]]] = {
+    "remove_zero_gaps": (
+        "Removed zero bytes from an MP3",
+        "Restored zero bytes in an MP3",
+        "Removal of zero bytes from an MP3 stopped",
+    ),
+    "drop_leading_frame": (
+        "Removed an unplayed first MP3 frame",
+        "Restored an unplayed first MP3 frame",
+        "Removal of the first MP3 frame stopped",
+    ),
+    "replace_vbri": (
+        "Replaced a damaged VBRI header",
+        "Restored a damaged VBRI header",
+        "VBRI header replacement stopped",
     ),
 }
 _TOOL_TITLES: Final[dict[str, tuple[str, str]]] = {
@@ -329,6 +362,17 @@ class ActivityEntry:
     batch_undo_operation_id: str | None = None
     batch_undo_blocked: str | None = None
 
+    @property
+    def undo_applies(self) -> bool:
+        """Whether the row's Undo goes with how it ended. 0.9.1: a repair that is still open, or
+        whose Undo was refused, can be undone although it stopped."""
+
+        return self.outcome not in {"undone", "failed", "stopped"} or (
+            self.outcome == "failed"
+            and self.source == "lossless_audio_repair"
+            and self.undo_operation is not None
+        )
+
     def matches(self, query: str) -> bool:
         words = [word for word in query.casefold().split() if word]
         haystack = f"{self.title} {self.detail} {self.search_text}".casefold()
@@ -380,6 +424,8 @@ class ActivityDetail:
 # and the existing Undo of one file of each, by the write's ``write_kind`` (leveling) or not.
 FORMAT_CONVERSION_JOURNAL: Final = "format_conversion"
 LEVELING_UNDO_OPERATION: Final = "library.leveling.undo"
+# 0.9.1: the key of a trim of several songs begins with this, and its journal run follows.
+TRIM_RUN_PREFIX: Final = "audio_trim"
 CONVERSION_UNDO_OPERATION: Final = "library.convert_formats.undo"
 # The journal states their Undo accepts (``FormatConversionTransactions.undo``), and the outcome
 # key of a leveling album write still waiting for its recovery (refused until it is settled).
@@ -447,7 +493,8 @@ def _format_conversion_detail(
         )
     except Exception:  # an older database without the journal, or a moved file
         return ActivityDetail(entry.key, entry.tracks, ())
-    items.sort(key=lambda found: found.started_at)
+    # Files that started in the same moment stand in the order of their names.
+    items.sort(key=lambda found: (found.started_at, found.scope))
     undo_items = tuple(
         chunk
         for found in items
@@ -547,6 +594,8 @@ def read_activity_detail(
 
     if entry.journal == FORMAT_CONVERSION_JOURNAL:
         return _format_conversion_detail(session_factory, entry)
+    if entry.key.startswith(f"{TRIM_RUN_PREFIX}:"):
+        return _trim_run_detail(session_factory, entry)
     if entry.journal in {"plex_nfo", "artist_image", "album_cover_file"}:
         if entry.journal == "album_cover_file":
             store = album_cover_store(session_factory)
@@ -1417,6 +1466,7 @@ _STANDALONE_SOURCES: Final[
     "conversion": _tool_rows,
     "audio_repair": _tool_rows,
     "lossless_repair": _tool_rows,
+    TRIM_RUN_PREFIX: _tool_rows,
     "format_conversion": _tool_rows,
     "plex_artist": _tool_rows,
     "plex_album": _tool_rows,
@@ -1957,6 +2007,7 @@ def clear_fact_cache() -> None:
     with _FACT_CACHE_LOCK:
         _FACT_CACHE.clear()
         _PATH_CACHE.clear()
+        _TRIM_CACHE.clear()
 
 
 def _fact_cache(session: Session) -> dict[str, FileWriteFacts]:
@@ -3538,27 +3589,78 @@ def _tool_entries(
 
 def _lossless_repair_entries(session_factory: sessionmaker[Session]) -> list[ActivityEntry]:
     """0.8.x (part D): one row per duration header repair, FLAC repair or backup-copy audio,
-    with Undo while the repaired file is in place."""
+    with Undo while the repaired file is in place. 0.9.1: a conversion of MPEG Layer II and a
+    repair of a wrapped MP3 have a row while they are not finished, and a trim of several songs is
+    one row (``_trim_run_entry``): ``TOOL_JOURNAL_LIMIT`` trims, beside as many other repairs."""
 
-    from beatneat.db.media_repair_journal import AUDIO_REPAIR_SPEC
+    from beatneat.application.audio_trim import KIND
+    from beatneat.db.media_repair_journal import (
+        AUDIO_REPAIR_SPEC,
+        MP2_CONTAINER_SPEC,
+        RIFF_MP3_REPAIR_SPEC,
+    )
     from beatneat.db.plex_repair_journal import RepairJournal
+    from beatneat.db.trim_runs import recent_repairs
 
-    rows: list[ActivityEntry] = []
-    journal = RepairJournal(session_factory, AUDIO_REPAIR_SPEC)
-    for item in journal.list_recent(limit=TOOL_JOURNAL_LIMIT):
+    rows = [
+        _unfinished_repair(item, title)
+        for spec, title in (
+            (MP2_CONTAINER_SPEC, "Conversion of MPEG Layer II audio"),
+            (RIFF_MP3_REPAIR_SPEC, "Repair of a wrapped MP3"),
+        )
+        for item in RepairJournal(session_factory, spec).head_entries(
+            _UNFINISHED_REPAIR, limit=TOOL_JOURNAL_LIMIT
+        )
+    ]
+    with session_factory() as session:
+        trims, single = recent_repairs(session, kind=KIND, limit=TOOL_JOURNAL_LIMIT)
+        found = _trim_rows(session, trims)
+    rows.extend(row for row in found if not isinstance(row, str))
+    single.extend(entry_id for entry_id in found if isinstance(entry_id, str))
+    for item in RepairJournal(session_factory, AUDIO_REPAIR_SPEC).entries(single):
         kind = str(item.started.get("kind") or "duration_header")
         done_title, undone_title, stopped_title = _LOSSLESS_REPAIR_TITLES.get(
             kind, _LOSSLESS_REPAIR_TITLES["duration_header"]
         )
-        undone = item.state == "UNDONE"
-        failed = item.state in {"FAILED", "UNDO_FAILED"}
-        repaired = item.state == "REPAIRED"
+        plan = item.started.get("plan")
+        notes: list[str] = []
+        if kind == "duration_header" and isinstance(plan, Mapping):
+            titles = _MANUAL_MP3_TITLES.get(str(plan.get("manual_repair")))
+            if titles:
+                done_title, undone_title, stopped_title = titles
+                if plan.get("length_evidence") == "unknown":
+                    notes.append("May be missing audio.")
+                if isinstance(damage := plan.get("damage"), list):
+                    notes.extend(
+                        _bounded(hit["message"])
+                        for hit in damage
+                        if isinstance(hit, Mapping) and isinstance(hit.get("message"), str)
+                    )
+        # 0.9.1: done, but the Library could not follow yet, and the row says so.
+        behind = bool(item.outcome.get("library_behind"))
+        if behind:
+            notes.append(str(item.outcome.get("problem")))
+        undone = item.state == "UNDONE" or (behind and item.state == "UNDO_FAILED")
+        failed = item.state in {"FAILED", "UNDO_FAILED"} and not undone
+        repaired = item.state == "REPAIRED" or (behind and item.state == "ORIGINAL_RECOVERED")
         # 0.8.64: an original kept in recovery (the repaired file could not take the name, or
         # the repair stopped after the move) says why in full, and offers the Undo that puts it
         # back once the name is free.
-        kept = item.state == "ORIGINAL_RECOVERED"
+        kept = item.state == "ORIGINAL_RECOVERED" and not behind
+        # 0.9.1: an Undo that was refused (the song's tags changed since) can be asked again once
+        # its reason is gone.
+        again = item.state == "UNDO_FAILED" and not behind
+        if item.state in {"STARTED", "STAGED"}:
+            rows.append(_unfinished_repair(item, stopped_title.removesuffix(" stopped")))
+            continue
         name = _file_name(item.scope) or item.scope
-        said = _bounded(item.message) if kept else _sentence(item.message)
+        said = (
+            not_finished(item.message, item.outcome) if kept or again else _sentence(item.message)
+        )
+        if notes:
+            if said and not said.endswith((".", "!", "?", "…")):
+                said += "."
+            said = " ".join([said, *notes])
         rows.append(
             ActivityEntry(
                 key=f"lossless_repair:{item.entry_id}",
@@ -3575,13 +3677,223 @@ def _lossless_repair_entries(session_factory: sessionmaker[Session]) -> list[Act
                 source="lossless_audio_repair",
                 search_text=" ".join(_folder_words(item.scope)).casefold(),
                 undo_operation=(
-                    TOOL_UNDO_OPERATIONS["lossless_audio_repair"] if repaired or kept else None
+                    TOOL_UNDO_OPERATIONS["lossless_audio_repair"]
+                    if repaired or kept or again
+                    else None
                 ),
-                undo_operation_id=item.entry_id if repaired or kept else None,
+                undo_operation_id=item.entry_id if repaired or kept or again else None,
                 tracks=(ActivityTrack(name, said, item.scope),),
             )
         )
     return rows
+
+
+# How many songs of a trim a row names with their own words.
+_NAMED_SONGS: Final = 3
+
+
+def _trim_order(songs: Sequence[TrimmedSong]) -> list[tuple[TrimmedSong, Stands, str]]:
+    """The songs of a trim, how each stands and what is to be said about it. The ones an Undo of the
+    whole trim takes come first: those that are open, those with a Library that is behind or an Undo
+    that was refused, and the others. Then those that were left alone or are undone."""
+
+    from beatneat.automation.repair_owners import how_it_stands, looked_at_again
+
+    def placed(song: TrimmedSong) -> tuple[int, TrimmedSong, Stands, str]:
+        stands = how_it_stands(song.state, song.outcome)
+        place = {"open": 0, "repaired": 3, "failed": 4, "back": 5}[stands]
+        if stands == "failed":
+            return place, song, stands, _bounded(song.message)
+        if looked_at_again(song.state, song.outcome) or song.state == "UNDO_FAILED":
+            if stands == "repaired":
+                place = 1 if song.outcome.get("library_behind") else 2
+            return place, song, stands, not_finished(song.message, song.outcome)
+        return place, song, stands, ""
+
+    ordered = sorted((placed(song) for song in songs), key=lambda found: found[0])
+    return [(song, stands, words) for _place, song, stands, words in ordered]
+
+
+def _trim_rows(session: Session, runs: Sequence[TrimRun]) -> list[ActivityEntry | str]:
+    """The row of each of these trims, read again only when its run has a new event; a trim of one
+    song is its entry's id."""
+
+    from beatneat.db.trim_runs import trimmed_songs
+
+    with _FACT_CACHE_LOCK:
+        known = dict(_TRIM_CACHE.get(session.get_bind(), {}))
+    changed = [run for run in runs if known.get(run.run_id, (0, ""))[0] != run.newest]
+    songs = trimmed_songs(session, [run.run_id for run in changed])
+    for run in changed:
+        mine = songs[run.run_id]
+        known[run.run_id] = (
+            run.newest,
+            mine[0].entry_id if len(mine) == 1 else _trim_run_entry(run, mine),
+        )
+    kept = {run.run_id: known[run.run_id] for run in runs}
+    with _FACT_CACHE_LOCK:
+        _TRIM_CACHE[session.get_bind()] = kept
+    return [row for _newest, row in kept.values()]
+
+
+def _trim_run_entry(run: TrimRun, songs: Sequence[TrimmedSong]) -> ActivityEntry:
+    """0.9.1: a trim of several songs, with one Undo for all that are still trimmed or open. Its
+    details (``_trim_run_detail``) have each song with its own Undo."""
+
+    ordered = _trim_order(songs)
+    count = Counter(stands for _song, stands, _words in ordered)
+    trimmed, back, still_open, failed = (
+        count[stands] for stands in ("repaired", "back", "open", "failed")
+    )
+    everything = plural(len(songs), "song")
+    outcome: RowOutcome = "done"
+    if trimmed:
+        title = f"Trimmed {everything}"
+        if trimmed < len(songs):
+            title = f"Trimmed {trimmed:,} of {everything}"
+    elif still_open:
+        title, outcome = f"Trim of {everything} is not finished", "failed"
+    elif back:
+        title, outcome = f"Undid the trim of {plural(back, 'song')}", "undone"
+    else:
+        title, outcome = f"Trim of {everything} stopped", "failed"
+    if trimmed or still_open:
+        title += f" · {back:,} undone" if back else ""
+        title += f" · {still_open:,} not finished" if still_open and trimmed else ""
+    noted = [
+        f"{_file_name(song.path) or song.path}: {words}"
+        for song, stands, words in ordered
+        if words and stands != "failed"
+    ]
+    parts = [words.rstrip(".") for words in noted[:_NAMED_SONGS]]
+    if len(noted) > _NAMED_SONGS:
+        parts.append(f"{len(noted) - _NAMED_SONGS:,} more inside")
+    folders = list(
+        dict.fromkeys(
+            (_folder_words(song.path)[-2:-1] or [_file_name(song.path) or song.path])[0]
+            for song in songs
+        )
+    )
+    parts.append(
+        folders[0] + (f" and {plural(len(folders) - 1, 'more folder')}" if len(folders) > 1 else "")
+    )
+    if failed:
+        stayed = "stayed as it was" if failed == 1 else "stayed as they were"
+        why = next(words for _song, stands, words in ordered if stands == "failed")
+        parts.append(f"{plural(failed, 'song')} {stayed}: {why}".rstrip("."))
+    if trimmed:
+        parts.append("originals kept in the backup folder")
+    undoable = trimmed + still_open
+    stopped = outcome == "failed" or bool(still_open)
+    names = {"repaired": "trimmed", "back": "the original is back"}
+    return ActivityEntry(
+        key=f"{TRIM_RUN_PREFIX}:{run.run_id}",
+        kind="stopped" if stopped else "tool",
+        filters=("tools", "file_changes") if trimmed or back else ("tools",),
+        title=title,
+        detail=" · ".join(parts),
+        at=max(song.at for song in songs),
+        first_at=run.began_at,
+        outcome=outcome,
+        journal="lossless_audio_repair",
+        operation_ids=tuple(song.entry_id for song in songs),
+        count=undoable or back or len(songs),
+        writes_files=bool(trimmed or back),
+        source="lossless_audio_repair",
+        search_text=" ".join(
+            dict.fromkeys(word for song in songs for word in _folder_words(song.path))
+        ).casefold(),
+        undo_operation=TOOL_UNDO_OPERATIONS["audio_trim_run"] if undoable else None,
+        undo_operation_id=run.run_id if undoable else None,
+        tracks=tuple(
+            ActivityTrack(
+                _file_name(song.path) or song.path, words or names.get(stands, ""), song.path
+            )
+            for song, stands, words in ordered[:CHANGE_TRACK_LIMIT]
+        ),
+    )
+
+
+def _trim_run_detail(
+    session_factory: sessionmaker[Session], entry: ActivityEntry
+) -> ActivityDetail:
+    """0.9.1: the songs of a trim. The ones with something to be known come first, with their
+    words; then each with its own Undo, which is the single repair's."""
+
+    from beatneat.db.trim_runs import trimmed_songs
+
+    run = entry.key.partition(":")[2]
+    with session_factory() as session:
+        songs = trimmed_songs(session, [run])[run]
+    ordered = _trim_order(songs)
+    place = {song.entry_id: number for number, song in enumerate(songs)}
+    # A song that is undone keeps its place among the ones nothing is said about.
+    ordered.sort(key=lambda found: -1 if found[2] else place[found[0].entry_id])
+    return ActivityDetail(
+        entry.key,
+        tuple(
+            ActivityTrack(_file_name(song.path) or song.path, words, song.path)
+            for song, _stands, words in ordered
+            if words
+        ),
+        (),
+        undo_items=tuple(
+            ActivityChunk(
+                song.entry_id,
+                1,
+                TOOL_UNDO_OPERATIONS["lossless_audio_repair"],
+                undone=stands == "back",
+                title=_file_name(song.path) or song.path,
+            )
+            for song, stands, _words in ordered
+            if stands != "failed"
+        ),
+    )
+
+
+_UNFINISHED_REPAIR: Final = ("STARTED", "STAGED", "ORIGINAL_RECOVERED", "UNDO_FAILED")
+
+
+def not_finished(message: str, outcome: Mapping[str, Any]) -> str:
+    """0.9.1: why a repair or its Undo is still open, with the place of the backup copy, or what
+    happens next. Tools > Trim song starts and ends has the same words (``ui/audio_trim_work``)."""
+
+    if outcome.get("problem"):
+        return _bounded(message, 800)
+    return (
+        "Not finished. If no BeatNeat program is working on it now, each start looks at it again."
+    )
+
+
+def _unfinished_repair(item: JournalEntry, what: str) -> ActivityEntry:
+    """0.9.1: a repair that a program is working on now, or that stopped, or whose Undo did."""
+
+    name = _file_name(item.scope) or item.scope
+    said = not_finished(item.message, item.outcome)
+    undo = item.state == "UNDO_FAILED"
+    return ActivityEntry(
+        key=f"lossless_repair:{item.entry_id}",
+        kind="stopped",
+        filters=("tools",),
+        title=what
+        + (
+            ": the Library is not up to date"
+            if item.outcome.get("library_behind")
+            else ": the Undo stopped"
+            if undo
+            else " is not finished"
+        ),
+        detail=f"{name} · {said}",
+        at=_aware(item.updated_at),
+        first_at=_aware(item.started_at),
+        outcome="failed",
+        journal="lossless_audio_repair",
+        operation_ids=(item.entry_id,),
+        writes_files=False,
+        source="lossless_audio_repair",
+        search_text=" ".join(_folder_words(item.scope)).casefold(),
+        tracks=(ActivityTrack(name, said, item.scope),),
+    )
 
 
 # 0.8.59: a format conversion's target format, by the target file's extension.
@@ -3612,7 +3924,7 @@ def _format_conversion_entries(session_factory: sessionmaker[Session]) -> list[A
     files undone since says how many."""
 
     from beatneat.db.format_conversion_repository import FORMAT_CONVERSION_SPEC
-    from beatneat.db.plex_repair_journal import JournalEntry, RepairJournal
+    from beatneat.db.plex_repair_journal import RepairJournal
 
     try:
         items = RepairJournal(session_factory, FORMAT_CONVERSION_SPEC).list_recent(

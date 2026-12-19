@@ -206,7 +206,7 @@ def test_downgrade_holds_until_copied_images_are_undone(
     )
     config = Config()
     config.set_main_option("script_location", str(migration_scripts().dir))
-    config.set_main_option("sqlalchemy.url", str(service.engine.url))
+    config.set_main_option("sqlalchemy.url", str(service.engine.url).replace("%", "%%"))
     with pytest.raises(RuntimeError, match="undo committed copies"):
         command.downgrade(config, "0111_audio_leveling")
     assert (directory / "Folder.png").exists() and (sibling.parent / "Folder.png").exists()

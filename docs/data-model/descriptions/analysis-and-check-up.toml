@@ -1,7 +1,7 @@
 [area]
 title = "Audio analysis and check-up"
 order = 80
-summary = "What the read-only analyses measured in the files (full decode checks, audio origin, embedded covers, mood, tempo and key) and the counters that keep the Library check-up current."
+summary = "What the read-only analyses measured in the files (full decode checks, audio origin, the starts and ends of songs, embedded covers, mood, tempo and key) and the counters that keep the Library check-up current."
 introduction = """
 These tables hold measurements taken from the files themselves. Each result is tied to the file it was measured on by the file's size and modification time (and for mood, the SHA-256 of its bytes), so a file written since then counts as changed, never as checked. None of them is a write authority: they feed Review's damaged sources, Home's health, Analytics, the Albums view, duplicate ranking and playlists.
 
@@ -16,6 +16,16 @@ label = "same path"
 [[area.links]]
 parent = "inventory_records"
 child = "lossy_origin_results"
+label = "same path"
+
+[[area.links]]
+parent = "inventory_records"
+child = "audio_trim_scans"
+label = "same path"
+
+[[area.links]]
+parent = "audio_trim_scans"
+child = "audio_trim_findings"
 label = "same path"
 
 [[area.links]]
@@ -66,7 +76,7 @@ normalized_path = "The file's normalized path, as the inventory's: the key that 
 path = 'The path of the file as it was verified, for example `D:\Music\Artist\Album\01 Title.flac`.'
 size_bytes = "The file's size in bytes when it was verified."
 modified_time_ns = "The file's modification time when it was verified, in nanoseconds since 1970 (UTC)."
-verify_version = "The version of the check that measured it. A newer version makes older results not current."
+verify_version = "The version of the check that measured it. Compatible earlier results stay current. The version helps select files that need another measurement."
 status = "The verdict: `verified` (nothing found), `attention` (worth a look), `damaged`, `undecodable` (ffmpeg could not decode it) or `decoder_missing` (a file an earlier release checked without ffmpeg: no result, and not stored any more)."
 rules = "The sensitivity the verdict was judged under: `strict`, `standard` or `lenient` (**Full decode check: sensitivity**)."
 header_wrong = "True when the integrity audit found the file's header gives a wrong length, so a decode shorter than the header is the header's fault and only worth a look."
@@ -131,6 +141,91 @@ analysis_seconds = "How long the analysis took, in seconds."
 "decoded.decode_errors" = "Errors the decoder reported during the analysis."
 "decoded.md5_ok" = "For FLAC, whether the decoded samples match the stored MD5."
 "decoded.spectrum_db" = "The measured spectrum, in decibels per band."
+
+[tables.audio_trim_scans]
+purpose = """
+One row per Library file that **Trim song starts and ends** has read: what its first and last part sound like. It holds measurements only, so a changed setting judges again without reading the file.
+"""
+details = [
+  "A row is current only while the file's size and modification time and the measurement version are the recorded ones; it is stored only while the file still matches its Library row.",
+  "The quick look at both ends is kept for every file. The complete decode that gives exact places is kept only for files that had something at an end.",
+]
+written_by = ["audio-checks"]
+read_by = ["audio-checks"]
+retention = "Replaced when the file is read again. A row whose file changed or left the Library is no longer current and is ignored; it is not removed."
+
+[tables.audio_trim_scans.columns]
+normalized_path = "The file's normalized path, as the inventory's: the key that joins a row to its Library track."
+size_bytes = "The file's size in bytes when it was read."
+modified_time_ns = "The file's modification time when it was read, in nanoseconds since 1970 (UTC)."
+scan_version = "The version of the measurement. A newer version reads every file again."
+state = "`read`; `unreadable` when the decoder could not read the file cleanly; `failed` when the last read went wrong for a reason that may have passed. A failed row holds no measurement and is never used."
+edges_document = "The quick look at both ends, as a JSON object."
+exact_document = "The complete decode, as a JSON object; empty until a file needs one."
+scanned_at = "When it was measured (UTC, ISO 8601)."
+
+[tables.audio_trim_scans.documents.edges_document]
+song_db = "The level of the music itself, in dBFS; empty for a silent file."
+"start.quiet" = "The digital and the near silence at the start: its seconds, its noise floor and the clicks in it."
+"start.edge_db" = "The level of the first tenth of a second, in dBFS."
+"start.pauses" = "Short pauses near the start, as pairs of seconds."
+"end.quiet" = "The same for the end."
+"end.edge_db" = "The level of the last tenth of a second, in dBFS."
+"end.pauses" = "Short pauses near the end, in seconds from the end."
+
+[tables.audio_trim_scans.documents.exact_document]
+asked = "What the measurement was for: silence, the pauses near the ends, or another copy with its file, size and time."
+sample_rate = "The decoded sample rate in hertz."
+total_samples = "How many samples a gapless decoder plays."
+start = "The silence at the start, counted on the whole file."
+end = "The silence at the end, counted on the whole file."
+identity = "The identity of the decoded audio: its rate, channels, length and a hash of its samples."
+edges = "Both ends against the other copy or the pauses: how much the file has that the song has not, where the other song ends, how long the two overlap, and how differently they sound."
+match = "How well the file and the other copy agree, from 0 to 1."
+copy_seconds = "The length of the other copy in seconds."
+
+[tables.audio_trim_findings]
+purpose = """
+At most one proposal per Library file from **Trim song starts and ends**: where the kept part of the song begins and ends, why, how certain that is, and what became of the proposal. It proposes; only the separately confirmed trim changes a file.
+"""
+details = [
+  "A finding is offered only while the file's size and modification time are the recorded ones. A file that changed since and is now as long as the cut would have left it counts as trimmed.",
+  "A finding that rests on another copy is offered only while the Library still has that copy.",
+  "A dismissed finding stays dismissed for the same audio, whatever the settings are later and whatever the file is called: the row moves with a renamed file.",
+  "With another copy in the Library the cut is made only when a person asks for it: the two are compared first.",
+  "Only silence is ever `sure` or `likely`. A finding with another song in it, or with another copy to compare, is always `check`, and the table refuses anything else.",
+]
+written_by = ["audio-checks"]
+read_by = ["audio-checks"]
+retention = "Replaced when the file is judged again; a new finding goes when nothing is proposed for its file any more. Others stay."
+
+[tables.audio_trim_findings.columns]
+id = "Primary key."
+normalized_path = "The file's normalized path, as the inventory's; one finding per file."
+path = "The file's path as the Library shows it."
+size_bytes = "The file's size in bytes when it was measured."
+modified_time_ns = "The file's modification time when it was measured, in nanoseconds since 1970 (UTC)."
+sample_rate = "The decoded sample rate in hertz."
+total_samples = "How many samples the file plays."
+keep_from = "The first sample that is kept; 0 keeps the start."
+keep_to = "The first sample after the kept part; the total keeps the end."
+start_reason = "Why the start would be cut: `silence` or `previous_song`; empty when it stays."
+end_reason = "Why the end would be cut: `silence` or `next_song`; empty when it stays."
+confidence = "`sure` (exact silence), `likely` (near silence) or `check` (check it yourself; always for another song)."
+offer = "`trim`; `compare` when another copy differs and nothing proves which one is complete, or, without a cut, when nothing may be cut."
+copy_path = "The other copy the file was lined up with; empty when the offer is `trim`."
+copy_normalized_path = "The other copy's normalized path, as the inventory's."
+audio_identity = "The identity of the decoded audio the finding is about."
+evidence_document = "The reasons in plain words and the numbers behind them, as a JSON object."
+state = "`new`, `dismissed` or `trimmed`."
+found_at = "When the file was judged (UTC, ISO 8601)."
+state_changed_at = "When the state last changed (UTC, ISO 8601)."
+
+[tables.audio_trim_findings.documents.evidence_document]
+reasons = "Why the cut is proposed, or why the two copies should be compared, one plain sentence each."
+overlap_start_seconds = "How many seconds of the song's own start lie under the song before it."
+overlap_end_seconds = "How many seconds of the song's own ending lie under the next song."
+recording_seconds = "The length MusicBrainz gives for the recording."
 
 [tables.cover_facts]
 purpose = """

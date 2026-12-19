@@ -614,8 +614,9 @@ exits, check Activity for writes that finished and preview the remaining tracks 
 
 `automation runs submit` sends both preview and batch execution to the same running API
 server. The preview's `result.confirmation_id` is the value that goes in each album's batch
-entry. Separate one-shot `automation call` commands start separate services and cannot
-transfer these held cover confirmations.
+entry. [Terminal calls](servers-clients-and-runs.md#terminal-calls) also send both steps
+to the local API server that holds writing. Without that server, separate terminal commands
+cannot share held cover confirmations.
 
 ```sh
 beatneat automation runs submit artwork.cover_only.preview --input-file album.json --wait 120
@@ -955,8 +956,8 @@ changed since is read again; nothing else is.
   once (`run.run_id`); a paused read is resumed instead, and while one runs it is returned
   (`already_running`). `operations.runs.pause`, `operations.runs.resume` and `operations.runs.get`
   work on it like on any run (it stops between files; a resume selects the files still missing);
-  `library.cover_facts.cancel` cancels every active read. A one-shot terminal call runs it to its
-  end before returning.
+  `library.cover_facts.cancel` cancels every active read. Without a server, a terminal call
+  runs it to its end before returning.
 - **Status.** `library.cover_facts.status`: `coverage` (`tracks_with_facts` of `tracks_in_scope`,
   `last_read_at` in UTC), the stored rows by status and source, `running`, `paused`, the active
   runs with their progress, the last finished run and the `workers` a read uses.

@@ -183,9 +183,7 @@ def test_the_migration_fills_only_current_completed_settled_research(
             snapshots = dict(
                 session.execute(
                     sa.select(IdentificationRunModel.id, IdentificationRunModel.settled_values_json)
-                )
-                .tuples()
-                .all()
+                ).all()
             )
         assert snapshots[old_id] is None
         assert snapshots[pending_id] is None

@@ -80,18 +80,22 @@ Review decisions.
 Provider credentials are never stored as plaintext settings.
 
 - **References, not secrets.** Settings store keyring reference strings of the form
-  `keyring:mp3-cleaner/<provider>` (for example `keyring:mp3-cleaner/acoustid` or
-  `keyring:mp3-cleaner/discogs`). The secret lives in Windows Credential Manager, and the secure
+  `keyring:beatneat/<provider>` (for example `keyring:beatneat/acoustid` or
+  `keyring:beatneat/discogs`). The secret lives in Windows Credential Manager, and the secure
   resolver obtains it only for an explicit online provider operation. Portable settings profiles
   exclude the references.
+- **Two entries for an earlier key.** BeatNeat 0.9.0 and earlier saved keys under the app's former
+  name, `mp3-cleaner`. BeatNeat copies such a key to its own name on this computer and leaves the
+  earlier entry for going back. Removing the key in BeatNeat removes both
+  ([Where your keys are kept](user-guide/providers-and-accounts.md#where-your-keys-are-kept)).
 - **Never in output.** `.env` files, keyring contents, tokens and secret values must never appear in
   logs, packages, Graphify output or support reports.
 - **The Plex token.** Plex settings persist only an OS-keyring reference. The raw token is resolved
   for an explicit connection and sent in the `X-Plex-Token` request header. It is never placed in a
   URL, a profile, an automation payload, a History message or a status response, and raw
   `plex_token` setting updates are rejected.
-- **The Assistant's keys** (`keyring:mp3-cleaner/assistant-claude` and
-  `keyring:mp3-cleaner/assistant-openai-compatible`) are stored with **Store key…** in Windows
+- **The Assistant's keys** (`keyring:beatneat/assistant-claude` and
+  `keyring:beatneat/assistant-openai-compatible`) are stored with **Store key…** in Windows
   Credential Manager and are not settings at all: no setting holds them or their reference. A key
   is read only on the background thread that sends a question, sent only to its provider (Claude's
   in the `x-api-key` header to `api.anthropic.com`, an OpenAI-compatible endpoint's as
@@ -104,7 +108,7 @@ Provider credentials are never stored as plaintext settings.
   before offering it as local. A remote model or an unreadable reply rules it out. Closing the
   guide discards the typed key. Test and credential errors show instructions without quoting a
   service or credential store's response.
-- **The GitHub token** for update checks (`keyring:mp3-cleaner/github`) is optional: GitHub answers
+- **The GitHub token** for update checks (`keyring:beatneat/github`) is optional: GitHub answers
   anonymous checks for a public repository, and a token is needed only when GitHub does not show
   the repository to an anonymous client. It follows the same rule:
   - settings hold only the reference, and the token lives in Windows Credential Manager;

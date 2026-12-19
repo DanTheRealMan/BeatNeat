@@ -286,7 +286,7 @@ file. See [Plex](data-safety/plex.md).
 ### The synthetic UAT sandbox
 
 The explicit developer `seed-uat` command is separate from normal application state. It creates only
-a new absolute `mp3-cleaner-uat-` sandbox, one generated synthetic fixture, deterministic offline
+a new absolute `beatneat-uat-` sandbox, one generated synthetic fixture, deterministic offline
 provider evidence and an exact evidence marker. It records a Review proposal but deliberately
 creates no Review approval, execution snapshot or transaction event. `launch-uat` requires that
 completed marker and uses only the sandbox's versioned application paths.
@@ -777,11 +777,19 @@ album (Apply, Bulk Apply, Full Auto) also manages these frames, for that file on
 
 ## The writer lease, drain and readiness
 
+- Keep the database on one computer because a second computer cannot check whether a writer
+  is still alive and may start recovery after 90 seconds without a heartbeat.
+- When a local writer stops answering, the read-only chip and `system.activity` show its name,
+  process number and last response. Wait for it to respond, especially after sleep. Closing
+  that program frees writing. BeatNeat never ends it for you.
+- A [terminal call](automation/servers-clients-and-runs.md#terminal-calls) that changes files or
+  the library holds the same lease or sends the operation once to its verified local API writer.
+  If neither is possible it stops before starting the operation. Reading can continue.
 - A server writes only while it holds the writer lease **and** its startup recovery has finished.
   Recovery runs whenever the lease is taken (also late). While it runs, every write statement
   outside the recovery's own thread and every new write operation is refused (HTTP 503
-  `writer_recovering`), as is any write while another process holds the lease
-  (`writer_lease_unavailable`).
+  `writer_recovering`). The same refusal applies while a local writer has stopped answering.
+  A second writer beside an active one gets `writer_lease_unavailable`.
 - The desktop is a lease holder too. It runs its startup recovery only while it holds the lease
   (taken at start when free). With another live holder it opens read-only: every database write is
   refused by the guard before it runs, and the three changes that touch files before any database
@@ -1066,7 +1074,7 @@ default). Why it is safe:
   drop the locks the other holds and corrupt the database. A change of `sqlite_library` is therefore
   saved for the next start, never applied to a running process.
 - **The file format is the same.** SQLite's database and WAL formats have been stable since SQLite
-  3.7.0. The bundled pysqlite3 0.6.1 (SQLite 3.53.4) and Python's own library (3.49.1 on Windows,
+  3.7.0. The bundled pysqlite3 0.6.2 (SQLite 3.54.1) and Python's own library (3.49.1 on Windows,
   3.37.2 on the Linux runners, the supported minimum) read each other's files. The tests prove it
   both ways with a WAL left un-checkpointed by a process that exits without closing
   (`tests/unit/db/test_v0795_sqlite_library.py`). No migration uses syntax newer than 3.37.2 (the
@@ -1119,7 +1127,7 @@ enforces its transitions. Plex journals are written before the request to Plex.
 | `rename_user_data_events` | Plex user data of renamed files | `STARTED > MOVED \| ABANDONED`; `MOVED > CARRIED \| PARTIAL \| FAILED \| NOT_NEEDED` (`FAILED` retried); `CARRIED`/`PARTIAL > UNDONE \| UNDO_FAILED` (`db/plex_repair_journal.RENAME_USER_DATA_SPEC`) | `0088_rename_user_data_carries`; nothing backfilled; the downgrade refuses a journal that holds entries and drops an empty one |
 | `plex_poster_repair_events` | Plex poster repairs | `STARTED > REPAIRED \| UNVERIFIED \| FAILED`, then `UNDONE` or `UNDO_FAILED` (`db/plex_repair_journal.PLEX_POSTER_REPAIR_SPEC`) | `0081_poster_riff_repairs`; the downgrade refuses to discard entries |
 | `riff_mp3_repair_events` | RIFF-wrapped MP3 remuxes | `STARTED > STAGED > ORIGINAL_RECOVERED > REPAIRED`, or `FAILED`; then `UNDONE` or `UNDO_FAILED` (`db/media_repair_journal.RIFF_MP3_REPAIR_SPEC`) | `0081_poster_riff_repairs` |
-| `audio_repair_events` | duration header repairs, FLAC repairs, audio from backup copies (the kind in the first event) | the RIFF repair's states (`db/media_repair_journal.AUDIO_REPAIR_SPEC`) | `0089_audio_repair_journal`; nothing backfilled; the downgrade refuses a journal that holds entries and drops an empty one |
+| `audio_repair_events` | duration header repairs, FLAC repairs, audio from backup copies, MP4 container repairs, trims of a song's start and end (the kind in the first event) | the RIFF repair's states (`db/media_repair_journal.AUDIO_REPAIR_SPEC`) | `0089_audio_repair_journal`; nothing backfilled; the downgrade refuses a journal that holds entries and drops an empty one |
 
 Derived tables and indexes (no history):
 

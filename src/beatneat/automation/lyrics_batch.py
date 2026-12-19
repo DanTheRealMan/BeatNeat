@@ -350,7 +350,7 @@ class LyricsBatchOperations:
             return None, True
 
     def _create_checkpoint(
-        self, lookup_id: str, query: Select[tuple[int, str, int, int]], retention: timedelta
+        self, lookup_id: str, query: Select[int, str, int, int], retention: timedelta
     ) -> None:
         def create() -> None:
             with self.sessions.begin() as session:
@@ -448,7 +448,7 @@ class LyricsBatchOperations:
 
 def _scope_query(
     scope: LyricsBatchScope, roots: tuple[ScanRoot, ...]
-) -> Select[tuple[int, str, int, int]]:
+) -> Select[int, str, int, int]:
     model = InventoryRecordModel
     query = select(model.id, model.path, model.size_bytes, model.modified_time_ns).where(
         *scope_expressions(

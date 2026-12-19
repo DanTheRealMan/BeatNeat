@@ -3039,7 +3039,9 @@ class MainWindow(QMainWindow):
         )
         if stop_look_alikes is not None:
             stop_look_alikes.setEnabled(active)
-        if getattr(self, "_playback_surface", "library") == "duplicates":
+        if getattr(self, "_playback_surface", "library") == "trim":
+            self.tools_workspace.show_trim_playback(message, active)
+        elif getattr(self, "_playback_surface", "library") == "duplicates":
             self.look_alikes_controller.set_duplicate_operation_status(message)
             if self.lazy_pages.is_built(Workspace.DUPLICATES):
                 self.duplicates_workspace.set_playback(message, active)
@@ -3292,11 +3294,12 @@ class MainWindow(QMainWindow):
         for row in rows:
             path_item = self.scope_model.item(row, 0)
             recursion_item = self.scope_model.item(row, 1)
-            path = Path(path_item.text())
+            path = self.scan_controller.scope_path(path_item)
             if path_item.data(Qt.ItemDataRole.UserRole) == "file":
                 files.append(path)
             else:
-                roots.append(ScanRoot(path, recursive=recursion_item.text() == "Recursive"))
+                recursive = recursion_item.data(Qt.ItemDataRole.UserRole) is True
+                roots.append(ScanRoot(path, recursive=recursive))
         return roots, tuple(files)
 
     # The window's public interface: thin delegates to its controllers (app.py, the shell,

@@ -89,7 +89,7 @@ def test_the_queue_flags_the_same_fields_as_the_card(
     label = REVIEW_FIELD_LABELS[facet]
     assert rendered.has_changes and rendered.state_word == "Approved"
     assert label in changes_text(rendered.mask, "none")
-    assert comparison_field(label, before, after)["changes"]
+    assert comparison_field(facet, before, after)["changes"]
 
 
 @pytest.mark.parametrize(
@@ -113,7 +113,7 @@ def test_release_fields_and_known_clears_match_the_queue_and_browser(
     before, after = next(
         (before, after) for name, before, after in review_field_pairs(item) if name == field
     )
-    assert comparison_field(label, before, after or "")["changes"]
+    assert comparison_field(field, before, after or "")["changes"]
 
 
 def test_the_browser_row_names_the_change_it_says_is_ready() -> None:

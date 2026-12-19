@@ -303,6 +303,8 @@ class GenreWheelView(RelationView):
     def _selection_for(self, key: str) -> RelationSelection | None:
         spoke = self._spokes.get(key)
         if spoke is not None:
+            if spoke.query is None:
+                return None
             if spoke.more:
                 return RelationSelection(
                     VIEW,

@@ -32,6 +32,7 @@ from beatneat.application.settings_profile import (
     V0863_PROFILE_FIELDS,
     V0864_PROFILE_FIELDS,
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
+    V0910_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -108,6 +109,7 @@ def test_v105_joins_every_topic_of_0862() -> None:
         - V0863_PROFILE_FIELDS
         - V0864_PROFILE_FIELDS
         - V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+        - V0910_PROFILE_FIELDS
     )
     assert set(settings_profile._V104_PORTABLE_FIELDS) == v105 - V0862_PROFILE_FIELDS
 
@@ -129,7 +131,12 @@ def _v105_document(settings: UserSettings) -> dict[str, object]:
     document["schema"] = "mp3-cleaner-settings-profile-v105"
     values = document["settings"]
     assert isinstance(values, dict)
-    for field in V0863_PROFILE_FIELDS | V0864_PROFILE_FIELDS | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS:
+    for field in (
+        V0863_PROFILE_FIELDS
+        | V0864_PROFILE_FIELDS
+        | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+        | V0910_PROFILE_FIELDS
+    ):
         values.pop(field)
     return document
 

@@ -117,7 +117,7 @@ def selected_review_playlist_basis(
     if not ids:
         return ()
     track = InventoryRecordModel
-    statement: Select[Any] = (
+    statement: Select[*tuple[Any, ...]] = (
         select(
             track.id,
             track.path,
@@ -168,7 +168,7 @@ def selected_review_playlist_basis(
         statement = statement.add_columns(
             playlist_metadata_expression(sort_field, include_low_confidence=include_low_confidence)
         )
-    return tuple(tuple(row) for row in session.execute(statement).tuples())
+    return tuple(tuple(row) for row in session.execute(statement))
 
 
 def _select_playlist_tracks(
@@ -256,12 +256,7 @@ def _select_playlist_tracks(
     if rule.metadata:
         base = base.where(*playlist_metadata_conditions(rule.metadata))
     # Separate readable and unread branches so SQLite can use their partial indexes.
-    branches: tuple[
-        Select[
-            tuple[int, str, str | None, str | None, str | None, str | None, str | None, bool, str]
-        ],
-        ...,
-    ] = (
+    branches: tuple[_PlaylistQuery, ...] = (
         (base.where(model.playlist_audio_ready == false()), base.where(_known_audio_match(rule)))
         if rule.uses_audio_facts
         else (base,)
@@ -390,9 +385,9 @@ def _count_unordered_matches(
     )
 
 
-def _with_order_facts[Row: tuple[object, ...]](
-    base: Select[Row], *, include_low_confidence: bool
-) -> Select[Any]:
+def _with_order_facts[*Columns](
+    base: Select[*Columns], *, include_low_confidence: bool
+) -> Select[*tuple[Any, ...]]:
     """Read matching tracks and their current measurements in the same SQL statement."""
     track = InventoryRecordModel
     measured = aliased(TrackMoodObservationModel)
@@ -414,9 +409,24 @@ def _with_order_facts[Row: tuple[object, ...]](
     )
 
 
-def _axis_branches[Row: tuple[object, ...]](
-    base: Select[Row], rule: PlaylistRule, include_low_confidence: bool
-) -> tuple[Select[Row], Select[Row]]:
+# Every branch has the track columns, with optional axis and ordering facts appended.
+type _PlaylistQuery = Select[
+    int,
+    str,
+    str | None,
+    str | None,
+    str | None,
+    str | None,
+    str | None,
+    bool,
+    str,
+    *tuple[Any, ...],
+]
+
+
+def _axis_branches(
+    base: _PlaylistQuery, rule: PlaylistRule, include_low_confidence: bool
+) -> tuple[_PlaylistQuery, _PlaylistQuery]:
     """Match current indexed axes and count potentially relevant missing facts separately."""
     facts = TrackMoodObservationModel
     energy_match, energy_unknown = _axis_predicates(
@@ -440,13 +450,13 @@ def _axis_branches[Row: tuple[object, ...]](
         if "Unknown" in (rule.energy, rule.valence)
         else base.where(track.id.in_(select(facts.track_id).where(energy_match, valence_match)))
     )
-    known = known.add_columns(false().label("energy_unknown"), false().label("valence_unknown"))
+    marked = known.add_columns(false().label("energy_unknown"), false().label("valence_unknown"))
     unknown = with_observations.where(
         or_(energy_match, energy_unknown),
         or_(valence_match, valence_unknown),
         or_(energy_unknown, valence_unknown),
     ).add_columns(energy_unknown.label("energy_unknown"), valence_unknown.label("valence_unknown"))
-    return known, unknown
+    return marked, unknown
 
 
 def _axis_predicates[Band: str](

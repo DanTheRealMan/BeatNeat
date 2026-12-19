@@ -49,11 +49,16 @@ map cannot place count in **Other**.
 Selecting works the same way in every view.
 
 - **Hover** a mark to see its exact numbers.
-- **Click** selects it; **Ctrl+click** (Cmd+click on a Mac) adds more; **Esc** clears.
+- **Click** selects it and shows what is known about it beside the chart. **Ctrl+click**
+  (Cmd+click on a Mac) adds more; **Esc** clears. The **Clicking a chart** setting doesn't
+  change this: it is for the other Analytics charts.
 - **Double-click** a mark, or press **Enter** on it, to open its tracks at once. This works in
   every view, also before Show tracks has counted the mark.
 - **Show N tracks** opens exactly the selected tracks in Library, with the Analytics filters.
   The count is the number Library will list.
+- A very long genre name still counts. If the full name is too long to open in Library,
+  you can still open the other genres. **Other** also keeps its count when the list of
+  genres it leaves out is too long to open.
 - While a chart is read again it is dimmed and greyed, with its table: its old marks can't be
   opened until the new chart shows.
 - If the new chart can't be read, a message with **Try again** shows above, and the old chart
@@ -262,38 +267,112 @@ A sankey of your artists' main genre family, decade by decade.
   **Try again** searches again.
 - **Compare with another artist** shows the two side by side, on one year scale. **Show one** goes
   back to one.
-- **Fingerprints.** Compare artists on the Library's 21 most common styles, or all its styles
-  if fewer. Spellings such as Synth-pop and Synth Pop count together. The styles stay in family
-  and name order as you filter or change years. A spoke shows the share of an artist's tracks
-  tagged with that style. Hover to read the name and share. A song can count on several spokes.
-  The caption gives the share with other genres or none. **Other** has no spoke.
-- Select one artist and choose **Most like the selected** to compare shapes. Likeness scales
-  the displayed shares to the same length. Matching proportions score 100%. An artist with no
-  tracks on these spokes has no score. With only one or two styles you see bars instead of a
-  shape. The table includes the family mix and top genres.
+- **Fingerprints** draws your largest artists on one wheel, so their shapes compare at a glance.
 
 Click an album, a ribbon segment, a lane's name or a song to select its tracks.
 
+### Fingerprints
+
+**The wheel.** Seven families share it, Rock at the top, then clockwise Pop, Electronic, Soul, Hip
+hop, Jazz and Folk. If your library has none of a family, its most common other family takes the
+place.
+
+- Each family has up to three spokes, its most common styles in your library. Spellings such as
+  Synth-pop and Synth Pop count together. The spokes stay the same as you filter or change years.
+- A spoke's length shows the share of the artist's tracks in that style. It follows the square
+  root of the share, on one scale for everyone: 100% reaches the rim, 25% more than halfway.
+- The pale sector behind the spokes is the whole family. It also counts songs known only by the
+  family's name, such as plain Rock. The arc outside fills with the same share.
+- The ring in the middle fills with songs of other genres or none.
+- Hover over a spoke, an arc or the ring for its exact share. A song can count on several spokes.
+
+**Find an artist, album or song** searches the whole library in the years and filters chosen. Press
+Down to go into the answers and Enter to choose one.
+
+- An artist is pinned first and selected.
+- An album gets a fingerprint of its own, from its songs.
+- A song pins its artist and outlines the spokes and family of that song.
+- Pinned cards stay when you change the sort. Remove one with its **×** button, or with Delete.
+
+**Most like** lists the five artists closest to the one selected. Choose one to select it, or sort
+the board by **Most like the selected**. In a narrow window the cards stand below the board, and
+the Selection panel names the closest three.
+
+- Likeness is how much of their genres two artists share: half by family, half by style. Styles
+  without a spoke count too.
+- A song known only by its family's name counts for the family alone. Two such artists are at most
+  half alike, and the card says when that is the case.
+- An artist with less than a fifth of their songs on the wheel has no score.
+
+**Show more artists** adds to the board. The **Table** has every artist read, with the exact shares.
+With only one or two styles in the library you see bars instead of a wheel.
+
 ## Mood & tempo
 
-- **Mood and tempo.** Tempo runs across the map. Choose **Bright or dark** or **Calm or intense**
-  for the measured mood up the side. Stronger colour shows more tracks and each dot marks the
-  centre of a genre family. The outer columns gather tempos below 40 BPM and at least 220 BPM.
-  Drag a box to see its tracks, artists, middle years, families and most frequent moods.
-- The arrow keys move one field at a time. Each step gives its tempo, mood and count. Press
-  Space to start a box, then Space or Enter to finish it. Escape cancels. Home reaches the
-  first family dot. Use Ctrl with an arrow to move between dots.
-- **Grid** groups mood tags and readings by tempo band and names the largest family in each
-  field. It opens first if the map has no numeric readings. Measure mood under **Tools > Mood**
-  to place tracks on the map.
+**Mood and tempo** is a map of your library, from slow to fast and from dark to bright. **Key
+wheel** shows which songs mix well.
+
+### The map
+
+Every track with a tempo and a measured mood has a place on the map. The stronger the shade, the
+more tracks share that place. The line above the map says how many tracks it holds.
+
+- **Across:** **Tempo** or **Energy**. Tempo runs from 70 to 170 BPM, two BPM a column. The first
+  and last column also hold the tempos beyond. Measured tempos always lie between 75 and 165 BPM;
+  only a BPM tag goes further.
+- **Up:** **Bright or dark**, or **Calm or intense**. Energy is the calm to intense reading, so
+  with Energy across the map goes by **Bright or dark**. Choosing **Calm or intense** or **Grid**
+  brings Tempo back.
+- **Dashed lines** mark where calm meets intense, or dark meets bright. The corners say what they
+  stand for, such as **Slow and dark**.
+- **Dots** mark where each family's tracks centre. Click a dot to select the family's tracks on
+  the map. Another map counts other tracks, so changing **Across** or **Up** clears the selection.
+- **Mark a style** rings the centre of one style, such as Disco. Type its name above the map.
+  Clear the box to take the ring away.
+
+The height covers the moods songs usually have. The outer rows gather the few beyond it.
+
+### The selected box
+
+Drag a box on the map. Beside it you see:
+
+- the tempos and mood of the box, and its tracks and artists
+- the years the middle half of its tracks is from, as **mostly 1977 to 1987**
+- **Families in the box**, each with its share. Choose one to select only its tracks in the box.
+  Choose it again for the whole box.
+- **Moods most often read here.** A song gets a mood word when its energy and its brightness are
+  both clear. The others count as **No clear mood**.
+
+The Selection panel adds the largest styles. **Show tracks** opens exactly those songs, so a box
+around a corner is a ready-made mix. In a narrow window the card is below the map, and the
+Selection panel names the families and moods too.
+
+**With the keyboard,** the arrow keys move one field at a time. Each step gives its tempo, mood
+and count. Press Space to start a box, then Space or Enter to finish it. Escape cancels. Home
+reaches the first family dot. Use Ctrl with an arrow to move between dots.
+
+**Grid** groups mood tags and readings by tempo band and names the largest family in each field.
+It opens first if the map has no tracks, and a line says what is missing. Measure the mood under
+**Tools > Mood** and the tempo under **Tools > BPM and key**. Tracks without a tempo show with
+**Energy** across.
+
+### The key wheel
+
 - **Key wheel.** Major keys surround their relative minors on the circle of fifths. Each ring
   goes from under 90 BPM to 90–119, 120–149 and 150 BPM or more. Choose **Key names** or
-  **Wheel numbers** such as **8A**. Select a key and tempo band to see its two adjacent keys and
-  its relative major or minor in the same band. Each line gives the key, track count and
-  reason it mixes well. Dashed outlines identify these matches. Stronger shading means more
-  tracks. The patterned chip identifies the largest family. The wheel and **Table** open the
-  same tracks, including equivalent tags such as Am and 8A. The note counts missing tempos,
-  missing keys and unreadable keys separately.
+  **Wheel numbers** such as **8A**. Stronger shading means more tracks. The patterned chip
+  identifies the largest family.
+- Select a key and tempo band to see, beside the wheel:
+  - how many tracks it has, and the key's wheel number
+  - every tempo in that key, with the selected band marked; the first and last bar also hold the
+    tempos beyond them
+  - the keys that mix well with it at the same tempo: its two neighbours and its relative major or
+    minor, each with the reason and its tracks. Choose one to select it. Dashed outlines mark
+    them on the wheel.
+- The wheel and **Table** open the same tracks, including equivalent tags such as Am and 8A. The
+  note counts missing tempos, missing keys and unreadable keys separately.
+
+### Where tempos and keys come from
 
 A track's BPM and key tags come first. When a file has no tag, the boards use the tempo and
 key measured from its audio, and the note says how many tracks that is. To measure the whole
@@ -302,24 +381,45 @@ Library a few hours each night, see
 
 ## Owned & played
 
-Owned & played compares each family's share of the tracks you own with its share of the
-plays. The signed gap is the share of plays minus the share of owned tracks, in percentage points.
-The note counts how many distinct songs you played at least once. Select one or more families to
-see the same count for those songs. A song in two selected families counts once.
+Owned & played sets what you own against what you play, in two figures side by side. In a
+narrow window the second one is below the first.
 
-Choose **Owned by original release year** or **Plays by original release year** for a map of
-the songs in the current range, grouped by the year the music first came out. A remaster from
-2011 can therefore appear under 1973. Years stay in order with gaps for years without songs.
-**No year** stands apart. Stronger shading means more tracks or plays. Move with the arrows or
-hover a field to read its year, tracks, songs played at least once and plays. Select that field in
-the chart or the table to open its songs.
+**The lines** join each family's share of the tracks you own to its share of the plays. A line
+that climbs is a family you play more than you own. Thicker lines mark the families that gain a
+percentage point or more. Small shares get extra room, so their lines can be told apart. Point at
+a line for its numbers.
+
+**When the music you play was released** has a row for each family and a field for each original
+release year. A remaster from 2011 can therefore appear under 1973.
+
+- Choose **Owned** or **Played** to shade the fields by tracks or by plays. The legend gives the
+  amounts behind each shade. They follow your library, so a few plays per year show up too.
+- **Most played** above the fields marks the shortest run of years that holds at least a third
+  of the plays.
+- A few stray early years share one field, such as **Before 1950**. **No year** stands apart.
+- Point at a field for the tracks owned, the songs played at least once, the plays and the most
+  played artists.
+- With **Styles**, the rows are your 24 largest styles. The lines keep the families.
+
+**Select years.** Drag across the fields of a row. From the keyboard, hold Shift and press Left,
+Right, Home or End. Escape cancels a drag. The Selection panel gives the same counts for the
+whole range.
+
+- With **Played** chosen, **Show tracks** opens the songs of those years you played at least
+  once. With **Owned** it opens all of them. Switching keeps the years and turns the selection
+  into the other.
+- If you played none of those songs, it opens the ones you own.
+- Ctrl+click or Ctrl+drag adds more years. A song in two selected families counts once.
+
+**Table** lists the shares. Choose **Release years** above it for the counts of every year. The
+exported file has the rows of the table you chose.
 
 Use **All time** or **Last 12 months** to choose which plays count. The shorter period starts at
 local midnight a year ago. It leaves undated plays out and reports them separately. The note,
 table and exported rows include the period. Changing it updates selected play counts too.
 
 Choose **Played in** from **Year** to see one bar per year played, beneath **You own**.
-This view uses years played, so the release-year menu is unavailable.
+These bars take the place of the two figures, because they count the years played.
 With **All time** and **All years**, the **No dates** bar shows plays without a known year. A selected year range
 shows the plays in those years. When dated plays are unavailable, Owned & played still
 offers the track comparison and undated plays.

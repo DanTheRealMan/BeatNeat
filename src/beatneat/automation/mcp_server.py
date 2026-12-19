@@ -4289,7 +4289,7 @@ def create_mcp_server(
         retry_refused: bool = False,
     ) -> dict[str, Any]:
         """Plan Full Auto for 1-100,000 files in batches of full_auto_batch_size that never
-        split an album or one recording's copies; each batch previewed (read-only)."""
+        split an album or one recording's copies. Review companion_moves and cue_sheet_holds."""
 
         return service.invoke(
             "library.full_auto.batches.preview",
@@ -4315,7 +4315,8 @@ def create_mcp_server(
         artwork_choices: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Run a confirmed Full Auto plan batch by batch (the same naming override and
-        artwork_choices); a changed batch is skipped; written_paths feed plex_check."""
+        artwork_choices). Changed batches are skipped. Use written_paths for plex_check.
+        Get a new preview for songs with companion_review."""
 
         return service.invoke(
             "library.full_auto.batches.execute",
@@ -5535,6 +5536,49 @@ def create_mcp_server(
         """Render a local audio spectrogram to a bounded in-memory PNG."""
         return service.invoke("library.lossy_origin.spectrogram", {"path": path})
 
+    # 0.9.1: Trim song starts and ends; the cut itself is audio_trim_preview and _execute.
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
+    def audio_trim_find(
+        paths: list[str] | None = None, again: bool = False, only_unreadable: bool = False
+    ) -> dict[str, Any]:
+        """Look for long silence, and the end or start of another song on radio recordings, at
+        the start and end of songs. Files are only read. Submit it as an operation run for
+        progress and Continue; without paths it covers the whole Library. again reads files that
+        were read before; only_unreadable takes the files the last look could not read."""
+        return service.invoke(
+            "audio.trim.find",
+            _present(paths=paths, again=again or None, only_unreadable=only_unreadable or None),
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def audio_trim_findings(
+        limit: int = 100,
+        offset: int = 0,
+        state: Literal["new", "dismissed", "trimmed"] = "new",
+        reasons: list[str] | None = None,
+        confidences: list[str] | None = None,
+        ids: list[int] | None = None,
+    ) -> dict[str, Any]:
+        """List the songs to trim with the reasons in plain words, how certain each is (sure,
+        likely, check it yourself; another song is always the last), the other copy to compare
+        with, and the request that audio_trim_preview takes."""
+        return service.invoke(
+            "audio.trim.findings",
+            _present(
+                limit=limit,
+                offset=offset,
+                state=state,
+                reasons=reasons,
+                confidences=confidences,
+                ids=ids,
+            ),
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
+    def audio_trim_dismiss(ids: list[int], restore: bool = False) -> dict[str, Any]:
+        """Put findings aside so they are not listed again, or bring them back (restore)."""
+        return service.invoke("audio.trim.dismiss", {"ids": ids, "restore": restore})
+
     # 0.8.37 (part RP): the full-decode verification audit.
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=True))
     def library_decode_verify_check(paths: list[str], reverify: bool = False) -> dict[str, Any]:
@@ -6228,12 +6272,18 @@ def create_mcp_server(
 
     # 0.8.x (part D): lossless audio repairs.
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
-    def audio_repair_duration_header_preview(paths: list[str]) -> dict[str, Any]:
-        """Read-only preview for 1-256 MP3s with duration header problems, wrong Xing/Info or
-        VBRI counts, a wrong VBRI seek table, incorrect frame checksums or stray bytes after ID3.
+    def audio_repair_duration_header_preview(
+        paths: list[str], accept_uncertain_gaps: list[str] | None = None
+    ) -> dict[str, Any]:
+        """Preview repairs to 1-256 MP3s including headers, checksums, unplayed first frames
+        and zero bytes between frames. Review the locations of damage. If audio may be missing,
+        preview again with only the individually approved paths in accept_uncertain_gaps.
         Returns the planned repair and confirmation_id."""
 
-        return service.invoke("audio.repair_duration_header.preview", {"paths": paths})
+        return service.invoke(
+            "audio.repair_duration_header.preview",
+            {"paths": paths, "accept_uncertain_gaps": accept_uncertain_gaps or []},
+        )
 
     @server.tool(
         annotations=ToolAnnotations(
@@ -6241,15 +6291,19 @@ def create_mcp_server(
         )
     )
     def audio_repair_duration_header_execute(
-        paths: list[str], confirmation_id: str
+        paths: list[str], confirmation_id: str, accept_uncertain_gaps: list[str] | None = None
     ) -> dict[str, Any]:
-        """Apply previewed MP3 header or frame-checksum repairs. Both files must decode to
-        identical PCM. The original goes to managed recovery for audio_lossless_repairs_undo.
-        Best as a run."""
+        """Apply the previewed MP3 repairs with the same accept_uncertain_gaps list.
+        Both files must decode to identical PCM. The original goes to managed recovery
+        for audio_lossless_repairs_undo. Best as a run."""
 
         return service.invoke(
             "audio.repair_duration_header.execute",
-            {"paths": paths, "confirmation_id": confirmation_id},
+            {
+                "paths": paths,
+                "confirmation_id": confirmation_id,
+                "accept_uncertain_gaps": accept_uncertain_gaps or [],
+            },
         )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -6401,6 +6455,51 @@ def create_mcp_server(
         return service.invoke(
             "audio.replace_from_backup.execute",
             {"paths": paths, "confirmation_id": confirmation_id},
+        )
+
+    # 0.9.1: silence or another song's audio cut off a song's start or end.
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def audio_trim_preview(requests: list[dict[str, Any]]) -> dict[str, Any]:
+        """Read-only: what trimming the start and end of 1-256 songs removes (silence, or another
+        song on a radio recording), the new length, the tags dropped because they measured the
+        whole old audio, or the plain reason a file is refused; a confirmation_id. Each request:
+        path, size_bytes, modified_time_ns, sample_rate, total_samples, keep_from, keep_to
+        (samples), start_reason and end_reason (silence, previous_song, next_song). MP3, FLAC,
+        WAV and AIFF. Never automatic."""
+
+        return service.invoke("audio.trim.preview", {"requests": requests})
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def audio_trim_execute(requests: list[dict[str, Any]], confirmation_id: str) -> dict[str, Any]:
+        """Trim the previewed songs: an MP3's kept frames stay byte for byte, lossless files are
+        cut to the sample, both files are decoded and compared, tags and pictures stay. The
+        original goes to managed recovery for audio_trim_undo; the path stays the same. Best as a
+        run."""
+
+        return service.invoke(
+            "audio.trim.execute", {"requests": requests, "confirmation_id": confirmation_id}
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def audio_trim_undo(
+        repair_ids: list[str] | None = None,
+        run_id: str | None = None,
+        operation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Undo trims (by their ids, a run, or one operation_id): the originals come back from
+        recovery and the trimmed songs go there."""
+
+        return service.invoke(
+            "audio.trim.undo",
+            _present(repair_ids=repair_ids, run_id=run_id, operation_id=operation_id),
         )
 
     @server.tool(
@@ -6622,6 +6721,7 @@ def create_mcp_server(
         """Preview Full Auto using saved naming settings unless explicitly overridden.
 
         preview.companion_moves binds exact source and destination paths for companion files.
+        preview.cue_sheet_holds lists paths kept under full_auto_cue_sheets (default review).
         ``artwork_choices`` optionally maps a path to a reviewed cover ``{"provider_key",
         "image_id"}`` or ``{"keep_current": true}``. A reviewed cover may also carry its reviewed
         ``image_url`` (allowed artwork host) and ``sha256``: Full Auto fetches and verifies it when
@@ -6657,6 +6757,9 @@ def create_mcp_server(
         artwork_choices: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Process exactly the previewed batch, filename policy and reviewed artwork choices.
+
+        Review any companion_review paths and confirm a fresh preview for those songs.
+        A cue_sheet_hold keeps the current path while allowing in-place tags.
 
         A reviewed cover offered to this track's or a same-album batch track's pre-review is
         embedded; items report artwork_choice_checks when none offers it, and filename_collision

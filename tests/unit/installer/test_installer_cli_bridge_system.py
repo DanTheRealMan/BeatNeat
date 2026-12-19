@@ -339,14 +339,14 @@ def test_the_bridge_stores_credentials_through_the_keyring_and_never_prints_them
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    reference = "keyring:mp3-cleaner/acoustid"
+    reference = "keyring:beatneat/acoustid"
     secret = "BRIDGE-SECRET-123456"
 
     stored = _call(
         "store-credential", {"reference": reference, "secret": secret}, monkeypatch, capsys
     )
     assert stored == {"ok": True, "stored": True, "existed": False, "reference": reference}
-    assert memory_keyring.entries[("mp3-cleaner", "acoustid")] == secret
+    assert memory_keyring.entries[("beatneat", "acoustid")] == secret
     assert _call("credential-exists", {"reference": reference}, monkeypatch, capsys)["exists"]
     assert _call("delete-credential", {"reference": reference}, monkeypatch, capsys)["deleted"]
     assert not _call("credential-exists", {"reference": reference}, monkeypatch, capsys)["exists"]

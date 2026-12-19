@@ -78,7 +78,6 @@ from beatneat.application.review_preconditions import (
 )
 from beatneat.application.review_queue_paths import review_item_proposed_relative_path
 from beatneat.application.review_rows import (
-    REVIEW_FIELD_LABELS,
     filename_artist_alias_guidance,
     filename_disagreement_guidance,
     review_field_pairs,
@@ -630,7 +629,7 @@ class BrowserReviewRuntime:
             item, settings=settings, available_roots=self.model.roots()
         )
         fields = [
-            comparison_field(REVIEW_FIELD_LABELS[name], current, proposed or "")
+            comparison_field(name, current, proposed or "")
             for name, current, proposed in review_field_pairs(item)
         ]
         album_artist_keeps: dict[str, dict[str, Any]] = {}
@@ -640,15 +639,15 @@ class BrowserReviewRuntime:
                     read, settings=settings
                 ).preview_album_artist_keeps(Path(item.path), item.top_candidate_id)
             album_artist_keeps = {
-                choice: comparison_field("Album artist", item.current_album_artist, value or "")
+                choice: comparison_field("album_artist", item.current_album_artist, value or "")
                 for choice, value in choices.items()
             }
             if choices:
                 album_artist_keeps["album_artist"] = comparison_field(
-                    "Album artist", item.current_album_artist, item.current_album_artist
+                    "album_artist", item.current_album_artist, item.current_album_artist
                 )
         if item.date_choices and "date" not in item.field_policy_kept:
-            date_field = next(field for field in fields if field["label"] == "Date")
+            date_field = next(field for field in fields if field["name"] == "date")
             date_field["keep_checked"] = default_review_date_choice() == "file"
             date_field["date_proposed"] = item.proposed_date
             if len(item.date_choices) > 2:
@@ -684,7 +683,7 @@ class BrowserReviewRuntime:
             "reason": item.reason or "",
             "warnings": warnings,
             "needs_date_reapproval": item.needs_date_reapproval,
-            "file_name": None if rename is None else comparison_field("File name", *rename),
+            "file_name": None if rename is None else comparison_field("filename", *rename),
             "cover": {
                 "count": int(item.current_artwork_count or 0),
                 "thumbnail": bool(
@@ -1223,10 +1222,10 @@ class BrowserReviewRuntime:
             "controls": {
                 "pause": allowed and not ended and bool(controls.get("pause")),
                 "continue": allowed and (resumable if apply_job else can_continue),
-                # The 0.8.61 shared controls call this Cancel and discard saved progress.
+                # Only offer cancellation if the shared controls expose it.
                 **(
-                    {"cancel": allowed and not ended and bool(controls.get("cancel"))}
-                    if (controls.get("labels") or {}).get("cancel") == "Cancel"
+                    {"cancel": allowed and not ended and controls["cancel"] is True}
+                    if "cancel" in controls
                     else {}
                 ),
             },

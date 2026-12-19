@@ -44,8 +44,29 @@ class ConfirmedCompanionPlan:
 type ConfirmedCompanionMoves = Mapping[str, Sequence[ConfirmedCompanionPlan]]
 
 
+def album_copy_deferred(plans: Sequence[ConfirmedCompanionPlan]) -> bool:
+    """Respect the owner chosen for a group. Show a late image in the fresh plan."""
+    return any(plan.retains_album_companions for plan in plans) and not any(
+        move.get("copy") is True for plan in plans for move in plan.companions
+    )
+
+
 class CompanionFileError(RuntimeError):
     """An accompanying file could not be planned unambiguously."""
+
+
+@dataclass(slots=True)
+class CompanionReviewRequired(RuntimeError):
+    """A possible move, known only after confirmation. Never an execution manifest."""
+
+    target_path: Path
+    companions: tuple[CompanionMove, ...]
+
+    def document(self) -> dict[str, object]:
+        return {
+            "target_path": str(self.target_path),
+            "companions": [move.document() for move in self.companions],
+        }
 
 
 def is_audio_name(path: Path) -> bool:

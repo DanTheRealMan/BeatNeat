@@ -165,7 +165,7 @@ def playlist_ordered_ids(
             track_id: value
             for track_id, value in session.execute(
                 select(inventory.id, expression).where(inventory.id.in_(ids))
-            ).tuples()
+            )
         }
     present = [track_id for track_id in ids if values.get(track_id) not in (None, "")]
 

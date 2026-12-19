@@ -902,7 +902,7 @@ def test_reidentification_preserves_historical_dossiers_and_queues_only_current_
 
 def test_stale_keep_unresolved_cannot_reject_a_newer_current_run(tmp_path: Path) -> None:
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    song = tmp_path / "song.mp3"
+    song = tmp_path / "Song.mp3"
     now = datetime(2026, 7, 25, 12, 0, tzinfo=UTC)
     _inspected_file(session_factory, song)
 
@@ -953,7 +953,7 @@ def test_stale_keep_unresolved_cannot_reject_a_newer_current_run(tmp_path: Path)
                 "select current_identification_run_id, review_state "
                 "from inventory_records where normalized_path = :path"
             ),
-            {"path": str(song).casefold()},
+            {"path": review_repository.normalize_path(song)},
         ).one()
         statuses = dict(
             session.execute(text("select id, status from identification_candidates")).all()

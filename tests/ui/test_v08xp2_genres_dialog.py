@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QCheckBox, QPushButton
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QCheckBox, QDialog, QListWidget, QPushButton
 
 from beatneat.config import UserSettings
 from beatneat.ui import write_confirmation
@@ -403,6 +404,26 @@ def test_the_pre_review_picks_a_tracks_genres(qtbot: Any, monkeypatch: pytest.Mo
     dialog.set_choice("1", [])
     assert dialog.table.item(0, 2).text() == "Rock (+1 possible)"
     assert dialog.genre_options(5) is None
+
+
+def test_chosen_genres_keep_the_source_values_when_captions_change(
+    qtbot: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def choose(dialog: QDialog) -> QDialog.DialogCode:
+        listing = dialog.findChild(QListWidget, "genresChooseList")
+        assert listing is not None
+        for index in range(listing.count()):
+            item = listing.item(index)
+            item.setText("Glimble")
+            item.setCheckState(Qt.CheckState.Checked)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QDialog, "exec", choose)
+    dialog = GenresPage(lambda: _Service())  # type: ignore[arg-type, return-value]
+    qtbot.addWidget(dialog)
+    dialog.show_plan(_PLAN)
+    assert dialog.choose_genres(0)
+    assert dialog.genre_options(0) == ("1", [("Rock", True), ("Soft Rock", True)])
 
 
 def test_genre_order_audit_runs_explicitly_and_pages_the_read_only_plan(qtbot: Any) -> None:

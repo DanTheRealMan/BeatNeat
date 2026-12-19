@@ -432,6 +432,30 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Give AAC-LC files lossless frame gain with the lossless method, or playback tags only.",
     ),
     _ref(
+        "audio_trim_silence_seconds",
+        "library",
+        "audioTrimSilenceSecondsSpinBox",
+        "Shortest silence to report",
+        "3 s",
+        "List songs with at least this much silence at an end. Range 1 to 60 seconds.",
+    ),
+    _ref(
+        "audio_trim_keep_seconds",
+        "library",
+        "audioTrimKeepSecondsSpinBox",
+        "Silence kept at a cut",
+        "0.5 s",
+        "How long a trimmed song stays quiet at each end. Range 0 to 5 seconds.",
+    ),
+    _ref(
+        "audio_trim_silence_level_db",
+        "library",
+        "audioTrimSilenceLevelSpinBox",
+        "Loudest background noise",
+        "-60 dB",
+        "The noise a quiet stretch may have and still count. Range -80 to -40 dB.",
+    ),
+    _ref(
         "cover_facts_at_write",
         "library",
         "coverFactsAtWriteComboBox",
@@ -470,6 +494,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "When a change would lose history in Jellyfin or Emby",
         "Ask me in Review",
         "Keep affected songs in Review unless you accept the risk to their server history.",
+    ),
+    _ref(
+        "full_auto_cue_sheets",
+        "library",
+        "fullAutoCueSheetsComboBox",
+        "When moving a song could break a cue sheet",
+        "Hold for Review",
+        "Keep the current path if a cue sheet names this song or cannot be checked.",
     ),
     _ref(
         "full_auto_album_move_undo",
@@ -5116,7 +5148,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "plexCredentialRefEdit",
         "Plex token",
         "None",
-        "Keyring reference for the Plex token (keyring:mp3-cleaner/plex).",
+        "Keyring reference for the Plex token (keyring:beatneat/plex).",
     ),
     _ref(
         "plex_library_key",
@@ -8183,6 +8215,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "confirm_full_auto_processing",
             "full_auto_album_move_undo",
             "full_auto_media_server_history",
+            "full_auto_cue_sheets",
             "full_auto_moderate_evidence",
             "full_auto_reviewed_cover_on_held_tracks",
             "full_auto_reviewed_cover_store",
@@ -8736,7 +8769,15 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                     "counts it, and your approval is never closed as verified."
                 ),
                 DocText(
-                    "<b>A held track still gets its chosen cover.</b> When Full Auto holds a track "
+                    "<b>New lyrics or picture paths.</b> If a companion needs a destination "
+                    "you did not see, Full Auto shows the paths and leaves that song for you. "
+                    "Run Full Auto for it again to review and confirm those paths. A cue sheet "
+                    "can keep a song in place even when the tags can change ("
+                    + _link("full_auto_cue_sheets")
+                    + ")."
+                ),
+                DocText(
+                    "<b>Cover choices on held tracks.</b> When Full Auto holds a track "
                     "(your decision stands, it is closed as verified correct as is, a provider is "
                     "retried) and a cover was chosen for it, that cover is embedded on its own, "
                     "like Embed with scope exact: the tags, name and album stay and the track "

@@ -419,9 +419,12 @@ def job_line(
         left = max(0, progress.total - progress.done)
         if left:
             parts.append(f"{left:,} {unit} left")
-    elif state in {"running", "stopping", "pausing", "cancelling"} and progress.total is not None:
-        if progress.done < progress.total:
-            parts.append(time_left_text(progress.eta_seconds(), now=now))
+    elif (
+        state in {"running", "stopping", "pausing", "cancelling"}
+        and progress.total is not None
+        and progress.done < progress.total
+    ):
+        parts.append(time_left_text(progress.eta_seconds(), now=now))
     return " · ".join(parts)
 
 

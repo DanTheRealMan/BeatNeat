@@ -14,19 +14,17 @@ import os
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
-from sqlalchemy import Engine, select, text
+import sqlalchemy as sa
+from sqlalchemy import Connection, Engine, text
 
 from beatneat.application.recovery_attention import _managed_duplicate_resolution
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths
-from beatneat.db.duplicate_recovery_repository import (
-    DuplicateRecoveryEventStore,
-    payload_path,
-)
+from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
 from beatneat.db.file_transaction_repository import FileTransactionEvent
-from beatneat.db.models import DuplicateRecoveryEventModel
 from beatneat.db.repositories import InventoryRepository
 
 NEWER_FOLDER_ART_OPERATIONS = 520  # 1,040 events, more than the old 1,000-event window
@@ -236,40 +234,37 @@ def test_source_and_batch_lookups_use_the_0060_indexes(tmp_path: Path) -> None:
     try:
         _add_folder_art_events(service.engine, count=3, batch="e" * 32)
         store = DuplicateRecoveryEventStore(service.session_factory)
-        assert len(store.completed_for_batch("e" * 32)) == 3
-        found = store.completed_for_source(
-            transaction_kind="library_delete", source_path="M:/Music/Main Library/Mixed 1"
-        )
+        plans: list[str] = []
+
+        def explain(
+            connection: Connection, _cursor: Any, statement: str, parameters: Any, *_args: Any
+        ) -> None:
+            # SQLite 3.54 can choose a different index without the repository's ORDER BY.
+            if (
+                statement.lstrip().upper().startswith("SELECT")
+                and "duplicate_recovery_events" in statement
+            ):
+                raw = connection.connection.dbapi_connection
+                rows = raw.execute("EXPLAIN QUERY PLAN " + statement, parameters).fetchall()
+                plans.append(" | ".join(str(row[-1]) for row in rows))
+
+        sa.event.listen(service.engine, "before_cursor_execute", explain)
+        try:
+            assert len(store.completed_for_batch("e" * 32)) == 3
+            found = store.completed_for_source(
+                transaction_kind="library_delete", source_path="M:/Music/Main Library/Mixed 1"
+            )
+        finally:
+            sa.event.remove(service.engine, "before_cursor_execute", explain)
+        batch_plan, source_plan = plans
+        assert "ix_duplicate_recovery_event_kind_source" in source_plan
+        assert "ix_duplicate_recovery_event_batch" in batch_plan
         assert [event.operation_id for event in found] == ["0" * 31 + "2"]
         assert found[0].display_kind == "folder_artwork_quarantine"
         respelled = store.completed_for_source(
             transaction_kind="library_delete", source_path="m:\\music\\main library\\MIXED 1"
         )
         assert [event.operation_id for event in respelled] == ["0" * 31 + "2"]
-        with service.engine.connect() as connection:
-            # The repository's own statements, compiled with bound values as they run.
-            source_query = select(DuplicateRecoveryEventModel.sequence).where(
-                DuplicateRecoveryEventModel.transaction_kind == "library_delete",
-                DuplicateRecoveryEventModel.event_type == "COMPLETED",
-                payload_path("$.source_path") == "M:/Music/Main Library/Mixed 1",
-            )
-            batch_query = select(DuplicateRecoveryEventModel.sequence).where(
-                payload_path("$.details.batch_operation_id") == "e" * 32,
-                DuplicateRecoveryEventModel.transaction_kind == "library_delete",
-                DuplicateRecoveryEventModel.event_type == "COMPLETED",
-            )
-            plans = []
-            for query in (source_query, batch_query):
-                compiled = query.compile(dialect=connection.dialect)
-                plans.append(
-                    connection.exec_driver_sql(
-                        "EXPLAIN QUERY PLAN " + str(compiled),
-                        tuple(compiled.params[name] for name in compiled.positiontup or ()),
-                    ).all()
-                )
-            source_plan, batch_plan = plans
-        assert any("ix_duplicate_recovery_event_kind_source" in str(row) for row in source_plan)
-        assert any("ix_duplicate_recovery_event_batch" in str(row) for row in batch_plan)
         assert store.load_operation("z" * 32) == ()
     finally:
         service.close()

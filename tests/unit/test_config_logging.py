@@ -141,13 +141,13 @@ def test_settings_load_local_dotenv_credential_reference(
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("BEATNEAT_ACOUSTID_CREDENTIAL_REF", raising=False)
     (tmp_path / ".env").write_text(
-        "BEATNEAT_ACOUSTID_CREDENTIAL_REF=keyring:mp3-cleaner/acoustid\n",
+        "BEATNEAT_ACOUSTID_CREDENTIAL_REF=keyring:beatneat/acoustid\n",
         encoding="utf-8",
     )
 
     settings = AppSettings.from_environment()
 
-    assert settings.acoustid_credential_ref == "keyring:mp3-cleaner/acoustid"
+    assert settings.acoustid_credential_ref == "keyring:beatneat/acoustid"
 
 
 def test_settings_are_strict_frozen_and_reject_raw_secrets(
@@ -159,7 +159,7 @@ def test_settings_are_strict_frozen_and_reject_raw_secrets(
     with pytest.raises(ValidationError, match="credential reference"):
         AppSettings.from_environment()
 
-    settings = AppSettings(acoustid_credential_ref="keyring:mp3-cleaner/acoustid")
+    settings = AppSettings(acoustid_credential_ref="keyring:beatneat/acoustid")
     with pytest.raises(ValidationError):
         AppSettings(database_url=123)
     with pytest.raises(ValidationError):

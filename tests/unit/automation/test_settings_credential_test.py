@@ -39,7 +39,7 @@ def test_saved_credential_result_matches_across_http_mcp_and_cli(
                 reference
                 == {
                     "discogs": "keyring:test/discogs",
-                    "acoustid_user": "keyring:mp3-cleaner/acoustid-user",
+                    "acoustid_user": "keyring:beatneat/acoustid-user",
                 }[provider]
             )
             return _KEY

@@ -104,7 +104,8 @@ integrity check.
   elapsed seconds and, for an operation run, its `run_id`; `last_finished.run_id`; whether a write
   is running; `writer_lease` and `writer` (`state`, for example `read_only` while another process
   such as the desktop app holds the lease, `recovery`, `drain`); `ready` (`playback` and `read_only`
-  always true, `writes` true only while accepting writes).
+  always true, `writes` true only while accepting writes). If a local writer has stopped answering,
+  `writer_lease.other_holder` names the program, process number and last response in UTC.
   `writer.recovery.summary.transactions.step_failures` lists each failed check, file kind and error
   class. Changes of that kind wait for a successful check on restart. `earlier_failures` gives the
   server's background count of outstanding failures by kind after it became ready. It reads only the

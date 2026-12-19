@@ -72,7 +72,7 @@ def test_a_profile_never_holds_paths_credentials_consent_or_personal_preferences
         online_lookup_enabled=True,
         assistant_provider="claude",
         assistant_privacy="tags_and_paths",
-        acoustid_credential_ref="keyring:mp3-cleaner/acoustid",
+        acoustid_credential_ref="keyring:beatneat/acoustid",
         default_library_location="D:\\Music",
     )
     chosen = apply_preset(personal, "hands_off")
@@ -80,7 +80,7 @@ def test_a_profile_never_holds_paths_credentials_consent_or_personal_preferences
     assert chosen.online_lookup_enabled is True
     assert chosen.assistant_provider == "claude"
     assert chosen.assistant_privacy == "tags_and_paths"
-    assert chosen.acoustid_credential_ref == "keyring:mp3-cleaner/acoustid"
+    assert chosen.acoustid_credential_ref == "keyring:beatneat/acoustid"
     assert chosen.default_library_location == "D:\\Music"
     assert changed_from_profile(personal) == ()
 

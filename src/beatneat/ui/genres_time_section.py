@@ -78,7 +78,6 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QButtonGroup,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -101,8 +100,9 @@ from beatneat.application.genre_history.mood_map import MoodMapFigure
 from beatneat.application.genre_history.plays import PlaysUnreadable, unreadable_key
 from beatneat.db.plex_plays import PlexPlaysUnreadable
 from beatneat.domain.analytics import MAX_FACETS, AnalyticsFilters
-from beatneat.domain.genre_marks import GenreMark, YearSpan
-from beatneat.domain.mood_map import MoodAxis, MoodBox
+from beatneat.domain.genre_fingerprints import FingerprintPin
+from beatneat.domain.genre_marks import GenreMark, YearSpan, figure_mark
+from beatneat.domain.mood_map import MoodAcross, MoodAxis, MoodBox
 from beatneat.ui.charts import LoadingVeil
 from beatneat.ui.documentation_rendering import FlowLayout
 from beatneat.ui.genre_key_wheel import KeyWheelChart
@@ -116,14 +116,16 @@ from beatneat.ui.genres_choices import SharedChoice
 from beatneat.ui.genres_extras import (
     IDLE_POLL_MS,
     FactGridFigure,
-    FingerprintsChart,
-    FingerprintsView,
-    OwnedPlayedFigure,
     OwnedPlayedView,
     PlayedByYearFigure,
 )
-from beatneat.ui.genres_mood_map import MoodTempoChart, selection_pick
+from beatneat.ui.genres_fingerprints import PINNED_ALBUM, FingerprintsChart, FingerprintsView
+from beatneat.ui.genres_mood_map import family_picks, selection_pick
+from beatneat.ui.genres_mood_view import MoodTempoView
+from beatneat.ui.genres_music_search import MusicChoices
 from beatneat.ui.genres_names_board import NamesBoard
+from beatneat.ui.genres_release_strip import RELEASE_KINDS, OwnedPlayedFigure
+from beatneat.ui.genres_segmented import Segmented
 from beatneat.ui.genres_time_charts import (
     GRID_ROWS,
     LIFECYCLE_MAX,
@@ -164,7 +166,6 @@ from beatneat.ui.genres_time_style import (
 )
 from beatneat.ui.genres_years import YearRangeBar
 from beatneat.ui.gui_thread_priority import long_lived_build
-from beatneat.ui.segment_width import keep_room_for_checked_words
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.style_bars import StyleBars
 from beatneat.ui.table_widgets import (
@@ -714,6 +715,7 @@ class GenreViewSpec:
     shared choice the view does not follow (``measure``, ``basis``, ``level``, ``years``,
     ``played``), the sentence its disabled control shows; ``fills`` lets the view take the
     panel's whole height (a view that draws to its own size, such as the relationship views).
+    ``across`` is a second switch before the view's own: what runs across the chart.
     ``uses_played`` (0.8.64): the view can place plays at the year they were played (the Year
     choice's Played in); a view that can't counts by the earlier Year choice, every year, while
     Played in is chosen, and says why."""
@@ -733,6 +735,7 @@ class GenreViewSpec:
     fills: bool = False
     load_years: bool = False
     uses_played: bool = False
+    across: tuple[tuple[str, str], ...] = ()
 
     def reason(self, choice: str) -> str:
         """Why this view does not follow ``choice`` (a sentence for its disabled control)."""
@@ -777,7 +780,7 @@ class ViewCard(QWidget):
         self.figure_note.setObjectName("genresTimeCardNote")
         self.figure_note.setWordWrap(True)
         self.figure_note.hide()
-        layout.insertWidget(0 if spec.view == "played" else 1, self.figure_note)
+        layout.insertWidget(0 if spec.view in {"played", "moodtempo"} else 1, self.figure_note)
         self.legend = GenreLegend()
         self.legend.hide()
         layout.addWidget(self.legend)
@@ -816,10 +819,8 @@ class ViewCard(QWidget):
         if own is not None:
             own.show_own_table(shown)
             return
-        if isinstance(self.content, OwnedPlayedView):
+        if isinstance(self.content, (OwnedPlayedView, FingerprintsView, MoodTempoView)):
             self.content.show_table(shown)
-        elif isinstance(self.content, FingerprintsView):
-            self.content.chart.setVisible(not shown)
         else:
             self.content.setVisible(not shown)
         if shown or self._table is not None:
@@ -881,6 +882,16 @@ def chart_of(widget: QWidget) -> GenreChart | None:
         return widget
     found = getattr(widget, "chart", None)
     return found if isinstance(found, GenreChart) else None
+
+
+def charts_of(widget: QWidget) -> tuple[GenreChart, ...]:
+    """Every chart a view draws now, its main one (``chart_of``) first."""
+
+    several = getattr(widget, "charts", None)
+    if several is not None:
+        return tuple(several)
+    chart = chart_of(widget)
+    return () if chart is None else (chart,)
 
 
 class LifecycleView(QWidget):
@@ -1056,105 +1067,6 @@ class ViewStack(QWidget):
 
 
 # ---- the controls and the selection panel --------------------------------------------------------
-class Segmented(QWidget):
-    """A row of exclusive choices drawn as one control (Counts | Share, Families | Styles)."""
-
-    changed = Signal(str)
-
-    def __init__(
-        self,
-        name: str,
-        label: str,
-        choices: Sequence[tuple[str, str]] = (),
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setObjectName("genresSegmented")
-        self.setProperty("segmentName", name)
-        self.setAccessibleName(label)
-        self._layout = QHBoxLayout(self)
-        self._layout.setContentsMargins(0, 0, 0, 0)
-        self._layout.setSpacing(0)
-        self._group = QButtonGroup(self)
-        self._group.setExclusive(True)
-        self._group.idClicked.connect(self._clicked)
-        self._values: list[str] = []
-        self.set_choices(choices)
-
-    def set_choices(self, choices: Sequence[tuple[str, str]]) -> None:
-        if [value for value, _text in choices] == self._values:
-            return
-        current = self.value() if self._values else ""
-        for button in self._group.buttons():
-            self._group.removeButton(button)
-            self._layout.removeWidget(button)
-            button.hide()
-            button.setParent(None)
-            button.deleteLater()
-        self._values = [value for value, _text in choices]
-        for index, (value, text) in enumerate(choices):
-            button = QPushButton(text)
-            button.setObjectName(f"{self.property('segmentName')}_{value}")
-            button.setCheckable(True)
-            button.setProperty(
-                "position",
-                "only"
-                if len(choices) == 1
-                else "first"
-                if index == 0
-                else "last"
-                if index == len(choices) - 1
-                else "middle",
-            )
-            button.setAccessibleName(f"{self.accessibleName()}: {text}")
-            # Its words turn bold when checked: room for them (padding 10 px each side).
-            keep_room_for_checked_words(button, 20)
-            self._group.addButton(button, index)
-            self._layout.addWidget(button)
-        if self._values:
-            self.set_value(current if current in self._values else self._values[0], quiet=True)
-        self.setVisible(len(self._values) > 1)
-
-    def _clicked(self, index: int) -> None:
-        if 0 <= index < len(self._values):
-            self.changed.emit(self._values[index])
-
-    def value(self) -> str:
-        index = self._group.checkedId()
-        return self._values[index] if 0 <= index < len(self._values) else ""
-
-    def values(self) -> list[str]:
-        return list(self._values)
-
-    def set_value(self, value: str, *, quiet: bool = False) -> None:
-        if value not in self._values:
-            return
-        button = self._group.button(self._values.index(value))
-        if button is None or (button.isChecked() and quiet):
-            return
-        changed = not button.isChecked()
-        button.setChecked(True)
-        if changed and not quiet:
-            self.changed.emit(value)
-
-    # The combo box's words, so the reads ask the same way for either control.
-    def currentData(self) -> str:
-        return self.value()
-
-    def findData(self, value: str) -> int:
-        return self._values.index(value) if value in self._values else -1
-
-    def setCurrentIndex(self, index: int) -> None:
-        if 0 <= index < len(self._values):
-            self.set_value(self._values[index])
-
-    def button(self, value: str) -> QPushButton | None:
-        if value not in self._values:
-            return None
-        found = self._group.button(self._values.index(value))
-        return found if isinstance(found, QPushButton) else None
-
-
 class SelectionPanel(QFrame):
     """What is selected, how many tracks, the largest styles, Clear and Show N tracks."""
 
@@ -1448,8 +1360,8 @@ def default_views() -> list[GenreViewSpec]:
         GenreViewSpec(
             "fingerprints",
             "Fingerprints",
-            "Each artist shows the shares of the same styles, up to 21. "
-            "Ctrl+click or use Space to select an artist for comparison.",
+            "Every artist on the same wheel of up to 21 styles, three for each of seven "
+            "families. Select an artist to see who is most like them.",
             lambda section: FingerprintsView(),
             group="artists",
             uses_level=False,
@@ -1475,7 +1387,8 @@ def default_views() -> list[GenreViewSpec]:
         GenreViewSpec(
             "moodtempo",
             "Mood and tempo",
-            "Tracks by tempo and measured mood. Draw a box to select its tracks.",
+            "Every track placed by tempo or energy, and by mood. The stronger the shade, the more "
+            "tracks. Drag a box to select.",
             lambda section: section._new_mood_map(),
             group="mood",
             uses_level=False,
@@ -1486,6 +1399,7 @@ def default_views() -> list[GenreViewSpec]:
                 ("intensity", "Calm or intense"),
                 ("grid", "Grid"),
             ),
+            across=(("tempo", "Tempo"), ("energy", "Energy")),
             why_not=(
                 ("measure", "Mood and tempo counts tracks, so Count doesn't change it."),
                 (
@@ -1526,7 +1440,8 @@ def default_views() -> list[GenreViewSpec]:
         GenreViewSpec(
             "played",
             "Owned and played",
-            "Compare tracks owned with plays. Choose Played in to see plays by year.",
+            "What you own against what you play, and when that music was released. Drag across "
+            "years to select them. Choose Played in to see plays by year.",
             played_view,
             group="played",
             uses_basis=False,
@@ -1590,11 +1505,12 @@ def played_view(section: GenresTimeSection) -> QWidget:
         request_status=section.check_plays,
     )
     view.changed.connect(section.check_plays)
-    view.period_box.setCurrentIndex(view.period_box.findData(section._play_period))
-    view.release_box.setCurrentIndex(view.release_box.findData(section._release_mode))
+    view.period_box.set_value(section._play_period, quiet=True)
+    view.set_release_mode(section._release_mode)
     view.period_changed.connect(section._period_changed)
-    view.release_box.currentIndexChanged.connect(section._release_changed)
-    view.chart.field_focused.connect(section._show_release_field)
+    view.release_changed.connect(section._release_changed)
+    view.table_changed.connect(section._refresh_table)
+    view.strip.field_focused.connect(section._show_release_field)
     return view
 
 
@@ -1609,7 +1525,7 @@ def _played_account(section: GenresTimeSection) -> str | None:
 
 def _shows_plays(pick: Pick) -> bool:
     # The list of owned tracks stays the same, but its selected detail includes a play count.
-    return _needs_plays(pick) or pick.kind in {"owned", "release_year"}
+    return _needs_plays(pick) or pick.kind == "owned" or pick.kind in RELEASE_KINDS
 
 
 def _needs_plays(pick: Pick) -> bool:
@@ -1655,6 +1571,16 @@ class _Opened:
 
 
 @dataclass(frozen=True, slots=True)
+class _Music:
+    """A search's answers, with the filters and years they were found for."""
+
+    text: str
+    found: MusicChoices
+    scope: tuple[object, ...]
+    generation: int
+
+
+@dataclass(frozen=True, slots=True)
 class _Failure:
     """0.8.64 (review T1016g): what the error banner reports. ``read`` is what failed (a
     view's figure, the band view's "artists" or "search", "open" a Library opening) and
@@ -1678,6 +1604,8 @@ class _Failure:
 # 0.8.64: every Library opening of the explorer takes the next number (across sections, so a
 # section made later never reuses one): Library ignores an opening older than the last.
 _OPENINGS: Final = itertools.count(1)
+# How many fingerprints stay pinned (the latest ones).
+MAX_PINNED: Final = 12
 # What is drawn depends on (the section's generation records when each last changed).
 _INPUTS: Final = ("library", "plays", "year", "range", "view", "mode", "filters", "controls")
 
@@ -1759,13 +1687,21 @@ class GenresTimeSection(QWidget):
         self._background = background
         self._save_path = save_path or self._ask_save_path
         self._filters = AnalyticsFilters()
-        self._plain_click_selects = True
         self._specs: dict[str, GenreViewSpec] = {}
         self._cards: dict[str, ViewCard] = {}
         self._modes: dict[str, str] = {}
         self._play_period = "all_time"
-        self._release_mode = "shares"
+        self._release_mode = "played"
         self._fingerprint_sort = "tracks"
+        # The cards pinned from the search, the latest first; whether the first of them is to be
+        # selected once it is read; and the search's latest text.
+        self._fingerprint_pins: tuple[FingerprintPin, ...] = ()
+        self._select_pin = False
+        self._music_wanted = ""
+        self._music_asked = ""  # the text being searched for
+        self._music_runner = TaskRunner(self)
+        self._music_runner.succeeded.connect(self._music_found)
+        self._music_runner.failed.connect(self._music_failed)
         self._group_views: dict[str, str] = {}
         self._visited_groups: set[str] = set()
         # Called when a write made every figure stale (another part's views forget theirs).
@@ -1799,6 +1735,8 @@ class GenresTimeSection(QWidget):
         self._band_keys: list[str] = ["", ""]
         self._mood_box: MoodBox | None = None
         self._pending_mood_box: MoodBox | None = None
+        # What runs across the mood map: the tempo, or the energy (Bright or dark only).
+        self._mood_across: MoodAcross = "tempo"
         self._closed = False
         self.timings: dict[str, ViewTimes] = {}
         self._paint_started: dict[str, float] = {}
@@ -1948,6 +1886,9 @@ class GenresTimeSection(QWidget):
         self.chart_switch = Segmented("genresTimeChart", "Chart")
         self.chart_switch.changed.connect(self._chart_chosen)
         header.addWidget(self.chart_switch)
+        self.across_switch = Segmented("genresTimeAcross", "Across")
+        self.across_switch.changed.connect(self._across_chosen)
+        header.addWidget(self.across_switch)
         self.mode_switch = Segmented("genresTimeMode", "Show")
         self.mode_switch.changed.connect(self._mode_chosen)
         header.addWidget(self.mode_switch)
@@ -2085,14 +2026,49 @@ class GenresTimeSection(QWidget):
                             chart.table_model(), self.selection.keys(), self._swatches(chart)
                         )
             return
+        if view == "moodtempo":
+            self._show_mood(mode, self._mood_across if mode == "brightness" else "tempo")
+            return
         if self._modes.get(view) != mode:
-            if view == "moodtempo" and self._mood_box is not None:
-                self._clear_picks()
             self._advance("mode")  # another chart of the view (review T1016c)
         self._modes[view] = mode
         if view == self.current_view():
             self.mode_switch.set_value(mode, quiet=True)
             self.load_current()
+
+    def mood_across(self) -> MoodAcross:
+        """What runs across the mood map."""
+
+        return self._mood_across
+
+    def set_mood_across(self, across: str) -> None:
+        """Put the tempo or the energy across the mood map. The energy is the calm to intense
+        reading, so with it across the map is Bright or dark; Calm or intense and Grid go by
+        tempo, and choosing one of them brings the tempo back."""
+
+        if across not in {"tempo", "energy"}:
+            raise ValueError(f"The mood map has no {across!r} across it.")
+        mode = "brightness" if across == "energy" else self.mode("moodtempo")
+        self._show_mood(mode, cast(MoodAcross, across))
+
+    def _show_mood(self, mode: str, across: MoodAcross) -> None:
+        if (mode, across) != (self._modes.get("moodtempo"), self._mood_across):
+            # Another map counts other songs for the same dot: what was selected on the old one
+            # goes, and a selection made in another view stays.
+            self._forget_mood_box()
+            self.selection.set_picks(
+                [p for p in self.selection.picks() if p.kind not in {"mood_box", "mood_centre"}]
+            )
+            self._advance("mode")  # another chart of the view (review T1016c)
+        self._modes["moodtempo"], self._mood_across = mode, across
+        if self.current_view() == "moodtempo":
+            self.mode_switch.set_value(mode, quiet=True)
+            self.across_switch.set_value(across, quiet=True)
+            self.load_current()
+
+    def _across_chosen(self, across: str) -> None:
+        if self.current_view() == "moodtempo" and across:
+            self.set_mood_across(across)
 
     def show_view(self, view: str) -> None:
         if view in PLAYED_VIEW_ALIASES:
@@ -2129,7 +2105,10 @@ class GenresTimeSection(QWidget):
         body = spec.build(self)
         if isinstance(body, FingerprintsView):
             body.sort.setCurrentIndex(body.sort.findData(self._fingerprint_sort))
-            body.sort.currentIndexChanged.connect(self._fingerprint_sort_changed)
+            body.sort.changed.connect(self._fingerprint_sort_changed)
+            body.pin_wanted.connect(self._pin_fingerprint)
+            body.unpin_wanted.connect(self._unpin_fingerprint)
+            body.search.search_wanted.connect(self._music_search)
         card = ViewCard(spec, body)
         index = list(self._specs).index(view)
         self.views.replace(index, card)
@@ -2147,6 +2126,10 @@ class GenresTimeSection(QWidget):
         chart = chart_of(body)
         if chart is not None:
             self._wire_chart(chart)
+            if isinstance(body, OwnedPlayedView):
+                self._wire_chart(body.strip)
+            elif isinstance(body, (FingerprintsView, MoodTempoView)):
+                body.arranged.connect(self._show_selection)
             # A drag across the chart zooms to its years (where the year range zooms the view).
             chart.set_zoomable(spec.uses_years)
         else:
@@ -2158,7 +2141,10 @@ class GenresTimeSection(QWidget):
     def _wire_chart(self, chart: GenreChart) -> None:
         if isinstance(chart, FingerprintsChart):
             chart.likeness_changed.connect(self._refresh_fingerprints_table)
-        chart.set_plain_click_selects(self._plain_click_selects)
+            chart.likeness_changed.connect(self._show_selection)
+        # Always: the charts show an analysis of what is selected, so a click never leaves for
+        # Library here. The "Clicking a chart" setting is for the other Analytics charts.
+        chart.set_plain_click_selects(True)
         chart.set_selected_keys(self.selection.keys())
         chart.picked.connect(self._picked)
         chart.opened.connect(self._opened)
@@ -2167,13 +2153,14 @@ class GenresTimeSection(QWidget):
         chart.zoom_requested.connect(self._zoom_requested)
         chart.zoom_back_requested.connect(self.zoom_back)
 
-    def _new_mood_map(self) -> MoodTempoChart:
-        chart = MoodTempoChart()
-        chart.box_requested.connect(self._mood_brushed)
-        return chart
+    def _new_mood_map(self) -> MoodTempoView:
+        view = MoodTempoView()
+        view.chart.box_requested.connect(self._mood_brushed)
+        return view
 
     def _mood_brushed(self, box: MoodBox) -> None:
-        if self.current_view() == "moodtempo" and self.mode("moodtempo") == box.axis:
+        drawn = (self.mode("moodtempo"), self._mood_across)
+        if self.current_view() == "moodtempo" and drawn == (box.axis, box.across):
             self._clear_picks()
             self._mood_box = self._pending_mood_box = box
             self._advance("mood_box")
@@ -2242,15 +2229,7 @@ class GenresTimeSection(QWidget):
             self._emit_opening(drill, sequence)
 
     def _charts(self) -> list[GenreChart]:
-        found: list[GenreChart] = []
-        for card in self._cards.values():
-            if isinstance(card.content, BandEvolutionView):
-                found.extend(card.content.charts)
-            else:
-                chart = chart_of(card.content)
-                if chart is not None:
-                    found.append(chart)
-        return found
+        return [chart for card in self._cards.values() for chart in charts_of(card.content)]
 
     def _group_changed(self, index: int) -> None:
         group = str(self.group_bar.tabData(index) or "")
@@ -2302,6 +2281,9 @@ class GenresTimeSection(QWidget):
         self.mode_switch.set_choices(spec.modes)
         if spec.modes:
             self.mode_switch.set_value(self._modes.get(view, spec.modes[0][0]), quiet=True)
+        self.across_switch.set_choices(spec.across)
+        if spec.across:
+            self.across_switch.set_value(self._mood_across, quiet=True)
         group_title = dict(GROUPS).get(spec.group, spec.title)
         self.title_label.setText("Genres over time" if spec.group == "time" else group_title)
         self.note_label.setText(spec.description)
@@ -2366,15 +2348,6 @@ class GenresTimeSection(QWidget):
         self.years.setVisible(spec.uses_years)
         self.years.set_applies(spec.uses_years, spec.reason("years"))
         self._apply_played(spec)
-        if spec.view == "played" and (body := self._owned_view()) is not None:
-            body.release_box.setEnabled(not self.played_chosen())
-            reason = (
-                "Played in already groups plays by the year you listened."
-                if self.played_chosen()
-                else ""
-            )
-            body.release_box.setToolTip(reason)
-            body.release_box.setAccessibleDescription(reason)
         self.choice_note.hide()
 
     # -- Played in (0.8.64) -----------------------------------------------------------------------
@@ -2804,22 +2777,46 @@ class GenresTimeSection(QWidget):
         body = self._owned_view()
         holder = self.scroll_area.widget()
         if body is not None and holder is not None:
-            point = body.chart.mapTo(holder, centre).toPoint()
+            point = body.strip.mapTo(holder, centre).toPoint()
             self.scroll_area.ensureVisible(point.x(), point.y(), 32, 32)
 
-    def _release_changed(self, _index: int) -> None:
-        body = self._owned_view()
-        if body is not None:
-            self._release_mode = str(body.release_box.currentData())
-            body.chart.set_release_view(self._release_mode)
-            card = self._cards["played"]
-            card.legend.set_entries(body.chart.legend_entries(), body.chart.legend_patterns())
-            if card.showing_table():
-                card.table.set_model(
-                    body.chart.table_model(), self.selection.keys(), self._swatches(body.chart)
-                )
+    def _release_changed(self) -> None:
+        """The strip shows the other of Owned and Played: the selected years stay, as the
+        songs it shows now."""
 
-    def _fingerprint_sort_changed(self, _index: int) -> None:
+        body = self._owned_view()
+        if body is None:
+            return
+        self._release_mode = body.strip.mode()
+        self._set_legend(self._cards["played"])
+        picks = self.selection.picks()
+        turned = [body.strip.converted(pick) or pick for pick in picks]
+        if turned != picks:
+            self.selection.set_picks(turned)
+
+    def _refresh_table(self) -> None:
+        """Another table of the shown view (Owned and played has one for each figure)."""
+
+        card = self._cards.get(self.current_view())
+        chart = None if card is None else chart_of(card.content)
+        if card is not None and chart is not None and card.showing_table():
+            card.table.set_model(chart.table_model(), self.selection.keys(), self._swatches(chart))
+
+    def _set_legend(self, card: ViewCard) -> None:
+        """The legend of every chart the card shows, each entry once."""
+
+        charts = charts_of(card.content)
+        entries: dict[str, tuple[str, QColor, bool]] = {}
+        patterns: dict[str, str] = {}
+        for each in charts:
+            if (each.isHidden() and each is not charts[0]) or not each.legend_below:
+                continue
+            for entry in each.legend_entries():
+                entries.setdefault(entry[0], entry)
+            patterns.update(each.legend_patterns())
+        card.legend.set_entries(list(entries.values()), patterns)
+
+    def _fingerprint_sort_changed(self, _value: str) -> None:
         card = self._cards["fingerprints"]
         body = card.content
         if isinstance(body, FingerprintsView):
@@ -3065,8 +3062,8 @@ class GenresTimeSection(QWidget):
         span = self.year_span(view)
         first = span.first if span is not None else None
         last = span.last if span is not None else None
-        marks = tuple(replace(mark, year_from=first, year_to=last) for mark in cells)
-        return replace(pick, marks=marks)
+        marks = tuple(figure_mark(mark, year_from=first, year_to=last) for mark in cells)
+        return None if None in marks else replace(pick, marks=marks)
 
     def _rebind_selection(self, view: str) -> None:
         """0.8.64: the waiting cells become the shown figure's own picks of the very same mark
@@ -3077,13 +3074,11 @@ class GenresTimeSection(QWidget):
         if not self._rebind_pending or view != self.current_view():
             return
         card = self._cards.get(view)
-        chart = chart_of(card.content) if card is not None else None
         drawn: dict[tuple[object, ...], Pick] = {}
-        if chart is not None:
-            for row in chart.table_model().picks:
-                for pick in row:
-                    if pick is not None:
-                        drawn.setdefault(_pick_identity(pick), pick)
+        selected = self.selection.picks()
+        for chart in charts_of(card.content) if card is not None else ():
+            for pick in chart.redrawn_picks(selected):
+                drawn.setdefault(_pick_identity(pick), pick)
         rebound: list[Pick] = []
         for pick in self.selection.picks():
             if not self._waiting(pick):
@@ -3291,11 +3286,6 @@ class GenresTimeSection(QWidget):
             self._load_years()
             self.load_current()
 
-    def set_plain_click_selects(self, selects: bool) -> None:
-        self._plain_click_selects = selects
-        for chart in self._charts():
-            chart.set_plain_click_selects(selects)
-
     def _discard_extra_read(self) -> None:
         view = self._generation_view
         if view is not None and view in EXTRA_VIEWS:
@@ -3370,6 +3360,7 @@ class GenresTimeSection(QWidget):
         self._status_poll.stop()
         self._runner.discard()
         self._count_runner.discard()
+        self._music_runner.discard()
         self._years_runner.discard()
         self._played_runner.discard()
         self._server_runner.discard()
@@ -3409,9 +3400,16 @@ class GenresTimeSection(QWidget):
         if view == "names":
             return (self._filters,)
         if view == "fingerprints":
-            return (self._filters, span)
+            return (self._filters, span, self._fingerprint_pins)
         if view == "moodtempo":
-            return (self._filters, view, span, self.mode(view), self._mood_box)
+            return (
+                self._filters,
+                view,
+                span,
+                self.mode(view),
+                self._mood_across,
+                self._mood_box,
+            )
         if view == "keywheel":
             return (self._filters, view, span)
         if view == "played":
@@ -3447,16 +3445,18 @@ class GenresTimeSection(QWidget):
             return lambda: source.names(filters)
         if view == "fingerprints":
             filters = self._filters
-            return lambda: source.fingerprints(filters, **years)
+            pins = self._fingerprint_pins
+            return lambda: source.fingerprints(filters, years=years.get("years"), pins=pins)
         if view == "moodtempo" and self.mode(view) != "grid":
             mood_map = getattr(source, "mood_map", None)
             if callable(mood_map):
-                axis = cast(MoodAxis, self.mode(view))
-                filters = self._filters
-                box = self._mood_box if self._mood_box and self._mood_box.axis == axis else None
+                axis, across = cast(MoodAxis, self.mode(view)), self._mood_across
+                filters, box = self._filters, self._mood_box
+                if box is not None and (box.axis, box.across) != (axis, across):
+                    box = None
 
                 def read_map() -> object:
-                    figure = mood_map(filters, axis, box=box, **years)
+                    figure = mood_map(filters, axis, across=across, box=box, **years)
                     if figure.tracks:
                         return figure
                     grid = source.fact_grid(filters, "mood", **years)
@@ -3720,9 +3720,10 @@ class GenresTimeSection(QWidget):
             and callable(getattr(self.source, "mood_map", None))
         ):
             self._forget_mood_box()
-            self._modes[view] = "grid"
+            self._modes[view], self._mood_across = "grid", "tempo"
             if view == self.current_view():
                 self.mode_switch.set_value("grid", quiet=True)
+                self.across_switch.set_value("tempo", quiet=True)
             state = self._state(view)
         self._drawn[view] = (state, generation)
         # 0.8.64 (reviews T1016g, T1016h): a figure whose plays couldn't be read is read again
@@ -3737,6 +3738,8 @@ class GenresTimeSection(QWidget):
                 stack.enter_context(chart.layout_held())
             self._apply_held(view, figure, card, started)
         self._rebind_selection(view)
+        if view == "fingerprints":
+            self._select_pinned(card)
         # The step includes the one layout made as the charts were released.
         times = self.timings.get(view)
         if times is not None and times.steps:
@@ -3768,10 +3771,10 @@ class GenresTimeSection(QWidget):
         else:
             if isinstance(body, OwnedPlayedView):
                 body.set_charts_hidden(False)
-                body.chart.set_release_view(self._release_mode)
                 card.table.setEnabled(True)
             chart = chart_of(body)
-            setter = getattr(chart, "set_figure", None)
+            own = isinstance(body, (OwnedPlayedView, FingerprintsView, MoodTempoView))
+            setter = getattr(body if own else chart, "set_figure", None)
             if callable(setter):
                 setter(figure)
             if isinstance(chart, KeyWheelChart):
@@ -3783,12 +3786,10 @@ class GenresTimeSection(QWidget):
                 self._pending_mood_box = None
                 if selected.tracks:
                     self.selection.select_only(selected)
-            elif selected in self.selection:
+            else:  # the box read again: its picks, and its families', as they are now
+                drawn = {pick.key: pick for pick in (selected, *family_picks(figure.selection))}
                 self.selection.set_picks(
-                    [
-                        selected if pick.key == selected.key else pick
-                        for pick in self.selection.picks()
-                    ]
+                    [drawn.get(pick.key, pick) for pick in self.selection.picks()]
                 )
         card.set_figure_note(note)
         timeline = getattr(figure, "timeline", None)
@@ -3798,20 +3799,10 @@ class GenresTimeSection(QWidget):
             # 0.8.64 (review T1016g): plays that couldn't be read draw no figure: the chart
             # says so in its place (never an empty chart, a zero or an empty year).
             chart.set_unavailable(note if figure_unreadable(figure) else "")
-            charts = body.charts if isinstance(body, BandEvolutionView) else (chart,)
-            entries: list[tuple[str, QColor, bool]] = []
-            for each in charts:
+            for each in charts_of(body):
                 each.set_selected_keys(self.selection.keys())
-                if each.isHidden() and each is not chart:
-                    continue
-                # Two artists: both artists' genres, each once.
-                for entry in each.legend_entries():
-                    if entry[0] not in {item[0] for item in entries}:
-                        entries.append(entry)
-            patterns: dict[str, str] = {}
-            for each in charts:
-                patterns.update(each.legend_patterns())
-            card.legend.set_entries(entries, patterns)
+            # Two artists: both artists' genres, each once.
+            self._set_legend(card)
             if card.showing_table():
                 card.table.set_model(
                     chart.table_model(), self.selection.keys(), self._swatches(chart)
@@ -3825,7 +3816,7 @@ class GenresTimeSection(QWidget):
         shown = view == self.current_view()
         if shown:
             failure = self._failure
-            if failure is not None and failure.read not in {"search", "open"}:
+            if failure is not None and failure.read not in {"search", "music", "open"}:
                 self._hide_error()
             self._offer_height()
         times = self.timings.setdefault(view, ViewTimes())
@@ -3855,12 +3846,12 @@ class GenresTimeSection(QWidget):
         if card.legend.isVisibleTo(card):
             spare += card.legend.height() + 8
         if card.figure_note.isVisibleTo(card):
-            if card.spec.view == "played":
-                # A long original-year scale scrolls horizontally. The period and count
-                # should still be readable at the left edge of the viewport.
-                card.figure_note.setMaximumWidth(max(100, self.scroll_area.viewport().width() - 8))
             spare += card.figure_note.sizeHint().height() + 8
-        chart.set_available_height(max(0, self.scroll_area.viewport().height() - spare))
+        room = max(0, self.scroll_area.viewport().height() - spare)
+        if isinstance(card.content, (OwnedPlayedView, FingerprintsView, MoodTempoView)):
+            card.content.set_available_height(room)
+        else:
+            chart.set_available_height(room)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if event.type() == QEvent.Type.Resize and watched is self.scroll_area.viewport():
@@ -3923,7 +3914,7 @@ class GenresTimeSection(QWidget):
         is); a figure's failure there is read again when its view is shown."""
 
         if failure.view and failure.view != self.current_view():
-            if failure.read == "search":
+            if failure.read in {"search", "music"}:
                 self._kept[failure.view] = failure
             return
         self.status_label.setText("")
@@ -3947,7 +3938,7 @@ class GenresTimeSection(QWidget):
 
         failure = self._failure
         if failure is not None and failure.view != view:
-            if failure.read == "search":
+            if failure.read in {"search", "music"}:
                 self._kept[failure.view] = failure
             self._hide_error()
         kept = self._kept.pop(view, None)
@@ -3968,6 +3959,111 @@ class GenresTimeSection(QWidget):
                 return
         self._failure = None
         self.error_banner.hide()
+
+    # -- the fingerprints' search and pinned cards -------------------------------------------------
+    def _music_scope(self) -> tuple[object, ...]:
+        """What the search finds music for: the filter row and the fingerprints' years."""
+
+        return (self._filters, self.year_span("fingerprints"))
+
+    def _music_search(self, text: str) -> None:
+        """Find the library's artists, albums and songs that answer ``text``."""
+
+        self._music_wanted = text
+        if self._music_runner.busy:
+            return  # the latest text is searched when this one is done
+        self._music_asked = text
+        filters, source = self._filters, self.source
+        years = self._years_of("fingerprints")
+        scope, generation = self._music_scope(), self._generation
+
+        def search(_progress: object = None) -> _Music:
+            return _Music(text, source.find_music(text, filters, **years), scope, generation)
+
+        if self._background():
+            self._music_runner.start("genres:music", search)
+            return
+        try:
+            found = search()
+        except Exception as exc:  # shown as a banner, never a completion message
+            self._music_failed("", str(exc) or type(exc).__name__)
+            return
+        self._music_found("", found)
+
+    def _music_found(self, _phase: str, result: object) -> None:
+        if self._closed or not isinstance(result, _Music):
+            return
+        if (
+            result.text != self._music_wanted
+            or result.scope != self._music_scope()
+            or not self._holds(result.generation, "library")
+        ):
+            self._music_search(self._music_wanted)
+            return
+        self._hide_error("music")
+        card = self._cards.get("fingerprints")
+        if card is not None and isinstance(card.content, FingerprintsView):
+            card.content.search.set_matches(result.text, result.found)
+
+    def _music_failed(self, _phase: str, message: str) -> None:
+        if self._closed:
+            return
+        text = self._music_wanted
+        if text != self._music_asked:
+            self._music_search(text)  # a later text waits: only its own answer counts
+            return
+        card = self._cards.get("fingerprints")
+        if card is not None and isinstance(card.content, FingerprintsView):
+            card.content.search.fail()
+        self._show_error(
+            message, "fingerprints", read="music", retry=lambda: self._music_again(text)
+        )
+
+    def _music_again(self, text: str) -> None:
+        self._hide_error("music")
+        card = self._cards.get("fingerprints")
+        if card is not None and isinstance(card.content, FingerprintsView):
+            card.content.search.ask_again(text)
+
+    def _pin_fingerprint(self, pin: object) -> None:
+        """Pin an artist's, an album's or a song's artist's fingerprint first, and select it."""
+
+        if not isinstance(pin, FingerprintPin):
+            return
+        others = [item for item in self._fingerprint_pins if item != pin]
+        self._fingerprint_pins = (pin, *others)[:MAX_PINNED]
+        self._select_pin = True
+        self._load("fingerprints")
+
+    def _unpin_fingerprint(self, key: object) -> None:
+        """Remove a pinned card (its pick key), and every pin that drew it."""
+
+        card = self._cards.get("fingerprints")
+        chart = None if card is None else chart_of(card.content)
+        figure = chart.figure if isinstance(chart, FingerprintsChart) else None
+        if figure is None or len(figure.pinned) != len(self._fingerprint_pins):
+            return
+        self._fingerprint_pins = tuple(
+            pin
+            for pin, drawn in zip(self._fingerprint_pins, figure.pinned, strict=True)
+            if drawn.pick_key != key
+        )
+        self._select_pin = False
+        self._load("fingerprints")
+
+    def _select_pinned(self, card: ViewCard) -> None:
+        """The card just pinned is selected, at the top of the board."""
+
+        if not self._select_pin or not isinstance(card.content, FingerprintsView):
+            return
+        self._select_pin = False
+        pinned = card.content.chart.pinned()
+        pick = pinned[0].pick() if pinned else None
+        if pick is not None:
+            # Not as a click: a click on the one selected artist clears the selection.
+            self.selection.select_only(pick)
+        if pinned:
+            self.scroll_area.verticalScrollBar().setValue(0)
 
     # -- the band view ----------------------------------------------------------------------------
     def _load_band(self) -> None:
@@ -4131,13 +4227,10 @@ class GenresTimeSection(QWidget):
     def _picked(self, pick: Pick, additive: bool) -> None:
         if additive:
             self.selection.toggle(pick)
-        elif self._plain_click_selects:
-            if self.selection.keys() == {pick.key}:
-                self._clear_picks()
-            else:
-                self.selection.select_only(pick)
+        elif self.selection.keys() == {pick.key}:
+            self._clear_picks()
         else:
-            self.open_pick(pick)
+            self.selection.select_only(pick)
 
     def _opened(self, pick: Pick) -> None:
         # A double-click (or Enter with nothing selected) opens that one mark's tracks.
@@ -4482,8 +4575,18 @@ class GenresTimeSection(QWidget):
                 for label, tracks, family in result.styles
                 if tracks
             ]
+            or self._box_styles()
         )
         self._show_selection()
+
+    def _box_styles(self) -> list[tuple[str, int, QColor]]:
+        """The largest styles of the one selected mood box, counted with its other figures."""
+
+        card, picks = self._cards.get("moodtempo"), self.selection.picks()
+        if card is None or len(picks) != 1 or picks[0].kind != "mood_box":
+            return []
+        body = card.content
+        return body.box_styles(picks[0].key) if isinstance(body, MoodTempoView) else []
 
     def _count_failed(self, message: str) -> None:
         """The count's worker itself failed: the selection says so (counted again later)."""
@@ -4534,23 +4637,41 @@ class GenresTimeSection(QWidget):
             self.panel.detail.setText("")
             return
         picks = self.selection.picks()
+        tracks = f"{plan.tracks:,} " + ("track" if plan.tracks == 1 else "tracks")
         labels = [pick.label for pick in picks]
         more = f" and {len(labels) - 3:,} more" if len(labels) > 3 else ""
         self.panel.summary.setText(", ".join(labels[:3]) + more)
         if unread:
             words = self._count_problem
+        elif count == 1 and picks[0].facts:
+            words = "\n".join(picks[0].facts)
         elif count == 1 and picks[0].detail:
-            words = f"{plan.tracks:,} tracks · {picks[0].detail}"
+            words = f"{tracks} · {picks[0].detail}"
         elif all(pick.played_ids is not None for pick in picks):
             played = {record for pick in picks for record in pick.played_ids or ()}
-            words = f"{plan.tracks:,} tracks · {len(played):,} played at least once"
+            words = f"{tracks} · {len(played):,} played at least once"
         elif self.current_view() == "fingerprints" and all(
-            pick.key[0] == "artist" for pick in picks
+            pick.kind in {"artist", PINNED_ALBUM} for pick in picks
         ):
-            artists = "artist" if count == 1 else "artists"
-            words = f"{count:,} {artists} · {plan.tracks:,} tracks"
+            kinds = [pick.kind.removeprefix("pinned ") for pick in picks]
+            each = [
+                f"{kinds.count(kind):,} {kind if kinds.count(kind) == 1 else kind + 's'}"
+                for kind in dict.fromkeys(kinds)
+            ]
+            words = f"{' and '.join(each)} · {tracks}"
         else:
-            words = f"{count:,} marks · {plan.tracks:,} tracks"
+            words = f"{count:,} {'mark' if count == 1 else 'marks'} · {tracks}"
+        card = self._cards.get(self.current_view())
+        if count == 1 and card is not None and isinstance(card.content, FingerprintsView):
+            words = "\n".join(filter(None, (words, card.content.closest_line())))
+        if (
+            count == 1
+            and card is not None
+            and isinstance(card.content, MoodTempoView)
+            and picks[0].kind == "mood_box"
+            and len(picks[0].key) == 2
+        ):
+            words = "\n".join(filter(None, (words, card.content.box_line())))
         if plan.kind == "too_many":
             words += f". Too many to open at once: choose at most {MAX_FACETS} marks or songs."
         elif plan.kind == "apart":
@@ -4659,6 +4780,7 @@ __all__ = [
     "ViewCard",
     "ViewTimes",
     "chart_of",
+    "charts_of",
     "combine_drills",
     "default_views",
 ]

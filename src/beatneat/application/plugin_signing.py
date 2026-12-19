@@ -6,7 +6,9 @@ never leaves the reviewer's computer and no program here ever shows it:
 * :meth:`SigningKeys.create` makes an Ed25519 key for a role (``reviewer``, or ``author`` for the
   project's own example plugins) and keeps it in the keyring (Windows: the Credential Manager)
   under :data:`KEYRING_SERVICE`; it refuses to replace a key that exists, and creations are
-  serialized across processes by a lock file, so two at once never both write a key.
+  serialized across processes by a lock file, so two at once never both write a key. A key of
+  0.9.0 and earlier, under the app's former name, is used and copied
+  (``providers/credential_entries``).
 * The keyring's own error texts never reach the terminal or the window: a failure is one of the
   app's fixed messages (:data:`KEYRING_UNREADABLE`, :data:`KEYRING_REFUSED`).
 * :meth:`SigningKeys.export` gives the **public** key only (its id and the line to pin it in
@@ -40,7 +42,7 @@ import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, Literal, Protocol
+from typing import Any, Final, Literal
 
 from beatneat.application.plugin_packages import PluginPackage, read_package
 from beatneat.application.plugin_trust import (
@@ -52,8 +54,17 @@ from beatneat.application.plugin_trust import (
     verify_signature,
 )
 from beatneat.domain.plugin_package import PluginPackageError
+from beatneat.providers.credential_entries import (
+    PLUGIN_SIGNING_SERVICE,
+    CredentialBackend,
+    CredentialResolutionError,
+    CredentialStorageError,
+    default_backend,
+    read_entry,
+    write_entry,
+)
 
-KEYRING_SERVICE: Final = "MP3 Cleaner plugin signing"
+KEYRING_SERVICE: Final = PLUGIN_SIGNING_SERVICE
 Role = Literal["reviewer", "author"]
 ROLES: Final[tuple[Role, ...]] = ("reviewer", "author")
 LIST_NAME: Final = "reviewed.json"
@@ -67,23 +78,6 @@ LOCK_SECONDS: Final = 15.0
 
 class SigningError(ValueError):
     """A signing step this host refuses, in plain words."""
-
-
-class KeyringBackend(Protocol):
-    """The part of the ``keyring`` module this uses (tests give a fake)."""
-
-    def get_password(self, service_name: str, username: str) -> str | None: ...
-
-    def set_password(self, service_name: str, username: str, password: str) -> None: ...
-
-
-def default_backend() -> KeyringBackend:
-    """The operating system's keyring (the ``keyring`` package)."""
-
-    import keyring
-
-    backend: KeyringBackend = keyring
-    return backend
 
 
 def _username(role: Role) -> str:
@@ -198,24 +192,23 @@ class SigningKeys:
     """The signing keys kept in the keyring."""
 
     def __init__(
-        self, backend: KeyringBackend | None = None, *, lock_path: Path | None = None
+        self, backend: CredentialBackend | None = None, *, lock_path: Path | None = None
     ) -> None:
         self._backend = backend
         self._lock_path = lock_path
 
     @property
-    def backend(self) -> KeyringBackend:
+    def backend(self) -> CredentialBackend:
         if self._backend is None:
             self._backend = default_backend()
         return self._backend
 
     def _stored(self, role: Role) -> str | None:
+        username = _username(role)
         try:
-            return self.backend.get_password(KEYRING_SERVICE, _username(role))
-        except SigningError:
-            raise
-        except Exception as exc:  # the keyring's own errors (locked, no backend, refused)
-            # Its text stays out of the app's words: it may say anything about the key.
+            return read_entry(KEYRING_SERVICE, username, backend=self.backend)
+        except (CredentialResolutionError, ImportError) as exc:
+            # The keyring's own words stay out: they may say anything about the key.
             raise SigningError(KEYRING_UNREADABLE) from exc
 
     def _private(self, role: Role) -> Any:
@@ -254,8 +247,8 @@ class SigningKeys:
             raw = private.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption())
             encoded = base64.b64encode(raw).decode("ascii")
             try:
-                self.backend.set_password(KEYRING_SERVICE, _username(role), encoded)
-            except Exception as exc:  # the keyring's own errors; their text stays out
+                write_entry(KEYRING_SERVICE, _username(role), encoded, backend=self.backend)
+            except CredentialStorageError as exc:  # never in the keyring's own words
                 raise SigningError(KEYRING_REFUSED) from exc
             if self._stored(role) != encoded:
                 raise SigningError(
@@ -450,7 +443,6 @@ __all__ = [
     "LOCK_NAME",
     "ROLES",
     "SIGNATURE_NAME",
-    "KeyringBackend",
     "PublicKey",
     "Role",
     "SigningError",

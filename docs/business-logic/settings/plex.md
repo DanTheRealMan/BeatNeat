@@ -13,7 +13,7 @@ Connections to Plex and other media servers, and what a sync changes there. This
 |---|---|---|---|---|---|
 | `plex_enabled` | [Plex and media servers → Connection → Plex integration](#setting-plex-enabled) | Off | On · Off | Enables comparison and selective synchronization with Plex. | machine-local |
 | `plex_server_url` | [Plex and media servers → Connection → Server URL](#setting-plex-server-url) | http://localhost:32400 | An HTTP address on a private network · An HTTPS address · Anything else | Plex Media Server address (HTTP only for private hosts). | machine-local |
-| `plex_credential_ref` | [Plex and media servers → Connection → Plex token](#setting-plex-credential-ref) | None | Empty · A keyring reference | Keyring reference for the Plex token (keyring:mp3-cleaner/plex). | machine-local |
+| `plex_credential_ref` | [Plex and media servers → Connection → Plex token](#setting-plex-credential-ref) | None | Empty · A keyring reference | Keyring reference for the Plex token (keyring:beatneat/plex). | machine-local |
 | `plex_library_key` | [Plex and media servers → Connection → Music library](#setting-plex-library-key) | None | Empty · A library key | Music library discovered by Test & Discover. | machine-local |
 | `plex_windows_root` | [Plex and media servers → Connection → Windows music root](#setting-plex-windows-root) | None | Empty · An absolute folder | Choose the Windows folder that maps to the library folder Plex sees. | machine-local |
 | `plex_server_root` | [Plex and media servers → Connection → Plex server root](#setting-plex-server-root) | None | Empty · An absolute server path | Plex-host side of the path mapping. | machine-local |
@@ -188,7 +188,7 @@ Choose Test beside the stored token to check it. Like Test & Discover, it runs w
 **Choices and their effect**
 
 - **Empty**: No token: Test & Discover can still reach the server but reports that a token is required and proves nothing, and every comparison, synchronization and Plex repair refuses until a token is stored.
-- **A keyring reference**: `keyring:` followed by a service and name. Change… asks for the token (hidden input) and saves it under this reference, filling in `keyring:mp3-cleaner/plex` when the field is empty. Any other form is refused when saved.
+- **A keyring reference**: `keyring:` followed by a service and name. Change… asks for the token (hidden input) and saves it under this reference, filling in `keyring:beatneat/plex` when the field is empty. Any other form is refused when saved.
 
 **Default.** None: no token is stored until you provide one, and settings must never hold the token itself.
 

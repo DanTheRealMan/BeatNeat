@@ -267,10 +267,10 @@ def later_intent(session: Session, moment: ApprovalMoment) -> LaterIntent | None
         if utc(created_at) >= moment.decided_at:
             return LaterIntent("researched_since")
         earlier_runs.add(str(run_id))
-    for candidate_id, status, retrieved_at, _release, run_id in candidates:
+    for candidate_id, status, retrieved_at, _release, candidate_run in candidates:
         # Research that replaced an earlier run leaves that run's approved proposal selected:
         # history, not a choice. (A choice records a Review decision too, seen above.)
-        if status == "selected" and run_id not in earlier_runs:
+        if status == "selected" and candidate_run not in earlier_runs:
             return LaterIntent("newer_decision", "another proposal is approved for it")
         if candidate_id != moment.candidate_id and utc(retrieved_at) > moment.applied_at:
             return LaterIntent("researched_since")

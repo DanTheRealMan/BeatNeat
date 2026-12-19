@@ -207,6 +207,14 @@ def test_another_server_takes_over_while_none_answers(
     assert beside.server.holder in beside.check()["banner"][1]
 
 
+# 0.9.1: a program that still runs on this computer keeps writing, however long it slept. Only the
+# silent row of another computer is free, so the row names one.
+_STALE = text(
+    "UPDATE writer_leases SET heartbeat_at = '2020-01-01T00:00:00+00:00', "
+    "holder = 'another-computer' || substr(holder, instr(holder, ':'))"
+)
+
+
 def test_a_server_takes_writing_from_this_window_and_does_not_answer(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -214,9 +222,7 @@ def test_a_server_takes_writing_from_this_window_and_does_not_answer(
     assert beside.shown()["banner"] is None
     beside.answers = False
     with beside.other_engine.begin() as connection:  # the PC slept: this window's lease is stale
-        connection.execute(
-            text("UPDATE writer_leases SET heartbeat_at = '2020-01-01T00:00:00+00:00'")
-        )
+        connection.execute(_STALE)
     beside.server = beside.start_server()
     beside.local.renew()
     beside.quiet_write()
@@ -228,9 +234,7 @@ def test_a_server_takes_writing_from_this_window_and_answers(
 ) -> None:
     beside = _Beside(qtbot, tmp_path, monkeypatch, writing=True)
     with beside.other_engine.begin() as connection:
-        connection.execute(
-            text("UPDATE writer_leases SET heartbeat_at = '2020-01-01T00:00:00+00:00'")
-        )
+        connection.execute(_STALE)
     beside.server = beside.start_server()
     beside.local.renew()
     beside.quiet_write()
@@ -244,15 +248,14 @@ def test_a_server_takes_writing_back_from_this_window(
 
     beside = _Beside(qtbot, tmp_path, monkeypatch)
     assert beside.check()["banner"][0] == SERVER_MODE_LABEL
-    stale = text("UPDATE writer_leases SET heartbeat_at = '2020-01-01T00:00:00+00:00'")
     with beside.other_engine.begin() as connection:
-        connection.execute(stale)
+        connection.execute(_STALE)
     assert beside.local.acquire()
     qtbot.waitUntil(lambda: beside.window.database_writer_state == "ready", timeout=8_000)
     beside.settle()
     assert beside.shown()["banner"] is None
     with beside.other_engine.begin() as connection:
-        connection.execute(stale)
+        connection.execute(_STALE)
     assert beside.server.acquire()
     beside.local.renew()
     beside.quiet_write()

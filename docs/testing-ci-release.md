@@ -57,7 +57,7 @@ Then climb the ladder as far as the change needs. Only the last two rungs are re
 |---|---|
 | Test runner | pytest 9.x (security floor 9.0.3), pytest-xdist parallel lanes, deterministic duration-balanced case sharding |
 | pytest options | `--strict-config --strict-markers -ra`, `testpaths = ["tests"]`, `pythonpath = ["."]`, `qt_api = "pyside6"` |
-| Coverage | pytest-cov and Coverage.py in branch mode over `beatneat` (migrations omitted); minimum 85.0 % statements, 67.0 % branches and 81.5 % combined |
+| Coverage | pytest-cov 7 and Coverage.py in branch mode with the [subprocess patch](https://pytest-cov.readthedocs.io/en/latest/subprocess-support.html) over `beatneat` (migrations omitted); minimum 85.0 % statements, 67.0 % branches and 81.5 % combined |
 | Qt/UI | pytest-qt with `QT_QPA_PLATFORM=offscreen` in automation; stateful cases stay single-process |
 | Per-test timeouts | pytest-timeout: 180 s, passed as `--timeout=180` by CI and the matrix runner; 480 s for the million-entry discovery memory proof and for every test marked `migration_round_trip` |
 | Hang evidence | `faulthandler_timeout = 600`: a C-level watchdog dumps every thread's stack after 600 s; 90-minute shard ceilings |
@@ -67,10 +67,10 @@ Then climb the ladder as far as the change needs. Only the last two rungs are re
 | Formatting and lint | Ruff format and Ruff check (line length 100, target Python 3.12, rule sets `E F I B UP SIM RUF`) |
 | Types | mypy strict on `src` (`strict = true`, `platform = "win32"`, `warn_unreachable`) |
 | Security | Bandit on `src`; pip-audit against the exported locked runtime requirements |
-| Packaging | uv with Hatchling 1.31.0 wheel and sdist; strict Twine 6.2.0 metadata checks |
+| Packaging | uv with Hatchling 1.33.0, Core Metadata 2.4 for the wheel and sdist, strict Twine 6.2.0 metadata checks |
 | Artifact identity | `scripts/verify_release_artifacts.py` compares the archives to an exact Git tree |
 | Release evidence | `scripts/generate_release_evidence.py`: SHA-256 checksums, CycloneDX 1.6 SBOM, SLSA v1 provenance |
-| Windows bundle | PyInstaller 6.21.0 and Inno Setup 6 (`scripts/build_windows.py`) |
+| Windows bundle | PyInstaller 6.22.3 and Inno Setup 6 (`scripts/build_windows.py`) |
 | Architecture corpus | Graphify (`graphifyy==0.9.26`, `tree-sitter==0.25.2`): optional, built locally (manifest, JSON, Markdown and HTML), never tracked |
 
 The markers are registered in `pyproject.toml`; `--strict-markers` rejects any other.
@@ -109,6 +109,12 @@ env -u PYTHONPATH -u PYTHONHOME -u VIRTUAL_ENV -u PYTEST_DISABLE_PLUGIN_AUTOLOAD
   exact-tree export unless the workflow explicitly excludes and inventories them.
 - `tests/conftest.py` defaults `QT_QPA_PLATFORM` to `offscreen` and the Plex poster re-check delay
   (`BEATNEAT_PLEX_ARTWORK_RECHECK_DELAY_SECONDS`) to `0`; a test that needs the delay opts in.
+- On Windows, pytest defaults `OPENBLAS_NUM_THREADS` to `1` before importing NumPy to limit
+  memory reserved per worker. An explicit thread count takes precedence.
+- Each test using a fresh database clone releases its idle SQLite connections at teardown.
+  Tests using `tests.trim_songs.song` mark their module with
+  `pytest.mark.usefixtures("trim_song_cache")`. The generator keeps three recent songs
+  and releases them when the module finishes. Regenerating a song gives identical samples.
 - A test that saves a nondefault `worker_processes` setting uses the `temporary_worker_limit`
   fixture or restores the automatic setting itself. Teardown fails a test that leaves an
   override behind and clears it before the next test, even when the worker cap hides the change.
@@ -188,8 +194,13 @@ The evidence folder holds, per shard, `test-files-<shard>.txt`, `junit-<shard>.x
 `ci-test-durations-next.json`. See [`development.md`](development.md#fast-and-full-test-runs) for
 typical run times and the xdist notes.
 
-**A shard that hangs.** pytest-timeout's thread method needs the GIL, so a test blocked in C++ with
-the GIL held never times out.
+**A shard that hangs.** CI and the local matrix use `--timeout-method=thread` for the serial Qt
+shards. An alarm on the GUI thread can interrupt a Qt callback while coverage holds its data
+lock. The next callback then waits for that same lock. A separate timer thread prints the thread
+stacks and ends the shard with a failure at the test's deadline. The remaining tests in that
+shard do not run, and the interrupted process may leave no JUnit or coverage file. The runner
+prints the interrupted test and the selected files that had yet to start in that shard. The
+timer needs the GIL, so a test blocked in C++ with the GIL held still needs the watchdog.
 
 - `faulthandler_timeout = 600` in `pyproject.toml` makes pytest's C-level watchdog dump every
   thread's stack into the shard log after 600 s. The dump does not end the process because
@@ -400,8 +411,8 @@ uv run python scripts/ci_test_plan.py --lane parallel-unit
    `trg_cover_facts_stale_identity`.
 6. Exercise repositories and direct malformed SQL for every safety invariant.
 7. Update the bookkeeping:
-   - the schema head and revision count in the guides and `AGENTS.md` (154 revisions to
-     `0186_album_cover_groups`), plus `packaged_revision()` in `installer/native_backup.py`;
+   - the schema head and revision count in the guides and `AGENTS.md` (156 revisions to
+     `0188_audio_trim_findings`), plus `packaged_revision()` in `installer/native_backup.py`;
    - `_SUPPORTED_SCHEMA_REVISIONS` in `src/beatneat/application/diagnostics.py`;
    - `_REAL_MIGRATION_MODULES` in `tests/conftest.py` for the new migration test module;
    - `REQUIRED_TRIGGERS` in `src/beatneat/db/required_triggers.py` for a trigger added,
@@ -435,10 +446,10 @@ uv run python scripts/ci_test_plan.py --lane parallel-unit
 **Minimum SQLite: 3.37.2** (`db/sqlite_library.MINIMUM_SQLITE_VERSION`, re-exported as
 `db/engine.MINIMUM_SQLITE_VERSION`).
 
-| Where | Python's own SQLite | Bundled SQLite (pysqlite3 0.6.1) |
+| Where | Python's own SQLite | Bundled SQLite (pysqlite3 0.6.2) |
 |---|---|---|
-| Linux CI runners (Python 3.12.10 from `actions/setup-python`, linking Ubuntu 22.04's libsqlite3) | 3.37.2 | 3.53.4 |
-| Windows Python 3.12.10 and the packaged application | 3.49.1 | 3.53.4 |
+| Linux CI runners (Python 3.12.10 from `actions/setup-python`, linking Ubuntu 22.04's libsqlite3) | 3.37.2 | 3.54.1 |
+| Windows Python 3.12.10 and the packaged application | 3.49.1 | 3.54.1 |
 
 A local Windows run therefore never proves the schema on the oldest library.
 
@@ -573,12 +584,18 @@ The repository variable `CI_RUNNER_POOL` chooses the pool:
 - The second PC's runners register with the label `docker-laptop` only. Until the variable sends
   runs there, they take no jobs.
 
+Each self-hosted test job creates a private directory under `RUNNER_TEMP`. The SQLite fallback
+and the main lane use separate pytest `--basetemp` directories there. After saving evidence,
+the job runs cleanup even if a test failed. It removes its private directory and new
+runner-owned `/tmp/qa-*` and `/tmp/mp3-cleaner-*` directories in that runner's container.
+It leaves existing names and symbolic links alone. GitHub-hosted jobs use pytest's defaults.
+
 The test job's userland:
 
 | Tool | On the runners | Floor the code supports | Windows development matrix |
 |---|---|---|---|
 | Python | 3.12.10 (`actions/setup-python`, the actions/python-versions 22.04 build) | 3.12 | 3.12.10 |
-| SQLite | tests run on the bundled pysqlite3 (3.53.4); Python's own is **3.37.2** (Ubuntu 22.04's libsqlite3, linked by setup-python's Python), used by the step *Python's own SQLite (fallback floor)* | 3.37.2 (`db/engine.MINIMUM_SQLITE_VERSION`) | the bundled pysqlite3 (3.53.4); Python's own 3.49.1 |
+| SQLite | tests run on the bundled pysqlite3 (3.54.1); Python's own is **3.37.2** (Ubuntu 22.04's libsqlite3, linked by setup-python's Python), used by the step *Python's own SQLite (fallback floor)* | 3.37.2 (`db/engine.MINIMUM_SQLITE_VERSION`) | the bundled pysqlite3 (3.54.1); Python's own 3.49.1 |
 | ffmpeg | **4.4.2** (Ubuntu 22.04 package) | 4.4 | a current release (for example 8.x from winget) |
 | fpcalc (Chromaprint) | absent: fingerprint tests that need it skip | optional | installed |
 | Qt platform | `QT_QPA_PLATFORM=offscreen`; DejaVu fonts only (`fonts-dejavu-core`, a dependency of `libfontconfig1`) | | Windows |
@@ -828,11 +845,11 @@ isolated wheel version/entry-point smoke (`python -m beatneat --version`).
 | Action | Version | Pinning |
 |---|---|---|
 | `actions/checkout` | v7.0.1 | immutable Node.js 24-native commit revision |
-| `astral-sh/setup-uv` | v9.0.0 | immutable commit revision |
-| `actions/setup-python` | v7.0.0 | immutable commit revision |
-| `actions/upload-artifact` | v7.0.1 | immutable commit revision |
-| `actions/download-artifact` | v8.0.1 | immutable commit revision |
-| `actions/attest` | v4 | immutable commit revision |
+| `astral-sh/setup-uv` | v10.4.2 | immutable commit revision |
+| `actions/setup-python` | v7.1.0 | immutable commit revision |
+| `actions/upload-artifact` | v7.0.2 | immutable commit revision |
+| `actions/download-artifact` | v8.0.2 | immutable commit revision |
+| `actions/attest` | v4.2.2 | immutable commit revision |
 
 ### What CI proves
 
@@ -973,7 +990,9 @@ touching the computer they run on:
   test passes from Git Bash (`/mingw64/bin` early on PATH) and from PowerShell. Deselect it
   locally with `-m "not installer_e2e"`. The test uses a short sandbox path for the installed Qt
   plugins on Windows. To retain the sandbox at an explicit location, set
-  `MP3_CLEANER_INSTALLER_E2E_ROOT` to a short scratch path.
+  `MP3_CLEANER_INSTALLER_E2E_ROOT` to a short scratch path. Without it, the add-ons test makes its
+  own folder under the system drive's `Temp` and removes it afterwards: Windows loads a DLL only
+  when its path fits 250 characters, and pytest's folder put SQLAlchemy's compiled parts at 256.
   A separate 180-second bridge test creates a fresh schema using SQLite's normal durability
   settings. It verifies that the writer-lease check, migration and revision validation share one
   database connection.
@@ -997,7 +1016,7 @@ uv build --no-build-isolation --wheel --sdist
 ```
 
 `uv build --frozen ...` is not supported by the pinned uv command surface. Dependency freezing comes
-from `uv sync --frozen`, `uv lock --check`, the committed lockfile and the pinned Hatchling 1.31.0
+from `uv sync --frozen`, `uv lock --check`, the committed lockfile and the pinned Hatchling 1.33.0
 (in the development group, which `--no-build-isolation` uses).
 
 ### Build from an exact tree
@@ -1054,7 +1073,7 @@ The verifier is fail-closed:
 
 ### Windows executable and per-user installer
 
-PyInstaller 6.21.0 is pinned in the development lock. Build the application bundle and, when Inno
+PyInstaller 6.22.3 is pinned in the development lock. Build the application bundle and, when Inno
 Setup 6 is installed, its per-user installer:
 
 ```powershell
@@ -1581,10 +1600,10 @@ Never use a production library to simulate write failures.
 > [!WARNING]
 > Never launch writable UAT against the normal per-user database.
 
-Create a new guarded sandbox whose absolute name starts with `mp3-cleaner-uat-`:
+Create a new guarded sandbox whose absolute name starts with `beatneat-uat-`:
 
 ```powershell
-$UatRoot = Join-Path $env:TEMP ("mp3-cleaner-uat-" + [guid]::NewGuid())
+$UatRoot = Join-Path $env:TEMP ("beatneat-uat-" + [guid]::NewGuid())
 uv run beatneat seed-uat --root $UatRoot
 uv run beatneat launch-uat --root $UatRoot
 ```

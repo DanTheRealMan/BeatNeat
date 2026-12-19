@@ -1,9 +1,19 @@
-"""The Genre explorer's continuous mood map and its mouse and keyboard box."""
+"""The Genre explorer's continuous mood map and its mouse and keyboard box.
+
+Every track with a tempo and a mood reading stands on the map: its tempo (or its energy) across,
+its mood up, in four shades by how many share a field. A dot marks where each family's tracks
+centre, with its name beside it, and a ring the one style asked for. The card beside the map
+(``ui/genres_mood_view.py``) describes the selected box.
+"""
 
 from __future__ import annotations
 
 import html
 import math
+from bisect import bisect_right
+from collections.abc import Iterator
+from dataclasses import replace
+from typing import Final
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
@@ -24,49 +34,142 @@ from beatneat.application.genre_history.mood_map import (
     MoodMapFigure,
     MoodMapSelection,
 )
-from beatneat.domain.mood_map import MoodBox
-from beatneat.ui.genres_extras import FactGridChart, FactGridFigure, heat
-from beatneat.ui.genres_time_charts import Pick, TableModel, Target
+from beatneat.domain.mood_map import MIDPOINTS, MoodBox
+from beatneat.ui.genres_extras import FactGridChart, FactGridFigure
+from beatneat.ui.genres_time_charts import Pick, PickKey, TableModel, Target
 from beatneat.ui.genres_time_data import colour_order, mark_drill
-from beatneat.ui.genres_time_style import fill_patterned, theme_of, tokens_of
+from beatneat.ui.genres_time_models import short_name
+from beatneat.ui.genres_time_style import faded, fill_patterned, theme_of
 from beatneat.ui.toast import announce
+
+# The four shades, lightest first, and the share of the fullest field above which each starts.
+SHADES: Final = ("chart_seq_1", "chart_seq_2", "chart_seq_3", "chart_seq_4")
+_SHADE_FROM: Final = (0.0, 0.12, 0.32, 0.6)
+# The beats per minute written under the map.
+TICKS: Final = (80, 100, 120, 140, 160)
+
+
+def shade_of(share: float) -> tuple[int, float]:
+    """The shade (0 to 3) of a field with ``share`` of the fullest field's tracks, and how
+    strongly it is drawn: the lightest fades for the emptiest fields, which still show."""
+
+    step = max(index for index, start in enumerate(_SHADE_FROM) if share > start or not index)
+    return step, min(1.0, 0.55 + 3 * share) if step == 0 else 1.0
+
+
+# What a box says of the tracks whose energy or brightness is too close to call.
+NO_MOOD_WORD: Final = "No clear mood"
+
+
+def percent(share: float) -> str:
+    """A share as a whole percent ("34%"), and "<1%" for less than half of one."""
+
+    return "<1%" if 0 < share < 0.005 else f"{share:.0%}"
+
+
+def box_key(box: MoodBox, family: str | None = None) -> PickKey:
+    """The pick key of a box, or of one family's tracks in it."""
+
+    return ("mood_box", box.encoded()) if family is None else ("mood_box", box.encoded(), family)
+
+
+def box_facts(selection: MoodMapSelection) -> str:
+    """The box's artists, and the years the middle half of its tracks is from."""
+
+    words = f"{selection.artists:,} " + ("artist" if selection.artists == 1 else "artists")
+    if selection.middle_years:
+        first, last = selection.middle_years
+        words += f" · mostly {first}" + (f" to {last}" if last != first else "")
+    return words
+
+
+def mood_shares(selection: MoodMapSelection) -> list[tuple[str, float]]:
+    """Each mood word's share of the box's tracks, the most frequent first, then the tracks
+    whose readings are too close to the middle for a word."""
+
+    shares = [(label, count / selection.tracks) for label, count in selection.moods]
+    unnamed = selection.tracks - sum(count for _label, count in selection.moods)
+    return [*shares, (NO_MOOD_WORD, unnamed / selection.tracks)] if unnamed > 0 else shares
+
+
+def box_mix(selection: MoodMapSelection) -> str:
+    """The box's largest families and its moods, in one line."""
+
+    families = ", ".join(f"{label} {percent(s)}" for _key, label, s in selection.families[:4])
+    moods = ", ".join(f"{label} {percent(share)}" for label, share in mood_shares(selection)[:4])
+    return " · ".join(filter(None, (families, f"Moods: {moods}" if moods else "")))
 
 
 def selection_pick(selection: MoodMapSelection) -> Pick:
-    box = selection.box
-    title = f"{box.tempo_words()}, {box.mood_words()}"
-    summary = f"{selection.artists:,} " + ("artist" if selection.artists == 1 else "artists")
-    if selection.middle_years:
-        start, end = selection.middle_years
-        summary += (
-            f" · middle years {start} to {end}" if start != end else f" · middle year {start}"
-        )
-    if selection.families:
-        summary += " · " + ", ".join(
-            f"{label} {share:.0%}" for _, label, share in selection.families[:4]
-        )
-    if selection.moods:
-        mood = ", ".join(f"{label} {count:,}" for label, count in selection.moods[:4])
-        summary += f" · Most frequent moods {mood}"
+    title = selection.box.words()
     return Pick(
-        ("mood_box", box.encoded()),
+        box_key(selection.box),
         title,
         selection.tracks,
         mark_drill(selection.mark, title),
         marks=(selection.mark,),
-        detail=summary,
+        detail=box_facts(selection),
     )
+
+
+def family_picks(selection: MoodMapSelection) -> list[Pick]:
+    """One pick for each family of the box, in the order of ``selection.families``."""
+
+    picks = []
+    for (family, label, share), tracks in zip(
+        selection.families, selection.family_tracks, strict=True
+    ):
+        title = f"{label}, {selection.box.words()}"
+        mark = replace(selection.mark, family=family)
+        picks.append(
+            Pick(
+                box_key(selection.box, family),
+                title,
+                tracks,
+                mark_drill(mark, title),
+                marks=(mark,),
+                detail=f"{percent(share)} of the box",
+            )
+        )
+    return picks
+
+
+def centre_words(centre: MoodFamilyCentre) -> str:
+    """Where a dot stands ("centre at 121.7 BPM")."""
+
+    if centre.bpm is None:
+        return "centre by energy and brightness"
+    return f"centre at {centre.bpm:.1f} BPM"
+
+
+def haloed(
+    painter: QPainter, tokens: dict[str, str], at: QPointF, text: str, ink: str = "text"
+) -> None:
+    """``text`` from its baseline ``at``, on a rim of the surface colour that keeps it readable
+    over any shade."""
+
+    path = QPainterPath()
+    path.addText(at, painter.font(), text)
+    rim = QPen(QColor(tokens["surface"]), 3.5)
+    rim.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.strokePath(path, rim)
+    painter.setPen(QColor(tokens[ink]))
+    painter.drawText(at, text)
 
 
 class MoodTempoChart(FactGridChart):
     """A continuous colour-density map, with the existing banded grid as a mode."""
 
     box_requested = Signal(object)
+    # The box or the dot shown as selected changed, for the card beside the map.
+    shown_changed = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.map_figure: MoodMapFigure | None = None
         self._family_order: tuple[str, ...] = ()
+        self._style: str | None = None
+        self._dots: tuple[MoodFamilyCentre, ...] = ()
         self._plot = QRectF()
         self._centre_labels: list[QRectF] = []
         self._brush_start: QPointF | None = None
@@ -81,16 +184,68 @@ class MoodTempoChart(FactGridChart):
     def set_figure(self, figure: FactGridFigure | MoodMapFigure | None) -> None:
         self._brush_start = self._brush_end = None
         self._keyboard_start = None
-        if not isinstance(figure, MoodMapFigure):
-            self.map_figure = None
-            super().set_figure(figure)
-            return
-        self.map_figure = figure
-        self._family_order = colour_order(figure._families)
-        self._figure = None
         self._on_dot = False
-        self._counts = {(item.column, item.row): item.tracks for item in figure.cells}
-        self._figure_changed()
+        if isinstance(figure, MoodMapFigure):
+            self.map_figure = figure
+            self._family_order = colour_order(figure._families)
+            self._figure = None
+            self._counts = {(item.column, item.row): item.tracks for item in figure.cells}
+            self._gather_dots()
+            self._figure_changed()
+        else:
+            self.map_figure = None
+            self._gather_dots()
+            super().set_figure(figure)
+        self.shown_changed.emit()
+
+    # -- what is shown ----------------------------------------------------------------------------
+    def set_style(self, genre: str | None) -> None:
+        """Ring the centre of one style (its genre key; None: no style)."""
+
+        if genre != self._style:
+            self._style = genre
+            if self.map_figure is not None:
+                self._gather_dots()
+                self._on_dot = False
+                self._figure_changed()
+
+    def style_centre(self) -> MoodFamilyCentre | None:
+        """The marked style's centre, or None when none of its tracks are on this map."""
+
+        figure = self.map_figure
+        if figure is None or self._style is None:
+            return None
+        return next((item for item in figure._styles if item.genre == self._style), None)
+
+    def _gather_dots(self) -> None:
+        figure, style = self.map_figure, self.style_centre()
+        centres = () if figure is None else figure.centres
+        self._dots = centres if style is None else (*centres, style)
+
+    @property
+    def legend_below(self) -> bool:
+        """The map names its dots where they stand and has its key above it."""
+
+        return self.map_figure is None
+
+    def shown_box(self) -> MoodMapSelection | None:
+        """The box outlined now: the selected one (or a family of it), or an empty one."""
+
+        selection = None if self.map_figure is None else self.map_figure.selection
+        if selection is None or not selection.tracks:
+            return selection
+        own = box_key(selection.box)
+        return selection if any(key[:2] == own for key in self.selected_keys()) else None
+
+    def shown_centre(self) -> MoodFamilyCentre | None:
+        """The one selected dot, if exactly one is selected."""
+
+        found = [dot for dot in self._dots if self._centre_key(dot) in self.selected_keys()]
+        return found[0] if len(found) == 1 else None
+
+    def set_selected_keys(self, keys: frozenset[PickKey]) -> None:
+        super().set_selected_keys(keys)
+        self.shown_changed.emit()
 
     def has_figure(self) -> bool:
         figure = self.map_figure
@@ -99,14 +254,30 @@ class MoodTempoChart(FactGridChart):
     def empty_text(self) -> str:
         if self.map_figure is None:
             return super().empty_text()
-        return "No tracks here have both tempo and a numeric mood reading."
+        if self.map_figure.across == "energy":
+            return "No tracks here have both an energy and a brightness reading."
+        return "No tracks here have both a tempo and a mood reading."
 
     def preferred_height(self) -> int:
         if self.map_figure is None:
             return super().preferred_height()
         return self._filled(304, 0.73)
 
-    def _position(self, extent: MoodBox, bpm: float, value: float) -> QPointF:
+    # -- layout -----------------------------------------------------------------------------------
+    def _ends(self) -> tuple[str, str]:
+        """The words at the top and the foot of the map."""
+
+        figure = self.map_figure
+        bright = figure is None or figure.axis == "brightness"
+        return ("Bright", "Dark") if bright else ("Intense", "Calm")
+
+    def _sides(self) -> tuple[str, str]:
+        """The words for its left and its right half."""
+
+        energy = self.map_figure is not None and self.map_figure.across == "energy"
+        return ("Calm", "Intense") if energy else ("Slow", "Fast")
+
+    def _position(self, extent: MoodBox, across: float, value: float) -> QPointF:
         def fraction(value: float, low: float, high: float, count: int) -> float:
             if value < low:
                 return 0.0
@@ -114,7 +285,7 @@ class MoodTempoChart(FactGridChart):
                 return 1.0
             return (1 + (count - 2) * (value - low) / (high - low)) / count
 
-        x = fraction(bpm, extent.bpm_min, extent.bpm_max, COLUMNS)
+        x = fraction(across, *extent.across_limits, COLUMNS)
         y = fraction(value, extent.mood_min, extent.mood_max, ROWS)
         return QPointF(
             self._plot.left() + x * self._plot.width(),
@@ -122,31 +293,57 @@ class MoodTempoChart(FactGridChart):
         )
 
     @staticmethod
-    def _centre_pick(centre: MoodFamilyCentre) -> Pick:
+    def _centre_key(centre: MoodFamilyCentre) -> PickKey:
+        key = ("mood_centre", centre.family)
+        return key if centre.genre is None else (*key, centre.genre)
+
+    def _centre_pick(self, centre: MoodFamilyCentre) -> Pick | None:
+        """What a dot selects, or None for a style whose name is too long to open."""
+
+        if centre.mark is None:
+            return None
+        label = short_name(centre.label)
         return Pick(
-            ("mood_centre", centre.family),
-            centre.label,
+            self._centre_key(centre),
+            label,
             centre.tracks,
-            mark_drill(centre.mark, centre.label),
+            mark_drill(centre.mark, label),
             marks=(centre.mark,),
+            detail=centre_words(centre),
         )
+
+    def _target_at(self, position: QPointF) -> int | None:
+        """The dot nearest to ``position``; of dots in one place, the one painted on top. (The
+        keyboard reaches every dot.)"""
+
+        if self.map_figure is None:
+            return super()._target_at(position)
+        near = {
+            index: math.hypot(target.centre.x() - position.x(), target.centre.y() - position.y())
+            for index, target in enumerate(self._targets)
+            if target.centre is not None and target.rect.contains(position)
+        }
+        least = min(near.values(), default=0.0)
+        return max((index for index, away in near.items() if away <= least + 0.5), default=None)
 
     def _relayout(self) -> None:
         figure = self.map_figure
-        self._centre_labels.clear()
+        self._centre_labels = []
         if figure is None:
             super()._relayout()
             return
         line = self._metrics().height()
+        small = QFontMetricsF(self._small_font())
+        left = max(small.horizontalAdvance(word) for word in self._ends()) + 12
         self._plot = QRectF(
-            line * 4.2,
-            line * 0.6,
-            max(1.0, self.width() - line * 4.8),
-            max(1.0, self.height() - line * 3.6),
+            round(left),
+            round(line * 0.3),
+            max(1.0, round(self.width() - left - 4)),
+            max(1.0, round(self.height() - line * 0.3 - 2 * small.height() - 12)),
         )
         self._targets = []
-        for index, centre in enumerate(figure.centres):
-            point = self._position(figure.extent, centre.bpm, centre.value)
+        for index, centre in enumerate(self._dots):
+            point = self._position(figure.extent, centre.across, centre.value)
             self._targets.append(
                 Target(
                     self._centre_pick(centre),
@@ -156,118 +353,256 @@ class MoodTempoChart(FactGridChart):
                     centre=point,
                 )
             )
+        self._layout_centre_labels()
 
-        self._layout_centre_labels(figure)
+    def corners(self) -> list[tuple[str, QRectF]]:
+        """What each corner of the map stands for, and where it is written. A map too small for
+        them has none."""
 
-    def _layout_centre_labels(self, figure: MoodMapFigure) -> None:
-        order = sorted(range(len(self._targets)), key=lambda index: self._targets[index].centre.y())
-        if not order:
-            return
+        metrics = QFontMetricsF(self._small_font())
+        left, right = self._sides()
+        top, foot = (word.lower() for word in self._ends())
+        plot = self._plot
+        found = []
+        for across, side in ((left, 0), (right, 1)):
+            for up, below in ((top, 0), (foot, 1)):
+                words = f"{across} and {up}"
+                width = metrics.horizontalAdvance(words) + 2
+                if width * 2 + 40 > plot.width() or metrics.height() * 8 > plot.height():
+                    return []
+                x = plot.right() - 8 - width if side else plot.left() + 8
+                y = plot.bottom() - 6 - metrics.height() if below else plot.top() + 6
+                found.append((words, QRectF(x, y, width, metrics.height())))
+        return found
+
+    def _places(self, point: QPointF, width: float, line: float) -> Iterator[QRectF]:
+        """Where a dot's name can stand, the nearest first: beside it, then ever further up or
+        down on either side."""
+
+        plot = self._plot
+        for step in range(2 * math.ceil(plot.height() / line) + 1):
+            for way in (1, -1) if step else (1,):
+                top = point.y() - line / 2 + way * step * line / 2
+                for x in (point.x() + 11, point.x() - 11 - width):
+                    box = QRectF(x, top, width, line)
+                    if plot.contains(box):
+                        yield box
+
+    def _layout_centre_labels(self) -> None:
+        """Each name beside its dot, never over another name, and off the other dots and the
+        corners' words while there is room."""
+
         plot = self._plot
         metrics = QFontMetricsF(self._small_font())
-        line = min(metrics.height() + 4, plot.height() / len(order))
-        labels = [QRectF() for _ in order]
-        next_top = plot.top()
-        # Each label gets a line near its dot, with enough room for the labels below it.
-        for rank, index in enumerate(order):
-            point = self._targets[index].centre
-            width = min(metrics.horizontalAdvance(figure.centres[index].label) + 8, plot.width())
-            right = point.x() + 10
-            left = (
-                right if right + width <= plot.right() else max(plot.left(), point.x() - width - 10)
-            )
-            last_top = plot.bottom() - (len(order) - rank) * line
-            top = min(last_top, max(next_top, point.y() - line / 2))
-            labels[index] = QRectF(left, top, width, line)
-            next_top = top + line
+        line = min(metrics.height(), plot.height() / max(1, len(self._targets)))
+        dots = [QRectF(t.centre.x() - 8, t.centre.y() - 8, 16, 16) for t in self._targets]
+        corners = [box for _words, box in self.corners()]
+        labels = [QRectF() for _ in self._targets]
+        placed: list[QRectF] = []
+        order = sorted(
+            range(len(dots)), key=lambda i: (self._targets[i].centre.y(), self._targets[i].column)
+        )
+        for index in order:
+            name = short_name(self._dots[index].label)
+            width = min(metrics.horizontalAdvance(name) + 2, plot.width() / 2)
+            places = [
+                box
+                for box in self._places(self._targets[index].centre, width, line)
+                if not any(box.intersects(other) for other in placed)
+            ]
+            others = [*corners, *(dot for i, dot in enumerate(dots) if i != index)]
+            free = (box for box in places if not any(box.intersects(other) for other in others))
+            fallback = places[0] if places else QRectF(plot.left(), plot.top(), width, line)
+            labels[index] = next(free, fallback)
+            placed.append(labels[index])
         self._centre_labels = labels
 
+    # -- painting ---------------------------------------------------------------------------------
     def _paint(self, painter: QPainter, tokens: dict[str, str]) -> None:
         figure = self.map_figure
         if figure is None:
             super()._paint(painter, tokens)
             return
-        painter.fillRect(self._plot, QColor(tokens["surface"]))
-        plot = self._plot
-        dx, dy = plot.width() / COLUMNS, plot.height() / ROWS
-        biggest = max((cell.tracks for cell in figure.cells), default=1)
-        for cell in figure.cells:
-            painter.fillRect(
-                QRectF(plot.left() + cell.column * dx, plot.bottom() - (cell.row + 1) * dy, dx, dy),
-                heat(tokens, math.sqrt(cell.tracks / biggest)),
-            )
+        self._paint_fields(painter, tokens, figure)
         self._paint_axes(painter, tokens, figure)
+        painter.setFont(self._small_font())
+        ascent = QFontMetricsF(painter.font()).ascent()
+        for words, box in self.corners():
+            haloed(painter, tokens, box.topLeft() + QPointF(1, ascent), words, "text2")
+        if self.shown_box() is not None:
+            self._outline(painter, tokens, self.box_outline())
+        if self._brush_start is not None and self._brush_end is not None:
+            start, end = self._cell_of(self._brush_start), self._cell_of(self._brush_end)
+            self._outline(painter, tokens, QRectF(*self._cell_box(start, end)).normalized())
+        if self.hasFocus() and self._keyboard_start is not None:
+            first, last = self._cell_box(self._keyboard_start, self._cursor_cell)
+            self._outline(painter, tokens, QRectF(first, last).normalized())
+        self._paint_dots(painter, tokens)
+
+    def box_outline(self) -> QRectF:
+        """Where the shown box is: its fields' edges, as while it was dragged. (The limits of a
+        box in the outer fields reach far beyond the map.)"""
+
+        figure, shown = self.map_figure, self.shown_box()
+        if figure is None or shown is None:
+            return QRectF()
+        columns, rows = figure.extent.divisions()
+        (left, right), box = shown.box.across_limits, shown.box
+        return QRectF(
+            *self._cell_box(
+                (bisect_right(columns, left), bisect_right(rows, box.mood_min)),
+                (bisect_right(columns, right), bisect_right(rows, box.mood_max)),
+            )
+        ).normalized()
+
+    def _paint_fields(
+        self, painter: QPainter, tokens: dict[str, str], figure: MoodMapFigure
+    ) -> None:
+        """The shaded fields on whole pixels, a pixel apart."""
+
+        plot = self._plot
+        painter.fillRect(plot, QColor(tokens["sunk"]))
+        biggest = max((cell.tracks for cell in figure.cells), default=1)
+        colours = [QColor(tokens[name]) for name in SHADES]
+        across = [round(plot.left() + i * plot.width() / COLUMNS) for i in range(COLUMNS + 1)]
+        up = [round(plot.bottom() - i * plot.height() / ROWS) for i in range(ROWS + 1)]
+        for cell in figure.cells:
+            step, strength = shade_of(cell.tracks / biggest)
+            left, top = across[cell.column], up[cell.row + 1]
+            field = QRectF(left, top, across[cell.column + 1] - left - 1, up[cell.row] - top - 1)
+            colour = colours[step]
+            painter.fillRect(field, colour if strength >= 1 else faded(colour, strength))
+
+    def _paint_dots(self, painter: QPainter, tokens: dict[str, str]) -> None:
         colours = self.colours(self._family_order)
+        painter.setFont(self._small_font())
+        metrics = QFontMetricsF(painter.font())
+        surface = QColor(tokens["surface"])
         for centre, target, label in zip(
-            figure.centres, self._targets, self._centre_labels, strict=True
+            self._dots, self._targets, self._centre_labels, strict=True
         ):
-            anchor = label.topLeft() if target.centre.x() < label.left() else label.topRight()
-            anchor.setY(label.center().y())
-            painter.setPen(QPen(colours.family(centre.family), 1.4))
-            painter.drawLine(target.centre, anchor)
-        for centre, target in zip(figure.centres, self._targets, strict=True):
-            p = target.centre
+            # A name that had to move keeps a line to its dot.
+            if abs(label.center().y() - target.centre.y()) > metrics.height() * 0.8:
+                anchor = label.topLeft() if target.centre.x() < label.left() else label.topRight()
+                anchor.setY(label.center().y())
+                painter.setPen(QPen(surface, 3.5))
+                painter.drawLine(target.centre, anchor)
+                painter.setPen(QPen(colours.family(centre.family), 1.4))
+                painter.drawLine(target.centre, anchor)
+        for centre, target in zip(self._dots, self._targets, strict=True):
+            colour = colours.family(centre.family)
+            chosen = self._is_selected(target)
+            rim = 10.0 if chosen else 8.5
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(tokens["text"]) if chosen else surface)
+            painter.drawEllipse(target.centre, rim, rim)
+            if centre.genre is not None:  # a style: an outlined centre
+                painter.setPen(QPen(colour, 3))
+                painter.setBrush(surface)
+                painter.drawEllipse(target.centre, 5.5, 5.5)
+                continue
             dot = QPainterPath()
-            dot.addEllipse(p, 7, 7)
+            dot.addEllipse(target.centre, 7, 7)
             fill_patterned(
                 painter,
                 dot,
-                colours.family(centre.family),
+                colour,
                 colours.pattern(centre.family),
                 theme_of(self),
                 dpr=self.devicePixelRatioF(),
             )
-            chosen = target.pick is not None and target.pick.key in self.selected_keys()
-            painter.setPen(QPen(QColor(tokens["text"]), 2.5 if chosen else 1.2))
-            painter.drawPath(dot)
-        painter.setFont(self._small_font())
-        backing = QColor(tokens["surface"])
-        backing.setAlpha(232)
-        painter.setPen(QColor(tokens["text"]))
-        for centre, label in zip(figure.centres, self._centre_labels, strict=True):
-            painter.fillRect(label.adjusted(0, 1, 0, -1), backing)
-            painter.drawText(
-                label.adjusted(4, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter, centre.label
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for centre, label in zip(self._dots, self._centre_labels, strict=True):
+            baseline = label.center().y() + (metrics.ascent() - metrics.descent()) / 2
+            name = metrics.elidedText(
+                short_name(centre.label), Qt.TextElideMode.ElideRight, label.width() + 1
             )
+            haloed(painter, tokens, QPointF(label.left() + 1, baseline), name)
         painter.setFont(self.font())
-        if figure.selection and (
-            not figure.selection.tracks
-            or ("mood_box", figure.selection.box.encoded()) in self.selected_keys()
-        ):
-            box = figure.selection.box
-            self._outline(
-                painter,
-                tokens,
-                self._position(figure.extent, box.bpm_min, box.mood_min),
-                self._position(figure.extent, box.bpm_max, box.mood_max),
-            )
-        if self._brush_start is not None and self._brush_end is not None:
-            first, last = self._cell_box(
-                self._cell_of(self._brush_start), self._cell_of(self._brush_end)
-            )
-            self._outline(painter, tokens, first, last)
-        if self.hasFocus() and self._keyboard_start is not None:
-            first, last = self._cell_box(self._keyboard_start, self._cursor_cell)
-            self._outline(painter, tokens, first, last)
 
     def _focus_rect(self, target: Target) -> QRectF:
         if self.map_figure is None or self._on_dot:
             return super()._focus_rect(target)
         return QRectF(*self._cell_box(self._cursor_cell, self._cursor_cell)).normalized()
 
+    def ticks(self) -> list[tuple[str, QRectF]]:
+        """What is written under the map, and where: round tempos between the two ends, which
+        hold the tempos beyond too. A tick without room beside its neighbour is left out."""
+
+        figure = self.map_figure
+        if figure is None:
+            return []
+        metrics = QFontMetricsF(self._small_font())
+        plot, line = self._plot, metrics.height()
+        top = plot.bottom() + 4
+        low, high = figure.extent.across_limits
+        tempo = figure.across == "tempo"
+        first, last = (f"Under {low:g}", f"{high:g}+") if tempo else self._sides()
+        width = metrics.horizontalAdvance(last) + 2
+        found = [
+            (first, QRectF(plot.left(), top, metrics.horizontalAdvance(first) + 2, line)),
+            (last, QRectF(plot.right() - width, top, width, line)),
+        ]
+        for bpm in TICKS if tempo else ():
+            width = metrics.horizontalAdvance(str(bpm)) + 2
+            x = self._position(figure.extent, bpm, 0).x()
+            box = QRectF(x - width / 2, top, width, line)
+            if not any(box.adjusted(-12, 0, 12, 0).intersects(other) for _words, other in found):
+                found.append((str(bpm), box))
+        return found
+
+    def _paint_axes(self, painter: QPainter, tokens: dict[str, str], figure: MoodMapFigure) -> None:
+        plot = self._plot
+        painter.setFont(self._small_font())
+        line = QFontMetricsF(painter.font()).height()
+        if figure.across == "tempo":
+            painter.setPen(QPen(faded(QColor(tokens["line_strong"]), 0.5), 1))
+            for bpm in TICKS:
+                x = round(self._position(figure.extent, bpm, 0).x()) - 0.5
+                painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()))
+        # Thin dashed lines where calm meets intense, or dark meets bright.
+        painter.setPen(QPen(QColor(tokens["muted"]), 1, Qt.PenStyle.DashLine))
+        y = self._position(figure.extent, 0, MIDPOINTS[figure.axis]).y()
+        painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
+        if figure.across == "energy":
+            x = self._position(figure.extent, MIDPOINTS["intensity"], 0).x()
+            painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()))
+        painter.setPen(QColor(tokens["muted"]))
+        for words, box in self.ticks():
+            painter.drawText(box, int(Qt.AlignmentFlag.AlignCenter), words)
+        right = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        painter.drawText(
+            QRectF(plot.left(), plot.bottom() + line + 6, plot.width(), line),
+            right,
+            "tempo, beats per minute" if figure.across == "tempo" else "energy, as measured",
+        )
+        high, low = self._ends()
+        painter.drawText(QRectF(0, plot.top(), plot.left() - 8, line), right, high)
+        painter.drawText(QRectF(0, plot.bottom() - line, plot.left() - 8, line), right, low)
+
+    def _outline(self, painter: QPainter, tokens: dict[str, str], rect: QRectF) -> None:
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(tokens["surface"]), 4))
+        painter.drawRoundedRect(rect, 2, 2)
+        pen = QPen(QColor(tokens["text"]), 2)
+        pen.setDashPattern([2.5, 1.5])
+        painter.setPen(pen)
+        painter.drawRoundedRect(rect, 2, 2)
+
+    # -- words ------------------------------------------------------------------------------------
     def _cell_words(self, cell: tuple[int, int]) -> str:
         if self.map_figure is None:
             return ""
-        box = self.map_figure.extent.cells(cell, cell)
         n = self._counts.get(cell, 0)
-        return f"{box.tempo_words()}, {box.mood_words()}, {n:,} " + (
-            "track" if n == 1 else "tracks"
-        )
+        words = self.map_figure.extent.cells(cell, cell).words()
+        return f"{words}, {n:,} " + ("track" if n == 1 else "tracks")
 
     def _location(self) -> str:
-        if self._on_dot and self.map_figure and self._focus < len(self.map_figure.centres):
-            centre = self.map_figure.centres[self._focus]
-            return f"{centre.label}, {centre.bpm:.1f} BPM, {centre.tracks:,} tracks"
+        if self._on_dot and self._focus < len(self._dots):
+            centre = self._dots[self._focus]
+            tracks = "track" if centre.tracks == 1 else "tracks"
+            name = short_name(centre.label)
+            return f"{name}, {centre_words(centre)}, {centre.tracks:,} {tracks}"
         return self._cell_words(self._cursor_cell)
 
     def _show_focus_tip(self) -> None:
@@ -276,56 +611,6 @@ class MoodTempoChart(FactGridChart):
         elif self.isVisible() and self.map_figure.tracks:
             where = self._cell_point(self._cursor_cell)
             QToolTip.showText(self.mapToGlobal(where.toPoint()), self._location(), self)
-
-    def _paint_axes(self, painter: QPainter, tokens: dict[str, str], figure: MoodMapFigure) -> None:
-        plot, extent = self._plot, figure.extent
-        line = self._metrics().height()
-        painter.setFont(self._small_font())
-        painter.setPen(QPen(QColor(tokens["muted"]), 1))
-        painter.drawRect(plot)
-        for percent in (0, 0.25, 0.5, 0.75, 1):
-            x = plot.left() + plot.width() * (1 + (COLUMNS - 2) * percent) / COLUMNS
-            bpm = extent.bpm_min + percent * (extent.bpm_max - extent.bpm_min)
-            painter.drawText(
-                QRectF(
-                    x - (100 if percent == 1 else 16 if not percent else 58),
-                    plot.bottom() + 3,
-                    116,
-                    line + 2,
-                ),
-                Qt.AlignmentFlag.AlignRight
-                if percent == 1
-                else Qt.AlignmentFlag.AlignLeft
-                if not percent
-                else Qt.AlignmentFlag.AlignHCenter,
-                f"{bpm:.0f} and more"
-                if percent == 1
-                else f"Below {bpm:.0f}"
-                if not percent
-                else f"{bpm:.0f}",
-            )
-        painter.drawText(
-            QRectF(plot.left(), plot.bottom() + line + 6, plot.width(), line + 2),
-            Qt.AlignmentFlag.AlignHCenter,
-            "Tempo · BPM",
-        )
-        high, low = ("Bright", "Dark") if figure.axis == "brightness" else ("Intense", "Calm")
-        painter.drawText(
-            QRectF(0, plot.top(), plot.left() - 7, line + 3), Qt.AlignmentFlag.AlignRight, high
-        )
-        painter.drawText(
-            QRectF(0, plot.bottom() - line, plot.left() - 7, line + 3),
-            Qt.AlignmentFlag.AlignRight,
-            low,
-        )
-
-    def _outline(
-        self, painter: QPainter, tokens: dict[str, str], first: QPointF, last: QPointF
-    ) -> None:
-        rect = QRectF(first, last).normalized().intersected(self._plot)
-        painter.setPen(QPen(QColor(tokens["text"]), 2, Qt.PenStyle.DashLine))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRect(rect)
 
     def _cell_point(self, cell: tuple[int, int], *, far: bool = False) -> QPointF:
         x, y = cell
@@ -355,6 +640,7 @@ class MoodTempoChart(FactGridChart):
             return
         self.box_requested.emit(figure.extent.cells(first, last))
 
+    # -- mouse and keyboard ----------------------------------------------------------------------
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if (
             self.map_figure is not None
@@ -364,6 +650,9 @@ class MoodTempoChart(FactGridChart):
         ):
             self.setFocus(Qt.FocusReason.MouseFocusReason)
             self._brush_start = event.position()
+            # The keyboard goes on from where the pointer was.
+            self._cursor_cell = self._cell_of(event.position())
+            self._on_dot = self._target_at(event.position()) is not None
             event.accept()
             return
         super().mousePressEvent(event)
@@ -384,6 +673,7 @@ class MoodTempoChart(FactGridChart):
             start, end = self._brush_start, event.position()
             self._brush_start = self._brush_end = None
             if (end - start).manhattanLength() >= 5:
+                self._cursor_cell, self._on_dot = self._cell_of(end), False
                 self._send(self._cell_of(start), self._cell_of(end))
                 self.update()
                 event.accept()
@@ -448,8 +738,12 @@ class MoodTempoChart(FactGridChart):
     def describe(self) -> str:
         if self.map_figure is None:
             return super().describe()
+        left, right = self._sides()
+        high, low = self._ends()
         return (
-            f"{self.map_figure.note} Use arrow keys to move, Space to start or finish a box, "
+            f"{self.map_figure.note} {left} is on the left and {right.lower()} on the right, "
+            f"{high.lower()} at the top and {low.lower()} at the foot. "
+            "Use arrow keys to move, Space to start or finish a box, "
             "and Escape to cancel. Home reaches the first family dot. Use Ctrl and an arrow "
             f"to visit another dot. {self._location()}."
         )
@@ -457,22 +751,22 @@ class MoodTempoChart(FactGridChart):
     def tooltip_html(self, index: int) -> str:
         if self.map_figure is None:
             return super().tooltip_html(index)
-        centre = self.map_figure.centres[index]
-        return (
-            f"<b>{html.escape(centre.label)}</b><br>{centre.bpm:.1f} BPM · {centre.tracks:,} tracks"
-        )
+        centre = self._dots[index]
+        where = centre_words(centre)
+        lines = [
+            f"<b>{html.escape(short_name(centre.label))}</b>",
+            f"{centre.tracks:,} {'track' if centre.tracks == 1 else 'tracks'} · {where}",
+            *map(html.escape, self._actions_text(self._targets[index].pick)),
+            *([] if centre.mark else ["This style's name is too long to open its tracks."]),
+        ]
+        return "<br>".join(lines)
 
     def legend_entries(self) -> list[tuple[str, QColor, bool]]:
         if self.map_figure is None:
             return super().legend_entries()
-        centres = self.map_figure.centres
         colours = self.colours(self._family_order)
-        tokens = tokens_of(self)
-        return [
-            ("Fewer tracks", heat(tokens, 0.2), False),
-            ("More tracks", heat(tokens, 1), False),
-            *((centre.label, colours.family(centre.family), False) for centre in centres),
-        ]
+        centres = self.map_figure.centres
+        return [(centre.label, colours.family(centre.family), False) for centre in centres]
 
     def legend_patterns(self) -> dict[str, str]:
         if self.map_figure is None:
@@ -488,25 +782,47 @@ class MoodTempoChart(FactGridChart):
         rows: list[tuple[tuple[str, float | str], ...]] = []
         picks: list[tuple[Pick | None, ...]] = []
         if figure.selection:
-            selected = selection_pick(figure.selection)
-            rows.append(
-                (
-                    ("Selected box", ""),
-                    (selected.label, ""),
-                    (selected.detail, ""),
-                    (f"{selected.tracks:,}", float(selected.tracks)),
+            selection = figure.selection
+            selected = selection_pick(selection)
+            facts = " · ".join(filter(None, (selected.detail, box_mix(selection))))
+            boxed = [("Selected box", selected, facts)]
+            boxed += [
+                (f"{label}, in the box", pick, pick.detail)
+                for (_key, label, _share), pick in zip(
+                    selection.families, family_picks(selection), strict=True
                 )
-            )
-            picks.append((selected,) * 4)
-        for centre in figure.centres:
+            ]
+            for name, pick, words in boxed:
+                tracks = (f"{pick.tracks:,}", float(pick.tracks))
+                rows.append(((name, ""), (selected.label, ""), (words, ""), tracks))
+                picks.append((pick,) * 4)
+        tempo = figure.across == "tempo"
+        for centre in self._dots:
             rows.append(
                 (
-                    (centre.label, centre.label),
-                    (f"{centre.bpm:.1f}", centre.bpm),
+                    (short_name(centre.label), centre.label),
+                    (f"{centre.across:.{1 if tempo else 2}f}", centre.across),
                     (f"{centre.value:.2f}", centre.value),
                     (f"{centre.tracks:,}", float(centre.tracks)),
                 )
             )
             picks.append((self._centre_pick(centre),) * 4)
         label = "Brightness" if figure.axis == "brightness" else "Intensity"
-        return TableModel(("Family", "Tempo · BPM", label, "Tracks"), tuple(rows), tuple(picks))
+        across = "Tempo · BPM" if tempo else "Energy"
+        return TableModel(("Family", across, label, "Tracks"), tuple(rows), tuple(picks))
+
+
+__all__ = [
+    "SHADES",
+    "MoodTempoChart",
+    "box_facts",
+    "box_key",
+    "box_mix",
+    "centre_words",
+    "family_picks",
+    "mood_shares",
+    "percent",
+    "selection_pick",
+    "shade_of",
+    "short_name",
+]

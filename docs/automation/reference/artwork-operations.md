@@ -78,7 +78,8 @@ changed since its facts were read (stale facts) is read again; with `cover_facts
   `library.cover_facts.read` (`paths`, `reread`, `include_unreadable`, `limit`, `workers`).
 - **Result:** `started`, `resumed`, `already_running` and the `run` (`run_id`, `status`).
 - **Safety:** writes the database (the cover facts) and reads media only, as the read does.
-- **Limits:** a one-shot terminal `automation call` runs the read to its end before returning.
+- **Limits:** when the terminal holds writing, `automation call` runs the read to its end before
+  returning.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_cover_facts_start` · HTTP `POST /v1/library/cover-facts/start` ·
   terminal `automation call library.cover_facts.start`.

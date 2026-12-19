@@ -37,11 +37,25 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import pairwise
 from typing import Final
 
-from PySide6.QtCore import QEvent, QLocale, QObject, QRect, QRectF, QSize, Qt, QTime, QTimer, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QLocale,
+    QObject,
+    QPoint,
+    QRect,
+    QRectF,
+    QSize,
+    Qt,
+    QTime,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QMouseEvent, QPainter, QPaintEvent, QResizeEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QFrame,
@@ -63,6 +77,7 @@ from beatneat.application.activity_feed import (
     LEVELING_UNDO_OPERATION,
     SETTLEMENT_PREVIEW,
     SETTLEMENT_UNDO,
+    TRIM_RUN_PREFIX,
     ActivityChunk,
     ActivityDetail,
     ActivityEntry,
@@ -76,6 +91,7 @@ from beatneat.ui.action_icons import (
 )
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_rendering import FlowLayout
+from beatneat.ui.layout_items import layout_widgets
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.table_widgets import LAYOUT_SAVE_NOTICE
 
@@ -91,6 +107,8 @@ RENDER_BUDGET_MS: Final = 8.0
 # layout (a row's wrapped labels measured again for the whole list), and scrolling while the rows
 # filled in stalled for as long.
 BLOCK_ROWS: Final = 25
+# 0.8.69: more new rows than this are built a few at a time with the whole list.
+ROWS_AT_ONCE: Final = 8
 # A row's glyph: a painted shape (``action_icons.ACTIVITY_GLYPH_SHAPES``) in a small rounded
 # square, and the word a screen reader and the tooltip give it.
 KIND_WORDS: Final[dict[str, str]] = {
@@ -472,10 +490,9 @@ class ActivityRow(QFrame):
         """What the row's action is under ``undo`` (None: no action)."""
 
         entry = self.entry
-        if (
-            entry.outcome not in {"undone", "failed", "stopped"}
-            or entry.undo_operation == SETTLEMENT_PREVIEW
-        ) and undo.can_undo(entry):
+        if (entry.undo_applies or entry.undo_operation == SETTLEMENT_PREVIEW) and undo.can_undo(
+            entry
+        ):
             reason = undo.entry_blocker(entry) if undo.enabled and undo.entry_blocker else None
             return ("undo", undo.enabled and not reason, reason or undo.blocked_reason)
         if entry.batch_undo_operation_id and not entry.batch_undo_blocked:
@@ -615,6 +632,18 @@ class ActivityRow(QFrame):
     def expanded(self) -> bool:
         return not self.details.isHidden()
 
+    @property
+    def _reads_detail(self) -> bool:
+        return (
+            self.entry.journal in DETAIL_JOURNALS
+            or bool(self.entry.folded_file_operations)
+            or self._trim_run
+        )
+
+    @property
+    def _trim_run(self) -> bool:
+        return self.entry.key.startswith(f"{TRIM_RUN_PREFIX}:")
+
     def set_expanded(self, expanded: bool) -> None:
         if self.expand_button.isChecked() != expanded:
             self.expand_button.setChecked(expanded)
@@ -630,11 +659,7 @@ class ActivityRow(QFrame):
         self.expand_button.setAccessibleName(
             f"{'Hide' if expanded else 'Show'} the details of: {self.entry.title}"
         )
-        if (
-            expanded
-            and not self._detail_requested
-            and (self.entry.journal in DETAIL_JOURNALS or self.entry.folded_file_operations)
-        ):
+        if expanded and not self._detail_requested and self._reads_detail:
             self._detail_requested = True
             # 0.8.59: the arrow says whether the fold is open ("Always show the journal").
             arrow = "▾" if self.journal_button.isChecked() else "▸"
@@ -672,9 +697,7 @@ class ActivityRow(QFrame):
 
         self._detail = None
         self._detail_requested = False
-        if self.expanded and (
-            self.entry.journal in DETAIL_JOURNALS or self.entry.folded_file_operations
-        ):
+        if self.expanded and self._reads_detail:
             self._detail_requested = True
             self._callbacks.load_detail(self.entry)
 
@@ -719,7 +742,7 @@ class ActivityRow(QFrame):
                     "Undo the change and its repair…"
                     if item.with_repairs
                     else "Undo this song…"
-                    if item.review_path
+                    if item.review_path or self._trim_run
                     else "Undo this picture…"
                     if self.entry.source == "album_cover_group"
                     else "Undo this track…"
@@ -743,6 +766,9 @@ class ActivityRow(QFrame):
                     if item.review_path
                     else "Move just this matching picture into managed recovery after confirmation."
                     if self.entry.source == "album_cover_group"
+                    else "Put this song's original back from the backup folder. The other songs "
+                    "stay trimmed. A confirmation follows."
+                    if self._trim_run
                     else "Undo this file with its tool's own Undo: the changed file goes to "
                     "managed recovery and the original is in its place again. A confirmation "
                     "follows."
@@ -755,10 +781,9 @@ class ActivityRow(QFrame):
                 layout.addWidget(button)
             self.chunks_box.addWidget(line)
             self._undo_lines.append(line)
-        if len(detail.undo_items) > UNDO_ITEM_LIMIT and self.entry.journal in {
-            "file",
-            "album_cover_file",
-        }:
+        if len(detail.undo_items) > UNDO_ITEM_LIMIT and (
+            self.entry.journal in {"file", "album_cover_file"} or self._trim_run
+        ):
             page = QWidget(self.details)
             controls = QHBoxLayout(page)
             controls.setContentsMargins(0, 0, 0, 0)
@@ -1010,6 +1035,15 @@ class ActivityWorkspace(QWidget):
         self._block_fill = 0
         self._blocks: list[QWidget] = []
         self._expanded: set[str] = set()
+        # 0.9.1: the first row in view (key, y) and the focus (key, part) to give back while
+        # the list is built anew (``_hold_view``).
+        self._held_view: tuple[tuple[str, int] | None, tuple[str, str] | None] = (None, None)
+        self._anchor_set: int | None = None
+        # The focused row's place on the page, and the row that got the focus back.
+        self._focus_place: int | None = None
+        self._focused_back: str | None = None
+        # Whether the reader was looking at the focused row: only then may it move the list.
+        self._focus_seen = False
         self._details: dict[str, ActivityDetail] = {}
         self._read_at: datetime | None = None
         self._loaded = False
@@ -1321,7 +1355,11 @@ class ActivityWorkspace(QWidget):
         total_rows: int | None = None,
         offset: int = 0,
         undo: UndoState | None = None,
+        in_place: bool = False,
     ) -> None:
+        """``in_place`` (0.8.69): the page is being read while rows it did not ask for arrive;
+        only what differs is built, and what the reader sees stays where it is."""
+
         if undo is not None:
             self._undo = undo
         self._entries = tuple(entries)
@@ -1338,7 +1376,54 @@ class ActivityWorkspace(QWidget):
         self._truncated = truncated
         present = {entry.key for entry in self._entries}
         self._details = {key: detail for key, detail in self._details.items() if key in present}
-        self._render()
+        if not (in_place and self._update_rows()):
+            if in_place:
+                self._hold_view()
+            self._render()
+
+    def shows(self, entries: Sequence[ActivityEntry], total_rows: int | None, offset: int) -> bool:
+        """0.8.69: whether the page already shows exactly these rows."""
+
+        return (
+            self._entries == tuple(entries)
+            and self._total_rows == total_rows
+            and self._loaded_page == (offset // self._page_size, self._page_size)
+        )
+
+    def carry_open_rows(self, entries: Sequence[ActivityEntry]) -> None:
+        """0.8.69: before rows read again by themselves replace the rows shown, a row that is
+        open stays open although a newer change joined it: such a row is named after its newest
+        change, so its name follows."""
+
+        kept = {entry.key for entry in entries}
+        for old in self._entries:
+            if old.key in self._expanded and old.key not in kept:
+                changes = set(old.operation_ids)
+                follower = next((e for e in entries if changes.intersection(e.operation_ids)), None)
+                if follower is not None:
+                    self._expanded.add(follower.key)
+
+    def read_details_again(self) -> None:
+        """0.8.69: something changed elsewhere: forget the details read, and read those of the
+        open rows again; a row keeps the ones it shows until the new ones are there."""
+
+        for entry in self._entries:
+            if entry.key not in self._details:
+                continue
+            if entry.key in self._expanded:
+                self._callbacks.load_detail(entry)
+            else:
+                self.forget_detail(entry.key)
+
+    def focused_row(self) -> str | None:
+        """0.8.69: the key of the row that holds the keyboard focus."""
+
+        widget = QApplication.focusWidget()
+        while widget is not None and widget is not self:
+            if isinstance(widget, ActivityRow):
+                return widget.entry.key
+            widget = widget.parentWidget()
+        return None
 
     def set_undo_state(self, state: UndoState) -> None:
         # 0.8.33: each row built follows the state in place; the rows still to be built take it.
@@ -1349,7 +1434,7 @@ class ActivityWorkspace(QWidget):
     def set_detail(self, key: str, detail: ActivityDetail) -> None:
         self._details[key] = detail
         row = self._rows.get(key)
-        if row is not None:
+        if row is not None and row._detail != detail:  # 0.8.69: the same ones stay as they are
             row.set_detail(detail)
 
     def forget_detail(self, key: str) -> None:
@@ -1461,14 +1546,7 @@ class ActivityWorkspace(QWidget):
             shown = matching[start : start + self._page_size]
         else:
             shown = matching
-        now = datetime.now(UTC)
-        plan: list[tuple[str, object]] = []
-        for label, day_entries in group_by_day(
-            shown, today=now, to_local=lambda moment: moment.astimezone()
-        ):
-            plan.append(("heading", label))
-            plan.extend(("entry", entry) for entry in day_entries)
-        self._plan = plan
+        self._plan = self._rows_planned(shown)
         self._plan_index = 0
         self._plan_position = 1
         self._plan_scroll = scroll
@@ -1484,6 +1562,220 @@ class ActivityWorkspace(QWidget):
         self.pager.setEnabled(self._loaded)
         self.status_label.setText(self._status_text(count))
         self._build_rows(RENDER_BUDGET_MS if self.incremental else None)
+
+    @staticmethod
+    def _rows_planned(shown: Sequence[ActivityEntry]) -> list[tuple[str, object]]:
+        """The headings and rows of the list, in order."""
+
+        plan: list[tuple[str, object]] = []
+        for label, day_entries in group_by_day(
+            shown, today=datetime.now(UTC), to_local=lambda moment: moment.astimezone()
+        ):
+            plan.append(("heading", label))
+            plan.extend(("entry", entry) for entry in day_entries)
+        return plan
+
+    def _update_rows(self) -> bool:
+        """0.8.69: change only the headings and rows that differ. Every other row keeps its
+        widget (an open row, a selection, the keyboard focus), and the first row in view stays
+        where it is. False when the list has to be built anew: nothing is shown yet, the rows
+        aren't laid out as this expects (0.9.1: checked before any widget changes), or more rows
+        are new than can be built in one go without the window standing still."""
+
+        if self.rendering() or not self._rows or self._total_rows is None:
+            return False
+        plan = self._rows_planned(self._matching_entries())
+        shown: list[QWidget] = []
+        column: dict[int, QVBoxLayout] = {}
+        for block in self._blocks:
+            layout = block.layout()
+            if not isinstance(layout, QVBoxLayout):
+                return False
+            for widget in layout_widgets(layout):
+                shown.append(widget)
+                column[id(widget)] = layout
+        if any(id(row) not in column for row in self._rows.values()):
+            return False
+
+        def what(widget: QWidget) -> tuple[str, object]:
+            if isinstance(widget, ActivityRow):
+                return ("entry", widget.entry)
+            return ("heading", widget.accessibleName())
+
+        # Both lists are newest first, so what stays is in the same order in both.
+        kept: dict[int, QWidget] = {}
+        position = 0
+        for widget in shown:
+            found = next((i for i in range(position, len(plan)) if plan[i] == what(widget)), None)
+            if found is not None:
+                kept[found] = widget
+                position = found + 1
+        new = sum(kind == "entry" for i, (kind, _value) in enumerate(plan) if i not in kept)
+        if not any(isinstance(widget, ActivityRow) for widget in kept.values()):
+            return False
+        if new > ROWS_AT_ONCE:
+            return False
+
+        bar = self.scroll_area.verticalScrollBar()
+        anchor = self._first_row_in_view() if bar.value() > 0 else None
+        before = self._y_in_view(anchor) if anchor is not None else 0
+        focus = self._focus_target()
+        first_row = next(w for w in shown if isinstance(w, ActivityRow))
+        lead = first_row.previousInFocusChain()
+
+        staying = {id(widget) for widget in kept.values()}
+        for widget in shown:
+            if id(widget) not in staying:
+                column[id(widget)].removeWidget(widget)
+                widget.hide()
+                widget.deleteLater()
+        rows: dict[str, ActivityRow] = {}
+        first = next(iter(kept.values()))
+        previous: QWidget | None = None
+        for index, (_kind, value) in enumerate(plan):
+            current = kept.get(index)
+            if current is None:
+                current = (
+                    self._entry_row(value)
+                    if isinstance(value, ActivityEntry)
+                    else self._day_heading(str(value))
+                )
+                beside = previous if previous is not None else first
+                place = column[id(beside)]
+                place.insertWidget(place.indexOf(beside) + (previous is not None), current)
+                column[id(current)] = place
+                current.show()  # a layout leaves a widget out until it is shown
+            if isinstance(current, ActivityRow):
+                current.apply_undo(self._undo)
+                rows[current.entry.key] = current
+            previous = current
+        self._rows = rows
+        self._plan, self._plan_index = plan, len(plan)
+        self._plan_scroll = None
+        self.pager.set_state(self._page, self._page_size, self._total_rows)
+        self.status_label.setText(self._status_text(self._total_rows))
+        if new and lead is not None:
+            self._follow_visible_order(lead)
+        if focus is not None and self.focused_row() != focus[0]:
+            self._give_focus(*focus)  # its row was built anew
+        if anchor is not None:
+            self._settle_layout()
+            bar.setValue(bar.value() + self._y_in_view(anchor) - before)
+        return True
+
+    def _follow_visible_order(self, lead: QWidget) -> None:
+        """0.9.1: a row put into the list comes last in Qt's focus chain, and Qt moves a row
+        without its buttons. So each row and its parts follow ``lead`` (what came before the
+        first row) in the order of the list."""
+
+        chain: list[QWidget] = [lead]
+        for row in self._rows.values():
+            chain.append(row)
+            part = row.nextInFocusChain()
+            while part is not None and part is not row and row.isAncestorOf(part):
+                if part.focusPolicy() & Qt.FocusPolicy.TabFocus:
+                    chain.append(part)
+                part = part.nextInFocusChain()
+        for earlier, later in pairwise(chain):
+            QWidget.setTabOrder(earlier, later)
+
+    def _first_row_in_view(self) -> ActivityRow | None:
+        viewport = self.scroll_area.viewport()
+        return next(
+            (
+                row
+                for row in self._rows.values()
+                if row.isVisible() and row.mapTo(viewport, QPoint(0, row.height())).y() > 0
+            ),
+            None,
+        )
+
+    def _in_view(self, widget: QWidget) -> bool:
+        y = self._y_in_view(widget)
+        return y + widget.height() > 0 and y < self.scroll_area.viewport().height()
+
+    def _y_in_view(self, widget: QWidget) -> int:
+        return widget.mapTo(self.scroll_area.viewport(), QPoint(0, 0)).y()
+
+    def _focus_target(self) -> tuple[str, str] | None:
+        """The row holding the keyboard focus, and the name of its part that holds it."""
+
+        key = self.focused_row()
+        if key is None:
+            return None
+        widget = QApplication.focusWidget()
+        return key, widget.objectName() if widget is not None else ""
+
+    def _give_focus(self, key: str, name: str) -> bool:
+        row = self._rows.get(key)
+        if row is None:
+            return False
+        part = row.findChild(QWidget, name) if name and name != row.objectName() else None
+        (part if part is not None and not part.isHidden() else row).setFocus(
+            Qt.FocusReason.OtherFocusReason
+        )
+        return True
+
+    def _hold_view(self) -> None:
+        """0.9.1: before the list is built anew while it is being read, remember the first row
+        in view, where it is, and the keyboard focus. Each turn of the drawing timer gives them
+        back once their rows are built (``_view_back``): the window never builds them at once."""
+
+        bar = self.scroll_area.verticalScrollBar()
+        anchor = self._first_row_in_view() if bar.value() > 0 else None
+        focus = self._focus_target()
+        self._held_view = (
+            (anchor.entry.key, self._y_in_view(anchor)) if anchor is not None else None,
+            focus,
+        )
+        self._anchor_set = None
+        self._focus_place = list(self._rows).index(focus[0]) if focus is not None else None
+        self._focus_seen = focus is not None and self._in_view(self._rows[focus[0]])
+
+    def _view_back(self) -> None:
+        anchor, focus = self._held_view
+        bar = self.scroll_area.verticalScrollBar()
+        if anchor is not None and self._anchor_set is not None and bar.value() != self._anchor_set:
+            anchor = None  # scrolled since: the person decides
+            self._focus_seen = False
+        if anchor is not None and anchor[0] in self._rows:
+            # Again each turn: the rows below it make the room the scroll bar needs.
+            self._settle_layout()
+            bar.setValue(bar.value() + self._y_in_view(self._rows[anchor[0]]) - anchor[1])
+            self._plan_scroll = None  # the reader's row decides from now on
+            self._anchor_set = bar.value()
+        if focus is not None and self._give_focus(*focus):
+            self._focused_back = focus[0]
+            focus = None
+        if not self.rendering():
+            if focus is not None and self._rows and self._focus_place is not None:
+                # Its row moved on to the next page (or went): the row now at its place, the
+                # last one left at the end of the page, takes the focus.
+                rows = list(self._rows)
+                self._focused_back = rows[min(self._focus_place, len(rows) - 1)]
+                self._give_focus(self._focused_back, focus[1])
+            shown = self._rows.get(self._focused_back or "")
+            if shown is not None and self._focus_seen:
+                self._settle_layout()
+                self.scroll_area.ensureWidgetVisible(shown, 0, 0)  # it stays in view
+            anchor = focus = None
+            self._focused_back = self._focus_place = None
+        if anchor is None:
+            self._anchor_set = None
+        self._held_view = (anchor, focus)
+
+    def _settle_layout(self) -> None:
+        """Give the rows their places now, not on the next turn of the event loop."""
+
+        for block in self._blocks:
+            layout = block.layout()
+            if layout is not None:
+                layout.activate()
+        self.list_layout.activate()
+        content = self.scroll_area.widget()
+        if content is not None:
+            QApplication.sendEvent(content, QEvent(QEvent.Type.LayoutRequest))
+        QApplication.sendEvent(self.scroll_area, QEvent(QEvent.Type.LayoutRequest))
 
     def rendering(self) -> bool:
         """0.8.33: rows of the last render are still to be built (``incremental``)."""
@@ -1505,38 +1797,53 @@ class ActivityWorkspace(QWidget):
             kind, value = plan[self._plan_index]
             self._plan_index += 1
             if kind == "heading":
-                label = str(value)
-                heading = QLabel(label)
-                heading.setObjectName("activityDayHeading")
-                heading.setProperty("typeStyle", "label")
-                heading.setAccessibleName(label)
-                self._place(heading)
+                self._place(self._day_heading(str(value)))
                 continue
             if not isinstance(value, ActivityEntry):
                 continue
             entry = value
-            row = ActivityRow(entry, self._callbacks, self._undo)
-            row.always_show_journal = self.always_show_journal_checkbox.isChecked()
-            row.expanded_changed.connect(
-                lambda expanded, key=entry.key: self._remember_expanded(key, expanded)
-            )
-            self._place(row)
-            self._rows[entry.key] = row
-            if self.row_menu_hook is not None:
-                self.row_menu_hook(row)
-            detail = self._details.get(entry.key)
-            if detail is not None:
-                row.set_detail(detail)
-                row._detail_requested = True
-            if entry.key in self._expanded:
-                row.set_expanded(True)
+            self._entry_row(entry, self._place)
             if until_key is not None and entry.key == until_key:
                 break
             if budget_ms is not None and (time.perf_counter() - started) * 1000 >= budget_ms:
                 break
         self._restore_scroll()
+        if self._held_view != (None, None):
+            self._view_back()
         if self._plan_index < len(plan):
             self._render_timer.start()
+
+    @staticmethod
+    def _day_heading(label: str) -> QLabel:
+        heading = QLabel(label)
+        heading.setObjectName("activityDayHeading")
+        heading.setProperty("typeStyle", "label")
+        heading.setAccessibleName(label)
+        return heading
+
+    def _entry_row(
+        self, entry: ActivityEntry, place: Callable[[QWidget], None] | None = None
+    ) -> ActivityRow:
+        """One row with what is known of it; ``place`` puts it into the list before its
+        details are filled in."""
+
+        row = ActivityRow(entry, self._callbacks, self._undo)
+        row.always_show_journal = self.always_show_journal_checkbox.isChecked()
+        row.expanded_changed.connect(
+            lambda expanded, key=entry.key: self._remember_expanded(key, expanded)
+        )
+        if place is not None:
+            place(row)
+        self._rows[entry.key] = row
+        if self.row_menu_hook is not None:
+            self.row_menu_hook(row)
+        detail = self._details.get(entry.key)
+        if detail is not None:
+            row.set_detail(detail)
+            row._detail_requested = True
+        if entry.key in self._expanded:
+            row.set_expanded(True)
+        return row
 
     def _place(self, widget: QWidget) -> None:
         """Add a heading or a row at the end of the rows built so far: in the last block, or
@@ -1550,11 +1857,13 @@ class ActivityWorkspace(QWidget):
             block_layout.setContentsMargins(0, 0, 0, 0)
             block_layout.setSpacing(0)
             self.list_layout.insertWidget(self._plan_position, block)
+            block.show()  # 0.9.1: counted in the list's height now, not a turn later
             self._plan_position += 1
             self._blocks.append(block)
             self._block_layout = block_layout
             self._block_fill = 0
         block_layout.addWidget(widget)
+        widget.show()  # 0.9.1: as the block; the scroll bar's range follows the rows built
         self._block_fill += 1
 
     def _restore_scroll(self) -> None:

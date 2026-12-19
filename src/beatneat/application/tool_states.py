@@ -103,6 +103,7 @@ def audit_state(record: ToolAuditRecord | None, now: datetime) -> ToolState:
 
 _MEASUREMENT_RUNS: Final = {
     "audio_leveling": "library.leveling.measure",
+    "audio_trim": "audio.trim.find",
     "tempo_key": "library.tempo_key.batch.measure",
     "lossless": "library.convert_formats.execute",
     "decode_verify": "library.decode_verify.audit",

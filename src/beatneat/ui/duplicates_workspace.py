@@ -1514,6 +1514,7 @@ class DuplicateComparison(QFrame):
                 continue
             action = self.keep_menu.addAction(f"Keep {copy.heading} · {copy.file}")
             action.setObjectName("duplicatesKeepCopyAction")
+            action.setData(copy.path)
             action.setToolTip(copy.path)
             action.triggered.connect(
                 lambda _checked=False, path=copy.path: self.keep_chosen.emit(path)

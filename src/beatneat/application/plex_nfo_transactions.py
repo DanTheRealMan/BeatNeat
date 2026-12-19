@@ -468,9 +468,10 @@ def _settle_write(
         if plan.current_target() != _at(restored, plan.target):
             return "RECOVERY_REQUIRED"
         _discard_exact_stage(restored, operation_id)
-    elif current != plan.existing:
-        if current is None or plan.existing is None or _content(current) != _content(plan.existing):
-            return "RECOVERY_REQUIRED"
+    elif current != plan.existing and (
+        current is None or plan.existing is None or _content(current) != _content(plan.existing)
+    ):
+        return "RECOVERY_REQUIRED"
     _discard_exact_stage(staged, operation_id)
     return "ABORTED"
 

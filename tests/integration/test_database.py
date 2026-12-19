@@ -40,6 +40,29 @@ def _migration_config(database_path: Path) -> Config:
     return config
 
 
+@pytest.mark.parametrize(
+    ("name", "decoded"), [("library%%20copy", "library% copy"), ("library%20copy", "library copy")]
+)
+def test_literal_database_filename_is_not_url_decoded(
+    tmp_path: Path, name: str, decoded: str
+) -> None:
+    requested = tmp_path / f"{name}.sqlite3"
+    alternate = tmp_path / f"{decoded}.sqlite3"
+    engine = create_database(requested)
+    try:
+        assert not alternate.exists()
+        assert requested.is_file()
+        assert engine.url.database == str(requested)
+    finally:
+        engine.dispose()
+    reopened = create_database(str(requested))
+    try:
+        assert reopened.url.database == str(requested)
+        assert not alternate.exists()
+    finally:
+        reopened.dispose()
+
+
 def test_create_database_applies_alembic_head_to_fresh_database(tmp_path: Path) -> None:
     """Fresh SQLite files are stamped by the packaged migration environment."""
     engine = create_database(tmp_path / "inventory.sqlite3")

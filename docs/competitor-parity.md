@@ -170,7 +170,7 @@ The status labels say what is built today; planned functions are never shown as 
 | Unattended processing | Implemented, opt-in | Full Auto writes strong evidence and only the confident fields of moderate evidence, with Pause, Continue, Cancel and Undo per item or per album move; large runs never split an album. Since 0.8.69 it leaves songs that could lose history in Jellyfin or Emby for Review by default. |
 | Intake inbox | Implemented, opt-in | Chosen folders are scanned and researched into Review on a schedule and compared with the copies already in the library. Full Auto on inbox items is a separate setting, off by default. |
 | Naming templates and target preview | Implemented | Keep-current plus six Windows-safe naming presets and a closed-field custom template; Apply needs explicit approval. |
-| Companion files | Implemented transactionally | Lyrics files and back, disc and full-size cover images follow renames, moves, Apply and Full Auto, and go to recovery with a removal. Local M3U and M3U8 playlist files follow confirmed moves and removals, with Undo (0.8.60). Since 0.8.64 the playlists are checked in the background, so a move or rename checks only the moving songs' folders, and a playlist it missed is offered later to catch up. |
+| Companion files | Implemented transactionally | Lyrics files and back, disc and full-size cover images follow renames, moves, Apply and Full Auto, and go to recovery with a removal. [Full Auto](user-guide/full-auto.md) asks again for new companion destinations and keeps paths that cue sheets need. Local M3U and M3U8 playlist files follow confirmed moves and removals, with Undo (0.8.60). Since 0.8.64 the playlists are checked in the background, so a move or rename checks only the moving songs' folders, and a playlist it missed is offered later to catch up. |
 | Decision and transaction history | Implemented; a stopped Bulk Apply keeps its written files (0.8.65) | Immutable Review snapshots plus append-only journals; Activity shows what each write replaced. Interrupted changes can be checked and resolved from the notice (0.8.61). Since 0.8.65 a stopped Bulk Apply keeps the files already written and names the blocked file and the reason, and Activity can undo everything the batch wrote. Since 0.8.67 Home names a change stopped by a disconnected drive or a busy file and offers **Try again now**, and Activity can undo a group of Review changes or one song. Since 0.8.69 Activity can compare an earlier failed conversion, companion change or removal with the files you have now. |
 | Home and Tools | Implemented | Home's cards put what needs you first (0.8.59); Tools opens on a ranked Library check-up with an optional weekly deep check-up. Back and Forward work on every screen (0.8.61). 0.8.62 makes Home's header more compact and adds a Needs you control to each page's title bar. Help lists the settings related to each page with their current values, and the guide is published as a website with search (0.9.0). |
 | Scripting and AI automation | Implemented | CLI, authenticated loopback HTTP API and MCP server over the same services (549 operations in 0.8.64, 558 in 0.8.65, 574 in 0.8.67, 578 in 0.8.68 and 581 since 0.8.69), with preview and confirmation IDs for every write. A read-only window runs its writes on the automation server that holds the writer lease. Since 0.8.67 connected AI apps can look and prepare changes, and letting them apply changes is a separate choice, off for new libraries. Free-form action scripting is not provided. |
@@ -196,7 +196,7 @@ The status labels say what is built today; planned functions are never shown as 
 | Capability | Status | Notes |
 |---|---|---|
 | Audio integrity audits | Implemented | A full-decode check (FLAC checksums, decoder errors, decoded length) and an audio-origin audit (lossy origin, upsampling, padded bit depth) with a spectrogram on demand. Both are read-only and resumable. Since 0.8.64 the full-decode check also finds MP3s that play with glitches because frames are missing or damaged, and can run that check alone, without a decode. Since 0.8.65 measuring goes on past damaged files, and **Unreadable files** lists only files that can't be played. |
-| Repairs | Implemented transactionally | Truncated final frames, duration headers (Xing, Info and VBRI), stray bytes after ID3, frame checksums, RIFF-wrapped MP3 and MPEG Layer II under an `.mp3` name, each proven by decoding. An approved file with such damage is repaired before Apply, with its own Undo (0.8.61). Since 0.8.64 a repair checks a finding saved by an older audit again before it acts. |
+| Repairs | Implemented transactionally | Truncated final frames, duration headers (Xing, Info and VBRI), stray bytes after ID3, RIFF-wrapped MP3 and MPEG Layer II under an `.mp3` name, each proven by decoding. Manual repair can also correct checksums, replace a malformed VBRI header, remove an unplayed first frame or clear zero bytes before or between intact frames. The preview locates damage and warns of missing audio. Each repair has its own Undo. |
 | Format conversion | Implemented transactionally | FLAC, ALAC, WAV, AIFF, MP3, AAC, Opus and Ogg Vorbis; beside the original by default, a mirror tree, Replace with Undo, or export only; every output verified by decoding. Since 0.8.67 the preview says whether the original stays or goes to the recovery folder, and WAV and SHN to FLAC previews list the tags and front cover the FLAC will get. |
 | Duplicate evidence and cleanup | Implemented safely; redesigned page (0.8.65) | Groups copies only with proof, ranks them by measured audio quality, keeps whole albums together and carries playlist entries, ratings and play counts to the kept copy in Plex and, since 0.8.64, in JRiver and Kodi. Files with a video track stay out (0.8.61), and comparisons continue where they paused. Removal is confirmed and recoverable, never permanent. Since 0.8.65 groups and copies stay on the left and the ranking on the right, **Decides** marks the ranking fact on its compare card, and the page remembers its layout. Since 0.8.67 removing a whole album counts every file in the button and the confirmation. |
 | Album completeness | Implemented | Missing tracks and discs of the chosen edition, from cached tracklists, and missing albums of an artist (0.8.61); read-only. |
@@ -669,26 +669,22 @@ This section follows the [roadmap in project status](project-status.md#approved-
 as of 0.9.0. The comparison above keeps its dates and scores. What shipped from 0.8.65 to 0.9.0
 is under [What changed since 6 December](#what-changed-since-6-december).
 
-**After the 0.9.0 public release**
+**Shipped in 0.9.1**
+
+- **Silence and other songs at the edges:** [Trim song starts and ends](user-guide/tools.md#trim-song-starts-and-ends)
+  finds long silence, and pieces of the previous or next song on radio recordings. Each cut is
+  confirmed, has Undo and never encodes an MP3 again.
+
+**After the 0.9.1 beta**
 
 - **Jellyfin, then Emby:** further work on each, starting with playlists and plays that follow
   moves. Today a preview warns before such a loss, and Full Auto leaves those songs for Review
   (0.8.69).
 - **Languages:** German, French and Spanish come first.
+- **File and folder names:** the year and more parts than today's five, with one folder per album.
 - **Code signing:** a request for a free code-signing certificate, as the draft
   [code signing policy](code-signing-policy.md) describes, and a check of the signed Windows
   installer on a clean computer without Python.
-
-**Other planned work**
-
-- **MP3 stream repair:** malformed VBRI layouts, broken leading frames and damage beyond the
-  checksum field.
-- **Full Auto:** a confirmation for companion destinations first found during processing, and
-  perhaps other companion types such as `.cue`.
-- **Silence at the start and end of songs:** find it and offer to remove it, as a confirmed
-  change with Undo that never re-encodes lossy audio.
-- **The previous song on radio recordings:** find the end of the song played before, or the
-  start of the next one, and offer to cut it off the same way.
 
 **In the backlog, with no version**
 

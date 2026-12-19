@@ -368,6 +368,9 @@ WORKSPACE_TOPICS: dict[str, str] = {
     "documentationPage": "overview",
 }
 
+# The same for a tool's own page, which exists once the tool has been opened (0.9.1).
+TOOL_PAGE_TOPICS: dict[str, str] = {"audioTrimPage": "trim-songs"}
+
 # A focused control inside one of these widgets opens its topic (the nearest ancestor wins).
 CONTROL_TOPICS: dict[str, str] = {
     "topBar": HELP_TOPIC_ID,
@@ -855,6 +858,7 @@ __all__ = [
     "RELATED_TOPICS",
     "SEARCH_KEYWORDS",
     "STATE_BADGES_TOPIC_ID",
+    "TOOL_PAGE_TOPICS",
     "TOPIC_KEYS",
     "WORKSPACE_TOPICS",
     "HelpScope",

@@ -124,7 +124,8 @@ def running_tests(base: Path, *, overdue_at: float | None = None) -> list[str]:
             continue
         if not record:
             continue
-        nodeid, _, times = record.partition("\t")
+        first, _, remainder = record.partition("\n")
+        nodeid, _, times = first.partition("\t")
         started, _, deadline = times.partition("\t")
         if overdue_at is not None:
             try:
@@ -134,7 +135,8 @@ def running_tests(base: Path, *, overdue_at: float | None = None) -> list[str]:
             if not eligible:
                 continue
         worker = path.stem.removeprefix(f"{base.name}-")
-        running.append(f"{nodeid} (process {worker}, started {started or 'unknown'})")
+        detail = f"\n{remainder}" if remainder else ""
+        running.append(f"{nodeid} (process {worker}, started {started or 'unknown'}){detail}")
     return running
 
 
@@ -201,6 +203,9 @@ def pytest_command(
         "-p",
         "no:cacheprovider",
     ]
+    # Raising a timeout inside a Qt callback can leave the coverage lock held on Linux.
+    if shard.lane == "serial-qt":
+        command.append("--timeout-method=thread")
     if coverage:
         command.extend(("--cov=beatneat", "--cov-branch", "--cov-report="))
     if shard.workers:
@@ -258,6 +263,9 @@ def _run_shard(
                 stream.flush()
                 stream.write(timeout_report(running, watchdog=blocked))
                 return shard.name, 124, log
+        if returncode and shard.lane == "serial-qt":
+            for record in running_tests(base):
+                stream.write(f"\nInterrupted during {record}\n")
     return shard.name, returncode, log
 
 

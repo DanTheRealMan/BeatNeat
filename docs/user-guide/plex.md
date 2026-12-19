@@ -172,7 +172,7 @@ For command-line and other clients, see [Plex sidecar operations](../automation/
    location and your saved library roots (each with the folders above it) whose name matches the
    last folder of a Plex library location. It tries only those configured folders.
 3. Store the Plex token with **Change…**. The setting keeps only the reference
-   `keyring:mp3-cleaner/plex`.
+   `keyring:beatneat/plex`.
 4. Select **Save** in the save bar.
 
 For example, a music folder that Windows reaches as the mapped drive `X:\Audio` (or the UNC root

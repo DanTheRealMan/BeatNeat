@@ -348,9 +348,7 @@ class PluginBroker:
                     method="GET",
                     url=request.url,
                     headers={
-                        "User-Agent": (
-                            f"MP3-Cleaner-plugin/{self._plugin.id}/{self._plugin.version}"
-                        ),
+                        "User-Agent": (f"BeatNeat-plugin/{self._plugin.id}/{self._plugin.version}"),
                         "Accept": "application/json, application/xml, text/*;q=0.9",
                     },
                     body=None,

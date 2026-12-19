@@ -166,19 +166,19 @@ def test_a_read_only_window_stores_and_clears_keys_without_taking_over_writing(
 
     _click(window, "storeAcoustidUserKeyButton")
     _flush(qtbot)
-    assert ("mp3-cleaner", "acoustid-user") in read_only.store.entries
+    assert ("beatneat", "acoustid-user") in read_only.store.entries
     assert window.settings_controls.acoustid_user_key_status.text() == "Set"  # at once
 
     github = window.settings_controls.update_check_settings
     _click(window, "storeGithubTokenButton")
     _flush(qtbot)
-    assert ("mp3-cleaner", "github") in read_only.store.entries
+    assert ("beatneat", "github") in read_only.store.entries
     assert github.github_token_status.text() == "Set"
     assert WAITS_FOR_SAVE in github.github_token_status.toolTip()
 
     _click(window, "removeGithubTokenButton")
     _flush(qtbot)
-    assert ("mp3-cleaner", "github") not in read_only.store.entries
+    assert ("beatneat", "github") not in read_only.store.entries
     assert github.github_token_status.text() == "Not set"
 
     _still_read_only(read_only)
@@ -219,14 +219,14 @@ def test_a_reference_the_key_needs_is_saved_through_the_automation_server(
     assert server.calls == [
         (
             "settings.update",
-            {"changes": {"acoustid_credential_ref": "keyring:mp3-cleaner/acoustid"}},
+            {"changes": {"acoustid_credential_ref": "keyring:beatneat/acoustid"}},
         ),
-        ("settings.update", {"changes": {"plex_credential_ref": "keyring:mp3-cleaner/plex"}}),
+        ("settings.update", {"changes": {"plex_credential_ref": "keyring:beatneat/plex"}}),
     ]
-    assert ("mp3-cleaner", "acoustid") in read_only.store.entries
-    assert ("mp3-cleaner", "plex") in read_only.store.entries
-    assert window._user_settings.acoustid_credential_ref == "keyring:mp3-cleaner/acoustid"
-    assert window._user_settings.plex_credential_ref == "keyring:mp3-cleaner/plex"
+    assert ("beatneat", "acoustid") in read_only.store.entries
+    assert ("beatneat", "plex") in read_only.store.entries
+    assert window._user_settings.acoustid_credential_ref == "keyring:beatneat/acoustid"
+    assert window._user_settings.plex_credential_ref == "keyring:beatneat/plex"
     status = window.settings_controls.acoustid_credential_status
     assert status.text() == "Set" and SAVED_ON_SERVER in status.toolTip()
     # Only the reference went to the server; the key went to the credential store alone.

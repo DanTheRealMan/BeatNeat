@@ -42,6 +42,7 @@ from beatneat.application.genre_history.families import (
 from beatneat.application.genre_history.models import (
     ArtistComparison,
     ArtistEvolution,
+    ArtistFingerprint,
     ArtistFingerprints,
     ArtistMatch,
     FactGrid,
@@ -58,10 +59,12 @@ from beatneat.application.genre_history.models import (
     GenreYears,
     GraphLimits,
     Measure,
+    MusicMatches,
     OwnedPlayed,
     PlayPeriod,
     PlaysSourceInfo,
     SeriesLevel,
+    SongMatch,
 )
 from beatneat.application.genre_history.played_years import PlayedByYear
 from beatneat.application.genre_history.plays import (
@@ -86,8 +89,9 @@ from beatneat.domain.analytics import (
     AnalyticsSlice,
     played_from_drill,
 )
-from beatneat.domain.genre_fingerprints import FingerprintSort, likeness_pct
+from beatneat.domain.genre_fingerprints import FingerprintPin, FingerprintSort, likeness_pct
 from beatneat.domain.genre_marks import (
+    ANY_PERIOD,
     MAX_MARK_ARTISTS,
     PLAYED_BASIS,
     UNKNOWN_PERIOD,
@@ -98,12 +102,16 @@ from beatneat.domain.genre_marks import (
     LaneGrouping,
     PairScope,
     YearSpan,
+    released_words,
 )
 from beatneat.domain.library import InventoryFilter
 
 type Factory = sessionmaker[Session]
 _CHUNK: Final = 900
 MAX_ARTIST_RESULTS: Final = 200
+# How many artists, albums and songs a search of the whole library lists, each.
+MUSIC_MATCHES: Final = 8
+MAX_PINS: Final = 24
 
 
 def _cube(
@@ -644,6 +652,88 @@ def _track_facts(
 
 
 @consistent
+def find_music(
+    factory: Factory,
+    text: str,
+    *,
+    limit: int = MUSIC_MATCHES,
+    matching: ArtistMatching | None = None,
+    filters: AnalyticsFilters | None = None,
+    rules: CubeRules | None = None,
+    span: YearSpan | None = None,
+) -> MusicMatches:
+    """The artists, albums and songs that answer ``text``, at most ``limit`` of each: every word
+    in the title or the artist's name, with at least one in an album's or song's title."""
+
+    words = figures.search_key(text).split()
+    if not words:
+        return MusicMatches()
+    wanted = max(1, min(limit, MAX_ARTIST_RESULTS))
+    whole, _remembered = _cube(factory, filters, rules)
+    cube = whole.within(_track_years("Finding music", span))
+    return MusicMatches(
+        figures.find_artists(cube, text, limit=wanted, matching=matching or cube.rules.matching),
+        figures.find_albums(cube, text, limit=wanted),
+        _find_songs(factory, cube, words, wanted),
+    )
+
+
+def _song_titles(factory: Factory, root: GenreCube) -> Mapping[int, tuple[str, str]]:
+    """Every song's title and its ``search_key``, by track id. Read once for the library's
+    snapshot: a search reads no file and no table after that."""
+
+    def read() -> Mapping[int, tuple[str, str]]:
+        track = InventoryRecordModel
+        title = func.coalesce(func.nullif(func.trim(track.title), ""), track.filename)
+        places = figures.positions_of(root)
+        with factory() as session:
+            _begin_read(session)
+            check_snapshot(session, root)
+            return {
+                int(record): (name, figures.search_key(name))
+                for record, name in session.execute(select(track.id, title))
+                if name and int(record) in places
+            }
+
+    found: Mapping[int, tuple[str, str]] = root.remembered(("song titles",), read)
+    return found
+
+
+def _find_songs(
+    factory: Factory, cube: GenreCube, words: Sequence[str], limit: int
+) -> tuple[SongMatch, ...]:
+    """The songs whose title answers ``words`` (``figures.search_key``). Copies of a song on
+    several albums are one answer, and a song without an artist is none: there is no artist's
+    fingerprint to show."""
+
+    titles = _song_titles(factory, cube.root)
+    ranked: list[tuple[int, str, str, int, int]] = []
+    for index, record in enumerate(cube.ids):
+        name, key = titles.get(record, ("", ""))
+        if not any(word in key for word in words):
+            continue
+        by = cube.artist[index] or cube.album_artist[index] or ""
+        rank = figures.title_rank(words, key, figures.search_key(by))
+        if rank is not None and by.strip():
+            ranked.append((rank, name, by, index, int(record)))
+    ranked.sort(key=lambda item: (item[0], item[1].casefold(), item[2].casefold(), item[4]))
+    labels = figures.labels_of(cube)
+    once: dict[tuple[str, str], tuple[int, str, str, int, int]] = {}
+    for item in ranked:
+        once.setdefault((item[1].casefold(), item[2].casefold()), item)
+    return tuple(
+        SongMatch(
+            record,
+            name,
+            by,
+            cube.album_title[index] or "",
+            tuple(labels.label(key) for key, _weight in cube.genres[index].genres),
+        )
+        for _rank, name, by, index, record in list(once.values())[:limit]
+    )
+
+
+@consistent
 def read_artist_evolution(
     factory: Factory,
     artists: Sequence[str],
@@ -682,7 +772,7 @@ def _evolution(
     matching = matching or cube.rules.matching
     ids = [cube.ids[index] for index in figures.tracks_of_artists(cube, names, matching)]
     facts = _track_facts(factory, ids, cube)
-    return figures.evolution(
+    found = figures.evolution(
         cube,
         names,
         facts,
@@ -691,6 +781,8 @@ def _evolution(
         basis=basis,
         matching=matching,
     )
+    read = [(record, fact["mood"], fact["tempo"], fact["key"]) for record, fact in facts.items()]
+    return replace(found, version=figures.with_measured(found.version, sorted(read, key=str)))
 
 
 # ---- the second set of boards ---------------------------------------------------------------
@@ -847,13 +939,14 @@ def read_fact_grid(
     whole, remembered = _cube(factory, filters, rules)
     cube = whole.within(_track_years("The mood, tempo and key grid", span))
     cube.facts()  # read, or checked against the mood measurements: its version names the figure
+    family, measured = figures.family_key(cube, family), cube.facts_version
     found: FactGrid = _figure(
         cube,
         remembered,
-        ("grid", rows_by, columns_by, family, cube.facts_version),
+        ("grid", rows_by, columns_by, family, measured),
         lambda: boards.fact_grid(cube, rows_by=rows_by, columns_by=columns_by, family=family),
     )
-    return found
+    return replace(found, version=figures.with_measured(found.version, measured))
 
 
 @consistent
@@ -868,23 +961,31 @@ def read_fingerprints(
     span: YearSpan | None = None,
     similar_to: str | None = None,
     sort: FingerprintSort = "tracks",
+    pins: Sequence[FingerprintPin] = (),
 ) -> ArtistFingerprints:
-    """The top artists and their shares on one fixed set of genre spokes."""
+    """The top artists and their shares on one fixed wheel of styles and families. ``pins``:
+    artists, albums or songs whose fingerprints to give too (``pinned``), in their order."""
 
     whole, remembered = _cube(factory, filters, rules)
     cube = whole.within(_track_years("Fingerprints", span))
     chosen = matching or cube.rules.matching
 
-    def fingerprints() -> ArtistFingerprints:
-        library = whole
-        if whole.filters.active:
-            from beatneat.application.genre_history.cube import StaleCube
+    if len(pins) > MAX_PINS:
+        raise ValueError(f"Ask for at most {MAX_PINS} pinned fingerprints.")
 
-            library, _ = _cube(factory, None, whole.rules)
-            if (library.instance, library.snapshot) != (whole.instance, whole.snapshot):
-                raise StaleCube
+    def library() -> GenreCube:
+        if not whole.filters.active:
+            return whole
+        from beatneat.application.genre_history.cube import StaleCube
+
+        full, _ = _cube(factory, None, whole.rules)
+        if (full.instance, full.snapshot) != (whole.instance, whole.snapshot):
+            raise StaleCube
+        return full
+
+    def fingerprints() -> ArtistFingerprints:
         return boards.fingerprints(
-            cube, artists=artists, genres=genres, matching=chosen, library=library
+            cube, artists=artists, genres=genres, matching=chosen, library=library()
         )
 
     found: ArtistFingerprints = _figure(
@@ -893,17 +994,27 @@ def read_fingerprints(
         ("fingerprints", artists, genres, chosen),
         fingerprints,
     )
+    if pins:
+        pinned = boards.pinned_fingerprints(
+            cube, pins, genres=genres, matching=chosen, library=library()
+        )
+        found = replace(found, pinned=_named_songs(factory, cube, pinned))
     if similar_to is None and sort == "tracks":
         return found
-    anchor = next((row for row in found.artists if row.artist.key == similar_to), None)
+    anchor = next(
+        (row for row in (*found.pinned, *found.artists) if row.artist.key == similar_to), None
+    )
     if anchor is None:
         raise ValueError("Choose a comparison artist key from the returned fingerprints.")
-    artists_scored = tuple(
-        replace(row, likeness_pct=likeness_pct(anchor.spoke_shares, row.spoke_shares))
-        if row is not anchor and len(found.spokes) >= 3
-        else row
-        for row in found.artists
-    )
+    shape = anchor.shape
+
+    def scored(row: ArtistFingerprint) -> ArtistFingerprint:
+        if row.artist.key == similar_to or len(found.spokes) < 3:
+            return row
+        return replace(row, likeness_pct=likeness_pct(shape, row.shape))
+
+    artists_scored = tuple(scored(row) for row in found.artists)
+    found = replace(found, pinned=tuple(scored(row) for row in found.pinned))
     if sort == "similarity":
         artists_scored = tuple(
             sorted(
@@ -916,6 +1027,23 @@ def read_fingerprints(
             )
         )
     return replace(found, artists=artists_scored, selected_artist=similar_to)
+
+
+def _named_songs(
+    factory: Factory, cube: GenreCube, pinned: tuple[ArtistFingerprint, ...]
+) -> tuple[ArtistFingerprint, ...]:
+    """Pinned songs with their title from the library."""
+
+    ids = [row.song.track_id for row in pinned if row.song is not None and row.song.track_id]
+    if not ids:
+        return pinned
+    facts = _track_facts(factory, ids, cube)
+    return tuple(
+        replace(row, song=replace(row.song, title=str(facts[row.song.track_id]["title"])))
+        if row.song is not None and row.song.track_id in facts
+        else row
+        for row in pinned
+    )
 
 
 @consistent
@@ -986,6 +1114,11 @@ def mark_label(mark: GenreMark, labels: Mapping[str, str] | None = None) -> str:
     range when it has one ("Rock, 1975 to 1994"; a decade only partly inside names its years)."""
 
     words = _mark_words(mark, labels)
+    if mark.released is not None or (mark.kind == "played" and mark.period == ANY_PERIOD):
+        parts = [words] if mark.released is None else [words, released_words(mark.released)]
+        if mark.kind == "played":
+            parts.append("played at least once")
+        return ", ".join(parts)
     span = mark.span
     if span is None:
         return f"{words}, played" if mark.basis == PLAYED_BASIS and mark.period is None else words
@@ -1031,12 +1164,10 @@ def _mark_words(mark: GenreMark, labels: Mapping[str, str] | None = None) -> str
     if kind == "mood_box":
         from beatneat.domain.mood_map import MoodBox
 
-        box = MoodBox.decode(mark.group or "")
-        mood = box.mood_words()
-        if (box.mood_min, box.mood_max) in ((0, 1), (-1, 0)):
-            mood += " half"
-        label = f"{box.tempo_words()}, {mood}"
-        return f"{family(mark.family)}, {label}" if mark.family else label
+        label = MoodBox.decode(mark.group or "").words()
+        name = genre(mark.genre) if mark.genre else family(mark.family)
+        label = f"{name}, {label}" if name else label
+        return f"{label}, within {family(mark.within)}" if mark.within else label
     if kind == "group" and mark.grouping and mark.group:
         first = boards.fact_label(mark.grouping, mark.group)
         if mark.grouping == "key":
@@ -1074,6 +1205,8 @@ def _mark_words(mark: GenreMark, labels: Mapping[str, str] | None = None) -> str
         return f"Album: {title}" if title and title != "none" else "Tracks without an album"
     if kind == "played":
         what = genre(mark.genre) if mark.genre is not None else family(mark.family)
+        if mark.period == ANY_PERIOD:
+            return what
         when = "plays without a date" if mark.period == UNKNOWN_PERIOD else f"played {mark.period}"
         return f"{what}, {when}"
     artists = ", ".join(mark.artists)
@@ -1145,6 +1278,28 @@ def played_tracks(
             found[mark.facet().value] = played_years.tracks_played(cube, index, years, undated)
             continue
         level: SeriesLevel = "genre" if mark.genre is not None else "family"
+        if mark.period == ANY_PERIOD:
+            board = read_owned_played(
+                factory,
+                level=level,
+                family=mark.family if level == "genre" else None,
+                filters=filters,
+                rules=_played_rules(factory, mark),
+                plays_sources=_whose(sources, mark.account, since=mark.plays_since),
+                span=mark.span,
+                period="all_time",
+            )
+            _readable(board.sources)
+            found[mark.facet().value] = tuple(
+                sorted(
+                    track
+                    for item in board.release_years
+                    if item.key == (mark.genre or mark.family)
+                    and mark.holds_release_year(item.year)
+                    for track in item._played_ids
+                )
+            )
+            continue
         figure = read_played_by_year(
             factory,
             level=level,
@@ -1324,6 +1479,7 @@ WORKER_READS: Final = frozenset(
         "read_graph",
         "read_taxonomy",
         "find_artists",
+        "find_music",
         "read_artist_evolution",
         "read_artist_comparison",
         "read_owned_played",
@@ -1586,6 +1742,7 @@ __all__ = [
     "close_worker",
     "default_plays_sources",
     "find_artists",
+    "find_music",
     "flow_members",
     "in_worker",
     "mark_label",

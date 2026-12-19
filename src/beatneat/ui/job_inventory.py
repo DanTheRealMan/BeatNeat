@@ -277,6 +277,7 @@ TOOL_JOBS: Final[tuple[tuple[str, str], ...]] = (
     ("genre_repair", "ui/genres_page.py"),
     ("format_conversion", "ui/format_conversion_page.py"),
     ("audio_leveling", "ui/audio_leveling_page.py"),
+    ("audio_trim", "ui/audio_trim_page.py"),
     ("tempo_key", "ui/tempo_key_page.py"),
     ("mood", "ui/tempo_key_page.py"),
     # 0.8.23: the remaining windows.

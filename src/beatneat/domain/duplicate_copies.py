@@ -273,6 +273,14 @@ def title_key(value: str | None) -> str:
     return _alphanumeric(_folded_text(value))
 
 
+def bracket_labels(value: str | None) -> frozenset[str]:
+    """The labels in brackets, folded as :func:`title_key` folds a title."""
+
+    return frozenset(
+        _alphanumeric(match.group(0)) for match in _BRACKETS.finditer(_folded_text(value))
+    )
+
+
 @lru_cache(maxsize=KEY_MEMORY)
 def loose_title_key(value: str | None) -> str:
     """The title without bracketed labels or a trailing " - label": candidates only."""

@@ -87,6 +87,8 @@ from beatneat.application.write_readiness import (
     WriteRefusalReason,
     WriteRefusedError,
 )
+from beatneat.automation.recovery_transaction import seen
+from beatneat.automation.recovery_transaction import words as plain_words
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import InventoryRecordModel
 from beatneat.domain.apply_damage import (
@@ -720,6 +722,8 @@ def _plan_step(
 
 
 def _not_ready(kind: RepairKind, item: Mapping[str, Any]) -> str:
+    if item.get("manual_hint"):
+        return f"Apply leaves the file as it is. {item['manual_hint']}"
     reason = str(item.get("reason") or item.get("status") or "refused").replace("_", " ")
     return (
         f"{TOOL_NAMES[kind]} cannot fix the file as it is now ({reason}), so Apply leaves it as "
@@ -947,7 +951,7 @@ def _run_repairs(
             unrecorded=error if isinstance(error, UnrecordedTrimError) else None,
         )
         raise RepairRefused(
-            f"The repair stopped with an error ({type(error).__name__}: {error})." + words,
+            f"The repair stopped: {_sentences((plain_words(error),))}" + words,
             undo_problems=problems,
             restored=restored,
             still_open=still_open,
@@ -1344,7 +1348,6 @@ def _conversion_began(service: AutomationService, token: str) -> bool:
     it, so the copy stays), or a proven copy at the recovery path its ``STAGED`` event bound.
     Not readable: True (the room stays, the safe side)."""
 
-    from beatneat.automation.recovery_transaction import proves
     from beatneat.platform_paths import managed_path
 
     try:
@@ -1356,15 +1359,11 @@ def _conversion_began(service: AutomationService, token: str) -> bool:
                     return True
                 if event.event_type == "FAILED" and details.get("recovery_path"):
                     return True
-                if (
-                    event.event_type == "STAGED"
-                    and details.get("recovery_path")
-                    and proves(
-                        managed_path(Path(str(details["recovery_path"]))),
-                        details.get("recovery_sha256"),
-                    )
-                ):
-                    return True
+                copy = details.get("recovery_path")
+                if event.event_type == "STAGED" and copy:
+                    copy = managed_path(Path(str(copy)))
+                    if copy.parent.is_dir() and seen(copy) == details.get("recovery_sha256"):
+                        return True
         return False
     except Exception:
         return True
@@ -1399,8 +1398,7 @@ def _run_conversion(
         raise RepairRefused(
             "The file changed after it was checked, so it was not converted. Preview again."
         )
-    if result.get("state") == "ORIGINAL_RECOVERED":
-        raise RepairRefused(_kept_in_recovery(step.kind, result))
+    _require_settled(step.kind, result)
     if result.get("state") != "CONVERTED":
         raise RepairRefused(
             f"{TOOL_NAMES[step.kind]} could not convert the file; nothing changed: "
@@ -1519,8 +1517,7 @@ def _run_lossless(
     result = ops.repair_one(
         step.kind, item, run=token or uuid.uuid4().hex, backup=backup, stage=stage
     )
-    if result.get("state") == "ORIGINAL_RECOVERED":
-        raise RepairRefused(_kept_in_recovery(step.kind, result))
+    _require_settled(step.kind, result)
     if result.get("state") != "REPAIRED":
         raise RepairRefused(
             f"{TOOL_NAMES[step.kind]} refused the file; nothing changed: "
@@ -1536,14 +1533,18 @@ def _run_lossless(
     )
 
 
-def _kept_in_recovery(kind: RepairKind, result: Mapping[str, Any]) -> str:
-    """0.8.63: a repair or conversion that could not finish once the original left its name
-    (another file took it): the original is kept in managed recovery and its entry stays open."""
+def _require_settled(kind: RepairKind, result: Mapping[str, Any]) -> None:
+    """0.8.63: a repair or conversion that stopped after the original left its place and could not
+    put it back (another file took the place, a drive went away): its entry stays open, and the
+    error says where the original is. One that is done but could not be recorded goes back, as
+    after any other error (:func:`_run_repairs`)."""
 
-    return f"{TOOL_NAMES[kind]} could not finish, so no tags were written: " + str(
-        result.get("error")
-        or "the original is kept in managed recovery; Undo it from Activity once the name is free."
-    )
+    if result.get("code") == "not_journaled":
+        raise OSError(str(result.get("error")))
+    if result.get("state") in {"STARTED", "STAGED", "ORIGINAL_RECOVERED"}:
+        raise RepairRefused(
+            f"{TOOL_NAMES[kind]} could not finish, so no tags were written: {result.get('error')}"
+        )
 
 
 def recheck(service: AutomationService, path: Path) -> str | None:

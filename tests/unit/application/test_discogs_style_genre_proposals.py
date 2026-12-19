@@ -190,7 +190,7 @@ def test_research_builds_the_style_proposals_only_when_the_setting_is_on(
         online_lookup_enabled=True,
         musicbrainz_enabled=True,
         discogs_search_enabled=True,
-        discogs_credential_ref="keyring:mp3-cleaner/discogs",
+        discogs_credential_ref="keyring:beatneat/discogs",
         genre_discogs_style_proposals=enabled,
     )
     service = create_deep_research_service(factory, settings)
@@ -205,7 +205,7 @@ def test_the_setting_is_off_by_default_and_travels_in_profiles() -> None:
     assert "genre_discogs_style_proposals" in settings_profile.V0858_PROFILE_FIELDS
     service = SettingsProfileService()
     document = service.portable_document(UserSettings(genre_discogs_style_proposals=True))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v108"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v109"
     assert document["settings"]["genre_discogs_style_proposals"] is True
     preview = service.preview_document(document, UserSettings())
     assert preview.settings.genre_discogs_style_proposals is True

@@ -142,9 +142,7 @@ def test_tracks_the_settings_hold_count_as_measured_but_failed_reads_do_not(libr
     folder = seeded.source_path.parent
     with service.session_factory() as session:
         ids = dict(
-            session.execute(select(InventoryRecordModel.filename, InventoryRecordModel.id))
-            .tuples()
-            .all()
+            session.execute(select(InventoryRecordModel.filename, InventoryRecordModel.id)).all()
         )
         records = {row.filename: row for row in session.scalars(select(InventoryRecordModel)).all()}
         session.expunge_all()
@@ -1379,6 +1377,7 @@ def test_reconciliation_rechecks_the_lease_in_its_own_write(library, monkeypatch
     other_engine = create_database(seeded.app_paths.database_path)
     wall = datetime.now(UTC)
     previous = WriterLease(engine, kind="desktop", now=lambda: wall)
+    previous.holder = previous.holder.rsplit(".p", 1)[0]  # A legacy writer times out.
     remote = WriterLease(other_engine, kind="server", now=lambda: wall + timedelta(seconds=91))
     remote.holder = f"remote-fixture:{os.getpid()}:new-lease"
     assert previous.start()
@@ -1416,6 +1415,7 @@ def test_a_desktop_that_lost_the_lease_changes_nothing(library, monkeypatch) -> 
     other_engine = create_database(seeded.app_paths.database_path)
     now = datetime.now().astimezone()
     desktop = WriterLease(engine, kind="desktop", now=lambda: now)
+    desktop.holder = desktop.holder.rsplit(".p", 1)[0]  # A legacy writer times out.
     server = WriterLease(other_engine, kind="server", now=lambda: now + timedelta(seconds=91))
     server.holder = f"server-fixture:{os.getpid()}:lease"
     assert desktop.start()
@@ -1438,7 +1438,7 @@ _TONIGHT = datetime(2026, 12, 5, 2, 1, tzinfo=ZONE)
 
 @contextmanager
 def _two_writers(service: AutomationService, database: Path, other_holder: str) -> Iterator[Any]:
-    """This process holds a real lease ("desktop"); a second engine over the same file stands in
+    """This process holds a legacy lease ("desktop"). A second engine over the same file stands in
     for another process ("server") whose clock is 91 s ahead, so its ``acquire`` takes the lease
     over while the desktop's cached ``held`` flag still says yes."""
 
@@ -1451,6 +1451,7 @@ def _two_writers(service: AutomationService, database: Path, other_holder: str) 
     other_engine = create_database(database)
     wall = datetime.now(UTC)
     desktop = WriterLease(engine, kind="desktop", now=lambda: wall)
+    desktop.holder = desktop.holder.rsplit(".p", 1)[0]
     server = WriterLease(other_engine, kind="server", now=lambda: wall + timedelta(seconds=91))
     server.holder = other_holder
     assert desktop.start()

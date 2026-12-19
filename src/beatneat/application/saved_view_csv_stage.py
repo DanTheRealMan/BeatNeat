@@ -76,7 +76,7 @@ def _private_file(path: Path) -> os.stat_result:
 def require_link_publication(destination: Path, parent_identity: os.stat_result) -> None:
     """Check the destination folder can publish without replacing an existing file."""
     parent = destination.parent
-    source = parent / f".mp3-cleaner-csv-{uuid4().hex}.probe"
+    source = parent / f".beatneat-csv-{uuid4().hex}.probe"
     target = source.with_suffix(".link")
     identity: os.stat_result | None = None
     try:

@@ -359,16 +359,18 @@ def test_keyring_storage_validates_reference_and_never_returns_the_secret(
     monkeypatch.setitem(
         sys.modules,
         "keyring",
-        SimpleNamespace(set_password=lambda *values: stored.append(values)),
+        SimpleNamespace(
+            get_password=lambda *_: None, set_password=lambda *values: stored.append(values)
+        ),
     )
 
-    assert keyring_target("keyring:mp3-cleaner/acoustid") == ("mp3-cleaner", "acoustid")
-    assert store_keyring_secret("keyring:mp3-cleaner/acoustid", " client-key ") is None
-    assert stored == [("mp3-cleaner", "acoustid", "client-key")]
+    assert keyring_target("keyring:beatneat/acoustid") == ("beatneat", "acoustid")
+    assert store_keyring_secret("keyring:beatneat/acoustid", " client-key ") is None
+    assert stored == [("beatneat", "acoustid", "client-key")]
     with pytest.raises(ValueError, match="keyring reference"):
         store_keyring_secret("env:KEY", "client-key")
     with pytest.raises(ValueError, match="cannot be empty"):
-        store_keyring_secret("keyring:mp3-cleaner/acoustid", "  ")
+        store_keyring_secret("keyring:beatneat/acoustid", "  ")
 
 
 def test_keyring_storage_sanitizes_backend_failures(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -377,5 +379,5 @@ def test_keyring_storage_sanitizes_backend_failures(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setitem(sys.modules, "keyring", SimpleNamespace(set_password=fail))
     with pytest.raises(CredentialStorageError, match="Credential store is unavailable") as caught:
-        store_keyring_secret("keyring:mp3-cleaner/acoustid", "client-key")
+        store_keyring_secret("keyring:beatneat/acoustid", "client-key")
     assert "private backend detail" not in str(caught.value)

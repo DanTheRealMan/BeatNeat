@@ -175,7 +175,7 @@ def _visible_texts(window: MainWindow) -> str:
 def test_github_credential_row_shows_status_without_the_reference(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    MemoryKeyring({("mp3-cleaner", "github"): TOKEN}).install(monkeypatch)
+    MemoryKeyring({("beatneat", "github"): TOKEN}).install(monkeypatch)
     window = _window(
         qtbot,
         tmp_path,
@@ -253,7 +253,7 @@ def test_store_token_keeps_it_in_the_credential_store_and_settings_hold_the_refe
 
     # A hidden field (password echo); the token went to the credential store only.
     assert asked and asked[0][3] == QLineEdit.EchoMode.Password
-    assert keyring.values == {("mp3-cleaner", "github"): TOKEN}
+    assert keyring.values == {("beatneat", "github"): TOKEN}
     assert group.github_reference.text() == GITHUB_CREDENTIAL_REFERENCE
     assert group.github_token_status.text() == "Set"
     assert TOKEN not in _visible_texts(window)
@@ -296,7 +296,7 @@ def test_a_value_that_is_not_a_token_or_a_cancel_stores_nothing(
 def test_remove_token_removes_it_after_a_confirmation(
     qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    keyring = MemoryKeyring({("mp3-cleaner", "github"): TOKEN}).install(monkeypatch)
+    keyring = MemoryKeyring({("beatneat", "github"): TOKEN}).install(monkeypatch)
     answers = [QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
     questions: list[str] = []
 
@@ -332,7 +332,7 @@ def test_the_scheduled_check_resolves_the_saved_reference_and_sends_the_token(
     github: PrivateGitHub,
     no_dialogs: list[str],
 ) -> None:
-    MemoryKeyring({("mp3-cleaner", "github"): TOKEN}).install(monkeypatch)
+    MemoryKeyring({("beatneat", "github"): TOKEN}).install(monkeypatch)
     state = tmp_path / "data" / STATE_FILE_NAME
     window = _window(
         qtbot,
@@ -363,7 +363,7 @@ def test_a_refused_token_is_named_quietly_in_the_status_line(
     github: PrivateGitHub,
     no_dialogs: list[str],
 ) -> None:
-    MemoryKeyring({("mp3-cleaner", "github"): TOKEN}).install(monkeypatch)
+    MemoryKeyring({("beatneat", "github"): TOKEN}).install(monkeypatch)
     github.error = ProviderHttpError("Provider returned HTTP 401.", status=401, retryable=False)
     window = _window(
         qtbot,
@@ -421,7 +421,7 @@ def test_saving_a_new_token_makes_a_scheduled_check_due(
     remaining = window._update_scheduler.next_decision_ms
     assert remaining is not None and remaining > 60_000
 
-    keyring.values[("mp3-cleaner", "github")] = TOKEN
+    keyring.values[("beatneat", "github")] = TOKEN
     window.settings_controls.update_check_settings.github_reference.setText(
         GITHUB_CREDENTIAL_REFERENCE
     )

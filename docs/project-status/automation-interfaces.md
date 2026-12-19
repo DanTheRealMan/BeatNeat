@@ -17,7 +17,7 @@
 <details>
 <summary>Automation interfaces: finer rules</summary>
 
-- **Catalog.** 581 operations, available through HTTP, MCP and the terminal. The activity
+- **Catalog.** 587 operations, available through HTTP, MCP and the terminal. The activity
   registry tracks calls, and eligible operations can run as queued jobs. The terminal keeps
   AcoustID approval in one `automation acoustid-link` session. `scripts/operation_reference.py --write`
   generates the argument reference in [automation.md](../automation.md). Typed MCP tools and routes
@@ -48,7 +48,7 @@
   A drain ends synchronous writes at their operation boundary (a Full Auto batch finishes); runs
   stop at item boundaries with `stop_runs`.
 - **Tokens.** `--token` and `BEATNEAT_API_TOKEN` win; otherwise a stable token generated once is
-  kept in Windows Credential Manager (keyring service `mp3-cleaner`). The server publishes
+  kept in Windows Credential Manager (keyring service `beatneat`). The server publishes
   `automation-api-token.txt`, `automation-api-playback-token.txt` and `automation-api.json` in the
   per-user app data folder with a user-only DACL, read back before they count (a failure writes
   nothing); tokens are never printed or logged. Settings `automation_token_file_enabled` (on),

@@ -87,11 +87,12 @@ def test_second_server_is_read_only_until_the_holder_stops(tmp_path: Path) -> No
         second_engine.dispose()
 
 
-def test_a_stale_lease_is_taken_over(tmp_path: Path) -> None:
+def test_a_stale_legacy_lease_is_taken_over(tmp_path: Path) -> None:
     database = tmp_path / "inventory.sqlite3"
     engine = create_database(database)
     clock = {"now": datetime(2026, 9, 27, tzinfo=UTC)}
     first = WriterLease(engine, kind="old", now=lambda: clock["now"], heartbeat_seconds=3600)
+    first.holder = first.holder.rsplit(".p", 1)[0]  # An older writer had no start time.
     second = WriterLease(engine, kind="new", now=lambda: clock["now"], heartbeat_seconds=3600)
     try:
         assert first.acquire()

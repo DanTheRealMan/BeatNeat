@@ -69,7 +69,7 @@ def test_read_only_desktop_syncs_checks_and_applies_and_undoes_through_http(
             "plex_server_url": "http://127.0.0.1:32855",
             "plex_windows_root": str(seeded.media_directory),
             "plex_server_root": "/synthetic",
-            "plex_credential_ref": "keyring:mp3-cleaner/synthetic-plex",
+            "plex_credential_ref": "keyring:beatneat/synthetic-plex",
         }
     )
     settings = service._settings()

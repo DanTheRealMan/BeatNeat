@@ -22,6 +22,8 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
+from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 
@@ -268,15 +270,34 @@ def _bridge(
     return payload
 
 
+@pytest.fixture
+def short_root(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """A short folder for the installed versions (0.9.1). Windows loads a DLL only when its path,
+    with ".manifest" appended, fits 259 characters: 250 for the path itself. SQLAlchemy's compiled
+    parts sit 126 characters below the install folder of a version with add-ons, and pytest's own
+    folder put them at 256. A default installation keeps 59 characters to spare."""
+
+    retained_root = os.environ.get("MP3_CLEANER_INSTALLER_E2E_ROOT")
+    if retained_root:
+        yield Path(retained_root)
+        return
+    if sys.platform != "win32":
+        yield tmp_path_factory.mktemp("addons")
+        return
+    parent = Path(os.environ.get("SYSTEMDRIVE", "C:") + os.sep) / "Temp"
+    parent.mkdir(exist_ok=True)
+    base = Path(tempfile.mkdtemp(prefix="bn-", dir=parent))
+    try:
+        yield base
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
 @pytest.mark.skipif(_uv() is None, reason="uv is not installed")
-def test_install_with_optional_audio_reuses_frozen_app_data(
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
+def test_install_with_optional_audio_reuses_frozen_app_data(short_root: Path) -> None:
     uv = _uv()
     assert uv is not None
-    retained_root = os.environ.get("MP3_CLEANER_INSTALLER_E2E_ROOT")
-    base = Path(retained_root) if retained_root else tmp_path_factory.mktemp("addons")
-    sandbox = base / "addons-sandbox"
+    sandbox = short_root / "addons-sandbox"
     sandbox.mkdir(parents=True, exist_ok=False)
     locations = sandbox_locations(sandbox)
     locations.temp.mkdir(parents=True)

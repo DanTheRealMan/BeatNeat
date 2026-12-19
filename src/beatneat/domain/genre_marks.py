@@ -27,13 +27,16 @@ genre part as any mark does and the years played (its period, inside its range);
 from the plays copies (they are not in the database): the tracks of its genre part with a
 dated play in those years.
 
+0.9.1: ``released`` keeps a whole family, a genre or the songs played at least once (a
+``played`` mark of the period ``any``) to the original release years it names.
+
 Pure: validating, encoding and decoding never read the database.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, Literal, cast
 
 from beatneat.domain.analytics import (
@@ -142,6 +145,8 @@ LANE_GROUPINGS: Final[tuple[LaneGrouping, ...]] = (
 ARTIST_MATCHINGS: Final[tuple[ArtistMatching, ...]] = ("variants", "exact")
 # A period of an unknown year (no year tag, date or chosen date in range).
 UNKNOWN_PERIOD: Final = "unknown"
+# 0.9.1: a played mark of no one year: its songs were played at least once, dated or not.
+ANY_PERIOD: Final = "any"
 # The family of a track without a real genre (none, or only junk genres).
 NO_GENRE_FAMILY: Final = "none"
 # The family of a genre the family map cannot place.
@@ -185,6 +190,8 @@ _FIELDS: Final[dict[str, str]] = {
     "plays_source": "S",
     "plays_since": "D",
     "range_basis": "R",
+    "released": "Y",
+    "within": "W",
 }
 _KEYS: Final[dict[str, str]] = {short: name for name, short in _FIELDS.items()}
 _DEFAULTS: Final[dict[str, object]] = {
@@ -199,13 +206,19 @@ _DEFAULTS: Final[dict[str, object]] = {
 }
 
 
+class _MarkTooLong(ValueError):
+    """The whole name or the finished Library facet exceeds its limit."""
+
+
 def _text(value: object, name: str) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
         raise ValueError(f"A genre mark's {name} must be text.")
     text = value.strip()
-    if not text or "\x00" in text or len(text) > MAX_TEXT_LENGTH:
+    if len(text) > MAX_TEXT_LENGTH:
+        raise _MarkTooLong(f"A genre mark's {name} is empty, invalid or too long.")
+    if not text or "\x00" in text:
         raise ValueError(f"A genre mark's {name} is empty, invalid or too long.")
     return text
 
@@ -270,6 +283,44 @@ class YearSpan:
         return {"year_from": self.first, "year_to": self.last, "basis": self.basis}
 
 
+RELEASED_WORDS: Final = (
+    f'A mark\'s release years are two years in order, such as "1965-1975", from {FIRST_YEAR} to '
+    f'{LAST_YEAR}, or "{UNKNOWN_PERIOD}", on a family, a genre or the songs played at least once.'
+)
+
+
+def released_text(first: int | None, last: int | None) -> str:
+    """The original release years a mark names (None: the songs without one)."""
+
+    return UNKNOWN_PERIOD if first is None or last is None else f"{first:04d}-{last:04d}"
+
+
+def released_years(value: str) -> tuple[int, int] | None:
+    """The first and last year of ``released_text`` (None: the songs without a release year)."""
+
+    if value == UNKNOWN_PERIOD:
+        return None
+    first, _dash, last = value.partition("-")
+    if not all(len(year) == 4 and year.isascii() and year.isdigit() for year in (first, last)):
+        raise ValueError(RELEASED_WORDS)
+    years = int(first), int(last)
+    if not FIRST_YEAR <= years[0] <= years[1] <= LAST_YEAR:
+        raise ValueError(RELEASED_WORDS)
+    return years
+
+
+def released_words(released: str) -> str:
+    """The release years of a mark in words ("released 1965 to 1975")."""
+
+    years = released_years(released)
+    if years is None:
+        return "no release year"
+    first, last = years
+    if first == last:
+        return f"released {first}"
+    return f"released before {last + 1}" if first == FIRST_YEAR else f"released {first} to {last}"
+
+
 def _period(value: str | None, grain: str | None) -> None:
     if value is None or value == UNKNOWN_PERIOD:
         return
@@ -328,6 +379,11 @@ class GenreMark:
     a flow's or an album pair's members are worked out from those tracks only. A mark of an
     unknown year never has a range.
 
+    0.9.1: a ``played`` mark of the period ``any`` is the songs of its family or genre played at
+    least once, with or without a date. ``released`` keeps it, a ``family`` or a ``genre`` to
+    the songs first released in those years (``"1965-1975"``, or ``"unknown"`` for the songs
+    without a release year), inside the mark's own year range when it has one.
+
     0.8.64: ``plays_source`` (only on a mark by the year played): the figure counted that one
     program's plays (``"plex"``), so its tracks are counted again from that program alone.
     """
@@ -363,6 +419,10 @@ class GenreMark:
     plays_since: int | None = None
     # A release-map cell always names the original year, even inside an Added range.
     range_basis: DateBasis | None = None
+    # 0.9.1: the original release years it keeps to ("1965-1975"), or the songs without one.
+    released: str | None = None
+    # 0.9.1: a mood box, dot or style of one family's map: its tracks have that family too.
+    within: str | None = None
 
     def __post_init__(self) -> None:
         _choice(self.kind, "kind", MARK_KINDS)
@@ -375,7 +435,15 @@ class GenreMark:
         object.__setattr__(self, "account", _text(self.account, "account"))
         source = _text(self.plays_source, "program")
         object.__setattr__(self, "plays_source", None if source is None else source.casefold())
-        for name in ("family", "genre", "other_genre", "period", "to_period", "to_family"):
+        for name in (
+            "family",
+            "genre",
+            "other_genre",
+            "period",
+            "to_period",
+            "to_family",
+            "within",
+        ):
             value = _text(getattr(self, name), name)
             object.__setattr__(self, name, None if value is None else value.casefold())
         album = self.album
@@ -411,6 +479,7 @@ class GenreMark:
             raise ValueError(f"A genre mark leaves out at most {MAX_MARK_KEYS} keys.")
         object.__setattr__(self, "keys", keys)
         self._check_kind()
+        self._check_released()
         self._check_years()
 
     def _check_years(self) -> None:
@@ -435,6 +504,26 @@ class GenreMark:
             and self.range_basis is None
         ):
             raise ValueError("A genre mark of an unknown year has no year range.")
+
+    def _check_released(self) -> None:
+        if self.released is None:
+            return
+        if not isinstance(self.released, str) or not (
+            (self.kind in {"family", "genre"} and self.basis != PLAYED_BASIS)
+            or (self.kind == "played" and self.period == ANY_PERIOD)
+        ):
+            raise ValueError(RELEASED_WORDS)
+        released_years(self.released)
+
+    def holds_release_year(self, year: int | None) -> bool:
+        """Whether a song first released in ``year`` (None: not known) is one of its songs."""
+
+        if self.released is None:
+            return True
+        years = released_years(self.released)
+        if years is None or year is None:
+            return years is None and year is None
+        return years[0] <= year <= years[1]
 
     @property
     def needs_plays(self) -> bool:
@@ -502,7 +591,8 @@ class GenreMark:
                 )
             if self.counted != "tracks":
                 raise ValueError("A mark by the year played counts tracks.")
-        _period(self.period, self.grain if kind not in {"flow", "node"} else "decade")
+        if kind != "played" or self.period != ANY_PERIOD:
+            _period(self.period, self.grain if kind not in {"flow", "node"} else "decade")
         if kind == "node" and self.period == UNKNOWN_PERIOD:
             raise ValueError("A flow bar is a known decade.")
         _period(self.to_period, "decade")
@@ -536,6 +626,8 @@ class GenreMark:
                 )
         if kind == "mood_box":
             MoodBox.decode(self.group or "")
+        elif self.within is not None:
+            raise ValueError("Only a mark of the mood map can be within one family.")
         if kind == "pair" and self.genre == self.other_genre:
             raise ValueError("A pair mark joins two different genres.")
 
@@ -557,7 +649,7 @@ class GenreMark:
         compact = {_FIELDS[name]: value for name, value in self.document().items()}
         text = json.dumps(compact, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
         if len(text) > MAX_TEXT_LENGTH:
-            raise ValueError("This mark is too long to open in Library (fewer artists).")
+            raise _MarkTooLong("This mark is too long to open in Library (fewer artists).")
         return text
 
     def facet(self) -> AnalyticsFacet:
@@ -592,7 +684,24 @@ class GenreMark:
         return cls.decoded(facet.value)
 
 
+def figure_mark(base: MarkKind | GenreMark, **fields: Any) -> GenreMark | None:
+    """Build or refine an outgoing mark, keeping the full names or offering no opening.
+
+    A stored genre can exceed the text limit. Even when every name fits, a pair, a list of
+    exclusions or a year range can take the finished facet over the limit. Only that size
+    failure is optional. Incoming selections still go through the strict GenreMark readers.
+    """
+
+    try:
+        mark = replace(base, **fields) if isinstance(base, GenreMark) else GenreMark(base, **fields)
+        mark.encoded()
+    except _MarkTooLong:
+        return None
+    return mark
+
+
 __all__ = [
+    "ANY_PERIOD",
     "ARTIST_MATCHINGS",
     "COUNTEDS",
     "COUNTINGS",
@@ -627,4 +736,8 @@ __all__ = [
     "PairScope",
     "PlaysRule",
     "YearSpan",
+    "figure_mark",
+    "released_text",
+    "released_words",
+    "released_years",
 ]

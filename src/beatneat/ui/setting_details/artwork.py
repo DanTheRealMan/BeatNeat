@@ -1255,7 +1255,7 @@ DETAILS: dict[str, SettingDetails] = {
             level(
                 "Empty",
                 "Fanart.tv is left out of discovery even when its source is enabled. Store Key "
-                "fills in `keyring:mp3-cleaner/fanarttv` before asking for the key.",
+                "fills in `keyring:beatneat/fanarttv` before asking for the key.",
             ),
             level(
                 "A keyring reference",
@@ -1344,7 +1344,7 @@ DETAILS: dict[str, SettingDetails] = {
             level(
                 "Empty",
                 "TheAudioDB is left out of discovery even when its source is enabled. Store Key "
-                "fills in `keyring:mp3-cleaner/theaudiodb` before asking for the key.",
+                "fills in `keyring:beatneat/theaudiodb` before asking for the key.",
             ),
             level(
                 "A keyring reference",
@@ -1510,7 +1510,7 @@ DETAILS: dict[str, SettingDetails] = {
             level(
                 "Empty",
                 "Brave Image Search is left out of discovery even when its source is enabled. "
-                "Store Key fills in `keyring:mp3-cleaner/brave` before asking for the key.",
+                "Store Key fills in `keyring:beatneat/brave` before asking for the key.",
             ),
             level(
                 "A keyring reference",

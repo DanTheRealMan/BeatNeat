@@ -98,6 +98,9 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "library.loudness_tags.preview": RunKind("Measuring ReplayGain", "files", "chart", False),
     "library.loudness_tags.execute": RunKind("Writing ReplayGain tags", "files", "apply", True),
     "library.lossy_origin.audit": RunKind("Checking for lossy sources", "files", "check", False),
+    "audio.trim.find": RunKind(
+        "Looking for songs to trim", "files", "check", False, title="Find songs to trim"
+    ),
     "library.deep_research": RunKind("Deep research", "tracks", "research", False),
     "library.identify": RunKind("Identifying tracks", "tracks", "identify", False),
     "plex.sync.preview": RunKind("Previewing a Plex sync", "files", "plex", False),
@@ -292,6 +295,7 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "audio.repair_mp4_container.execute": RunKind(
         "Repairing MP4 containers", "files", "apply", True
     ),
+    "audio.trim.execute": RunKind("Trimming songs", "songs", "apply", True, title="Trim songs"),
     "library.unreadable.recycle.execute": RunKind(
         "Removing unreadable files", "files", "delete", True
     ),

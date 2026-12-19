@@ -11,10 +11,10 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, StrictFloat
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat
 
 from beatneat.automation.genre_history_catalog import PLAYED_BY_YEAR_MOVED
-from beatneat.domain.mood_map import MoodAxis
+from beatneat.domain.mood_map import MoodAcross, MoodAxis
 
 # 0.8.64: ``played`` (Played in): the year each play was played.
 Basis = Literal["original", "release", "added", "played"]
@@ -85,6 +85,7 @@ class GenreArtistsRequest(_Years):
     text: Annotated[str, Field(max_length=1_024)] | None = None
     limit: int | None = Field(default=None, ge=1, le=200)
     matching: Matching | None = None
+    albums_and_songs: StrictBool | None = None
 
 
 class GenreEvolutionRequest(_Years):
@@ -106,7 +107,19 @@ class GenreGridRequest(_Years):
     columns_by: Fact | None = None
     family: Name | None = None
     mood_axis: MoodAxis | None = None
+    mood_across: MoodAcross | None = None
     mood_box: tuple[StrictFloat, StrictFloat, StrictFloat, StrictFloat] | None = None
+    style: Name | None = None
+
+
+class GenreFingerprintPin(BaseModel):
+    """One artist, album (its key) or song (its track id)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    artist: Name | None = None
+    album: Name | None = None
+    song: int | None = Field(default=None, ge=1)
 
 
 class GenreFingerprintsRequest(_Years):
@@ -115,6 +128,7 @@ class GenreFingerprintsRequest(_Years):
     matching: Matching | None = None
     similar_to: Name | None = None
     sort: Literal["tracks", "similarity"] | None = None
+    pins: list[GenreFingerprintPin] | None = Field(default=None, max_length=24)
 
 
 class GenreLifecyclesRequest(_Years):
@@ -187,6 +201,14 @@ def add_genre_history_routes(
         raise HTTPException(status_code=410, detail=PLAYED_BY_YEAR_MOVED)
 
 
+def _plain(value: Any) -> Any:
+    """An argument as the operations take it: a tool gets its own models back."""
+
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json", exclude_none=True)
+    return [_plain(item) for item in value] if isinstance(value, list) else value
+
+
 def add_genre_history_tools(server: Any, service: Any, present: Callable[..., Any]) -> None:
     """One read-only MCP tool per ``analytics.genres.*`` operation, named after it."""
 
@@ -198,7 +220,8 @@ def add_genre_history_tools(server: Any, service: Any, present: Callable[..., An
 
     def tool(operation: str) -> Callable[..., dict[str, Any]]:
         def call(**arguments: Any) -> dict[str, Any]:
-            result: dict[str, Any] = service.invoke(operation, present(**arguments))
+            plain = {name: _plain(value) for name, value in arguments.items()}
+            result: dict[str, Any] = service.invoke(operation, present(**plain))
             return result
 
         return call

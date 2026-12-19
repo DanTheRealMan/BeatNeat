@@ -2402,9 +2402,9 @@ def _recent_change_expression(window: _RecentTrackWindow) -> ColumnElement[bool]
     return or_(verified, _recent_outside_expression(window)) if window.include_outside else verified
 
 
-def _order_inventory_page(
-    query: Select[Any], primary: Any, recent: _RecentTrackWindow | None
-) -> Select[Any]:
+def _order_inventory_page[*Columns](
+    query: Select[*Columns], primary: Any, recent: _RecentTrackWindow | None
+) -> Select[*Columns]:
     model = InventoryRecordModel
     if recent is None:
         return query.order_by(primary, model.id)
@@ -2473,7 +2473,7 @@ def _active_need_row(inventory_filter: InventoryFilter) -> list[ColumnElement[bo
 
 def _similar_audio_matches(
     inventory_filter: InventoryFilter,
-) -> tuple[ColumnElement[bool], Select[tuple[int]]]:
+) -> tuple[ColumnElement[bool], Select[int]]:
     model = InventoryRecordModel
     other = aliased(model)
     current = and_(

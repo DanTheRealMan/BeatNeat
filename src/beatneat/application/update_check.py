@@ -93,7 +93,7 @@ NEWER_RELEASE_STATUSES: Final = frozenset({"update_available", "prerelease_avail
 # 0.7.72 part C: the only host a GitHub token is ever sent to, the reference the desktop's
 # Store Token fills in, and where the token is stored and replaced.
 GITHUB_API_HOST: Final = "api.github.com"
-GITHUB_CREDENTIAL_REFERENCE: Final = "keyring:mp3-cleaner/github"
+GITHUB_CREDENTIAL_REFERENCE: Final = "keyring:beatneat/github"
 GITHUB_TOKEN_SETTING_PATH: Final = "Settings > Updates and diagnostics > Updates > GitHub token"
 # GitHub's token formats (classic 40-hex, ghp_/gho_/ghu_/ghs_/ghr_, github_pat_) use only these
 # characters; anything else is refused before it could reach a header.

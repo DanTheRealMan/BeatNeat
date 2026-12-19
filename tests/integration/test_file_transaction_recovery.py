@@ -489,6 +489,42 @@ def test_move_recovery_commits_when_removal_intent_completed(
     assert MetadataMutationExecutor(event_store=store).latest_undoable_receipt() is not None
 
 
+@pytest.mark.parametrize("changed", ["applied", "restored"])
+def test_moved_undo_never_retires_a_replacement_or_the_only_good_song(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, changed: str
+) -> None:
+    source = _source_mp3(tmp_path / "library" / "incoming" / "song.mp3")
+    store = _store(tmp_path)
+    executor = MetadataMutationExecutor(event_store=store)
+    manifest = _moved_manifest(tmp_path, source)
+    original = source.read_bytes()
+    receipt = executor.apply(
+        manifest=manifest, authorization=_authorization(store, manifest, moved=True)
+    )
+    _complete_projection(store, receipt.operation_id)
+    target = manifest.target_path
+    applied = target.read_bytes()
+    name = source if changed == "restored" else target
+    saved = name.with_suffix(".saved")
+    append = store.append
+
+    def substitute(**kwargs):
+        event = append(**kwargs)
+        if event.event_type == "SOURCE_REMOVAL_INTENT":
+            name.rename(saved)
+            name.write_bytes(b"other song")
+        return event
+
+    monkeypatch.setattr(store, "append", substitute)
+    with pytest.raises(mutation_module.MetadataMutationError):
+        executor.undo(receipt)
+    assert name.read_bytes() == b"other song"
+    assert saved.read_bytes() == (original if changed == "restored" else applied)
+    assert (target if changed == "restored" else source).read_bytes() == (
+        applied if changed == "restored" else original
+    )
+
+
 def test_move_undo_recovery_discards_verified_stage_before_promotion(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

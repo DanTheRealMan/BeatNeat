@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Duplicates](duplicates.md) · Next: [Plex and media servers](plex.md)
 
-Conversion, playback loudness, and damaged or unsupported files. This page explains the 55 settings of **Settings > Audio and formats**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+Conversion, playback loudness, song starts and ends, and damaged or unsupported files. This page explains the 58 settings of **Settings > Audio and formats**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 55 Audio and formats settings at a glance</summary>
+<summary>The 58 Audio and formats settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -29,6 +29,8 @@ Conversion, playback loudness, and damaged or unsupported files. This page expla
 | `audio_leveling_mode` | [Audio and formats → Playback loudness → Leveling mode](#setting-audio-leveling-mode) | Track | `track` · `album` · `both` | Choose gains for individual tracks, a whole album, or both. | yes |
 | `audio_leveling_target_lufs` | [Audio and formats → Playback loudness → Leveling target loudness](#setting-audio-leveling-target-lufs) | -18 LUFS (ReplayGain 2.0) | `-18` · `-14` · `-16` · `-23` | Choose the initial target for Audio leveling. Peak protection can limit the gain. | yes |
 | `audio_leveling_missing_only` | [Audio and formats → Playback loudness → Skip tracks with loudness tags](#setting-audio-leveling-missing-only) | On | On · Off | Open Audio leveling with its scope limited to tracks without loudness tags. | yes |
+| `audio_trim_silence_seconds` | [Audio and formats → Song starts and ends → Shortest silence to report](#setting-audio-trim-silence-seconds) | 3 s | 1-2.9 s · 3 s (default) · 3.1-60 s | List songs with at least this much silence at an end. Range 1 to 60 seconds. | yes |
+| `audio_trim_keep_seconds` | [Audio and formats → Song starts and ends → Silence kept at a cut](#setting-audio-trim-keep-seconds) | 0.5 s | 0 s · 0.5 s (default) · 0.6-5 s | How long a trimmed song stays quiet at each end. Range 0 to 5 seconds. | yes |
 | `flac_compression_level` | [Audio and formats → Formats and conversion → Advanced → FLAC compression level](#setting-flac-compression-level) | 8 | 0 (minimum) · 1-7 · 8 (maximum, default) | 0 (fastest) to 8 (smallest); every level is lossless. | yes |
 | `conversion_workers` | [Audio and formats → Formats and conversion → Advanced → Conversion workers](#setting-conversion-workers) | 8 | 1 · 2 to 32 | Maximum simultaneous conversion stages on this computer. | machine-local |
 | `conversion_location` | [Audio and formats → Formats and conversion → Advanced → Default conversion location](#setting-conversion-location) | Beside the original | `beside` · `mirror_tree` · `replace` · `export_only` | Where a new conversion starts. The tool can change it before preview. | yes |
@@ -47,6 +49,7 @@ Conversion, playback loudness, and damaged or unsupported files. This page expla
 | `audio_leveling_allow_lossy_reencode` | [Audio and formats → Playback loudness → Advanced → Allow lossy re-encoding](#setting-audio-leveling-allow-lossy-reencode) | Off | On · Off | Decide whether the re-encoding method can include lossy sources, which may lose quality. | yes |
 | `audio_leveling_physical_both` | [Audio and formats → Playback loudness → Advanced → Leveling Both with audio gain](#setting-audio-leveling-physical-both) | Album gain and playback tags | `album_and_tags` · `tags_only` | Let Both apply album gain and measure playback tags, or offer Both for tags only. | yes |
 | `audio_leveling_aac_gain` | [Audio and formats → Playback loudness → Advanced → AAC files with lossless gain](#setting-audio-leveling-aac-gain) | Lossless gain | `lossless_gain` · `tags_only` | Give AAC-LC files lossless frame gain with the lossless method, or playback tags only. | yes |
+| `audio_trim_silence_level_db` | [Audio and formats → Song starts and ends → Advanced → Loudest background noise](#setting-audio-trim-silence-level-db) | -60 dB | -80 to -61 dB · -60 dB (default) · -59 to -40 dB | The noise a quiet stretch may have and still count. Range -80 to -40 dB. | yes |
 | `scan_unsupported_audio` | [Audio and formats → Damaged and unsupported files → Advanced → Unsupported audio files](#setting-scan-unsupported-audio) | List them | `list` · `skip` | Choose whether scans list unsupported audio, including empty files. | yes |
 | `zero_length_audio_report` | [Audio and formats → Damaged and unsupported files → Advanced → Zero-length audio](#setting-zero-length-audio-report) | When a scan sees it | `at_scan` · `on_audit` | Report empty audio files when scanning or wait until the audio integrity check. | yes |
 | `damaged_source_container` | [Audio and formats → Damaged and unsupported files → Advanced → Damaged sources: real container](#setting-damaged-source-container) | Read the container | `read_container` · `off` | Check whether a damaged file's real audio format matches its file extension. | yes |
@@ -527,6 +530,58 @@ A complete attempt that cannot measure a track waits for a file or rule change. 
 
 </details>
 
+<a id="setting-audio-trim-silence-seconds"></a>
+<details>
+<summary><b>Shortest silence to report</b> · <code>audio_trim_silence_seconds</code> · default: 3 s</summary>
+
+**What it decides.** Discs often leave a second or two of quiet after the music. Only a longer gap makes Tools \> Trim song starts and ends propose a cut.
+
+**Choices and their effect**
+
+- **1-2.9 s**: Also lists the short gaps that many discs have after each song.
+- **3 s (default)**: Lists silence that is long enough to notice between songs.
+- **3.1-60 s**: Lists only long stretches, such as the gap before a hidden track.
+
+**Default.** 3 seconds. Discs often leave one or two seconds after a song, which belong to the album's pace.
+
+**Example.** A song that ends with 4 seconds of silence is listed at 3 seconds, and left out at 5 seconds.
+
+**Works with other settings.** Loudest background noise decides what counts as silence. Silence kept at a cut decides how much of it stays. A change reads no file again: run the search again and the stored measurements are judged with the new value.
+
+**When to change it.** Lower it when gaps between songs still bother you in shuffled playlists.
+
+**What never changes.** Looking for silence only reads files. A cut needs its own preview and confirmation, and keeps a backup of the original for Undo. Full Auto never trims.
+
+*Settings → Audio and formats → Song starts and ends → Shortest silence to report · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-audio-trim-keep-seconds"></a>
+<details>
+<summary><b>Silence kept at a cut</b> · <code>audio_trim_keep_seconds</code> · default: 0.5 s</summary>
+
+**What it decides.** A cut right at the first note sounds abrupt. Trim song starts and ends therefore leaves a natural pause before the first sound and after the last one.
+
+**Choices and their effect**
+
+- **0 s**: Cuts right at the first and last sound.
+- **0.5 s (default)**: Leaves a short, natural moment of silence.
+- **0.6-5 s**: Leaves a longer pause between songs.
+
+**Default.** 0.5 seconds, close to the pause at the start of most discs' songs.
+
+**Example.** A song with 6 seconds of silence at its end loses 5.5 seconds of it. Between another song and this one, the cut never goes back into the other song.
+
+**Works with other settings.** Shortest silence to report decides which songs are listed at all. Each cut can still be moved by hand on the page.
+
+**When to change it.** Set 0 for gapless playback, or more for a pause between songs.
+
+**What never changes.** Looking for silence only reads files. A cut needs its own preview and confirmation, and keeps a backup of the original for Undo. Full Auto never trims.
+
+*Settings → Audio and formats → Song starts and ends → Silence kept at a cut · exported and imported with settings profiles.*
+
+</details>
+
 <a id="setting-flac-compression-level"></a>
 <details>
 <summary><b>FLAC compression level</b> · <code>flac_compression_level</code> · default: 8</summary>
@@ -994,6 +1049,32 @@ A file with a video track stays out of Duplicates either way. Backups go to the 
 **What never changes.** Measurement and preview only read files. A confirmed write keeps a verified backup, decodes the staged file to prove every sample is the original times the gain, and holds any file whose true peak would pass -1 dBTP. Undo restores the exact original bytes.
 
 *Settings → Audio and formats → Playback loudness → Advanced → AAC files with lossless gain · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-audio-trim-silence-level-db"></a>
+<details>
+<summary><b>Loudest background noise</b> · <code>audio_trim_silence_level_db</code> · default: -60 dB</summary>
+
+**What it decides.** How loud the hiss, hum or crackle of a quiet stretch may be for Trim song starts and ends to call it silence. Each song is measured against its own noise, so a fade-out stays music until it has died away.
+
+**Choices and their effect**
+
+- **-80 to -61 dB**: Only very clean silence counts, such as a digital gap.
+- **-60 dB (default)**: The quiet noise of most recordings also counts.
+- **-59 to -40 dB**: Tape hiss and the surface noise of records count too.
+
+**Default.** -60 dB, which is hardly heard at a normal listening volume.
+
+**Example.** A tape transfer whose hiss lies at -52 dB is left out at -60 dB and listed at -50 dB.
+
+**Works with other settings.** Shortest silence to report decides how long such a stretch must be. Digital silence always counts, whatever this value is.
+
+**When to change it.** Raise it for transfers from tape or vinyl with a long run-out.
+
+**What never changes.** Looking for silence only reads files. A cut needs its own preview and confirmation, and keeps a backup of the original for Undo. Full Auto never trims.
+
+*Settings → Audio and formats → Song starts and ends → Advanced → Loudest background noise · exported and imported with settings profiles.*
 
 </details>
 

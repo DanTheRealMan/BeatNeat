@@ -52,6 +52,8 @@ from beatneat.ui.window_text import batch_eta_label, safe_status_error
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
 
+_SCOPE_PATH = Qt.ItemDataRole.UserRole + 1
+
 
 def _result_was_cancelled(result: object) -> bool:
     cancelled = getattr(result, "cancelled", False)
@@ -258,7 +260,7 @@ class ScanController(JobController):
             repository = RootRepository(session)
             for row in selected_rows:
                 path_item = self._window.scope_model.item(row, 0)
-                path = Path(path_item.text())
+                path = self.scope_path(path_item)
                 if path_item.data(Qt.ItemDataRole.UserRole) == "file":
                     self._selected_scope_files = [
                         selected for selected in self._selected_scope_files if selected != path
@@ -552,6 +554,8 @@ class ScanController(JobController):
             path_item = QStandardItem(str(root.path))
             recursion_item = QStandardItem("Recursive" if root.recursive else "Current folder only")
             path_item.setData("root", Qt.ItemDataRole.UserRole)
+            path_item.setData(str(root.path), _SCOPE_PATH)
+            recursion_item.setData(root.recursive, Qt.ItemDataRole.UserRole)
             path_item.setEditable(False)
             recursion_item.setEditable(False)
             self._window.scope_model.appendRow([path_item, recursion_item])
@@ -559,6 +563,7 @@ class ScanController(JobController):
             path_item = QStandardItem(str(path))
             scope_item = QStandardItem("Selected file")
             path_item.setData("file", Qt.ItemDataRole.UserRole)
+            path_item.setData(str(path), _SCOPE_PATH)
             path_item.setEditable(False)
             scope_item.setEditable(False)
             self._window.scope_model.appendRow([path_item, scope_item])
@@ -568,6 +573,11 @@ class ScanController(JobController):
         if hasattr(self._window.library_page, "inventory_search_box"):
             self._window.library_page.apply_inventory_filters()
         self._window.library_page.refresh_summary()
+
+    @staticmethod
+    def scope_path(item: QStandardItem) -> Path:
+        """Use the original selection even if the displayed path is shortened."""
+        return Path(item.data(_SCOPE_PATH))
 
     def roots_from_model(self) -> list[ScanRoot]:
         roots: list[ScanRoot] = []
@@ -581,8 +591,8 @@ class ScanController(JobController):
             ):
                 roots.append(
                     ScanRoot(
-                        Path(path_item.text()),
-                        recursive=recursion_item.text() == "Recursive",
+                        self.scope_path(path_item),
+                        recursive=recursion_item.data(Qt.ItemDataRole.UserRole) is True,
                     )
                 )
         return roots

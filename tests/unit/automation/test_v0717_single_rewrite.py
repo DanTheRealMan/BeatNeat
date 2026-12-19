@@ -149,6 +149,38 @@ def test_full_auto_combined_rewrite_carries_and_restores_the_confirmed_companion
         service.close()
 
 
+def test_full_auto_late_companion_holds_before_any_cover_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-late-cover")
+    source = seeded.source_path
+    original = source.read_bytes()
+    sidecar = source.with_suffix(".png")
+    service = _service(seeded, monkeypatch)
+    try:
+        _settings(service, seeded)
+        review = service._review_queue_item(source)
+        assert review is not None
+        service.approve(source, seeded.candidate_id)
+        approved = replace(review, review_state="approved")
+
+        def research(*_args, **_kwargs):
+            sidecar.write_bytes(_ONE_PIXEL_PNG)
+            return {"requested": 1}
+
+        monkeypatch.setattr(service, "process_library", research)
+        monkeypatch.setattr(service, "_full_auto_review_selection", lambda _path: (approved, False))
+        preview = service.preview_full_auto([source])
+        result = service.execute_full_auto([source], confirmation_id=preview["confirmation_id"])
+        (held,) = result["items"]
+        assert held["outcome"] == "companion_review_required", held
+        assert held["companion_review"]["companions"][0]["source"]["path"] == str(sidecar)
+        assert source.read_bytes() == original and sidecar.read_bytes() == _ONE_PIXEL_PNG
+        assert not _file_events(service) and not _artwork_event_count(service)
+    finally:
+        service.close()
+
+
 def test_full_auto_falls_back_to_the_two_step_path_after_a_compensated_single_rewrite(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

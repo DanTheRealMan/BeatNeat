@@ -40,8 +40,8 @@ def _decoded(**values: object) -> DecodeMeasurement:
 
 
 def test_the_versions() -> None:
-    assert VERIFY_VERSION == "decode-verify-v2" and EARLIER_VERSION == "decode-verify-v1"
-    assert CURRENT_VERSIONS == (VERIFY_VERSION, EARLIER_VERSION)
+    assert VERIFY_VERSION == "decode-verify-v3" and EARLIER_VERSION == "decode-verify-v1"
+    assert CURRENT_VERSIONS == (VERIFY_VERSION, "decode-verify-v2", EARLIER_VERSION)
     assert DecodeMeasurement(status="decoded").version == VERIFY_VERSION
     assert GLITCH_LABEL == "Plays with glitches"
 

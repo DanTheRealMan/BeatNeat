@@ -15,7 +15,8 @@ off the GUI thread; the views only draw them. Each figure has its own read:
 * ``ArtistEvolution``: one or more artists' albums in release order, each with its cover
   reference, its family, genre and mood mix and its tracks grouped by a choice.
 
-**Selection.** Every mark carries a ``GenreMark`` (``domain/genre_marks``) and the exact number
+**Selection.** A figure counts a genre even when its full name or the combined names do not
+fit a Library facet. Its mark is then None. Each opening carries a ``GenreMark`` and the number
 of tracks behind it (``tracks``). ``GenreSelection`` (``reads.selection``) is the Library
 drill-down the mark opens, the 0.8.61 mechanism the Analytics charts use: emit its ``drill``
 the way ``AnalyticsWorkspace.drill_requested`` does and the Library lists exactly ``tracks``
@@ -36,7 +37,7 @@ from datetime import datetime
 from typing import Any, Final, Literal
 
 from beatneat.domain.analytics import AnalyticsFilters
-from beatneat.domain.genre_fingerprints import FingerprintSpoke
+from beatneat.domain.genre_fingerprints import FingerprintSpoke, GenreShape
 from beatneat.domain.genre_marks import (
     NO_GENRE_FAMILY,
     OTHER_FAMILY,
@@ -91,7 +92,10 @@ class GenreDataVersion:
     """What a figure was read from: the change generations of the database (``inventory``,
     ``identification``), the settings that shape the counts (``counting``, ``other``) and when.
     ``key`` is one comparable text of them all. ``tracks`` is how many Library tracks the read
-    covered and ``seconds`` how long the shared read took (0.0 when it came from memory)."""
+    covered and ``seconds`` how long the shared read took (0.0 when it came from memory).
+
+    0.9.1: a mood, tempo or key measurement writes no tag and moves no generation. A figure that
+    counts them names the ones it read in ``measured`` (empty for the others), also in ``key``."""
 
     key: str
     generations: tuple[tuple[str, int], ...]
@@ -101,6 +105,7 @@ class GenreDataVersion:
     tracks: int
     seconds: float
     from_memory: bool = False
+    measured: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,7 +150,7 @@ class SeriesCell:
     value: float
     share: float
     tracks: int
-    mark: GenreMark
+    mark: GenreMark | None
     # Added after 2f022ece5: with the plays measure, each source's plays in the cell.
     by_source: Mapping[str, float] = field(default_factory=dict)
 
@@ -244,7 +249,7 @@ class GenreOverviewRow:
     share: float
     spellings: tuple[GenreSpelling, ...]
     parents: tuple[str, ...]
-    mark: GenreMark
+    mark: GenreMark | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -291,7 +296,7 @@ class GenreNameRow:
     genres: tuple[str, ...]
     families: tuple[str, ...]
     source: MappingSource
-    mark: GenreMark
+    mark: GenreMark | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -414,7 +419,7 @@ class GraphNode:
     family: str
     tracks: int
     degree: int
-    mark: GenreMark
+    mark: GenreMark | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -460,7 +465,7 @@ class TaxonomyArtist:
     name: str
     key: str
     tracks: int
-    mark: GenreMark
+    mark: GenreMark | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -471,7 +476,7 @@ class TaxonomyGenre:
     share: float
     depth: int | None
     artists: tuple[TaxonomyArtist, ...]
-    mark: GenreMark
+    mark: GenreMark | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,6 +523,37 @@ class ArtistMatch:
 
 
 @dataclass(frozen=True, slots=True)
+class AlbumMatch:
+    """An album found by name: its key (what a pinned fingerprint takes), title and artist."""
+
+    key: str
+    title: str
+    artist: str
+    tracks: int
+    mark: GenreMark
+
+
+@dataclass(frozen=True, slots=True)
+class SongMatch:
+    """A song found by name, with its genres as the figures count them."""
+
+    track_id: int
+    title: str
+    artist: str
+    album: str
+    genres: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class MusicMatches:
+    """A search's artists (most tracks first), albums and songs (the closest titles first)."""
+
+    artists: tuple[ArtistMatch, ...] = ()
+    albums: tuple[AlbumMatch, ...] = ()
+    songs: tuple[SongMatch, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class EvolutionTrack:
     record_id: int
     title: str
@@ -537,7 +573,7 @@ class EvolutionGroup:
     value: str
     label: str
     tracks: tuple[EvolutionTrack, ...]
-    mark: GenreMark
+    mark: GenreMark | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -570,7 +606,7 @@ class EvolutionLane:
     label: str
     per_album: Mapping[str, int]
     tracks: int
-    mark: GenreMark
+    mark: GenreMark | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -598,9 +634,19 @@ class ArtistEvolution:
 
 # ---- added after 2f022ece5: the second set of boards ---------------------------------------
 @dataclass(frozen=True, slots=True)
+class PlayedArtist:
+    """One of the most played artists of a family, a genre or a release year."""
+
+    name: str
+    plays: float
+
+
+@dataclass(frozen=True, slots=True)
 class OwnedPlayedRow:
     """One family (or genre) of What you own and what you play: its tracks and share of the
-    tracks, its plays (combined) and share of the plays, each source's plays, and its mark."""
+    tracks, its plays (combined) and share of the plays, each source's plays, and its mark.
+    0.9.1: ``played_mark`` opens the songs played at least once, and ``most_played`` names
+    the artists played most."""
 
     key: str
     label: str
@@ -610,9 +656,11 @@ class OwnedPlayedRow:
     play_share: float
     by_source: Mapping[str, float]
     track_count: int
-    mark: GenreMark
+    mark: GenreMark | None
     played_tracks: int = 0
     _played_ids: tuple[int, ...] = field(default=(), repr=False)
+    played_mark: GenreMark | None = None
+    most_played: tuple[PlayedArtist, ...] = ()
 
 
 type PlayPeriod = Literal["all_time", "last_12_months"]
@@ -628,6 +676,9 @@ class OwnedReleaseYear:
     track_count: int = 0
     played_tracks: int = 0
     _played_ids: tuple[int, ...] = field(default=(), repr=False)
+    most_played: tuple[PlayedArtist, ...] = ()
+    # Every played artist's plays, so a range of years can name its own most played ones.
+    _artists: tuple[PlayedArtist, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -667,6 +718,12 @@ class FactCell:
     retained: int = 0
 
 
+# A key's tempo histogram: 28 fields of 5 beats per minute, from 60 to 200.
+TEMPO_FROM: Final = 60
+TEMPO_STEP: Final = 5
+TEMPO_FIELDS: Final = 28
+
+
 @dataclass(frozen=True, slots=True)
 class KeyWheelMatch:
     key: str
@@ -675,10 +732,14 @@ class KeyWheelMatch:
 
 @dataclass(frozen=True, slots=True)
 class KeyWheelKey:
+    """One key of the wheel. ``tempos``: its tracks in each ``tempo_step`` beats per minute from
+    ``tempo_from`` (:class:`KeyWheel`); the first and last field also hold the tempos beyond."""
+
     key: str
     name: str
     side: str
     matches: tuple[KeyWheelMatch, ...]
+    tempos: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -702,6 +763,8 @@ class KeyWheel:
     no_tempo: int = 0
     no_key: int = 0
     unreadable_key: int = 0
+    tempo_from: int = TEMPO_FROM
+    tempo_step: int = TEMPO_STEP
 
 
 @dataclass(frozen=True, slots=True)
@@ -734,9 +797,22 @@ class FactGrid:
     retained_key: int = 0
 
 
+_NO_FAMILY: Final = frozenset({NO_GENRE_FAMILY, OTHER_FAMILY})
+
+
 @dataclass(frozen=True, slots=True)
 class ArtistFingerprint:
-    """One artist's genre fingerprint: its tracks and albums, its family and genre mixes."""
+    """One artist's (or pinned album's) genre fingerprint: its tracks and albums, its family and
+    genre mixes.
+
+    ``spoke_shares`` and ``family_shares`` are the shares of its songs in each style and family
+    of the wheel (``ArtistFingerprints.spokes`` and ``wheel_families``); ``outside_share`` the
+    songs in none of those families. ``styles`` gives each specific style's share of the songs
+    with a known family, with or without a spoke: what likeness compares.
+
+    A pinned album has ``kind`` ``album``, its title and key in ``artist`` and its artist in
+    ``by``. A pinned song gives its artist's fingerprint with ``song``, and the spokes and
+    families of that song's genres (``song_spokes``, indexes, and ``song_families``)."""
 
     artist: ArtistMatch
     families: tuple[MixShare, ...]
@@ -744,6 +820,25 @@ class ArtistFingerprint:
     spoke_shares: tuple[float, ...] = ()
     likeness_pct: float | None = None
     outside_share: float = 0.0
+    family_shares: tuple[float, ...] = ()
+    styles: tuple[tuple[str, float], ...] = ()
+    kind: Literal["artist", "album"] = "artist"
+    by: str = ""
+    song: SongMatch | None = None
+    song_spokes: tuple[int, ...] = ()
+    song_families: tuple[str, ...] = ()
+
+    @property
+    def shape(self) -> GenreShape:
+        """What likeness compares."""
+
+        known = [item for item in self.families if item.key not in _NO_FAMILY]
+        whole = sum(item.share for item in known)
+        return GenreShape(
+            {item.key: item.share / whole for item in known} if whole else {},
+            dict(self.styles),
+            1.0 - self.outside_share if self.artist.tracks else 0.0,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -759,6 +854,9 @@ class ArtistFingerprints:
     spokes: tuple[FingerprintSpoke, ...] = ()
     selected_artist: str | None = None
     likeness_explanation: str = ""
+    # The families of the wheel, clockwise from the top, and the fingerprints asked for by name.
+    wheel_families: tuple[str, ...] = ()
+    pinned: tuple[ArtistFingerprint, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -775,7 +873,7 @@ class GenreLifecycle:
     total: float
     tracks: int
     values: tuple[float, ...]
-    mark: GenreMark
+    mark: GenreMark | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -842,6 +940,7 @@ __all__ = [
     "REST_KEY",
     "SERIES_LEVELS",
     "UNKNOWN_PERIOD",
+    "AlbumMatch",
     "ArtistComparison",
     "ArtistEvolution",
     "ArtistFingerprint",
@@ -887,6 +986,7 @@ __all__ = [
     "MappingSource",
     "Measure",
     "MixShare",
+    "MusicMatches",
     "OtherRule",
     "OwnedPlayed",
     "OwnedPlayedRow",
@@ -894,6 +994,7 @@ __all__ = [
     "PlaysSourceInfo",
     "SeriesCell",
     "SeriesLevel",
+    "SongMatch",
     "TaxonomyArtist",
     "TaxonomyFamily",
     "TaxonomyGenre",

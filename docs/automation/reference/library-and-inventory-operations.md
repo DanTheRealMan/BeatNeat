@@ -59,7 +59,7 @@ The 61 operations of this area, generated from the code like the rest of the [op
 | [`analytics.genres.evolution`](#op-analytics-genres-evolution) | read-only |  | — | Read how one or more artists' genres changed over time: their albums in release order with title, year, cover reference (the track whose embedded cover the Albums view shows), family, genre and mood mixes, and their tracks grouped by `grouping`. |
 | [`analytics.genres.owned_played`](#op-analytics-genres-owned_played) | read-only |  | — | Compare what the Library owns with what is played: each family's (or genre's) share of the tracks beside its share of the plays from Plex, JRiver and Kodi, per source and combined by the `genres_over_time_plays` setting. |
 | [`analytics.genres.grid`](#op-analytics-genres-grid) | read-only |  | — | Read the mood and tempo landscape (`rows_by` `mood`, `columns_by` `tempo`, the defaults) or the key and tempo wheel (`rows_by` `key`): the tracks of each cell with their family mix. |
-| [`analytics.genres.fingerprints`](#op-analytics-genres-fingerprints) | read-only |  | — | Read artist shares on the Library's 21 most common genre styles, or all styles if fewer. |
+| [`analytics.genres.fingerprints`](#op-analytics-genres-fingerprints) | read-only |  | — | Read artists' genre fingerprints: their shares on one wheel of seven families (`wheel_families`), each with up to three of its most common styles (`spokes`). |
 | [`analytics.genres.lifecycles`](#op-analytics-genres-lifecycles) | read-only |  | — | Read each genre's (or family's) life over the years: first, peak and last year and its value per year. |
 | [`analytics.genres.select`](#op-analytics-genres-select) | read-only |  | — | Open the tracks of one or more Genres over time marks, as the desktop's Show tracks opens them in Library: the drill-down, the exact count and a page of the Library's rows. |
 | [`library.manifest.export`](#op-library-manifest-export) | read-only |  | — | Write a copy-integrity manifest of the Library roots as JSON Lines, so copies and backups can be verified later. |
@@ -873,8 +873,8 @@ after a burst of applied changes (once they have been quiet for five minutes) an
 - **Result:** `snapshot` (as `library.statistics.snapshots.get` returns it), `thinned` (the
   snapshots the retention removed) and `collection`.
 - **Safety:** writes the database (one statistics row; never a media file); refused while this
-  process cannot write (another process holds the writer lease, recovery runs, the server drains)
-  and, from a one-shot terminal call, while another process holds the writer lease.
+  process cannot write (another process holds the writer lease, recovery runs, the server drains). A
+  terminal call can send the request to the verified local API writer.
 - **Settings:** `library_statistics_retention`.
 - **Limits:** SQL aggregates over the Library, well under a second for 18,000 tracks.
 - **Effect:** writes database.
@@ -981,8 +981,10 @@ after a burst of applied changes (once they have been quiet for five minutes) an
 - **Result:** `periods`, `keys`, `labels`, `cells` (period, key, value, share, tracks, mark and each
   source's plays), the `unknown` year's cells (with `played`: the plays without a date), totals,
   `key_tracks` (with `played`: each key's tracks, each once), `plays_sources`, `plays_account` and
-  the data `version`. Each mark carries a `mark` (its kind and fields, and the `facet` the Library's
-  drill-down takes) and the exact `tracks` it opens: `analytics.genres.select` lists them.
+  the data `version`. Pass a `mark` to `analytics.genres.select` to list its exact tracks. It
+  includes a `facet` for Library. If the full genre names do not fit, the count stays and `mark` is
+  null. Skip null marks. With many named genres (about 35 or more of ordinary length), Other genres
+  can have a null `mark`. Ask again with a smaller `top` to open it.
 - **Safety:** read-only.
 - **Limits:** one shared read of the Library's tracks (about 1.5 s for 150,000 tracks), remembered
   until the Library changes; each figure then takes well under a second.
@@ -1002,9 +1004,9 @@ after a burst of applied changes (once they have been quiet for five minutes) an
   (`original`, `release` or `added`: the year the range counts by; default the
   `genres_over_time_year` setting; `played` is refused here: this figure counts each track by its
   own year), `filters` (`folders`, `genres`, `year_from`, `year_to` and `year_by` set to `release`
-  by default, `original` or `added`, as `analytics.metrics` takes them). Each mark carries a `mark`
-  (its kind and fields, and the `facet` the Library's drill-down takes) and the exact `tracks` it
-  opens: `analytics.genres.select` lists them.
+  by default, `original` or `added`, as `analytics.metrics` takes them). Pass a `mark` to
+  `analytics.genres.select` to list its exact tracks. It includes a `facet` for Library. If the full
+  genre names do not fit, the count stays and `mark` is null. Skip null marks.
 - **Safety:** read-only.
 - **Limits:** one shared read of the Library's tracks (about 1.5 s for 150,000 tracks), remembered
   until the Library changes; each figure then takes well under a second.
@@ -1027,8 +1029,9 @@ after a burst of applied changes (once they have been quiet for five minutes) an
   or `added`, as `analytics.metrics` takes them).
 - **Result:** `decades`, `nodes` (decade and family, with members and tracks), `links` (from and to
   decade and family, members, albums, tracks, the first members and the mark), `members` and
-  `left_out`. Each mark carries a `mark` (its kind and fields, and the `facet` the Library's
-  drill-down takes) and the exact `tracks` it opens: `analytics.genres.select` lists them.
+  `left_out`. Pass a `mark` to `analytics.genres.select` to list its exact tracks. It includes a
+  `facet` for Library. If the full genre names do not fit, the count stays and `mark` is null. Skip
+  null marks.
 - **Safety:** read-only.
 - **Limits:** one shared read of the Library's tracks (about 1.5 s for 150,000 tracks), remembered
   until the Library changes; each figure then takes well under a second.
@@ -1068,9 +1071,9 @@ after a burst of applied changes (once they have been quiet for five minutes) an
   this figure counts each track by its own year), `filters` (`folders`, `genres`, `year_from`,
   `year_to` and `year_by` set to `release` by default, `original` or `added`, as `analytics.metrics`
   takes them).
-- **Result:** `nodes`, `edges`, the limits and how many were left out. Each mark carries a `mark`
-  (its kind and fields, and the `facet` the Library's drill-down takes) and the exact `tracks` it
-  opens: `analytics.genres.select` lists them.
+- **Result:** `nodes`, `edges`, the limits and how many were left out. Pass a `mark` to
+  `analytics.genres.select` to list its exact tracks. It includes a `facet` for Library. If the full
+  genre names do not fit, the count stays and `mark` is null. Skip null marks.
 - **Safety:** read-only.
 - **Limits:** one shared read of the Library's tracks (about 1.5 s for 150,000 tracks), remembered
   until the Library changes; each figure then takes well under a second.
@@ -1091,9 +1094,9 @@ after a burst of applied changes (once they have been quiet for five minutes) an
   supplied together), `basis` (`original`, `release` or `added`: the year the range counts by;
   default the `genres_over_time_year` setting; `played` is refused here: this figure counts each
   track by its own year), `filters` (`folders`, `genres`, `year_from`, `year_to` and `year_by` set
-  to `release` by default, `original` or `added`, as `analytics.metrics` takes them). Each mark
-  carries a `mark` (its kind and fields, and the `facet` the Library's drill-down takes) and the
-  exact `tracks` it opens: `analytics.genres.select` lists them.
+  to `release` by default, `original` or `added`, as `analytics.metrics` takes them). Pass a `mark`
+  to `analytics.genres.select` to list its exact tracks. It includes a `facet` for Library. If the
+  full genre names do not fit, the count stays and `mark` is null. Skip null marks.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `analytics_genres_taxonomy` · HTTP `POST /v1/analytics/genres/taxonomy` ·
@@ -1105,13 +1108,14 @@ after a burst of applied changes (once they have been quiet for five minutes) an
 <details>
 <summary><code>analytics.genres.artists</code>: Find the Library's artists (artist or album artist) by name, most tracks first, with their spellings, tracks and albums.</summary>
 
-- **Arguments:** *`basis`*, *`filters`*, *`limit`*, *`matching`*, *`text`*, *`year_by`*,
-  *`year_from`*, *`year_to`*. `text` (part of a name; empty lists the artists with the most tracks),
-  `limit` (1-200, default 20), `matching` (`variants`: spellings that differ only slightly together,
-  or `exact`; default the `genres_over_time_artist_names` setting), top-level `year_from` and
-  `year_to` together for older clients (new clients should use `filters` for track ranges),
-  `year_by` as an alias for `basis` (both names must agree when supplied together), `basis`
-  (`original`, `release` or `added`: the year the range counts by; default the
+- **Arguments:** *`albums_and_songs`*, *`basis`*, *`filters`*, *`limit`*, *`matching`*, *`text`*,
+  *`year_by`*, *`year_from`*, *`year_to`*. `text` (part of a name; empty lists the artists with the
+  most tracks), `limit` (1-200, default 20), `matching` (`variants`: spellings that differ only
+  slightly together, or `exact`; default the `genres_over_time_artist_names` setting),
+  `albums_and_songs` (true also finds `albums` and `songs` by title, with `limit` for each),
+  top-level `year_from` and `year_to` together for older clients (new clients should use `filters`
+  for track ranges), `year_by` as an alias for `basis` (both names must agree when supplied
+  together), `basis` (`original`, `release` or `added`: the year the range counts by; default the
   `genres_over_time_year` setting; `played` is refused here: this figure counts each track by its
   own year), `filters` (`folders`, `genres`, `year_from`, `year_to` and `year_by` set to `release`
   by default, `original` or `added`, as `analytics.metrics` takes them).
@@ -1133,8 +1137,8 @@ after a burst of applied changes (once they have been quiet for five minutes) an
   (new clients should use `filters` for track ranges), `year_by` as an alias for `basis` (both names
   must agree when supplied together), `filters` (`folders`, `genres`, `year_from`, `year_to` and
   `year_by` set to `release` by default, `original` or `added`, as `analytics.metrics` takes them).
-  Each mark carries a `mark` (its kind and fields, and the `facet` the Library's drill-down takes)
-  and the exact `tracks` it opens: `analytics.genres.select` lists them.
+  Pass a `mark` to `analytics.genres.select` to list its exact tracks. It includes a `facet` for
+  Library. If the full genre names do not fit, the count stays and `mark` is null. Skip null marks.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `analytics_genres_evolution` · HTTP `POST /v1/analytics/genres/evolution` ·
@@ -1160,16 +1164,18 @@ Plex's plays come from its last whole-library read (`plex.plays.read`), matched 
   takes them). With `basis: played` the `by_year` comparison adds each year's plays, the share of
   tracks you own, and plays without dates (all years only). Its `rows` and `cells` include marks and
   track counts. `track_count` and `played_tracks` always count distinct tracks owned and played at
-  least once, in every row and across all rows. Set `period` to `all_time` for original release-year
-  ownership and plays and the total plays without dates. `last_12_months` keeps the first day
-  counted in each played mark as `plays_since` (Unix seconds), excludes plays without dates and
-  counts plays with dates in that period and keeps the same owned tracks. The year-by-year note
-  reports how many plays lack dates. With either period, `release_years` gives up to 1,000 fields by
-  original year. `release_years_total` gives the full field count and `release_years_limit` the cap.
-  Use a family or a narrower range to read fewer. `year_totals`, `dated_by_source` and
-  `undated_by_source` give the totals. Each mark carries a `mark` (its kind and fields, and the
-  `facet` the Library's drill-down takes) and the exact `tracks` it opens: `analytics.genres.select`
-  lists them.
+  least once, in every row and across all rows. `most_played` names up to three artists, and a row's
+  `played_mark` opens its songs played at least once. Add `released` (such as `1965-1975`) to a
+  row's `mark` or `played_mark` to keep the songs first released in those years. Set `period` to
+  `all_time` for original release-year ownership and plays and the total plays without dates.
+  `last_12_months` keeps the first day counted in each played mark as `plays_since` (Unix seconds),
+  excludes plays without dates and counts plays with dates in that period and keeps the same owned
+  tracks. The year-by-year note reports how many plays lack dates. With either period,
+  `release_years` gives up to 1,000 fields by original year. `release_years_total` gives the full
+  field count and `release_years_limit` the cap. Use a family or a narrower range to read fewer.
+  `year_totals`, `dated_by_source` and `undated_by_source` give the totals. Pass a `mark` to
+  `analytics.genres.select` to list its exact tracks. It includes a `facet` for Library. If the full
+  genre names do not fit, the count stays and `mark` is null. Skip null marks.
 - **Safety:** read-only; the plays are read from each program's local copy.
 - **Effect:** read-only.
 - **Interfaces:** MCP `analytics_genres_owned_played` · HTTP `POST
@@ -1182,24 +1188,29 @@ Plex's plays come from its last whole-library read (`plex.plays.read`), matched 
 <summary><code>analytics.genres.grid</code>: Read the mood and tempo landscape (<code>rows_by</code> <code>mood</code>, <code>columns_by</code> <code>tempo</code>, the defaults) or the key and tempo wheel (<code>rows_by</code> <code>key</code>): the tracks of each cell with their family mix.</summary>
 
 A key by tempo grid adds `key_wheel`, the relative major and minor keys by wheel number, four tempo
-bands, exact grouped marks, and compatibility reasons. Use `mood_axis` (`brightness` or `intensity`)
-for a tempo density map with genre family centres. Pass `mood_box` as four ordered numbers (minimum
-and maximum BPM, then minimum and maximum mood) for its track and artist counts, middle years and
-top families and moods.
+bands, exact grouped marks, and compatibility reasons. A key's `tempos` counts its tracks in steps
+of 5 BPM from 60 to 200. Use `mood_axis` (`brightness` or `intensity`) for a tempo density map with
+genre family centres.
+
+`mood_across` `energy` puts the energy reading across the brightness map instead of the tempo.
+`style` adds the centre of one genre. Pass `mood_box` as four ordered numbers (minimum and maximum
+BPM, or energy, then minimum and maximum mood) for its track and artist counts, middle years and top
+families and moods.
 
 The inclusive limits in `extent` and `box` keep their full precision. A key mark can group
 equivalent spellings in `keys`.
 
-- **Arguments:** *`basis`*, *`columns_by`*, *`family`*, *`filters`*, *`mood_axis`*, *`mood_box`*,
-  *`rows_by`*, *`year_by`*, *`year_from`*, *`year_to`*. `rows_by`, `columns_by`, `mood_axis`,
-  `mood_box`, `family`, top-level `year_from` and `year_to` together for older clients (new clients
-  should use `filters` for track ranges), `year_by` as an alias for `basis` (both names must agree
-  when supplied together), `basis` (`original`, `release` or `added`: the year the range counts by;
-  default the `genres_over_time_year` setting; `played` is refused here: this figure counts each
-  track by its own year), `filters` (`folders`, `genres`, `year_from`, `year_to` and `year_by` set
-  to `release` by default, `original` or `added`, as `analytics.metrics` takes them). Each mark
-  carries a `mark` (its kind and fields, and the `facet` the Library's drill-down takes) and the
-  exact `tracks` it opens: `analytics.genres.select` lists them.
+- **Arguments:** *`basis`*, *`columns_by`*, *`family`*, *`filters`*, *`mood_across`*, *`mood_axis`*,
+  *`mood_box`*, *`rows_by`*, *`style`*, *`year_by`*, *`year_from`*, *`year_to`*. `rows_by`,
+  `columns_by`, `mood_axis`, `mood_across`, `mood_box`, `style`, `family`, top-level `year_from` and
+  `year_to` together for older clients (new clients should use `filters` for track ranges),
+  `year_by` as an alias for `basis` (both names must agree when supplied together), `basis`
+  (`original`, `release` or `added`: the year the range counts by; default the
+  `genres_over_time_year` setting; `played` is refused here: this figure counts each track by its
+  own year), `filters` (`folders`, `genres`, `year_from`, `year_to` and `year_by` set to `release`
+  by default, `original` or `added`, as `analytics.metrics` takes them). Pass a `mark` to
+  `analytics.genres.select` to list its exact tracks. It includes a `facet` for Library. If the full
+  genre names do not fit, the count stays and `mark` is null. Skip null marks.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `analytics_genres_grid` · HTTP `POST /v1/analytics/genres/grid` · terminal
@@ -1209,20 +1220,22 @@ equivalent spellings in `keys`.
 
 <a id="op-analytics-genres-fingerprints"></a>
 <details>
-<summary><code>analytics.genres.fingerprints</code>: Read artist shares on the Library's 21 most common genre styles, or all styles if fewer.</summary>
+<summary><code>analytics.genres.fingerprints</code>: Read artists' genre fingerprints: their shares on one wheel of seven families (<code>wheel_families</code>), each with up to three of its most common styles (<code>spokes</code>).</summary>
 
-Other is excluded. The styles stay in family and name order across filters. Each artist includes the
-share outside these styles. Likeness needs three styles.
+The wheel stays the same across filters. Likeness (`likeness_pct`) is half the families and half the
+styles two artists share, and needs a fifth of an artist's songs on the wheel.
 
-- **Arguments:** *`artists`*, *`basis`*, *`filters`*, *`genres`*, *`matching`*, *`similar_to`*,
-  *`sort`*, *`year_by`*, *`year_from`*, *`year_to`*. `artists` (1-100, default 24), `genres` (1-50,
-  default 8), `similar_to` (an artist key from this figure), `sort` (`tracks` default or
-  `similarity`). `matching`, top-level `year_from` and `year_to` together for older clients (new
-  clients should use `filters` for track ranges), `year_by` as an alias for `basis` (both names must
-  agree when supplied together), `basis` (`original`, `release` or `added`: the year the range
-  counts by; default the `genres_over_time_year` setting; `played` is refused here: this figure
-  counts each track by its own year), `filters` (`folders`, `genres`, `year_from`, `year_to` and
-  `year_by` set to `release` by default, `original` or `added`, as `analytics.metrics` takes them).
+- **Arguments:** *`artists`*, *`basis`*, *`filters`*, *`genres`*, *`matching`*, *`pins`*,
+  *`similar_to`*, *`sort`*, *`year_by`*, *`year_from`*, *`year_to`*. `artists` (1-100, default 24),
+  `genres` (1-50, default 8), `pins` (up to 24 objects with one `artist` name, `album` key or `song`
+  track id, returned in `pinned`), `similar_to` (an artist or album key from this figure), `sort`
+  (`tracks` default or `similarity`). `matching`, top-level `year_from` and `year_to` together for
+  older clients (new clients should use `filters` for track ranges), `year_by` as an alias for
+  `basis` (both names must agree when supplied together), `basis` (`original`, `release` or `added`:
+  the year the range counts by; default the `genres_over_time_year` setting; `played` is refused
+  here: this figure counts each track by its own year), `filters` (`folders`, `genres`, `year_from`,
+  `year_to` and `year_by` set to `release` by default, `original` or `added`, as `analytics.metrics`
+  takes them).
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `analytics_genres_fingerprints` · HTTP `POST
@@ -1241,8 +1254,8 @@ share outside these styles. Likeness needs three styles.
   clients should use `filters` for track ranges), `year_by` as an alias for `basis` (both names must
   agree when supplied together), `filters` (`folders`, `genres`, `year_from`, `year_to` and
   `year_by` set to `release` by default, `original` or `added`, as `analytics.metrics` takes them).
-  Each mark carries a `mark` (its kind and fields, and the `facet` the Library's drill-down takes)
-  and the exact `tracks` it opens: `analytics.genres.select` lists them.
+  Pass a `mark` to `analytics.genres.select` to list its exact tracks. It includes a `facet` for
+  Library. If the full genre names do not fit, the count stays and `mark` is null. Skip null marks.
 - **Safety:** read-only.
 - **Effect:** read-only.
 - **Interfaces:** MCP `analytics_genres_lifecycles` · HTTP `POST /v1/analytics/genres/lifecycles` ·

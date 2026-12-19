@@ -1411,13 +1411,15 @@ recorded for its own write are part of that write, and approvals an Apply used w
 are part of that Apply). Scans, workflow outcomes that wrote nothing (a Plex sync, an identification
 run, a refused Apply), FLAC conversions, final-frame repairs and Plex artist and album repairs are a
 row each. An Audio leveling or Format conversion run is one row, stopped when it failed or was
-interrupted. The desktop's Home lists the same rows without the decisions and the scans.
+interrupted. A trim of two or more songs (`audio.trim.execute`) is one row, with the key
+`audio_trim:<run_id>`. The desktop's Home lists the same rows without the decisions and the scans.
 
 Each row has a stable `key`, `kind`, the `filters` it belongs to, `title`, `detail`, `at` and
 `first_at` (UTC), `outcome` (`done`, `undone`, `failed`, `stopped`, `interrupted` or `running`),
 `journal`, `operation_ids`, `count`, `writes_files`, `source`, `undo_operation` and
 `undo_operation_id` (the operation that reverses it and the id it takes: the journal's latest Undo,
-or a tool's own Undo), `revoke_paths` (approvals not applied yet, which `review.unapprove`
+or a tool's own Undo; `audio.lossless_repairs.undo` takes it in `repair_ids`, and `audio.trim.undo` as
+the `run_id` of the whole trim), `revoke_paths` (approvals not applied yet, which `review.unapprove`
 withdraws), `scan_job_id` of a resumable scan, `batch_undo_operation_id` (the identifier for a group
 of Review writes or a stopped Bulk Apply, used by `review.stopped_batch_undo.preview`),
 `batch_undo_blocked` (why that is not offered now: nothing left, no backup to go back to, or its
@@ -1430,8 +1432,10 @@ rows, default 200), `filter` (`everything`, `file_changes`, `decisions`, `duplic
 write's journal; empty for a write whose journal did not keep the tags before), `recycled_files`
 (each local duplicate removal's original `path`, UTC `removed_at` and `batch`), the
 `verified_steps` and `steps` of its journal and `undo_items`: each file of an Audio leveling or
-Format conversion run that its tool's own Undo can take, with the `operation_id` to pass to its
-`undo_operation` (`library.leveling.undo` or `library.convert_formats.undo`). Both are read-only
+Format conversion run, and each song of a trim, that its tool's own Undo can take, with the
+`operation_id` to pass to its `undo_operation` (`library.leveling.undo` or
+`library.convert_formats.undo`; for a trim `audio.lossless_repairs.undo`, in `repair_ids`). Both are
+read-only
 (`media_changed: false`), at `POST
 /v1/history/activity` and `POST /v1/history/activity/detail`, as the MCP tools `history_activity`
 and `history_activity_detail`, and from a terminal:

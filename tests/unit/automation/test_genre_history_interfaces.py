@@ -116,6 +116,15 @@ def test_http_mcp_and_the_generic_call_agree(service: AutomationService) -> None
         cases = [
             *arguments.items(),
             ("analytics.genres.grid", {"mood_axis": "intensity", "mood_box": [70, 140, 0, 1]}),
+            (
+                "analytics.genres.grid",
+                {
+                    "mood_axis": "brightness",
+                    "mood_across": "energy",
+                    "mood_box": [0.1, 0.3, 0, 1],
+                    "style": "Disco",
+                },
+            ),
         ]
         for name, body in cases:
             by_call = service.invoke(name, body)
@@ -125,9 +134,13 @@ def test_http_mcp_and_the_generic_call_agree(service: AutomationService) -> None
             assert _stable(response.json()) == _stable(by_call), name
             by_mcp = _payload(_mcp(server, name.replace(".", "_"), body))
             assert _stable(by_mcp) == _stable(by_call), name
-            if "mood_axis" in body:
-                assert by_call["axis"] == "intensity"
+            if body.get("mood_axis") == "intensity":
+                assert by_call["axis"] == "intensity" and by_call["across"] == "tempo"
                 assert by_call["selection"]["box"]["bpm_max"] == 140
+                assert "energy_min" not in by_call["selection"]["box"]
+            elif "mood_axis" in body:
+                assert by_call["across"] == "energy" and by_call["style"] is None
+                assert by_call["selection"]["box"]["energy_min"] == 0.1
         legacy = route_path("analytics.genres.played_by_year")
         assert client.post(legacy, json={}).status_code == 401
         assert legacy not in client.get("/openapi.json").json()["paths"]
@@ -147,6 +160,8 @@ def test_http_mcp_and_the_generic_call_agree(service: AutomationService) -> None
             ("analytics.genres.graph", {"max_nodes": 0}),
             ("analytics.genres.evolution", {"artists": []}),
             ("analytics.genres.select", {"marks": []}),
+            ("analytics.genres.grid", {"mood_across": "energy"}),
+            ("analytics.genres.grid", {"mood_axis": "intensity", "mood_across": "energy"}),
         ):
             response = client.post(route_path(name), json=bad, headers=HEADERS)
             assert response.status_code in {400, 422}, (name, bad, response.text)
@@ -179,6 +194,58 @@ def test_typed_fingerprint_comparison_and_owned_period_reach_the_shared_read(
             assert _stable(_payload(_mcp(server, operation.replace(".", "_"), body))) == _stable(
                 shared
             )
+
+
+def test_the_search_and_pinned_fingerprints_reach_every_interface(
+    service: AutomationService, seeded: UatSeedResult
+) -> None:
+    add_tracks(service.session_factory, seeded.media_directory / "genres")
+    find = "analytics.genres.artists"
+    plain = service.invoke(find, {"text": "rumours"})
+    assert plain["artists"] == [] and "albums" not in plain
+    body = {"text": "rumours", "albums_and_songs": True}
+    found = service.invoke(find, body)
+    (album,) = found["albums"]
+    assert (album["title"], album["artist"], album["tracks"]) == ("Rumours", "Fleetwood Mac", 2)
+    (song,) = service.invoke(find, {"text": "big love", "albums_and_songs": True})["songs"]
+    prints = "analytics.genres.fingerprints"
+    pins = {
+        "artists": 1,
+        "pins": [
+            {"album": album["key"]},
+            {"song": song["track_id"]},
+            {"artist": "Miles Davis"},
+        ],
+        "similar_to": album["key"],
+    }
+    figure = service.invoke(prints, pins)
+    assert [row["artist"]["name"] for row in figure["pinned"]] == [
+        "Rumours",
+        "Fleetwood Mac",
+        "Miles Davis",
+    ]
+    assert figure["pinned"][0]["kind"] == "album" and figure["pinned"][0]["by"] == "Fleetwood Mac"
+    assert figure["pinned"][1]["song"]["title"] == "Big Love"
+    assert figure["pinned"][2]["likeness_pct"] == 0.0
+    chosen = service.invoke(
+        "analytics.genres.select", {"marks": [figure["pinned"][0]["artist"]["mark"]]}
+    )
+    assert chosen["total"] == album["tracks"]
+    server = create_mcp_server(service)
+    with TestClient(create_api_app(service, api_token=TOKEN)) as client:
+        for operation, arguments in ((find, body), (prints, pins)):
+            shared = service.invoke(operation, arguments)
+            response = client.post(route_path(operation), json=arguments, headers=HEADERS)
+            assert response.status_code == 200, response.text
+            assert _stable(response.json()) == _stable(shared)
+            assert _stable(
+                _payload(_mcp(server, operation.replace(".", "_"), arguments))
+            ) == _stable(shared)
+        for bad in ([{}], [{"artist": "A", "song": 1}], [{"song": "x"}], [{"artist": " "}]):
+            response = client.post(route_path(prints), json={"pins": bad}, headers=HEADERS)
+            assert response.status_code in {400, 422}, bad
+            with pytest.raises(ValueError, match="pins"):
+                GenreHistoryOperations(service.session_factory).invoke(prints, {"pins": bad})
 
 
 def test_every_mark_opens_exactly_its_tracks(

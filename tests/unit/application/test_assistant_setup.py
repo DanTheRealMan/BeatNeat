@@ -143,11 +143,11 @@ def test_keys_go_only_to_their_fixed_keyring_references(monkeypatch: pytest.Monk
     assert keys.remove("claude") is True
     assert stored == {}
     assert ASSISTANT_KEY_REFERENCES == {
-        "claude": "keyring:mp3-cleaner/assistant-claude",
-        "openai_compatible": "keyring:mp3-cleaner/assistant-openai-compatible",
-        "openai": "keyring:mp3-cleaner/assistant-openai",
-        "xai": "keyring:mp3-cleaner/assistant-xai",
-        "gemini": "keyring:mp3-cleaner/assistant-gemini",
+        "claude": "keyring:beatneat/assistant-claude",
+        "openai_compatible": "keyring:beatneat/assistant-openai-compatible",
+        "openai": "keyring:beatneat/assistant-openai",
+        "xai": "keyring:beatneat/assistant-xai",
+        "gemini": "keyring:beatneat/assistant-gemini",
     }
 
 

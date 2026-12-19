@@ -22,6 +22,14 @@ _RULES: Final = Template(
     QWidget#activityFilters, QWidget#toolRunProgressBox {
         background: transparent;
     }
+    QFrame#audioTrimCopyOffer {
+        background: $accent_bg;
+        border: 1px solid $accent;
+        border-radius: $panel_radius;
+    }
+    QFrame#audioTrimCopyOffer QLabel, QFrame#audioTrimCopyOffer QCheckBox {
+        background: transparent;
+    }
     QLabel#activityTitle, QLabel#toolsTitle, QLabel#toolRunTitle {
         color: $text;
         font-family: $family_display;

@@ -274,7 +274,7 @@ def test_only_a_request_to_the_configured_server_may_carry_a_longer_url() -> Non
 
 def test_navidrome_player_key_entry_is_scoped_to_the_base_url() -> None:
     reference = media_server_credential_reference("navidrome", "https://MEDIA.test:443/nav/")
-    assert reference.startswith("keyring:mp3-cleaner/media-navidrome-api-key-")
+    assert reference.startswith("keyring:beatneat/media-navidrome-api-key-")
     assert reference == media_server_credential_reference("navidrome", "https://media.test/nav")
     assert reference != media_server_credential_reference("navidrome", "https://media.test")
     assert reference != media_server_credential_reference("navidrome", "http://media.test/nav")

@@ -3,7 +3,7 @@
 When the new file of a lossless repair, an MPEG Layer II conversion or a RIFF remux cannot take
 the name (another file arrived there) and the original cannot go back either, the entry stays at
 ``ORIGINAL_RECOVERED`` for Undo. Until 0.8.64 nothing more was journaled at that point: the entry
-kept the move's "The original is in managed recovery" and showed no reason. Now an
+kept the move's "The original is in the backup folder" and showed no reason. Now an
 ``ORIGINAL_RECOVERED`` event follows with the reason in plain words; the journal, the result and
 Activity show it, and Undo still puts the original back once the name is free.
 
@@ -31,7 +31,7 @@ from tests.unit.automation.test_v0863_repair_transactions import (
 )
 
 from beatneat.application.activity_feed import read_activity
-from beatneat.automation import audio_repair_operations as repair_ops
+from beatneat.automation import recovery_transaction
 
 _LATE = b"synthetic file delivered while the library name was vacant"
 
@@ -39,10 +39,9 @@ _LATE = b"synthetic file delivered while the library name was vacant"
 def _kept_reason(message: str) -> None:
     """The reason's words: the name is taken, the original is kept, and Undo puts it back."""
 
-    assert "could not take the name" in message, message
-    assert "another file holds the name" in message, message
-    assert "kept in managed recovery" in message, message
-    assert "Undo puts it back once the name is free" in message, message
+    assert "Another file is at" in message, message
+    assert "The original is in the backup folder" in message, message
+    assert "Undo, or the next start, puts the original back" in message, message
 
 
 @needs_ffmpeg
@@ -54,7 +53,7 @@ def test_a_lossless_promotion_collision_journals_why_the_original_stays(
     with closing(_library_service(tmp_path)) as service:
         confirmation = _preview_mp4(service, source)
         with monkeypatch.context() as patch:
-            patch.setattr(repair_ops, "os", _RenameReplaces())
+            patch.setattr(recovery_transaction, "os", _RenameReplaces())
             _deliver_late_arrival(patch, source, _LATE)
             kept = _execute_mp4(service, source, confirmation)
         assert kept["state"] == "ORIGINAL_RECOVERED"
@@ -67,7 +66,7 @@ def test_a_lossless_promotion_collision_journals_why_the_original_stays(
         assert entry["state"] == "ORIGINAL_RECOVERED"
         _kept_reason(entry["message"])
         assert entry["outcome"]["recovery_path"] == kept["recovery_path"]
-        assert entry["outcome"]["kept_in_recovery"] == "name_taken"
+        assert kept["code"] == "name_taken"
         assert kept["repair_id"] in journal["interrupted"]
         # The result says the same.
         assert kept["error"] == entry["message"]

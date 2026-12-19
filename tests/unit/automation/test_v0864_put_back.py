@@ -28,6 +28,7 @@ from typing import Any
 
 import pytest
 from tests.unit.audio import duration_header_fixtures as fx
+from tests.unit.automation.repair_bench import Stopped
 from tests.unit.automation.test_review_album_mode import album
 from tests.unit.automation.test_v0861_repair_on_apply import (
     _FRAME,
@@ -85,6 +86,7 @@ needs_lame = pytest.mark.skipif(not fx.has_lame(), reason="ffmpeg with libmp3lam
 needs_ffmpeg = pytest.mark.skipif(not fx.has_ffmpeg(), reason="ffmpeg is not installed")
 
 PUT_BACK = "Every repair of the file was put back."
+NOT_CHANGED = "The file was not changed."
 _OPEN_STATES = frozenset({"STAGED", "ORIGINAL_RECOVERED", "REPAIRED", "CONVERTED", "UNDO_FAILED"})
 _NEEDS = {
     "duration_header": needs_lame,
@@ -241,15 +243,13 @@ def test_an_audit_that_raises_straight_after_the_repair_puts_it_back(
 
 @pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
 @pytest.mark.parametrize(
-    ("kind", "event", "once"),
+    ("kind", "event"),
     [
-        pytest.param("duration_header", "REPAIRED", False, marks=needs_lame, id="header-done"),
-        pytest.param(
-            "duration_header", "ORIGINAL_RECOVERED", True, marks=needs_lame, id="header-moved"
-        ),
-        pytest.param("flac_rebuild", "REPAIRED", False, marks=needs_ffmpeg, id="flac-done"),
-        pytest.param("mp4_container", "REPAIRED", False, marks=needs_ffmpeg, id="mp4-done"),
-        pytest.param("mp2_conversion", "CONVERTED", False, marks=needs_lame, id="mp2-done"),
+        pytest.param("duration_header", "REPAIRED", marks=needs_lame, id="header-done"),
+        pytest.param("duration_header", "ORIGINAL_RECOVERED", marks=needs_lame, id="header-moved"),
+        pytest.param("flac_rebuild", "REPAIRED", marks=needs_ffmpeg, id="flac-done"),
+        pytest.param("mp4_container", "REPAIRED", marks=needs_ffmpeg, id="mp4-done"),
+        pytest.param("mp2_conversion", "CONVERTED", marks=needs_lame, id="mp2-done"),
     ],
 )
 def test_a_repair_recorded_before_its_step_stopped_is_put_back(
@@ -257,7 +257,6 @@ def test_a_repair_recorded_before_its_step_stopped_is_put_back(
     monkeypatch: pytest.MonkeyPatch,
     kind: str,
     event: str,
-    once: bool,
     bulk: bool,
 ) -> None:
     service, paths = _damaged(tmp_path, kind, 2 if bulk else 1)
@@ -267,10 +266,15 @@ def test_a_repair_recorded_before_its_step_stopped_is_put_back(
             service,
             paths,
             bulk=bulk,
-            fail=lambda: _journal_fails(monkeypatch, kind, event, paths[0], once=once),
+            fail=lambda: _journal_fails(monkeypatch, kind, event, paths[0], once=True),
         )
-        assert "synthetic journal failure" in message
-        assert message.endswith(PUT_BACK)
+        if event == "ORIGINAL_RECOVERED":
+            # 0.9.1: the step puts the original back itself when its move cannot be recorded.
+            assert "The original is back at its place." in message
+            assert message.endswith(NOT_CHANGED)
+        else:
+            assert "is done, but that could not be recorded" in message
+            assert message.endswith(PUT_BACK)
         assert paths[0].read_bytes() == originals[0]
         assert _open(service, paths[0]) == []
         if bulk:
@@ -332,7 +336,7 @@ def test_a_put_back_that_fails_says_the_repaired_file_is_still_there(
 def test_a_refusal_that_left_another_file_at_the_name_never_says_nothing_changed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import beatneat.automation.audio_repair_operations as operations_module
+    from beatneat.automation import recovery_transaction
 
     service, (path,) = _damaged(tmp_path, "duration_header")
     with closing(service):
@@ -344,10 +348,10 @@ def test_a_refusal_that_left_another_file_at_the_name_never_says_nothing_changed
                 target.write_bytes(b"another program's file")
                 raise FileExistsError("the name was taken")
 
-            monkeypatch.setattr(operations_module, "_publish_without_replace", publish)
+            monkeypatch.setattr(recovery_transaction, "_publish_without_replace", publish)
 
         message = _refused(service, [path], bulk=False, fail=fail)
-        assert "kept in managed recovery" in message
+        assert "The original is in the backup folder" in message
         assert "The file was not changed" not in message
         assert "neither the original nor a repaired copy" in message
         assert message.endswith("Undo it from Activity.")
@@ -408,7 +412,7 @@ def test_a_recorded_conversion_put_back_keeps_the_room_of_the_copy_it_parked(
             preview = service.preview_review_apply(song, candidate)
             with capacity._USAGE_CACHE_LOCK:
                 before = capacity._RESERVATION_ORDER[0]
-            _journal_fails(monkeypatch, "mp2_conversion", "CONVERTED", song)
+            _journal_fails(monkeypatch, "mp2_conversion", "CONVERTED", song, once=True)
             with pytest.raises(WriteRefusedError) as refused:
                 service.execute_review_apply(
                     song,
@@ -555,7 +559,7 @@ def test_an_undo_whose_registration_raises_is_still_undone(
             raise RuntimeError("synthetic registration failure")
 
         monkeypatch.setattr(AudioRepairOperations, "register", register)
-        monkeypatch.setattr(Mp2InMp3Operations, "_register", register)
+        monkeypatch.setattr(Mp2InMp3Operations, "_rescan", register)
         if kind == "mp2_conversion":
             result = service._mp2_in_mp3().undo(conversion_ids=[repair.operation_id])
         else:
@@ -737,7 +741,7 @@ def test_a_bulk_apply_keeps_room_for_the_copy_its_refused_conversion_parked(
             preview = service.preview_bulk_review_apply(selections)
             with capacity._USAGE_CACHE_LOCK:
                 before = capacity._RESERVATION_ORDER[0]
-            _journal_fails(monkeypatch, "mp2_conversion", "CONVERTED", song)
+            _journal_fails(monkeypatch, "mp2_conversion", "CONVERTED", song, once=True)
             result = service.execute_bulk_review_apply(
                 selections,
                 confirmation_id=str(preview["confirmation_id"]),
@@ -768,7 +772,7 @@ def test_a_lossless_put_back_counts_the_repaired_copy_it_parked(
                 service,
                 [path],
                 bulk=False,
-                fail=lambda: _journal_fails(monkeypatch, kind, "REPAIRED", path),
+                fail=lambda: _journal_fails(monkeypatch, kind, "REPAIRED", path, once=True),
             )
             assert message.endswith(PUT_BACK) and path.read_bytes() == original
             _files, reserved = _reserved_since(service, before)
@@ -796,7 +800,7 @@ def test_a_conversion_put_back_at_an_empty_name_keeps_the_approval(
                 assert not song.exists()  # the original is in recovery, the name empty
                 if journaled:
                     append(self, entry, event, run, scope, *rest)
-                raise RuntimeError("synthetic interruption before the new file takes the name")
+                raise RuntimeError("the journal fails before the new file takes the name")
             append(self, entry, event, run, scope, *rest)
 
         monkeypatch.setattr(Mp2InMp3Operations, "_append", stop)
@@ -807,7 +811,8 @@ def test_a_conversion_put_back_at_an_empty_name_keeps_the_approval(
                 confirmation_id=str(preview["confirmation_id"]),
                 source_removal_confirmation_id=preview["source_removal_confirmation_id"],
             )
-        assert stopped and refused.value.refusal.message.endswith(PUT_BACK)
+        # 0.9.1: the conversion put the original back itself, at once.
+        assert stopped and refused.value.refusal.message.endswith(NOT_CHANGED)
         assert song.read_bytes() == original and _open(service, song) == []
         with service.session_factory() as session:
             assert IdentificationReviewRepository(session).get_approved_decision(song, candidate)
@@ -925,12 +930,12 @@ def test_a_put_back_at_an_empty_name_never_keeps_another_recordings_approval(
             append(self, entry, event, run, scope, *rest)
             if scope == str(path) and event == "ORIGINAL_RECOVERED" and not entries:
                 entries.append(entry)
-                raise RuntimeError("synthetic interruption before the new file takes the name")
+                raise Stopped("the program ends before the new file takes the name")
 
         (plan,) = apply_repairs.plan_paths(service, [path]).values()
         with monkeypatch.context() as interrupted:
             interrupted.setattr(owner, "_append", stop)
-            with pytest.raises(RuntimeError, match="synthetic interruption"):
+            with pytest.raises(Stopped):
                 apply_repairs._run_step(
                     service,
                     plan.steps[0],
@@ -1100,13 +1105,12 @@ def test_a_copy_parked_by_an_undo_whose_journal_fails_is_counted(
             before = _reservation_order()
 
             def fail() -> None:
-                _journal_fails(monkeypatch, kind, "REPAIRED", path)
+                _journal_fails(monkeypatch, kind, "REPAIRED", path, once=True)
                 _journal_fails(monkeypatch, kind, "UNDONE", path)  # after the copy was parked
 
             message = _refused(service, [path], bulk=False, fail=fail)
             assert path.read_bytes() == original and _open(service, path)
             assert "The file is back as it was, but" in message
-            assert "synthetic journal failure" in message
             _files, reserved = _reserved_since(service, before)
             assert reserved >= _kept(service) > len(original)
     finally:
@@ -1130,7 +1134,7 @@ def test_a_bulk_apply_whose_only_conversion_is_put_back_counts_what_stayed(
             ]
             preview = service.preview_bulk_review_apply(selections)
             before = _reservation_order()
-            _journal_fails(monkeypatch, "mp2_conversion", "CONVERTED", song)
+            _journal_fails(monkeypatch, "mp2_conversion", "CONVERTED", song, once=True)
             result = service.execute_bulk_review_apply(
                 selections,
                 confirmation_id=str(preview["confirmation_id"]),
@@ -1316,7 +1320,7 @@ def test_recording_a_conversions_undo_from_activity_keeps_its_approval(
         original = path.read_bytes()
 
         def fail() -> None:
-            _journal_fails(monkeypatch, "mp2_conversion", "CONVERTED", path)
+            _journal_fails(monkeypatch, "mp2_conversion", "CONVERTED", path, once=True)
             _journal_fails(monkeypatch, "mp2_conversion", "UNDONE", path, once=True)
 
         message = _refused(service, [path], bulk=False, fail=fail)
@@ -1494,12 +1498,12 @@ def test_a_touched_originals_own_approval_survives_a_put_back_at_an_empty_name(
             append(self, entry, event, run, scope, *rest)
             if scope == str(path) and event == "ORIGINAL_RECOVERED" and not entries:
                 entries.append(entry)
-                raise RuntimeError("synthetic interruption before the new file takes the name")
+                raise Stopped("the program ends before the new file takes the name")
 
         (plan,) = apply_repairs.plan_paths(service, [path]).values()
         with monkeypatch.context() as interrupted:
             interrupted.setattr(owner, "_append", stop)
-            with pytest.raises(RuntimeError, match="synthetic interruption"):
+            with pytest.raises(Stopped):
                 apply_repairs._run_step(
                     service,
                     plan.steps[0],
@@ -1542,7 +1546,7 @@ def test_a_copy_parked_by_an_incomplete_rollback_is_counted(tmp_path: Path) -> N
 def test_a_rolled_back_conversion_keeps_room_for_the_original_copy_it_left(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import beatneat.automation.mp2_in_mp3_operations as mp2_module
+    from beatneat.automation import media_repairs
 
     path = _layer_ii_under_mp3(tmp_path / "Music" / "Synthetic Duo - Layer II.mp3")
     original = path.read_bytes()
@@ -1553,12 +1557,12 @@ def test_a_rolled_back_conversion_keeps_room_for_the_original_copy_it_left(
             preview = service.preview_review_apply(path, candidate)
             before = _reservation_order()
 
-            def held(_staged: Path, _target: Path) -> None:
-                # The converted file cannot take the name: the original is copied back out of
-                # recovery (its copy stays there) and the entry ends FAILED.
+            def held(_swap: Any) -> None:
+                # The converted file cannot take the name: the original goes back (its copy stays
+                # in the backup folder) and the entry ends FAILED.
                 raise OSError("synthetic: the name is held for a moment")
 
-            monkeypatch.setattr(mp2_module, "_publish_without_replace", held)
+            monkeypatch.setattr(media_repairs, "put_in_place", held)
             with pytest.raises(WriteRefusedError, match="could not convert"):
                 service.execute_review_apply(
                     path,

@@ -8,13 +8,15 @@ These tables hold measurements taken from the files themselves. Each result is t
 
 The Library check-up tables are counters that database triggers keep up to date whenever the inventory, the cover facts, the fingerprints or the library folders change. They let the check-up recount only what changed since its last run. The counts each check found are kept in the settings table.
 
-This page describes 12 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
+This page describes 14 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
 
 ## Contents
 
 - [How the tables relate](#how-the-tables-relate)
 - [`decode_verifications`](#decode_verifications)
 - [`lossy_origin_results`](#lossy_origin_results)
+- [`audio_trim_scans`](#audio_trim_scans)
+- [`audio_trim_findings`](#audio_trim_findings)
 - [`cover_facts`](#cover_facts)
 - [`track_mood_observations`](#track_mood_observations)
 - [`track_measurements`](#track_measurements)
@@ -38,6 +40,8 @@ erDiagram
     tempo_key_batches ||--o{ tempo_key_batch_tracks : "run_id"
     inventory_records ||..o{ decode_verifications : "same path"
     inventory_records ||..o{ lossy_origin_results : "same path"
+    inventory_records ||..o{ audio_trim_scans : "same path"
+    audio_trim_scans ||..o{ audio_trim_findings : "same path"
     inventory_records ||..o{ tempo_key_batch_tracks : "frozen track"
     inventory_records ||..o{ track_measurements : "measured track"
     inventory_records ||..o{ measurement_decoder_evidence : "decoder observations"
@@ -70,7 +74,7 @@ One row per Library file that the full decode check verified: what decoding it f
 | `path` | `TEXT` | yes | The path of the file as it was verified, for example `D:\Music\Artist\Album\01 Title.flac`. |
 | `size_bytes` | `BIGINT` | yes | The file's size in bytes when it was verified. |
 | `modified_time_ns` | `BIGINT` | yes | The file's modification time when it was verified, in nanoseconds since 1970 (UTC). |
-| `verify_version` | `VARCHAR(32)` | yes | The version of the check that measured it. A newer version makes older results not current. |
+| `verify_version` | `VARCHAR(32)` | yes | The version of the check that measured it. Compatible earlier results stay current. The version helps select files that need another measurement. |
 | `status` | `VARCHAR(16)` | yes | The verdict: `verified` (nothing found), `attention` (worth a look), `damaged`, `undecodable` (ffmpeg could not decode it) or `decoder_missing` (a file an earlier release checked without ffmpeg: no result, and not stored any more). *Allowed: `verified`, `attention`, `damaged`, `undecodable`, `decoder_missing`.* |
 | `rules` | `VARCHAR(16)` | yes | The sensitivity the verdict was judged under: `strict`, `standard` or `lenient` (**Full decode check: sensitivity**). *Allowed: `strict`, `standard`, `lenient`.* |
 | `header_wrong` | `BOOLEAN` | yes | True when the integrity audit found the file's header gives a wrong length, so a decode shorter than the header is the header's fault and only worth a look. |
@@ -155,6 +159,120 @@ One row per lossless Library file that the audio origin audit judged: whether it
 **Keys, indexes and triggers**
 
 - Primary key: `normalized_path`.
+
+## `audio_trim_scans`
+
+One row per Library file that **Trim song starts and ends** has read: what its first and last part sound like. It holds measurements only, so a changed setting judges again without reading the file.
+
+- A row is current only while the file's size and modification time and the measurement version are the recorded ones; it is stored only while the file still matches its Library row.
+- The quick look at both ends is kept for every file. The complete decode that gives exact places is kept only for files that had something at an end.
+
+| | |
+|---|---|
+| **Written by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Read by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Kept** | Replaced when the file is read again. A row whose file changed or left the Library is no longer current and is ignored; it is not removed. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `normalized_path` | `TEXT` | yes | The file's normalized path, as the inventory's: the key that joins a row to its Library track. *Primary key.* |
+| `size_bytes` | `BIGINT` | yes | The file's size in bytes when it was read. |
+| `modified_time_ns` | `BIGINT` | yes | The file's modification time when it was read, in nanoseconds since 1970 (UTC). |
+| `scan_version` | `INTEGER` | yes | The version of the measurement. A newer version reads every file again. |
+| `state` | `VARCHAR(16)` | yes | `read`; `unreadable` when the decoder could not read the file cleanly; `failed` when the last read went wrong for a reason that may have passed. A failed row holds no measurement and is never used. *Allowed: `read`, `unreadable`, `failed`.* |
+| `edges_document` | `TEXT` (JSON) | yes | The quick look at both ends, as a JSON object. |
+| `exact_document` | `TEXT` (JSON) | no | The complete decode, as a JSON object; empty until a file needs one. |
+| `scanned_at` | `VARCHAR(40)` | yes | When it was measured (UTC, ISO 8601). |
+
+**JSON fields of `edges_document`**
+
+| Field | Meaning |
+|---|---|
+| `song_db` | The level of the music itself, in dBFS; empty for a silent file. |
+| `start.quiet` | The digital and the near silence at the start: its seconds, its noise floor and the clicks in it. |
+| `start.edge_db` | The level of the first tenth of a second, in dBFS. |
+| `start.pauses` | Short pauses near the start, as pairs of seconds. |
+| `end.quiet` | The same for the end. |
+| `end.edge_db` | The level of the last tenth of a second, in dBFS. |
+| `end.pauses` | Short pauses near the end, in seconds from the end. |
+
+**JSON fields of `exact_document`**
+
+| Field | Meaning |
+|---|---|
+| `asked` | What the measurement was for: silence, the pauses near the ends, or another copy with its file, size and time. |
+| `sample_rate` | The decoded sample rate in hertz. |
+| `total_samples` | How many samples a gapless decoder plays. |
+| `start` | The silence at the start, counted on the whole file. |
+| `end` | The silence at the end, counted on the whole file. |
+| `identity` | The identity of the decoded audio: its rate, channels, length and a hash of its samples. |
+| `edges` | Both ends against the other copy or the pauses: how much the file has that the song has not, where the other song ends, how long the two overlap, and how differently they sound. |
+| `match` | How well the file and the other copy agree, from 0 to 1. |
+| `copy_seconds` | The length of the other copy in seconds. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `normalized_path`.
+- Index `ix_audio_trim_scans_not_read` on `normalized_path` where `state <> 'read'`.
+
+## `audio_trim_findings`
+
+At most one proposal per Library file from **Trim song starts and ends**: where the kept part of the song begins and ends, why, how certain that is, and what became of the proposal. It proposes; only the separately confirmed trim changes a file.
+
+- A finding is offered only while the file's size and modification time are the recorded ones. A file that changed since and is now as long as the cut would have left it counts as trimmed.
+- A finding that rests on another copy is offered only while the Library still has that copy.
+- A dismissed finding stays dismissed for the same audio, whatever the settings are later and whatever the file is called: the row moves with a renamed file.
+- With another copy in the Library the cut is made only when a person asks for it: the two are compared first.
+- Only silence is ever `sure` or `likely`. A finding with another song in it, or with another copy to compare, is always `check`, and the table refuses anything else.
+
+| | |
+|---|---|
+| **Written by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Read by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Kept** | Replaced when the file is judged again; a new finding goes when nothing is proposed for its file any more. Others stay. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `id` | `INTEGER` | yes | Primary key. *Primary key.* |
+| `normalized_path` | `TEXT` | yes | The file's normalized path, as the inventory's; one finding per file. |
+| `path` | `TEXT` | yes | The file's path as the Library shows it. |
+| `size_bytes` | `BIGINT` | yes | The file's size in bytes when it was measured. |
+| `modified_time_ns` | `BIGINT` | yes | The file's modification time when it was measured, in nanoseconds since 1970 (UTC). |
+| `sample_rate` | `INTEGER` | yes | The decoded sample rate in hertz. |
+| `total_samples` | `BIGINT` | yes | How many samples the file plays. |
+| `keep_from` | `BIGINT` | yes | The first sample that is kept; 0 keeps the start. |
+| `keep_to` | `BIGINT` | yes | The first sample after the kept part; the total keeps the end. |
+| `start_reason` | `VARCHAR(16)` | no | Why the start would be cut: `silence` or `previous_song`; empty when it stays. *Allowed: `silence`, `previous_song`.* |
+| `end_reason` | `VARCHAR(16)` | no | Why the end would be cut: `silence` or `next_song`; empty when it stays. *Allowed: `silence`, `next_song`.* |
+| `confidence` | `VARCHAR(8)` | yes | `sure` (exact silence), `likely` (near silence) or `check` (check it yourself; always for another song). *Allowed: `sure`, `likely`, `check`.* |
+| `offer` | `VARCHAR(12)` | yes | `trim`; `compare` when another copy differs and nothing proves which one is complete, or, without a cut, when nothing may be cut. *Allowed: `trim`, `compare`.* |
+| `copy_path` | `TEXT` | no | The other copy the file was lined up with; empty when the offer is `trim`. |
+| `copy_normalized_path` | `TEXT` | no | The other copy's normalized path, as the inventory's. |
+| `audio_identity` | `VARCHAR(80)` | yes | The identity of the decoded audio the finding is about. |
+| `evidence_document` | `TEXT` (JSON) | yes | The reasons in plain words and the numbers behind them, as a JSON object. |
+| `state` | `VARCHAR(12)` | yes | `new`, `dismissed` or `trimmed`. *Allowed: `new`, `dismissed`, `trimmed`. Default: `new`.* |
+| `found_at` | `VARCHAR(40)` | yes | When the file was judged (UTC, ISO 8601). |
+| `state_changed_at` | `VARCHAR(40)` | yes | When the state last changed (UTC, ISO 8601). |
+
+**JSON fields of `evidence_document`**
+
+| Field | Meaning |
+|---|---|
+| `reasons` | Why the cut is proposed, or why the two copies should be compared, one plain sentence each. |
+| `overlap_start_seconds` | How many seconds of the song's own start lie under the song before it. |
+| `overlap_end_seconds` | How many seconds of the song's own ending lie under the next song. |
+| `recording_seconds` | The length MusicBrainz gives for the recording. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `id`.
+- Index `ix_audio_trim_findings_identity` on `audio_identity`.
+- Index `ix_audio_trim_findings_state` on `state, normalized_path`.
+- Unique constraint on `normalized_path`.
 
 ## `cover_facts`
 

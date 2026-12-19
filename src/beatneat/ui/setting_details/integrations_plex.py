@@ -155,7 +155,7 @@ DETAILS: dict[str, SettingDetails] = {
                 "A keyring reference",
                 "`keyring:` followed by a service and name. Change… asks for the "
                 "token (hidden input) and saves it under this reference, filling in "
-                "`keyring:mp3-cleaner/plex` when the field is empty. Any other form is refused "
+                "`keyring:beatneat/plex` when the field is empty. Any other form is refused "
                 "when saved.",
             ),
         ),

@@ -97,7 +97,7 @@ if needed and connect your account later.
    From an interactive terminal you can also run:
 
    ```powershell
-   uv run keyring set mp3-cleaner acoustid
+   uv run keyring set beatneat acoustid
    ```
 
    Enter the key at the keyring prompt, then save the reference with a settings update:
@@ -106,7 +106,7 @@ if needed and connect your account later.
    beatneat automation call settings.update --input-file changes.json
    ```
 
-   where `changes.json` holds `{"changes": {"acoustid_credential_ref": "keyring:mp3-cleaner/acoustid"}}`.
+   where `changes.json` holds `{"changes": {"acoustid_credential_ref": "keyring:beatneat/acoustid"}}`.
 2. Turn on **Allow online identification requests** under **Network privacy** and save.
 3. Beside **AcoustID user API key**, choose **Connect account…**. In your browser,
    sign in to AcoustID and approve the request. To approve on another device, choose **Copy code**
@@ -149,7 +149,7 @@ without taking over writing:
 
 When you supply an application key, Settings holds its opaque reference. The user API key
 lives in the credential store under its own entry. For a terminal setup, run
-`uv run keyring set mp3-cleaner acoustid-user` and enter the key at the prompt.
+`uv run keyring set beatneat acoustid-user` and enter the key at the prompt.
 
 If the user API key is missing, BeatNeat pauses new fingerprint requests until you store it.
 Cached matches are still usable. **AcoustID user API key** in Settings shows the current key
@@ -208,21 +208,51 @@ sending it twice. Full Auto never contributes. For scripted calls, see the
 
 ## Other credentials
 
-Every credential is stored in Windows Credential Manager; settings keep only a reference to it.
+Every credential is stored in Windows Credential Manager; settings keep only a reference to it
+([Where your keys are kept](#where-your-keys-are-kept)).
 
 | Service | Credential reference | What it adds |
 |---|---|---|
-| Plex | `keyring:mp3-cleaner/plex` | The Plex token, sent only as a Plex request header (see [Plex](plex.md)). |
-| Discogs | `keyring:mp3-cleaner/discogs` | A personal access token authenticates the linked-release artwork requests. Discogs master search confirms a song on the master's own tracklist. |
+| Plex | `keyring:beatneat/plex` | The Plex token, sent only as a Plex request header (see [Plex](plex.md)). |
+| Discogs | `keyring:beatneat/discogs` | A personal access token authenticates the linked-release artwork requests. Discogs master search confirms a song on the master's own tracklist. |
 
 1. **Discogs catalog** (optional). Enable the row, choose **Change…** and paste a Discogs personal
    access token. The default reference is
-   `keyring:mp3-cleaner/discogs`. Save settings. See [Discogs in Deep
+   `keyring:beatneat/discogs`. Save settings. See [Discogs in Deep
    Research](identification-and-research.md#discogs-in-deep-research) for what it adds.
 2. **Artwork sources** (optional). Set up fanart.tv, TheAudioDB, [Last.fm](#lastfm-covers)
    and Brave Image Search under **Settings > Covers and art > Cover sources**.
 
 MusicBrainz, Wikidata, Apple, Deezer and the Cover Art Archive need no account.
+
+## Where your keys are kept
+
+Every key and token is in your computer's credential store. On Windows that is Credential
+Manager, which lists them under **Generic Credentials** as `beatneat` or, for example,
+`plex@beatneat`.
+
+BeatNeat 0.9.0 and earlier used the app's former name, `mp3-cleaner`. You don't have to enter
+those keys again.
+
+- **Copied when first needed.** BeatNeat copies the key to the new name and reads the copy back.
+  If it can't make the copy, it goes on using the earlier entry.
+- **The earlier entry stays,** so an [earlier version](../beatneat-upgrade.md#going-back) still
+  works. When you replace a key in BeatNeat, it changes in both places.
+- **Removing a key in BeatNeat removes both entries.** If you remove one yourself, remove the
+  `mp3-cleaner` entry first and then the `beatneat` one. Otherwise BeatNeat copies the old key
+  again.
+
+For example, to remove the Plex token from a terminal:
+
+```powershell
+uv run keyring del mp3-cleaner plex
+uv run keyring del beatneat plex
+```
+
+"Not found" for one of them is fine. It means that the key was never saved under that name.
+
+If a script of yours runs `keyring set mp3-cleaner …`, change the name to `beatneat`. BeatNeat reads
+its own entry first, so a key set under the earlier name would not be used.
 
 > [!NOTE]
 > Deep Research works when online lookup and MusicBrainz are enabled, even if AcoustID is disabled

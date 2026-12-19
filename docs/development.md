@@ -48,7 +48,7 @@ This page keeps the lower-level development detail.
 Writable acceptance testing uses a new guarded synthetic root instead of the normal platform state:
 
 ```powershell
-$UatRoot = Join-Path $env:TEMP ("mp3-cleaner-uat-" + [guid]::NewGuid())
+$UatRoot = Join-Path $env:TEMP ("beatneat-uat-" + [guid]::NewGuid())
 uv run beatneat seed-uat --root $UatRoot
 uv run beatneat launch-uat --root $UatRoot
 ```
@@ -250,8 +250,8 @@ combined shard evidence.
 
 ## Database and migrations
 
-The schema has 154 Alembic revisions in one linear chain under
-`src/beatneat/db/migrations/versions/`. The head is `0186_album_cover_groups`.
+The schema has 156 Alembic revisions in one linear chain under
+`src/beatneat/db/migrations/versions/`. The head is `0188_audio_trim_findings`.
 
 - Test both fresh-head creation and the real downgrade and upgrade paths. Never simulate an old
   database by rewriting `alembic_version` while future tables stay in place.
@@ -408,7 +408,7 @@ env -u PYTHONPATH -u PYTHONHOME -u VIRTUAL_ENV \
 - Desktop startup terminalizes abandoned identification runs, attempts and provider jobs as
   retryable failures, refreshing only the still-current inventory projection.
 - MusicBrainz read lookups are unauthenticated. AcoustID lookups use the configured application
-  API key and the user API key stored at `keyring:mp3-cleaner/acoustid-user`. The two are compared
+  API key and the user API key stored at `keyring:beatneat/acoustid-user`. The two are compared
   only as hashes in memory (`providers/acoustid_keys.py`), to name a swap without showing either.
 - Missing credentials are blocked prerequisites; a valid empty response is no-match; mixed provider
   outcomes are partial. Retryable failures never fabricate candidates.

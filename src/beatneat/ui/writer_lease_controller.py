@@ -761,7 +761,7 @@ class WriterLeaseController(WindowController):
         """Who writes, and whether that server answers: what the window shows about writing."""
 
         record = getattr(self._database_writer, "holder_record", None)
-        holder = record.holder if isinstance(record, LeaseHolder) else None
+        holder = record.describe() if isinstance(record, LeaseHolder) else None
         state = self._window.database_writer_state
         refusal = self._handover_refusal if state == "ready" else self._version_refusal()
         return state, holder, self.tool_server_connected(), refusal

@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from beatneat.audio import decode_verify
+from beatneat.domain.decode_verify import verdict
 
 _FOUND = shutil.which("ffmpeg")
 FFMPEG = os.path.realpath(_FOUND) if _FOUND else None
@@ -211,6 +212,20 @@ def test_a_run_that_ended_well_without_audio_must_have_opened_the_file(
     assert title.status == "incomplete"
 
 
+@pytest.mark.parametrize("code", [None, -9, 0xC0000005])
+def test_a_decoder_killed_after_an_input_message_has_no_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int | None
+) -> None:
+    from beatneat.audio.quality_analysis import _Run
+
+    path = tmp_path / "case.wv"
+    path.write_bytes(b"wvpk")
+    run = _Run(returncode=code, opened=True, no_audio=True)
+    monkeypatch.setattr(decode_verify, "_run", lambda *_args, **_options: run)
+    measurement = decode_verify.verify_file(path, ffmpeg="fake")
+    assert measurement.status == "incomplete" and measurement.failed
+
+
 def _ffmpeg(*arguments: str) -> None:
     assert FFMPEG is not None
     subprocess.run(  # nosec B603
@@ -263,7 +278,6 @@ def _broken(tmp_path: Path, kind: str) -> Path:
         "lyrics",
         "flac headers only",
         "flac stream information",
-        "wavpack cut short",
         "wma cut short",
         "wav of an unknown kind",
         "video only",
@@ -272,6 +286,21 @@ def _broken(tmp_path: Path, kind: str) -> Path:
 def test_files_that_hold_no_audio_ffmpeg_can_decode(tmp_path: Path, kind: str) -> None:
     measurement = decode_verify.verify_file(_broken(tmp_path, kind), ffmpeg=FFMPEG)
     assert measurement.status == "undecodable", (kind, measurement.error)
+
+
+@pytest.mark.skipif(_major() < 7, reason="the recorded lines are those of a newer ffmpeg")
+def test_a_cut_short_wavpack_is_found_even_if_ffmpeg_plays_the_start(tmp_path: Path) -> None:
+    measurement = decode_verify.verify_file(_broken(tmp_path, "wavpack cut short"), ffmpeg=FFMPEG)
+    assert measurement.header_seconds == 2.4
+    judged = verdict(measurement)
+    if measurement.status == "undecodable":  # ffmpeg 8.1
+        assert measurement.decoded_seconds == 0
+        assert judged.verdict == "undecodable"
+    else:  # ffmpeg 9.1 can still play part of the file
+        assert measurement.status == "decoded", measurement.error
+        assert measurement.decoded_seconds and measurement.short_seconds > 1
+        assert any(finding.code == "decoded_short" for finding in judged.findings)
+        assert judged.verdict in {"attention", "damaged"}
 
 
 @pytest.mark.skipif(FFMPEG is None, reason="ffmpeg is not installed")

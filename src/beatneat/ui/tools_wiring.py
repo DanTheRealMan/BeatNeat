@@ -8,7 +8,7 @@ Activity and the window's Undo receipts.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -535,7 +535,11 @@ class ToolsWiring(WindowController):
                 ),
                 wrote=self.after_tool_write,
                 open_duplicates=self.open_duplicate_copies_tool,
+                open_activity=lambda: self._window.shell.open_history(),
                 open_missing_covers=lambda: self._window.library_page.show_missing_covers(),
+                play_part=self.play_trim_part,
+                stop_playback=self._window._stop_playback,
+                show_in_library=self.show_trim_copies,
                 review_past_removals=lambda: self._window.shell.open_duplicate_swaps(),
                 register_job=self._window.register_tool_job,
                 make_folder_art=lambda: FolderArtworkTool(
@@ -784,6 +788,7 @@ class ToolsWiring(WindowController):
             "loudness_tags": self.open_loudness_dialog,
             "audio_leveling": self.open_audio_leveling,
             "audio_leveling_tags": lambda: self.open_audio_leveling(method="tags"),
+            "audio_trim": self.open_audio_trim,
             "tempo_key": self.open_tempo_key,
             "mood": lambda: self.open_tempo_key(mood=True),
             "research": self.show_research_page,
@@ -1028,6 +1033,30 @@ class ToolsWiring(WindowController):
         window.tools_workspace.show_audio_leveling(
             paths, window._user_settings, origin=back, method=method, selection_count=count
         )
+
+    def open_audio_trim(self) -> None:
+        """0.9.1: Trim song starts and ends. It offers the Library selection beside the whole
+        Library."""
+
+        if self._refuse_routed_tool():
+            return
+        window = self._window
+        paths, count = self._selected_audio_scope()
+        window.navigation.setCurrentRow(Workspace.TOOLS)
+        window.lazy_pages.ensure(Workspace.TOOLS)
+        window.tools_workspace.show_audio_trim(paths, window._user_settings, selection_count=count)
+
+    def play_trim_part(self, path: Path, start_seconds: float, seconds: float) -> None:
+        """Play what a trim would remove, or how the song starts or ends then."""
+
+        self._window._playback_surface = "trim"
+        self._window._desktop_playback().play_part(path, start_seconds, seconds)
+
+    def show_trim_copies(self, paths: Sequence[Path], label: str) -> None:
+        """A song and its clean copy side by side in Library, where either can be kept."""
+
+        self._window.navigation.setCurrentRow(Workspace.LIBRARY)
+        self._window.library_page.show_tracks_in_library(tuple(paths), label, source="Tools")
 
     def open_tempo_key_from_library(self) -> None:
         self.open_tempo_key(Workspace.LIBRARY)

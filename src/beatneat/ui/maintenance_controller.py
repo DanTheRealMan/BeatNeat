@@ -525,7 +525,7 @@ class MaintenanceController(JobController):
         controls = self._window.settings_controls
         editor = controls.acoustid_credential_setting
         status = controls.acoustid_credential_status
-        reference = writable_reference(editor.text(), "keyring:mp3-cleaner/acoustid")
+        reference = writable_reference(editor.text(), "keyring:beatneat/acoustid")
         if keyring_target(reference) == keyring_target(ACOUSTID_USER_KEY_REFERENCE):
             self._window._show_operation_warning(
                 ACOUSTID_APPLICATION_KEY_LABEL,
@@ -588,7 +588,7 @@ class MaintenanceController(JobController):
         reference_edit: QLineEdit,
         status: CredentialStatusLabel,
     ) -> None:
-        reference = writable_reference(reference_edit.text(), f"keyring:mp3-cleaner/{provider_key}")
+        reference = writable_reference(reference_edit.text(), f"keyring:beatneat/{provider_key}")
         secret, accepted = QInputDialog.getText(
             self._window,
             f"Store {provider_name} API key",
@@ -636,7 +636,7 @@ class MaintenanceController(JobController):
     def _store_plex_credential(self) -> None:
         controls = self._window.settings_controls
         editor = controls.plex_credential_setting
-        reference = writable_reference(editor.text(), "keyring:mp3-cleaner/plex")
+        reference = writable_reference(editor.text(), "keyring:beatneat/plex")
         token, accepted = QInputDialog.getText(
             self._window,
             "Store Plex token",

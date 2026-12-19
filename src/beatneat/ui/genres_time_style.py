@@ -304,15 +304,112 @@ _RULES: Final = Template(
     QFrame#genresTimeCard QWidget#genresPlaysControls,
     QFrame#genresTimeCard QWidget#genresPlaysLines,
     QFrame#genresTimeCard QWidget#genresPlayedChoices,
+    QFrame#genresTimeCard QWidget#genresReleasePanel,
+    QFrame#genresTimeCard QWidget#genresReleaseHead,
+    QFrame#genresTimeCard QWidget#genresFingerprintBar,
+    QFrame#genresTimeCard QWidget#genresFingerprintBoard,
+    QFrame#genresTimeCard QWidget#genresFingerprintSide,
+    QFrame#genresTimeCard QWidget#genresFingerprintCard,
+    QFrame#genresTimeCard QWidget#genresMoodHead, QFrame#genresTimeCard QWidget#genresMoodMap,
+    QFrame#genresTimeCard QWidget#genresMoodSide, QFrame#genresTimeCard QWidget#genresMoodCard,
+    QFrame#genresTimeCard QWidget#genresMoodChips, QFrame#genresTimeCard QWidget#genresMoodKey,
     QFrame#genresTimeCard QWidget#genreKeyWheelDetails {
         background: transparent;
         border: 0;
     }
-    QLabel#genreKeyWheelHeading {
+    QLabel#genresReleaseTitle {
         color: $text;
+        font-family: $family_text;
+        font-size: $font_body;
         font-weight: 600;
     }
-    QLabel#genreKeyWheelMatches {
+    QLabel#genresFingerprintHeading {
+        color: $text;
+        font-family: $family_text;
+        font-size: $font_body;
+        font-weight: 600;
+    }
+    QLabel#genresFingerprintHow, QLabel#genresFingerprintNote,
+    QLabel#genresFingerprintExplanation {
+        color: $muted;
+        font-family: $family_text;
+        font-size: $font_caption;
+    }
+    QToolButton#genresFingerprintRemove {
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        color: $muted;
+        font-size: $font_heading;
+        padding: 0;
+    }
+    QToolButton#genresFingerprintRemove:hover {
+        background: $raised;
+        color: $text;
+    }
+    QToolButton#genresFingerprintRemove:focus {
+        border: 2px solid $focus;
+        color: $text;
+    }
+    QFrame#genresMusicAnswers {
+        background: $surface;
+        border: 1px solid $line_strong;
+        border-radius: 6px;
+    }
+    QScrollArea#genresMusicAnswersScroll, QWidget#genresMusicAnswersBody {
+        background: transparent;
+        border: 0;
+    }
+    QLabel#genresMusicHeading {
+        background: transparent;
+        color: $muted;
+        font-family: $family_text;
+        font-size: $font_caption;
+        font-weight: 600;
+        padding-top: 6px;
+    }
+    QLabel#genresMusicNote {
+        background: transparent;
+        color: $muted;
+        font-family: $family_text;
+        font-size: $font_caption;
+    }
+    QLabel#genreKeyWheelHeading {
+        color: $text;
+        font-family: $family_display;
+        font-size: $font_heading;
+        font-weight: 600;
+    }
+    QLabel#genreKeyWheelSummary, QLabel#genreKeyWheelCount, QLabel#genreKeyWheelTempoCaption,
+    QLabel#genreKeyWheelMatchesCaption, QLabel#genreKeyWheelNote {
+        color: $muted;
+        font-family: $family_text;
+        font-size: $font_caption;
+    }
+    QLabel#genresMoodTitle {
+        color: $text2;
+        font-family: $family_text;
+        font-size: $font_label;
+        font-weight: 600;
+    }
+    QLabel#genresMoodHeading {
+        color: $text;
+        font-family: $family_display;
+        font-size: $font_heading;
+        font-weight: 600;
+    }
+    QLabel#genresMoodCount, QLabel#genresMoodNote, QLabel#genresMoodHint {
+        color: $muted;
+        font-family: $family_text;
+        font-size: $font_caption;
+    }
+    QFrame#genresTimeCard QLabel#genresMoodChip {
+        color: $text;
+        background: $raised;
+        border: 1px solid $line;
+        border-radius: 10px;
+        padding: 2px 9px;
+        font-family: $family_text;
         font-size: $font_caption;
     }
     QLabel#genresTimeCardTitle {

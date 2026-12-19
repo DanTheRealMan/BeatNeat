@@ -294,6 +294,9 @@ _DETAIL_FIELDS: Final = (
     "metadata_operation_id",
     "filename_operation_id",
     "target_path",
+    "path_change_hold",
+    "companion_review",
+    "cue_sheet_hold",
     "artwork_operation_ids",
     "requires_attention",
     "error",
@@ -456,6 +459,10 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         resume_after_stop=True,
     ),
     "library.lossy_origin.audit": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
+    # 0.9.1: what was measured is kept per file, so a Continue goes on where it stopped.
+    "audio.trim.find": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
     "library.deep_research": RunSpec(hooks="research", stop="between_items", resume="remaining"),
@@ -859,6 +866,16 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         resume="all_new_confirmation",
         preview="audio.repair_mp4_container.preview",
     ),
+    # 0.9.1: a trim stops between songs; a Continue previews the same cuts again, and a song
+    # already trimmed is left as it is.
+    "audio.trim.execute": RunSpec(
+        hooks="items",
+        items="requests",
+        stop="between_items",
+        resume="all_new_confirmation",
+        preview="audio.trim.preview",
+        resume_after_stop=True,
+    ),
     # 0.8.x (unreleased; part Y): the unreadable files' removal stops between files (each
     # file's carry and move is complete or not started); a resume needs a new preview.
     "library.unreadable.recycle.execute": RunSpec(
@@ -1070,6 +1087,27 @@ def _submit_problem(operation: str, arguments: Mapping[str, Any]) -> str | None:
     return None
 
 
+# 0.9.1: the lossless repairs say for every file how it ended; how the run lists it (anything
+# else failed). A run stopped before a file leaves it for Continue.
+_LOSSLESS_REPAIRS: Final = frozenset(
+    {
+        "audio.repair_duration_header.execute",
+        "audio.rebuild_flac.execute",
+        "audio.replace_from_backup.execute",
+        "audio.repair_mp4_container.execute",
+        "audio.trim.execute",
+    }
+)
+_REPAIR_ITEM_STATES: Final = {
+    "repaired": "completed",
+    "not_needed": "completed",
+    "not_started": "pending",
+    "refused": "skipped",
+}
+# Arguments whose items are objects that name their file in ``path``.
+_OBJECT_ITEMS: Final = frozenset({"selections", "requests"})
+
+
 def _items_of(spec: RunSpec, arguments: Mapping[str, Any]) -> list[str]:
     if spec.items is None:
         return []
@@ -1085,7 +1123,7 @@ def _items_of(spec: RunSpec, arguments: Mapping[str, Any]) -> list[str]:
             for path in (batch.get("paths") or [])
             if isinstance(path, str)
         ]
-    if spec.items == "selections" and isinstance(value, list | tuple):
+    if spec.items in _OBJECT_ITEMS and isinstance(value, list | tuple):
         return [
             item["path"]
             for item in value
@@ -3587,11 +3625,16 @@ class OperationRunManager:
                 if not isinstance(item, Mapping):
                     continue
                 position = state._locate(item.get("path"))
-                if position is None or state.item_states[position].state in {
-                    "completed",
-                    "failed",
-                    "skipped",
-                }:
+                if position is None:
+                    continue
+                saved = state.item_states[position]
+                if saved.state in {"failed", "skipped"}:
+                    continue
+                # A delayed move can be held after the tag receipt was emitted.
+                # Keep the receipt and add the final review paths to the saved item.
+                if saved.state == "completed" and not (
+                    item.get("companion_review") or item.get("cue_sheet_hold")
+                ):
                     continue
                 detail = {key: item.get(key) for key in _DETAIL_FIELDS if key in item}
                 failed = "error" in item
@@ -3600,7 +3643,9 @@ class OperationRunManager:
                     "failed" if failed else "completed",
                     stage="done",
                     outcome=str(item.get("outcome") or ("failed" if failed else "completed")),
-                    detail=detail,
+                    detail={**(saved.detail or {}), **detail}
+                    if saved.state == "completed"
+                    else detail,
                 )
         elif state.operation in {"library.loudness_tags.audit", "library.loudness_tags.execute"}:
             for item in document.get("items") or []:
@@ -3628,6 +3673,22 @@ class OperationRunManager:
                     stage=str(entry.get("stage") or "failed"),
                     outcome="failed",
                     detail={"reason": str(entry.get("reason") or "")[:500] or None},
+                )
+        elif state.operation in _LOSSLESS_REPAIRS:
+            # 0.9.1: a song that was refused, or failed and stayed as it was, is not "completed".
+            for item in [*(document.get("results") or []), *(document.get("not_ready") or [])]:
+                if not isinstance(item, Mapping):
+                    continue
+                ended = str(item.get("state") or item.get("status") or "").lower()
+                state._set_item(
+                    state._locate(item.get("path")),
+                    _REPAIR_ITEM_STATES.get(ended, "failed"),
+                    outcome=ended,
+                    detail={
+                        "reason": item.get("reason") or item.get("code"),
+                        "message": item.get("error"),
+                        "operation_id": item.get("repair_id"),
+                    },
                 )
         if status == "completed":
             # What the operation finished without reporting it item by item.
@@ -4643,7 +4704,7 @@ class OperationRunManager:
         arguments = dict(row.arguments)
         # A planned run (0.7.82) keeps its batches: a batch that already ran re-plans as changed
         # and is skipped, so the run goes on with the batches left.
-        if spec.items is not None and items and spec.items not in {"batches", "selections"}:
+        if spec.items is not None and items and spec.items not in {"batches", *_OBJECT_ITEMS}:
             arguments[spec.items] = [items[index].item for index in remaining]
             choices = arguments.get("artwork_choices")
             if isinstance(choices, Mapping):

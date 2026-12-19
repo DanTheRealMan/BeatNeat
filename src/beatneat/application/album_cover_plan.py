@@ -449,9 +449,7 @@ def _check_other_choices(session: Session, saved: SavedCover) -> None:
                 select(records.id, records.path).where(
                     records.normalized_path.in_(siblings[start : start + 500])
                 )
-            )
-            .tuples()
-            .all()
+            ).all()
         )
         for identifier in repository.approved_cover_candidates(tracks):
             other = _current_cover(session, Path(tracks[identifier]))

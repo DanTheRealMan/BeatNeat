@@ -197,6 +197,16 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         ),
         "Read each embedded picture's size and type.",
     ),
+    "trim-songs": _card(
+        "Trim song starts and ends finds long silence, and parts of other songs on radio "
+        "recordings, and cuts them off when you say so.",
+        (
+            "Looking changes no file. Select a song to see and hear where it would be cut.",
+            "Trim selected… shows every cut and asks first; Undo puts the originals back.",
+            "When the library has another copy, compare the two or keep the clean one first.",
+        ),
+        "Cut silence and other songs off a song's start and end.",
+    ),
     "duplicates": _card(
         "Duplicates shows the copies of one recording side by side, the kept copy first.",
         (

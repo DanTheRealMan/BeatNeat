@@ -459,14 +459,14 @@ def _evidence(session: Session, facts: Mapping[int, RecordFacts]) -> dict[int, l
                 None if algorithm is None else str(algorithm),
             )
     for record, (_sequence, kind, origin, candidate_id, provider, decided_at) in latest.items():
-        fingerprint_id, algorithm = candidate_audio.get(candidate_id, (None, None))
+        audio_id, audio_algorithm = candidate_audio.get(candidate_id, (None, None))
         found.setdefault(record, []).append(
             Evidence(
                 kind="decision",
                 at=decided_at,
                 outcome="kept_unresolved" if kind == "kept_unresolved" else f"approved:{origin}",
-                fingerprint_id=fingerprint_id,
-                fingerprint_algorithm=algorithm,
+                fingerprint_id=audio_id,
+                fingerprint_algorithm=audio_algorithm,
                 reviewer_values=provider == MANUAL_VALUES_PROVIDER,
             )
         )
@@ -501,12 +501,12 @@ def _evidence(session: Session, facts: Mapping[int, RecordFacts]) -> dict[int, l
     )
     counts: Counter[str] = Counter()
     for chunk in _chunks(review_runs):
-        for run_id, total in session.execute(
+        for candidate_run, total in session.execute(
             select(candidate.identification_run_id, sa.func.count())
             .where(candidate.identification_run_id.in_(chunk))
             .group_by(candidate.identification_run_id)
         ):
-            counts[str(run_id)] = int(total)
+            counts[str(candidate_run)] = int(total)
     for record, (at, run_id, disposition, fingerprint_id, algorithm) in newest.items():
         found.setdefault(record, []).append(
             Evidence(

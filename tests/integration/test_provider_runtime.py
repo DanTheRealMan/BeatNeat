@@ -77,7 +77,7 @@ def test_production_service_terminalizes_missing_credential_without_network(
         online_lookup_enabled=True,
         acoustid_enabled=True,
         musicbrainz_enabled=True,
-        acoustid_credential_ref="keyring:mp3-cleaner/acoustid",
+        acoustid_credential_ref="keyring:beatneat/acoustid",
     )
 
     outcome = create_identification_service(session_factory, settings, now=lambda: now).identify(
@@ -111,7 +111,7 @@ def test_missing_personal_key_pauses_the_lookup_and_leaves_the_fingerprint_due(
         )
         session.commit()
 
-    keys = {"keyring:mp3-cleaner/acoustid": "fake-application-key"}
+    keys = {"keyring:beatneat/acoustid": "fake-application-key"}
     if built_in:
         keys.clear()
         packaged_acoustid.write_bytes(b"A1b2C3d4E5")
@@ -125,7 +125,7 @@ def test_missing_personal_key_pauses_the_lookup_and_leaves_the_fingerprint_due(
         online_lookup_enabled=True,
         acoustid_enabled=True,
         musicbrainz_enabled=True,
-        acoustid_credential_ref=None if built_in else "keyring:mp3-cleaner/acoustid",
+        acoustid_credential_ref=None if built_in else "keyring:beatneat/acoustid",
     )
     service = create_identification_service(factory, settings, now=lambda: now)
     outcome = service.identify(song)
@@ -152,7 +152,7 @@ def test_production_provider_rates_respect_provider_specific_caps(tmp_path: Path
         online_lookup_enabled=True,
         acoustid_enabled=True,
         musicbrainz_enabled=True,
-        acoustid_credential_ref="keyring:mp3-cleaner/acoustid",
+        acoustid_credential_ref="keyring:beatneat/acoustid",
     ).model_copy(update={"provider_requests_per_second": 10.0})
 
     service = create_identification_service(session_factory, settings)
@@ -229,7 +229,7 @@ def test_discogs_catalog_joins_deep_research_only_with_a_resolved_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
-    tokens = {"keyring:mp3-cleaner/discogs": "token"}
+    tokens = {"keyring:beatneat/discogs": "token"}
     monkeypatch.setattr(
         SecureCredentialResolver, "resolve", lambda _self, reference: tokens.get(reference)
     )
@@ -247,7 +247,7 @@ def test_discogs_catalog_joins_deep_research_only_with_a_resolved_token(
         ]
 
     enabled = {"discogs_search_enabled": True}
-    reference = {"discogs_credential_ref": "keyring:mp3-cleaner/discogs"}
+    reference = {"discogs_credential_ref": "keyring:beatneat/discogs"}
     assert catalogs(**enabled, **reference)[-1] == "DiscogsOriginalAlbumGateway"
     service = create_deep_research_service(
         session_factory, UserSettings(online_lookup_enabled=True, **enabled, **reference)
@@ -259,7 +259,7 @@ def test_discogs_catalog_joins_deep_research_only_with_a_resolved_token(
     assert "DiscogsOriginalAlbumGateway" not in catalogs(**reference)
     assert "DiscogsOriginalAlbumGateway" not in catalogs(**enabled)
     assert "DiscogsOriginalAlbumGateway" not in catalogs(
-        **enabled, discogs_credential_ref="keyring:mp3-cleaner/missing"
+        **enabled, discogs_credential_ref="keyring:beatneat/missing"
     )
 
 

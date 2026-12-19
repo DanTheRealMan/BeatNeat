@@ -2,9 +2,9 @@
 
 A terminal client of the server's run routes (``automation/runs.py``): ``submit`` an operation
 (its arguments as with ``automation call``), ``get`` / ``list`` runs, ``cancel``, ``pause``,
-``resume``, and ``wait`` for a run while printing its progress to stderr. Unlike ``automation
-call``, which runs an operation in its own process, the run belongs to the server: a closed
-terminal or a killed client changes nothing, and the result is read again with ``get``.
+``resume``, and ``wait`` for a run while printing its progress to stderr. The run belongs to the
+server. Closing the terminal or killing the client leaves it running. Read the result again
+with ``get``.
 
 0.8.22: ``continue`` is the user-facing word for ``resume``, and the progress line names the
 percentage of the whole scope and the estimated time left. 0.8.61: the controls are Pause,

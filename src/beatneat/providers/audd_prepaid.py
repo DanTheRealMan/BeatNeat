@@ -21,7 +21,7 @@ from beatneat.providers.http import (
 )
 
 _ENDPOINT: Final = "https://api.audd.io/agent/recognize"
-AUDD_PREPAID_KEY_REFERENCE: Final = "keyring:mp3-cleaner/audd-prepaid"
+AUDD_PREPAID_KEY_REFERENCE: Final = "keyring:beatneat/audd-prepaid"
 _PCM_HEADER: Final = Struct("<4sI4s4sIHHIIHH4sI")
 _MAX_EXCERPT_SECONDS: Final = 10
 _MAX_REPLY_BYTES: Final = 64 * 1024

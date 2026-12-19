@@ -576,41 +576,15 @@ class IdentificationWorkRepository:
         ):
             raise ValueError("An unavailable-fingerprint anchor needs a positive media duration.")
         clean_reason = " ".join(reason.split())[:500] or "fpcalc could not decode the audio."
-        payload = (
-            f"{UNAVAILABLE_FINGERPRINT_ALGORITHM}:v1:{inventory_record_id}:"
-            f"{expected_size_bytes}:{expected_modified_time_ns}\n{clean_reason}"
-        )
-        duration_ms = round(duration_seconds * 1000)
-        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         timestamp = _as_utc(generated_at)
-        identity = (
-            FingerprintModel.algorithm == UNAVAILABLE_FINGERPRINT_ALGORITHM,
-            FingerprintModel.algorithm_version == "1",
-            FingerprintModel.duration_ms == duration_ms,
-            FingerprintModel.fingerprint_digest == digest,
+        anchor_id = self.unavailable_fingerprint_row(
+            inventory_record_id=inventory_record_id,
+            size_bytes=expected_size_bytes,
+            modified_time_ns=expected_modified_time_ns,
+            duration_seconds=duration_seconds,
+            reason=clean_reason,
+            generated_at=timestamp,
         )
-        self._session.execute(
-            sqlite_insert(FingerprintModel)
-            .values(
-                algorithm=UNAVAILABLE_FINGERPRINT_ALGORITHM,
-                algorithm_version="1",
-                duration_ms=duration_ms,
-                fingerprint_payload=payload,
-                fingerprint_digest=digest,
-                generated_at=timestamp,
-            )
-            .on_conflict_do_nothing(
-                index_elements=(
-                    FingerprintModel.algorithm,
-                    FingerprintModel.algorithm_version,
-                    FingerprintModel.duration_ms,
-                    FingerprintModel.fingerprint_digest,
-                )
-            )
-        )
-        anchor_id = self._session.scalar(select(FingerprintModel.id).where(*identity))
-        if anchor_id is None:
-            raise RuntimeError("Atomic unavailable-fingerprint upsert did not retain its row.")
         # 0.8.13 (part X): a carried identification stays unless research ran on decoded audio.
         current = self._session.get(InventoryRecordModel, inventory_record_id)
         keeps = current is not None and carried_state_survives(self._session, current, anchor_id)
@@ -654,6 +628,54 @@ class IdentificationWorkRepository:
         if inventory is not None:
             self._session.expire(inventory)
         return attached.rowcount == 1
+
+    def unavailable_fingerprint_row(
+        self,
+        *,
+        inventory_record_id: int,
+        size_bytes: int,
+        modified_time_ns: int,
+        duration_seconds: float,
+        reason: str,
+        generated_at: datetime,
+    ) -> int:
+        """The id of the row that stands for exactly this file having no fingerprint."""
+
+        payload = (
+            f"{UNAVAILABLE_FINGERPRINT_ALGORITHM}:v1:{inventory_record_id}:"
+            f"{size_bytes}:{modified_time_ns}\n{reason}"
+        )
+        duration_ms = round(duration_seconds * 1000)
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        identity = (
+            FingerprintModel.algorithm == UNAVAILABLE_FINGERPRINT_ALGORITHM,
+            FingerprintModel.algorithm_version == "1",
+            FingerprintModel.duration_ms == duration_ms,
+            FingerprintModel.fingerprint_digest == digest,
+        )
+        self._session.execute(
+            sqlite_insert(FingerprintModel)
+            .values(
+                algorithm=UNAVAILABLE_FINGERPRINT_ALGORITHM,
+                algorithm_version="1",
+                duration_ms=duration_ms,
+                fingerprint_payload=payload,
+                fingerprint_digest=digest,
+                generated_at=generated_at,
+            )
+            .on_conflict_do_nothing(
+                index_elements=(
+                    FingerprintModel.algorithm,
+                    FingerprintModel.algorithm_version,
+                    FingerprintModel.duration_ms,
+                    FingerprintModel.fingerprint_digest,
+                )
+            )
+        )
+        found = self._session.scalar(select(FingerprintModel.id).where(*identity))
+        if found is None:
+            raise RuntimeError("Atomic unavailable-fingerprint upsert did not retain its row.")
+        return int(found)
 
     def unavailable_fingerprint_reason(self, fingerprint_id: int | None) -> str | None:
         """Why Chromaprint could not fingerprint the source, for an unavailable anchor only."""

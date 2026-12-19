@@ -776,24 +776,17 @@ def _move_to_managed_recovery(
     is removed."""
 
     operation_id = operation_id or uuid4().hex
-    operation_directory = recovery_directory / recovery_namespace / operation_id
-    recovery_path = operation_directory / source.name
     try:
         _assert_no_reparse_components(source)
         source_stat = approved_stat if approved_stat is not None else source.lstat()
-        if (source_stat.st_size, source_stat.st_mtime_ns) != (expected_size, expected_mtime_ns):
-            raise DuplicateRecycleError("The source changed since the preview.")
-        _assert_no_reparse_components(recovery_path)
-        operation_directory.mkdir(parents=True, exist_ok=False)
-        digest = _copy_verified(source, recovery_path)
-        if expected_sha256 is not None and digest != expected_sha256:
-            # A copy of bytes still at the source, made in a folder created here: not needed.
-            with suppress(OSError):
-                recovery_path.unlink()
-                operation_directory.rmdir()
-            raise DuplicateRecycleError(
-                "The file's bytes differ from the confirmed ones, so it was left where it is."
-            )
+        recovery_path, digest = _copy_to_managed_recovery(
+            source=source,
+            recovery_path=recovery_directory / recovery_namespace / operation_id / source.name,
+            source_stat=source_stat,
+            expected_size=expected_size,
+            expected_mtime_ns=expected_mtime_ns,
+            expected_sha256=expected_sha256,
+        )
         expected = PathIdentity(source.absolute(), expected_size, expected_mtime_ns, digest)
         if bind_intent is not None:
             bind_intent(recovery_path, digest)
@@ -805,6 +798,33 @@ def _move_to_managed_recovery(
         return recovery_path, digest
     except (FilenameRenameError, MetadataMutationError) as exc:
         raise DuplicateRecycleError(str(exc)) from exc
+
+
+def _copy_to_managed_recovery(
+    *,
+    source: Path,
+    recovery_path: Path,
+    source_stat: os.stat_result,
+    expected_size: int,
+    expected_mtime_ns: int,
+    expected_sha256: str | None,
+) -> tuple[Path, str]:
+    """The verified copy of ``source`` in a folder of its own; ``source`` stays where it is."""
+
+    if (source_stat.st_size, source_stat.st_mtime_ns) != (expected_size, expected_mtime_ns):
+        raise DuplicateRecycleError("The source changed since the preview.")
+    _assert_no_reparse_components(recovery_path)
+    recovery_path.parent.mkdir(parents=True, exist_ok=False)
+    digest = _copy_verified(source, recovery_path)
+    if expected_sha256 is not None and digest != expected_sha256:
+        # A copy of bytes still at the source, made in a folder created here: not needed.
+        with suppress(OSError):
+            recovery_path.unlink()
+            recovery_path.parent.rmdir()
+        raise DuplicateRecycleError(
+            "The file's bytes differ from the confirmed ones, so it was left where it is."
+        )
+    return recovery_path, digest
 
 
 def _bind_intent(

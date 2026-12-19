@@ -59,11 +59,11 @@ def held(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     kinds = (FingerprintWorker, AudioIntegrityWorker, IdentificationWorker)
     start = thread_lifetime.start_worker
 
-    def hold(thread: Any, worker: Any, slot: str = "run") -> None:
+    def hold(thread: Any, worker: Any, slot: str = "run", *, asked: bool = True) -> None:
         if isinstance(worker, kinds):
             workers.append(worker)
         else:
-            start(thread, worker, slot)
+            start(thread, worker, slot, asked=asked)
 
     monkeypatch.setattr(thread_lifetime, "start_worker", hold)
     return workers

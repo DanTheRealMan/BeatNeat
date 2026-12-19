@@ -83,7 +83,7 @@ class _Server:
         monkeypatch.setattr(
             desktop_server,
             "read_publication",
-            lambda _settings: PublishedServer(os.getpid(), ("127.0.0.1", 1), "fixture"),
+            lambda _settings, **_options: PublishedServer(os.getpid(), ("127.0.0.1", 1), "fixture"),
         )
         monkeypatch.setattr(DesktopServer, "_request", self.busy)
 

@@ -577,7 +577,7 @@ def test_a_v81_profile_predates_the_integrity_settings(tmp_path: Path) -> None:
     from beatneat.config import UserSettings
 
     fields = settings_profile.V0837QX_PROFILE_FIELDS
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v108"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v109"
     # One v82 for the 0.8.37 parts: a v81 profile names none of their settings.
     assert fields <= settings_profile.V0837_PROFILE_FIELDS
     assert set(settings_profile._V81_PORTABLE_FIELDS) == set(
@@ -628,6 +628,7 @@ def test_a_v81_profile_predates_the_integrity_settings(tmp_path: Path) -> None:
         | settings_profile.V0863_PROFILE_FIELDS
         | settings_profile.V0864_PROFILE_FIELDS
         | settings_profile.V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
+        | settings_profile.V0910_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

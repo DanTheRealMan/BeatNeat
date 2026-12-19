@@ -11,7 +11,7 @@ The summary and the lists join the current Library rows (``inventory_records``: 
 hidden) on the normalized path and compare their size and modification time, so a file written
 since it was verified counts as *changed since verified*, never as verified.
 
-0.8.64: a result of either current version (``domain/decode_verify.CURRENT_VERSIONS``) is current;
+0.8.64: a result of any current version (``domain/decode_verify.CURRENT_VERSIONS``) is current;
 :meth:`DecodeVerifyStore.glitch_recheck_keys` names the earlier-version MP3 results that logged
 warnings, which the audit measures again for the stream check, and the files that play with
 glitches are counted (:func:`glitch_count_in`) and selected (:func:`glitch_sql`) by their finding.
@@ -75,6 +75,7 @@ from beatneat.db.repositories import normalize_path
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.audit_currency import saved_verdict_current
 from beatneat.domain.decode_verify import (
+    BEFORE_DECLARED_LENGTH,
     CURRENT_VERSIONS,
     DAMAGE_VERDICTS,
     EARLIER_VERSION,
@@ -1985,12 +1986,49 @@ class DecodeVerifyStore:
         """0.8.64: every stored result measured again although current, by normalized path, with
         why: ``glitch`` (the stream check) or ``checksum`` (the checksum study; also when the
         stream check would take it, one decode measures both); review T1008l: or ``header``
-        (judged with another header finding than the Library's now: :meth:`header_recheck_keys`)."""
+        (judged with another header finding than the Library's now: :meth:`header_recheck_keys`)
+        or ``duration`` (the old reader lost the header: :meth:`duration_recheck_keys`)."""
 
         reasons = dict.fromkeys(self.glitch_recheck_keys(), "glitch")
         reasons.update(dict.fromkeys(self.crc_recheck_keys(), "checksum"))
         reasons.update(dict.fromkeys(self.header_recheck_keys(), "header"))
+        reasons.update(dict.fromkeys(self.duration_recheck_keys(), "duration"))
         return reasons
+
+    def duration_recheck_keys(self, keys: Iterable[str] | None = None) -> frozenset[str]:
+        """Earlier Verified results that lost the header in a container we can now read.
+
+        A missing codec *and* length distinguish a failed header read from a live stream
+        that gave no length. Filter the path index first, so only the relevant files need
+        their documents read. Named Verify can include files outside the Library.
+        """
+
+        named = (
+            "" if keys is None else " AND normalized_path IN (SELECT value FROM json_each(:keys))"
+        )
+        params: dict[str, Any] = {"versions": json.dumps(BEFORE_DECLARED_LENGTH)}
+        if keys is not None:
+            params["keys"] = json.dumps(sorted(set(keys)))
+        with self._session_factory() as session:
+            return frozenset(
+                str(key)
+                for (key,) in session.execute(
+                    text(
+                        "SELECT normalized_path FROM decode_verifications "  # nosec B608 # fixed SQL
+                        "INDEXED BY sqlite_autoindex_decode_verifications_1 "
+                        "WHERE (lower(substr(normalized_path, -3)) = '.wv' "
+                        "OR lower(substr(normalized_path, -4)) IN ('.mka', '.mkv') "
+                        "OR lower(substr(normalized_path, -5)) = '.webm') "
+                        "AND verify_version IN (SELECT value FROM json_each(:versions)) "
+                        "AND status = 'verified' AND json_valid(measurement_document) "
+                        "AND json_extract(measurement_document, '$.status') = 'decoded' "
+                        "AND json_extract(measurement_document, '$.codec') IS NULL "
+                        "AND json_extract(measurement_document, '$.header_seconds') IS NULL"
+                        f"{named}"
+                    ),
+                    params,
+                )
+            )
 
     def header_recheck_keys(self, keys: Iterable[str] | None = None) -> frozenset[str]:
         """Review T1008l: the current Library files whose result was judged with another header

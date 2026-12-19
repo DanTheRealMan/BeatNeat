@@ -797,6 +797,7 @@ class GenresPage(QWidget):
         listing.setAccessibleName("The genres this track gets")
         for name, ticked in options:
             item = QListWidgetItem(name)
+            item.setData(Qt.ItemDataRole.UserRole, name)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked)
             listing.addItem(item)
@@ -818,7 +819,7 @@ class GenresPage(QWidget):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return False
         picked = [
-            listing.item(position).text()
+            listing.item(position).data(Qt.ItemDataRole.UserRole)
             for position in range(listing.count())
             if listing.item(position).checkState() == Qt.CheckState.Checked
         ]

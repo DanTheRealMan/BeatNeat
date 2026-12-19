@@ -153,6 +153,60 @@ def _today(service: AutomationService) -> None:
     )
 
 
+@pytest.mark.parametrize("swap", [False, True], ids=["removal", "swap"])
+def test_kept_copy_with_unusable_vbri_still_needs_manual_repair(
+    library: tuple[AutomationService, Path], swap: bool
+) -> None:
+    from beatneat.audio.mpeg_header_repair import id3v2_end
+
+    service, music = library
+    title = "Rivers of Frost"
+    better, worse = (
+        _mp3(
+            music / folder / "01 Rivers of Frost.mp3",
+            title=title,
+            artist="Violet Satellites",
+            album="Synthetic Clouds",
+            kbps=rate,
+        )
+        for folder, rate in (("Assorted", 192), ("Main Library", 128))
+    )
+    data = better.read_bytes()
+    start = id3v2_end(data)
+    frame = bytearray(626)
+    frame[:4] = data[start : start + 4]
+    frame[36:42] = b"VBRI\x00\x01"
+    frame[46:50] = (len(data) - start + len(frame)).to_bytes(4, "big")
+    frame[50:54] = (400).to_bytes(4, "big")
+    original = data[:start] + frame + data[start:]
+    better.write_bytes(original)
+    _scan(service, music)
+    service.fingerprint([better, worse])
+    _integrity(service, better, "fail", "duration_header_wrong")
+    _integrity(service, worse, "pass", "none")
+    if swap:
+        _remove(service, [better, worse])
+        assert not better.exists()
+        _today(service)
+        service.propose_duplicates_reaudit(require_analysis=False)
+        (proposal,) = service.duplicates_reaudit_proposals()["proposals"]
+        service.decide_duplicates_reaudit(keys=[proposal["key"]], decision="approve")
+        approved = service.preview_duplicates_reaudit(approved=True, require_analysis=False)
+        done = service.execute_duplicates_reaudit(
+            confirmation_id=approved["confirmation_id"],
+            group_keys=approved["group_keys"],
+            require_analysis=False,
+            synchronize_plex=False,
+        )
+        (repair,) = done["repairs"]
+    else:
+        _today(service)
+        (repair,) = _remove(service, [better, worse])["kept_repairs"]
+    assert repair["duration_header"] == "refused"
+    assert "Repair duration header" in repair["duration_header_error"]
+    assert better.read_bytes() == original
+
+
 def test_a_past_swap_sample_plays_the_then_and_now_files_from_exact_evidence(
     library: tuple[AutomationService, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:

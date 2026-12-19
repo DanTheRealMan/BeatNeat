@@ -308,7 +308,7 @@ DETAILS: dict[str, SettingDetails] = {
             level(
                 "A keyring reference",
                 "Change… stores the application API key and uses "
-                "`keyring:mp3-cleaner/acoustid` if a keyring reference is absent; it refuses a "
+                "`keyring:beatneat/acoustid` if a keyring reference is absent; it refuses a "
                 "key that is already your AcoustID user API key. A lookup reads the key from the "
                 "credential store. The row shows Set, Not set or Rejected, and Register your own "
                 "application opens acoustid.org's page for a new application.",
@@ -491,7 +491,7 @@ DETAILS: dict[str, SettingDetails] = {
         title="Discogs catalog credential reference",
         decides=(
             "Where BeatNeat finds your Discogs personal access token: a keyring reference "
-            "such as `keyring:mp3-cleaner/discogs`, never the token itself. It is resolved "
+            "such as `keyring:beatneat/discogs`, never the token itself. It is resolved "
             "when Deep Research or artwork discovery builds its Discogs clients: the master "
             "search and the artwork's album-master and single-release searches need it (with "
             "Discogs catalog on), and exact linked-release artwork sends it whenever it "
@@ -512,7 +512,7 @@ DETAILS: dict[str, SettingDetails] = {
                 "The token is read from the credential store and sent in the Authorization "
                 "header: Discogs search can run, and linked-release artwork is authenticated at "
                 "up to 1 request per second (60 per minute). Change… on the row saves the "
-                "token and fills in `keyring:mp3-cleaner/discogs` when the field is empty. A "
+                "token and fills in `keyring:beatneat/discogs` when the field is empty. A "
                 "reference whose entry is missing, or whose store is unavailable, counts as no "
                 "token.",
             ),

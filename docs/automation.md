@@ -166,10 +166,10 @@ volumes. `credential_store.typical_backends` lists possible backends for the pla
    ```
 
 > [!IMPORTANT]
-> A terminal call runs in its own process. While an API server or the desktop app holds the
-> database writer lease, a terminal call can read but not write. Send writes to the running server
-> instead: over HTTP, or with `beatneat automation runs submit` (see
-> [operation runs](automation/servers-clients-and-runs.md#operation-runs)).
+> If the local API server holds writing for this library, `automation call` sends changes
+> to it. Use absolute paths in the JSON. If the desktop holds writing, wait or close it.
+> See [Terminal calls](automation/servers-clients-and-runs.md#terminal-calls) for the
+> previews that need the server and what to do after a lost connection.
 
 ### HTTP API
 
@@ -242,8 +242,13 @@ The HTTP API and the streamable-HTTP MCP endpoint listen on loopback hosts only 
 `Authorization: Bearer <token>`; `/health` needs none.
 
 - **Where the token comes from.** `automation api` takes `--token`, else `BEATNEAT_API_TOKEN`,
-  else a stable token generated once and kept in Windows Credential Manager (service `mp3-cleaner`,
-  user `automation-api-token`). A token has at least eight characters.
+  else a stable token generated once and kept in Windows Credential Manager (service `beatneat`,
+  user `automation-api-token`). A token has at least eight characters. The token of 0.9.0 and
+  earlier (service `mp3-cleaner`) is copied, so your clients keep working.
+- **A new token.** Close the desktop and stop the server. Remove `automation-api-token` under
+  `mp3-cleaner` and then under `beatneat`, as for
+  [any saved key](user-guide/providers-and-accounts.md#where-your-keys-are-kept). The server makes
+  a new token when it starts.
 - **Where it is published.** Unless `automation_token_file_enabled` is off, the server writes the
   token to `automation-api-token.txt` in the selected application folder (setting
   `automation_token_file`) with a protected DACL that only the signed-in user can read, verified
@@ -428,7 +433,7 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 | [Artwork operations](automation/reference/artwork-operations.md) | 32 |
 | [Duplicate operations](automation/reference/duplicate-operations.md) | 31 |
 | [Tag and name operations](automation/reference/tag-and-name-operations.md) | 57 |
-| [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 37 |
+| [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 43 |
 | [Playback operations](automation/reference/playback-operations.md) | 6 |
 | [Plex operations](automation/reference/plex-operations.md) | 91 |
 | [Media server operations](automation/reference/media-server-operations.md) | 33 |
@@ -539,6 +544,10 @@ The commands and their options (`beatneat --help` and `<command> --help` print t
 | `automation runs` | `submit <operation>` (`--input`, `--input-file`, `--wait`), `get <run_id>` (`--items-offset`, `--items-limit`, `--wait`), `list` (`--status`, `--operation`, `--limit`, `--offset`), `cancel <run_id>`, `pause <run_id>`, `resume <run_id>` (`--input`, `--input-file`), `wait <run_id>` (`--wait`, default 3600); each takes `--url`, `--token`, `--connection-file` | Operation runs on the running API server, which keeps their results ([operation runs](automation/servers-clients-and-runs.md#operation-runs)); prints the run as JSON; `submit --wait` and `wait` follow it (progress on stderr; exit status 0 completed, 1 otherwise, 2 the server could not be reached or refused) |
 
 Use `automation call` with a JSON object for a one-shot catalog operation.
+Calls that change files or the library hold the writer lease until they finish. If another
+program holds it, the command names that program and exits with status 2. Wait for it to finish
+or use `beatneat automation runs submit` for a supported operation on the running API server.
+Read-only calls can continue.
 For an AcoustID approval session, run `beatneat automation acoustid-link`.
 
 ```powershell
