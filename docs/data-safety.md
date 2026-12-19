@@ -49,7 +49,7 @@ summarized in [Privacy](privacy.md).
 | Undo | Every committed write records what its Undo needs; with full-file backups the original bytes come back. |
 | Fails closed | An ambiguous state stays `RECOVERY_REQUIRED`; nothing is guessed, and unrelated bytes are never overwritten. |
 | Plex is separate | Plex changes are previewed, confirmed and journaled on their own, never change a media file, and a Plex failure never rolls back a committed file write. |
-| Nothing leaves silently | No audio, local path or library data is uploaded; providers receive only bounded lookup cues. |
+| Network choices | Music lookups are off by default. AudD needs your approval for a short excerpt. Media servers, AI and plugins have [separate permissions for library data](privacy.md#network-behavior). |
 
 ## What BeatNeat reads
 
@@ -1163,7 +1163,7 @@ Derived tables and indexes (no history):
 - During explicit Deep Research, Wikidata and Apple's public track catalog receive the same bounded
   title and artist cue; only normalized structured song, performer, album and release-group
   identifiers are cached.
-- No audio, local path, raw provider envelope or arbitrary page content is sent or retained.
+- These fingerprint and catalog requests send no audio or local paths. See [Privacy](privacy.md#network-behavior) for optional audio recognition and other services.
 - MusicBrainz, Wikidata and Apple catalog read lookups need no account credentials. AcoustID
   requires the user API key and the application API key for a new lookup.
 
@@ -1238,8 +1238,10 @@ Unlimited retention stores future normalized cache rows without an expiry timest
 
 ### Update checks, crash evidence and SMB validation
 
-- Update discovery sends only fixed GitHub API requests to `api.github.com` and includes no library,
-  database or settings data. An optional GitHub token (`github_credential_ref`, kept in Windows
+- SQLite has a check of its own, which asks `pypi.org` and `sqlite.org`
+  ([what is sent](privacy.md#update-checks)).
+- The check for a new BeatNeat version sends only fixed GitHub API requests to `api.github.com` and
+  includes no library, database or settings data. An optional GitHub token (`github_credential_ref`, kept in Windows
   Credential Manager) is sent with them, to `api.github.com` only and never on a redirect; no other
   credential is ever sent. GitHub answers anonymous checks for a public repository; a token is
   needed only when GitHub does not show the repository to an anonymous client.

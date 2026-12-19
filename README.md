@@ -952,10 +952,12 @@ assistant for each goal and gives command-line recipes.
 > [Review an AudD excerpt](docs/user-guide/identification-and-research.md#review-a-paid-recognition-excerpt).
 
 > [!NOTE]
-> Update checks contact only GitHub's API (`api.github.com`) and send no library data. By default
-> the desktop and the API server check once a day; **Settings > Updates and diagnostics > Update
-> checks > Only when I check** turns the scheduled checks off. Nothing is ever downloaded or
-> installed automatically.
+> The check for a new BeatNeat version contacts only GitHub's API (`api.github.com`). A new version is
+> never downloaded or installed automatically. A second check asks `pypi.org` and `sqlite.org` for a
+> newer SQLite, the database engine that BeatNeat uses. If you installed BeatNeat from source, it keeps
+> that engine current by itself, unless you change **SQLite updates**. No check sends library data.
+> By default both run once a day; **Settings > Updates and diagnostics > Updates > Update checks > Only
+> when I check** turns the schedule off. [What is sent](docs/privacy.md#update-checks)
 
 > [!WARNING]
 > The application database holds absolute file paths and an immutable transaction journal. Treat the

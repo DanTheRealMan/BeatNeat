@@ -51,7 +51,8 @@ tables: it holds counts only, never a path, a title or an artist.
 
 ## What leaves the computer
 
-Nothing is sent until you turn on the feature that needs it. Each request is bounded and recorded.
+The two update checks run daily by default. Music lookups are off by default. This table gives examples
+of the records BeatNeat keeps for different services.
 
 | Service | What it receives | Where it is recorded |
 |---|---|---|
@@ -61,11 +62,12 @@ Nothing is sent until you turn on the feature that needs it. Each request is bou
 | An AI provider (optional) | A hard track's tags, length and findings, or a cover picture | `ai_research_reports`, `ai_cover_readings`, `ai_evidence_spend` |
 | Audio recognition (optional, paid) | One approved excerpt of up to 10 seconds, without tags or a file name | `track_recognition_attempts`, `track_recognition_results` |
 | AcoustID contributions (optional) | Approved, strong fingerprint evidence | `acoustid_contribution_previews`, `acoustid_submission_events` |
-| Your Plex server | Requests about the selected tracks, and the changes you confirm | The `plex_*` journals |
+| Your Plex server | Library and account requests, including scheduled reads of ratings and plays, and sync changes | The `plex_*` journals and a separate listening history cache |
 | GitHub | Release requests for update checks, with no library data | A state file in the data folder |
 
-A MusicBrainz mirror of your own keeps MusicBrainz lookups on your network. [Privacy: network
-behavior](../privacy.md#network-behavior) lists every request in full.
+If your MusicBrainz mirror stops responding, lookups go to musicbrainz.org by default.
+See [Privacy](../privacy.md#network-behavior) for the controls, the SQLite update check and
+the other connections.
 
 ## Backups, Undo and recovery
 

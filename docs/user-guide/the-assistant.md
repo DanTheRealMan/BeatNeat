@@ -30,8 +30,9 @@ shortcut when you do not want an AI assistant in the window.
 The [first-run setup](the-desktop-app.md#first-run-setup) does all of this in one step: it finds
 the AI programs on this computer, or takes a key, and tests the answer. You can also do it later:
 
-Nothing is sent until you have chosen a provider and confirmed, once, what may be sent to it. Until
-then the panel shows the one step that is missing:
+Before you can send a question, choose a provider and confirm what it may receive.
+Setup can [look for local models and test a connection](../privacy.md#ai-plugins-and-connection-tests)
+without using library data. The panel shows which step you still need to take.
 
 1. **Choose who answers** in Settings > AI providers > Assistant > **Assistant provider**
    (`assistant_provider`):
@@ -151,7 +152,7 @@ Assistant. Full paths can reveal your user name and where your files are stored.
 defaults to off and stays on this computer.
 
 Credentials, keyring references, machine settings, fingerprints and audio stay private. The line
-under the input always says what is sent. With Ollama on this computer nothing leaves the computer.
+under the input always says what is sent. A local model on this computer keeps the request here.
 With Claude or a hosted endpoint, that provider's terms and privacy policy apply to what is sent.
 Nothing about the chat is stored: it is kept in memory until the window closes.
 

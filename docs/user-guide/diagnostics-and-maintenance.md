@@ -166,12 +166,13 @@ window (select it to open the update controls), and **Open Release Page** opens 
 page. To install it, follow [Upgrading BeatNeat](../beatneat-upgrade.md).
 
 > [!IMPORTANT]
-> BeatNeat never downloads or installs an update automatically. A newer installer is offered only
-> when its GitHub release is final and immutable, the asset has a SHA-256 digest, and GitHub reports
+> BeatNeat never downloads or installs a new version of itself automatically. A newer installer is
+> offered only when its GitHub release is final and immutable, the asset has a SHA-256 digest, and GitHub reports
 > a build attestation for the BeatNeat repository. The checker and guided installer verify
 > the repository ID for each offered download whether GitHub spells the name as `beatneat`
-> or `BeatNeat`. An update check contacts only GitHub's API (`api.github.com`). It sends
-> the application's version and no library data.
+> or `BeatNeat`. This check contacts only GitHub's API (`api.github.com`). It sends
+> the application's version and no library data. SQLite has
+> [a check of its own](#the-bundled-sqlite-library).
 > **Network privacy** (online lookup) governs the music providers, not this check.
 
 ## The GitHub token (optional)

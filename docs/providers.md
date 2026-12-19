@@ -8,10 +8,10 @@ need to set up; the provider sections are the reference for each service; the la
 users who want to run their own MusicBrainz mirror.
 
 > [!IMPORTANT]
-> No provider is contacted until you turn on **Settings > Identification and research > Online sources > Network privacy** (online
-> lookup, `online_lookup_enabled`, off by default). Every provider below is reached only while it
-> is on, a failed provider never discards another provider's valid results, and no provider result
-> bypasses Review confirmation.
+> Music lookups require **Settings > Identification and research > Online sources > Network privacy**
+> (off by default). A configured mirror's health check, media servers, AI services and updates
+> have [separate controls](privacy.md#network-behavior). A failed provider never discards another
+> provider's valid results, and no provider result bypasses Review confirmation.
 
 ## Contents
 
@@ -126,8 +126,8 @@ request, ends the rejection. AcoustID lookups it refused stay retryable: the nex
 
 ### The update check is not a provider
 
-The update check contacts only GitHub's API (`api.github.com`), sends no library data and follows
-its own setting (**Settings > Updates and diagnostics > Updates > Update checks**, daily by default; see
+The check for a new BeatNeat version contacts only GitHub's API (`api.github.com`), sends no library
+data and follows its own setting (**Settings > Updates and diagnostics > Updates > Update checks**, daily by default; see
 [How BeatNeat works](business-logic.md)), not Network privacy. GitHub answers anonymous checks
 for a public repository. An optional GitHub token (**Settings > Updates and diagnostics > Updates > GitHub token**, `github_credential_ref`, a fine-grained read-only token for `DanTheRealMan/beatneat`
 kept in the Windows Credential Manager like the Discogs token) is needed only when GitHub does not
@@ -138,7 +138,8 @@ show the repository to an anonymous client, for example while it is private; it 
 
 The Assistant side panel (see the [user guide](user-guide/the-assistant.md)) is not a music
 provider either: it follows its own settings (Settings > AI providers > Assistant), not Network
-privacy, and sends nothing until a provider is chosen and its privacy choice confirmed. Its
+privacy. It sends your question only after you choose a provider and confirm the privacy choice.
+Setup can also check for local models, and **Test** sends a fixed question. Its
 clients (`providers/assistant_clients.py`) use the same bounded transport as the providers
 (proxies ignored, addresses resolved and pinned, redirects refused, responses bounded), never
 retry, wait at most 60 seconds without data and 180 seconds in all, and stop at once when the user
