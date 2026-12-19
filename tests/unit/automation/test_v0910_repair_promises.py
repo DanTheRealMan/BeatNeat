@@ -36,8 +36,10 @@ def bench(
 ) -> Iterator[Bench]:
     with repair_bench.opened(str(request.param), tmp_path, monkeypatch) as made:
         yield made
+        # Files only: on Linux and macOS a folder without its execute bit can't be opened.
         for path in (tmp_path / "Music").rglob("*"):
-            path.chmod(stat.S_IREAD | stat.S_IWRITE)
+            if path.is_file():
+                path.chmod(stat.S_IREAD | stat.S_IWRITE)
 
 
 def _start(bench: Bench) -> None:
