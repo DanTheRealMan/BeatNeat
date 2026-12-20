@@ -56,6 +56,8 @@ def finished(tmp_path, monkeypatch, request):
         tracks = [
             {"inventory_id": service.get_inventory(path)["id"], "path": str(path)} for path in paths
         ]
+        # The fill goes by library number, and a Linux folder lists its files in any order.
+        tracks.sort(key=lambda track: track["inventory_id"])
         saved = {}
         with service.session_factory.begin() as session:
             for track in tracks[:-1]:

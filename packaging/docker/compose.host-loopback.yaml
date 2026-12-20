@@ -1,4 +1,0 @@
-# Optional host access on Linux Docker Engine. The app still binds to 127.0.0.1.
-services:
-  cleaner:
-    network_mode: host

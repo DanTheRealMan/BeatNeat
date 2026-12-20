@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 16 16" role="img" aria-labelledby="title description">
-  <title id="title">BeatNeat application icon</title>
-  <desc id="description">A pulse line that draws the letter N and ends on a beat dot, on a dark rounded tile.</desc>
-  <rect x="0.5" y="0.5" width="15" height="15" rx="3.5" fill="#0E1020"/>
-  <rect x="0.5" y="0.5" width="15" height="15" rx="3.5" fill="none" stroke="#2A2F55" stroke-width="0.5"/>
-  <path d="M2.5 11 L5 11 L5 5 L11 11 L11 5 L13 5" fill="none" stroke="#7C8CF8" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-  <circle cx="13" cy="5" r="1.5" fill="#B7A6FF"/>
-</svg>

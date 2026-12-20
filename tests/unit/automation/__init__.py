@@ -1,1 +1,0 @@
-"""Automation interface tests."""

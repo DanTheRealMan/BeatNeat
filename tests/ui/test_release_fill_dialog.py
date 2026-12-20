@@ -77,7 +77,7 @@ def test_finished_songs_scope_and_confirmation(qtbot, finished, retained):
     assert "5" in dialog.summary.text() and "1" in dialog.summary.text()
     dialog.kind.setCurrentIndex(dialog.kind.findData("left_out"))
     qtbot.waitUntil(dialog.write.isEnabled, timeout=15000)
-    assert dialog.table.model().index(0, 0).data() == "title-4.mp3"
+    assert dialog.table.model().index(0, 0).data() == Path(tracks[-1]["path"]).name
     assert "research" in dialog.table.model().index(0, 1).data()
     dialog.write.click()
     assert len(seen) == 1 and len(seen[0].rows) == 12
