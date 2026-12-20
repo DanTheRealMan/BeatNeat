@@ -250,12 +250,14 @@ def test_home_refuses_unverified_writer_and_continue_never_falls_back(
         unavailable.setattr(window.writer_lease_controller, "tool_server_holder", lambda: None)
         window.tools_wiring.open_tool_window("decode_verify")
         assert window.shell._decode_dialog is None
-        assert "Take over writing" in window.status_label.text()
+        assert "Check the server" in window.status_label.text()
+        assert "Take over writing" not in window.status_label.text()
         window.shell.open_decode_verify()
         dialog = window.shell._decode_dialog
         assert dialog is not None
         qtbot.waitUntil(lambda: not dialog._reader.busy, timeout=8000)
-        assert "Take over writing" in dialog.summary_label.text()
+        assert "Check the server" in dialog.summary_label.text()
+        assert "Take over writing" not in dialog.summary_label.text()
         assert dialog.start() is False
         assert not held_decode.decoder.calls and not held_decode.findings
     with monkeypatch.context() as invalid_connection:

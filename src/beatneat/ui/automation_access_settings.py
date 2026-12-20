@@ -31,6 +31,7 @@ from beatneat.automation.access import (
     default_token_directory,
 )
 from beatneat.config import UserSettings
+from beatneat.ui import review_messages as words
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
 
@@ -199,7 +200,7 @@ class TagHistorySettingsGroup:
         self.set_values(settings)
 
     def add_rows(self, form: QFormLayout) -> None:
-        form.addRow("Tag history", self.journal_before_state)
+        form.addRow(words.SETTINGS_FIELD_JOURNAL_TAG_BEFORE_STATE(), self.journal_before_state)
 
     def set_values(self, settings: UserSettings) -> None:
         self.journal_before_state.setChecked(settings.journal_tag_before_state)

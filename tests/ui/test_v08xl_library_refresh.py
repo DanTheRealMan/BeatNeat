@@ -641,6 +641,7 @@ def test_library_more_and_tools_open_the_same_tools(
         # 0.8.63: the MP4 container repair, and Check files again (Tools and Home only).
         "mp4_container",
         "integrity_recheck",
+        "changed_files",
         "plex_playlists",
         # 0.8.60: repeated tracks inside one Plex playlist.
         "plex_playlist_repeats",

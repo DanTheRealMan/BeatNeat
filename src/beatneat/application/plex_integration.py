@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import copy
+import hashlib
 import http.client
 import json
 import os
@@ -13,6 +14,7 @@ import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from datetime import date
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from threading import Lock
@@ -24,6 +26,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from beatneat import APP_NAME, __version__
 from beatneat.application.metadata_comparison import repair_lookalike_punctuation
 from beatneat.application.plex_health import observe_answered, observe_unavailable
+from beatneat.domain.playlist_files import contains_playlist_control
 from beatneat.domain.plex_user_data import PlexUserData
 from beatneat.providers.credential_health import CREDENTIALS
 from beatneat.providers.server_endpoint import parse_server_endpoint, resolves_to_private_network
@@ -102,6 +105,8 @@ _MAX_HISTORY_ENTRIES: Final = 5_000_000
 # 0.7.45: playlist entries carry Media/Part, about 2 KB each; 500 per page stays far below the
 # response bound.
 _PLAYLIST_PAGE_SIZE: Final = 500
+# Even a page of 20-digit keys fits a short, URL-encoded Plex command.
+PLAYLIST_APPEND_PAGE: Final = 250
 _MAX_PLAYLIST_ITEMS: Final = 100_000
 _EDITABLE_TRACK_FIELDS: Final = frozenset({"title", "artist", "album_artist", "album", "date"})
 # 0.7.98 part A: a listener's user data on a track.
@@ -222,7 +227,13 @@ def _http_error(code: int) -> PlexIntegrationError:
         return PlexUnavailableError(message, cause=cast("PlexUnavailableCause", f"http_{code}"))
     if code in {401, 403}:
         return PlexAccessRefusedError(message, status=code)
+    if code == 404:
+        return PlexNotFoundError(message)
     return PlexIntegrationError(message)
+
+
+class PlexNotFoundError(PlexIntegrationError):
+    """The server explicitly returned HTTP 404 for this resource."""
 
 
 class PlexAccessRefusedError(PlexIntegrationError):
@@ -729,6 +740,18 @@ class PlexPlaylist:
     title: str
     smart: bool
     leaf_count: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PlaylistIdentity:
+    """Bind the server's playlist ID, name, kind and count independently of play history."""
+
+    rating_key: str
+    title: str
+    static_audio: bool
+    count: int | None
+    stable_digest: str
+    digest: str = dataclass_field(compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1834,6 +1857,8 @@ class PlexClient:
         *,
         page_size: int = PLEX_PLAYS_PAGE_SIZE,
         is_cancelled: Callable[[], bool] | None = None,
+        verify_paths: bool = False,
+        page_progress: Callable[[int, int], None] | None = None,
     ) -> Iterator[tuple[PlexItemPlays, ...]]:
         """Every track of a music library with the token's account's plays, one page at a time.
 
@@ -1842,7 +1867,8 @@ class PlexClient:
         The next page starts after the entries Plex returned (``_next_offset``: Plex's window
         when it names one, else a short page ends the listing); a repeated page fails closed,
         and so does a library larger than the read's bound (never taken for a complete one).
-        Each track is yielded once.
+        Each track is yielded once. When checking playlist paths, require consistent
+        pages and distinct track IDs. An item without a file has no path to match.
         """
 
         key = _safe_identifier(library_key, "library key")
@@ -1854,6 +1880,7 @@ class PlexClient:
             {"type": 10, "includeFields": _PLAYS_FIELDS, "includeElements": "Media,Part"}
         )
         seen: set[str] = set()
+        expected_total: int | None = None
         offset: int | None = 0
         while offset is not None:
             if offset >= _MAX_TRACKS:
@@ -1873,15 +1900,50 @@ class PlexClient:
             metadata = container.get("Metadata", [])
             if not isinstance(metadata, list):
                 raise PlexIntegrationError("Plex returned an invalid track response.")
+            total = _optional_integer(container.get("totalSize"))
+            if verify_paths:
+                if expected_total is not None and total is not None and total != expected_total:
+                    raise PlexListingChangedError("The Plex song count changed while reading.")
+                if (
+                    ("size" in container and _optional_integer(container["size"]) != len(metadata))
+                    or ("offset" in container and _optional_integer(container["offset"]) != offset)
+                    or (
+                        "totalSize" in container
+                        and (total is None or total < offset + len(metadata))
+                    )
+                    or (expected_total is not None and total is None)
+                    or (
+                        "Metadata" not in container
+                        and total != 0
+                        and _optional_integer(container.get("size")) != 0
+                    )
+                ):
+                    raise PlexIntegrationError("Plex returned an incomplete music library page.")
+                expected_total = total
             fresh: list[PlexItemPlays] = []
             for item in metadata:
                 plays = _parse_item_plays(item) if isinstance(item, dict) else None
-                if plays is not None and plays.rating_key not in seen:
+                if verify_paths:
+                    identifier = _text(item.get("ratingKey")) if isinstance(item, dict) else None
+                    if (
+                        not identifier
+                        or not identifier.isascii()
+                        or item.get("type") not in {None, "track"}
+                    ):
+                        raise PlexIntegrationError("Plex returned an unreadable music item.")
+                    if identifier in seen:
+                        raise PlexListingChangedError("Plex repeated a song while reading.")
+                    seen.add(identifier)
+                    if plays is not None:
+                        fresh.append(plays)
+                elif plays is not None and plays.rating_key not in seen:
                     seen.add(plays.rating_key)
                     fresh.append(plays)
-            if metadata and not fresh:
+            if metadata and not fresh and not verify_paths:
                 raise PlexIntegrationError("Plex repeated a paginated track response.")
             offset = _next_offset(container, offset, page_size, len(metadata), "tracks")
+            if page_progress is not None and total is not None and total > 0:
+                page_progress(len(seen), total)
             yield tuple(fresh)
 
     def iter_play_history(
@@ -3038,15 +3100,74 @@ class PlexClient:
         container = self._container("/playlists?playlistType=audio")
         return _static_audio_playlists(container)
 
+    def playlist_inventory(self) -> tuple[PlaylistIdentity, ...]:
+        """Include smart lists and other media types. Never assume a missing name is free."""
+        rows = _complete_playlist_metadata(self._container("/playlists"))
+        result: list[PlaylistIdentity] = []
+        seen: set[str] = set()
+        for row in rows:
+            key = str(row["ratingKey"])
+            # An untitled list cannot take a name, but its ID remains reserved.
+            title = row.get("title") or ""
+            if (
+                not isinstance(title, str)
+                or not re.fullmatch(r"[1-9][0-9]{0,19}", key)
+                or key in seen
+            ):
+                raise PlexIntegrationError("Plex returned an incomplete playlist identity.")
+            seen.add(key)
+            smart = row.get("smart")
+            # Playback, timestamps, artwork and song metadata can change independently.
+            stable = {
+                k: row.get(k) for k in ("ratingKey", "guid", "title", "playlistType", "smart")
+            }
+            result.append(
+                PlaylistIdentity(
+                    key,
+                    title,
+                    row.get("playlistType") == "audio"
+                    and (smart is False or _text(smart) in {"0", "false"}),
+                    _optional_integer(row.get("leafCount")),
+                    hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest(),
+                    hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest(),
+                )
+            )
+        return tuple(result)
+
     def playlist_exists(self, playlist_rating_key: str) -> bool:
         """Verify a playlist's presence across types when reconciling an exact deletion."""
         key = _safe_identifier(playlist_rating_key, "playlist rating key")
-        rows = _complete_playlist_metadata(self._container("/playlists"))
+        container = self._container("/playlists")
+        rows = _complete_playlist_metadata(container)
+        if (
+            _optional_integer(container.get("offset", 0)) != 0
+            or not ({"totalSize", "size"} & container.keys())
+            or len({_text(row["ratingKey"]) for row in rows}) != len(rows)
+        ):
+            raise PlexIntegrationError("Plex returned an incomplete playlist response.")
         return any(_text(row["ratingKey"]) == key for row in rows)
+
+    def playlist_gone(self, playlist_rating_key: str) -> bool:
+        """Without an acknowledged delete, require direct and inventory proof."""
+        key = _safe_identifier(playlist_rating_key, "playlist rating key")
+        try:
+            direct = self._container(f"/playlists/{key}")
+        except PlexNotFoundError:
+            pass
+        else:
+            if (
+                _optional_integer(direct.get("size")) != 0
+                or _optional_integer(direct.get("totalSize", 0)) != 0
+                or _optional_integer(direct.get("offset", 0)) != 0
+                or direct.get("Metadata", []) != []
+                or any(isinstance(value, (list, dict)) and value for value in direct.values())
+            ):
+                return False
+        return not self.playlist_exists(key)
 
     def create_static_audio_playlist(self, title: str) -> PlexPlaylist:
         """Create one empty static audio playlist and require its returned identity."""
-        if not title.strip() or len(title) > 120 or any(ord(character) < 32 for character in title):
+        if not title.strip() or len(title) > 120 or contains_playlist_control(title):
             raise ValueError("A Plex playlist title must have 1 to 120 printable characters.")
         query = urlencode({"type": "audio", "title": title, "smart": 0})
         payload = self._request("POST", f"/playlists?{query}")
@@ -3062,6 +3183,52 @@ class PlexClient:
         key = _safe_identifier(playlist_rating_key, "playlist rating key")
         self._command("DELETE", f"/playlists/{key}")
 
+    def _playlist_window(
+        self, key: str, offset: int, limit: int
+    ) -> tuple[tuple[PlexPlaylistItem, ...], int | None]:
+        container = self._container(
+            f"/playlists/{key}/items",
+            request_headers={
+                "X-Plex-Container-Start": str(offset),
+                "X-Plex-Container-Size": str(limit),
+            },
+        )
+        metadata = container.get("Metadata", [])
+        if not isinstance(metadata, list):
+            raise PlexIntegrationError("Plex returned an invalid playlist item response.")
+        if "offset" in container and _optional_integer(container["offset"]) != offset:
+            raise PlexIntegrationError("Plex returned another part of the playlist order.")
+        if "size" in container and _optional_integer(container["size"]) != len(metadata):
+            raise PlexIntegrationError("Plex returned an incomplete playlist item page.")
+        total = _optional_integer(container.get("totalSize"))
+        if "totalSize" in container and (total is None or total < 0):
+            raise PlexIntegrationError("Plex returned an invalid playlist item count.")
+        items = []
+        for item in metadata:
+            entry = _parse_playlist_item(item) if isinstance(item, dict) else None
+            if entry is None:
+                raise PlexIntegrationError(
+                    "Plex returned a playlist entry without its entry id or item."
+                )
+            items.append(entry)
+        return tuple(items), total
+
+    def playlist_item_page(
+        self, playlist_rating_key: str, *, offset: int, limit: int
+    ) -> tuple[PlexPlaylistItem, ...]:
+        """Read just the appended tail. The writer independently checks the playlist count."""
+        key = _safe_identifier(playlist_rating_key, "playlist rating key")
+        if not 1 <= limit <= PLAYLIST_APPEND_PAGE or not 0 <= offset <= _MAX_PLAYLIST_ITEMS - limit:
+            raise ValueError("Choose a bounded playlist page.")
+        rows, total = self._playlist_window(key, offset, limit)
+        if (
+            len(rows) > limit
+            or (total is not None and offset + len(rows) != total)
+            or len({item.playlist_item_id for item in rows}) != len(rows)
+        ):
+            raise PlexIntegrationError("Plex did not verify the appended playlist entries.")
+        return rows
+
     def list_playlist_items(self, playlist_rating_key: str) -> tuple[PlexPlaylistItem, ...]:
         """Every entry of one playlist in order (0.7.45), read in bounded pages; fail closed."""
 
@@ -3071,32 +3238,13 @@ class PlexClient:
         offset = 0
         declared_total = None
         while offset < _MAX_PLAYLIST_ITEMS:
-            container = self._container(
-                f"/playlists/{key}/items",
-                request_headers={
-                    "X-Plex-Container-Start": str(offset),
-                    "X-Plex-Container-Size": str(_PLAYLIST_PAGE_SIZE),
-                },
-            )
-            metadata = container.get("Metadata", [])
-            if not isinstance(metadata, list):
-                raise PlexIntegrationError("Plex returned an invalid playlist item response.")
-            if "size" in container and _optional_integer(container["size"]) != len(metadata):
-                raise PlexIntegrationError("Plex returned an incomplete playlist item page.")
-            for item in metadata:
-                entry = _parse_playlist_item(item) if isinstance(item, dict) else None
-                if entry is None:
-                    raise PlexIntegrationError(
-                        "Plex returned a playlist entry without its entry id or item."
-                    )
+            rows, total = self._playlist_window(key, offset, _PLAYLIST_PAGE_SIZE)
+            for entry in rows:
                 if entry.playlist_item_id in seen:
                     raise PlexIntegrationError("Plex repeated a paginated playlist response.")
                 seen.add(entry.playlist_item_id)
                 items.append(entry)
-            offset += len(metadata)
-            total = _optional_integer(container.get("totalSize"))
-            if "totalSize" in container and (total is None or total < 0):
-                raise PlexIntegrationError("Plex returned an invalid playlist item count.")
+            offset += len(rows)
             if total is not None:
                 if declared_total is not None and declared_total != total:
                     raise PlexIntegrationError("The playlist item count changed during paging.")
@@ -3104,9 +3252,9 @@ class PlexClient:
             if declared_total is not None:
                 if offset == declared_total:
                     return tuple(items)
-                if offset > declared_total or not metadata:
+                if offset > declared_total or not rows:
                     raise PlexIntegrationError("Plex returned an incomplete playlist order.")
-            elif len(metadata) < _PLAYLIST_PAGE_SIZE:
+            elif len(rows) < _PLAYLIST_PAGE_SIZE:
                 return tuple(items)
         raise PlexIntegrationError("The playlist exceeded the bounded entry count.")
 
@@ -3119,6 +3267,21 @@ class PlexClient:
         item = _safe_identifier(rating_key, "rating key")
         server = _safe_identifier(machine_identifier, "machine identifier")
         uri = f"server://{server}/com.plexapp.plugins.library/library/metadata/{item}"
+        self._command("PUT", f"/playlists/{key}/items?{urlencode({'uri': uri})}")
+
+    def add_playlist_items(
+        self, playlist_rating_key: str, rating_keys: tuple[str, ...], *, machine_identifier: str
+    ) -> None:
+        """Append one bounded, ordered page to a new static playlist."""
+        key = _safe_identifier(playlist_rating_key, "playlist rating key")
+        server = _safe_identifier(machine_identifier, "machine identifier")
+        if (
+            not 1 <= len(rating_keys) <= PLAYLIST_APPEND_PAGE
+            or len(set(rating_keys)) != len(rating_keys)
+            or any(not re.fullmatch(r"[1-9][0-9]{0,19}", item) for item in rating_keys)
+        ):
+            raise ValueError("Plex needs a page of distinct, numeric song IDs.")
+        uri = f"server://{server}/{_LIBRARY_IDENTIFIER}/library/metadata/{','.join(rating_keys)}"
         self._command("PUT", f"/playlists/{key}/items?{urlencode({'uri': uri})}")
 
     def move_playlist_item(
@@ -3877,6 +4040,11 @@ def normalize_plex_path(value: str) -> str:
 
 def _plex_path_key(value: str) -> str:
     return _normalize_plex_path(value).casefold()
+
+
+def plex_path_spelling(value: str) -> tuple[str, ...]:
+    """Keep literal Unicode and case when comparing QNAP volume aliases."""
+    return _qnap_alias_parts(PurePosixPath(value.replace("\\", "/")).parts)
 
 
 def plex_path_match_key(value: str) -> tuple[str, ...]:

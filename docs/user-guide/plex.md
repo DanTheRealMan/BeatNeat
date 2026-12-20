@@ -35,6 +35,61 @@ assigns new entry IDs to the entries it restores. If Plex has been updated, run 
 restoration** for its current version before choosing **Restore repeats**. Audit, preview,
 receipt history and Undo remain available when the removal setting is off.
 
+## Make a Plex playlist from an M3U file
+
+1. Open **Tools > Plex > Plex playlists**. Choose **Source > From M3U file** and
+   **Open an M3U file…**, or drop one local `.m3u` or `.m3u8` file on the page.
+2. Use the file name or enter a new name. Choose **Preview**. If Plex already has a
+   playlist with that name, even a smart playlist, use the suggested name or choose
+   another and preview again.
+3. Check the song order. BeatNeat keeps the first occurrence of each song and selects
+   the first skipped line. Select a line to see how BeatNeat found it or why it was
+   left out. **Show only skipped lines** includes repeats. A repeat tells you which
+   line was kept.
+4. For **Not in Plex yet**, wait for Plex to finish scanning the song and preview
+   again. For a missing file, check its path. If you want to go ahead without those
+   songs, tick **Create it with the … songs that were found**. This choice starts off.
+5. Choose **Create playlist…**. Check the name, song count and every line left out,
+   then confirm once. Find the new playlist in Plex. Your file, music and other
+   playlists stay unchanged. If another playlist took the same name during
+   creation, BeatNeat tells you. Undo still acts only on the one it created.
+
+BeatNeat looks for an exact file path or follows a relative path from the playlist's
+folder. It can follow a move recorded in Library when only one song fits and the old
+path has not been reused. A song has to be in the music folder shared with Plex and
+match a single Plex song by path. BeatNeat checks the exact spelling first. It can
+recognize the same QNAP folder with or without its volume name. A difference in
+capitalization or how accents are stored is fine when only one song fits.
+If both spellings belong to separate songs on disk or in Library, BeatNeat
+leaves the uncertain match out. It treats ß and ss as different letters.
+BeatNeat never guesses from a title or opens a link. If Plex is still adding songs,
+BeatNeat tries the list again twice. If it keeps changing, wait for Plex to finish
+its scan and preview again.
+If a song is missing, preview shows the encoding. M3U8 uses UTF-8. M3U accepts the Windows code
+page and UTF-16 with a byte order mark.
+
+A file can be up to 8 MB with 20,000 song lines. A new playlist can have up to 10,000
+different songs. BeatNeat refuses a larger list without shortening it. A preview lasts
+an hour. Preview again if anything changes.
+
+To remove the playlist, choose the change in **Change history** on the same page and
+choose **Undo change…**. If creation was interrupted, check Plex first. Undo can
+remove a partly built playlist if its name, identity and songs in order still
+match the part BeatNeat sent. Playing songs or correcting their titles is fine.
+If Plex did not confirm which playlist it created, or the playlist has since changed,
+BeatNeat leaves it alone.
+
+If creation stops, check the playlist in Plex before starting another change on
+that server. In **Change history**, select the unfinished change. Choose **Undo
+change…** if you want to remove the new playlist. If you already deleted it in Plex,
+Undo checks that it is gone and closes the change. To keep a playlist as it is,
+including edits you made, choose **Keep the list and close this change** and
+confirm. You cannot undo it here afterwards. This option also works for interrupted
+changes made with a recipe. If you switched music libraries, Undo tells you which
+one to select again. You can still keep an unfinished playlist on the same server.
+If this Plex account can no longer see the playlist, check Plex before you close
+the change. Finish any other open playlist change on that server first.
+
 ## Rule-based Plex playlists
 
 **Tools > Plex > Plex playlists** has five steps from Scope through Undo. You can also choose

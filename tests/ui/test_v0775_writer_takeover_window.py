@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -30,6 +31,12 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 
 from beatneat import APP_NAME
+from beatneat.automation.desktop_server import (
+    DesktopServer,
+    DesktopServerDisconnected,
+    DesktopServerUnavailable,
+    DesktopVersionMismatch,
+)
 from beatneat.automation.drain_client import DrainClient, DrainTarget
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
@@ -344,9 +351,18 @@ def _idle(qtbot: Any, window: MainWindow) -> None:
     _flush(qtbot)
 
 
+def _answered(qtbot: Any, window: MainWindow) -> None:
+    """Supply a verified answer for tests of the subsequent takeover command."""
+    controller = window.writer_lease_controller
+    qtbot.waitUntil(lambda: not controller._tool_server_probe.busy, timeout=_WAIT_MS)
+    controller._show_server_connection(SERVER.holder, True, "")
+    assert window.top_bar.take_over_writing_action.isVisible()
+
+
 def _start(qtbot: Any, window: MainWindow) -> None:
     """Take over writing…: the status read runs, then the (replaced) confirmation."""
 
+    _answered(qtbot, window)
     window.top_bar.take_over_writing_action.trigger()
     assert (
         window.writer_lease_controller._writer_takeover_runner.busy
@@ -381,6 +397,7 @@ def _timed_out(
     window.writer_takeover_access = transport.access(wait_seconds=0)
     _publish(tmp_path)
     _confirm(monkeypatch, "now")
+    _answered(qtbot, window)
     window.take_over_writing()
     _idle(qtbot, window)
     [box] = _notices(window, "writerTakeoverNotice")
@@ -409,8 +426,161 @@ def test_writer_chip_explains_a_quiet_process_until_it_answers(qtbot: Any, tmp_p
     assert writer.state == "read_only"
 
 
+def _writer_actions(window: MainWindow) -> tuple[list[str], list[str], list[str]]:
+    """Use the actual three surfaces, including Settings' wiring."""
+    [notice] = _notices(window, "readOnlyStartupNotice")
+    row = window.settings_controls.writer_handover_row
+    return (
+        [a.text() for a in window.top_bar.writer_menu.actions() if a.isVisible()],
+        [button.text() for button in notice.action_buttons()],
+        [b.text() for b in row.actions.findChildren(QPushButton) if not b.isHidden()],
+    )
+
+
+@pytest.mark.parametrize("where", ["chip", "banner", "settings"])
+def test_check_only_reads_status_then_offers_takeover_in_all_three_places(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    window, writer, lease, _, transport = _window(qtbot, tmp_path)
+    _publish(tmp_path)
+    _no_confirmation(monkeypatch)
+    controller = window.writer_lease_controller
+    qtbot.waitUntil(lambda: not controller._tool_server_probe.busy, timeout=_WAIT_MS)
+    assert _writer_actions(window) == (["Check the server"],) * 3
+    assert "Take over writing" not in window.top_bar.writer_chip.toolTip()
+    transport.status_open.clear()
+    if where == "chip":
+        window.top_bar.check_server_action.trigger()
+    elif where == "banner":
+        _notices(window, "readOnlyStartupNotice")[0].action_buttons()[0].click()
+    else:
+        window.settings_controls.writer_handover_row.check_button.click()
+    try:
+        qtbot.waitUntil(lambda: bool(transport.requests), timeout=_WAIT_MS)
+        assert "Taking over" not in window.top_bar.writer_chip.text()
+        assert not window.top_bar.take_over_writing_action.isVisible()
+    finally:
+        transport.status_open.set()
+    _idle(qtbot, window)
+    assert _writer_actions(window) == (["Take over writing…"],) * 3
+    assert "Take over writing to approve." in controller.review_read_only_hint("approve")
+    assert not controller.tool_server_connected()  # status is not authority to route changes
+    assert transport.requests == [("GET", f"{URL}/v1/status/busy")]
+    assert writer.state == "read_only" and lease.acquire_calls == 0
+    controller._show_server_connection(SERVER.holder, False, "")
+    assert _writer_actions(window) == (["Check the server"],) * 3
+    controller._show_server_connection(SERVER.holder, True, "")
+    assert _writer_actions(window) == (["Take over writing…"],) * 3
+
+
+@pytest.mark.parametrize(
+    ("refusal", "expected"),
+    [
+        (DesktopVersionMismatch, "Take over writing…"),
+        (None, "Take over writing…"),
+        (DesktopServerUnavailable, "Take over writing…"),
+        (DesktopServerDisconnected, "Check the server"),
+    ],
+    ids=("different-version", "queries-only", "no-connection-file", "no-reply"),
+)
+def test_automatic_tool_refusal_after_a_successful_manual_check(
+    qtbot: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    refusal: type[DesktopServerUnavailable] | None,
+    expected: str,
+) -> None:
+    window, writer, lease, _, transport = _window(qtbot, tmp_path)
+    controller = window.writer_lease_controller
+    qtbot.waitUntil(lambda: not controller._tool_server_probe.busy, timeout=_WAIT_MS)
+    _publish(tmp_path)
+    _no_confirmation(monkeypatch)
+    window.top_bar.check_server_action.trigger()
+    _idle(qtbot, window)
+    assert _writer_actions(window) == (["Take over writing…"],) * 3
+
+    def refused(*_args: object, **_kwargs: object) -> object:
+        if refusal is None:
+            return SimpleNamespace(
+                write_refusal="Different version", review_request_blocker=lambda: None
+            )
+        raise refusal("The tool connection is unavailable.")
+
+    monkeypatch.setattr(DesktopServer, "connect", staticmethod(refused))
+    if refusal is None:
+        assert controller.connect_tool_server(expected_holder=SERVER) is not None
+    else:
+        with pytest.raises(refusal):
+            controller.connect_tool_server(expected_holder=SERVER)
+    assert _writer_actions(window) == ([expected],) * 3
+    assert not controller.tool_server_connected()
+    assert writer.state == "read_only" and not lease.acquire_calls and not transport.drains()
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+def test_newer_failed_status_read_retracts_an_earlier_offer(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, automatic: bool
+) -> None:
+    window, writer, lease, _, transport = _window(qtbot, tmp_path)
+    _publish(tmp_path)
+    _no_confirmation(monkeypatch)
+    if automatic:
+        _answered(qtbot, window)
+    else:
+        window.top_bar.check_server_action.trigger()
+        _idle(qtbot, window)
+    assert _writer_actions(window) == (["Take over writing…"],) * 3
+    transport.busy_error = urllib.error.URLError("unreachable")
+    window.top_bar.take_over_writing_action.trigger()
+    _idle(qtbot, window)
+    assert _writer_actions(window) == (["Check the server"],) * 3
+    assert "Take over writing" not in window.top_bar.writer_chip.toolTip()
+    assert writer.state == "read_only" and not lease.acquire_calls and not transport.drains()
+    window.writer_lease_controller._show_server_connection(SERVER.holder, True, "")
+    assert _writer_actions(window) == (["Take over writing…"],) * 3
+
+
+def test_failed_or_stale_manual_check_never_offers_takeover(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, _, lease, _, transport = _window(qtbot, tmp_path)
+    _publish(tmp_path)
+    _no_confirmation(monkeypatch)
+    transport.pid += 1
+    window.top_bar.check_server_action.trigger()
+    _idle(qtbot, window)
+    assert _writer_actions(window) == (["Check the server"],) * 3
+    assert "keep reading" in window.status_label.text()
+    transport.status_open.clear()
+    window.top_bar.check_server_action.trigger()
+    try:
+        qtbot.waitUntil(lambda: len(transport.requests) == 2, timeout=_WAIT_MS)
+        window.status_label.setText("Later job")
+        # A new notice can have the very same words. Its ownership must survive.
+        window.status_label.setText("Checking the server…")
+    finally:
+        transport.status_open.set()
+    _idle(qtbot, window)
+    assert window.status_label.text() == "Checking the server…"
+    transport.pid = SERVER_PID
+    transport.status_open.clear()
+    window.top_bar.check_server_action.trigger()
+    try:
+        qtbot.waitUntil(lambda: len(transport.requests) == 3, timeout=_WAIT_MS)
+        lease.other_holder_record = replace(SERVER, holder=f"{HOST}:{SERVER_PID}:replacement")
+        window.writer_lease_controller.show_database_writer_state()
+        window.status_label.setText("New work")
+    finally:
+        transport.status_open.set()
+    _idle(qtbot, window)
+    assert _writer_actions(window) == (["Check the server"],) * 3
+    assert window.status_label.text() == "New work"
+    assert transport.drains() == 0 and lease.acquire_calls == 0
+
+
 def test_the_read_only_chip_offers_take_over_writing(qtbot: Any, tmp_path: Path) -> None:
     window, *_rest = _window(qtbot, tmp_path)
+    _answered(qtbot, window)
     bar = window.top_bar
 
     assert not bar.writer_chip.isHidden() and bar.writer_chip.text() == "Read-only"
@@ -581,6 +751,7 @@ def test_stopping_while_the_status_is_read_opens_no_confirmation(
     _no_confirmation(monkeypatch)
     transport.status_open.clear()
 
+    _answered(qtbot, window)
     window.top_bar.take_over_writing_action.trigger()
     window.top_bar.stop_takeover_action.trigger()
     transport.status_open.set()
@@ -737,26 +908,34 @@ def test_a_desktop_or_mcp_holder_is_explained_and_nothing_is_offered(
     _publish(tmp_path, pid=5151)
     _no_confirmation(monkeypatch)
 
-    window.top_bar.take_over_writing_action.trigger()
+    assert _writer_actions(window) == ([], [], [])
+    assert window.top_bar.writer_chip.menu() is None
+    window.top_bar.writer_chip.click()
     _flush(qtbot)
 
-    # The answer to the click is a box, as before (only work's outcomes are banners).
     [box] = _notices(window, "writerTakeoverNotice")
     assert isinstance(box, QMessageBox)
     assert box.icon() == QMessageBox.Icon.Information
-    assert holder.describe() in box.text() and "asks nothing" in box.text()
+    expected = (
+        "Close the other window or work there."
+        if kind == DESKTOP_WRITER_KIND
+        else "Close the AI app that started it, or keep reading here."
+    )
+    assert expected in box.text()
+    assert expected in window.top_bar.writer_chip.toolTip()
+    assert expected in window.settings_controls.writer_handover_row.status.text()
     assert box.standardButtons() == QMessageBox.StandardButton.Ok
     assert _cancel_button(box) is None
     assert not window.writer_lease_controller._writer_takeover_runner.busy
     assert transport.requests == [] and lease.acquire_calls == 0
     assert writer.state == "read_only"
-    assert window.status_label.text().startswith("Take over writing is not available")
+    assert "Take over writing" not in box.text()
 
     # The read-only banner explains the same and has no take-over button.
     window.show_read_only_notice()
     [notice] = _notices(window, "readOnlyStartupNotice")
     assert isinstance(notice, Banner)
-    assert "asks nothing" in notice.text()
+    assert expected in notice.text()
     assert notice.findChild(QPushButton, "readOnlyTakeOverButton") is None
 
 
@@ -766,14 +945,16 @@ def test_the_startup_notice_offers_take_over_writing(
     window, writer, _lease, _threads, transport = _window(qtbot, tmp_path)
     _publish(tmp_path)
     checks = _confirm(monkeypatch, None)
-
+    _answered(qtbot, window)
     window.show_read_only_notice()
 
     [notice] = _notices(window, "readOnlyStartupNotice")
     assert isinstance(notice, Banner)  # 0.8.15: the read-only banner
     # 0.8.x (unreleased; part Y): who is writing, in plain words; the process number and the
     # holder id with the computer name stay in the details.
-    assert notice.title() == "Read-only: the automation server on this computer is writing"
+    from beatneat.automation.desktop_server import SERVER_MODE_LABEL
+
+    assert notice.title() == SERVER_MODE_LABEL
     assert SERVER.describe() not in notice.title()
     assert SERVER.describe() in notice.text()
     button = notice.findChild(QPushButton, "readOnlyTakeOverButton")

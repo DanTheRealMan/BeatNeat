@@ -282,6 +282,7 @@ def eta_words(seconds: float | None, now: datetime | None = None) -> str:
 def _unit(unit: str) -> str:
     names = {
         "files": msg.HOME_FILES,
+        "backup folders": msg.RECOVERY_BACKUP_FOLDERS,
         "items": msg.HOME_ITEMS,
         "tracks": msg.HOME_TRACKS,
         "changes": msg.HOME_CHANGES,

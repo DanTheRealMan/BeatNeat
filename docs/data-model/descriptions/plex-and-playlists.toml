@@ -413,6 +413,33 @@ track_ids = "The ordered Library tracks, by their inventory row ids, at most 500
 playlist_key = "The Plex rating key of the playlist the recipe last built or refreshed; empty before its first apply."
 file_path = "Optional absolute M3U destination within the mapped Navidrome library. Omitted in Plex recipes."
 
+[tables.plex_m3u_previews]
+purpose = "A short-lived preview of a new Plex playlist from a file, or a separate confirmation to keep an unfinished playlist."
+details = [
+    "A new preview of the same file replaces the earlier one. Reading another page leaves the preview unchanged.",
+    "The first journal entry and the removal of the confirmation happen together. The playlist journal keeps the evidence for Undo.",
+    "Keeping an unfinished Plex playlist closes that change and consumes its confirmation together. This confirmation cannot authorize creation or removal.",
+]
+written_by = ["playlists"]
+read_by = ["playlists"]
+retention = "Valid for one hour. Removed on use or replacement. A new preview clears expired rows."
+
+[tables.plex_m3u_previews.columns]
+source_key = "Digest of the normalized absolute path, or a separate digest for keeping one unfinished change."
+preview_id = "A random identifier and the digest of the exact preview. Only a ready preview can be confirmed."
+expires_at = "When the preview expires, in whole seconds since 1 January 1970 (UTC)."
+report_document = "The checked file, server and Library evidence, chosen name, options, line order and omissions, or an unfinished change and its latest journal event."
+
+[tables.plex_m3u_previews.documents.report_document]
+action = "Present only when keeping a playlist."
+change_id = "The exact unfinished change to close."
+event = "Latest journal event index when asking whether to keep this playlist."
+name = "Name for the new playlist."
+path = "The local file read during the preview."
+entries = "Every song line, in order, including its outcome."
+status = "Whether this preview is ready to confirm."
+basis = "Digest of the file, server, Library and song matches."
+
 [tables.plex_playlist_previews]
 purpose = """
 The pending confirmation of each recipe's latest preview. A preview of an apply or of a delete issues a confirmation id; the action is allowed only with that exact id, while the recipe is unchanged and before the id expires.
@@ -463,10 +490,11 @@ size_bytes = "Exact size of the proposed M3U file."
 
 [tables.plex_playlist_recipe_events]
 purpose = """
-The journal of playlist changes made from recipes. One entry is one apply of a recipe to one Plex server: creating the playlist when needed, then putting its tracks in the planned order. Its Undo restores the order the playlist had, or removes a playlist the apply created.
+The journal of Plex playlist changes from recipes and M3U files. Each entry records a single confirmed change on one server. Undo restores the previous order or removes the new playlist if it is still unchanged.
 """
 details = [
     "An entry starts with `STARTED` (the order before and the planned order), then `CREATED` for a new playlist, `EDIT_STEP` for each change and `EDITED` when done, or `ABANDONED`.",
+    "An M3U import records the plan digest, every skipped line, the intended pages and the last verified playlist identity and order. Each event stays below the 65,536-byte limit.",
     "An Undo adds `UNDO_STARTED`, `UNDO_STEP` and `UNDONE`.",
     "Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.",
 ]
@@ -476,7 +504,7 @@ retention = "Kept for good: the journal is append-only."
 
 [tables.plex_playlist_recipe_events.columns]
 sequence = "The event's number across the whole journal, in the order events were written."
-edit_id = "The entry: one apply of one recipe, 32 hexadecimal characters, taken from the preview's confirmation id."
+edit_id = "The 32 hexadecimal characters from the confirmation ID identifying this playlist change."
 event_index = "The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps."
 event_type = "What happened at this step. `CREATED`: a new playlist was made. `EDIT_STEP`: one change to the playlist. `EDITED`: the playlist holds the planned order. `ABANDONED`: the change stopped. `UNDO_STARTED`, `UNDO_STEP` and `UNDONE` record an Undo."
 run_id = "Always the same as `edit_id`: each apply is its own batch."
@@ -487,6 +515,12 @@ occurred_at = "When the event was written, as UTC date and time text, for exampl
 [tables.plex_playlist_recipe_events.documents.payload_document]
 message = "A one-line account of the event, at most 4,096 characters."
 "details.recipe_id" = "The recipe applied."
+"details.source" = "The value m3u for a playlist created from a file."
+"details.omissions" = "Skipped file lines with their paths, outcomes and reasons, in bounded groups."
+"details.adding" = "The Plex song keys in the next page, recorded before sending it."
+"details.stable" = "Digest of playlist identity fields that stay unchanged during additions."
+"details.metadata" = "Digest of the full playlist metadata read from Plex."
+"details.order" = "Digest of the verified ordered items, including their IDs and file paths."
 "details.playlist_key" = "The playlist's Plex rating key; empty on `STARTED` when the playlist is new."
 "details.title" = "The playlist's title."
 "details.before_order" = "The playlist's tracks before the change, as Plex rating keys in order."

@@ -41,7 +41,7 @@ if TYPE_CHECKING:
 
 _ACTIVE = frozenset({"queued", "running"})
 _POLL = "poll"
-WRITER_REQUIRED = read_only_reason("run this job", holder="another BeatNeat process")
+WRITER_REQUIRED = read_only_reason("run this job")
 
 type Backend = AutomationService | DesktopServer
 type ServiceFactory = Callable[[], AutomationService]

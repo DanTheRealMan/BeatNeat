@@ -9,7 +9,14 @@ from threading import Event
 from typing import Any, cast
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QPalette, QResizeEvent, QStandardItemModel
+from PySide6.QtGui import (
+    QColor,
+    QDragEnterEvent,
+    QDropEvent,
+    QPalette,
+    QResizeEvent,
+    QStandardItemModel,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QBoxLayout,
@@ -26,6 +33,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -53,12 +61,14 @@ from beatneat.ui.action_availability import report_blocker, set_action_blocker, 
 from beatneat.ui.action_icons import action_icon, set_action_icon, state_glyph_pixmap
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
+from beatneat.ui.m3u_playlist_panel import M3uPanel, m3u_confirmation, skipped_lines
 from beatneat.ui.playlist_metadata_editor import PlaylistMetadataEditor, field_label
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.setting_info import INFO_BUTTON_SIZE
 from beatneat.ui.table_fit import TableFit, fit_table
 from beatneat.ui.table_widgets import remember_table_layout
 from beatneat.ui.theme import THEME_TOKENS
+from beatneat.ui.theme_restyle import repolish
 from beatneat.ui.tool_run import STEP_APPLY, STEP_AUDIT, STEP_PREVIEW, STEP_REVIEW, STEP_UNDO
 from beatneat.ui.tool_server_service import ToolServerService, ToolService
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
@@ -66,6 +76,8 @@ from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, con
 type Document = dict[str, Any]
 
 _OPERATIONS = "plex.playlists.recipes."
+_M3U = "plex.playlists.m3u."
+_M3U_SOURCE = "m3u"
 _FILE_TARGET = "file"
 _TAG_READ = "plex.playlists.tags.read"
 _RECIPE_JOB_LABELS = {
@@ -280,6 +292,7 @@ class PlexPlaylistsDialog(QDialog):
         recipe_heading.setProperty("typeStyle", "heading")
         form.addRow(recipe_heading)
         form.addRow(recipe_controls)
+        self._recipe_rows = recipe_heading, recipe_controls
         self.name = self._text_field(form, words.RECIPE_EDITOR_NAME())
         self.target = QComboBox(self)
         self.target.setAccessibleName(words.RECIPE_EDITOR_DESTINATION())
@@ -299,14 +312,21 @@ class PlexPlaylistsDialog(QDialog):
         self.source.setAccessibleName(words.RECIPE_EDITOR_SOURCE())
         self.source.addItem(words.RECIPE_EDITOR_RULES_SOURCE(), "rules")
         self.source.addItem(words.RECIPE_EDITOR_APPROVED(), "selection")
+        self.source.addItem(words.M3U_FROM(), _M3U_SOURCE)
         self.source.currentIndexChanged.connect(self._edited)
-        form.addRow(words.RECIPE_EDITOR_TRACKS(), self.source)
+        form.addRow(words.M3U_SOURCE(), self.source)
+        self._m3u: M3uPanel | None = None
+        self.setAcceptDrops(True)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
+        self._open_m3u = self.addAction(words.M3U_OPEN())
+        self._open_m3u.triggered.connect(self._choose_m3u)
         self.selection_count = self._label("")
         form.addRow("", self.selection_count)
         self.source_filter_label = self._label("")
         self.source_filter_label.setAccessibleName(words.RECIPE_EDITOR_FILTER())
         form.addRow(self.source_filter_label)
         divider = QFrame(self)
+        self._divider = divider
         divider.setFrameShape(QFrame.Shape.HLine)
         form.addRow(divider)
         self.rules_heading = self._label(words.RECIPE_EDITOR_RULES())
@@ -422,6 +442,7 @@ class PlexPlaylistsDialog(QDialog):
         self.metadata_rules.changed.connect(self._edited)
         rules.addRow(self.metadata_rules)
         editor_scroll = QScrollArea(self)
+        self._editor_scroll = editor_scroll
         editor_scroll.setAccessibleName(words.RECIPE_EDITOR_EDITOR())
         editor_scroll.setFrameShape(QFrame.Shape.NoFrame)
         editor_scroll.setWidgetResizable(True)
@@ -430,6 +451,7 @@ class PlexPlaylistsDialog(QDialog):
         editor_scroll.setMinimumWidth(self.editor.minimumWidth() + scrollbar_width)
         editor_scroll.setMaximumWidth(self.editor.maximumWidth() + scrollbar_width)
         editor_scroll.setWidget(self.editor)
+        editor_scroll.verticalScrollBar().rangeChanged.connect(self._editor_width)
         content.addWidget(editor_scroll)
 
         comparison = QVBoxLayout()
@@ -464,6 +486,9 @@ class PlexPlaylistsDialog(QDialog):
         comparison.addLayout(tables, 1)
         history = QHBoxLayout()
         self.changes = QComboBox(self)
+        self.changes.setMinimumWidth(112)
+        self.changes.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.changes.currentTextChanged.connect(self.changes.setToolTip)
         self.changes.setAccessibleName(words.RECIPE_EDITOR_PLAYLIST_HISTORY())
         self.changes.setPlaceholderText(words.RECIPE_EDITOR_NO_UNDO())
         self.changes.currentIndexChanged.connect(self._controls)
@@ -471,6 +496,11 @@ class PlexPlaylistsDialog(QDialog):
         history.addWidget(self.changes, 1)
         self.undo_button = self._button(history, words.RECIPE_EDITOR_UNDO_PROMPT(), self._undo)
         comparison.addLayout(history)
+        self.keep_button = QPushButton(words.M3U_KEEP(), self, autoDefault=False)
+        self.keep_button.setMinimumHeight(24)
+        self.keep_button.clicked.connect(self._keep)
+        self.keep_button.hide()
+        comparison.addWidget(self.keep_button, 0, Qt.AlignmentFlag.AlignRight)
         content.addLayout(comparison, 1)
 
         self.status = _PlaylistStatus(self)
@@ -502,6 +532,10 @@ class PlexPlaylistsDialog(QDialog):
         self.preview_button = self._button(
             actions, words.RECIPE_EDITOR_PREVIEW(), self._make_preview
         )
+        self.create_reason = self._label("")
+        self.create_reason.setMinimumWidth(310)
+        self.create_reason.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        actions.addWidget(self.create_reason)
         self.apply_button = self._button(actions, words.RECIPE_EDITOR_APPLY_PROMPT(), self._apply)
         self.preview_button.setProperty("kind", "primary")
         self.apply_button.setProperty("kind", "write")
@@ -762,6 +796,10 @@ class PlexPlaylistsDialog(QDialog):
             ):
                 with using_catalog(catalog):
                     args["recipe"]["track_ids"] = _selected_ids(service, paths)
+            if phase == "m3u_review":
+                with using_catalog(catalog):
+                    lines = skipped_lines(service, args, is_cancelled=closing.is_set)
+                    return service, {"preview": args, "spec": m3u_confirmation(args, lines)}
             if recipe_job and isinstance(service, ToolServerService):
                 try:
                     answer = service.follow_playlist_recipe(
@@ -776,6 +814,15 @@ class PlexPlaylistsDialog(QDialog):
                     answer = {"unconfirmed": str(error)}
             else:
                 answer = service.invoke(operation, args)
+            if operation == _M3U + "preview" and "path" in args and answer.get("first_skipped"):
+                # On a fresh preview, open the first page that needs attention. A deliberate
+                # request for the first page must still show the beginning of the file.
+                first, size = answer["first_skipped"], answer["limit"]
+                if first >= size:
+                    answer = service.invoke(
+                        operation,
+                        {"preview_id": answer["preview_id"], "offset": first // size * size},
+                    )
             if phase == "list" and show_selection:
                 with using_catalog(catalog):
                     answer["selection_tracks"] = _selected_tracks(service, paths)
@@ -900,6 +947,8 @@ class PlexPlaylistsDialog(QDialog):
 
     def _clear_preview(self) -> None:
         self._preview = {}
+        if self._m3u is not None:
+            self._m3u.clear()
         self.before.setRowCount(0)
         self.after.setRowCount(0)
         self._layout_orders()
@@ -1032,7 +1081,66 @@ class PlexPlaylistsDialog(QDialog):
             },
         )
 
+    @property
+    def _from_m3u(self) -> bool:
+        return bool(self.source.currentData() == _M3U_SOURCE)
+
+    @property
+    def m3u(self) -> M3uPanel:
+        """Build these controls only when the person first chooses the file source."""
+        if self._m3u is None:
+            panel = self._m3u = M3uPanel(self)
+            row, _ = cast(
+                tuple[int, QFormLayout.ItemRole], self._form.getWidgetPosition(self.source)
+            )
+            self._form.insertRow(row + 1, panel.editor)
+            self._tables.addWidget(panel.review, 1)
+            panel.edited.connect(self._edited)
+            panel.requested.connect(self._m3u_preview)
+        return self._m3u
+
+    def _choose_m3u(self) -> None:
+        if self.available:
+            self.source.setCurrentIndex(self.source.findData("m3u"))
+            self.m3u.choose_file()
+
+    def _dropped_playlist(self, event: QDropEvent) -> Path | None:
+        urls = event.mimeData().urls()
+        if not self.available or len(urls) != 1 or not urls[0].isLocalFile() or urls[0].host():
+            return None
+        source = Path(urls[0].toLocalFile())
+        return (
+            source
+            if source.is_absolute() and source.suffix.casefold() in {".m3u", ".m3u8"}
+            else None
+        )
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if self._dropped_playlist(event):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        if source := self._dropped_playlist(event):
+            self.source.setCurrentIndex(self.source.findData("m3u"))
+            self.m3u.choose(source)
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+
+    def _m3u_preview(self, offset: int) -> None:
+        if not self._from_m3u or not self.available:
+            return
+        self._preview = {}
+        if reason := self._blocker():
+            self.status.setText(reason)
+            self._controls()
+            return
+        self.status.clear()
+        self._invoke("preview", _M3U + "preview", self.m3u.arguments(offset))
+
     def _make_preview(self) -> None:
+        if self._from_m3u:
+            self._m3u_preview(-1)
+            return
         if report_blocker(self._playlist_busy_reason(), self.status.setText):
             return
         if reason := self._blocker():
@@ -1084,6 +1192,13 @@ class PlexPlaylistsDialog(QDialog):
         preview = self._preview
         if not preview.get("confirmation_id"):
             self.status.setText(words.RECIPE_EDITOR_PREVIEW_ORDER())
+            return
+        if self._from_m3u:
+            skipped = [row for row in preview["entries"] if row["position"] is None]
+            if len(skipped) == preview["missing"] + preview["repeats"]:
+                self._confirm_m3u(preview, m3u_confirmation(preview, skipped))
+            else:
+                self._invoke("m3u_review", _M3U + "preview", preview)
             return
         recipe = self.recipe.currentData()
         before, after = preview["before"], preview["after"]
@@ -1148,6 +1263,72 @@ class PlexPlaylistsDialog(QDialog):
                 },
             )
 
+    def _confirm_m3u(self, preview: Document, spec: WriteConfirmationSpec) -> None:
+        if self._preview is not preview or not self._from_m3u or not self.available:
+            self.status.setText(words.RECIPE_EDITOR_CHANGED())
+            return
+        if not self._confirm(self, spec):
+            return
+        if self._preview is not preview or not self.available:
+            self.status.setText(words.RECIPE_EDITOR_CHANGED())
+            return
+        if reason := self._blocker():
+            self.status.setText(reason)
+            return
+        self.status.setText(words.M3U_WRITING())
+        self._invoke("execute", _M3U + "execute", {"confirmation_id": preview["confirmation_id"]})
+
+    def _keep(self) -> None:
+        item = self.changes.currentData()
+        if (
+            not item
+            or "keep" not in item.get("recovery", ())
+            or report_blocker(
+                self._playlist_busy_reason() or self._blocker() or "", self.status.setText
+            )
+        ):
+            return
+        operation = _M3U if item["started"].get("source") == "m3u" else _OPERATIONS
+        self._invoke("undo", operation + "undo", {"change_id": item["id"], "mode": "preview_keep"})
+
+    def _confirm_keep(self, result: Document) -> None:
+        item = self.changes.currentData()
+        if not item or item["id"] != result["change_id"] or "keep" not in item.get("recovery", ()):
+            self.status.setText(words.RECIPE_EDITOR_OTHER_CHANGE())
+            return
+        if not self._confirm(
+            self,
+            WriteConfirmationSpec(
+                title=words.M3U_KEEP(),
+                summary=words.M3U_KEEP_WARNING(),
+                scope=item["started"]["title"],
+                rows=(),
+                steps=(words.M3U_KEPT(),),
+                show_details=True,
+                kind="change",
+                eyebrow=words.M3U_CLOSE_CHANGE(),
+            ),
+        ):
+            self.status.setText(words.RECIPE_EDITOR_CANCELLED())
+            return
+        if self.changes.currentData() != item:
+            self.status.setText(words.RECIPE_EDITOR_OTHER_CHANGE())
+            return
+        if report_blocker(
+            self._playlist_busy_reason() or self._blocker() or "", self.status.setText
+        ):
+            return
+        operation = _M3U if item["started"].get("source") == "m3u" else _OPERATIONS
+        self._invoke(
+            "undo",
+            operation + "undo",
+            {
+                "change_id": item["id"],
+                "mode": "keep",
+                "confirmation_id": result["confirmation_id"],
+            },
+        )
+
     def _undo(self) -> None:
         if report_blocker(self._playlist_busy_reason(), self.status.setText):
             return
@@ -1159,15 +1340,27 @@ class PlexPlaylistsDialog(QDialog):
             self.status.setText(words.RECIPE_EDITOR_CHOOSE_UNDO())
             return
         file_path = item["started"].get("file_path")
+        m3u = item["started"].get("source") == "m3u"
         if self._confirm(
             self,
             WriteConfirmationSpec(
-                title=words.RECIPE_EDITOR_UNDO_FILE()
+                title=words.M3U_REMOVE()
+                if m3u
+                else words.RECIPE_EDITOR_UNDO_FILE()
                 if file_path
                 else words.RECIPE_EDITOR_UNDO_PLEX(),
                 summary=file_path or item["started"]["title"],
-                rows=(),
-                steps=(words.RECIPE_EDITOR_VERIFY_RESTORE(),),
+                rows=(
+                    ChangeRow(
+                        words.RECIPE_EDITOR_PLAYLIST(),
+                        words.RECIPE_EDITOR_NAME(),
+                        item["started"]["title"],
+                        None,
+                    ),
+                )
+                if m3u
+                else (),
+                steps=(words.M3U_UNDO() if m3u else words.RECIPE_EDITOR_VERIFY_RESTORE(),),
                 confirm_label=words.RECIPE_EDITOR_UNDO(),
                 kind="write" if file_path else "change",
                 eyebrow=words.RECIPE_EDITOR_CHANGES_FILE()
@@ -1183,7 +1376,7 @@ class PlexPlaylistsDialog(QDialog):
             if reason := self._blocker():
                 self.status.setText(reason)
                 return
-            self._invoke("undo", _OPERATIONS + "undo", {"change_id": item["id"]})
+            self._invoke("undo", (_M3U if m3u else _OPERATIONS) + "undo", {"change_id": item["id"]})
 
     def _start_read(self) -> None:
         if report_blocker(self._playlist_busy_reason(), self.status.setText):
@@ -1241,12 +1434,20 @@ class PlexPlaylistsDialog(QDialog):
                 self.status.setText(str(message))
                 self._controls()
                 return
-            if result.get("cancelled"):
+            if result.get("cancelled") or result.get("status") == "cancelled":
                 self.status.setText(words.RECIPE_EDITOR_CANCELLED())
                 self._controls()
                 return
         if phase == "list":
             self._fill_lists(result)
+        elif phase == "undo" and result.get("status") == "confirm_keep":
+            self._confirm_keep(result)
+        elif phase == "m3u_review":
+            self._confirm_m3u(result["preview"], result["spec"])
+        elif phase == "preview" and self._from_m3u:
+            self._preview = result
+            self.m3u.show_preview(result)
+            self.status.clear()
         elif phase == "preview":
             self._show_preview(result)
         elif phase == "delete_preview":
@@ -1274,6 +1475,28 @@ class PlexPlaylistsDialog(QDialog):
                 )
             if result.get("check_new_playlist_in_plex"):
                 message = words.RECIPE_EDITOR_CHECK_NAME()
+            m3u_applied = phase == "execute" and self._from_m3u
+            if m3u_applied:
+                message = (
+                    words.M3U_STOPPED()
+                    if result.get("status") == "interrupted"
+                    else words.M3U_SAME_NAME(name=self._preview["name"])
+                    if result.get("same_name")
+                    else words.M3U_VERIFIED(name=self._preview["name"])
+                )
+            elif result.get("status") == "gone":
+                message = words.M3U_GONE()
+            elif result.get("status") == "kept":
+                message = words.M3U_KEPT()
+            elif (
+                phase == "undo"
+                and (self.changes.currentData() or {}).get("started", {}).get("source") == "m3u"
+            ):
+                message = (
+                    words.RECIPE_EDITOR_CHECK_NAME()
+                    if result.get("status") == "abandoned"
+                    else words.M3U_REMOVED()
+                )
             if phase == "save":
                 self._recipes[result["recipe_id"]] = result
                 self.recipe.blockSignals(True)
@@ -1292,9 +1515,16 @@ class PlexPlaylistsDialog(QDialog):
                 if phase == "execute" and isinstance(change_id, str):
                     title = str(self._preview.get("name") or words.RECIPE_EDITOR_CONFIRMED())
                     item: Document = {"id": change_id, "started": {"title": title}}
+                    if m3u_applied:
+                        item["started"]["source"] = "m3u"
                     if file_path := result.get("file_path"):
                         item["started"]["file_path"] = file_path
-                    self.changes.insertItem(0, f"{title} · {words.RECIPE_EDITOR_APPLIED()}", item)
+                    state = (
+                        words.RECIPE_EDITOR_RECOVER()
+                        if result.get("status") == "interrupted"
+                        else words.RECIPE_EDITOR_APPLIED()
+                    )
+                    self.changes.insertItem(0, f"{title} · {state}", item)
                     self.changes.setCurrentIndex(0)
                 self._clear_preview()
                 self._showing_change = True
@@ -1339,7 +1569,10 @@ class PlexPlaylistsDialog(QDialog):
         self.recipe.setVisible(bool(self._recipes))
         self._updating = False
         showing_change = self._showing_change
+        m3u = self._from_m3u
         self._choose()
+        if m3u:
+            self.source.setCurrentIndex(self.source.findData("m3u"))
         self._showing_change = showing_change
 
     def _show_preview(self, result: Document) -> None:
@@ -1490,8 +1723,19 @@ class PlexPlaylistsDialog(QDialog):
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        self._editor_width()
         if self._preview.get("order_summary") is not None:
             self._orders_timer.start()
+
+    def _editor_width(self) -> None:
+        width = self.editor.maximumWidth()
+        if self._from_m3u:
+            self.m3u.table.set_compact(self.width() < 900)
+            width = min(width, max(self.editor.minimumWidth(), self.width() // 3))
+        bar = self._editor_scroll.verticalScrollBar()
+        self._editor_scroll.setMaximumWidth(
+            width + (bar.sizeHint().width() if bar.maximum() or not self._from_m3u else 0)
+        )
 
     def _show_run(self, result: Document) -> None:
         self._run = result
@@ -1561,7 +1805,19 @@ class PlexPlaylistsDialog(QDialog):
             else:
                 self.status.setText(words.RECIPE_PREVIEW_PENDING(job=self._playlist_busy_task()))
         self.editor.setEnabled(available)
-        self._form.setRowVisible(self.file_target_row, self.target.currentData() == _FILE_TARGET)
+        m3u = self._from_m3u
+        self._editor_width()
+        self._open_m3u.setEnabled(available)
+        if self._m3u is not None:
+            self._m3u.review.setEnabled(available)
+            self._m3u.review.setVisible(m3u)
+            self._form.setRowVisible(self._m3u.editor, m3u)
+        for part in (*self._recipe_rows, self.name, self.target, self._divider):
+            self._form.setRowVisible(part, not m3u)
+        self.recipe.setVisible(not m3u and bool(self._recipes))
+        self._form.setRowVisible(
+            self.file_target_row, not m3u and self.target.currentData() == _FILE_TARGET
+        )
         by_rule = self.source.currentData() == "rules"
         for field in (
             self.rules_heading,
@@ -1574,12 +1830,13 @@ class PlexPlaylistsDialog(QDialog):
         ):
             self._form.setRowVisible(field, by_rule)
         creating = self.target.currentData() is None
-        self._order_cards["after"].setVisible(not creating)
+        self._order_cards["before"].setVisible(not m3u)
+        self._order_cards["after"].setVisible(not creating and not m3u)
         legacy_index = self.create_order.findData("key_and_energy")
         self._create_order_model.item(legacy_index).setEnabled(by_rule)
         if not by_rule and self.create_order.currentIndex() == legacy_index:
             self.create_order.setCurrentIndex(0)
-        field_order = self._show_field_order()
+        field_order = not m3u and self._show_field_order()
         self._form.setRowVisible(self.order_fields, field_order or by_rule)
         self.create_order.setVisible(field_order)
         self.playlist_order.setVisible(not field_order and by_rule)
@@ -1607,23 +1864,43 @@ class PlexPlaylistsDialog(QDialog):
         show_days = by_rule and self.fixed.isChecked()
         self._form.setRowVisible(self.days, show_days)
         self.days.setEnabled(available and show_days)
-        self.selection_count.setVisible(not by_rule)
+        self.selection_count.setVisible(not by_rule and not m3u)
         self.selection_count.setText(
             words.RECIPE_PREVIEW_SELECTED(n=len(self._draft_ids or self._paths))
         )
         reason = self._playlist_busy_reason()
+        self.save_button.setVisible(not m3u)
+        self.apply_button.setText(words.M3U_CREATE() if m3u else words.RECIPE_EDITOR_APPLY_PROMPT())
         set_action_blocker(self.save_button, reason, enabled=bool(self.name.text().strip()))
         set_action_blocker(
             self.delete_recipe_button, reason, enabled=bool(self.recipe.currentData())
         )
         set_action_blocker(
-            self.preview_button, reason, enabled=bool(self.recipe.currentData()) and not self._dirty
+            self.preview_button,
+            reason,
+            enabled=bool(self.m3u.source and self.m3u.name.text().strip())
+            if m3u
+            else bool(self.recipe.currentData()) and not self._dirty,
         )
+        blocked = self.m3u.blocked if m3u and self._preview else ""
+        self.create_reason.setText(blocked)
+        self.create_reason.setVisible(bool(blocked))
         set_action_blocker(
-            self.apply_button, reason, enabled=bool(self._preview.get("confirmation_id"))
+            self.apply_button, reason or blocked, enabled=bool(self._preview.get("confirmation_id"))
         )
+        ready = m3u and self.apply_button.isEnabled()
+        for button, kind in (
+            (self.preview_button, "" if ready else "primary"),
+            (self.apply_button, "primary" if ready else "" if m3u else "write"),
+        ):
+            if button.property("kind") != kind:
+                button.setProperty("kind", kind)
+                repolish(button)
         self.changes.setEnabled(available and self.changes.count() > 0)
         set_action_blocker(self.undo_button, reason, enabled=self.changes.currentIndex() >= 0)
+        can_keep = "keep" in (self.changes.currentData() or {}).get("recovery", ())
+        self.keep_button.setVisible(can_keep)
+        set_action_blocker(self.keep_button, reason, enabled=can_keep)
         self.warning.setVisible(
             bool(self._preview.get("unindexed") or self._preview.get("missing_order_tags"))
         )
@@ -1675,6 +1952,8 @@ class PlexPlaylistsDialog(QDialog):
             return STEP_APPLY
         if phase in {"preview", "delete_preview"} or self._preview:
             return STEP_PREVIEW
+        if self._from_m3u:
+            return STEP_REVIEW if self.m3u.source else STEP_AUDIT
         if self.recipe.currentData() or self.name.text():
             return STEP_REVIEW
         return STEP_AUDIT

@@ -309,6 +309,60 @@ uv run beatneat automation runs wait <run id>
 The run keeps its items and result in the database; `operations.runs.get` pages its items and
 `operations.runs.pause`, `.cancel` and `.resume` control it at safe boundaries.
 
+### Compare files with an earlier record
+
+Use `library.changed_files.preview` to check coverage, the folders available and the likely
+reading time. Omit `folder` for the whole Library. To make a first record, put
+`{"remember":true,"speed":"gentle","hours":6}` in `remember.json`. Leave out `hours` for no
+time limit. For a later comparison use `{}` in `compare.json`.
+
+```powershell
+uv run beatneat automation call library.changed_files.preview
+uv run beatneat automation runs submit library.changed_files.run --input-file remember.json
+```
+
+Follow the run with `operations.runs.get`. Its progress includes file counts, bytes read, speed
+and estimated seconds left. Use `operations.runs.pause` and `operations.runs.resume` for Pause
+and Continue. Continue is always manual, including after a restart or an unresponsive drive.
+If the Library database stays busy after several attempts, the run pauses with
+`stop_reason=database_busy`. Continue picks up at the last saved position. Status, list
+and search requests do not interrupt the reader.
+
+When ready to compare, submit the same operation with `--input-file compare.json`. For **Needs a
+look**, call `library.changed_files.results` with `{"outcome":"needs_look"}`. Pass `next` back as
+`after` until it is null. Each page has up to 500 rows. To save a list locally, collect every
+page with the same folder and filter. **Changed by itself** and **The sound differs** say what
+changed. Neither can identify the cause. Compare with a backup copy of this file before you
+replace anything.
+
+**Needs a look** includes `sound_lost` when previously readable sound can no longer be
+read, and `sound_uncertain` when a file has shrunk and the sound cannot be separated.
+For `tags`, only the tags or the cover changed. That is normal after a save. BeatNeat can't
+tell a damaged tag from a changed one.
+
+A **Saved since then** result can include an `accept` value. Only if you want this version to
+become the new record, pass that value to `library.changed_files.run` in the same scope. It reads
+just that file and checks the exact saved version again. No operation here writes to your music.
+
+For **Use the present files from now on**, preview the same folder with
+`{"use_filter":"saved_since"}` or `{"use_filter":"everything"}`. Show the person the returned
+`use_count` and confirm it once. Only after agreement, pass `use_present` as `accept` in a run.
+BeatNeat checks the approved versions in portions. Pause and Continue work as for a comparison.
+After an interruption, Continue counts the files already accepted by that run.
+A stale or unreadable version cannot replace a reference. A changed sound is a finding even
+when the date also changed. A whole-filter agreement always excludes findings.
+The count `selection_changed` covers versions that no longer match the filter, for example
+after another check during a pause. These are separate from `gone`, tracks that left the Library.
+
+To give up an earlier record for a finding, select the exact files and show this warning.
+**The earlier record is given up. BeatNeat can't tell any more whether this file was damaged
+before.** Only after explicit agreement, pass their individual `accept` values in `selected`
+(up to 500) and set `give_up` to `true`. Locked files keep their earlier finding and report
+`last_problem`. A finding also follows the same Library id through later tag saves and moves.
+After an outside move, `last_problem=moved` requires a fresh check before agreement. A check
+retries missing or changed files once at the end.
+`changed_during` counts these events and `changed_items` lists up to 100 affected paths.
+
 ### Drain the server for a deploy
 
 ```powershell
@@ -426,7 +480,7 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 | [System operations](automation/reference/system-operations.md) | 26 |
 | [Run operations](automation/reference/run-operations.md) | 7 |
 | [Library and inventory operations](automation/reference/library-and-inventory-operations.md) | 61 |
-| [Processing and research operations](automation/reference/processing-and-research-operations.md) | 63 |
+| [Processing and research operations](automation/reference/processing-and-research-operations.md) | 66 |
 | [Full Auto and tranche operations](automation/reference/full-auto-and-tranche-operations.md) | 15 |
 | [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 72 |
 | [History operations](automation/reference/history-operations.md) | 13 |
@@ -435,7 +489,7 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 | [Tag and name operations](automation/reference/tag-and-name-operations.md) | 57 |
 | [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 43 |
 | [Playback operations](automation/reference/playback-operations.md) | 6 |
-| [Plex operations](automation/reference/plex-operations.md) | 91 |
+| [Plex operations](automation/reference/plex-operations.md) | 94 |
 | [Media server operations](automation/reference/media-server-operations.md) | 33 |
 | [Settings operations](automation/reference/settings-operations.md) | 17 |
 | [Maintenance operations](automation/reference/maintenance-operations.md) | 20 |

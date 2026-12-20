@@ -60,7 +60,7 @@ class HomeCardsWiring(QObject):
     # Your decisions --------------------------------------------------------------------------
 
     def apply_approved(self) -> None:
-        """Review's Apply confirmation for the approved changes (one batch, as its bar)."""
+        """Use Review's Apply bar, including its confirmation setting, for one approved batch."""
 
         window = self._window
         window.navigation.setCurrentRow(int(Workspace.REVIEW))

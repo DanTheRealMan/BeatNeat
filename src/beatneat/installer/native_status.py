@@ -20,6 +20,10 @@ from beatneat.installer.sign_in_file import Image, fingerprint, publish
 from beatneat.installer.system import SystemActions
 
 _LINK = "BeatNeat automation server.lnk"
+_FORMER_LINK = "MP3 Cleaner automation server.lnk"
+_RECEIPT = "personal-status.json"
+_PENDING = "personal-status.pending"
+_NO_PERSONAL_ENTRY = 3  # CurUninstallStepChanged in packaging/windows/beatneat.iss
 _REFUSED = "The sign-in entry changed. Check Windows Startup and review it in Settings."
 
 
@@ -128,11 +132,11 @@ class NativeStatus:
 
     @property
     def receipt(self) -> Path:
-        return self.state / "personal-status.json"
+        return self.state / _RECEIPT
 
     @property
     def _intent(self) -> Path:
-        return self.state / "personal-status.pending"
+        return self.state / _PENDING
 
     @property
     def _identity(self) -> str:
@@ -204,7 +208,7 @@ class NativeStatus:
         ):
             raise OSError("Repair this installation before changing sign-in.")
         for folder in (self.common, self.startup):
-            if os.path.lexists(folder / "MP3 Cleaner automation server.lnk"):
+            if os.path.lexists(folder / _FORMER_LINK):
                 raise OSError("Review the previous sign-in entry in Windows setup.")
         shared = Image.read(self.common / _LINK)
         fixed = self._legacy(self.common, "Machine", shared) if shared else None
@@ -348,10 +352,26 @@ def current_user() -> NativeStatus:
     )
 
 
+def _no_personal_entry() -> bool:
+    """Check absence only. Never open a shortcut, read a receipt or recover as administrator."""
+    state, startup = sign_in_locations("User")
+    for path in (startup / _LINK, startup / _FORMER_LINK, state / _RECEIPT, state / _PENDING):
+        if any(parent.is_symlink() or parent.is_junction() for parent in path.parents):
+            return False
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        return False
+    return PersonalRun().read() is None
+
+
 def run(arguments: Sequence[str]) -> int:
     """Inno uses the original user. Refuse its fallback to the elevated installer."""
     try:
         if elevated():
+            if list(arguments) == ["remove"] and setup_active() and _no_personal_entry():
+                return _NO_PERSONAL_ENTRY
             return 2
         if len(arguments) == 2 and arguments[0] == "setup" and setup_active():
             app = current_user()

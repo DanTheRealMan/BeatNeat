@@ -48,7 +48,7 @@ five spellings of one artist, missing covers, file names that disagree with thei
 same song in three folders. BeatNeat cleans that up, carefully, and it is built from the ground
 up to work with AI.
 
-- 🤖 **It's AI-forward.** All 587 of its operations are open to AI agents through an MCP server,
+- 🤖 **It's AI-forward.** All 593 of its operations are open to AI agents through an MCP server,
   the command line and a local HTTP API, with the same previews, confirmations and Undo as the
   app. Connect Claude, Codex or ChatGPT in one step and look after your library from a chat,
   without opening the window. [See how](#run-it-from-your-ai-agent).
@@ -152,6 +152,8 @@ disk doesn't cost you playlists, ratings or play history there.
 - **Plex**, the deepest connection:
   - Tags and posters are synced to the exact file and checked afterwards.
   - Static playlist entries are carried across renames, conversions and duplicate removals.
+  - Turn a local [M3U or M3U8 file into a new Plex playlist](docs/user-guide/plex.md#make-a-plex-playlist-from-an-m3u-file).
+    Preview each song and every skipped line before you create it.
   - Ratings and play counts move to the copy you keep.
   - Artist spellings are unified, and artists Plex's agent mismatched are repaired.
   - Various Artists compilations and split albums are merged into one album.
@@ -363,6 +365,9 @@ and in the app's full guide (**Help**, `F1`, then **Open the full guide**).
 - **Coverage.** **Check Coverage…** (`library.coverage.audit`) lists the supported files missing
   from the Library, and when an update teaches the app a new format the Library page asks for a
   rescan of the roots that need it.
+- **[Files that changed by themselves](docs/user-guide/tools.md#files-that-changed-by-themselves).**
+  Remember your files once and compare them later, even if the size and date stayed the same.
+  The check keeps your music untouched and lists sound-only differences separately.
 - **Library manifest.** `library.manifest.export` records each file's size, SHA-256 and, for
   lossless files, the MD5 of its decoded audio, so you can check a backup copy later.
 - **Playback.** **Play** and **Stop** in Library and Duplicates play the selected track in a

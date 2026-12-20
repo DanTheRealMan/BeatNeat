@@ -18,6 +18,7 @@ _FORM_KEYS = {
     "Full decode check": "decode_verify",
     "Read cover facts": "cover_facts",
     "Check files again": "integrity_recheck",
+    words.CHANGED_TITLE.text: "changed_files",
 }
 
 

@@ -63,3 +63,52 @@ For a manual check, open Review and apply, switch between Daylight and Midnight,
 the picture. Search for `backup_strategy` and select the setting. Its explanation opens
 even if the section was folded. In the browser’s network panel, page loads and searches
 should use local files only.
+
+## Review a language
+
+The English build stays the default. German, French and Spanish are developer drafts.
+The [English inventory](../../scripts/guide_site/translations/english.json) lists the word
+counts and the section IDs for the user guide including first steps, upgrade, Review,
+Activity and recovery, privacy and glossary. It also includes the app's first-run guide,
+tour and Your data. These nine groups need approval. The app uses its own text as before.
+The preview does not change the desktop, F1 or the published guide.
+
+Use the locked documentation group in a separate environment. For example, to check French
+and preview its current drafts, run the following from the repository.
+
+```powershell
+uv run --frozen --group docs python scripts/help_sections.py --check --details
+uv run --frozen --group docs python scripts/help_sections.py --source glossary.album-artist
+uv run --frozen --group docs python scripts/docs_site.py --preview-language fr --output ..\guide-fr
+uv run --frozen --group docs python scripts/docs_site.py --preview-language fr --output ..\guide-fr --check
+```
+
+The preview shows new English text with a notice in the reader's language when a section
+is missing or stale. Other pages stay in English with the notice at the top. Search uses
+the displayed text. Existing links keep their English fragments. Check the glossary entry
+for Album artist, the jump to it from search and the link to the album rules.
+
+1. Keep each `<!-- help:glossary.album-artist -->` style ID on its own line directly
+   below the heading. Keep the ID when changing a title. Give a new heading a unique ID.
+   After an English edit run `uv run python scripts/help_sections.py --write`. This
+   refreshes the inventory only. It counts prose and image descriptions without code or URLs.
+2. Use `--source` with the ID for the current English and its digest. Compare changes in Git.
+   In the [language file](../../scripts/guide_site/translations/fr.toml), set `approved = false`,
+   translate the heading and body together, and copy the current digest to `source_sha256`.
+   Keep links, warnings, examples, placeholders and step order intact. The checker rejects
+   structural changes. Rewrapping prose leaves a section current.
+3. Ask a native reader to compare the English, draft and preview, especially the order of
+   steps and warnings. Only after review set `approved = true` for that section.
+4. Run `uv run python scripts/help_sections.py --release fr --details`. Missing, stale
+   and unapproved sections block the language. The guide builder enforces the same check
+   with `--release-language fr` in place of `--preview-language fr`. Neither command
+   publishes a guide or enables a language in the app.
+
+Long entries can live in numbered Markdown files under
+`scripts/guide_site/translations/review/<language>/`. Each file is named
+`<section ID>.<number>.md`, starting at 1. The language file records the number
+of parts instead of inline text. Set `continued_list = true` when consecutive
+files continue a single list. Otherwise the next file starts a new paragraph.
+Review each batch with its surrounding steps. The checker joins the files and
+validates the whole section before displaying any of it. A change in the
+English source puts the whole section back in English with a single notice.

@@ -271,7 +271,8 @@ def test_while_another_window_writes_the_button_says_why_before_anything_is_aske
         button = _batch_button(qtbot, window)
 
         assert not button.isEnabled()
-        assert "Take over writing" in button.toolTip()
+        assert "Close the other window or work there." in button.toolTip()
+        assert "Take over writing" not in button.toolTip()
     finally:
         window.close()
         lease.stop()

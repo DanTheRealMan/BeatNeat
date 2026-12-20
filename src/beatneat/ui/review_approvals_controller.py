@@ -74,10 +74,12 @@ from beatneat.db.review_repository import (
 from beatneat.domain.identification import CandidateRecord
 from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.plugin_provider import is_plugin_provider
-from beatneat.domain.review_dates import review_date_confirmation
+from beatneat.domain.review_dates import default_review_date_choice, review_date_confirmation
+from beatneat.messages import viewing_draft
 from beatneat.providers.artwork import ArtworkImageBytes
+from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
-from beatneat.ui.action_availability import read_only_reason
+from beatneat.ui.action_availability import server_read_only_reason
 from beatneat.ui.approval_cover_saves import SAVING as COVER_SAVING
 from beatneat.ui.background_workers import FilePreflightWorker, ScanCancellationToken
 from beatneat.ui.desktop_writer import WriteRefused, lease_refusal, review_status_words
@@ -271,7 +273,7 @@ class ReviewApprovalsController(JobController):
 
     def selected_approval_server_blocker(self, count: int) -> str | None:
         if count != 1:
-            return read_only_reason("approve several together")
+            return server_read_only_reason("approve several together")
         page = self._window.review_page
         # 0.8.65 review: a chosen cover goes to the server with the approval (its picture kept
         # in the reviewed-cover store); before, it held the approval here.
@@ -283,7 +285,7 @@ class ReviewApprovalsController(JobController):
             # 0.8.65: the server's approval takes proposed genres only.
             return (
                 "Keeping a current genre beside the proposed ones is saved by this desktop. "
-                + read_only_reason("approve it")
+                + server_read_only_reason("approve it")
             )
         return None
 
@@ -508,14 +510,17 @@ class ReviewApprovalsController(JobController):
         if preview is None:
             return
         unrecognized_note = (
-            f"{preview.unknown_count:,} proposal(s) from an unrecognized source left for "
-            "individual review"
-            if preview.unknown_count
-            else ""
+            words.QUEUE_ALL_UNKNOWN(n=preview.unknown_count) if preview.unknown_count else ""
         )
         date_note = review_date_confirmation(preview.date_change_count)
+        if preview.date_change_count and viewing_draft():
+            date_note = (
+                words.QUEUE_ALL_FILE_DATE
+                if default_review_date_choice() == "file"
+                else words.QUEUE_ALL_PROPOSED_DATE
+            )(n=preview.date_change_count)
         skipped_note = (
-            (f" · {unrecognized_note}" if unrecognized_note else "")
+            (f" · {unrecognized_note}" if preview.unknown_count else "")
             + (
                 f" · {preview.plugin_count:,} plugin proposal(s) left for your review"
                 if preview.plugin_count
@@ -543,17 +548,17 @@ class ReviewApprovalsController(JobController):
             return
         answer = QMessageBox.question(
             self._window,
-            "Approve all proposals",
-            f"Approve {len(preview.targets):,} current metadata proposal(s)?\n\n"
-            + (f"{date_note}\n\n" if date_note else "")
-            + (f"{unrecognized_note}.\n\n" if unrecognized_note else "")
+            words.QUEUE_ALL_TITLE(),
+            words.QUEUE_ALL_QUESTION(n=len(preview.targets))
+            + "\n\n"
+            + (f"{date_note}\n\n" if preview.date_change_count else "")
+            + (f"{unrecognized_note}.\n\n" if preview.unknown_count else "")
             + (
-                f"{preview.damaged_count:,} damaged source(s) are skipped and stay in Review > "
-                "Damaged sources for manual review.\n\n"
+                words.QUEUE_ALL_DAMAGE(n=preview.damaged_count) + "\n\n"
                 if preview.damaged_count
                 else ""
             )
-            + "This records decisions only. It does not write any MP3 file.",
+            + words.QUEUE_ALL_NO_WRITE(),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1750,7 +1755,7 @@ class ReviewApprovalsController(JobController):
         if via_server:
             if len(targets) != 1:
                 self._show_review_status(
-                    "Select one proposal. " + read_only_reason("keep several as is together")
+                    "Select one proposal. " + server_read_only_reason("keep several as is together")
                 )
                 return
             if self.busy() or self._window.review_apply_controller.busy():

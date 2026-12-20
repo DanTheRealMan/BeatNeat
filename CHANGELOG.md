@@ -35,6 +35,38 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.3 (2026-12-20)
+
+**An interrupted Plex playlist change in 0.9.2 no longer blocks later changes after you
+delete the playlist by hand. You can also make a Plex playlist from a file, check for
+changes to your songs and compare names side by side before Rename or Undo.**
+
+**Upgrade facts.** Two migrations, `0190_m3u_previews` and `0191_file_comparisons`, bring
+the total to 159 revisions. The service has 593 operations. The settings profile stays
+at v110, with no new settings. To return to 0.9.2 you need the database backup from before
+the upgrade. It has no record of later changes. Undo any changes you want to reverse
+before going back.
+
+| Before | Now |
+|---|---|
+| The shared Plex writer handled up to 500 songs. | A new playlist from a file can have up to 10,000 different songs, verified in groups of 250. |
+
+- **Finish an interrupted playlist change.** Undo can confirm a playlist you deleted is
+  gone. If you kept an unfinished playlist, you can close that change and keep working.
+- **Make a Plex playlist from a file.** Open or drop an M3U or M3U8 file in **Tools > Plex >
+  Plex playlists**. Check the song order and skipped lines, then confirm the name and
+  song count. Undo checks that the new playlist is unchanged before removing it.
+- **Find files that changed by themselves.** Ask BeatNeat to remember your files and
+  compare them later. A change can show up even if the size and date stayed the same.
+  Review the differences before accepting a new record. The check leaves your files alone.
+- **Compare names before Rename and Undo.** See the old and new names side by side,
+  with more room for long folders and a separate place for notes.
+- **Take over writing appears only where it works.** Otherwise BeatNeat offers
+  **Check the server** or tells you who is making changes.
+- **Help and tips say what your settings do.** For example, **Shorten names** can
+  rename files without asking again when you turn on **Apply approved changes
+  immediately (no confirmation window)**.
+
 ## 0.9.2 (2026-12-19)
 
 **The year and more parts in file and folder names, a question before Tools change JRiver or Kodi, and

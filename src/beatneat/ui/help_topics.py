@@ -169,7 +169,10 @@ HELP_INTROS: dict[str, str] = {
         "BeatNeat can tell your Plex server about the files it changed, so Plex shows the new "
         "tags and covers. The files stay the authority. In Plex playlists, choose As listed, "
         "Randomize, or a field and a direction for a new playlist. Pick Randomize again to "
-        "reshuffle. Existing playlists show both orders. Preview and confirm each write."
+        "reshuffle. Existing playlists show both orders. Preview and confirm each write. "
+        "Choose From M3U file to create a new playlist in file order. Preview lists any "
+        "songs left out. Undo removes the new playlist only while it is unchanged. "
+        "If creation stops, check Plex and choose Undo or Keep the list and close this change."
     ),
     "analytics": (
         "Your library in charts. Every bar opens the tracks it counts in Library; Ctrl+click "

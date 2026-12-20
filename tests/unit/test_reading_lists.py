@@ -49,6 +49,21 @@ def test_ambiguous_or_retired_context_is_reported(tmp_path: Path, extra: str) ->
         lists.read_selection(catalog.extract(), index)
 
 
+def test_new_settings_and_setup_labels_have_pages_and_prioritize_lost_undo() -> None:
+    from scripts import reading_lists as lists
+
+    assert lists.PAGE_FOR["settings"] == lists.PAGE_FOR["naming"]
+    assert lists.PAGE_FOR["installer"] == lists.PAGE_FOR["setup"]
+    selected = lists.read_selection(catalog.extract())
+    for key in (
+        "settings.choice.destination.permanent",
+        "settings.choice.backup_strategy.database_history",
+        "recover.free.undo_note",
+    ):
+        assert selected[key][1] == "risk"
+    assert selected["review.queue.all_question"][1] == "other"
+
+
 def test_actual_warnings_first_all_forms_and_remaining_page_counts() -> None:
     from scripts import reading_lists as lists
 

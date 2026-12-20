@@ -37,11 +37,7 @@ from beatneat.installer.mood_models import mood_assets
 from beatneat.installer.options import (
     CREDENTIALS,
     FILE_UNDO_NOTE,
-    SERVER_DETAIL,
-    SERVER_USE,
     SHORTCUT_SETTINGS,
-    SHOW_ICON,
-    START_SERVER,
     AnswersError,
     InstallOptions,
     ToolChoice,
@@ -69,13 +65,15 @@ from beatneat.installer.planner import (
 )
 from beatneat.installer.programs import (
     DOWNLOAD_PAGES,
-    PROGRAM_ROUTE_INFO,
     PROGRAM_ROUTES,
     no_archive_message,
     program_archive,
     recorded_program_route,
+    route_choices,
+    route_text,
 )
 from beatneat.installer.progress import InstallControl
+from beatneat.installer.setup_labels import addon_title, check_title, tool_title
 from beatneat.installer.setup_wizard import NEVER_TOUCHED, InstallDraft, InstallSelection
 from beatneat.installer.sources import (
     GITHUB_API,
@@ -122,6 +120,7 @@ from beatneat.optional_addons import (
     addon_keys,
 )
 from beatneat.providers.acoustid_keys import packaged_application_key_state
+from beatneat.ui import review_messages as words
 
 EXIT_OK: Final = 0
 EXIT_ROLLED_BACK: Final = 1
@@ -269,12 +268,13 @@ def run_plan(
     return result, ctx
 
 
-def _checklist(session: Session, results: list[CheckResult], title: str = "Validation") -> None:
+def _checklist(session: Session, results: list[CheckResult], title: str | None = None) -> None:
     console = session.console
-    console.section(title)
-    column = console.column_for([result.title for result in results])
-    for result in results:
-        console.status(result.status, result.title, result.detail, column=column)
+    console.section(words.INSTALLER_VALIDATION() if title is None else title)
+    labels = [check_title(result.id, result.title) for result in results]
+    column = console.column_for(labels)
+    for result, label in zip(results, labels, strict=True):
+        console.status(result.status, label, result.detail, column=column)
         if result.status == "fail" and result.hint:
             console.write("      " + console_hint(console, result.hint))
     counts = {
@@ -340,7 +340,7 @@ def _finish(session: Session, result: TransactionResult, ctx: Context, done_text
     console.write()
     console.status("pass", done_text)
     for name, warning in ctx.notes.get("program_warnings", {}).items():
-        console.status("warn", TOOLS_BY_NAME[name].title, warning)
+        console.status("warn", tool_title(name), warning)
         console.paragraph("Point at a copy using the tool path in Settings.")
         console.write(f" Official download page: {DOWNLOAD_PAGES[name]}")
     for warning in result.commit_warnings:
@@ -361,7 +361,7 @@ def default_source() -> Path:
 
 def welcome(session: Session, prepared: PreparedSource) -> None:
     console = session.console
-    console.screen("Welcome", (1, INSTALL_STEPS))
+    console.screen(words.STEP_WELCOME(), (1, INSTALL_STEPS))
     console.paragraph(
         "This guide installs BeatNeat step by step. Nothing changes until you confirm the "
         "summary. If a step fails, setup rolls back its changes and reports any remaining work."
@@ -393,7 +393,7 @@ def welcome(session: Session, prepared: PreparedSource) -> None:
 
 def show_checks(session: Session, detected: Detected) -> None:
     console = session.console
-    console.screen("Checking this computer", (2, INSTALL_STEPS))
+    console.screen(words.INSTALLER_CHECKING(), (2, INSTALL_STEPS))
     column = console.column_for([row.title for row in detected.rows])
     for row in detected.rows:
         console.status(row.status, row.title, row.detail, column=column)
@@ -410,13 +410,13 @@ def choose_sign_in(console: Console, options: InstallOptions, *, first: bool) ->
         [
             Toggle(
                 "show_icon_at_sign_in",
-                SHOW_ICON,
+                words.INSTALLER_SHOW_ICON(),
                 "See what is running.",
                 first or options.show_icon_at_sign_in,
             ),
             Toggle(
                 "start_server_at_sign_in",
-                START_SERVER,
+                words.INSTALLER_START_SERVER(),
                 "Run the local server as you.",
                 options.start_server_at_sign_in,
                 recommended=False,
@@ -430,30 +430,30 @@ def choose_sign_in(console: Console, options: InstallOptions, *, first: bool) ->
 
 def choose_options(session: Session, options: InstallOptions, detected: Detected) -> InstallOptions:
     console = session.console
-    console.screen("Choose what to install", (3, INSTALL_STEPS))
+    console.screen(words.INSTALLER_CHOOSE(), (3, INSTALL_STEPS))
     windows = session.env.windows
     items = [
         Toggle(
             "desktop",
-            "Desktop app",
+            words.INSTALLER_DESKTOP(),
             "The BeatNeat window: scan, review, apply and undo.",
             options.desktop,
         ),
         Toggle(
             "cli",
-            "Command line",
+            words.INSTALLER_CLI(),
             "Use BeatNeat in a terminal.",
             options.cli,
         ),
         Toggle(
             "add_to_path",
-            "Put beatneat on your PATH",
+            words.INSTALLER_PATH(),
             "Type beatneat in any new terminal window.",
             options.add_to_path,
         ),
         Toggle(
             "start_menu_shortcut",
-            "Start Menu shortcuts" if windows else "Applications menu entry",
+            words.INSTALLER_MENU() if windows else words.INSTALLER_APPLICATIONS(),
             "BeatNeat (and its setup) in the Start Menu."
             if windows
             else "An entry in your desktop's applications menu.",
@@ -461,20 +461,20 @@ def choose_options(session: Session, options: InstallOptions, detected: Detected
         ),
         Toggle(
             "desktop_shortcut",
-            "Desktop shortcut",
+            words.INSTALLER_DESKTOP_SHORTCUT(),
             "A BeatNeat icon on the desktop.",
             options.desktop_shortcut,
         ),
         Toggle(
             "use_server",
-            SERVER_USE,
-            SERVER_DETAIL,
+            words.INSTALLER_SERVER_USE(),
+            words.INSTALLER_SERVER_DETAIL(),
             options.use_server,
             recommended=False,
         ),
     ]
     values = console.toggles(
-        items, redraw=lambda: console.screen("Choose what to install", (3, INSTALL_STEPS))
+        items, redraw=lambda: console.screen(words.INSTALLER_CHOOSE(), (3, INSTALL_STEPS))
     )
     first = not options.use_server
     for key, value in values.items():
@@ -482,7 +482,7 @@ def choose_options(session: Session, options: InstallOptions, detected: Detected
     choose_sign_in(console, options, first=first)
     options.set_extras(choose_addons(session, options.extras(), step=(4, INSTALL_STEPS)))
     if options.speech:
-        console.section("Speech model")
+        console.section(words.INSTALLER_SPEECH_MODEL())
         model = console.choose(
             "Which Whisper model should the add-on use?",
             [(name, f"{name} ({size})", "") for name, size in SPEECH_MODELS.items()],
@@ -509,14 +509,18 @@ def choose_addons(
     console = session.console
 
     def redraw() -> None:
-        console.screen("Optional add-ons", step)
+        console.screen(words.INSTALLER_ADDONS(), step)
         console.paragraph("Sizes are approximate Windows x64 examples. Shared packages count once.")
 
     redraw()
     choices = console.toggles(
         [
             Toggle(
-                addon.key, addon.title, addon.setup_text, addon.key in current, recommended=False
+                addon.key,
+                addon_title(addon.key),
+                addon.setup_text,
+                addon.key in current,
+                recommended=False,
             )
             for addon in ADDONS
         ],
@@ -538,9 +542,11 @@ def choose_tools(session: Session, options: InstallOptions, detected: Detected) 
     console = session.console
     manager = detected.package_manager
     for number, tool in enumerate(TOOLS, start=1):
-        console.screen(f"External programs ({number} of {len(TOOLS)})", (5, INSTALL_STEPS))
+        console.screen(
+            words.INSTALLER_EXTERNAL_NUMBER(number=number, total=len(TOOLS)), (5, INSTALL_STEPS)
+        )
         status = detected.tools.get(tool.name)
-        console.write(f" {_bold(console, tool.title)}")
+        console.write(f" {_bold(console, tool_title(tool.name))}")
         console.paragraph(tool.purpose, "dim")
         console.write()
         choices: list[tuple[str, str, str]] = []
@@ -562,7 +568,7 @@ def choose_tools(session: Session, options: InstallOptions, detected: Detected) 
         choices.append(("path", "Point at a copy I already have", "you type its path"))
         if detected.database_exists:
             default = "skip"
-            choices.append(("skip", "Keep the existing setting", "use your current tool settings"))
+            choices.append(("skip", words.INSTALLER_KEEP(), "use your current tool settings"))
         else:
             choices.append(("skip", "Skip it", "its features stay off until it is set in Settings"))
         pin = program_archive(tool.name, detected.platform, detected.machine)
@@ -629,7 +635,7 @@ def _same_volume(first: Path, second: Path) -> bool | None:
 
 def first_run_settings(session: Session, options: InstallOptions) -> None:
     console = session.console
-    console.screen("Your music library", (6, INSTALL_STEPS))
+    console.screen(words.INSTALLER_LIBRARY(), (6, INSTALL_STEPS))
     console.write(f" {_bold(console, 'Music folders')}")
     console.paragraph(
         "Type each folder that holds your music, one per line, then press Enter on an empty "
@@ -646,7 +652,7 @@ def first_run_settings(session: Session, options: InstallOptions) -> None:
         folders.append(str(Path(folder).expanduser()))
     options.library_folders = folders
     console.write()
-    console.write(f" {_bold(console, 'Recovery folder')}")
+    console.write(f" {_bold(console, words.HOME_RECOVERY())}")
     console.paragraph(
         f"BeatNeat keeps removed songs here. {FILE_UNDO_NOTE} "
         "Choose a folder on the same drive as your music so a move there is instant "
@@ -675,7 +681,7 @@ def first_run_settings(session: Session, options: InstallOptions) -> None:
                 continue
         options.recovery_folder = str(path)
         break
-    console.screen("Online services and accounts", (7, INSTALL_STEPS))
+    console.screen(words.INSTALLER_ACCOUNTS(), (7, INSTALL_STEPS))
     console.write(f" {_bold(console, 'Online identification')}")
     console.paragraph(
         "Online lookups send only fingerprints and short title or artist queries to "
@@ -757,7 +763,7 @@ def show_summary(
     detected: Detected,
 ) -> None:
     console = session.console
-    console.screen("Summary", (8, INSTALL_STEPS))
+    console.screen(words.STEP_SUMMARY(), (8, INSTALL_STEPS))
     rows = install_summary_rows(plan, options, secrets, version, detected=detected)
     console.box("What will happen", rows)
     console.paragraph(
@@ -834,7 +840,7 @@ def install_summary_rows(
     detected: Detected | None = None,
 ) -> list[str]:
     rows = [f"Install BeatNeat {version} in {plan.manifest.root}"]
-    rows.append(f"Program route: {PROGRAM_ROUTES[options.program_route][0]}")
+    rows.append(words.INSTALLER_PROGRAM_ROUTE_LINE(route=route_text(options.program_route)[0]))
     if options.speech:
         model = (
             f" and the {options.speech_model} model ({SPEECH_MODELS[options.speech_model]})"
@@ -982,7 +988,7 @@ def _install(
         return EXIT_CANCELLED
     if plan is None:
         return EXIT_REFUSED
-    console.screen("Installing", (9, INSTALL_STEPS))
+    console.screen(words.INSTALLER_INSTALLING(), (9, INSTALL_STEPS))
     result, ctx = run_plan(session, plan, secrets)
     command_warning = next(
         (
@@ -1168,7 +1174,7 @@ def run_update(
         console.status("fail", "BeatNeat is not installed here", str(session.layout.root))
         return EXIT_REFUSED
     current = manifest.versions.get(manifest.active)
-    console.screen("Update")
+    console.screen(words.INSTALLER_UPDATE())
     console.key_values(
         [
             ("Installed", f"{current.version if current else '?'} ({manifest.active})"),
@@ -1279,7 +1285,7 @@ def _explain_commands(session: Session) -> None:
 
 
 def _show_selected_addons(console: Console, extras: list[str]) -> None:
-    console.key_values([("Add-ons", ", ".join(ADDONS_BY_KEY[k].title for k in extras) or "None")])
+    console.key_values([("Add-ons", ", ".join(addon_title(k) for k in extras) or "None")])
 
 
 def _local_download_retention(session: Session) -> int | None:
@@ -1331,7 +1337,9 @@ def _offer_saved_download(
                 return EXIT_CANCELLED
         elif session.interactive:
             continuation = (
-                "Continue download" if can_continue and preview.saved else "Keep saved download"
+                words.INSTALLER_CONTINUE_DOWNLOAD()
+                if can_continue and preview.saved
+                else "Keep saved download"
             )
             choice = console.choose(
                 "Saved Mood model download",
@@ -1382,7 +1390,7 @@ def run_modify(
             console.status("info", "The optional add-ons are unchanged")
             return EXIT_OK
         plan = plan_modify(session.env, session.layout, manifest, extras=extras)
-        console.screen("Change optional add-ons")
+        console.screen(words.INSTALLER_MODIFY_TITLE())
         _show_selected_addons(console, extras)
         console.paragraph(
             "BeatNeat will close its windows, create and check a separate environment, "
@@ -1442,7 +1450,7 @@ def run_repair(session: Session, *, resync: bool = False) -> int:
     except AnswersError as exc:
         console.status("fail", "Repair is not possible", str(exc))
         return EXIT_REFUSED
-    console.screen("Repair")
+    console.screen(words.INSTALLER_REPAIR())
     console.paragraph("Checking the installation first (nothing changes during the checks).")
     plan_data = validation_from_manifest(manifest, manifest.active, record.version)
     ctx = _context(
@@ -1519,14 +1527,14 @@ def run_status(session: Session, *, as_json: bool = False) -> int:
     active = manifest.versions.get(manifest.active or "")
     previous = manifest.versions.get(manifest.previous or "")
     rows = [
-        ("Version", f"{active.version} ({manifest.active})" if active else "none"),
+        (words.INSTALLER_VERSION(), f"{active.version} ({manifest.active})" if active else "none"),
         (
             "Previous (rollback)",
             f"{previous.version} ({manifest.previous})" if previous else "none",
         ),
         ("Program folder", manifest.root),
         ("Your data", str(session.env.locations.app_data_dir)),
-        ("Recovery folder", manifest.recovery_folder or "not set by the setup"),
+        (words.HOME_RECOVERY(), manifest.recovery_folder or "not set by the setup"),
         ("Pointer", pointer.active if pointer else "missing"),
     ]
     console.key_values(rows)
@@ -1534,9 +1542,12 @@ def run_status(session: Session, *, as_json: bool = False) -> int:
     options = manifest.options
     console.key_values(
         [
-            ("Desktop app", _yes(options.get("desktop"))),
-            ("Command line", _yes(options.get("cli"))),
-            ("Optional add-ons", ", ".join(active.extras) if active and active.extras else "None"),
+            (words.INSTALLER_DESKTOP(), _yes(options.get("desktop"))),
+            (words.INSTALLER_CLI(), _yes(options.get("cli"))),
+            (
+                words.INSTALLER_ADDONS(),
+                ", ".join(active.extras) if active and active.extras else "None",
+            ),
             (
                 "Icon at sign-in",
                 _yes(bool(manifest.startup and manifest.options.get("show_icon_at_sign_in"))),
@@ -1549,17 +1560,17 @@ def run_status(session: Session, *, as_json: bool = False) -> int:
             ),
             ("On PATH", manifest.path_entry or "no"),
             (
-                "AI apps",
+                words.INSTALLER_AI_APPS(),
                 ", ".join(
                     APP[key].name
                     for key in session.system.ai_apps().connected_to(session.layout.root)
                 )
                 or "none connected",
             ),
-            ("Program route", PROGRAM_ROUTES[recorded_program_route(options)][0]),
+            (words.INSTALLER_PROGRAM_ROUTE(), route_text(recorded_program_route(options))[0]),
         ]
     )
-    console.section("External programs")
+    console.section(words.INSTALLER_EXTERNAL())
     for name, record in manifest.tools.items():
         detail = f"{record.version or '?'} at {record.path}" if record.path else "not set"
         origin = (
@@ -1571,7 +1582,7 @@ def run_status(session: Session, *, as_json: bool = False) -> int:
         )
         console.status(
             "info",
-            TOOLS_BY_NAME[name].title if name in TOOLS_BY_NAME else name,
+            tool_title(name) if name in TOOLS_BY_NAME else name,
             f"{detail} ({origin})",
         )
     if manifest.shortcuts:
@@ -1601,21 +1612,21 @@ def run_programs(session: Session, *, route: str | None) -> int:
         console.status("fail", "BeatNeat is not installed here", str(session.layout.root))
         return EXIT_REFUSED
     current = recorded_program_route(manifest.options)
-    console.screen("External programs")
-    console.paragraph(PROGRAM_ROUTE_INFO)
-    console.key_values([("Current route", PROGRAM_ROUTES[current][0])])
+    console.screen(words.INSTALLER_EXTERNAL())
+    console.paragraph(words.INSTALLER_ROUTE_INFO())
+    console.key_values([(words.INSTALLER_CURRENT_ROUTE(), route_text(current)[0])])
     if route is None:
         if not session.interactive:
             return EXIT_OK
         route = console.choose(
             "How should setup obtain programs?",
-            [(key, label, detail) for key, (label, detail) in PROGRAM_ROUTES.items()],
+            route_choices(),
             current,
         )
     if route not in PROGRAM_ROUTES:
         console.status("fail", "Unknown Programs route", route)
         return EXIT_REFUSED
-    label, description = PROGRAM_ROUTES[route]
+    label, description = route_text(route)
     console.status("info", label, description)
     if route == current:
         return EXIT_OK
@@ -1649,18 +1660,26 @@ def run_shortcuts(session: Session, *, answers: Path | None = None) -> int:
         for key in SHORTCUT_SETTINGS:
             setattr(base, key, getattr(selected, key))
     elif session.interactive:
-        console.screen("Shortcuts and sign-in start")
+        console.screen(words.INSTALLER_SHORTCUTS())
         console.paragraph(f"AI apps are in BeatNeat's {ai_app_texts.LATER}.")
         items = [
             Toggle(key, title, detail, bool(getattr(base, key)))
             for key, title, detail in (
-                ("start_menu_shortcut", "Application shortcut", "Add the application menu entry."),
-                ("desktop_shortcut", "Desktop shortcut", "Add an icon to the desktop."),
-                ("add_to_path", "Put the command on PATH", "Use beatneat from a new terminal."),
+                (
+                    "start_menu_shortcut",
+                    words.INSTALLER_SHORTCUT(),
+                    "Add the application menu entry.",
+                ),
+                (
+                    "desktop_shortcut",
+                    words.INSTALLER_DESKTOP_SHORTCUT(),
+                    "Add an icon to the desktop.",
+                ),
+                ("add_to_path", words.INSTALLER_PUT_COMMAND(), "Use beatneat from a new terminal."),
                 (
                     "use_server",
-                    SERVER_USE,
-                    SERVER_DETAIL,
+                    words.INSTALLER_SERVER_USE(),
+                    words.INSTALLER_SERVER_DETAIL(),
                 ),
             )
         ]
@@ -1702,7 +1721,7 @@ def run_rollback(session: Session, *, restore_database: bool | None = None) -> i
     if previous is None:
         console.status("fail", "The previous version is not recorded")
         return EXIT_REFUSED
-    console.screen("Roll back")
+    console.screen(words.INSTALLER_ROLLBACK())
     console.key_values(
         [
             ("Now", f"{active.version if active else '?'} ({manifest.active})"),
@@ -1775,7 +1794,7 @@ def run_uninstall(
     if manifest is None:
         console.status("fail", "BeatNeat is not installed here", str(session.layout.root))
         return EXIT_REFUSED
-    console.screen("Uninstall")
+    console.screen(words.INSTALLER_UNINSTALL())
     installed_tools = [
         name
         for name, record in manifest.tools.items()

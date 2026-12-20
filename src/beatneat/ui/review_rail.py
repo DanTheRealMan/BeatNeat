@@ -35,9 +35,10 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.review_pace import BulkReviewPace
-from beatneat.messages import viewing_draft
+from beatneat.messages import display_number, viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.review_facets import GROUPS, Facet
+from beatneat.ui.review_labels import facet_label, group_label
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
 # The state segment, in order: (key, label, what it shows).
@@ -55,21 +56,32 @@ STATE_SEGMENTS: Final[tuple[tuple[str, str, str], ...]] = tuple(
 # The width of the filters rail (the design's 220 px).
 RAIL_WIDTH: Final = 220
 # The other lists the rail opens: (key, label, what it lists).
-OTHER_LISTS: Final[tuple[tuple[str, str, str], ...]] = (
+_LIST_MESSAGES: Final = (
     (
         "damaged",
-        "Damaged files",
+        words.QUEUE_DAMAGED,
         "Every damaged source kept for manual review, with or without a proposal; never written "
         "automatically.",
     ),
     (
         "decisions",
-        "Your decisions",
+        words.HOME_DECISIONS,
         "The decisions you recorded for tracks (keep, hold, your values, a chosen or rejected "
         "release, a cover), stale first: revoke, reconcile, open the track.",
     ),
-    ("inbox", "Intake inbox", "New music waiting in the intake folder."),
+    ("inbox", words.QUEUE_INTAKE, "New music waiting in the intake folder."),
 )
+
+
+OTHER_LISTS: Final[tuple[tuple[str, str, str], ...]] = tuple(
+    (key, label.text, tip) for key, label, tip in _LIST_MESSAGES
+)
+
+
+def state_label(key: str) -> str:
+    if key == "all":
+        return words.QUEUE_ALL()
+    return next(title() for name, title, _tip in _STATE_MESSAGES if key == name)
 
 
 def _repolish(widget: QWidget) -> None:
@@ -166,7 +178,7 @@ class ReviewDecidedProgress(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("reviewDecidedProgress")
-        self.setAccessibleName("Review progress")
+        self.setAccessibleName(words.QUEUE_PROGRESS())
         self.setMinimumWidth(180)
         self.setMaximumWidth(280)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
@@ -213,10 +225,10 @@ class ReviewDecidedProgress(QWidget):
         in_bulk = bulk if left >= 2 else None
         parts: list[str] = []
         if seconds_per_decision is not None and left > 0:
-            parts.append(f"about {_duration(left * seconds_per_decision)}")
+            parts.append(words.QUEUE_ABOUT(time=_duration(left * seconds_per_decision)))
         if in_bulk is not None:
-            bulk_text = f"{_duration(bulk_seconds(left, in_bulk))} in bulk"
-            parts.append(bulk_text if parts else f"about {bulk_text}")
+            bulk_text = words.HOME_BULK_TIME(time=_duration(bulk_seconds(left, in_bulk)))
+            parts.append(bulk_text if parts else words.QUEUE_ABOUT(time=bulk_text))
         minutes_text = " · ".join(parts)
         self.time_label.setText(minutes_text)
         self.time_label.setVisible(bool(minutes_text))
@@ -270,6 +282,10 @@ class ReviewRailEntry(QPushButton):
         self.count.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.count.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         row.addWidget(self.count)
+        if viewing_draft():
+            # Keep a second line available for long names beside the count.
+            self.name.setWordWrap(True)
+            self.setFixedHeight(max(30, self.name.heightForWidth(RAIL_WIDTH - 100) + 8))
         self.toggled.connect(self._show_state)
         self._show_state(False)
 
@@ -279,8 +295,9 @@ class ReviewRailEntry(QPushButton):
             _repolish(label)
 
     def set_count(self, count: int) -> None:
-        self.count.setText(f"{max(0, count):,}")
-        self.setAccessibleName(f"{self.label_text}: {max(0, count):,}")
+        shown = display_number(max(0, count))
+        self.count.setText(shown)
+        self.setAccessibleName(f"{self.label_text}: {shown}")
 
 
 class ReviewFiltersRail(QScrollArea):
@@ -293,7 +310,7 @@ class ReviewFiltersRail(QScrollArea):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("reviewFiltersRail")
-        self.setAccessibleName("Filters")
+        self.setAccessibleName(words.QUEUE_FILTERS())
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -308,7 +325,7 @@ class ReviewFiltersRail(QScrollArea):
         self._always: set[str] = set()
         self.headings: dict[str, QLabel] = {}
         for position, group in enumerate(GROUPS):
-            heading = self._heading(group.label, first=position == 0)
+            heading = self._heading(group_label(group.key, group.label), first=position == 0)
             heading.setObjectName(f"reviewRailHeading_{group.key}")
             self.headings[group.key] = heading
             layout.addWidget(heading)
@@ -316,18 +333,18 @@ class ReviewFiltersRail(QScrollArea):
                 entry = self._entry(facet)
                 layout.addWidget(entry)
             self._always.update(group.always)
-        self.save_button = QPushButton("+ Save these filters…")
+        self.save_button = QPushButton(words.QUEUE_SAVE())
         self.save_button.setObjectName("reviewSaveFiltersButton")
         self.save_button.setProperty("kind", "quiet")
         self.save_button.setProperty("actionIcon", "none")
-        self.save_button.setAccessibleName("Save or reopen Review filters")
+        self.save_button.setAccessibleName(words.QUEUE_SAVE_NAME())
         self.save_button.setToolTip("Name the current Review filters or reopen a saved preset.")
         self.save_button.setAccessibleDescription(self.save_button.toolTip())
         layout.addWidget(self.save_button)
-        layout.addWidget(self._heading("Other lists"))
+        layout.addWidget(self._heading(words.QUEUE_OTHER()))
         self.list_buttons: dict[str, ReviewRailEntry] = {}
-        for key, label, tooltip in OTHER_LISTS:
-            button = ReviewRailEntry(f"list:{key}", label, tooltip)
+        for key, label, tooltip in _LIST_MESSAGES:
+            button = ReviewRailEntry(f"list:{key}", label(), tooltip)
             button.setCheckable(False)
             button.count.hide()
             button.clicked.connect(lambda _checked=False, name=key: self.list_requested.emit(name))
@@ -345,7 +362,7 @@ class ReviewFiltersRail(QScrollArea):
         return heading
 
     def _entry(self, facet: Facet) -> ReviewRailEntry:
-        entry = ReviewRailEntry(facet.key, facet.label, facet.tooltip)
+        entry = ReviewRailEntry(facet.key, facet_label(facet.key, facet.label), facet.tooltip)
         entry.clicked.connect(
             lambda checked=False, key=facet.key: self.facet_toggled.emit(key, checked)
         )
@@ -394,8 +411,8 @@ class ReviewFilterChip(QPushButton):
         self.setProperty("reviewFilterChip", True)
         self.setProperty("actionIcon", "none")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName(f"Remove the filter {label}")
-        self.setToolTip(f"Remove the filter {label}.")
+        self.setAccessibleName(words.QUEUE_REMOVE(label=label))
+        self.setToolTip(self.accessibleName() + ".")
 
 
 class ReviewFilterChipRow(QWidget):
@@ -406,7 +423,7 @@ class ReviewFilterChipRow(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("reviewFilterChipRow")
-        self.setAccessibleName("Chosen filters")
+        self.setAccessibleName(words.QUEUE_ACTIVE())
         self._layout = WrappingRowLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(6)
@@ -439,4 +456,5 @@ __all__ = [
     "ReviewFiltersRail",
     "ReviewRailEntry",
     "ReviewStateSegment",
+    "state_label",
 ]

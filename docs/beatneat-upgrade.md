@@ -1,4 +1,5 @@
 # Upgrading BeatNeat
+<!-- help:upgrade.intro -->
 
 An update installs a newer BeatNeat version. It leaves your library, settings and music in
 place. It does not scan, retag or rename your music.
@@ -7,6 +8,7 @@ BeatNeat can tell you when a new release is available. See
 [update checks](user-guide/diagnostics-and-maintenance.md#update-checks).
 
 ## Before you update
+<!-- help:upgrade.before-you-update -->
 
 1. Make a verified
    [database backup](user-guide/diagnostics-and-maintenance.md#database-backup-and-restore).
@@ -25,6 +27,7 @@ cannot report the running programs, sign out and back in. Stop any programs that
 sign-in before you retry.
 
 ## Update the desktop and server together
+<!-- help:upgrade.update-the-desktop-and-server-together -->
 
 Update both programs at the same time. With the Windows installer, open the new desktop
 first. If it asks about a database upgrade, choose **Yes** to make and verify a backup.
@@ -41,6 +44,7 @@ Close the desktop and stop the server. Update both together and restart them.
   [taking over writing](user-guide/automation-server.md#taking-over-writing-from-the-server).
 
 ## Choose the update method
+<!-- help:upgrade.choose-the-update-method -->
 
 Use the same installation method as before. Use one method at a time, because they share
 the same library data.
@@ -57,6 +61,7 @@ full path, run the installation's `beatneat.exe` with `--version`. Check that it
 version you installed.
 
 ## Your saved keys
+<!-- help:upgrade.your-saved-keys -->
 
 You don't have to enter your keys and tokens again. After 0.9.0, BeatNeat saves them under its
 own name. It copies each earlier key when it first needs it. The earlier entry stays for the
@@ -64,6 +69,7 @@ version you came from. See
 [where your keys are kept](user-guide/providers-and-accounts.md#where-your-keys-are-kept).
 
 ## Windows installer notes
+<!-- help:upgrade.windows-installer-notes -->
 
 - Setup needs Windows PowerShell, even for a first installation. If your organization
   blocks scripts, ask your administrator for help.
@@ -72,12 +78,14 @@ version you came from. See
   installed by setup.
 
 ## A start from another app
+<!-- help:upgrade.a-start-from-another-app -->
 
 Windows may redirect files into a private folder when another app starts BeatNeat. If you
 see a warning, open BeatNeat once from the Start menu. Check the library there before trying
 the other app again.
 
 ## Going back
+<!-- help:upgrade.going-back -->
 
 An update can upgrade the library's database. An earlier version may then be unable to open
 it. Going back requires the verified database backup you made **before the update**.
@@ -95,24 +103,26 @@ restore it from its own Settings, because it isn't made for the newer library. P
 
 1. Close the desktop, the status icon, the server and your AI apps.
 2. **Uninstall BeatNeat** in Windows **Settings > Apps > Installed apps**. Your library and settings stay.
-   The setup of 0.9.1 doesn't remove the newer program's files. Without this step 0.9.1 would open a
-   library it doesn't know, or change your backup.
+   The setup of an earlier version doesn't remove every file of the newer one. Without this step
+   it could open a library it doesn't know, or change your backup.
 3. Run the setup of the earlier version and don't start BeatNeat at its end.
 4. In the folder of your library, rename `inventory.sqlite3` to `inventory-newer.sqlite3`. If
    `inventory.sqlite3-wal` or `inventory.sqlite3-shm` is there, rename it in the same way.
 5. Copy the backup in the same folder and name the copy `inventory.sqlite3`.
 6. Open BeatNeat and scan your library. If you use a start at sign-in, choose it again.
 
-Going back from 0.9.2 to 0.9.1: the update upgrades your library, and 0.9.1 isn't made for it. You
-need the database backup from before the update. That backup doesn't know what 0.9.2 wrote. First undo
-in 0.9.2 what you don't want to keep, such as a Rename. Files that 0.9.2 moved stay in their new place, so
-scan your library after you went back.
+The update upgrades your library, and an earlier version isn't made for it. You need the database
+backup from before the update. That backup doesn't know what the newer version wrote. First undo
+in the newer version what you don't want to keep, such as a Rename. Files that the newer version
+moved stay in their new place, so scan your library after you went back. A playlist that it made
+stays in Plex.
 
 Your keys work in the earlier version too, including a key you replaced since. It may ask again
 for one you first saved in the newer version. If you change a key while you use the earlier
 version, enter it again after you update.
 
 ## Missing from Installed apps
+<!-- help:upgrade.missing-from-installed-apps -->
 
 Close BeatNeat, its status icon and its servers. Run the Windows installer again.
 Choose the original program folder and the same option for one person or all users.

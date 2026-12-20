@@ -1,0 +1,67 @@
+## Unterbrochene Schreibvorgänge
+
+Ein Schreibvorgang kann unterbrochen werden, etwa wenn ein Programm wie Plex die neue
+Datei sofort öffnet oder wenn BeatNeat oder sein Automatisierungsserver mitten in der
+Vollautomatik beendet wird. Lässt sich anhand der Dateiinhalte eindeutig feststellen,
+was geschehen ist, führt BeatNeat den Schreibvorgang zu Ende oder schließt ihn ab.
+Andernfalls behält er den Status **Wiederherstellung nötig**.
+
+- **Ein Programm hat das Schreiben von Tags unterbrochen.** Enthält die Datei bereits
+  exakt die freigegebenen Daten und die Sicherung exakt das Original, vermerkt BeatNeat
+  den Schreibvorgang als abgeschlossen. Das geschieht sofort beim Anwenden oder in der
+  Vollautomatik oder beim nächsten Start. Bei einer Zeile mit dem Status **Abgeschlossener
+  Schreibvorgang nicht erfasst** holt **Bestand abgleichen** den Eintrag nach und
+  aktualisiert „Bibliothek“ und „Prüfen“, ohne die Datei zu schreiben.
+- **Cover schreiben.** Dasselbe gilt, wenn die Datei exakt das neue Cover und die
+  Sicherung das Original enthält. Auf einer Netzwerkfreigabe kann die ersetzte Datei
+  eine andere Datei-ID und einen anderen Zeitstempel erhalten. Beim nächsten Start
+  oder mit **Bestand abgleichen** wird der Schreibvorgang als abgeschlossen vermerkt.
+  War die Rückabwicklung bereits im Gange oder hat sich die Datei oder die Sicherung
+  geändert, bleibt der Status **Wiederherstellung nötig** bestehen.
+- **Der alte Name ist nach einer Umbenennung noch zu sehen** (0.8.65). Auf einer
+  Netzwerkfreigabe kann der alte Name nach dem Löschen des Originals noch kurz
+  aufgelistet sein, wenn ein anderes Programm die Datei noch geöffnet hält. Beim
+  Anwenden und beim Umbenennen prüft BeatNeat das etwa fünf Sekunden lang erneut.
+  Ist der Name noch zu sehen, aber die Datei lässt sich nicht mehr öffnen, läuft der
+  Löschvorgang bereits. BeatNeat vermerkt den Schreibvorgang als abgeschlossen und
+  fügt einen Hinweis hinzu. Nur eine Datei, die noch vorhanden ist und sich öffnen
+  lässt, gilt als nicht entfernt.
+- **Angehaltene Stapel** (0.8.65). Ein Stapel wartet nur, solange noch mindestens eine
+  seiner Dateien wiederhergestellt werden muss. Ist der Zustand aller Dateien geklärt,
+  schließt BeatNeat den Stapel beim nächsten Start oder mit **Bestand abgleichen** ab.
+  Wählen Sie den Stapel zusammen mit seinen Dateien aus, um alle auf einmal abzuschließen.
+  Am abgeschlossenen Stapel sehen Sie, wie viele Dateien geschrieben oder wiederhergestellt
+  wurden und bei wie vielen die Verarbeitung noch nicht begonnen hatte.
+- **Alle Änderungen dieses Stapels rückgängig machen** (0.8.65). Wurde ein Stapel beim
+  Anwenden angehalten und blieben die bereits geschriebenen Dateien erhalten, bietet
+  seine Zeile **Alle Änderungen dieses Stapels rückgängig machen…** an. Während der
+  Prüfung zählt die Statuszeile die Dateien. Wurden einige Dateien vor dem Schreiben
+  ihrer Tags repariert, entscheiden Sie, ob auch die Reparaturen rückgängig gemacht
+  werden sollen. Wie bei jeder Rücknahme bleiben die Reparaturen erhalten, sofern Sie
+  nichts anderes wählen. In der Bestätigung sehen Sie, was erhalten bleibt. Anschließend
+  nennt die Bestätigung alle Dateien, die neueste zuerst. BeatNeat macht die Änderung
+  an jeder Datei einzeln rückgängig und stellt sie aus ihrer geprüften Sicherung am
+  ursprünglichen Ort wieder her. Für diesen Auftrag stehen in der Aktivitätsleiste und
+  unter „Start“ **Pausieren**, **Fortsetzen** und **Abbrechen…** zur Verfügung.
+  - Hat sich eine Datei seit dem Schreiben geändert oder fehlt eine Sicherung, aus der
+    sie sich wiederherstellen ließe, bleibt die Datei unverändert. BeatNeat listet sie
+    mit dem Grund auf und stellt die übrigen Dateien trotzdem wieder her. Ist der
+    Sicherungsordner einer Datei nicht erreichbar, etwa weil eine Netzwerkfreigabe
+    fehlt, bleibt auch diese Datei unverändert. Sobald der Ordner wieder erreichbar ist,
+    bietet BeatNeat die Datei erneut an.
+  - Hat der Automatisierungsserver den Schreibzugriff, läuft die Rücknahme dort wie
+    die anderen Rücknahmen aus „Aktivität“. Hat ein anderes Fenster den Schreibzugriff,
+    ist die Schaltfläche nicht verfügbar. Der Kurzinfo entnehmen Sie den Grund.
+    Verwenden Sie das Fenster mit Schreibzugriff.
+  - Nur die in der Bestätigung genannten Dateien werden wiederhergestellt. Ist eine
+    Datei erst später bereit, wartet sie auf die nächste Bestätigung.
+  - Anschließend sehen Sie in der Zeile des Stapels, was wiederhergestellt wurde und
+    welche Dateien aus welchem Grund übrig sind.
+  - Bei einem weiteren Lauf stellt BeatNeat nur die übrigen Dateien wieder her.
+    Während der Rücknahme ist der Stapel entsprechend gekennzeichnet und ein zweiter
+    Lauf wird abgelehnt. Wurde ein Lauf beim Beenden von BeatNeat gestoppt, wird er
+    beim nächsten Start oder mit **Bestand abgleichen** abgeschlossen.
+  - Ist der Stapel vollständig geschrieben (hier gilt sein eigenes **Rückgängig machen…**)
+    oder vollständig wiederhergestellt, wird diese Aktion nicht angeboten. Dasselbe gilt,
+    wenn nichts geschrieben wurde oder für keine der Dateien eine Sicherung zur
+    Wiederherstellung vorliegt. Die Zeile nennt den Grund.

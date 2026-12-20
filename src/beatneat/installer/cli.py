@@ -68,6 +68,7 @@ from beatneat.installer.terminal import detect_caps
 from beatneat.installer.tools import TOOLS_BY_NAME
 from beatneat.installer.ui import Cancelled, Console
 from beatneat.optional_addons import ADDONS, addon_keys
+from beatneat.ui import review_messages as words
 
 # Import every step module up front: an uninstall moves the program folder this code runs from.
 from beatneat.installer import steps as _steps  # noqa: F401  # isort: skip
@@ -414,14 +415,26 @@ def _menu(session: Session) -> str:
     return console.choose(
         "What would you like to do?",
         [
-            ("update", "Update", "install a newer version (verified), keeping the current one"),
-            ("modify", "Add or remove add-ons", "change optional packages"),
-            ("programs", "Programs", "show or change how setup obtains external programs"),
-            ("shortcuts", "Shortcuts and AI assistants", "change menu, PATH or assistant entries"),
-            ("repair", "Repair", "check everything and fix what it can"),
-            ("rollback", "Roll back", "return to the previous version"),
-            ("uninstall", "Uninstall", "remove BeatNeat; your data is kept unless you choose"),
-            ("quit", "Quit", ""),
+            (
+                "update",
+                words.INSTALLER_UPDATE(),
+                "install a newer version (verified), keeping the current one",
+            ),
+            ("modify", words.INSTALLER_MODIFY(), "change optional packages"),
+            (
+                "programs",
+                words.INSTALLER_PROGRAMS(),
+                "show or change how setup obtains external programs",
+            ),
+            ("shortcuts", words.INSTALLER_ASSISTANTS(), "change menu, PATH or assistant entries"),
+            ("repair", words.INSTALLER_REPAIR(), "check everything and fix what it can"),
+            ("rollback", words.INSTALLER_ROLLBACK(), "return to the previous version"),
+            (
+                "uninstall",
+                words.INSTALLER_UNINSTALL(),
+                "remove BeatNeat; your data is kept unless you choose",
+            ),
+            ("quit", words.INSTALLER_QUIT(), ""),
         ],
         "quit",
     )

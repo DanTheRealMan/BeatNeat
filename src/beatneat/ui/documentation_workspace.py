@@ -577,6 +577,67 @@ DOCUMENTATION_SECTIONS = (
                 ),
                 stretch=(1, 5),
             ),
+            DocHeading("Files that changed by themselves", "integrity"),
+            DocText(
+                "In Tools, open Audio files and choose <b>Files that changed by themselves</b>. "
+                "Choose the Library or a saved folder. <b>Remember these files</b> reads your "
+                "files and saves a record for each one that has none. <b>Compare files</b> "
+                "reads them again, even if the size and date stayed the same. Neither changes "
+                "your music. A manifest check or Duplicates can provide an earlier record. "
+                "If no record is available, choose <b>Remember these files</b> first."
+            ),
+            DocText(
+                "Gentle reads about 30 MB/s, Normal about 100 MB/s. As fast as possible has "
+                "no speed limit. Set hours for one session or leave it unlimited. Pause keeps "
+                "your place. After a restart or a lost connection, choose Continue. "
+                "If the Library database stays busy, the check pauses. Choose Continue to "
+                "try again. The check waits for disk work, writes and playback in this app. "
+                "It cannot detect playback in another BeatNeat process."
+            ),
+            DocText(
+                "<b>Needs a look</b> shows differences and earlier records that disagree. "
+                "<b>Changed by itself</b> means the bytes changed but the size and date did "
+                "not. <b>The sound differs</b> compares audio alone. It cannot tell you "
+                "whether the tags or cover changed. A change cannot tell you "
+                "what caused it. Compare with a backup copy of this file before you replace "
+                "anything."
+            ),
+            DocText(
+                "A different date alone is a match when every byte is the same. BeatNeat "
+                "also remembers the sound when it can separate it from tags and cover art. "
+                "A change to the sound needs a look even after a save. If the sound could not "
+                "be recorded separately, the details say so."
+            ),
+            DocText(
+                "<b>Tags or cover changed</b>. Only the tags or the cover changed. "
+                "That is normal after a save. BeatNeat can't tell a damaged tag from a changed one."
+            ),
+            DocText(
+                "Check the backup if the sound can no longer be read or the file is smaller "
+                "and BeatNeat can't separate the sound from the tags. Both results stay in "
+                "<b>Needs a look</b> when you accept ordinary saves."
+            ),
+            DocText(
+                "Choose <b>Remember this save</b> for one trusted save. For the ordinary "
+                "saves in the chosen filter, choose <b>Use the present files from now on</b> "
+                "and confirm the number. This includes every page. It leaves findings alone. "
+                "A proven BeatNeat write or Undo can update its own record. A Rename in "
+                "BeatNeat keeps the record. An earlier finding stays with the same Library "
+                "track after a tag save or outside move. Check it again at the new location. "
+                "If BeatNeat changes a song during the check, the next check shows its new state."
+            ),
+            DocText(
+                "For a finding, select the files you trust on this page and choose "
+                "<b>Use selected files from now on</b>. The earlier record is given up. "
+                "BeatNeat can't tell any more whether this file was damaged before. "
+                "Each file must still match what you reviewed. Only the record changes."
+            ),
+            DocText(
+                "A locked file keeps its earlier finding. BeatNeat checks files that changed "
+                "during the run once more at the end. Continue keeps the original folders. "
+                "<b>Show in folder</b> opens the folder. <b>Copy path</b> copies the full "
+                "file name. <b>Save the list</b> saves every row of the filter to a new CSV."
+            ),
             DocHeading("Truncated final MP3 frame", "integrity"),
             DocText(
                 "A file whose last MPEG frame was cut short fails the audit. <b>Repair Frames</b> "
@@ -1659,6 +1720,30 @@ DOCUMENTATION_SECTIONS = (
                 "an older version retitled without its sort title can keep sorting under its "
                 "previous name (such as Benny Goodman under 'Arthur Clough/Brunswick Qt.'); such "
                 "items are listed as repairable again."
+            ),
+            DocHeading("From an M3U file to Plex", "sync", "plex/m3u"),
+            DocText(
+                "In <b>Tools &gt; Plex &gt; Plex playlists</b>, choose <b>From M3U file</b> "
+                "or drop a local .m3u or .m3u8 file on the page. Use a new playlist name. "
+                "Preview checks exact paths, paths relative to the file and known moves. "
+                "It keeps the first occurrence of each song in file order and explains every "
+                "skipped line. If a song is new, wait for Plex to scan it and preview again."
+            ),
+            DocText(
+                "Choose <b>Show only skipped lines</b> to check every omission. When some "
+                "songs are missing, tick the box to create the playlist with the songs found, "
+                "then confirm <b>Create playlist</b>. The limit is 10,000 different "
+                "songs. The file, songs and other playlists stay unchanged. In <b>Change "
+                "history</b>, Undo can remove even a partly created playlist if its details "
+                "and songs still match what BeatNeat verified."
+            ),
+            DocText(
+                "If creation stops, check Plex before starting another change. "
+                "In <b>Change history</b>, select the unfinished change. If you already "
+                "removed the playlist in Plex, Undo checks that it is gone and closes the "
+                "change. To leave a playlist as it is, choose <b>Keep the list and close "
+                "this change</b> and confirm. You cannot undo it here afterwards. This "
+                "choice also applies to unfinished changes made with a recipe."
             ),
             # 0.7.45: a moved file's playlist entries follow it to its successor.
             DocHeading("Playlist entries follow moved files", "sync", "playlist-carry"),

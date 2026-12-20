@@ -225,9 +225,9 @@ Naming is centralized in `domain/naming.py`.
   of an album (`domain/album_name_rule.py`, `application/album_name_parts.py`): the folder the song is
   in, else the folder the album's other songs are in, else what the same plan decided, else the year
   research found for this album or at least three quarters of its dated songs carry (one or two must
-  agree) and the genre research found or all songs carry, else none. Only a Rename of every song of an
-  album in one transaction may give it another folder. The renderer refuses a template that needs these
-  values when no caller settled them.
+  agree). BeatNeat uses the genre research found. If research found none, the songs with a genre
+  must agree. Only a Rename of every song of an album in one transaction may give it another folder.
+  The renderer refuses a template that needs these values when no caller settled them.
   - **What is one album.** The template without its new parts decides. Where its folders hold the album,
     the songs it puts in one folder are one album, whoever their artists are. Elsewhere the album artist
     and the album title decide.

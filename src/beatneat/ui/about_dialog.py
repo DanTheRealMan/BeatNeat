@@ -16,7 +16,6 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from beatneat import (
-    APP_NAME,
     LICENSE_NOTICE,
     LICENSE_SPDX,
     RELEASE_ADVICE,
@@ -25,6 +24,7 @@ from beatneat import (
 )
 from beatneat.installer.install_details import guided_install_details
 from beatneat.optional_addons import ESSENTIA_LICENSE, ESSENTIA_MODEL_PAGE, ESSENTIA_NOTICE
+from beatneat.ui import review_messages as words
 from beatneat.ui.brand import Wordmark
 
 THIRD_PARTY: Final = (
@@ -40,8 +40,8 @@ class AboutDialog(QDialog):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("aboutDialog")
-        self.setWindowTitle(f"About {APP_NAME}")
-        self.setAccessibleName(f"About {APP_NAME}")
+        self.setWindowTitle(words.SETTINGS_ACTION_ABOUT())
+        self.setAccessibleName(words.SETTINGS_ACTION_ABOUT())
         self.setMinimumWidth(460)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)

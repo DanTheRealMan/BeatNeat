@@ -69,6 +69,7 @@ class ToolFormPage(QWidget):
         heading = QHBoxLayout()
         label = QLabel(title)
         label.setObjectName("toolRunTitle")
+        label.setWordWrap(True)
         heading.addWidget(label, 1)
         help_button = QPushButton(labels.TOOL_RUN_HELP())
         help_button.setObjectName("toolRunHelpButton")

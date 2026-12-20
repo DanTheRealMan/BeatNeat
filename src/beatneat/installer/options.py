@@ -18,14 +18,15 @@ from beatneat.installer.ai_apps import APP
 from beatneat.installer.programs import PROGRAM_ROUTES
 from beatneat.installer.tools import SPEECH_MODELS, TOOLS_BY_NAME
 from beatneat.optional_addons import addon_keys
+from beatneat.ui import review_messages as words
 
 TOOL_ACTIONS: Final = ("auto", "use_found", "install", "archive", "path", "skip")
 DEFAULT_SERVER_PORT: Final = 8765
 FILE_UNDO_NOTE: Final = "Full file backup (the default) keeps the originals for Undo."
-SERVER_USE: Final = "Use BeatNeat with AI apps, scripts or the browser Review."
-SERVER_DETAIL: Final = "It then runs a small server in the background."
-SHOW_ICON: Final = "Show the icon when I sign in"
-START_SERVER: Final = "Start the server when I sign in"
+SERVER_USE: Final = words.INSTALLER_SERVER_USE.text
+SERVER_DETAIL: Final = words.INSTALLER_SERVER_DETAIL.text
+SHOW_ICON: Final = words.INSTALLER_SHOW_ICON.text
+START_SERVER: Final = words.INSTALLER_START_SERVER.text
 SHORTCUT_SETTINGS: Final = (
     "start_menu_shortcut",
     "desktop_shortcut",

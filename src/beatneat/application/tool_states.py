@@ -132,6 +132,7 @@ _MEASUREMENT_RUNS: Final = {
     "tempo_key": "library.tempo_key.batch.measure",
     "lossless": "library.convert_formats.execute",
     "decode_verify": "library.decode_verify.audit",
+    "changed_files": "library.changed_files.run",
     "musicbrainz_recheck": "library.musicbrainz_recheck.start",
 }
 _LAST_SAVED_RUN = text(
@@ -189,6 +190,14 @@ def read_tool_states(
             for key, operation in _MEASUREMENT_RUNS.items()
         }
         integrity, recheck, coverage, covers = _inventory_states(session, current)
+        # A synchronous API check can have saved evidence without an operation run.
+        if latest_runs["changed_files"] is None:
+            saved = session.scalar(text("SELECT 1 FROM file_comparisons LIMIT 1"))
+            states["changed_files"] = (
+                ToolState("applied", "Saved results")
+                if saved
+                else ToolState("not_started", "No saved result")
+            )
         folder_art = _newest(
             session.scalar(
                 select(func.max(DuplicateRecoveryEventModel.occurred_at)).where(

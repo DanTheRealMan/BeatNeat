@@ -10,7 +10,7 @@ Every change on the Plex server is journaled like a file write: an entry starts 
 
 JRiver Media Center and Kodi have their own journal, `media_server_follow_up_events`, built the same way, and a daily read-only copy of their ratings and plays (`media_server_history_copies` and `media_server_history_entries`).
 
-This page describes 20 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
+This page describes 21 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
 
 ## Contents
 
@@ -25,6 +25,7 @@ This page describes 20 tables. Each column's type, whether it is required, its a
 - [`plex_playlist_carry_events`](#plex_playlist_carry_events)
 - [`plex_playlist_repair_events`](#plex_playlist_repair_events)
 - [`plex_playlist_recipes`](#plex_playlist_recipes)
+- [`plex_m3u_previews`](#plex_m3u_previews)
 - [`plex_playlist_previews`](#plex_playlist_previews)
 - [`playlist_file_events`](#playlist_file_events)
 - [`plex_playlist_recipe_events`](#plex_playlist_recipe_events)
@@ -53,7 +54,7 @@ erDiagram
 
 A solid line is a foreign key, labelled with its column; a dashed line is a link the code keeps without one (a path, an operation or a run). The ends say how many rows meet: a bar is one, a circle allows none, and a crow's foot allows many.
 
-Not drawn, because they stand alone: [`plex_agent_match_events`](#plex_agent_match_events), [`plex_album_merge_events`](#plex_album_merge_events), [`plex_artist_repair_events`](#plex_artist_repair_events), [`plex_poster_repair_events`](#plex_poster_repair_events), [`plex_regroup_events`](#plex_regroup_events), [`navidrome_scan_state`](#navidrome_scan_state), [`media_server_follow_up_events`](#media_server_follow_up_events), [`media_server_playlist_snapshots`](#media_server_playlist_snapshots).
+Not drawn, because they stand alone: [`plex_agent_match_events`](#plex_agent_match_events), [`plex_album_merge_events`](#plex_album_merge_events), [`plex_artist_repair_events`](#plex_artist_repair_events), [`plex_poster_repair_events`](#plex_poster_repair_events), [`plex_regroup_events`](#plex_regroup_events), [`plex_m3u_previews`](#plex_m3u_previews), [`navidrome_scan_state`](#navidrome_scan_state), [`media_server_follow_up_events`](#media_server_follow_up_events), [`media_server_playlist_snapshots`](#media_server_playlist_snapshots).
 
 ## `plex_agent_match_events`
 
@@ -578,6 +579,47 @@ Saved playlist recipes. A recipe is a named definition of a static Plex playlist
 - Unique constraint on `name_key`.
 - Referred to by [`plex_playlist_previews`](plex-and-playlists.md#plex_playlist_previews).`recipe_id` (on delete: cascade).
 
+## `plex_m3u_previews`
+
+A short-lived preview of a new Plex playlist from a file, or a separate confirmation to keep an unfinished playlist.
+
+- A new preview of the same file replaces the earlier one. Reading another page leaves the preview unchanged.
+- The first journal entry and the removal of the confirmation happen together. The playlist journal keeps the evidence for Undo.
+- Keeping an unfinished Plex playlist closes that change and consumes its confirmation together. This confirmation cannot authorize creation or removal.
+
+| | |
+|---|---|
+| **Written by** | [Playlists](how-data-is-used.md#playlists) |
+| **Read by** | [Playlists](how-data-is-used.md#playlists) |
+| **Kept** | Valid for one hour. Removed on use or replacement. A new preview clears expired rows. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `source_key` | `VARCHAR(64)` | yes | Digest of the normalized absolute path, or a separate digest for keeping one unfinished change. *Primary key.* |
+| `preview_id` | `VARCHAR(97)` | yes | A random identifier and the digest of the exact preview. Only a ready preview can be confirmed. |
+| `expires_at` | `INTEGER` | yes | When the preview expires, in whole seconds since 1 January 1970 (UTC). |
+| `report_document` | `TEXT` (JSON) | yes | The checked file, server and Library evidence, chosen name, options, line order and omissions, or an unfinished change and its latest journal event. |
+
+**JSON fields of `report_document`**
+
+| Field | Meaning |
+|---|---|
+| `action` | Present only when keeping a playlist. |
+| `change_id` | The exact unfinished change to close. |
+| `event` | Latest journal event index when asking whether to keep this playlist. |
+| `name` | Name for the new playlist. |
+| `path` | The local file read during the preview. |
+| `entries` | Every song line, in order, including its outcome. |
+| `status` | Whether this preview is ready to confirm. |
+| `basis` | Digest of the file, server, Library and song matches. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `source_key`.
+- Unique constraint on `preview_id`.
+
 ## `plex_playlist_previews`
 
 The pending confirmation of each recipe's latest preview. A preview of an apply or of a delete issues a confirmation id; the action is allowed only with that exact id, while the recipe is unchanged and before the id expires.
@@ -654,9 +696,10 @@ Append-only evidence for writing an M3U file from a saved playlist rule.
 
 ## `plex_playlist_recipe_events`
 
-The journal of playlist changes made from recipes. One entry is one apply of a recipe to one Plex server: creating the playlist when needed, then putting its tracks in the planned order. Its Undo restores the order the playlist had, or removes a playlist the apply created.
+The journal of Plex playlist changes from recipes and M3U files. Each entry records a single confirmed change on one server. Undo restores the previous order or removes the new playlist if it is still unchanged.
 
 - An entry starts with `STARTED` (the order before and the planned order), then `CREATED` for a new playlist, `EDIT_STEP` for each change and `EDITED` when done, or `ABANDONED`.
+- An M3U import records the plan digest, every skipped line, the intended pages and the last verified playlist identity and order. Each event stays below the 65,536-byte limit.
 - An Undo adds `UNDO_STARTED`, `UNDO_STEP` and `UNDONE`.
 - Rows are only ever added: triggers refuse an update, a delete, a gap in `event_index` or a transition the journal does not allow.
 
@@ -671,7 +714,7 @@ The journal of playlist changes made from recipes. One entry is one apply of a r
 | Column | Type | Required | Meaning |
 |---|---|---|---|
 | `sequence` | `INTEGER` | yes | The event's number across the whole journal, in the order events were written. *Primary key.* |
-| `edit_id` | `VARCHAR(32)` | yes | The entry: one apply of one recipe, 32 hexadecimal characters, taken from the preview's confirmation id. |
+| `edit_id` | `VARCHAR(32)` | yes | The 32 hexadecimal characters from the confirmation ID identifying this playlist change. |
 | `event_index` | `INTEGER` | yes | The event's place in its entry: 1 for `STARTED`, then 2, 3 and so on without gaps. |
 | `event_type` | `VARCHAR(20)` | yes | What happened at this step. `CREATED`: a new playlist was made. `EDIT_STEP`: one change to the playlist. `EDITED`: the playlist holds the planned order. `ABANDONED`: the change stopped. `UNDO_STARTED`, `UNDO_STEP` and `UNDONE` record an Undo. *Allowed: `STARTED`, `CREATED`, `EDIT_STEP`, `EDITED`, `ABANDONED`, `UNDO_STARTED`, `UNDO_STEP`, `UNDONE`.* |
 | `run_id` | `VARCHAR(32)` | yes | Always the same as `edit_id`: each apply is its own batch. |
@@ -685,6 +728,12 @@ The journal of playlist changes made from recipes. One entry is one apply of a r
 |---|---|
 | `message` | A one-line account of the event, at most 4,096 characters. |
 | `details.recipe_id` | The recipe applied. |
+| `details.source` | The value m3u for a playlist created from a file. |
+| `details.omissions` | Skipped file lines with their paths, outcomes and reasons, in bounded groups. |
+| `details.adding` | The Plex song keys in the next page, recorded before sending it. |
+| `details.stable` | Digest of playlist identity fields that stay unchanged during additions. |
+| `details.metadata` | Digest of the full playlist metadata read from Plex. |
+| `details.order` | Digest of the verified ordered items, including their IDs and file paths. |
 | `details.playlist_key` | The playlist's Plex rating key; empty on `STARTED` when the playlist is new. |
 | `details.title` | The playlist's title. |
 | `details.before_order` | The playlist's tracks before the change, as Plex rating keys in order. |

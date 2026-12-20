@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, TypedDict
 from PySide6.QtWidgets import QFormLayout, QLineEdit, QPushButton, QWidget
 
 from beatneat.audio.mood_signal import ADDON_REQUIRED, mood_addon_available
+from beatneat.ui import review_messages as words
 from beatneat.ui.addon_setup import open_addon_setup
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -35,7 +36,7 @@ class MoodSettingsGroup:
         self.playlist_low_confidence.setAccessibleName(PLAYLIST_RANGES_LABEL)
         self.folder = QLineEdit()
         self.folder.setObjectName("moodModelDirectory")
-        self.folder.setAccessibleName("CLAP model folder override")
+        self.folder.setAccessibleName(words.SETTINGS_FIELD_MOOD_MODEL_DIRECTORY())
         self.folder.setMaxLength(4096)
         self.folder.setClearButtonEnabled(True)
         self._addon_available = mood_addon_available()
@@ -46,11 +47,11 @@ class MoodSettingsGroup:
         self.set_values(settings)
 
     def add_rows(self, form: QFormLayout) -> None:
-        form.addRow("Mood Review", self.low_confidence)
+        form.addRow(words.SETTINGS_FIELD_MOOD_REVIEW_LOW_CONFIDENCE(), self.low_confidence)
         form.addRow(PLAYLIST_RANGES_LABEL, self.playlist_low_confidence)
-        form.addRow("CLAP model folder override", self.folder)
+        form.addRow(words.SETTINGS_FIELD_MOOD_MODEL_DIRECTORY(), self.folder)
         if not self._addon_available:
-            action = QPushButton("Add or remove add-ons…")
+            action = QPushButton(words.AUDIO_TEMPO_ADDONS())
             action.setAccessibleName("Add or remove add-ons")
             action.setMinimumHeight(24)
             action.clicked.connect(open_addon_setup)

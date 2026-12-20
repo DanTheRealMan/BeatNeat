@@ -149,6 +149,8 @@ def test_reader_keeps_the_question_and_names_a_verified_server(both, monkeypatch
     notice = other.home_notice(old, new)
     assert "server" in notice and "Settings" in notice and "Take over writing" in notice
     assert "Try again at the next start" not in notice
+    assert notice.index("Check the server") < notice.index("Take over writing")
+    assert "if the server answers" in notice.lower()
     for step in (
         "Read-only",
         "Take over writing…",

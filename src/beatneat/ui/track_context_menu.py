@@ -85,7 +85,7 @@ GROUP_TITLES: Final[Mapping[TrackGroup, str]] = {
     TrackGroup.FILES: "Files",
     TrackGroup.PLEX: "Plex",
     TrackGroup.AUDIO: "Audio checks",
-    TrackGroup.UNDO: "Undo",
+    TrackGroup.UNDO: words.RECOVERY_UNDO.text,
 }
 
 # What an item changes: nothing (play, show, copy, open a tool's window), records (decisions,

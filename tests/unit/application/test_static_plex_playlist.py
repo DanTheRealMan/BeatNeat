@@ -184,3 +184,284 @@ def test_playlist_items_continue_until_the_reported_total() -> None:
     client = PlexClient("https://plex.example.test", transport=transport)
     assert [item.rating_key for item in client.list_playlist_items("88")] == ["40", "41"]
     assert offsets == [0, 1]
+
+
+def test_playlist_readback_refuses_a_wrong_offset() -> None:
+    from beatneat.application.plex_integration import PlexClient
+
+    def transport(*_args: object) -> bytes:
+        return b'{"MediaContainer":{"offset":500,"size":0,"totalSize":0,"Metadata":[]}}'
+
+    client = PlexClient("https://plex.example.test", transport=transport)
+    with pytest.raises(PlexIntegrationError):
+        client.list_playlist_items("88")
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "truncated", "total", "invalid", "none"])
+def test_verify_music_paths_counts_pages_and_refuses_unproven_rows(fault: str) -> None:
+    import json
+
+    from beatneat.application.plex_integration import PlexClient
+
+    def transport(_method: str, _url: str, headers: dict[str, str], *_args: object) -> bytes:
+        offset = int(headers["X-Plex-Container-Start"])
+        first = {"ratingKey": str(offset + 1), "Media": [{"Part": [{"file": "/music/a.mp3"}]}]}
+        last = {**first, "ratingKey": str(offset + 2)}
+        page = {"size": 2, "offset": offset, "totalSize": 4, "Metadata": [first, last]}
+        if offset:
+            if fault == "duplicate":
+                first["ratingKey"] = "1"
+            elif fault == "truncated":
+                page["size"] = 3
+            elif fault == "total":
+                page["totalSize"] = 3
+            elif fault == "invalid":
+                first.pop("ratingKey")
+        return json.dumps({"MediaContainer": page}).encode()
+
+    client = PlexClient("https://plex.example.test", transport=transport)
+    counts = []
+    pages = client.iter_track_plays(
+        "7",
+        page_size=2,
+        verify_paths=True,
+        page_progress=lambda done, total: counts.append((done, total)),
+    )
+    if fault == "none":
+        assert len(list(pages)) == 2 and counts == [(2, 4), (4, 4)]
+    elif fault in {"total", "duplicate"}:
+        from beatneat.application.plex_integration import PlexListingChangedError
+
+        with pytest.raises(PlexListingChangedError):
+            list(pages)
+    else:
+        with pytest.raises(PlexIntegrationError):
+            list(pages)
+
+
+def test_append_ten_thousand_to_a_new_list_in_verified_pages() -> None:
+    plex = MemoryPlaylist()
+    target = tuple(str(i) for i in range(1, 10_001))
+    pending: list[PlaylistEdit] = []
+    written = 0
+
+    def remember(edit: PlaylistEdit) -> None:
+        assert edit.before == tuple(plex.tracks)
+        assert not pending
+        pending.append(edit)
+
+    def append(page: tuple[str, ...]) -> None:
+        nonlocal written
+        assert len(pending) == 1
+        assert 0 < len(page) < 1000
+        assert page == target[written : written + len(page)]
+        for key in page:
+            written += 1
+            plex.tracks.append(entry(written, key))
+        if written == len(target):
+            raise PlexIntegrationError("Lost reply")
+
+    def observed(edit: PlaylistEdit, rows: tuple[PlexPlaylistItem, ...]) -> None:
+        assert pending.pop() == edit
+        assert rows == tuple(plex.tracks)
+        assert edit.matches_after(rows)
+
+    result = edit_static_playlist(
+        plex, "88", "server-1", (), target, remember, append_page=append, observed=observed
+    )
+    assert not pending
+    assert tuple(row.rating_key for row in result) == target
+    assert not plex.commands
+
+
+def test_append_refuses_too_many_or_existing_entries_before_writing() -> None:
+    plex = MemoryPlaylist()
+    for before, target in [
+        ((), tuple(str(i) for i in range(1, 10_002))),
+        ((entry(9, "33"),), ("22", "11")),
+    ]:
+        with pytest.raises(ValueError):
+            edit_static_playlist(
+                plex,
+                "88",
+                "server-1",
+                before,
+                target,
+                lambda _: pytest.fail("intent"),
+                append_page=lambda _: pytest.fail("write"),
+            )
+    assert not plex.commands
+
+
+@pytest.mark.parametrize("failure", ["short", "reordered", "reused-id", "unrelated"])
+def test_append_stops_after_the_first_unverified_page(failure: str) -> None:
+    plex = MemoryPlaylist()
+    pages = 0
+
+    def append(page: tuple[str, ...]) -> None:
+        nonlocal pages
+        pages += 1
+        plex.tracks.extend(entry(i, key) for i, key in enumerate(page, 1))
+        if failure == "short":
+            plex.tracks.pop()
+        elif failure == "reordered":
+            plex.tracks.reverse()
+        elif failure == "reused-id":
+            plex.tracks[1] = entry(1, page[1])
+        else:
+            plex.tracks.append(entry(1001, "75555"))
+
+    with pytest.raises(PlexIntegrationError):
+        edit_static_playlist(
+            plex,
+            "88",
+            "server-1",
+            (),
+            tuple(str(i) for i in range(1, 1501)),
+            lambda _: None,
+            append_page=append,
+        )
+    assert pages == 1
+
+
+def test_static_page_transport_and_complete_name_check() -> None:
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    from beatneat.application.plex_integration import PlexClient
+
+    calls: list[tuple[str, str, dict[str, list[str]]]] = []
+
+    def transport(method: str, url: str, *_: object) -> bytes:
+        parts = urlsplit(url)
+        calls.append((method, parts.path, parse_qs(parts.query)))
+        return json.dumps(
+            {
+                "MediaContainer": {
+                    "Metadata": [
+                        {
+                            "ratingKey": "41",
+                            "title": "Other",
+                            "playlistType": "video",
+                            "smart": False,
+                        },
+                        {
+                            "ratingKey": "42",
+                            "title": "Existing",
+                            "playlistType": "audio",
+                            "smart": True,
+                        },
+                        {
+                            "ratingKey": "43",
+                            "title": "New",
+                            "playlistType": "audio",
+                            "smart": False,
+                            "guid": "playlist-43",
+                            "leafCount": 0,
+                            "summary": "New list",
+                        },
+                    ]
+                }
+            }
+        ).encode()
+
+    client = PlexClient("https://plex.example.test", transport=transport)
+    all_lists = client.playlist_inventory()
+    assert [row.title for row in all_lists] == ["Other", "Existing", "New"]
+    assert [row.static_audio for row in all_lists] == [False, False, True]
+    client.add_playlist_items("43", ("251", "6", "11"), machine_identifier="server-1")
+    for bad in [(), ("2,3",), ("4", "4"), ("bad",), ("0",), ("11",) * 1000]:
+        with pytest.raises(ValueError):
+            client.add_playlist_items("43", bad, machine_identifier="server-1")
+    assert calls == [
+        ("GET", "/playlists", {}),
+        (
+            "PUT",
+            "/playlists/43/items",
+            {"uri": ["server://server-1/com.plexapp.plugins.library/library/metadata/251,6,11"]},
+        ),
+    ]
+
+
+def test_untitled_foreign_playlist_and_track_without_file_do_not_block_imports():
+    import json
+
+    from beatneat.application.plex_integration import PlexClient
+
+    def transport(_method, url, *_args):
+        items = (
+            [{"ratingKey": "2"}, {"ratingKey": "3", "title": "Sky"}]
+            if url.endswith("/playlists")
+            else [
+                {"ratingKey": "10"},
+                {"ratingKey": "11", "Media": [{"Part": [{"file": "/x.mp3"}]}]},
+            ]
+        )
+        return json.dumps(
+            {"MediaContainer": {"size": 2, "totalSize": 2, "Metadata": items}}
+        ).encode()
+
+    client = PlexClient("https://plex.example.test", transport=transport)
+    assert [p.title for p in client.playlist_inventory() if p.title] == ["Sky"]
+    assert [
+        item.rating_key for page in client.iter_track_plays("3", verify_paths=True) for item in page
+    ] == ["11"]
+
+
+def test_incomplete_or_duplicated_playlist_inventory_fails_closed() -> None:
+    import json
+
+    from beatneat.application.plex_integration import PlexClient
+
+    row = {"ratingKey": "4", "title": "Reserved"}
+    for bad in [
+        {"size": 1, "totalSize": 2, "Metadata": [row]},
+        {"Metadata": [row, row]},
+        {"Metadata": [{"ratingKey": "n/a", "title": "Other"}]},
+    ]:
+
+        def transport(*_args: object, container=bad) -> bytes:
+            return json.dumps({"MediaContainer": container}).encode()
+
+        client = PlexClient("https://plex.example.test", transport=transport)
+        with pytest.raises(PlexIntegrationError):
+            client.playlist_inventory()
+
+
+@pytest.mark.parametrize("fault", ["ok", "partial", "offset", "count", "more", "id", "duplicate"])
+def test_append_readback_requests_only_the_new_entries_and_proves_the_count(fault):
+    import json
+
+    from beatneat.application.plex_integration import PlexClient
+
+    def transport(method, url, headers, *_args):
+        assert method == "GET" and url.endswith("/playlists/12/items")
+        assert headers["X-Plex-Container-Start"] == "500"
+        assert headers["X-Plex-Container-Size"] == "2"
+        items = [
+            {"ratingKey": "52", "playlistItemID": 501},
+            {"ratingKey": "53", "playlistItemID": 502},
+        ]
+        if fault == "id":
+            items[1].pop("playlistItemID")
+        elif fault == "duplicate":
+            items[1]["playlistItemID"] = 501
+        elif fault == "partial":
+            items.pop()
+        elif fault == "more":
+            items.append({"ratingKey": "54", "playlistItemID": 503})
+        page = {
+            "offset": 0 if fault == "offset" else 500,
+            "totalSize": 503 if fault == "count" else 500 + len(items),
+            "size": len(items),
+            "Metadata": items,
+        }
+        return json.dumps({"MediaContainer": page}).encode()
+
+    client = PlexClient("https://plex.example.test", transport=transport)
+    if fault in {"ok", "partial"}:
+        rows = client.playlist_item_page("12", offset=500, limit=2)
+        assert [r.playlist_item_id for r in rows] == ([501, 502] if fault == "ok" else [501])
+    else:
+        with pytest.raises(PlexIntegrationError):
+            client.playlist_item_page("12", offset=500, limit=2)

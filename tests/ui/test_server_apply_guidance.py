@@ -35,7 +35,7 @@ def test_apply_explains_the_connected_writer_and_resets_on_disconnect(
         return (bar.detail_label.text(), note, *(button.toolTip() for button in buttons))
 
     disconnected = hints()
-    assert all("Take over writing" in text for text in disconnected)
+    assert all("keep reading" in text and "Take over writing" not in text for text in disconnected)
     monkeypatch.setattr(lease, "tool_server_connected", lambda: True)
     assert all("The automation server applies the changes you confirm." in text for text in hints())
     update = "Update the automation server to use this Review action."

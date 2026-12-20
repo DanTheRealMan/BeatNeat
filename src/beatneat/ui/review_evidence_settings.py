@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QWidget
 from beatneat.config import UserSettings
 from beatneat.domain.review_album_agreement import ALBUM_AGREEMENT_CHOICES
 from beatneat.ui.album_choice_settings import _Row
+from beatneat.ui.settings_captions import choice_caption, field_caption
 from beatneat.ui.settings_workspace import set_search_terms
 
 ROWS: Final[tuple[_Row, ...]] = (
@@ -104,7 +105,7 @@ class ReviewEvidenceSettingsGroup:
         for row in ROWS:
             combo = QComboBox()
             for label, value in row.choices:
-                combo.addItem(label, value)
+                combo.addItem(choice_caption(row.field, value, label), value)
             combo.setObjectName(row.object_name)
             combo.setAccessibleName(row.accessible)
             set_search_terms(combo, *row.terms)
@@ -113,7 +114,7 @@ class ReviewEvidenceSettingsGroup:
 
     def add_rows(self, form: QFormLayout) -> None:
         for row in ROWS:
-            form.addRow(row.label, self.controls[row.field])
+            form.addRow(field_caption(row.field, row.label), self.controls[row.field])
 
     def set_values(self, settings: UserSettings) -> None:
         for field, control in self.controls.items():

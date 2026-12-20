@@ -15,17 +15,20 @@ from pathlib import Path
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.guide_site.catalog import PENDING, inspect_language
 from scripts.guide_site.check import check_site
+from scripts.guide_site.preview import localized_pages, notice
 from scripts.guide_site.render import (
     ASSETS,
-    HEADING,
     ROOT,
     build_pages,
     plain,
     render,
 )
+from scripts.guide_site.sections import english_pages
 
 THEME = ROOT / "scripts/guide_site/theme"
+TITLE = re.compile(r'<h[1-6](?: id="[^"]*")?>(.*?)</h[1-6]>', re.S)
 SECTION = re.compile(
     r'(?:<a id="([\w-]+)"></a>(?:</p>)?\s*(?:<details>\s*)?)?'
     r'<(h[1-6]|summary)(?: id="([\w-]+)")?>(.*?)</\2>',
@@ -45,18 +48,23 @@ def search_records(path: str, title: str, body: str) -> list[list[str]]:
     return entries
 
 
-def prepare(workspace: Path, pages: dict[str, str]) -> None:
+def prepare(workspace: Path, pages: dict[str, str], language: str | None = None) -> None:
     """Write only inside a new scratch project. The repository's Markdown remains untouched."""
     shutil.copyfile(THEME / "zensical.toml", workspace / "zensical.toml")
     templates = workspace / "theme"
     templates.mkdir()
-    shutil.copyfile(THEME / "main.html", templates / "main.html")
+    template = (THEME / "main.html").read_text("utf8")
+    if language:
+        template = template.replace(
+            '<section class="welcome">', '<section class="welcome">' + notice(language)
+        )
+    (templates / "main.html").write_text(template, "utf8")
     (workspace / "docs").mkdir()
     (workspace / "docs/index.md").write_text("# BeatNeat Guide\n", encoding="utf8")
     for page, source in pages.items():
         path = workspace / page
         path.parent.mkdir(parents=True, exist_ok=True)
-        title = plain(next(HEADING.finditer(source))[2])
+        title = plain(next(TITLE.finditer(source))[1])
         content = render(page, source, set(pages))
         path.write_text(
             f"---\ntitle: {json.dumps(title, ensure_ascii=False)}\n---\n{content}\n",
@@ -68,7 +76,7 @@ def prepare(workspace: Path, pages: dict[str, str]) -> None:
 def search_script(pages: dict[str, str]) -> str:
     records: list[list[str]] = []
     for page, source in pages.items():
-        title = plain(next(HEADING.finditer(source))[2])
+        title = plain(next(TITLE.finditer(source))[1])
         output = page.removeprefix("docs/").removesuffix(".md") + ".html"
         records.extend(search_records(output, title, render(page, source, set(pages))))
     encoded = json.dumps(records, ensure_ascii=False, separators=(",", ":"))
@@ -143,11 +151,22 @@ def main() -> None:
     )
     parser.add_argument("--output", type=Path, required=True, help="A new folder outside the tree")
     parser.add_argument("--check", action="store_true", help="Verify a previous build in place")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--preview-language", choices=PENDING, help="Show current drafts for review")
+    mode.add_argument("--release-language", choices=PENDING, help="Require approved important Help")
     args = parser.parse_args()
     output = args.output.resolve()
     if output.is_relative_to(ROOT):
         parser.error("Use an output folder outside the repository")
-    pages = build_pages()
+    language = args.preview_language or args.release_language
+    if language:
+        important = english_pages()
+        trial = inspect_language(language, important)
+        if args.release_language:
+            trial.require_approval()
+        pages = localized_pages(build_pages(), important, trial)
+    else:
+        pages = build_pages()
     if not args.check:
         if not args.python.is_file():
             parser.error("--python must point to the Zensical interpreter")
@@ -155,13 +174,15 @@ def main() -> None:
             parser.error("Choose a new output folder, or use --check")
         with tempfile.TemporaryDirectory(prefix="guide-") as scratch:
             workspace = Path(scratch)
-            prepare(workspace, pages)
+            prepare(workspace, pages, language)
             # Resolving bin/python's symlink on Linux would leave the locked environment.
             generate(workspace, args.python.absolute())
             site = export(workspace, args.brand)
             check_site(site, pages)
             verify_assets(site, pages)
             shutil.copytree(site, output)
+    if language and PENDING[language] not in (output / "index.html").read_text("utf8"):
+        raise ValueError("Missing English notice on the guide start page")
     counts = check_site(output, pages)
     verify_assets(output, pages)
     print(f"{len(pages)} pages, 0 differences, no broken links. {dict(counts)}")

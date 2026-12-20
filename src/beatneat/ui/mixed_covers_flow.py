@@ -462,10 +462,7 @@ def window_host(window: MainWindow) -> MixedCoversHost:
 
     def blocker(paths: Sequence[Path]) -> str | None:
         if window.database_writer_state != "ready":
-            return (
-                "This window is read-only: another process holds the database writer lease "
-                "(Take over writing… in the banner)."
-            )
+            return window.writer_lease_controller.review_read_only_hint("write the covers")
         return window.reviewer_decisions_controller.cover_only_write_blocker(paths)
 
     return MixedCoversHost(

@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.application import activity_feed, earlier_failures
 from beatneat.db.engine import SessionFactory
+from beatneat.ui import review_messages as msg
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.window_text import format_duration, local_stamp
 
@@ -55,7 +56,7 @@ class EarlierFailuresDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("earlierFailuresDialog")
-        self.setWindowTitle("Earlier failures")
+        self.setWindowTitle(msg.RECOVERY_EARLIER())
         self.setAccessibleName(self.windowTitle())
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(820, 420)
@@ -80,7 +81,9 @@ class EarlierFailuresDialog(QDialog):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.model = QStandardItemModel(0, 3, self)
-        self.model.setHorizontalHeaderLabels(["Action", "File", "What the files show"])
+        self.model.setHorizontalHeaderLabels(
+            [msg.TOOL_SERVER_ACTION(), msg.ACTIVITY_FILE_FIELD(), msg.RECOVERY_FINDING()]
+        )
         self.table.setModel(self.model)
         self.table.verticalHeader().hide()
         header = self.table.horizontalHeader()
@@ -102,19 +105,19 @@ class EarlierFailuresDialog(QDialog):
 
         actions = QHBoxLayout()
         self._open_activity = open_activity
-        self.open_entry = QPushButton("Open in Activity")
+        self.open_entry = QPushButton(msg.HOME_RUN_ACTIVITY())
         self.open_entry.setToolTip("Close this check and show what happened to the selected file.")
         self.open_entry.clicked.connect(self._open)
         self.table.activated.connect(self._open)
-        self.next_page = QPushButton("Next page")
+        self.next_page = QPushButton(msg.LIBRARY_PAGE_NEXT())
         self.next_page.clicked.connect(self._next)
-        self.cancel = QPushButton("Cancel")
+        self.cancel = QPushButton(msg.CANCEL())
         self.cancel.setToolTip("Keep the rows checked so far and stop checking files.")
         self.cancel.clicked.connect(self._cancel)
-        self.again = QPushButton("Check again")
+        self.again = QPushButton(msg.HOME_CHECK_AGAIN())
         self.again.setToolTip("Read the files again, for example after reconnecting a drive.")
         self.again.clicked.connect(self._check)
-        close = QPushButton("Close")
+        close = QPushButton(msg.CLOSE())
         close.clicked.connect(self.accept)
         for button in (self.open_entry, self.next_page, self.again, self.cancel, close):
             button.setMinimumHeight(24)
@@ -186,7 +189,7 @@ class EarlierFailuresDialog(QDialog):
     def _show_rows(self) -> None:
         while not self._rows.empty():
             item = self._rows.get_nowait()
-            action = f"Undo · {item.action}" if item.undo else item.action
+            action = f"{msg.RECOVERY_UNDO()} · {item.action}" if item.undo else item.action
             label = QStandardItem(action)
             label.setData(item, Qt.ItemDataRole.UserRole)
             self.model.appendRow(
@@ -220,9 +223,12 @@ class EarlierFailuresDialog(QDialog):
             self.status.setText("No earlier failures to check.")
         else:
             self.status.setText(
-                f"{self._offset + result.checked:,} of {result.available:,} checked. "
-                f"On this page · {result.counts['waiting']:,} waiting for a file or drive, "
-                f"{result.counts['uncertain']:,} uncertain."
+                msg.RECOVERY_EARLIER_TOTALS(
+                    done=self._offset + result.checked,
+                    total=result.available,
+                    waiting=result.counts["waiting"],
+                    uncertain=result.counts["uncertain"],
+                )
             )
 
     @Slot()
@@ -275,7 +281,7 @@ class EarlierFailuresDialog(QDialog):
         self.detail.setText(
             f"{when} · {item.planned or item.action} {item.outcome or 'Outcome unknown.'}\n"
             f"{item.path or 'File unknown'}\n"
-            f"Now · {item.explanation}"
+            f"{msg.NOW()} · {item.explanation}"
         )
 
     @Slot()

@@ -123,8 +123,7 @@ SPECS: Final[dict[str, QualitySpec]] = {
             "Shorten names",
             "homeShortenNamesButton",
             "Shorten the names of files whose path is too long",
-            "Preview the rename of exactly these files to their standard name, shortened at a "
-            "word break so the path fits; nothing changes until you confirm.",
+            msg.HOME_SHORTEN_TIP.text,
             writes=True,
         ),
         QualitySpec(

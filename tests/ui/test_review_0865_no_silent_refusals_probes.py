@@ -208,8 +208,8 @@ def test_settings_save_shortcut_in_safe_mode_is_not_silent(qtbot: Any, tmp_path:
     ("kind", "named_holder"),
     [
         ("automation API server", "the automation server"),
-        ("automation MCP server", "the automation helper"),
-        ("desktop app", "another BeatNeat window"),
+        ("automation MCP server", "Close the AI app that started it"),
+        ("desktop app", "Close the other window or work there"),
     ],
 )
 def test_read_only_actions_name_the_writer_in_the_same_words(
@@ -227,12 +227,12 @@ def test_read_only_actions_name_the_writer_in_the_same_words(
     with monkeypatch.context() as held:
         held.setattr(lease, "_database_writer", writer)
         held.setattr(lease, "show_database_writer_state", lambda: None)
-        expected = f"This window is read-only while {named_holder} writes. Take over writing to "
-        assert lease.review_read_only_hint("apply this change") == expected + "apply this change."
-        assert window.track_menu_controller.change_blocker("files") == expected + "change files."
-
+        expected = lease.review_read_only_hint("apply this change")
+        assert named_holder in expected and "Take over writing" not in expected
+        assert window.track_menu_controller.change_blocker("files") == expected
+        assert lease.unrouted_tool_reason() == expected
         reason = window.look_alikes_controller._duplicate_write_refusal()
-        assert reason == "Not started · " + expected + "remove copies."
+        assert reason == "Not started · " + expected
 
 
 # -- A message must only add words ---------------------------------------------------------------

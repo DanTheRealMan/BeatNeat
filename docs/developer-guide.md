@@ -162,10 +162,10 @@ Then:
 | Package version | `0.9.0` | `pyproject.toml`, `src/beatneat/__init__.py` |
 | Python | `>=3.12`; CI and releases use 3.12.10 | `pyproject.toml`, `.github/workflows/ci.yml` |
 | Package manager | uv 0.12.1 with the committed `uv.lock` | `.github/workflows/ci.yml` |
-| Schema head | `0189_folder_rest_events` (157 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
+| Schema head | `0191_file_comparisons` (159 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
 | Settings-profile schema | `mp3-cleaner-settings-profile-v110` | `application/settings_profile.PROFILE_SCHEMA` |
 | Deep Research resolver | `42-identification-fixes` | `application/deep_research_service.DEEP_RESEARCH_RESOLVER_VERSION` |
-| Automation operations | 587 catalog entries | `automation/service._CAPABILITIES` |
+| Automation operations | 593 catalog entries | `automation/service._CAPABILITIES` |
 | Minimum SQLite | 3.37.2 | `db/sqlite_library.MINIMUM_SQLITE_VERSION` |
 
 Query Git and GitHub for the current commit, tree, CI runs, tags, releases and issues; do not infer
@@ -379,6 +379,61 @@ sequenceDiagram
 Long operations can run as durable operation runs (`operations.runs.*`): the server keeps their
 state, results and pause or resume points, and a client follows them with
 `beatneat automation runs`.
+
+### Files that changed by themselves
+
+`automation/changed_files.py` implements the [three comparison operations](automation.md#compare-files-with-an-earlier-record).
+Only an explicit run reads music. Preview counts coverage and outcomes from stored records.
+`application/comparison_evidence.py` checks dated Duplicates records against the normalized path,
+size, nanosecond modification time and check version. A run also indexes completed local manifest
+checks in temporary SQLite storage. Conflicting earlier whole-file digests stay unresolved.
+The audio digest covers the media payload and cannot prove equality of tags or artwork.
+
+`application/comparison_reader.py` paces one reader in chunks of at most 256 KiB. It checks the
+opened file and path identity again before reporting a digest. A stall pauses the operation.
+`db/file_comparisons.py` pages by inventory ID and commits batches of at most 128 rows after
+checking the writer lease, inventory identity and previous record. Revision `0191_file_comparisons`
+holds one latest result and its comparison evidence per inventory row. A resumed run starts after
+the last checkpoint and reads any unfinished file from the beginning.
+The comparison and its retry page commit together. The checkpoint records the current page
+and last retried id. A successor copies pending pages to its own run id after interruption.
+Completing or cancelling a run removes its retry rows and those of its interrupted
+predecessors. Deleting a run also removes its retry rows. A bulk agreement saves its position
+and counts under its own run ID in the derived cache in the same transaction as each page.
+Continue can recover accepted songs even when the run flusher lagged behind. A busy database
+gets bounded retries and then pauses the run with `database_busy`.
+
+On Windows each block permits reads, writes and deletion. No file stays open while the reader
+waits for playback, disk work or writes. Status, lists and search leave it running. A reopened
+file must still match its file number, size and date before reading the next block. The reader
+checks again at the end. It compares the handle’s Windows change time when available, or
+`st_ctime_ns` on other systems. Three rewrites during a read leave the earlier record intact.
+Without file numbers, it restarts on each wait and finishes the file without yielding after
+the third restart. An in-place save can still release the pinned reader on that song. The
+comparison then tries it once at the end. A final check for a concurrent writer permits deletion.
+The reader caches at most four 256 KiB windows to share bytes between the parser and the full
+digest. A codec that seeks back beyond those windows can reread a block. The pace includes
+these reads. The playback signal belongs to the current BeatNeat process.
+
+A changed date with equal bytes updates the date. The reader stores a sound hash when it can
+separate the payload. Ogg Vorbis and Opus compare packets without the comment header. MP3
+and MP2 exclude bounded APE tags in their own comparison version. The reader extends the hash
+through the APE tag to compare older Duplicates sound records. An invalid M4A header cannot
+establish equal sound. Previously
+readable sound lost to damage, a different sound, and a smaller file without separable sound
+need individual review. A failed read, a later tag save or an outside move of the same track
+keeps an earlier finding until a new comparison. A changed save stamp with matching sound can
+then resolve the finding. An outside move invalidates agreement until a fresh comparison.
+A changed inventory identity rejects only the affected row. Retries use the original folders.
+
+`application/comparison_history.py` indexes completed repair, leveling, conversion and Undo
+transitions in temporary SQLite. The indexed Apply and cover lookup also covers lyrics.
+When Apply precedes Rename, a unique chain of committed Rename plans must link the written
+bytes to the current name in chronological order. Only exact matching before and after records
+can carry the comparison forward. A reviewed filter binds
+the ordered ordinary saves and a cutoff. Findings need individual agreement values and an
+explicit warning. Reopening each selected file verifies the reviewed bytes afresh. Neither a
+comparison nor a saved result grants permission to edit a file.
 
 ### A loudness tag write
 
@@ -1407,6 +1462,42 @@ through `AlbumChoicePolicy.evidence_stamp`; `audio-quality-v1`
 
 </details>
 
+### A new Plex playlist from a file
+
+`domain/playlist_files.py` decodes M3U and M3U8 and retains source line numbers.
+`application/m3u_import.py` checks the file, the Library's current and previous
+paths and the complete Plex music section. `automation/m3u_playlists.py` binds that
+evidence to the preview, server, library, paths, order, chosen name and omissions.
+The [three operations](automation/plex.md#make-a-plex-playlist-from-an-m3u-file)
+share one interface on desktop, HTTP, MCP and the terminal.
+
+Keep source paths as strings because Windows path equality ignores case. Match
+the literal spelling before equivalent QNAP paths, NFC and unique case-insensitive
+matches. Preserve the server's spelling for read-back. A change in the Plex song
+count or a repeated ID discards the partial result and restarts the read at most
+twice. Items with no file cannot match. Even an untitled playlist reserves its ID.
+
+Revision `0190_m3u_previews` keeps a one-hour preview per source. The recipe preview
+store requires a saved recipe. A file import creates no recipe. Execute consumes
+the confirmation in the same transaction that starts the existing playlist journal.
+For both recipes and file imports, `automation/playlist_recovery.py` exposes the
+available actions. A separate one-use keep confirmation in the same preview store
+binds the server, change and latest event. Closing the change checks that event
+under the write lock and consumes the confirmation without touching Plex.
+Undo of a playlist already gone requires a direct HTTP 404 and a complete inventory
+without its key on the same server.
+
+The shared `application/static_plex_playlist.py` writer appends up to 250 songs per
+request only to a verified new empty playlist. For this import it checks the
+count and appended entries after each request, then reads the complete order
+once. Existing recipe limits are unchanged. Checkpoints retain the playlist
+identity and a digest of ordered entry IDs and song IDs. If an append loses both
+its reply and its read-back, Undo accepts the verified order plus only an exact
+prefix of the recorded page. It then records every entry ID before deletion.
+Correcting a song title, playing it or changing a date does not block Undo.
+An interruption without a verified new identity gives no permission to remove
+anything. Undo compares all recorded evidence before removing the playlist.
+
 ### Plex music sidecars
 
 `application/plex_nfo_planning.py` derives the output from one scanned track and its
@@ -1440,8 +1531,8 @@ original XML, and accepting the confirmation submits the same single-use preview
 
 ### Migrations
 
-The schema has 157 additive Alembic revisions, `0001_phase_1_foundation` to
-`0189_folder_rest_events`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
+The schema has 159 additive Alembic revisions, `0001_phase_1_foundation` to
+`0191_file_comparisons`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
 0141 to 0149, 0151 to 0159, 0162 to 0164 and 0166 to 0169. The revisions
 reserved as 0123 to 0126 shipped as 0130 to 0133 in 0.8.60. The plugins kept their number
 0140 after 0.8.62's 0136 and 0137. The 0.8.63 media server
@@ -1594,6 +1685,8 @@ of the journals, guards and indexes.
 | `0187_usual_tempo` | Puts measured tempos under 75 BPM at double and those from 165 BPM at half, as listeners count them. It measures nothing again. |
 | `0188_audio_trim_findings` | Adds `audio_trim_scans`, what the start and end of each file sound like, and `audio_trim_findings`, the cuts proposed from it. Both are derived; a downgrade drops them. |
 | `0189_folder_rest_events` | Records the other files of an album, such as scans and logs, that move along when all its songs get one new folder, and their Undo. Append-only. Downgrade requires an empty journal. |
+| `0190_m3u_previews` | Stores the latest M3U preview for one hour. A downgrade discards previews and preserves playlist change receipts. |
+| `0191_file_comparisons` | One remembered whole file or audio signature and the latest comparison per track. Downgrade requires an empty table. |
 
 JRiver treats a journal head at an entry backup or an entry outcome as an interrupted send.
 Continue reconciles the saved key, mapped file and values with the original backup and intended

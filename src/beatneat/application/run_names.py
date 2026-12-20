@@ -60,6 +60,9 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "library.duplicates.plex_facts.refresh": RunKind(
         "Reading Plex ratings and plays", "files", "plex", False
     ),
+    "plex.playlists.m3u.preview": RunKind("Checking songs in an M3U file", "tracks", "plex"),
+    "plex.playlists.m3u.execute": RunKind("Creating a Plex playlist from M3U", "tracks", "plex"),
+    "plex.playlists.m3u.undo": RunKind("Undoing a Plex playlist from M3U", "tracks", "undo"),
     "plex.playlists.recipes.preview": RunKind(
         "Preparing a Plex playlist preview", "tracks", "plex"
     ),
@@ -325,6 +328,9 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
         "Previewing a refit", "fits", "chart", False
     ),
     "library.cover_facts.read": RunKind("Reading cover facts", "files", "artwork", False),
+    "library.changed_files.run": RunKind(
+        "Comparing files", "files", "shield", False, title="Files that changed by themselves"
+    ),
     # 0.8.63: the files an older version of the integrity audit checked.
     "library.integrity_recheck.run": RunKind(
         "Checking files again", "files", "shield", False, title="Check files again"

@@ -1,6 +1,6 @@
 # Project status
 
-This page describes the features implemented for BeatNeat 0.9.2, their
+This page describes the features implemented for BeatNeat 0.9.3, their
 [known limitations](project-status/known-limitations.md) and the work still planned.
 For installation, see the [quick start](user-guide.md#quick-start). For updates, see
 [Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
@@ -13,6 +13,7 @@ Back to the [documentation index](README.md).
 ## Contents
 
 - [Overview and status at a glance](#overview-and-status-at-a-glance)
+  - [Changes in 0.9.3](#changes-in-093)
   - [Changes in 0.9.2](#changes-in-092)
   - [Changes in 0.9.1](#changes-in-091)
   - [Changes in 0.9.0](#changes-in-090)
@@ -22,6 +23,7 @@ Back to the [documentation index](README.md).
 - [Current capabilities](#current-capabilities)
   - [Guided installer](user-guide.md#install-with-the-guided-installer)
   - [Mood analysis and Review](user-guide/tools.md#mood)
+  - [Files that changed by themselves](user-guide/tools.md#files-that-changed-by-themselves)
   - [Library and scanning](project-status/library-and-scanning.md)
   - [Formats, conversions and repairs](project-status/formats-conversions-and-repairs.md)
   - [Playback loudness and ReplayGain](user-guide/scanning-and-the-library.md#playback-loudness-tags)
@@ -59,18 +61,18 @@ Back to the [documentation index](README.md).
 
 | Item | Current state |
 |---|---|
-| Latest release | [`v0.9.2`](https://github.com/DanTheRealMan/beatneat/releases/tag/v0.9.2), 19 December 2026 |
-| Current development version | `0.9.2` |
-| Previous tag | `v0.9.1` |
+| Latest release | [`v0.9.3`](https://github.com/DanTheRealMan/beatneat/releases/tag/v0.9.3), 20 December 2026 |
+| Current development version | `0.9.3` |
+| Previous tag | `v0.9.2` |
 | Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
 | Windows installer | The per-user build is unsigned. Get Chromaprint during first run or in Settings. |
 | Guided installer | [Review the installation](user-guide.md#install-with-the-guided-installer), choose external programs and AI apps, and manage add-ons, repairs, updates and rollback. |
 | Python | 3.12 or newer. CI uses 3.12.10. |
-| Schema head | `0189_folder_rest_events` (157 Alembic revisions) |
+| Schema head | `0191_file_comparisons` (159 Alembic revisions) |
 | Settings-profile schema | `mp3-cleaner-settings-profile-v110` |
 | Deep Research resolver | `42-identification-fixes` |
 | Integrity audit version | `media-structural-v9` |
-| Automation operations | 587 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
+| Automation operations | 593 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
 | SQLite | Minimum 3.37.2; the bundled pysqlite3 0.6.2 (SQLite 3.54.1) is the default library, Python's own `sqlite3` the self-tested fallback |
 | Version history | [`CHANGELOG.md`](../CHANGELOG.md) |
 
@@ -114,6 +116,16 @@ flowchart LR
 > original for Undo. **Database history only** can release it after a verified write,
 > leaving a record of the change without a file to restore.
 > See [backup retention and cleanup](user-guide/activity-undo-and-recovery.md#backup-retention-and-cleanup).
+
+### Changes in 0.9.3
+
+- If you deleted a Plex playlist by hand after a change stopped halfway, you can now close
+  that change and work on other playlists again.
+- [Make a new Plex playlist from an M3U or M3U8 file](user-guide/plex.md#make-a-plex-playlist-from-an-m3u-file).
+  Preview the order and the songs Plex could not match before you confirm.
+- [Check for files that changed by themselves](user-guide/tools.md#files-that-changed-by-themselves).
+  A comparison can find a change even when the size and date stayed the same.
+- Rename and Undo show the old and new names side by side. Long paths and notes have more room.
 
 ### Changes in 0.9.2
 
@@ -212,6 +224,10 @@ flowchart LR
   **Activity** lets you undo a group of writes or
   [settle a conflict](user-guide/activity-undo-and-recovery.md#settle-a-folder-file)
   involving a local album cover, artist picture or Plex NFO file.
+- **Plex playlists.** [Create a new playlist from an M3U or M3U8 file](user-guide/plex.md#make-a-plex-playlist-from-an-m3u-file)
+  with up to 10,000 distinct songs. Review every skipped line, confirm once and undo
+  the new playlist while it remains unchanged. Keep an unfinished playlist from
+  a file or a recipe by confirming closure in Change history.
 - **Navidrome.** On mapped folders, Apply can let Navidrome
   [read new tags before moving a song](user-guide/media-servers.md#new-tags-first-then-the-move)
   to help preserve plays and ratings. If the song moved first, you can
@@ -246,6 +262,10 @@ reference](business-logic.md) explains every setting in detail,
 
 - [Mood analysis and Review](user-guide/tools.md#mood) measures independent Energy and Valence,
   estimates four broad mood labels, and lets reviewers confirm indexed bands for Plex recipes.
+- [Files that changed by themselves](user-guide/tools.md#files-that-changed-by-themselves)
+  reads files on request, remembers them for next time and distinguishes whole-file differences,
+  sound changes, saves and files it could not compare. Unreadable or shortened sound needs a
+  separate decision. A busy database pauses a check after retries so you can continue later.
 - [Library and scanning](project-status/library-and-scanning.md)
 - [Formats, conversions and repairs](project-status/formats-conversions-and-repairs.md)
   includes manual MP3 repairs for damaged VBRI headers, an unplayed first frame and zero
@@ -313,11 +333,10 @@ tests and documentation.
 
 ### The roadmap at a glance
 
-- **Out now: 0.9.2.** It has the year and more parts in folder and file names, an album's other files move
-  along with it, restores are safer, and BeatNeat has its own entry in the Claude app.
-  [More about 0.9.2](#092)
-- **Next:** M3U playlists into Plex, a check for files that changed by themselves, the edition in
-  folder names, and four additions for tags. [Step one](#step-one-playlists-file-check-and-tags)
+- **0.9.3.** Finish an interrupted Plex playlist change, make a playlist from an M3U file,
+  check for files that changed by themselves and compare names before Rename or Undo.
+  [More about 0.9.3](#093)
+- **After that.** The edition in folder names and four additions for tags. [Step one](#step-one-file-check-and-tags)
 - **Later, in this order:**
   - [Step two](#step-two-artists-classical-music-and-names): every artist of a song, classical credits,
     artist names in your alphabet, and one Rename for the whole library.
@@ -340,11 +359,10 @@ request boards of Plex, Jellyfin, Navidrome, Lidarr, Roon and others.
 For every item, today's behavior stays the default. A new kind of write is opt-in, with a preview, a
 backup and Undo. A new online source starts off, and its terms are read first.
 
-#### Step one: playlists, file check and tags
+#### Step one: file check and tags
 
-- **M3U playlists into Plex.** Turn a playlist file into a Plex playlist.
-- **Files that changed by themselves.** A page reads your files again and shows the ones whose content
-  changed without a save, for example on a failing drive.
+- **M4A files without a file type box (`ftyp`).** Support comparing the sound of these files
+  in [Files that changed by themselves](user-guide/tools.md#files-that-changed-by-themselves).
 - **Edition and release type in folder names,** such as a remaster, or album, single and live. Album
   titles in your tags stay as they are.
 - **Four additions for tags:**
@@ -403,8 +421,10 @@ Three older ideas stay on the list:
 
 #### German, French and Spanish
 
-- Drafts exist in all three languages. They can't be switched on, and they are not part of 0.9.2.
+- Drafts exist in all three languages. They remain unavailable in 0.9.3.
   Developers can try them in the [language trial](developer/language-trial.md).
+  The [offline guide preview](developer/guide-website.md#review-a-language) shows which Help
+  sections have a current draft and which still appear in English.
 - A language comes out when native speakers have checked the program's texts and the important part of
   the Help: setup, first steps, Review, Undo and recovery, privacy, and the glossary. That part has
   about 43,000 words.
@@ -430,6 +450,13 @@ BeatNeat won't do these unless they are designed anew:
 ### Released milestones
 
 The [changelog](../CHANGELOG.md) lists all changes.
+
+#### 0.9.3
+
+20 December 2026.
+[Download and release notes](https://github.com/DanTheRealMan/beatneat/releases/tag/v0.9.3)
+
+See the [changes in 0.9.3](#changes-in-093).
 
 #### 0.9.2
 
@@ -937,7 +964,7 @@ Work under the surface, for contributors.
 ## Version history
 
 The [changelog](../CHANGELOG.md) records additions, fixes and upgrade details by version.
-The latest release is `v0.9.2`. See the
+The latest release is `v0.9.3`. See the
 [release history](https://github.com/DanTheRealMan/beatneat/releases) for available builds.
 
 <details>

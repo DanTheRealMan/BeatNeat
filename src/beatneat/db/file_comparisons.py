@@ -1,0 +1,454 @@
+"""Bounded keyset reads and guarded, short saves of comparison evidence."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections import Counter
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final
+
+from sqlalchemy import column, func, select, table, text
+from sqlalchemy.engine import Connection
+from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
+
+from beatneat.db.engine import SessionFactory
+from beatneat.db.inventory_scope import normalize_path, scope_expressions
+from beatneat.db.models import InventoryRecordModel as Track
+from beatneat.db.repositories import RootRepository
+from beatneat.domain.library import InventoryFilter
+from beatneat.domain.scope import ScanRoot
+
+PAGE: Final = 128
+AGREEMENT_PROGRESS: Final = "file-comparison-progress"
+FINDINGS: Final = ("different", "sound", "conflict", "sound_saved", "sound_lost", "sound_uncertain")
+_COLUMNS: Final = (
+    "inventory_record_id",
+    "path_key",
+    "size_bytes",
+    "modified_time_ns",
+    "sha256",
+    "source",
+    "recorded_at_ns",
+    "audio_sha256",
+    "audio_version",
+    "audio_at_ns",
+    "outcome",
+    "checked_at_ns",
+    "observed_size",
+    "observed_mtime_ns",
+    "observed_sha256",
+    "last_problem",
+)
+_SAVED = table("file_comparisons", *(column(name) for name in _COLUMNS))
+_CHECKS = table(
+    "file_check_memory",
+    *(
+        column(name)
+        for name in (
+            "normalized_path",
+            "check_kind",
+            "size_bytes",
+            "modified_time_ns",
+            "result",
+            "check_version",
+            "checked_at",
+        )
+    ),
+)
+_SAVE = text("""
+INSERT INTO file_comparisons (
+    inventory_record_id,path_key,size_bytes,modified_time_ns,sha256,source,recorded_at_ns,
+    audio_sha256,audio_version,audio_at_ns,outcome,checked_at_ns,
+    observed_size,observed_mtime_ns,observed_sha256,last_problem
+)
+SELECT :inventory_record_id,:path_key,:size_bytes,:modified_time_ns,:sha256,:source,:recorded_at_ns,
+    :audio_sha256,:audio_version,:audio_at_ns,:outcome,:checked_at_ns,
+    :observed_size,:observed_mtime_ns,:observed_sha256,:last_problem
+FROM inventory_records i
+WHERE i.id=:inventory_record_id AND i.normalized_path=:key AND i.path=:path
+    AND i.size_bytes=:scan_size AND i.modified_time_ns=:scan_time
+    AND i.status!='unavailable'
+ON CONFLICT(inventory_record_id) DO UPDATE SET
+    path_key=excluded.path_key,size_bytes=excluded.size_bytes,
+    modified_time_ns=excluded.modified_time_ns,sha256=excluded.sha256,
+    source=excluded.source,recorded_at_ns=excluded.recorded_at_ns,
+    audio_sha256=excluded.audio_sha256,audio_version=excluded.audio_version,
+    audio_at_ns=excluded.audio_at_ns,outcome=excluded.outcome,checked_at_ns=excluded.checked_at_ns,
+    observed_size=excluded.observed_size,observed_mtime_ns=excluded.observed_mtime_ns,
+    observed_sha256=excluded.observed_sha256,last_problem=excluded.last_problem
+WHERE file_comparisons.checked_at_ns=:previous
+""")
+
+
+def carry_path(session: Session, track_id: int, old: str, new: str) -> None:
+    """Follow a verified BeatNeat Rename or its Undo, never a general scan or re-link."""
+    if old != new:
+        session.execute(
+            text(
+                "UPDATE file_comparisons SET path_key=:new "
+                "WHERE inventory_record_id=:id AND path_key=:old"
+            ),
+            {"id": track_id, "old": path_key(old), "new": path_key(new)},
+        )
+
+
+def path_key(key: str) -> bytes:
+    return hashlib.sha256(key.encode("utf-8")).digest()
+
+
+@dataclass(frozen=True, slots=True)
+class Scope:
+    roots: tuple[ScanRoot, ...]
+    folders: list[str]
+
+    @classmethod
+    def read(cls, factory: SessionFactory, folder: str | None) -> Scope:
+        with factory() as session:
+            roots = tuple(
+                ScanRoot(root.path, recursive=root.recursive)
+                for root in RootRepository(session).list_roots()
+            )
+        folders = [str(root.path) for root in roots]
+        if folder is not None:
+            if not isinstance(folder, str) or not Path(folder).is_absolute():
+                raise ValueError("Choose a saved Library folder.")
+            roots = tuple(
+                root for root in roots if normalize_path(root.path) == normalize_path(folder)
+            )
+            if not roots:
+                raise ValueError("Choose a saved Library folder.")
+        return cls(roots, folders)
+
+    def filters(self, *, count: bool = False) -> list[ColumnElement[bool]]:
+        filters = scope_expressions(
+            InventoryFilter(
+                scope_required=bool(self.roots), scope_roots=self.roots, include_unavailable=False
+            )
+        )
+        if count and len(self.roots) == 1:
+            # The Library's prefix test handles recursive settings. Add an indexed
+            # range too, avoiding a whole Library scan for a small saved folder.
+            key = normalize_path(self.roots[0].path).rstrip("\\/") + os.sep
+            filters.extend(
+                [
+                    Track.normalized_path >= key,
+                    Track.normalized_path < key[:-1] + chr(ord(os.sep) + 1),
+                ]
+            )
+        return filters
+
+    def counts(self, factory: SessionFactory) -> tuple[int, int, int]:
+        with factory() as session:
+            count, size, last = session.execute(
+                select(func.count(), func.sum(Track.size_bytes), func.max(Track.id)).where(
+                    *self.filters(count=True)
+                )
+            ).one()
+        return int(count), int(size or 0), int(last or 0)
+
+
+@dataclass(frozen=True, slots=True)
+class File:
+    id: int
+    path: Path
+    key: str
+    size: int
+    mtime: int
+    previous: int | None
+    saved: Mapping[str, Any]
+    checks: Mapping[str, Mapping[str, Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class Selection:
+    """A bounded explicit choice or a whole filter frozen at its review time."""
+
+    ids: tuple[int, ...] = ()
+    kinds: tuple[str, ...] = ()
+    cutoff: int = 0
+
+
+def files(
+    factory: SessionFactory,
+    scope: Scope,
+    *,
+    after: int,
+    last: int,
+    outcome: str | None = None,
+    limit: int = PAGE,
+    legacy: bool = False,
+    selection: Selection | None = None,
+) -> list[File]:
+    """No cursor or session stays open while a share answers."""
+    query = (
+        select(
+            Track.id,
+            Track.path,
+            Track.normalized_path,
+            Track.size_bytes.label("size"),
+            Track.modified_time_ns.label("mtime"),
+            _SAVED,
+        )
+        .select_from(Track)
+        .join(_SAVED, _SAVED.c.inventory_record_id == Track.id, isouter=outcome is None)
+        .where(*scope.filters())
+    )
+    if selection is not None:
+        if selection.ids:
+            query = query.where(Track.id.in_(selection.ids))
+        else:
+            query = query.where(
+                _SAVED.c.outcome.in_(selection.kinds),
+                _SAVED.c.checked_at_ns <= selection.cutoff,
+                _SAVED.c.last_problem.is_(None),
+            )
+    key: Any
+    if outcome is None:
+        key = Track.id
+    else:
+        query = query.where(_SAVED.c.outcome == outcome)
+        key = _SAVED.c.inventory_record_id
+    query = query.where(key > after, key <= last).order_by(key).limit(limit)
+    with factory() as session:
+        rows = session.execute(query).mappings().all()
+        checks: dict[str, dict[str, Mapping[str, Any]]] = {}
+        if legacy:
+            needed = [row["normalized_path"] for row in rows if row["sha256"] is None]
+            if needed:
+                for entry in session.execute(
+                    select(_CHECKS).where(
+                        _CHECKS.c.normalized_path.in_(needed),
+                        _CHECKS.c.check_kind.in_(("file_sha256", "audio_payload")),
+                    )
+                ).mappings():
+                    checks.setdefault(entry["normalized_path"], {})[entry["check_kind"]] = dict(
+                        entry
+                    )
+    result = []
+    for row in rows:
+        normalized = str(row["normalized_path"])
+        current = row["path_key"] == path_key(normalized)
+        # Never offer another path's comparison for agreement. An outstanding
+        # warning follows the Library id until a fresh read resolves it.
+        saved = dict(row) if current else {}
+        if not current and row["outcome"] in FINDINGS:
+            saved = {**row, "last_problem": "moved"}
+        result.append(
+            File(
+                row["id"],
+                Path(row["path"]),
+                normalized,
+                row["size"],
+                row["mtime"],
+                row["checked_at_ns"],
+                saved,
+                checks.get(normalized, {}),
+            )
+        )
+    return result
+
+
+def pages(
+    factory: SessionFactory,
+    scope: Scope,
+    *,
+    after: int,
+    last: int,
+    legacy: bool = True,
+    selection: Selection | None = None,
+) -> Iterator[list[File]]:
+    while after < last:
+        rows = files(
+            factory, scope, after=after, last=last, legacy=legacy, limit=PAGE, selection=selection
+        )
+        if not rows:
+            break
+        yield rows
+        after = rows[-1].id
+
+
+def save(session: Session, rows: Sequence[dict[str, Any]]) -> set[int]:
+    """Return just the rejected identities. Keep all neighboring valid records."""
+    result = session.connection().execute(_SAVE, list(rows))
+    if result.rowcount == len(rows):
+        return set()
+    expected = {row["inventory_record_id"]: row["checked_at_ns"] for row in rows}
+    actual = dict(
+        session.execute(
+            select(_SAVED.c.inventory_record_id, _SAVED.c.checked_at_ns).where(
+                _SAVED.c.inventory_record_id.in_(expected)
+            )
+        ).all()
+    )
+    return {key for key, stamp in expected.items() if actual.get(key) != stamp}
+
+
+def save_retries(session: Session, run: str, page: int, rows: dict[int, str]) -> None:
+    """One bounded page in the comparison transaction. A crash can replay a page."""
+    session.execute(
+        text("DELETE FROM file_comparison_retries WHERE run_id=:run AND page=:page"),
+        dict(run=run, page=page),
+    )
+    session.execute(
+        text(
+            "INSERT INTO file_comparison_retries(run_id,page,inventory_record_id,cause) "
+            "VALUES (:run,:page,:id,:cause)"
+        ),
+        [dict(run=run, page=page, id=number, cause=cause) for number, cause in rows.items()],
+    )
+
+
+def discard_progress(connection: Connection, run: str) -> None:
+    """Discard retries with the terminal status, including interrupted predecessors.
+
+    Keep both copies until the successor finishes. Its saved position can still
+    refer to the older pages if another interruption occurs during the handoff.
+    """
+    runs = (
+        connection.execute(
+            text("""
+            WITH RECURSIVE finished(id) AS (
+                SELECT run_id FROM operation_runs
+                WHERE run_id=:run AND operation='library.changed_files.run'
+                  AND status IN ('completed','cancelled','failed')
+                UNION
+                SELECT previous.run_id FROM finished
+                JOIN operation_runs current ON current.run_id=finished.id
+                JOIN operation_runs previous
+                  ON previous.run_id=json_extract(current.progress_document,'$.resumed_from')
+                WHERE previous.operation=current.operation AND previous.status='interrupted'
+            )
+            SELECT id FROM finished
+        """),
+            {"run": run},
+        )
+        .scalars()
+        .all()
+    )
+    if runs:
+        connection.execute(
+            text("DELETE FROM file_comparison_retries WHERE run_id=:run"),
+            [{"run": item} for item in runs],
+        )
+        connection.execute(
+            text("DELETE FROM provider_cache_entries WHERE provider=:provider AND cache_key=:run"),
+            [{"run": item, "provider": AGREEMENT_PROGRESS} for item in runs],
+        )
+
+
+def copy_retries(session: Session, previous: str, run: str, start: int, pages: int) -> None:
+    """An interrupted run continues under a new ID, independent of old run retention."""
+    session.execute(
+        text(
+            "INSERT OR IGNORE INTO file_comparison_retries(run_id,page,inventory_record_id,cause) "
+            "SELECT :run,page,inventory_record_id,cause FROM file_comparison_retries "
+            "WHERE run_id=:previous AND page>=:start AND page<:pages"
+        ),
+        dict(previous=previous, run=run, start=start, pages=pages),
+    )
+
+
+def retries(factory: SessionFactory, run: str, page: int) -> dict[int, str]:
+    with factory() as session:
+        rows = session.execute(
+            text(
+                "SELECT inventory_record_id,cause FROM file_comparison_retries "
+                "WHERE run_id=:run AND page=:page ORDER BY inventory_record_id LIMIT :limit"
+            ),
+            dict(run=run, page=page, limit=PAGE + 1),
+        )
+        result = {number: cause for number, cause in rows}
+    if not 1 <= len(result) <= PAGE:
+        raise ValueError("The file check's retry list changed. Start a new check.")
+    return result
+
+
+def stored(factory: SessionFactory, scope: Scope) -> tuple[int, int, Counter[str]]:
+    """Count earlier records, matching the current normalized path even after a rename."""
+    query = (
+        select(
+            Track.normalized_path,
+            _SAVED.c.path_key,
+            _SAVED.c.sha256.is_not(None),
+            _SAVED.c.audio_sha256.is_not(None),
+            _SAVED.c.outcome,
+        )
+        .select_from(_SAVED)
+        .join(Track, Track.id == _SAVED.c.inventory_record_id)
+        .where(*scope.filters(count=True))
+    )
+    whole = audio = 0
+    counts: Counter[str] = Counter()
+    with factory() as session:
+        for name, key, hashed, sound, outcome in session.connection().execute(query):
+            if key == path_key(name) or outcome in FINDINGS:
+                counts[outcome] += 1
+                whole += int(hashed)
+                audio += int(sound and not hashed)
+    return whole, audio, counts
+
+
+def other_checks(factory: SessionFactory, scope: Scope) -> Iterator[File]:
+    """Only candidate Duplicates records. Keep at most one file's checks at a time."""
+    query = (
+        select(
+            Track.id,
+            Track.normalized_path,
+            Track.size_bytes,
+            Track.modified_time_ns,
+            _SAVED.c.path_key,
+            _SAVED.c.sha256.is_not(None),
+            _SAVED.c.audio_sha256.is_not(None),
+            _SAVED.c.outcome,
+            _CHECKS.c.check_kind,
+            _CHECKS.c.result,
+            _CHECKS.c.check_version,
+            _CHECKS.c.checked_at,
+        )
+        .select_from(_CHECKS)
+        .join(Track, Track.normalized_path == _CHECKS.c.normalized_path)
+        .outerjoin(_SAVED, Track.id == _SAVED.c.inventory_record_id)
+        .where(
+            *scope.filters(count=True),
+            _CHECKS.c.size_bytes == Track.size_bytes,
+            _CHECKS.c.modified_time_ns == Track.modified_time_ns,
+            _CHECKS.c.check_kind.in_(("file_sha256", "audio_payload")),
+        )
+        .order_by(_CHECKS.c.normalized_path)
+    )
+    current: File | None = None
+    with factory() as session:
+        for (
+            i,
+            name,
+            size,
+            mtime,
+            key,
+            whole,
+            audio,
+            outcome,
+            kind,
+            value,
+            version,
+            at,
+        ) in session.connection().execute(query):
+            if outcome in FINDINGS or ((whole or audio) and path_key(name) == key):
+                continue
+            if current is None or name != current.key:
+                if current is not None:
+                    yield current
+                checks: dict[str, Mapping[str, Any]] = {}
+                current = File(i, Path(name), name, size, mtime, None, {}, checks)
+            checks[kind] = dict(
+                size_bytes=size,
+                modified_time_ns=mtime,
+                result=value,
+                check_version=version,
+                checked_at=at,
+            )
+        if current is not None:
+            yield current

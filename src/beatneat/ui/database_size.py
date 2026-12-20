@@ -32,6 +32,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -55,8 +56,10 @@ from beatneat.application.database_compression import (
     DatabaseCompressionService,
 )
 from beatneat.application.job_progress import ScopeProgress, progress_text, time_left_text
+from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory, database_path_of
 from beatneat.db.workflow_activity_repository import WorkflowEventType
+from beatneat.ui import review_messages as msg
 from beatneat.ui.album_choice_settings import _Row
 from beatneat.ui.job_choices import confirm_cancel
 from beatneat.ui.service_task import Progress, TaskRunner
@@ -68,19 +71,19 @@ from beatneat.ui.window_text import format_bytes, safe_status_error
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
 
-TITLE: Final = "Make the database smaller"
+TITLE: Final = msg.RECOVERY_DB_TITLE.text
 INTRO: Final = (
     "BeatNeat stores the history of every change, research results, the provider cache and "
     "fingerprints in its database. This stores the largest of those records compressed and each "
     "fingerprint once, then makes the database file smaller at the next start. Nothing is lost: "
     "every record reads back exactly as it was."
 )
-STEPS: Final = (
-    "1. Compress: in short steps you can pause or cancel; each step is checked before it is kept.",
-    "2. Schedule: the smaller copy is made at the next start, while nothing can write.",
-    "3. Restart BeatNeat with no other BeatNeat process running: the start writes and "
-    "checks the copy and swaps it in; the current file is kept beside it.",
+_STEPS: Final = (
+    msg.RECOVERY_DB_STEP_COMPRESS,
+    msg.RECOVERY_DB_STEP_SCHEDULE,
+    msg.RECOVERY_DB_STEP_RESTART,
 )
+STEPS: Final = tuple(step.text for step in _STEPS)
 # Compression keeps every record and the restart keeps the current file, but nothing copies the
 # database elsewhere first: the dialog says so, as the user guide does.
 BACKUP_HINT: Final = (
@@ -91,10 +94,10 @@ BACKUP_HINT: Final = (
 ROWS: Final[tuple[_Row, ...]] = (
     _Row(
         "database_compression",
-        "Database compression",
+        msg.RECOVERY_DB_COMPRESSION.text,
         "databaseCompressionComboBox",
-        "How the database stores its largest records",
-        (("On · Recommended", "on"), ("Off", "off")),
+        msg.RECOVERY_DB_STORAGE.text,
+        ((msg.RECOVERY_DB_ON.text, "on"), (msg.HOME_OFF.text, "off")),
         terms=("database", "compression", "compress", "size", "smaller", "storage", "fingerprint"),
     ),
 )
@@ -126,6 +129,19 @@ class DatabaseCompressionSettingsGroup(_ComboRows):
 
     rows = ROWS
 
+    def __init__(self, settings: UserSettings, fields: tuple[str, ...] | None = None) -> None:
+        # The static row also feeds the English settings index. Localize the editor only.
+        row = ROWS[0]
+        self.rows = (
+            replace(
+                row,
+                label=msg.RECOVERY_DB_COMPRESSION(),
+                accessible=msg.RECOVERY_DB_STORAGE(),
+                choices=((msg.RECOVERY_DB_ON(), "on"), (msg.HOME_OFF(), "off")),
+            ),
+        )
+        super().__init__(settings, fields)
+
 
 class DatabaseSizeSettingsGroup:
     """The current size and the Make the database smaller action."""
@@ -143,7 +159,7 @@ class DatabaseSizeSettingsGroup:
         self.size_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         set_search_terms(self.size_status, "database", "size", "smaller", "compress", "compact")
         layout.addWidget(self.size_status, 1)
-        self.make_smaller_button = QPushButton("Make the database smaller…")
+        self.make_smaller_button = QPushButton(msg.RECOVERY_DB_OPEN())
         self.make_smaller_button.setObjectName("databaseMakeSmallerButton")
         self.make_smaller_button.setToolTip(
             "Preview how much smaller the database gets, then compress its largest records and "
@@ -159,7 +175,7 @@ class DatabaseSizeSettingsGroup:
         self.dialog: MakeDatabaseSmallerDialog | None = None
 
     def add_rows(self, form: QFormLayout) -> None:
-        form.addRow("Size", self.actions)
+        form.addRow(msg.LIBRARY_SIZE(), self.actions)
 
     def refresh(self, database_path: Path | None) -> None:
         self.size_status.setText(database_size_text(database_path))
@@ -218,7 +234,7 @@ class MakeDatabaseSmallerDialog(QDialog):
         self._started = 0.0
         self._paused_seconds = 0.0
         self.setObjectName("makeDatabaseSmallerDialog")
-        self.setWindowTitle(TITLE)
+        self.setWindowTitle(msg.RECOVERY_DB_TITLE())
         self.setModal(True)
         available = window.height() if window.height() > 0 else 760
         self.resize(640, max(420, min(700, available - 40)))
@@ -237,15 +253,15 @@ class MakeDatabaseSmallerDialog(QDialog):
         layout.setSpacing(12)
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
-        heading = QLabel(TITLE)
+        heading = QLabel(self.windowTitle())
         heading.setObjectName("makeDatabaseSmallerHeading")
         layout.addWidget(heading)
         intro = QLabel(INTRO)
         intro.setObjectName("makeDatabaseSmallerIntro")
         intro.setWordWrap(True)
         layout.addWidget(intro)
-        for step in STEPS:
-            line = QLabel(step)
+        for step in _STEPS:
+            line = QLabel(step())
             line.setObjectName("makeDatabaseSmallerStep")
             line.setWordWrap(True)
             layout.addWidget(line)
@@ -286,29 +302,29 @@ class MakeDatabaseSmallerDialog(QDialog):
         row = QHBoxLayout(buttons)
         row.setContentsMargins(20, 12, 20, 16)
         row.setSpacing(8)
-        self.pause_button = QPushButton("Pause")
+        self.pause_button = QPushButton(msg.HOME_PAUSE())
         self.pause_button.setObjectName("makeDatabaseSmallerPauseButton")
         self.pause_button.clicked.connect(self.pause)
         self.pause_button.hide()
         row.addWidget(self.pause_button)
-        self.continue_button = QPushButton("Continue")
+        self.continue_button = QPushButton(msg.HOME_CONTINUE())
         self.continue_button.setObjectName("makeDatabaseSmallerContinueButton")
         self.continue_button.clicked.connect(self.start_compression)
         self.continue_button.hide()
         row.addWidget(self.continue_button)
         # 0.8.61: Cancel (it asks first) instead of Stop; a Pause keeps the place for Continue.
-        self.cancel_button = QPushButton("Cancel…")
+        self.cancel_button = QPushButton(msg.HOME_CANCEL())
         self.cancel_button.setObjectName("makeDatabaseSmallerCancelButton")
-        self.cancel_button.setAccessibleName("Cancel: Making the database smaller")
+        self.cancel_button.setAccessibleName(msg.RECOVERY_DB_CANCEL())
         self.cancel_button.clicked.connect(self.cancel)
         self.cancel_button.hide()
         row.addWidget(self.cancel_button)
         row.addStretch(1)
-        self.close_button = QPushButton("Close")
+        self.close_button = QPushButton(msg.CLOSE())
         self.close_button.setObjectName("makeDatabaseSmallerCloseButton")
         self.close_button.clicked.connect(self.reject)
         row.addWidget(self.close_button)
-        self.confirm_button = QPushButton("Make it smaller")
+        self.confirm_button = QPushButton(msg.RECOVERY_DB_CONFIRM())
         self.confirm_button.setObjectName("makeDatabaseSmallerConfirmButton")
         self.confirm_button.setProperty("kind", "primary")
         self.confirm_button.setEnabled(False)
@@ -610,7 +626,7 @@ class MakeDatabaseSmallerDialog(QDialog):
             "database. The current file is kept beside it as "
             "inventory-before-compaction-<time>.sqlite3; you can remove it once you are happy."
         )
-        self.progress_text.setText("Restart BeatNeat to finish")
+        self.progress_text.setText(msg.RECOVERY_DB_FINISH())
         self.confirm_button.setEnabled(False)
         controls = getattr(self._window, "settings_controls", None)
         group = getattr(controls, "database_size_settings", None)

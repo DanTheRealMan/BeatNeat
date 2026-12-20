@@ -21,6 +21,7 @@ from beatneat.domain.field_policies import (
     POLICY_LABELS,
     setting_key,
 )
+from beatneat.ui.settings_captions import choice_caption, field_caption
 from beatneat.ui.settings_workspace import set_search_terms
 
 POLICY_CHOICES: Final = (
@@ -64,8 +65,9 @@ class FieldPolicySettingsGroup:
             combo = QComboBox()
             analyzed = name in _ANALYSIS_FIELD_LABELS
             choices = _ANALYSIS_POLICY_CHOICES if analyzed else POLICY_CHOICES
+            policy = "analysis" if analyzed else "policy"
             for label, value in choices:
-                combo.addItem(label, value)
+                combo.addItem(choice_caption(policy, value, label), value)
             combo.setObjectName(_object_name(name))
             combo.setAccessibleName(
                 f"What audio analysis may do with the {_FIELD_LABELS[name]}"
@@ -84,7 +86,8 @@ class FieldPolicySettingsGroup:
 
     def add_rows(self, form: QFormLayout) -> None:
         for name in _FIELD_NAMES:
-            form.addRow(ROW_LABELS[setting_key(name)], self.policies[name])
+            field = setting_key(name)
+            form.addRow(field_caption(field, ROW_LABELS[field]), self.policies[name])
         form.addRow(REVIEWER_ROW, self.reviewer)
 
     def set_values(self, settings: UserSettings) -> None:

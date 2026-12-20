@@ -204,6 +204,92 @@ def test_elevation_cannot_write_the_administrators_startup() -> None:
         current.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "case",
+    ["absent", "foreign", "legacy", "former", "receipt", "pending", "unreadable", "no_setup"],
+)
+def test_elevated_uninstall_reports_only_confirmed_absence(tmp_path: Path, case: str) -> None:
+    """An elevated process may report absence, never alter or trust a sign-in entry."""
+    state, startup = tmp_path / "state", tmp_path / "startup"
+    state.mkdir()
+    startup.mkdir()
+    files = {
+        "legacy": startup / "BeatNeat automation server.lnk",
+        "former": startup / "MP3 Cleaner automation server.lnk",
+        "receipt": state / "personal-status.json",
+        "pending": state / "personal-status.pending",
+    }
+    if case in files:
+        files[case].write_bytes(b"unverified")
+    with (
+        patch.object(native_status, "elevated", return_value=True),
+        patch.object(native_status, "setup_active", return_value=case != "no_setup"),
+        patch.object(native_status, "sign_in_locations", return_value=(state, startup)) as folders,
+        patch.object(native_status.PersonalRun, "read", return_value=None) as read,
+        patch.object(native_status.PersonalRun, "write") as write,
+        patch.object(native_status, "current_user") as current,
+    ):
+        if case == "foreign":
+            read.return_value = Image(b"another program", 0)
+        if case == "unreadable":
+            read.side_effect = PermissionError
+        assert native_status.run(["remove"]) == (3 if case == "absent" else 2)
+        if case == "absent":
+            folders.assert_called_once_with("User")
+            read.assert_called_once_with()
+        if case == "no_setup":
+            read.assert_not_called()
+        write.assert_not_called()
+        current.assert_not_called()
+    if case in files:
+        assert files[case].read_bytes() == b"unverified"
+
+
+@pytest.mark.parametrize("redirected", [True, False])
+def test_unknown_startup_location_is_not_absence(tmp_path: Path, redirected: bool) -> None:
+    with (
+        patch.object(native_status, "elevated", return_value=True),
+        patch.object(native_status, "setup_active", return_value=True),
+        patch.object(native_status, "sign_in_locations", return_value=(tmp_path, tmp_path)),
+        patch.object(Path, "is_symlink", return_value=False),
+        patch.object(Path, "is_junction", return_value=redirected),
+        patch.object(Path, "lstat", side_effect=PermissionError) as probe,
+        patch.object(native_status, "PersonalRun") as registry,
+        patch.object(native_status, "current_user") as current,
+    ):
+        assert native_status.run(["remove"]) == 2
+        if redirected:
+            probe.assert_not_called()
+        registry.assert_not_called()
+        current.assert_not_called()
+
+
+def test_normal_uninstall_still_removes_a_verified_personal_entry(tmp_path: Path) -> None:
+    app = _native(tmp_path)
+    app.install("both")
+    assert app.run_key.read() and app.receipt.exists()
+    with (
+        patch.object(native_status, "elevated", return_value=False),
+        patch.object(native_status, "setup_active", return_value=True),
+        patch.object(native_status, "current_user", return_value=app),
+    ):
+        assert native_status.run(["remove"]) == 0
+    assert app.run_key.read() is None and not app.receipt.exists()
+
+
+def test_uninstall_keeps_the_warning_for_failures_and_unexpected_exit_codes() -> None:
+    text = Path("packaging/windows/beatneat.iss").read_text(encoding="utf-8")
+    check = text.split("--native-status-sign-in remove", 1)[1].split("SuppressibleMsgBox", 1)[0]
+    assert (
+        "if not Exec("
+        in text.split("--native-status-sign-in remove", 1)[0].split(
+            "procedure CurUninstallStepChanged", 1
+        )[1]
+    )
+    assert "or ((ResultCode <> 0) and (ResultCode <> 3))" in check
+    assert "Your sign-in entry could not be verified and was kept." in text
+
+
 def test_setup_runs_only_as_original_user_after_success() -> None:
     text = Path("packaging/windows/beatneat.iss").read_text(encoding="utf-8")
     assert "ExecAsOriginalUser" in text

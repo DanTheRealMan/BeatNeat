@@ -31,6 +31,9 @@ from beatneat.ui.tool_catalog import change_rows
 
 
 def test_the_paths_line_shows_only_when_files_are_too_long(qtbot: Any) -> None:
+    from beatneat.ui import review_messages as msg
+    from beatneat.ui.write_safety_settings import FileWritePolicySettingsGroup
+
     panel = HomeHealthPanel()
     qtbot.addWidget(panel)
     panel.show()
@@ -43,6 +46,13 @@ def test_the_paths_line_shows_only_when_files_are_too_long(qtbot: Any) -> None:
     assert panel.paths_line.count.text() == "2"
     assert panel.shorten_button.objectName() == "homeShortenNamesButton"
     assert panel.shorten_button.text() == "Shorten names"
+    opt = next(
+        r for r in FileWritePolicySettingsGroup.rows if r.field == "apply_changes_immediately"
+    )
+    tip = panel.shorten_button.toolTip()
+    assert tip == msg.HOME_SHORTEN_TIP.text
+    assert opt.text in tip and "without asking" in tip
+    assert "Undo" in tip and "backup" in tip
     with qtbot.waitSignal(panel.shorten_requested, timeout=2_000):
         qtbot.mouseClick(panel.shorten_button, Qt.MouseButton.LeftButton)
     panel.set_paths_line(None)

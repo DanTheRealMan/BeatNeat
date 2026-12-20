@@ -6,6 +6,7 @@ import html
 import posixpath
 import re
 import tomllib
+from collections.abc import Iterator
 from functools import cache
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -19,6 +20,13 @@ REFERENCE = "docs/business-logic.md"
 REPO = tomllib.loads((ROOT / "pyproject.toml").read_text("utf8"))["project"]["urls"]["Repository"]
 GITHUB = f"{REPO}/blob/master/"
 HEADING = re.compile(r"<h([1-6])>(.*?)</h\1>", re.S)
+CHAPTER_NAVIGATION = re.compile(
+    r'</h1>\s*(<p><strong><a href="[^"]+">'
+    r"(?:User guide|Data safety|Settings in detail|Documentation)"
+    r"</a></strong>(?: · (?:(?!</p>).)*)?</p>)",
+    re.S,
+)
+MARKER = re.compile(r"^<!-- help:([a-z][a-z0-9.-]*) -->\n?", re.M)
 ANCHOR = re.compile(r'<a id="([^"]+)"></a>')
 URL = re.compile(r"(?<![\w@])(?:https?://|www\.)[a-zA-Z0-9][^\s<>]*[\w/#=-]")
 DIAGRAM = re.compile(
@@ -79,7 +87,7 @@ def public_link(link: str) -> bool:
     )
 
 
-def source_html(text: str) -> str:
+def source_html(text: str, *, join_lines: bool = False) -> str:
     """Use the project's locked Markdown reader, including GFM tables, task lists and alerts."""
     reader = MarkdownIt("gfm-like2", {"linkify": False})
     # Preserve these angle-bracketed examples literally, not as custom HTML elements.
@@ -93,6 +101,9 @@ def source_html(text: str) -> str:
         linked = False
         children: list[Token] = []
         for child in block.children:
+            if join_lines and child.type == "softbreak":
+                children.append(Token("text", "", 0, content=" "))
+                continue
             if child.type in ("link_open", "link_close"):
                 linked = child.type == "link_open"
             if linked or child.type != "text":
@@ -218,13 +229,7 @@ def draw_diagrams(body: str) -> str:
 
 def chapter_footer(body: str) -> str:
     """Keep navigation once at the end, moving unique chapter links without dropping them."""
-    first = re.search(
-        r'</h1>\s*(<p><strong><a href="[^"]+">'
-        r"(?:User guide|Data safety|Settings in detail|Documentation)"
-        r"</a></strong>(?: · (?:(?!</p>).)*)?</p>)",
-        body,
-        re.S,
-    )
+    first = CHAPTER_NAVIGATION.search(body)
     if not first:
         return body
     navigation = first[1]
@@ -234,13 +239,11 @@ def chapter_footer(body: str) -> str:
     return body
 
 
-def render(page: str, body: str, pages: set[str]) -> str:
-    """Protect nested lists and the insides of details elements from a second Markdown parse."""
+def heading_ids(body: str) -> Iterator[str]:
+    """Use the English order to disambiguate repeated headings in every language."""
     seen: set[str] = set()
     explicit = set(ANCHOR.findall(body))
-
-    def heading(match: re.Match[str]) -> str:
-        level, title = match.groups()
+    for _, title in HEADING.findall(body):
         base = slug(plain(title))
         name = base
         suffix = 1
@@ -248,7 +251,17 @@ def render(page: str, body: str, pages: set[str]) -> str:
             name = f"{base}-{suffix}"
             suffix += 1
         seen.add(name)
-        if name in explicit:
+        yield "" if name in explicit else name
+
+
+def render(page: str, body: str, pages: set[str]) -> str:
+    """Protect nested lists and the insides of details elements from a second Markdown parse."""
+    names = heading_ids(body)
+
+    def heading(match: re.Match[str]) -> str:
+        level, title = match.groups()
+        name = next(names)
+        if not name:
             return match[0]
         return f'<h{level} id="{name}">{title}</h{level}>'
 
@@ -264,6 +277,10 @@ def render(page: str, body: str, pages: set[str]) -> str:
     body = re.sub(r'\b(src|srcset)="([^"]+)"', image, body)
     body = draw_diagrams(body)
     return f'<div class="guide-body">\n{body}\n</div>'
+
+
+def without_ids(source: str) -> str:
+    return MARKER.sub("", source)
 
 
 def build_pages() -> dict[str, str]:
@@ -290,4 +307,4 @@ def build_pages() -> dict[str, str]:
     paths.extend(sorted((docs / "business-logic/settings").glob("*.md")))
     sources = {p.relative_to(ROOT).as_posix(): p.read_text("utf8") for p in paths}
     sources[REFERENCE] = reference_text()
-    return {key: source_html(text) for key, text in sources.items()}
+    return {key: source_html(without_ids(text)) for key, text in sources.items()}

@@ -85,6 +85,7 @@ from beatneat.ui.setting_info import (
     last_tab_target,
     show_choice_value_in_tooltip,
 )
+from beatneat.ui.settings_captions import field_caption, group_caption, section_caption
 from beatneat.ui.settings_category_rail import (
     _ATTENTION_ROLE,
     _COUNT_ROLE,
@@ -918,10 +919,10 @@ class SettingsWorkspace(QWidget):
         self.group_index.setIconSize(QSize(16, 16))
         self.group_index.setItemDelegate(CategoryRailDelegate(self.group_index))
         for group in SETTINGS_GROUPS:
-            item = QListWidgetItem(group.label)
+            item = QListWidgetItem(group_caption(group))
             item.setData(Qt.ItemDataRole.UserRole, group.key)
             item.setData(_COUNT_ROLE, len(group_settings(group.key)))
-            item.setData(Qt.ItemDataRole.AccessibleTextRole, group.label)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, group_caption(group))
             self.group_index.addItem(item)
         self.group_index.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.group_index.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -939,7 +940,7 @@ class SettingsWorkspace(QWidget):
         self.group_choice.setAccessibleName("Settings group")
         self.group_choice.setToolTip("Choose a group of settings. Up and Down move between them.")
         for group in SETTINGS_GROUPS:
-            self.group_choice.addItem(group.label, group.key)
+            self.group_choice.addItem(group_caption(group), group.key)
             self.group_choice.setItemData(
                 self.group_choice.count() - 1, group.description, Qt.ItemDataRole.ToolTipRole
             )
@@ -962,7 +963,7 @@ class SettingsWorkspace(QWidget):
         if getattr(self, "_narrow", False):
             return  # the narrow layout's column is as wide as the workspace
         metrics = QFontMetrics(self.group_index.font())
-        widest = max(metrics.horizontalAdvance(group.label) for group in SETTINGS_GROUPS)
+        widest = max(metrics.horizontalAdvance(group_caption(group)) for group in SETTINGS_GROUPS)
         self._side_column.setFixedWidth(max(240, widest + 88))
 
     def _refresh_category_icons(self) -> None:
@@ -1169,10 +1170,10 @@ class SettingsWorkspace(QWidget):
             page = QWidget()
             page.setObjectName(group_page_name(group.key))
             page.setProperty("settingsGroupPage", True)
-            page.setAccessibleName(f"{group.label} settings")
+            page.setAccessibleName(f"{group_caption(group)} settings")
             scroll = QScrollArea()
             scroll.setObjectName(f"{group_page_name(group.key)}Scroll")
-            scroll.setAccessibleName(f"{group.label} scroll area")
+            scroll.setAccessibleName(f"{group_caption(group)} scroll area")
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.Shape.NoFrame)
             scroll.setProperty("settingsGroupScroll", True)
@@ -1197,7 +1198,9 @@ class SettingsWorkspace(QWidget):
                         self._deferred_group_by_control.update(
                             (display.control, index) for display in source_row.field.displays
                         )
-                    search_rows.append((source_row, index, not place.essential, group.label))
+                    search_rows.append(
+                        (source_row, index, not place.essential, group_caption(group))
+                    )
             if not self._defer_group_pages:
                 self.attach_group(index)
         return search_rows
@@ -1212,7 +1215,7 @@ class SettingsWorkspace(QWidget):
         advanced_count = len(group_settings(group.key, ADVANCED))
         header = GroupHeader(
             group.icon,
-            group.label,
+            group_caption(group),
             group.description,
             f"{essentials + advanced_count:,} settings · {essentials:,} shown first · "
             f"{advanced_count:,} under Advanced",
@@ -1291,7 +1294,7 @@ class SettingsWorkspace(QWidget):
             card_layout = QVBoxLayout(card)
             card_layout.setContentsMargins(12, 12, 12, 12)
             card_layout.setSpacing(6)
-            section_heading = QLabel(section.label)
+            section_heading = QLabel(section_caption(group.key, section))
             section_heading.setObjectName("settingsSectionHeading")
             section_heading.setProperty("typeStyle", "heading")
             section_heading.setWordWrap(True)
@@ -1556,7 +1559,7 @@ class SettingsWorkspace(QWidget):
         count = sum(len(row.references) for row in rows)
         text = group.advanced_title(count) if count else "Advanced"
         toggle.setText(text)
-        toggle.setAccessibleName(f"{group.section(section).label}: {text}")
+        toggle.setAccessibleName(f"{section_caption(group.key, group.section(section))}: {text}")
         toggle.toggled.connect(lambda checked: _set_fold(toggle, advanced, checked))
         toggle.toggled.connect(
             lambda checked: self._advanced_opened(group.key, advanced) if checked else None
@@ -2601,6 +2604,9 @@ class SettingsWorkspace(QWidget):
                 continue
             target = _preferred_focus_target(field)
             keywords = [section, topic, *(reference.governs for reference in row.references)]
+            if group_index >= 0:
+                keywords.append(SETTINGS_GROUPS[group_index].label)
+            keywords.extend(reference.topic for reference in row.references)
             titles = [topic, field.accessibleName()]
             if isinstance(field, QAbstractButton):
                 titles.append(field.text())
@@ -2661,9 +2667,13 @@ class SettingsWorkspace(QWidget):
         detail = reference.details
         description = reference.governs
         text = details_plain(reference, detail) if detail is not None else ""
-        section = GROUPS_BY_KEY[reference.group].label
+        group = GROUPS_BY_KEY[reference.group]
+        section = group_caption(group)
+        topic = field_caption(reference.field, reference.topic)
         keywords = [
+            group.label,
             section,
+            topic,
             reference.topic,
             _humanize_object_name(reference.control),
             description,
@@ -2673,13 +2683,13 @@ class SettingsWorkspace(QWidget):
             keywords.extend(option.name for option in detail.options)
         return _SettingsSearchEntry(
             section=section,
-            topic=reference.topic,
+            topic=topic,
             group_index=group_index,
             advanced=not reference.placement.essential,
             target=None,
             searchable_text=" ".join(keywords).casefold(),
             description=description,
-            title_text="\n".join((reference.topic, *terms)).casefold(),
+            title_text="\n".join((topic, reference.topic, *terms)).casefold(),
             details_text=" ".join(text.casefold().split()),
             snippets=(description, text),
             field=reference.field,
@@ -2814,7 +2824,7 @@ class SettingsWorkspace(QWidget):
             group = tab_key if tab_key in GROUP_KEYS else _LEGACY_TAB_GROUPS[tab_key]
             page = self.open_group(group)
             self.group_chooser().setFocus(Qt.FocusReason.OtherFocusReason)
-            self.search_status.setText(f"Opened {GROUPS_BY_KEY[group].label}")
+            self.search_status.setText(f"Opened {group_caption(GROUPS_BY_KEY[group])}")
             return page
         self._open_widget(target)
         focus = _preferred_focus_target(target)
@@ -2827,12 +2837,19 @@ class SettingsWorkspace(QWidget):
                 if entry.target in {focus, target} or entry.control == control_name
             ),
             # A row that was not built when the search was made up has no entry for its control.
-            next((item.topic for item in SETTINGS_REFERENCE if item.control == control_name), "")
+            next(
+                (
+                    field_caption(item.field, item.topic)
+                    for item in SETTINGS_REFERENCE
+                    if item.control == control_name
+                ),
+                "",
+            )
             or (target.accessibleName() if control_name.endswith("Panel") else "")
             or _humanize_object_name(control_name),
         )
         index = self._group_of(target)
-        where = self._groups[index].group.label if index >= 0 else "Settings"
+        where = group_caption(self._groups[index].group) if index >= 0 else "Settings"
         self.search_status.setText(f"Opened {where} → {topic}")
         return focus
 

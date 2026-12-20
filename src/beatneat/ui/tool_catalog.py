@@ -450,6 +450,16 @@ TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
                 search_aliases=("Checked by an older version", "Outdated integrity verdicts"),
                 writes=False,
             ),
+            ToolEntry(
+                "changed_files",
+                words.CHANGED_TITLE.text,
+                words.CHANGED_DESCRIPTION.text,
+                "audio",
+                "run",
+                "audio-integrity",
+                search_aliases=("SHA-256", "file comparison", "Remember these files"),
+                writes=False,
+            ),
             # 0.8.37 (part RP): every file decoded from its first frame to its last.
             ToolEntry(
                 "decode_verify",

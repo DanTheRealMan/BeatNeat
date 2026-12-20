@@ -92,8 +92,8 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "library-selection",
         "librarySelectionBar",
         "Act on the tracks you select",
-        "Select tracks, then Identify them, research their album or play one. More holds every "
-        "other action, including Remove files, which asks first.",
+        "Select tracks, then Identify them, research their album, play one or choose More. "
+        "The separate Remove from Library… button asks first.",
     ),
     # The Albums view: the switch, and the filters with their badges.
     TourStep(
@@ -170,7 +170,8 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "duplicatesRemoveButton",
         "Remove copies, keep what they hold",
         "After comparing copies, open a group and choose Remove copies to preview the files "
-        "going to recovery. Their Plex ratings, plays and playlists go to the kept copy.",
+        "going to recovery. Check which Plex ratings, plays and playlists will move to the "
+        "copy you keep.",
         fallback="duplicatesMoreButton",
     ),
     TourStep(
@@ -245,9 +246,9 @@ TOUR_STEPS: tuple[TourStep, ...] = (
     TourStep(
         "settings-save-bar",
         "settingsSaveBar",
-        "Nothing saves until you say so",
-        "Changes wait here, each as old value to new value. Save keeps them, Discard puts them "
-        "back, and leaving Settings with unsaved changes asks first.",
+        "Review pending changes",
+        "Compare the old and new values, then choose Save to keep pending changes or Discard "
+        "to put the old values back. If you leave with unsaved changes, BeatNeat asks first.",
         sample="settings-save-bar",
         fallback="settingsSaveBarSample",
     ),

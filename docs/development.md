@@ -257,8 +257,8 @@ combined shard evidence.
 
 ## Database and migrations
 
-The schema has 157 Alembic revisions in one linear chain under
-`src/beatneat/db/migrations/versions/`. The head is `0189_folder_rest_events`.
+The schema has 159 Alembic revisions in one linear chain under
+`src/beatneat/db/migrations/versions/`. The head is `0191_file_comparisons`.
 
 - Test both fresh-head creation and the real downgrade and upgrade paths. Never simulate an old
   database by rewriting `alembic_version` while future tables stay in place.

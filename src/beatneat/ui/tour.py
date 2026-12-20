@@ -231,8 +231,8 @@ class TourResumeOffer(QFrame):
         self.dont_show_again = QCheckBox("Don't show again")
         self.dont_show_again.setObjectName("tourDontShowAgainCheckBox")
         self.dont_show_again.setToolTip(
-            "Stop offering the tour when BeatNeat starts. Help > Take the tour again still "
-            "opens it."
+            "Stop offering the tour when BeatNeat starts. To open it later, choose "
+            "Help > More > Take the tour again."
         )
         layout.addWidget(self.dont_show_again)
         actions = QHBoxLayout()

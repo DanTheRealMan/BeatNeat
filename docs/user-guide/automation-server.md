@@ -168,6 +168,11 @@ Windows computer these choices belong to your account. If setup already starts t
 for everyone, you can choose the icon and an administrator manages the shared start.
 Each person can turn off their choices before an all-users uninstall.
 
+If the icon asks you to open BeatNeat first after an update, open the desktop app and answer
+the backup question before starting the server. When you uninstall a personal copy with
+administrator rights, BeatNeat leaves sign-in choices alone. If BeatNeat finds an entry or
+cannot check it, the uninstaller tells you it was kept. Check Startup apps in Windows.
+
 For scripts, see [Local server controls](../automation/servers-clients-and-runs.md#local-server-controls).
 
 ### Watch a local MusicBrainz copy
@@ -372,11 +377,20 @@ When a server (or another desktop window) writes, the window opens read-only:
 
 ## Taking over writing from the server
 
-When the process holding the lease is the automation API server on this computer, you can stop it
-from the window:
+The **Read-only** chip, the notice in **Needs you** and **Who writes** in
+**Settings > Automation > Automation access** offer the same action.
 
-1. Click the **Read-only** chip and choose **Take over writing…** (the read-only banner below the
-   top bar has the same button).
+- If the server on this computer has not answered, choose **Check the server**. This only
+  reads its status. If the window cannot verify the reply, check that the server is running
+  on this computer and try again, or keep reading here.
+- If an AI app’s helper is making changes, close the AI app that started it or keep reading
+  here. If another BeatNeat window is making changes, close that window or work there.
+  The chip explains who is writing. There is no takeover button in either case.
+- If the server runs on another computer, you can stop it there.
+
+When the local server answers, you can take over writing in a separate step.
+
+1. Click the **Read-only** chip and choose **Take over writing…**.
 2. Before it asks anything, the window reads what the server is doing, and the confirmation lists
    it: what runs now ("Writing now: …") and the last operation that finished, with times. It names
    the server and says what happens:
@@ -450,9 +464,10 @@ BeatNeat needs the library to itself at startup to move it or let you choose bet
 two libraries. If a move stops because the server is running, choose **Try again at the
 next start**. This opens the desktop now and saves the question for later.
 
-1. Click **Read-only** in the top bar and choose **Take over writing…**. Check what
+1. Click **Read-only** in the top bar. Choose **Check the server** if offered.
+   When the server on this computer answers, choose **Take over writing…**. Check what
    the server is doing, choose **Wait until idle, then take over** and wait for the
-   desktop to finish recovery.
+   desktop to finish recovery. If the server runs elsewhere, stop it there.
 2. In **Settings > Automation > Automation access > Advanced**, set **After a take-over,
    on close** to **Leave it stopped**. If you changed it, review the changes and click **Save**.
 3. Close other apps using the library and close BeatNeat. If the server starts at sign-in,

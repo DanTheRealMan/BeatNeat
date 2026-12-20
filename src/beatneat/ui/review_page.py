@@ -100,6 +100,7 @@ from beatneat.ui.review_queue_index import (
     STATE_COLUMN,
 )
 from beatneat.ui.review_queue_model import (
+    REVIEW_HEADERS,
     REVIEW_HIDDEN_COLUMNS,
     REVIEW_VISUAL_ORDER,
     ReviewQueueModel,
@@ -151,10 +152,10 @@ INBOX_PAGE = 3
 KEPT_PAGE = 4
 # Each other list's title in the header above it.
 _LIST_TITLES = {
-    DAMAGED_PAGE: "Damaged files",
-    DECISIONS_PAGE: "Your decisions",
-    INBOX_PAGE: "Intake inbox",
-    KEPT_PAGE: "Kept as is",
+    DAMAGED_PAGE: words.QUEUE_DAMAGED,
+    DECISIONS_PAGE: words.HOME_DECISIONS,
+    INBOX_PAGE: words.QUEUE_INTAKE,
+    KEPT_PAGE: words.WHY_KEPT,
 }
 _LIST_PAGES = {"damaged": DAMAGED_PAGE, "decisions": DECISIONS_PAGE, "inbox": INBOX_PAGE}
 
@@ -453,7 +454,7 @@ class ReviewPage(WindowController):
         return "Nothing waits in Review. Proposals appear here after Identify finds a match."
 
     def _review_empty_action(self) -> str:
-        return "Clear filters" if self._review_filtered() else ""
+        return words.LIBRARY_CLEAR_FILTERS() if self._review_filtered() else ""
 
     def build_page(self) -> QWidget:
         """Build Review: the queue column, the proposal, the decision row, the tour's examples."""
@@ -503,11 +504,11 @@ class ReviewPage(WindowController):
         list_header = QHBoxLayout(self.review_list_header)
         list_header.setContentsMargins(0, 0, 0, 0)
         list_header.setSpacing(8)
-        self.review_list_back_button = QPushButton("← Proposals")
+        self.review_list_back_button = QPushButton(words.QUEUE_BACK())
         self.review_list_back_button.setObjectName("reviewListBackButton")
         self.review_list_back_button.setProperty("kind", "quiet")
         self.review_list_back_button.setProperty("actionIcon", "none")
-        self.review_list_back_button.setAccessibleName("Back to the proposals")
+        self.review_list_back_button.setAccessibleName(words.QUEUE_BACK_NAME())
         self.review_list_back_button.setToolTip("Back to the proposal list.")
         self.review_list_back_button.clicked.connect(self.show_proposals_list)
         list_header.addWidget(self.review_list_back_button)
@@ -538,8 +539,8 @@ class ReviewPage(WindowController):
         self.damaged_sources_panel.open_proposal_requested.connect(
             self._window.review_queue_controller.open_source_proposal
         )
-        self.review_queue_tabs.addTab(proposals_tab, "Proposals")
-        self.review_queue_tabs.addTab(self.damaged_sources_panel, "Damaged sources")
+        self.review_queue_tabs.addTab(proposals_tab, words.QUEUE_PROPOSALS())
+        self.review_queue_tabs.addTab(self.damaged_sources_panel, words.QUEUE_DAMAGED_SOURCES())
         self.review_queue_tabs.setTabToolTip(
             1, "Damaged sources retained for manual review; never written automatically."
         )
@@ -559,7 +560,9 @@ class ReviewPage(WindowController):
         self.reviewer_decisions_view.decisions_changed.connect(
             self._window.reviewer_decisions_controller.on_decision_list_changed
         )
-        self.review_queue_tabs.addTab(self.reviewer_decisions_view, "Decisions")
+        self.review_queue_tabs.addTab(
+            self.reviewer_decisions_view, words.ACTIVITY_FILTER_DECISIONS()
+        )
         self.review_queue_tabs.setTabToolTip(
             2,
             "Reviewer decisions (keep, hold, values, chosen or rejected release, cover), stale "
@@ -581,7 +584,7 @@ class ReviewPage(WindowController):
         self.intake_inbox.proposal_requested.connect(
             self._window.review_queue_controller.open_source_proposal
         )
-        intake_tab = self.review_queue_tabs.addTab(self.intake_inbox, "Inbox")
+        intake_tab = self.review_queue_tabs.addTab(self.intake_inbox, words.QUEUE_INBOX())
         self.review_queue_tabs.currentChanged.connect(
             lambda index: self.intake_inbox.reload() if index == intake_tab else None
         )
@@ -648,9 +651,9 @@ class ReviewPage(WindowController):
         self.review_filter_count.setAccessibleName("Filtered Review proposal count")
         self.review_filter_count.setProperty("typeStyle", "caption")
         review_filter_bar.addWidget(self.review_filter_count)
-        self.clear_review_filter_button: QPushButton = QPushButton("Clear filters")
+        self.clear_review_filter_button: QPushButton = QPushButton(words.LIBRARY_CLEAR_FILTERS())
         self.clear_review_filter_button.setObjectName("clearReviewFilterButton")
-        self.clear_review_filter_button.setAccessibleName("Clear Review filter")
+        self.clear_review_filter_button.setAccessibleName(words.QUEUE_CLEAR())
         self.clear_review_filter_button.setProperty("kind", "quiet")
         self.clear_review_filter_button.setToolTip(
             "Clear the search, the state and every filter of the rail."
@@ -660,11 +663,11 @@ class ReviewPage(WindowController):
         )
         review_filter_bar.addWidget(self.clear_review_filter_button)
         review_filter_bar.addWidget(self.review_mood_filter, 0, Qt.AlignmentFlag.AlignLeft)
-        self.review_columns_button: QPushButton = QPushButton("Columns")
+        self.review_columns_button: QPushButton = QPushButton(words.LIBRARY_COLUMNS())
         self.review_columns_button.setObjectName("reviewColumnsButton")
         self.review_columns_button.setProperty("kind", "quiet")
         self.review_columns_button.setProperty("actionIcon", "none")
-        self.review_columns_button.setAccessibleName("Choose the list's columns")
+        self.review_columns_button.setAccessibleName(words.QUEUE_CHOOSE_COLUMNS())
         self.review_columns_button.setToolTip(
             "Show or hide columns: Evidence, State, File and Provider are here."
         )
@@ -680,7 +683,7 @@ class ReviewPage(WindowController):
 
         self.review_table: SelectionCheckBoxTableView = SelectionCheckBoxTableView(review_text=True)
         self.review_table.setObjectName("reviewQueueTable")
-        self.review_table.setAccessibleName("Review proposal queue")
+        self.review_table.setAccessibleName(words.LIBRARY_ROW_REVIEW())
         self.review_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.review_table.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
         # 0.8.33 (part RA): a model over the loaded proposals, not an item per cell
@@ -743,6 +746,7 @@ class ReviewPage(WindowController):
             self.review_table,
             self._window._session_factory,
             table_id="review-proposal-queue",
+            column_ids=REVIEW_HEADERS,
             remember_order=True,
             default_widths=review_widths,
             fit=REVIEW_QUEUE_FIT,
@@ -825,7 +829,7 @@ class ReviewPage(WindowController):
         )
         self.group_tools_button.setProperty("menuButton", True)
         group_menu = QMenu(self.group_tools_button)
-        self.review_album_action: QAction = QAction("Review as album…", group_menu)
+        self.review_album_action: QAction = QAction(words.QUEUE_REVIEW_ALBUM(), group_menu)
         self.review_album_action.setObjectName("reviewAlbumAction")
         self.review_album_action.setVisible(self._window._user_settings.review_album_mode == "on")
         self.review_album_action.triggered.connect(
@@ -840,14 +844,14 @@ class ReviewPage(WindowController):
             self._window.review_selection_controller.analyze_selected_review_cohort
         )
         group_menu.addAction(self.analyze_cohort_button)
-        self.research_selected_review_action: QAction = QAction("Research again", group_menu)
+        self.research_selected_review_action: QAction = QAction(words.DETAIL_RESEARCH(), group_menu)
         self.research_selected_review_action.setObjectName("researchReviewGroupAction")
         self.research_selected_review_action.triggered.connect(
             self._window.review_selection_controller.research_selected_review_group
         )
         group_menu.addAction(self.research_selected_review_action)
         self.recheck_selected_albums_action: QAction = QAction(
-            "Recheck the selected albums", group_menu
+            words.LIBRARY_CHECK_ALBUMS(), group_menu
         )
         self.recheck_selected_albums_action.setObjectName("recheckSelectedAlbumsAction")
         self.recheck_selected_albums_action.setToolTip(
@@ -916,7 +920,7 @@ class ReviewPage(WindowController):
         self.approve_values_action.setEnabled(False)
         group_menu.addAction(self.approve_values_action)
         self.keep_unresolved_action: QAction = QAction(
-            "Set aside selected proposals (0)", group_menu
+            words.QUEUE_SET_ASIDE(quantity="0"), group_menu
         )
         self.keep_unresolved_action.setObjectName("keepSelectedUnresolvedAction")
         self.keep_unresolved_action.setToolTip(
@@ -1141,7 +1145,8 @@ class ReviewPage(WindowController):
     def _review_list_changed(self, index: int) -> None:
         on_proposals = index == PROPOSALS_PAGE
         self.review_list_header.setVisible(not on_proposals)
-        self.review_list_title.setText(_LIST_TITLES.get(index, ""))
+        title = _LIST_TITLES.get(index)
+        self.review_list_title.setText(title() if title else "")
         if index == KEPT_PAGE:
             self.review_kept_view.load()
         elif getattr(self._window, "_review_state_filter", "all") == "kept":
@@ -1901,7 +1906,7 @@ class ReviewPage(WindowController):
         self.filename_disagreement_keep.clicked.connect(
             self._window.review_selection_controller.keep_filename_for_approval
         )
-        self.filename_disagreement_research = QPushButton("Research again")
+        self.filename_disagreement_research = QPushButton(words.DETAIL_RESEARCH())
         self.filename_disagreement_research.setAccessibleName("Research this track again")
         self.filename_disagreement_research.clicked.connect(
             self._window.review_selection_controller.research_selected_review_group
@@ -1968,11 +1973,9 @@ class ReviewPage(WindowController):
         action_row.addLayout(approve_split)
 
         # Kept as a button (tests, the queued Approve & Apply state); the face is the menu entry.
-        self.approve_and_apply_button: QPushButton = QPushButton("Approve && Apply", page)
+        self.approve_and_apply_button: QPushButton = QPushButton(words.QUEUE_APPROVE_APPLY(), page)
         self.approve_and_apply_button.setObjectName("approveAndApplyChangesButton")
-        self.approve_and_apply_button.setAccessibleName(
-            "Approve and apply changes for selected Review files"
-        )
+        self.approve_and_apply_button.setAccessibleName(words.QUEUE_APPROVE_APPLY_NAME())
         self.approve_and_apply_button.setToolTip(
             "Record approval, then apply the exact selected proposals as one transaction scope."
         )

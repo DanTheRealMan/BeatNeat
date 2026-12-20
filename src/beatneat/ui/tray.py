@@ -40,6 +40,7 @@ from beatneat.application.service_control import (
     State,
     View,
 )
+from beatneat.ui import review_messages as words
 from beatneat.ui.thread_lifetime import release_worker, start_worker
 from beatneat.ui.tray_icon import badge as badge
 from beatneat.ui.tray_icon import icon_state, taskbar_dark
@@ -189,7 +190,7 @@ class Menu(QMenu):
         self.addSeparator()
         self.quiet = self.addAction("Quiet until I close this icon")
         self.quiet.setCheckable(True)
-        self.close_icon = self._action("Close this icon…", "close")
+        self.close_icon = self._action(words.SETTINGS_ACTION_CLOSE_ICON(), "close")
         self.update_view(self.view)
 
     def resizeEvent(self, event: QResizeEvent) -> None:

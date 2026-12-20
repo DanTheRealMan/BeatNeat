@@ -8,7 +8,9 @@ A tool that changes files uses [five steps](#the-five-steps). A tool that only r
 [three](#the-three-steps-of-tools-that-only-read).
 
 When a running job holds an action, its tooltip or status message names the job. A read-only
-window names the process that holds writing and explains when to use **Take over writing**.
+window names the process that holds writing. If the local server has not answered, choose
+**Check the server**. When it answers, you can choose
+[Take over writing…](automation-server.md#taking-over-writing-from-the-server).
 
 ## Library check-up
 
@@ -71,7 +73,7 @@ and **Open**:
 |---|---|
 | **Plex** | Plex music sidecars, [Plex playlists](plex.md#rule-based-plex-playlists), Other media servers. After Plex setup, this group also shows Sync to Plex, Plex artist items and Duplicate albums. |
 | **Tags and names** | Artist names, Release IDs, Credits, Comment frames, Genres, Research, Missing albums, Approvals put back by a failed Apply, Check matched tracks against MusicBrainz, Folder artwork, Write a cover, Read cover facts. |
-| **Audio files** | Fingerprint look-alikes, Integrity audit, Check files again, Full decode check, Audio leveling, Trim song starts and ends, BPM and key, Mood, Repair final frames, Repair MP3 duration headers, Repair FLAC files, Repair MP4 containers, Format conversion, Files named as another format, Compare with backup copies. |
+| **Audio files** | Fingerprint look-alikes, Integrity audit, Check files again, Files that changed by themselves, Full decode check, Audio leveling, Trim song starts and ends, BPM and key, Mood, Repair final frames, Repair MP3 duration headers, Repair FLAC files, Repair MP4 containers, Format conversion, Files named as another format, Compare with backup copies. |
 
 **Read cover facts** and **Full decode check** show the scope, read progress and results on
 the Tools page. The Integrity audit also has three steps and checks up to 256 selected tracks.
@@ -327,6 +329,7 @@ confirmation.
 | Integrity audit | **Open** shows the captured Library selection, the audit and the results. |
 | Repair final frames, Repair MP3 duration headers, Repair FLAC files, Repair MP4 containers | **Open** shows the selected Library tracks. Audit, review the results, preview and confirm the repair. Undo restores the verified original. See [Repair MP4 containers](#repair-mp4-containers). |
 | Check files again | **Open** shows [Check files again](#check-files-again) in the three-step read-only workflow. |
+| Files that changed by themselves | **Open** shows [earlier records and differences](#files-that-changed-by-themselves). A comparison starts only when you ask. |
 | Sync a folder to Plex | Syncs the folders selected in Library's scan scope, else every saved folder. |
 | Read cover facts | **Open** shows [Read cover facts](#read-cover-facts) in the three-step read-only workflow. |
 | Check matched tracks against MusicBrainz | **Open** opens its window, with the three steps (see [Check matched tracks against MusicBrainz](#check-matched-tracks-against-musicbrainz)). |
@@ -846,6 +849,98 @@ Repairs never wait for this job:
   again is left out as **Check again first**.
 
 The same job is `library.integrity_recheck.run` in the [automation guide](../automation.md).
+
+## Files that changed by themselves
+
+Open **Tools > Audio files > Files that changed by themselves** to check whether a file’s contents
+changed even though its size and date stayed the same. Opening the page only reads saved records.
+Your music stays untouched.
+
+1. Choose **Library** or a saved folder. Check the number of files, total size, likely time and how
+   many files BeatNeat can already compare. An ordinary scan records size and time. A fingerprint
+   can identify a recording but cannot tell you whether every byte is the same.
+2. Choose **Remember these files** to record each file’s contents for next time. BeatNeat saves a
+   small SHA-256 value, size and date for each file that has no earlier record. It also remembers
+   the sound separately where the format allows. When only the whole file could be recorded, the
+   details say so. It compares files
+   with existing records. When you want to look for changes later, choose **Compare files**.
+   That reads the files again and leaves files with no earlier record listed separately.
+   **Compare files** becomes available when the page has a reference for at least one file.
+3. Start with **Needs a look**. Select a row for the full path, what was compared and when.
+   **Show in folder** opens the album folder and **Copy path** copies the full path.
+   **Save the list…** saves the current filter, including every page, to a new CSV file.
+   The list includes full paths. Choose a new name if a file is already there. While a check
+   runs you can browse saved results. When every file matched, select **Everything** to see the
+   full list.
+
+**Compare with a backup copy of this file before you replace anything.** A difference alone
+cannot tell you what caused it. This page cannot repair or replace files.
+
+| Result | What it means |
+|---|---|
+| Changed by itself | The whole file differs despite the same size and date. A change to tags or artwork can also cause this. |
+| The sound differs | The audio portion differs. Sound-only checks cannot detect a tag or cover change. |
+| Earlier records disagree | The earlier checks disagree about the same file. BeatNeat keeps them separate. |
+| Sound changed on save | The file changed with a save and the sound differs. Check your backup before deciding which version you trust. |
+| Sound unreadable | The sound could be read before and can't be read now. Check your backup. |
+| Smaller file | The file is smaller. BeatNeat can't separate the sound from the tags. The file might have been cut short. |
+| Tags or cover changed | Only the tags or the cover changed. That is normal after a save. BeatNeat can't tell a damaged tag from a changed one. |
+| Saved since then | The file and its size or date changed. Without a separate sound record, BeatNeat cannot tell which part changed. |
+| Unchanged | The file, or only its sound when that is all the earlier record covers, matches. If the whole file matches, BeatNeat updates a changed date. |
+| Could not be read | The file is missing, could not be read, changed during the check or could not be compared by sound. Try again when the file is available and no one is changing it. |
+| Everything | Includes first records and files with no earlier record, as well as all other results. |
+
+A locked file keeps its earlier finding. A later tag save or outside move also keeps that
+finding for the same Library entry until you compare the song again. If the sound now matches
+the record after a save, the new comparison shows **Tags or cover changed**.
+If BeatNeat changes a song during the check, the next check shows its new state.
+
+BeatNeat tries a missing or moved file once more at the end. If another program rewrites
+the song while BeatNeat reads it, BeatNeat starts that song over. After three such changes it
+reports **Changed while this check ran** and keeps the earlier record. Removed songs count as
+**No longer in the Library**. Continue keeps the original folders even if you add others.
+
+For one trusted save, choose **Remember this save…**. To use all ordinary saves in the filter,
+choose **Use the present files from now on…** and confirm the number. This includes all pages.
+Pause and Continue work during this check too. Each file is read again. A version already
+checked again during the pause can drop out of the selection. A changed or unreadable sound,
+a smaller file whose sound cannot be checked separately and any other finding need a separate
+decision.
+
+If you have checked a finding against your backup and trust the present file, select its row.
+Select more rows on this page with Ctrl or Shift if needed. Choose **Use selected files from
+now on…**. **The earlier record is given up. BeatNeat can't tell any more whether this file
+was damaged before.** A file must still match the version you reviewed.
+
+A Rename in BeatNeat retains the record, including after an Apply. A move outside BeatNeat
+may need a new record. BeatNeat recognizes its own Apply, lyrics, cover, leveling, trim, repair,
+conversion or Undo only where the
+completed change record proves the earlier and present bytes. A conversion to another name needs
+a retained record of the original.
+
+**Earlier record** shows where BeatNeat got the comparison and **Recorded on** shows the date.
+**This page** means an earlier **Remember these files**. **Duplicates** can supply a whole-file
+or audio-only record. A completed **Manifest check** can supply a whole-file record. Manifest
+checks can reuse an earlier value for an unchanged file, so the manifest date can be later than
+the original read. The page looks for those manifests when you start the check.
+
+**Gentle** reads at about 30 MB/s by default, **Normal** at about 100 MB/s, and **As fast as
+possible** has no speed limit. Actual speeds depend on the drive. The estimate updates as the
+files are read. **Pause after** has no limit unless you set hours for this session. **Pause** keeps
+the completed files. After a restart, a time limit or a drive that stops responding, choose
+**Continue** to start another session. An unfinished file starts again from the beginning.
+If the Library database is busy, BeatNeat tries again before pausing for **Continue**.
+**Cancel…** ends the run and keeps results saved so far.
+
+Looking at progress, lists or search results can continue during the check. For playback in
+this app, another disk check or a write, BeatNeat closes the song while it waits. It resumes
+at the same place if the drive confirms the file’s identity, size and date. On drives without
+file numbers it restarts the song. After three restarts it finishes that song in one go.
+If BeatNeat needs to save that song, the check lets go and tries it once more at the end.
+Playback in another BeatNeat process is independent. Pause the check yourself if needed.
+
+The [automation guide](../automation.md#compare-files-with-an-earlier-record) covers the same
+check, filters, agreement and run controls.
 
 ## Trim song starts and ends
 

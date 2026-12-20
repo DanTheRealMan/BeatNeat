@@ -39,6 +39,7 @@ from beatneat.application.cache_maintenance import CacheMaintenanceService
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.writer_lease import LeaseHolder
+from beatneat.ui.action_availability import WriterOffer
 from beatneat.ui.desktop_writer import DesktopWriter
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
@@ -57,7 +58,7 @@ from beatneat.ui.window_banners import (
     cache_space_steps,
     cache_space_thresholds,
 )
-from beatneat.ui.writer_takeover import API_SERVER_KIND, TakeoverRoute
+from beatneat.ui.writer_takeover import API_SERVER_KIND
 
 SERVER = LeaseHolder(API_SERVER_KIND, 4242, f"{socket.gethostname()}:4242:abcd1234")
 
@@ -364,7 +365,7 @@ def test_no_modal_dialog_opens_at_startup_read_only_with_a_full_cache_volume(
         assert read_only is not None and cache is not None
         assert read_only.objectName() == "readOnlyStartupNotice" and read_only.tone == "warning"
         assert read_only.icon.icon_name == "lock"
-        assert [button.text() for button in read_only.action_buttons()] == ["Take over writing…"]
+        assert [button.text() for button in read_only.action_buttons()] == ["Check the server"]
         assert cache.tone == "warning" and "92.0% used" in cache.text()
         assert [button.text() for button in cache.action_buttons()] == [
             "Open cache settings",
@@ -455,6 +456,7 @@ def test_the_read_only_banners_take_over_writing_starts_the_existing_flow(
         writer.start()
         window.attach_database_writer(writer)
         window.show()
+        window.writer_lease_controller._show_server_connection(SERVER.holder, True, "")
         banner = window.banners.banner("writer")
         assert banner is not None
         button = banner.findChild(QPushButton, "readOnlyTakeOverButton")
@@ -534,7 +536,7 @@ def test_every_page_lists_every_notice_in_its_needs_you_list(
         window.navigation.setCurrentRow(Workspace.REVIEW)
         banners.cache_space(4.0, alert=False)  # stronger: a failure now
         writer = _Writer()
-        banners.follow_writer(writer, TakeoverRoute(SERVER, True, "", ""))
+        banners.follow_writer(writer, WriterOffer.TAKE_OVER)
         banners.problem("Review Apply failed", "The file changed after preview.")
         review = hub.button_in(window.workspace_stack.currentWidget())
         assert review is not None and review.property("needsLevel") == "failed"
@@ -623,7 +625,7 @@ def test_a_dismissed_read_only_banner_returns_only_when_the_lease_is_lost_again(
     try:
         banners = window.banners
         writer = _Writer()
-        route = TakeoverRoute(SERVER, True, "Take over", "")
+        route = WriterOffer.TAKE_OVER
         banners.follow_writer(writer, route)
         banner = banners.banner("writer")
         assert banner is not None

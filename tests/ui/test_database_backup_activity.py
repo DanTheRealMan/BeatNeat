@@ -107,19 +107,25 @@ def test_restore_waits_for_this_window_to_hold_writing(
     )
     roles = ["read_only"]
     monkeypatch.setattr(type(window), "database_writer_state", property(lambda _window: roles[0]))
-    monkeypatch.setattr(window.writer_lease_controller, "tool_server_holder", lambda: object())
-    monkeypatch.setattr(window.writer_lease_controller, "tool_server_connected", lambda: False)
+    from tests.ui.test_v0775_writer_takeover_window import _FakeLease
+
+    from beatneat.ui.desktop_writer import DesktopWriter
+
+    writer = DesktopWriter(_FakeLease(), recover=lambda: 0)
+    assert writer.start() is False
+    monkeypatch.setattr(window.writer_lease_controller, "_database_writer", writer)
+    assert not window.writer_lease_controller.tool_server_connected()
     controller = window.maintenance_controller
     controls = window.settings_controls
 
     window.writer_lease_controller.show_database_writer_state()
     assert controls.database_backup_button.isEnabled()
     assert not controls.database_restore_button.isEnabled()
-    assert "take over writing" in controls.database_maintenance_blocked.text().casefold()
+    assert "check the server" in controls.database_maintenance_blocked.text().casefold()
     assert "would wait until the server restarts" in controls.database_maintenance_blocked.text()
     window.status_label.clear()
     controller._schedule_database_restore()
-    assert "take over writing" in window.status_label.text().casefold()
+    assert "check the server" in window.status_label.text().casefold()
     controller._create_database_backup()
     assert choices == ["backup"]
 

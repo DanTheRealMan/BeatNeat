@@ -317,8 +317,8 @@ def test_connect_account_shares_the_user_key_row_and_explains_when_blocked(
 
     monkeypatch.setattr(
         window.writer_lease_controller,
-        "review_read_only_hint",
-        lambda action: f"This window is read-only. Take over writing to {action}.",
+        "account_connection_hint",
+        lambda: "This window is read-only while another window writes.",
     )
     window.maintenance_controller.refresh_busy_controls()
     assert not connect.isEnabled()

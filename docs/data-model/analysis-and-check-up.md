@@ -8,7 +8,7 @@ These tables hold measurements taken from the files themselves. Each result is t
 
 The Library check-up tables are counters that database triggers keep up to date whenever the inventory, the cover facts, the fingerprints or the library folders change. They let the check-up recount only what changed since its last run. The counts each check found are kept in the settings table.
 
-This page describes 14 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
+This page describes 16 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
 
 ## Contents
 
@@ -27,6 +27,8 @@ This page describes 14 tables. Each column's type, whether it is required, its a
 - [`library_checkup_file_clock`](#library_checkup_file_clock)
 - [`library_checkup_generations`](#library_checkup_generations)
 - [`library_checkup_ranges`](#library_checkup_ranges)
+- [`file_comparisons`](#file_comparisons)
+- [`file_comparison_retries`](#file_comparison_retries)
 
 ## How the tables relate
 
@@ -38,6 +40,8 @@ erDiagram
     inventory_records ||--o{ measurement_decoder_evidence : "track_id"
     operation_runs ||--o| tempo_key_batches : "run_id"
     tempo_key_batches ||--o{ tempo_key_batch_tracks : "run_id"
+    inventory_records |o--o| file_comparisons : "inventory_record_id"
+    operation_runs ||--o{ file_comparison_retries : "run_id"
     inventory_records ||..o{ decode_verifications : "same path"
     inventory_records ||..o{ lossy_origin_results : "same path"
     inventory_records ||..o{ audio_trim_scans : "same path"
@@ -618,6 +622,73 @@ The check-up's counts, split into ranges of 1,024 consecutive ids: how many find
 
 - Primary key: `tool`, `partition`.
 - Index `ix_checkup_dirty_ranges` on `tool, partition` where `dirty = 1`.
+
+## `file_comparisons`
+
+One remembered file and its latest result in **Files that changed by themselves**. A fresh read can find a difference even when the size and date stayed the same. This is evidence only. It cannot authorize any file change.
+
+- The inventory id and the normalized path must both match. The whole file and just the sound are different comparisons.
+- Identical bytes refresh the date. Changed bytes keep their earlier record until accepted or a committed BeatNeat write proves the new bytes.
+
+| | |
+|---|---|
+| **Written by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Read by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Kept** | Each check updates one row per file. Removing the track from the Library removes its row. Downgrade refuses to discard remembered records. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `inventory_record_id` | `INTEGER` | yes | Library track, also the key for this record. *Primary key. Refers to [`inventory_records`](scan-and-inventory.md#inventory_records).`id`.* |
+| `path_key` | `BLOB` | yes | SHA-256 of the normalized path in UTF-8. A renamed track cannot borrow another path's record. |
+| `size_bytes` | `INTEGER` | no | Remembered file size, including tags and artwork. |
+| `modified_time_ns` | `INTEGER` | no | Remembered modification time in nanoseconds. |
+| `sha256` | `BLOB` | no | 32 bytes for the earlier whole file, when there is a whole-file comparison. |
+| `source` | `TEXT` | no | Who recorded those bytes. A first read, a manifest check, Duplicates, a proven BeatNeat write or an accepted save. *Allowed: `remembered`, `manifest`, `duplicates`, `beatneat`, `accepted`.* |
+| `recorded_at_ns` | `INTEGER` | no | Time of the whole-file record or its manifest, in nanoseconds since the Unix epoch. |
+| `audio_sha256` | `BLOB` | no | The sound digest from a comparison or Duplicates. For MP3 and MP2, comparisons exclude APE tags that Duplicates includes. |
+| `audio_version` | `INTEGER` | no | Which audio reader made the earlier digest. MP3 and MP2 comparisons have a separate version from Duplicates. |
+| `audio_at_ns` | `INTEGER` | no | Time of the sound record in nanoseconds since the Unix epoch. |
+| `outcome` | `TEXT` | yes | Latest comparison or the reason the file could not be checked. *Allowed: `different`, `conflict`, `sound`, `saved`, `tags`, `sound_saved`, `missing`, `unreadable`, `unstable`, `uncovered`, `remembered`, `same`, `accepted`, `written`, `audio_same`, `audio_unknown`, `sound_lost`, `sound_uncertain`.* |
+| `last_problem` | `TEXT` | no | Why the last read failed when an earlier finding still stands. *Allowed: `missing`, `unreadable`, `unstable`, `audio_unknown`.* |
+| `checked_at_ns` | `INTEGER` | yes | Time of the latest result in nanoseconds since the Unix epoch. |
+| `observed_size` | `INTEGER` | no | Size of a different file version waiting for agreement. |
+| `observed_mtime_ns` | `INTEGER` | no | Modification time of that save in nanoseconds. |
+| `observed_sha256` | `BLOB` | no | Whole-file SHA-256 of the file version waiting for agreement. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `inventory_record_id`.
+- Index `ix_file_comparisons_outcome` on `outcome, inventory_record_id`.
+- Foreign key `inventory_record_id` to [`inventory_records`](scan-and-inventory.md#inventory_records) (on delete: cascade).
+
+## `file_comparison_retries`
+
+Songs to try once more at the end of **Files that changed by themselves**. A small page at a time keeps Continue quick even when many files are missing.
+
+- Each retry looks up the current path inside the original Library folders. The id lets the check report a track that left the Library.
+- A retry carries no agreement to accept a file. The run's checkpoint keeps just its position in these pages.
+
+| | |
+|---|---|
+| **Written by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Read by** | [Audio checks](how-data-is-used.md#audio-checks) |
+| **Kept** | Kept during pauses and interruptions. Removed when the run ends, is cancelled or is deleted. Downgrade refuses to discard retry lists. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `run_id` | `TEXT` | yes | Comparison run that saved this page. *Primary key. Refers to [`operation_runs`](runs-settings-and-leases.md#operation_runs).`run_id`.* |
+| `page` | `INTEGER` | yes | Page number, starting at zero. *Primary key.* |
+| `inventory_record_id` | `INTEGER` | yes | Library track id seen on the first attempt, even if the track has since gone. *Primary key.* |
+| `cause` | `TEXT` | yes | First result to replace after the retry. The file was missing or changed during the check. *Allowed: `unstable`, `missing`.* |
+
+**Keys, indexes and triggers**
+
+- Primary key: `run_id`, `page`, `inventory_record_id`.
+- Foreign key `run_id` to [`operation_runs`](runs-settings-and-leases.md#operation_runs) (on delete: cascade).
 
 ---
 

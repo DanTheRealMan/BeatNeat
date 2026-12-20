@@ -33,13 +33,24 @@ from beatneat.application.recovery_count import (
     DEPLOY_POLL_SECONDS,
     STOPPED_CLOSING,
     STOPPED_DEPLOY,
+    STOPPED_DRAIN,
+    STOPPED_SHUTDOWN,
     RecoveryCountStop,
-    stopped_text,
 )
+from beatneat.ui import review_messages as msg
 
 # How long after the window is built the start-up count begins (ms): after the first paint and
 # the start-up reads, long before anyone can approve and apply.
 START_DELAY_MS: Final = 2_000
+
+
+def stopped_text(reason: str | None) -> str:
+    """Render the reason only in the desktop. The automation status stays in English."""
+    if reason == STOPPED_DEPLOY:
+        return msg.RECOVERY_COUNT_DEPLOY()
+    if reason in {STOPPED_DRAIN, STOPPED_SHUTDOWN}:
+        return msg.RECOVERY_COUNT_SHUTDOWN()
+    return msg.RECOVERY_COUNT_STOP()
 
 
 __all__ = [

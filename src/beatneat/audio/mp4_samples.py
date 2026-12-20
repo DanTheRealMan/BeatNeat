@@ -96,6 +96,22 @@ def read_mp4_audio_samples(path: str | PathLike[str]) -> Mp4AudioSamples | None:
         return None
 
 
+def readable_mp4_audio_header(stream: BinaryIO, size: int) -> bool:
+    """Require a file type and a usable sound track before comparing media boxes alone."""
+    try:
+        if _read(stream, 4, 4) != b"ftyp":
+            return False
+        track = _walk(stream, size)
+        if not track or not track.sample_count or not track.sample_bytes:
+            return False
+        if track.fragmented:
+            return True
+        end = _audio_sample_end(stream, size)
+        return end is not None and end <= size
+    except (struct.error, _Malformed, ValueError, IndexError):
+        return False
+
+
 def _walk(stream: BinaryIO, size: int) -> Mp4AudioSamples | None:
     top = _children(stream, 0, size, limit=_TOP_LEVEL_BOX_LIMIT)
     moov = next(((start, end) for kind, start, end in top if kind == b"moov"), None)

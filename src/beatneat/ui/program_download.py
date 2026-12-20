@@ -36,9 +36,14 @@ from beatneat.installer.desktop_program import (
 from beatneat.installer.programs import DOWNLOAD_PAGES, ProgramArchive
 from beatneat.installer.progress import InstallControl
 from beatneat.platform_paths import AppPaths
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.window_text import breakable_at_separators
 from beatneat.ui.wrapping_row import WrappingRowLayout
+
+
+def _download_title(name: ProgramName) -> str:
+    return words.SETUP_GET_CHROMAPRINT() if name == "fpcalc" else "Get FFmpeg"
 
 
 def can_download(name: ProgramName) -> bool:
@@ -109,7 +114,7 @@ class ProgramDownloadDialog(QDialog):
         self.setObjectName("programDownloadDialog")
         title = "Chromaprint" if name == "fpcalc" else "FFmpeg"
         programs = "fpcalc.exe" if name == "fpcalc" else "ffmpeg.exe and ffprobe.exe"
-        self.setWindowTitle(f"Get {title}")
+        self.setWindowTitle(_download_title(name))
         self.setAccessibleName(self.windowTitle())
         self.resize(560, 320 if self.font().pointSizeF() <= 12 else 388)
         layout = QVBoxLayout(self)
@@ -289,7 +294,7 @@ class ProgramRow(QWidget):
 
         self.get = None
         if can_download(name):
-            self.get = action(f"Get {title}", f"Get{suffix}", self._get)
+            self.get = action(_download_title(name), f"Get{suffix}", self._get)
             self.get.setToolTip("Review the version, source, size and licence before downloading.")
         self.choose = action(f"Choose {name}…", f"Choose{suffix}", self._choose)
         self.choose.setToolTip(f"Choose a copy of {name} already on this computer.")

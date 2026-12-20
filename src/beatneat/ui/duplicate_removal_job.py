@@ -14,7 +14,7 @@ from PySide6.QtCore import QObject, QTimer, Signal, Slot
 from PySide6.QtWidgets import QWidget
 
 from beatneat.ui import review_messages as msg
-from beatneat.ui.action_availability import read_only_reason
+from beatneat.ui.action_availability import display_writer_reason, read_only_reason
 from beatneat.ui.job_controls import JobControlBar, tool_job
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.window_jobs import JobControls
@@ -35,15 +35,9 @@ def _display_failure(phase: str, message: str) -> str:
     if phase not in ("start", "resume_operation_run"):
         return message
     notice = msg.DUP_WRITER_REMOVE if phase == "start" else msg.DUP_WRITER_RESUME
-    for holder in (
-        msg.DUP_WRITER_SERVER,
-        msg.DUP_WRITER_HELPER,
-        msg.DUP_WRITER_WINDOW,
-        msg.DUP_WRITER_PROCESS,
-    ):
-        if message == notice.text.format(holder=holder.text):
-            return notice(holder=holder())
-    return message
+    if message == notice.text.format(holder=msg.DUP_WRITER_SERVER.text):
+        return notice(holder=msg.DUP_WRITER_SERVER())
+    return display_writer_reason(message)
 
 
 class DuplicateRemovalJob(QObject):

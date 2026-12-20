@@ -221,7 +221,6 @@ from beatneat.db.review_repository import (
     ReviewDecisionValues,
 )
 from beatneat.domain.album_frames import plan_album_frames
-from beatneat.domain.apply_damage import CHECK_AGAIN_FIRST
 from beatneat.domain.folder_art import album_artist_key, album_title_key
 from beatneat.domain.identification import (
     CandidateRecord,
@@ -1447,21 +1446,26 @@ class ReviewApplyController(JobController):
             # 0.8.64: an older audit's finding today's audit could not check again: unknown.
             unknown = result.write_refusal.reason == "integrity_outdated"
             page.review_action_status.setText(
-                "Apply skipped: the file is damaged · nothing changed"
+                words.QUEUE_SKIP_DAMAGE()
                 if damaged
-                else f"Apply skipped: {CHECK_AGAIN_FIRST.lower()} · nothing changed"
+                else words.QUEUE_SKIP_OLD()
                 if unknown
-                else "Apply refused: the write would fail"
+                else words.QUEUE_REFUSED()
             )
-            page.review_action_status.setToolTip(display_status(message))
+            shown = (
+                words.QUEUE_OLD_REASON()
+                if unknown and message == words.QUEUE_OLD_REASON.text
+                else display_status(message)
+            )
+            page.review_action_status.setToolTip(shown)
             self._record_apply_activity(bulk=False, event_type="BLOCKED", message=message)
             self._window._show_operation_warning(
-                "Damaged file left as it is"
+                words.QUEUE_DAMAGED_KEPT()
                 if damaged
-                else CHECK_AGAIN_FIRST
+                else words.COVERS_WRITE_RECHECK()
                 if unknown
-                else "Apply refused before any write",
-                display_status(message),
+                else words.QUEUE_REFUSED_TITLE(),
+                shown,
             )
         elif action == "apply" and isinstance(result, FileApplyPreflight):
             self._present_file_apply_confirmation(result)

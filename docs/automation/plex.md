@@ -44,6 +44,68 @@ verification, removal and Undo receipts, including an interrupted edit's change 
 The audit reads the complete order. The repeat writer accepts up to 500 playlist entries so
 it can retain complete recovery evidence for each step.
 
+## Make a Plex playlist from an M3U file
+
+The desktop, terminal, HTTP API and MCP use the same
+[file and song checks](../user-guide/plex.md#make-a-plex-playlist-from-an-m3u-file).
+These operations create a new static audio playlist. They take no destination playlist ID.
+
+1. Call `plex.playlists.m3u.preview` with the absolute local `path` and optional `name`.
+   The file name without its extension is the default. If `suggested_name` is present,
+   ask which free name to use and preview again. A name already in use blocks creation.
+2. Review `tracks`, `missing`, `repeats`, `encoding` and `entries`. Each entry gives its
+   file `line`, `path`, `method`, `outcome`, `reason` and resulting `position` when kept.
+   For a repeat, `first_line` gives the line kept. Read other pages with only `preview_id`,
+   zero-based `offset`, `limit` from 1 to 100 and optional `skipped_only`. The default
+   is all lines in file order. Both `total` and the zero-based `first_skipped` refer to
+   the selected view. Paging never changes the preview.
+3. Missing matches block creation by default. Only if the person chooses to leave them
+   out, preview the path and name again with `allow_missing` set to `true`. Show the
+   final name, count and all omissions before asking for confirmation. A new preview
+   for this path replaces the previous one.
+4. After confirmation, call `plex.playlists.m3u.execute` with only the ready preview's
+   single-use `confirmation_id`. It expires in one hour. The operation checks up to
+   10,000 songs in pages of 250 and reads back the final order. It returns
+   `change_id`, the verified song count and `same_name`. If another playlist
+   took the name during creation, show the warning in `message`.
+5. For `interrupted`, check Plex and the change in `plex.playlists.recipes.list`.
+   Never retry creation blindly. When asked to undo, call `plex.playlists.m3u.undo`
+   with the `change_id`. An unknown new playlist ID gives `abandoned` without a removal.
+   Undo refuses a changed server, library, playlist or song order.
+
+Song matching uses the exact spelling first, recognizes QNAP volume aliases and
+accepts a different case or accent encoding only for a unique match. A separate
+file on disk or a competing Library record rules out that match. Expanding
+letters, such as replacing ß with ss, cannot identify a song. A changing
+Plex library restarts the read at most twice. Unsupported lines show their text
+with account details and parameters removed from links.
+
+HTTP uses authenticated POST requests under `/v1/plex/playlists/m3u/` with `preview`,
+`execute` or `undo`. MCP tools use the corresponding names `plex_playlists_m3u_preview`,
+`plex_playlists_m3u_execute` and `plex_playlists_m3u_undo`. The terminal uses
+`automation call` with the dotted operation name and a JSON object in `--input`.
+
+Operation runs report progress while checking the library and while verifying the
+new playlist. When Plex gives a total, preview counts the library songs checked.
+Creation counts the verified songs in the new playlist. Cancel is available during
+the initial checks. After the write starts, wait for verification before using Undo.
+
+### Keep an unfinished Plex playlist
+
+For imports and recipes, `plex.playlists.recipes.list` returns the available actions
+in each Plex change's `recovery` list. The corresponding Undo operation defaults to
+`mode=undo`. It reports `gone` if the same server confirms the playlist is
+absent before Undo begins. A confirmed removal or a verified recovery of an
+interrupted Undo returns `undone`. For an M3U import, Undo names the original
+music library if Settings now selects a different one. Keeping an unfinished
+change only requires the original server.
+When `keep` is available, pass the same `change_id` and `mode=preview_keep` to
+that Undo operation. Show the returned playlist name and warning. Only after
+confirmation, pass `mode=keep`, the same `change_id` and the returned
+`confirmation_id`. It expires after one hour or a new preview of that choice.
+The result `kept` closes the change permanently without editing Plex. Finished
+changes offer only ordinary Undo.
+
 ## Rule-based Plex playlists
 
 Call `plex.playlists.recipes.save` with a name and either a rule or an ordered `track_ids` list.
@@ -114,6 +176,11 @@ musical tags includes the count and the `plex.playlists.tags.read` operation. Us
 controls to monitor, pause, continue or cancel those reads. **Undo** uses the resulting `change_id`
 with `plex.playlists.recipes.undo`. Commands change Plex playlist entries through its API and
 keep an append-only record of prior order and each command intent.
+After Plex acknowledges a deletion, BeatNeat verifies that the complete playlist
+list omits the ID. If the reply was lost or someone removed the playlist by hand,
+the same server must also return HTTP 404 or an explicitly empty container for
+that playlist. The current account might have lost access. If another change is
+open, finish it first. These checks also apply to M3U imports.
 
 For a Review filter, Execute checks the selected tracks, available roots and the entire saved
 settings document before using the confirmation. A setting changed while the playlist is being

@@ -113,7 +113,8 @@ DETAILS: dict[str, SettingDetails] = {
                 "All songs of an album get the same one in a folder, so they share it. The year "
                 "is the one research found for the album, or the one at least three quarters of "
                 "its dated songs carry; the preview says so when they differ. Otherwise the album "
-                "gets no year. The genre must be the same for all songs. The first letter "
+                "gets no year. BeatNeat uses the genre found by research. If research found none, "
+                "the songs with a genre must agree. The first letter "
                 'is the album artist\'s, without "The"; numbers and signs give 0-9. A folder has '
                 "one only when all songs of the album give the same; in a file name each song has "
                 "its own. A part that does not fit beside a long album name, or that would give "

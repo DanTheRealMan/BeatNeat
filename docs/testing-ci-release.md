@@ -446,8 +446,8 @@ both counts and identities, including parameter sets, and require empty intersec
    `trg_cover_facts_stale_identity`.
 6. Exercise repositories and direct malformed SQL for every safety invariant.
 7. Update the bookkeeping:
-   - the schema head and revision count in the guides and `AGENTS.md` (157 revisions to
-     `0189_folder_rest_events`), plus `packaged_revision()` in `installer/native_backup.py`;
+   - the schema head and revision count in the guides and `AGENTS.md` (159 revisions to
+     `0191_file_comparisons`), plus `packaged_revision()` in `installer/native_backup.py`;
    - `_SUPPORTED_SCHEMA_REVISIONS` in `src/beatneat/application/diagnostics.py`;
    - `_REAL_MIGRATION_MODULES` in `tests/conftest.py` for the new migration test module;
    - `REQUIRED_TRIGGERS` in `src/beatneat/db/required_triggers.py` for a trigger added,
@@ -1213,6 +1213,10 @@ uv run python scripts/build_windows.py --iscc "$env:LOCALAPPDATA\Programs\Inno S
   setup must refuse before copying. Restore the shortcut and close the command. Run
   setup again in the original folder. Check the entry, shortcuts, sign-in choice,
   retained setup record and normal uninstall. Compare the sample data before and after.
+- On an elevated test account, remove a per-user installation with no sign-in choice. The
+  helper returns 3 only for confirmed absence. Check that there is no kept-entry message.
+  Repeat with a foreign entry. The warning must appear and the entry must survive unchanged.
+  After an upgrade, start the icon before the desktop and check the full backup notice fits.
 
 > [!IMPORTANT]
 > Before release, prove install, first launch, the `fpcalc` blocked and available states, repair,

@@ -251,6 +251,19 @@ def test_the_confirmation_shows_the_cover_large_and_problem_rows_first(qtbot: An
     assert not panel.table.isVisibleTo(panel)
 
 
+def test_mixed_covers_uses_the_current_writer_explanation(qtbot: Any, tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from tests.ui.test_v0775_writer_takeover_window import MCP_SERVER_KIND, SERVER
+    from tests.ui.test_v0775_writer_takeover_window import _window as writer_window
+
+    from beatneat.ui.mixed_covers_flow import window_host
+
+    window, *_ = writer_window(qtbot, tmp_path, replace(SERVER, kind=MCP_SERVER_KIND))
+    reason = window_host(window).write_blocker([])
+    assert reason and "Close the AI app" in reason and "Take over writing" not in reason
+
+
 def test_nothing_offered_makes_no_confirmation() -> None:
     preview = _preview()
     preview["albums"] = preview["albums"][1:]

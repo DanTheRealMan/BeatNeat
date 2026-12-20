@@ -352,7 +352,7 @@ def read_publication(settings: UserSettings, *, for_call: bool = False) -> Publi
     except (OSError, ValueError):
         raise DesktopServerUnavailable(
             "The local automation server's published connection is unavailable. "
-            "Use Take over writing or check that it publishes full API access."
+            "Check that the server is running and publishes full API access."
         ) from None
     return PublishedServer(int(document["pid"]), endpoint, access)
 
@@ -396,7 +396,7 @@ class DesktopServer(RunsClient):
         if published.pid != holder.process_id:
             raise DesktopServerUnavailable(
                 "The local automation server's published connection is unavailable. "
-                "Use Take over writing or check that it publishes full API access."
+                "Check that the server is running and publishes full API access."
             )
         client = cls(database, holder, published.endpoint, published.access)
         status = client._request("GET", "/v1/status/busy")

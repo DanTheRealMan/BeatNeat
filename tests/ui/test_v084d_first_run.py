@@ -244,11 +244,11 @@ def test_first_song_connection_refuses_a_stale_writer_or_unsaved_permission(
     dialog.acoustid_checkbox.setChecked(True)
     button = dialog.connect_button
     with monkeypatch.context() as blocked:
-        blocked.setattr(
-            window.writer_lease_controller, "review_read_only_hint", lambda *_: "Read only"
-        )
+        blocked.setattr(type(window), "database_writer_state", property(lambda _: "read_only"))
         button.click()
-        assert dialog.connection_status.text() == "Read only"
+        reason = dialog.connection_status.text()
+        assert "read-only" in reason and "keep reading" in reason
+        assert "Take over writing" not in reason
     with monkeypatch.context() as failed:
         failed.setattr(
             window.settings_form, "persist_and_activate_settings", lambda *a, **kw: False

@@ -271,20 +271,20 @@ def test_all_builtin_duplicate_refusals_have_receiver_local_text() -> None:
 def test_pattern_job_displays_the_writer_and_leaves_custom_errors_alone(
     qtbot: Any, factory: SessionFactory
 ) -> None:
-    from beatneat.ui.action_availability import read_only_reason
+    from beatneat.ui.action_availability import WriterOffer, read_only_reason
     from beatneat.ui.duplicate_removal_job import DuplicateRemovalJob
 
     page = _page(qtbot, factory)
     failures: list[str] = []
+    # This text was prepared on a worker without the UI's draft catalog.
+    blocked = read_only_reason("remove copies", offer=WriterOffer.WINDOW)
     with using_catalog(load_catalog("es")):
         job = DuplicateRemovalJob(page, lambda: None, anchor=page.progress_bar, window=None)
         job.failed.connect(failures.append)
         try:
-            job._failed(
-                "start", read_only_reason("remove copies", holder="another BeatNeat window")
-            )
+            job._failed("start", blocked)
             job._failed("resume_operation_run", "custom {text} — remove copies")
-            assert "BeatNeat" in failures[0] and "read-only" not in failures[0]
+            assert failures[0] == read_only_reason("remove copies", offer=WriterOffer.WINDOW)
             assert failures[1] == "custom {text} — remove copies"
             assert job.job.label != "Removing duplicate copies"
         finally:

@@ -244,6 +244,7 @@ One row per audio file BeatNeat knows, keyed by its path. It holds what the scan
 - Foreign key `current_fingerprint_id` to [`fingerprints`](identification-and-research.md#fingerprints) (on delete: set null).
 - Referred to by [`ai_research_reports`](provider-lookups-and-ai.md#ai_research_reports).`inventory_record_id` (on delete: set null).
 - Referred to by [`cover_facts`](analysis-and-check-up.md#cover_facts).`inventory_record_id` (on delete: cascade).
+- Referred to by [`file_comparisons`](analysis-and-check-up.md#file_comparisons).`inventory_record_id` (on delete: cascade).
 - Referred to by [`identification_candidates`](identification-and-research.md#identification_candidates).`inventory_record_id` (on delete: cascade).
 - Referred to by [`identification_runs`](identification-and-research.md#identification_runs).`inventory_record_id` (on delete: cascade).
 - Referred to by [`inventory_custom_tag_values`](scan-and-inventory.md#inventory_custom_tag_values).`inventory_record_id` (on delete: cascade).

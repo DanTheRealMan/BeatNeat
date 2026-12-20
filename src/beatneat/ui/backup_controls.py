@@ -94,10 +94,12 @@ from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory, database_path_of
 from beatneat.db.repositories import RootRepository
 from beatneat.filesystem.path_identity import absolute_path_spelling
+from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
 from beatneat.ui.background_workers import MaintenanceWorker, ScanCancellationToken
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.home_health import age_words
+from beatneat.ui.home_running import _unit
 from beatneat.ui.job_choices import guard_start
 from beatneat.ui.recovery_count import RecoveryCountStop, stopped_text
 from beatneat.ui.removal_recovery import choose_recovery_location, recovery_limit_text
@@ -564,10 +566,7 @@ class BackupControls(JobController):
 
     @staticmethod
     def _paused_retention_words(saved: JobCheckpoint) -> str:
-        return (
-            f"Review eligible backups paused · {saved.done:,} of {saved.total:,} backup folders "
-            "checked; Continue reads the journal again and checks the rest"
-        )
+        return msg.RECOVERY_BACKUP_PAUSED(done=saved.done, total=saved.total)
 
     def _stop_retention(self) -> None:
         """Pause or Cancel: the dry run ends before its next backup folder."""
@@ -715,15 +714,15 @@ class BackupControls(JobController):
 
     def _paused_words(self, saved: JobCheckpoint) -> str:
         total, done = self._clear_shown(saved)
-        scope = f"{done:,} of {total:,} {saved.unit} done" if total else f"{done:,} {saved.unit}"
-        if saved.details.get("stage") == "clear":
-            return (
-                f"Clear all backups paused · {scope} · {saved.left:,} transactions left; "
-                "Continue checks them again and asks you to confirm them"
-            )
-        return (
-            f"Clear all backups paused while previewing · {scope}; Continue checks the folders left"
+        unit = _unit(saved.unit)
+        scope = (
+            msg.RECOVERY_BACKUP_SCOPE(done=done, total=total, unit=unit)
+            if total
+            else msg.RECOVERY_BACKUP_SCOPE_ONLY(done=done, unit=unit)
         )
+        if saved.details.get("stage") == "clear":
+            return msg.RECOVERY_BACKUP_CLEAR(scope=scope, left=saved.left)
+        return msg.RECOVERY_BACKUP_PREVIEW(scope=scope)
 
     def _stop_clear(self) -> None:
         """Pause or Cancel: the preview ends before its next folder, the clear between two
@@ -1137,8 +1136,7 @@ class BackupControls(JobController):
             clear_plan = review.clear_plan
             if clear_plan is None:
                 self._window.settings_controls.backup_retention_status.setText(
-                    "No retention-expired backups · current Undo and recovery evidence remains "
-                    "protected"
+                    msg.RECOVERY_BACKUP_PROTECTED()
                 )
                 return
             # 0.7.74: the protected totals from the last background measurement, if any.
@@ -1146,18 +1144,21 @@ class BackupControls(JobController):
             protected_totals = (
                 ""
                 if usage is None
-                else (
-                    f" ({max(0, usage.file_count - clear_plan.file_count):,} files · "
-                    f"{format_bytes(max(0, usage.total_bytes - clear_plan.total_bytes))}"
-                    f"{self._backup_usage_as_of()})"
+                else msg.RECOVERY_BACKUP_TOTALS(
+                    files=max(0, usage.file_count - clear_plan.file_count),
+                    size=format_bytes(max(0, usage.total_bytes - clear_plan.total_bytes)),
+                    as_of=self._backup_usage_as_of(),
                 )
             )
             self._window.settings_controls.backup_retention_status.setText(
-                "No retention-expired backups · retention preserves current Undo evidence · "
-                f"Clear All can retire {clear_plan.operation_count:,} terminal directories "
-                f"({clear_plan.file_count:,} files · {format_bytes(clear_plan.total_bytes)}); "
-                f"{clear_plan.protected_operation_count:,} recovery/unknown directories remain "
-                f"protected{protected_totals}{_interrupted_note(clear_plan)}"
+                msg.RECOVERY_BACKUP_ALL(
+                    count=clear_plan.operation_count,
+                    files=clear_plan.file_count,
+                    size=format_bytes(clear_plan.total_bytes),
+                    protected=clear_plan.protected_operation_count,
+                    totals=protected_totals,
+                    note=_interrupted_note(clear_plan),
+                )
             )
             return
         summary = (
@@ -1425,8 +1426,10 @@ class BackupControls(JobController):
             return
         folders, files = counted
         self._window.settings_controls.backup_usage_status.setText(
-            f"Counting the recovery folder… {files:,} file{'' if files == 1 else 's'} so far · "
-            f"{folders:,} folder{'' if folders == 1 else 's'}"
+            msg.RECOVERY_COUNT_ACTIVE(
+                files=msg.ACTIVITY_JOBS_SCOPE(n=files),
+                folders=msg.LIBRARY_FOLDERS_COUNT(n=folders),
+            )
         )
 
     @Slot(bool)
@@ -1680,7 +1683,9 @@ class BackupControls(JobController):
 
     def _backup_usage_as_of(self) -> str:
         measured_at = self._backup_usage_measured_at
-        return "" if measured_at is None else f", measured {measured_at.strftime('%H:%M')}"
+        if measured_at is None:
+            return ""
+        return msg.RECOVERY_BACKUP_MEASURED(time=measured_at.strftime("%H:%M"))
 
     def _show_backup_usage(self, measurement: RecoveryUsageMeasurement) -> None:
         if hasattr(self._window.settings_controls, "recovery_limit_settings"):

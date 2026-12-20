@@ -462,7 +462,7 @@ class HelpPanel(QFrame):
         menu.setObjectName("helpMoreMenu")
         self.tour_action = self._menu_action(menu, "Take the tour again", "helpTourAction")
         self.tour_action.triggered.connect(self.tour_requested)
-        self.setup_action = self._menu_action(menu, "Set up BeatNeat", "helpSetupAction")
+        self.setup_action = self._menu_action(menu, words.SETUP_TITLE(), "helpSetupAction")
         self.setup_action.triggered.connect(self.setup_requested)
         self.legend_action = self._menu_action(
             menu, "What each state badge means", "helpLegendAction"
@@ -470,7 +470,9 @@ class HelpPanel(QFrame):
         self.legend_action.triggered.connect(lambda: self.show_topic(STATE_BADGES_TOPIC_ID))
         menu.addSeparator()
         # 0.8.x (unreleased; part Y8): the version and the license (GPL-3.0-or-later).
-        self.about_action = self._menu_action(menu, "About BeatNeat", "helpAboutAction")
+        self.about_action = self._menu_action(
+            menu, words.SETTINGS_ACTION_ABOUT(), "helpAboutAction"
+        )
         self.about_action.triggered.connect(self.show_about)
         self.more_button.setMenu(menu)
         row.addWidget(self.more_button)
@@ -1404,7 +1406,7 @@ class HelpPanel(QFrame):
         tour.clicked.connect(self.tour_requested)
         buttons.append(tour)
         if topic_id in _SETUP_LINK_TOPICS:
-            setup = QPushButton("Set up BeatNeat")
+            setup = QPushButton(words.SETUP_TITLE())
             setup.setObjectName("helpSetupLink")
             setup.setProperty("documentationLink", True)
             setup.setAutoDefault(False)

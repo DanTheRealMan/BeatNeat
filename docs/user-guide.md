@@ -1,4 +1,5 @@
 # User guide
+<!-- help:start.intro -->
 
 Updating to a newer version? Read [Upgrading BeatNeat](beatneat-upgrade.md) first.
 
@@ -16,6 +17,7 @@ for the CLI, HTTP API and MCP server.
 > **How it works** section has a chip for each setting that opens the exact control it describes.
 
 ## Contents
+<!-- help:start.contents -->
 
 - [Quick start](#quick-start)
 - [The desktop app](user-guide/the-desktop-app.md)
@@ -296,11 +298,13 @@ for the CLI, HTTP API and MCP server.
 </details>
 
 ## Quick start
+<!-- help:start.quick-start -->
 
 BeatNeat runs from source on Windows. This section takes you from a clone to your first
 reviewed, verified write; the sections after it explain each step in depth.
 
 ### Requirements
+<!-- help:start.requirements -->
 
 | Requirement | Notes |
 |---|---|
@@ -311,6 +315,7 @@ reviewed, verified write; the sections after it explain each step in depth.
 | Optional | A Plex Media Server (see [Plex](user-guide/plex.md)); ffmpeg (the guided installer installs it for you). |
 
 ### Install with the guided installer
+<!-- help:start.install-with-the-guided-installer -->
 
 The guided installer asks a few questions and shows a summary before it makes changes. If a step
 fails, setup checks the database files it created, rolls back its changes and reports any remaining
@@ -487,6 +492,7 @@ Accept **Keep the existing setting** to retain your configured external programs
 guided copy after validation.
 
 ### Update, modify, repair, roll back and uninstall
+<!-- help:start.update-modify-repair-roll-back-and-uninstall -->
 
 Start **BeatNeat setup** from the Start Menu, or run `beatneat-setup` from the install
 folder's `bin` (`beatneat-setup status` shows the installed version, its options, the tools'
@@ -548,6 +554,7 @@ no MSYS or MinGW folders such as Git Bash's on its PATH), so running it from Git
 beside another Qt program is safe.
 
 ### Install by hand
+<!-- help:start.install-by-hand -->
 
 ```powershell
 git clone https://github.com/DanTheRealMan/beatneat.git
@@ -569,6 +576,7 @@ On every start BeatNeat, before it enables any control that can write:
    already finished.
 
 ### Your first run
+<!-- help:start.your-first-run -->
 
 ```mermaid
 flowchart LR
@@ -606,6 +614,7 @@ and set up identification. You can skip Plex and the Assistant. To return, choos
 > results.
 
 ## Testing in a synthetic sandbox
+<!-- help:start.testing-in-a-synthetic-sandbox -->
 
 Developers and release testers can create a completely isolated sandbox for writable tests,
 without changing normal application state or copying real media.
@@ -632,6 +641,7 @@ uv run beatneat launch-uat --root $UatRoot
 > library or your normal application database for it.
 
 ## Current limitations
+<!-- help:start.current-limitations -->
 
 See [Known limitations](project-status/known-limitations.md) for details and the
 [roadmap](project-status.md#roadmap-and-backlog) for planned work.
@@ -659,8 +669,9 @@ See [Known limitations](project-status/known-limitations.md) for details and the
   - A DRM-protected WMA cannot be fingerprinted.
 - **Live identification** requires explicit online permission, your user API key in the OS keyring
   and either the included AcoustID application key or your own stored one.
-- **Automatic post-scan fingerprinting** is opt-in: enable it in the Fingerprinting settings, or use
-  the explicit **Fingerprint** action for selected files.
+- **Automatic post-scan fingerprinting** is off by default. Turn it on in
+  **Settings > Identification and research > Fingerprints** or choose **Fingerprint** for
+  selected files.
 - **Tests.** Deterministic tests use offline provider doubles; release acceptance testing separately
   exercises the approved live Cover Art Archive and Apple endpoints.
 - **Apply and Undo stay Review-driven.** Bulk Apply writes 2 to 256 approved files. If it
@@ -668,12 +679,13 @@ See [Known limitations](project-status/known-limitations.md) for details and the
   the backups. A shared playlist can require the batch to put all the files back. Files it
   never started keep their approvals.
 - **Duplicate removal** is explicitly confirmed and recoverable only (the Recycle Bin or a verified
-  recovery copy). **Auto-deduplicate** is bounded to 100 groups and 256 moves per plan.
+  recovery copy). **Auto deduplicate all…** allows up to 100 groups and 256 moves per plan.
 - **Network destinations.** Host, path and resolved-address classification fails closed. Validated
   public addresses are pinned to the connection while hostname and TLS/SNI verification remain
   intact.
 
 ## Related documentation
+<!-- help:start.related-documentation -->
 
 - [Documentation index](README.md): every guide, grouped by audience.
 - [Glossary](glossary.md): the words the app uses, and where each is explained.

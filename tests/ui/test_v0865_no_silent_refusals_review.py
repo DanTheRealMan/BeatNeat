@@ -17,7 +17,7 @@ from tests.ui.test_v0865_saved_cover_server_desktop import _server
 
 from beatneat.providers.lastfm_top_tags import LASTFM_TAGS_ATTRIBUTION_HOLD
 from beatneat.ui import review_page as review_page_module
-from beatneat.ui.action_availability import read_only_reason
+from beatneat.ui.action_availability import server_read_only_reason
 from beatneat.ui.review_approvals_controller import VALUES_NOT_READY
 from beatneat.ui.server_review_apply import SERVER_JOB_WAITS
 
@@ -69,7 +69,7 @@ def test_keeping_a_current_genre_through_the_server_says_the_shared_read_only_se
 
     blocker = window.review_approvals_controller.selected_approval_server_blocker(1)
 
-    assert blocker is not None and blocker.endswith(read_only_reason("approve it"))
+    assert blocker is not None and blocker.endswith(server_read_only_reason("approve it"))
 
 
 def test_keeping_several_as_is_through_the_server_says_the_shared_read_only_sentence(
@@ -82,7 +82,7 @@ def test_keeping_several_as_is_through_the_server_says_the_shared_read_only_sent
 
     window.review_approvals_controller.keep_selected_unresolved()
 
-    assert read_only_reason("keep several as is together") in _status(window)
+    assert server_read_only_reason("keep several as is together") in _status(window)
 
 
 def test_keep_as_is_through_the_server_while_an_approval_records_names_it(
@@ -245,5 +245,6 @@ def test_the_server_apply_and_undo_say_why_they_do_not_start(
 
 def test_the_shared_sentence_is_the_read_only_one() -> None:
     assert (
-        read_only_reason("approve it") == f"{READ_ONLY_SENTENCE} Take over writing to approve it."
+        server_read_only_reason("approve it")
+        == f"{READ_ONLY_SENTENCE} Take over writing to approve it."
     )

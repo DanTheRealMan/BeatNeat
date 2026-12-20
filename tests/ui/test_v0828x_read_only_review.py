@@ -14,6 +14,7 @@ process (a real lease), or a fake lease the test moves between held and not held
 
 from __future__ import annotations
 
+import socket
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -48,12 +49,14 @@ from beatneat.ui.desktop_writer import (
 )
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
-from beatneat.ui.writer_takeover import API_SERVER_KIND
+from beatneat.ui.writer_takeover import API_SERVER_KIND, MCP_SERVER_KIND, takeover_route
 
 _WAIT_MS = 30_000
 _SERVER_READ_ONLY = "This window is read-only while the automation server writes."
-NOT_APPROVED = f"Not approved · {_SERVER_READ_ONLY} Take over writing to approve."
-NOT_APPLIED = f"Not applied · {_SERVER_READ_ONLY} Take over writing to apply."
+_LOCAL = f"{_SERVER_READ_ONLY} Check the server or keep reading here."
+_REMOTE = f"{_SERVER_READ_ONLY} You can keep reading here or stop the server where it runs."
+NOT_APPROVED = f"Not approved · {_REMOTE}"
+NOT_APPLIED = f"Not applied · {_REMOTE}"
 
 
 def _decision_count(engine: Engine) -> int:
@@ -194,7 +197,7 @@ def test_an_approval_in_a_read_only_window_is_refused_before_it_starts_and_says_
         # status line and in the write-refused banner (it said "Review changed · refreshed
         # current state" and kept the reason in a tooltip).
         assert not window.review_approvals_controller.busy()
-        _review_says(window, NOT_APPROVED)
+        _review_says(window, f"Not approved · {_LOCAL}")
         assert page.review_action_status.text() == (f"Not approved · {_SERVER_READ_ONLY}")
         assert _decision_count(sandbox.desktop_engine) == before
         qtbot.wait(200)
@@ -213,7 +216,7 @@ def test_a_window_connected_to_the_server_says_its_decision_is_recorded(
         selection = window.review_selection_controller
         decisions = (page.reject_button, page.keep_unresolved_action, page.approve_values_action)
         for control in decisions:
-            assert "Take over writing" in control.toolTip()
+            assert "Check the server" in control.toolTip()
 
         monkeypatch.setattr(window.writer_lease_controller, "tool_server_connected", lambda: True)
         selection.update_review_decision_actions()
@@ -234,7 +237,7 @@ def test_a_window_connected_to_the_server_says_its_decision_is_recorded(
         selection.update_review_decision_actions()
         selection.update_review_operator_guidance()
         assert page.review_operator_guidance.text().endswith("Decisions are refused here.")
-        assert "Take over writing" in page.reject_button.toolTip()
+        assert "Check the server" in page.reject_button.toolTip()
         monkeypatch.setattr(
             window.writer_lease_controller, "review_read_only_hint", lambda _verb: ""
         )
@@ -261,7 +264,7 @@ def test_approve_and_apply_and_keep_as_is_are_refused_the_same_way(
         assert page.review_action_status.text().startswith(
             "Not kept as is · This window is read-only"
         )
-        assert "Take over writing to decide." in page.review_action_status.toolTip()
+        assert "Check the server" in page.review_action_status.toolTip()
         assert _decision_count(sandbox.desktop_engine) == before
         assert not window.review_approvals_controller.busy()
 
@@ -287,7 +290,7 @@ def test_approve_values_and_reviewer_decisions_ask_before_any_dialog(
         panel.record("keep")
         assert panel.status.text() == f"Not recorded · {_SERVER_READ_ONLY}"
         assert window.status_label.text().startswith(panel.status.text())
-        assert "Take over writing to decide." in window.status_label.text()
+        assert "Check the server" in window.status_label.text()
         assert _decision_count(sandbox.desktop_engine) == before
 
 
@@ -328,11 +331,11 @@ def test_apply_and_the_apply_bar_are_refused_before_any_check_and_change_no_file
         assert bar.detail_label.text().startswith(_SERVER_READ_ONLY)
 
         window.review_apply_controller.apply_review_selection()
-        _review_says(window, NOT_APPLIED)
+        _review_says(window, f"Not applied · {_LOCAL}")
         assert window.review_apply_controller.preflight_job.thread is None
 
         window.review_queue_controller.apply_approved_from_bar()
-        _review_says(window, NOT_APPLIED)
+        _review_says(window, f"Not applied · {_LOCAL}")
         assert window.review_apply_controller.preflight_job.thread is None
         assert sandbox.source.read_bytes() == content
         assert page.apply_file_changes_button.toolTip().startswith(_SERVER_READ_ONLY)
@@ -700,13 +703,13 @@ def test_a_refusal_on_a_write_job_says_so_too(qtbot: Any, tmp_path: Path) -> Non
     controller._on_file_mutation_finished(WriteRefused("refused by the writer lease"))
     _review_says(
         window,
-        f"Bulk Apply stopped · {_SERVER_READ_ONLY} Take over writing to apply. "
+        f"Bulk Apply stopped · {_REMOTE} "
         "A file already written is checked by the next startup recovery.",
     )
     controller._file_mutation_action = "undo"
     controller._on_file_mutation_finished(WriteRefused("refused by the writer lease"))
     assert window.review_page.review_action_status.text() == (f"Undo stopped · {_SERVER_READ_ONLY}")
-    assert "Take over writing to undo." in window.status_label.text()
+    assert _REMOTE in window.status_label.text()
     window.close()
 
 
@@ -739,31 +742,70 @@ def test_refusal_wording_names_each_holder_plainly(qtbot: Any, tmp_path: Path) -
     lease = _FakeLease(held=False)
     window, _factory = _window(qtbot, tmp_path, lease, count=1)
     controller = window.writer_lease_controller
-    holders = {
-        API_SERVER_KIND: "the automation server writes. Take over writing to approve.",
-        "automation MCP server": "the automation helper writes. Take over writing to approve.",
-        DESKTOP_WRITER_KIND: "another BeatNeat window writes. Take over writing to approve.",
-        "something else": "another BeatNeat process writes. Take over writing to approve.",
-    }
-    for kind, expected in holders.items():
-        lease.other_holder_record = LeaseHolder(kind, 1, "computer:1:abcd")
+    host = socket.gethostname()
+    for kind, computer, answered, expected in (
+        (API_SERVER_KIND, host, True, "Take over writing to approve."),
+        (API_SERVER_KIND, host, False, "Check the server"),
+        (API_SERVER_KIND, "other-" + host, True, "keep reading"),
+        (
+            MCP_SERVER_KIND,
+            host,
+            False,
+            "An AI app's helper makes the changes now. "
+            "Close the AI app that started it, or keep reading here.",
+        ),
+        (DESKTOP_WRITER_KIND, host, False, "Close the other window or work there."),
+        ("something else", host, False, "keep reading"),
+    ):
+        holder = LeaseHolder(kind, 1, f"{computer}:1:abcd")
+        lease.other_holder_record = holder
+        controller._server_holder = holder.holder if answered else None
         text_shown = controller.review_refusal_text("Not approved", "approve")
         assert expected in text_shown, kind
-        assert "process 1" not in text_shown and "computer:1" not in text_shown
-    assert controller.review_read_only_hint("apply").startswith(
-        "This window is read-only while another BeatNeat process writes."
-    )
+        can_ask = takeover_route(holder).available and answered
+        for reason in (
+            text_shown,
+            controller.review_read_only_hint("apply"),
+            controller.unrouted_tool_reason(),
+        ):
+            assert reason is not None
+            assert ("Take over writing" in reason) == can_ask
+            assert "process 1" not in reason and ":1:abcd" not in reason
 
     # A batch refused part-way says how many were saved first.
     lease.other_holder_record = LeaseHolder(API_SERVER_KIND, 1, "computer:1:abcd")
     window.review_approvals_controller._show_refused(WriteRefused("refused", 3, 14))
     partial = f"Saved 3 of 14; the rest not saved · {_SERVER_READ_ONLY}"
     assert window.review_page.review_action_status.text() == partial
-    assert window.status_label.text().startswith(partial + " Take over writing to approve.")
+    assert window.status_label.text().startswith(f"Saved 3 of 14; the rest not saved · {_REMOTE}")
     qtbot.waitUntil(
         lambda: not window.review_queue_controller._review_queue_runner.busy, timeout=_WAIT_MS
     )
     assert window.review_page.review_action_status.text() == partial
     lease.held = True
     assert controller.review_read_only_hint("apply") == ""
+    window.close()
+
+
+def test_account_connection_only_offers_an_available_takeover(qtbot: Any, tmp_path: Path) -> None:
+    lease = _FakeLease(held=False)
+    window, _ = _window(qtbot, tmp_path, lease, count=1)
+    controller = window.writer_lease_controller
+    host = socket.gethostname()
+    for kind, computer, answered, instruction in (
+        (API_SERVER_KIND, host, True, "Take over writing"),
+        (API_SERVER_KIND, host, False, "keep reading"),
+        (API_SERVER_KIND, "other-" + host, True, "keep reading"),
+        (MCP_SERVER_KIND, host, False, "helper"),
+        (DESKTOP_WRITER_KIND, host, False, "Close that window"),
+        ("other", host, False, "keep reading"),
+    ):
+        holder = LeaseHolder(kind, 42, f"{computer}:42:synthetic")
+        lease.other_holder_record = holder
+        controller._server_holder = holder.holder if answered else None
+        hint = window.maintenance_controller._acoustid_link_blocker()
+        can_ask = takeover_route(holder).available and answered
+        assert ("Take over writing" in hint) == can_ask, (kind, answered, hint)
+        assert instruction in hint
+        assert "AcoustID" in hint
     window.close()

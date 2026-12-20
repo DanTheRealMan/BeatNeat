@@ -76,6 +76,9 @@ class LocalPlex:
     def playlist_exists(self, key: str) -> bool:
         return key in self.lists
 
+    def playlist_gone(self, key: str) -> bool:
+        return key not in self.lists
+
     def list_playlist_items(self, key: str) -> tuple[PlexPlaylistItem, ...]:
         return tuple(self.lists[key][1])
 
@@ -164,6 +167,31 @@ def test_creation_preview_is_one_use_and_undo_removes_only_created_playlist(
     with pytest.raises(ValueError):
         ops.execute(recipe_id, preview["confirmation_id"])
     assert plex.lists == {}
+
+
+def test_manually_deleted_recipe_playlist_closes_only_after_proven_absence(
+    playlist_fixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    key = ops.save({"name": "Folk picks", "track_ids": list(ids)})["recipe_id"]
+    plex.failure = True
+    with pytest.raises(ValueError, match="interrupted"):
+        ops.execute(key, ops.preview(key)["confirmation_id"])
+    change = ops.listing()["changes"][0]["id"]
+    assert ops.journal.entry(change).state == "EDIT_STEP"
+    assert "7" in plex.lists
+    plex.failure = False
+    plex.lists.clear()
+    monkeypatch.setattr(plex, "playlist_gone", lambda _: False)
+    with pytest.raises(ValueError):
+        ops.undo(change)
+    assert ops.journal.entry(change).state == "EDIT_STEP"
+    monkeypatch.setattr(plex, "playlist_gone", lambda _: True)
+    result = ops.undo(change)
+    assert result["status"] == "gone" and "nothing left to undo" in result["message"]
+    assert ops.journal.entry(change).state == "UNDONE"
+    assert ops.execute(key, ops.preview(key)["confirmation_id"])["status"] == "applied"
 
 
 def test_recipe_run_cancel_before_write_keeps_preview_and_persists_result(
@@ -1226,3 +1254,93 @@ def test_playlist_order_fields_use_indexed_values_and_preserve_membership(playli
     assert orders["decade"] == tuple(reversed(ids))
     assert tuple(track.id for track in desc.tracks) == ids
     assert not plex.lists
+
+
+def test_recipe_keep_protects_personal_edits_and_requires_its_own_confirmation(
+    playlist_fixture,
+) -> None:
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    key = ops.save({"name": "Folk picks", "track_ids": list(ids)})["recipe_id"]
+    plex.failure = True
+    with pytest.raises(ValueError, match="interrupted"):
+        ops.execute(key, ops.preview(key)["confirmation_id"])
+    item = ops.listing()["changes"][0]
+    change = item["id"]
+    assert item["recovery"] == ["undo", "keep"]
+    plex.failure = False
+    plex.add_playlist_item("7", "102")
+    before = plex.list_playlist_items("7")
+    with pytest.raises(ValueError):
+        ops.undo(change)
+    approval = ops.undo(change, mode="preview_keep")
+    assert approval["status"] == "confirm_keep"
+    token = approval["confirmation_id"]
+    with pytest.raises(ValueError):
+        ops.undo(change, confirmation_id=token)
+    with pytest.raises(ValueError):
+        ops.undo(change, mode="keep")
+    with pytest.raises(ValueError):
+        ops.undo(change, mode="keep", confirmation_id=token[:-1])
+    result = ops.undo(change, mode="keep", confirmation_id=token)
+    assert result["status"] == "kept"
+    with pytest.raises(ValueError):
+        ops.undo(change, mode="keep", confirmation_id=token)
+    assert ops.journal.entry(change).outcome["kept"] is True
+    assert plex.list_playlist_items("7") == before
+    assert ops.listing()["changes"][0]["recovery"] == []
+
+
+@pytest.mark.parametrize("direct", ["404", "empty"])
+@pytest.mark.parametrize("lost", [False, True])
+def test_confirmed_recipe_delete_needs_no_direct_probe(playlist_fixture, monkeypatch, direct, lost):
+    from tests.playlist_absence import absence_replies
+
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    key = ops.save({"name": "Slow", "track_ids": list(ids)})["recipe_id"]
+    change = ops.execute(key, ops.preview(key)["confirmation_id"])["change_id"]
+    seen = absence_replies(monkeypatch, plex, "7", direct, lost)
+    assert ops.undo(change)["status"] == "undone"
+    assert not plex.lists
+    assert seen == (["/playlists/7", "/playlists"] if lost else ["/playlists"])
+
+
+def test_missing_recipe_waits_for_another_open_change(playlist_fixture):
+    from beatneat.db.plex_repair_journal import NewJournalEvent
+
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    key = ops.save({"name": "Slow", "track_ids": list(ids)})["recipe_id"]
+    change = ops.execute(key, ops.preview(key)["confirmation_id"])["change_id"]
+    plex.lists.clear()
+    entry = ops.journal.entry(change)
+    ops.journal.append(
+        NewJournalEvent("a" * 32, "STARTED", "a" * 32, entry.scope, "Other", entry.started)
+    )
+    with pytest.raises(ValueError, match="Finish the other playlist change"):
+        ops.undo(change)
+    assert ops.journal.entry(change).state == "EDITED"
+
+
+def test_playlist_recipe_rechecks_entries_before_delete_and_verifies_removal(playlist_fixture):
+    service, plex, _, ids, _ = playlist_fixture
+    ops = PlexPlaylistRecipes(service)
+    key = ops.save({"name": "Slow", "track_ids": list(ids)})["recipe_id"]
+    change = ops.execute(key, ops.preview(key)["confirmation_id"])["change_id"]
+
+    def edit(_message):
+        plex.add_playlist_item("7", "102")
+        return True
+
+    with pytest.raises(ValueError):
+        ops.undo(change, begin_write=edit)
+    assert plex.list_playlist_items("7")[-1].rating_key == "102"
+    plex.lists["7"][1].pop()
+    plex.playlist_exists = lambda _: True
+    plex.playlist_gone = lambda _: False
+    with pytest.raises(PlexIntegrationError):
+        ops.undo(change)
+    assert ops.journal.entry(change).state == "UNDO_STARTED"
+    plex.playlist_gone = lambda _: True
+    assert ops.undo(change)["status"] == "undone"

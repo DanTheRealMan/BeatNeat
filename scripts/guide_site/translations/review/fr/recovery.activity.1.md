@@ -1,0 +1,86 @@
+## Activité
+
+Dans **Activité** (`Ctrl+6`), chaque action occupe une ligne. Les plus récentes figurent en tête,
+sous **Aujourd’hui**, puis **Hier**, puis sous la date correspondante. Les heures sont toutes
+indiquées en heure locale. Une icône identifie chaque type d’action. Un crayon sur fond ambre
+signale une modification de fichiers, une coche une décision prise dans Vérification, une flèche
+circulaire une analyse et deux carrés superposés les doublons. Plex a son chevron, les outils
+une clé plate et les opérations interrompues qui demandent votre attention un triangle.
+À côté, une courte phrase indique l’action et le nombre d’éléments concernés (« 3 morceaux écrits »,
+« 3 propositions approuvées », « Analyse terminée », « 2 doublons retirés avec récupération possible »,
+« Noms d’artistes harmonisés : Neon Atlas », « Plex synchronisé »). Une ligne précise les éléments
+concernés et les vérifications effectuées (« Depuis Vérification · tags écrits dans 3 fichiers,
+2 déplacés dans des dossiers d’album · fichiers vérifiés », « Décisions uniquement, aucune écriture »).
+
+La mention **fichiers vérifiés** concerne l’écriture qui vient de se terminer.
+L’option **Sauvegarde complète du fichier · Recommandé**, sélectionnée par défaut, conserve la
+sauvegarde pour vous permettre d’annuler la modification. Avec **Historique de la base uniquement (les modifications du fichier ne peuvent plus être annulées après validation)**, l’entrée reste dans Activité même si la sauvegarde est libérée.
+
+Si une demande de Vérification adressée au serveur s’arrête avant le début de l’écriture,
+Activité indique **n’a pas démarré** après le nom de l’opération. Si le serveur s’est arrêté
+avant d’avoir pu indiquer le résultat et que l’écriture a pu commencer, Activité indique
+**Interruption de** suivi du nom de l’opération. Vérifiez les décisions enregistrées, les
+modifications des fichiers et l’état de la récupération avant de réessayer.
+
+Les journaux décomposent chaque utilisation de la commande Appliquer en plusieurs étapes.
+Pour chaque fichier, ils consignent l’intention d’écrire, la sauvegarde vérifiée, la préparation
+d’une copie, sa mise en place et la validation finale, soit sept à neuf étapes par fichier.
+Ils enregistrent aussi les événements propres au lot et les approbations. L’historique les
+répartissait sur sept onglets. Activité les regroupe par action.
+
+- Une transaction occupe une ligne. Ses événements correspondent aux étapes de son journal.
+- Tous les fichiers d’un lot figurent sur la ligne du lot.
+- Les écritures effectuées fichier par fichier à moins de dix minutes d’intervalle sont regroupées
+  sur une ligne si elles sont du même type et proviennent de la même source (Vérification, Mode
+  automatique ou un outil). Une exécution du mode automatique et son résultat tiennent ainsi
+  sur une ligne.
+- Les décisions consécutives du même type prises dans Vérification occupent une ligne. Si la
+  commande Appliquer utilise les approbations dans les deux minutes qui suivent (« Approuver et
+  appliquer maintenant… »), elles figurent sur la ligne de cette opération.
+- Une analyse, une synchronisation Plex, une identification, un refus d’appliquer les modifications,
+  une conversion en FLAC, une réparation de la dernière trame ou une réparation d’artiste ou
+  d’album dans Plex occupent chacun une ligne.
+- Le raccourcissement de plusieurs morceaux occupe une ligne.
+
+**Annuler un groupe d’écritures effectuées depuis Vérification.** Si vous avez écrit les morceaux
+un par un et qu’ils figurent sur la même ligne dans Activité, choisissez **Annuler la modification…**
+sur cette ligne. L’aperçu énumère les fichiers du plus récent au plus ancien et précise ceux
+qui resteront en l’état. Confirmez pour restaurer chaque fichier qui peut l’être à partir de sa
+sauvegarde vérifiée. Une seule annulation peut rétablir un morceau que vous avez écrit deux fois,
+une pochette enregistrée et annuler les modifications d’une liste de lecture commune à ces morceaux.
+Vous pouvez faire une pause entre deux fichiers et choisir **Reprendre**, ou annuler l’opération
+pour laisser les autres fichiers en l’état. La ligne indique combien de morceaux sont déjà
+restaurés. Si aucun des morceaux restants ne dispose d’une sauvegarde, la ligne indique pourquoi
+l’annulation est indisponible. Si la ligne change, rouvrez Activité et vérifiez le nouvel aperçu.
+
+**Annuler la modification d’un seul morceau du groupe.** Ouvrez les détails de la ligne et
+choisissez **Annuler pour ce morceau…** à côté du morceau voulu. Les autres restent en l’état.
+Si vous avez écrit deux fois le même morceau, la modification la plus récente est proposée en
+premier. Un bouton distinct apparaît ensuite pour la modification précédente.
+
+Le bouton **Annuler la modification…** du message de fin d’un renommage ouvre la
+confirmation pour ce renommage précis, même si un autre s’est terminé depuis. Dans Activité,
+**Annuler le dernier renommage…** sélectionne toujours le renommage le plus récent qu’il est
+encore possible d’annuler.
+
+**Pochettes en attente d’écriture.** Si la commande Appliquer n’a pas pu écrire une pochette
+approuvée, un bandeau au-dessus des lignes indique les morceaux concernés (« 2 pochettes
+confirmées attendent d’être écrites »). Cela peut arriver si l’intégration des pochettes
+était désactivée, si BeatNeat s’est fermé ou si une écriture a échoué. La commande
+**Écrire maintenant…** répertorie les fichiers dans une seule demande de confirmation et
+vérifie l’écriture de chaque pochette. Vous pouvez annuler la modification si la sauvegarde
+est conservée. Si un fichier a changé ou a disparu depuis l’application des modifications,
+BeatNeat n’y touche pas et garde la pochette enregistrée. Le serveur d’automatisation écrit
+les pochettes en attente à son démarrage. Après **Écrire maintenant…** ou **Annuler la
+modification…**, la ligne sous la liste indique le résultat. Si une pochette reste en attente,
+consultez cette ligne pour en connaître la raison.
+
+Vous pouvez annuler la réparation d’une dernière trame tronquée quelle que soit la stratégie
+de sauvegarde. BeatNeat conserve les quelques octets retirés lors de la réparation.
+Si la ligne indique **nettoyage en attente**, BeatNeat n’a pas pu lire le fichier réparé ou le
+fichier a changé après la réparation. BeatNeat conserve les deux copies et réessaie à chaque
+démarrage. Dans **À traiter**, l’avis propose **Réessayer maintenant**. Pour mettre fin aux
+tentatives, choisissez **Conserver les deux copies**. Aucun fichier n’est supprimé. Si la dernière
+vérification du fichier a échoué, le prochain audit le vérifiera de nouveau. Tant qu’un autre
+programme garde le fichier ouvert, l’option de conservation vous le signale et ne change rien.
+Réessayez une fois le programme fermé.

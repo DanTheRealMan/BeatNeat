@@ -56,6 +56,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import review_messages as msg
 from beatneat.ui.home_health_icons import IconTile
 
 MESSAGE_LIFETIME_MS: Final = 8_000
@@ -79,10 +80,10 @@ class CompletionMessage:
     detail: str = ""
     # Opens the place that shows the result; no View button without it.
     view: Callable[[], None] | None = None
-    view_label: str = "View"
+    view_label: str = msg.HOME_VIEW.text
     # The write's Undo (its own confirmation follows); no Undo button without it.
     undo: Callable[[], None] | None = None
-    undo_label: str = "Undo…"
+    undo_label: str = msg.HOME_UNDO.text
     # 0.8.62: "danger" for a new failure in Needs you (``ui/needs_you_messages.py``).
     tone: ToastTone = "neutral"
     # How long it stays (None: the host's lifetime, eight seconds).
@@ -91,6 +92,14 @@ class CompletionMessage:
     accessible_name: str = ""
     # What it says was announced already (a notice announces itself): the host stays quiet.
     announced_elsewhere: bool = False
+
+    @property
+    def view_text(self) -> str:
+        return msg.HOME_VIEW() if self.view_label == msg.HOME_VIEW.text else self.view_label
+
+    @property
+    def undo_text(self) -> str:
+        return msg.HOME_UNDO() if self.undo_label == msg.HOME_UNDO.text else self.undo_label
 
 
 def announce(widget: QWidget, text: str) -> None:
@@ -169,10 +178,10 @@ class Toast(QFrame):
         self.view_button: QPushButton | None = None
         self.undo_button: QPushButton | None = None
         if message.view is not None or sample:
-            self.view_button = QPushButton(message.view_label)
+            self.view_button = QPushButton(message.view_text)
             self.view_button.setObjectName("toastViewButton")
             self.view_button.setProperty("kind", "quiet")
-            self.view_button.setAccessibleName(f"{message.view_label}: {message.title}")
+            self.view_button.setAccessibleName(f"{message.view_text}: {message.title}")
             if sample:
                 self.view_button.setEnabled(False)
                 self.view_button.setToolTip("An example: View opens the result of a real job.")
@@ -180,11 +189,11 @@ class Toast(QFrame):
                 self.view_button.clicked.connect(self._view)
             actions.addWidget(self.view_button)
         if message.undo is not None or sample:
-            self.undo_button = QPushButton(message.undo_label)
+            self.undo_button = QPushButton(message.undo_text)
             self.undo_button.setObjectName("toastUndoButton")
             # Undo writes files: the write variant (amber), and a confirmation follows.
             self.undo_button.setProperty("kind", "write")
-            self.undo_button.setAccessibleName(f"Undo: {message.title}")
+            self.undo_button.setAccessibleName(f"{msg.RECOVERY_UNDO()}: {message.title}")
             if sample:
                 # Disabled, so not amber; it is connected to nothing.
                 self.undo_button.setEnabled(False)
@@ -243,10 +252,11 @@ class Toast(QFrame):
         self.setAccessibleName(message.accessible_name or message.title)
         self.setAccessibleDescription(message.detail)
         if self.view_button is not None:
-            self.view_button.setText(message.view_label)
-            self.view_button.setAccessibleName(f"{message.view_label}: {message.title}")
+            self.view_button.setText(message.view_text)
+            self.view_button.setAccessibleName(f"{message.view_text}: {message.title}")
         if self.undo_button is not None:
-            self.undo_button.setAccessibleName(f"Undo: {message.title}")
+            self.undo_button.setText(message.undo_text)
+            self.undo_button.setAccessibleName(f"{msg.RECOVERY_UNDO()}: {message.title}")
         self.start()
 
     @property

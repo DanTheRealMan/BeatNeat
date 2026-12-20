@@ -63,6 +63,7 @@ from beatneat.db.plex_playlist_carry_repository import (
     PlexPlaylistCarryStore,
 )
 from beatneat.db.repositories import normalize_path
+from beatneat.db.writer_lease import WriterLease, WriterLeaseUnavailableError
 from beatneat.domain.plex_playlist_carry import (
     CarryPlan,
     PlaylistEntry,
@@ -90,6 +91,31 @@ _SCOPES = threading.local()
 # move records its successor or the scope closes, without locking over the media transaction.
 _APPLY_LOCK = threading.RLock()
 _CAPTURING: dict[str, frozenset[str]] = {}
+
+
+@contextmanager
+def playlist_writer(service: AutomationService, operation: str, kind: str) -> Iterator[WriterLease]:
+    """Serialize remote playlist writes with this process and every other database writer."""
+    with _APPLY_LOCK:
+        if service.writer_readiness is not None:
+            service.writer_readiness.admit_operation(operation)
+        if not service.derived_writes_allowed():
+            raise WriterLeaseUnavailableError("This BeatNeat process cannot write now.")
+        existing = service.writer_lease
+        if existing is not None:
+            if not existing.held:
+                raise WriterLeaseUnavailableError("This BeatNeat process cannot write now.")
+            yield existing
+            return
+        lease = WriterLease(service.engine, kind=kind, acquire_in_background=False)
+        try:
+            if not lease.start():
+                raise WriterLeaseUnavailableError(
+                    "Another BeatNeat process holds the writer lease."
+                )
+            yield lease
+        finally:
+            lease.stop()
 
 
 class _CaptureUnavailable(Exception):

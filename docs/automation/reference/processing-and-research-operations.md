@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Library and inventory operations](library-and-inventory-operations.md) · Next: [Full Auto and tranche operations](full-auto-and-tranche-operations.md)
 
-The 63 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 66 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -51,6 +51,9 @@ The 63 operations of this area, generated from the code like the rest of the [op
 | [`library.identification.repair.preview`](#op-library-identification-repair-preview) | preview |  | — | Derive the identification state of the Library rows a write reset to `not_started` from durable evidence, and bind the changes into a confirmation identifier. |
 | [`library.identification.repair.execute`](#op-library-identification-repair-execute) | writes database |  | `preview_id` | Set the identification states a `library.identification.repair.preview` derived. |
 | [`library.integrity_audit`](#op-library-integrity_audit) | writes database |  | — | Run bounded read-only audio-integrity checks of the selected files and store their audits; a scan alone does not prove integrity. |
+| [`library.changed_files.preview`](#op-library-changed_files-preview) | preview |  | — | Files that changed by themselves. |
+| [`library.changed_files.run`](#op-library-changed_files-run) | writes database |  | — | Files that changed by themselves. |
+| [`library.changed_files.results`](#op-library-changed_files-results) | read-only |  | — | Files that changed by themselves. |
 | [`library.integrity_recheck.run`](#op-library-integrity_recheck-run) | writes database |  | — | Audit again every Library track whose saved integrity verdict comes from an older audit version that today's audit does not stand behind (`integrity_class` `outdated`, Library filter `integrity_outdated`; such a verdict is never counted as damage and planners treat it as unknown), so its badge becomes current. |
 | [`library.content_mismatch.audit`](#op-library-content_mismatch-audit) | read-only |  | — | List the Library files whose bytes are another format than their extension names, such as MP4/AAC, FLAC, Ogg, WMA or APE under an `.mp3` name, or MPEG audio under `.m4a`. |
 | [`library.content_mismatch.rename.preview`](#op-library-content_mismatch-rename-preview) | preview |  | — | Preview renaming Library files whose bytes are another format than their extension names to their content's extension in the same folder (`.m4a` for MP4/AAC under an `.mp3` name; FLAC, Ogg, WMA and APE likewise). |
@@ -953,6 +956,72 @@ an optional header and a trailing ID3v1, without removing bytes.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_integrity_audit` · HTTP `POST /v1/library/integrity-audit` · terminal
   `automation call library.integrity_audit`.
+
+</details>
+
+<a id="op-library-changed_files-preview"></a>
+<details>
+<summary><code>library.changed_files.preview</code>: Files that changed by themselves.</summary>
+
+Count tracks and bytes in the Library or a saved folder. Show how many whole files or sounds have
+records and the estimated time at the chosen speed. Set use_filter to saved_since or everything for
+the count and use_present agreement for ordinary saves. Findings always require a separate
+selection.
+
+- **Arguments:** *`folder`*, *`hours`*, *`speed`*, *`use_filter`*.
+- **Safety:** reads the database only. A check can find more records in completed local manifest
+  checks.
+- **Effect:** preview.
+- **Interfaces:** MCP `library_changed_files_preview` · HTTP `POST
+  /v1/library/changed-files/preview` · terminal `automation call library.changed_files.preview`.
+
+</details>
+
+<a id="op-library-changed_files-run"></a>
+<details>
+<summary><code>library.changed_files.run</code>: Files that changed by themselves.</summary>
+
+Read each file again and compare it with an earlier record, even when the size and date match. Set
+remember to true for Remember these files. After confirming the count, pass use_present from preview
+as accept for all ordinary saves in the filter or accept from a single save.
+
+A finding requires its individual accept value in selected and explicit give_up=true after the
+warning. The earlier record is given up. BeatNeat can't tell any more whether this file was damaged
+before.
+
+Speeds are Gentle (gentle, about 30 MB/s), Normal (normal, about 100 MB/s) or As fast as possible
+(fast). Omit hours for no session limit. Submit as an operation run for Pause, Continue and Cancel.
+
+The run pauses with database_busy if the database stays busy after retries.
+
+- **Arguments:** *`accept`*, *`folder`*, *`give_up`*, *`hours`*, *`remember`*, *`selected`*,
+  *`speed`*.
+- **Safety:** only comparison records change. Never changes, repairs or replaces a media file.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_changed_files_run` · HTTP `POST /v1/library/changed-files/run` ·
+  terminal `automation call library.changed_files.run`.
+
+</details>
+
+<a id="op-library-changed_files-results"></a>
+<details>
+<summary><code>library.changed_files.results</code>: Files that changed by themselves.</summary>
+
+Show the latest result per track with differences first, separately for the whole file and the
+sound. Choose a saved folder or an outcome. Groups are Needs a look (needs_look), Saved since then
+(saved_since), Unchanged (unchanged), Could not be read (could_not_read) and Everything
+(everything).
+
+Needs a look includes sound_lost for previously readable sound and sound_uncertain for a smaller
+file whose sound cannot be separated. Neither is an ordinary save. Pass next back as after for
+another page of up to 500 results.
+
+- **Arguments:** *`after`*, *`folder`*, *`limit`*, *`outcome`*.
+- **Safety:** reads saved results only. Compare with a backup copy of this file before you replace
+  anything.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_changed_files_results` · HTTP `POST
+  /v1/library/changed-files/results` · terminal `automation call library.changed_files.results`.
 
 </details>
 

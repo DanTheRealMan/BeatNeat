@@ -6,6 +6,8 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QResizeEvent, QTextLayout, QTextOption
 from PySide6.QtWidgets import QPushButton
 
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.review_comparison_label import ReviewComparisonLabel
 
@@ -62,10 +64,13 @@ class ReviewTitleLabel(ReviewComparisonLabel):
         shown = self._full_title if self._expanded or not self._has_more else "\n".join(lines)
         if shown != self.text():
             self._set_display_text(shown)
+        size = len(self._full_title)
         self._toggle.setText(
-            "Show less"
+            words.QUEUE_TITLE_LESS()
             if self._expanded
-            else f"Show the whole title ({len(self._full_title)} characters)"
+            else words.QUEUE_TITLE_LONG(
+                characters=display_number(size) if viewing_draft() else str(size)
+            )
         )
         self.show_fold_control(not self.isHidden())
 

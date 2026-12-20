@@ -12,6 +12,23 @@ drawer and decision menu. Check the F1 answer and keys, a refusal in safe mode,
 the approved changes bar and one file's Apply and Undo prompts. Only the trial
 loads Qt's own translations for stock controls. It removes them on exit.
 
+Compare the setup wizard with terminal setup. Check the choices for the status
+icon, the server and optional tools. The words can change while the command
+keys and the saved choices stay the same. The separate Windows installer
+keeps its own text.
+
+In a temporary library, compare the queue filters with the badges on the same
+tracks in Library. Check the cover proposal, album table, decision menu and
+the approval count. In Settings, search for a backup option in English and
+in the draft. Both searches should reach the same control. The read-only
+banner and the menu should call the action to take over writing by the same name.
+
+Use the recovery check and Activity to compare a file that needs attention
+with a completed change. Check the file count for one file and several files.
+Keep the distinction between closing a question and undoing a change. Check
+the paths and recorded reasons against the English view. Leave files alone
+when checking the controls for clearing backups and interrupted copies.
+
 In Settings, open Tags and names and try the button for the year. Its spoken
 instruction uses the label on the button. Its tooltip shows the exact text
 that goes into the template, including braces and optional punctuation.
@@ -32,6 +49,8 @@ The language drafts stay off in 0.9.2. A language can be released when native
 speakers have checked the program's texts and the
 [important part of the Help](../project-status.md#german-french-and-spanish).
 The ordinary desktop has no language option.
+Use the [offline guide preview](guide-website.md#review-a-language) to compare drafts with
+English and check which sections still need approval.
 [The release checks](../../tests/unit/test_language_release.py) exercise
 English startup with a German system locale, reject a command-line or
 profile switch, and check where the packaged code selects a catalog.

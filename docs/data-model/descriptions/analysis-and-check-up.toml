@@ -469,3 +469,51 @@ tool = "The check the range belongs to: `look_alikes`, `integrity`, `genres` or 
 partition = "The range number: the id divided by 1,024, rounded down (inventory ids, or fingerprint ids for `look_alikes`)."
 found = "How many findings the range held at its last count."
 dirty = "1 when something in the range changed since its last count, so the next check-up recounts it; 0 when its count is current."
+
+[tables.file_comparisons]
+purpose = """
+One remembered file and its latest result in **Files that changed by themselves**. A fresh read can find a difference even when the size and date stayed the same. This is evidence only. It cannot authorize any file change.
+"""
+details = [
+  "The inventory id and the normalized path must both match. The whole file and just the sound are different comparisons.",
+  "Identical bytes refresh the date. Changed bytes keep their earlier record until accepted or a committed BeatNeat write proves the new bytes.",
+]
+written_by = ["audio-checks"]
+read_by = ["audio-checks"]
+retention = "Each check updates one row per file. Removing the track from the Library removes its row. Downgrade refuses to discard remembered records."
+
+[tables.file_comparisons.columns]
+inventory_record_id = "Library track, also the key for this record."
+path_key = "SHA-256 of the normalized path in UTF-8. A renamed track cannot borrow another path's record."
+size_bytes = "Remembered file size, including tags and artwork."
+modified_time_ns = "Remembered modification time in nanoseconds."
+sha256 = "32 bytes for the earlier whole file, when there is a whole-file comparison."
+source = "Who recorded those bytes. A first read, a manifest check, Duplicates, a proven BeatNeat write or an accepted save."
+recorded_at_ns = "Time of the whole-file record or its manifest, in nanoseconds since the Unix epoch."
+audio_sha256 = "The sound digest from a comparison or Duplicates. For MP3 and MP2, comparisons exclude APE tags that Duplicates includes."
+audio_version = "Which audio reader made the earlier digest. MP3 and MP2 comparisons have a separate version from Duplicates."
+audio_at_ns = "Time of the sound record in nanoseconds since the Unix epoch."
+outcome = "Latest comparison or the reason the file could not be checked."
+checked_at_ns = "Time of the latest result in nanoseconds since the Unix epoch."
+last_problem = "Why the last read failed when an earlier finding still stands."
+observed_size = "Size of a different file version waiting for agreement."
+observed_mtime_ns = "Modification time of that save in nanoseconds."
+observed_sha256 = "Whole-file SHA-256 of the file version waiting for agreement."
+
+[tables.file_comparison_retries]
+purpose = """
+Songs to try once more at the end of **Files that changed by themselves**. A small page at a time keeps Continue quick even when many files are missing.
+"""
+details = [
+  "Each retry looks up the current path inside the original Library folders. The id lets the check report a track that left the Library.",
+  "A retry carries no agreement to accept a file. The run's checkpoint keeps just its position in these pages.",
+]
+written_by = ["audio-checks"]
+read_by = ["audio-checks"]
+retention = "Kept during pauses and interruptions. Removed when the run ends, is cancelled or is deleted. Downgrade refuses to discard retry lists."
+
+[tables.file_comparison_retries.columns]
+run_id = "Comparison run that saved this page."
+page = "Page number, starting at zero."
+inventory_record_id = "Library track id seen on the first attempt, even if the track has since gone."
+cause = "First result to replace after the retry. The file was missing or changed during the check."

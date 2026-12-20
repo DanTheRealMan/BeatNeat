@@ -28,26 +28,21 @@ from PySide6.QtWidgets import (
 
 from beatneat.installer import ai_app_texts
 from beatneat.installer.flows import install_summary_rows
-from beatneat.installer.options import (
-    FILE_UNDO_NOTE,
-    SERVER_DETAIL,
-    SERVER_USE,
-    SHOW_ICON,
-    START_SERVER,
-    AnswersError,
-    ToolChoice,
-)
+from beatneat.installer.options import FILE_UNDO_NOTE, AnswersError, ToolChoice
+from beatneat.installer.options import SERVER_DETAIL as SERVER_DETAIL
 from beatneat.installer.plex_discovery import DiscoveredPlex, discover_plex
 from beatneat.installer.programs import (
     DOWNLOAD_PAGES,
-    PROGRAM_ROUTE_INFO,
-    PROGRAM_ROUTES,
     no_archive_message,
     program_archive,
+    route_choices,
+    route_text,
 )
+from beatneat.installer.setup_labels import addon_title, tool_title
 from beatneat.installer.setup_wizard import (
     NEVER_TOUCHED,
     SETUP_STEPS,
+    STEP_LABELS,
     InstallDraft,
     InstallSelection,
     program_choices,
@@ -60,6 +55,7 @@ from beatneat.optional_addons import (
     ESSENTIA_MODEL_PAGE,
     ESSENTIA_NOTICE,
 )
+from beatneat.ui import review_messages as words
 from beatneat.ui.ai_apps_panel import AiAppsFound, AiAppsPanel
 from beatneat.ui.brand import Wordmark
 from beatneat.ui.theme import THEME_TOKENS, resolve_theme, stylesheet_for_theme
@@ -145,7 +141,7 @@ def title_bar(version: str) -> tuple[QFrame, QHBoxLayout]:
     row = QHBoxLayout(bar)
     row.setContentsMargins(16, 6, 16, 6)
     row.addWidget(Wordmark(height=28, with_icon=True))
-    row.addWidget(label("Setup", style="heading"))
+    row.addWidget(label(words.INSTALLER_SETUP(), style="heading"))
     row.addWidget(label(version, name="setupMuted"))
     row.addStretch()
     return bar, row
@@ -200,8 +196,8 @@ class InstallWizard(QDialog):
     def __init__(self, draft: InstallDraft, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("setupWindow")
-        self.setWindowTitle("BeatNeat setup")
-        self.setAccessibleName("BeatNeat setup")
+        self.setWindowTitle(words.INSTALLER_TITLE())
+        self.setAccessibleName(words.INSTALLER_TITLE())
         self.setMinimumSize(680, 480)
         self.resize(960, 640)
         self._draft = draft
@@ -235,7 +231,7 @@ class InstallWizard(QDialog):
         body.setSpacing(0)
         navigation = QFrame()
         navigation.setObjectName("setupNav")
-        navigation.setAccessibleName("Setup steps")
+        navigation.setAccessibleName(words.INSTALLER_STEPS())
         navigation.setMinimumWidth(162)
         navigation.setMaximumWidth(220)
         stages = QVBoxLayout(navigation)
@@ -261,9 +257,9 @@ class InstallWizard(QDialog):
         footer.setObjectName("setupFooter")
         actions = QHBoxLayout(footer)
         actions.setContentsMargins(24, 12, 24, 12)
-        self._cancel = button("Cancel")
-        self._back = button("Back")
-        self._next = button("Next: Programs", name="setupNext")
+        self._cancel = button(words.CANCEL())
+        self._back = button(words.SETUP_BACK())
+        self._next = button("", name="setupNext")
         self._next.setAutoDefault(False)
         self._next.clicked.connect(self._advance)
         self._back.clicked.connect(self._previous)
@@ -298,7 +294,7 @@ class InstallWizard(QDialog):
         self._folder_list.addWidget(add, alignment=Qt.AlignmentFlag.AlignLeft)
         column.addWidget(folders)
         recovery, group = surface()
-        group.addWidget(label("Recovery folder", style="heading"))
+        group.addWidget(label(words.HOME_RECOVERY(), style="heading"))
         group.addWidget(
             label(
                 f"BeatNeat keeps removed songs here. {FILE_UNDO_NOTE} "
@@ -310,7 +306,7 @@ class InstallWizard(QDialog):
         self._recovery.setAccessibleName("Recovery folder path")
         self._recovery.setPlaceholderText("Choose this later in Settings")
         row.addWidget(self._recovery, 1)
-        change = button("Change…")
+        change = button(words.COVERS_WRITE_CHANGE())
         change.setAccessibleName("Choose a recovery folder")
         change.clicked.connect(self._browse_recovery)
         row.addWidget(change)
@@ -346,17 +342,17 @@ class InstallWizard(QDialog):
         )
         route_box, route_layout = surface(margins=8)
         self._route = QComboBox()
-        self._route.setAccessibleName("Programs route")
-        for key, (title, detail) in PROGRAM_ROUTES.items():
+        self._route.setAccessibleName(words.INSTALLER_ROUTE())
+        for key, title, detail in route_choices():
             self._route.addItem(title, key)
             self._route.setItemData(self._route.count() - 1, detail, Qt.ItemDataRole.ToolTipRole)
         self._route.setCurrentIndex(self._route.findData(self._draft.options.program_route))
         route = QHBoxLayout()
-        route.addWidget(label("Programs route", style="heading"))
+        route.addWidget(label(words.INSTALLER_ROUTE(), style="heading"))
         route.addStretch()
         route.addWidget(self._route)
         route_layout.addLayout(route)
-        self._route_detail = label(PROGRAM_ROUTE_INFO, name="setupMuted")
+        self._route_detail = label(words.INSTALLER_ROUTE_INFO(), name="setupMuted")
         route_layout.addWidget(self._route_detail)
         column.addWidget(route_box)
         column.addWidget(label("Needed", style="heading"))
@@ -384,13 +380,14 @@ class InstallWizard(QDialog):
     def _program_row(self, column: QVBoxLayout, tool: ToolSpec) -> None:
         frame, body = surface(margins=8)
         heading = QHBoxLayout()
-        heading.addWidget(label(tool.title, style="heading"), 1)
+        title = tool_title(tool.name)
+        heading.addWidget(label(title, style="heading"), 1)
         box = QComboBox()
-        box.setAccessibleName(f"{tool.title} install choice")
+        box.setAccessibleName(words.INSTALLER_INSTALL_CHOICE(tool=title))
         box.setMinimumWidth(190)
         heading.addWidget(box)
         link = button("Download page")
-        link.setAccessibleName(f"{tool.title} download page")
+        link.setAccessibleName(words.INSTALLER_DOWNLOAD_PAGE(tool=title))
         link.clicked.connect(lambda _checked=False: self._open_link(DOWNLOAD_PAGES[tool.name]))
         heading.addWidget(link)
         body.addLayout(heading)
@@ -419,7 +416,7 @@ class InstallWizard(QDialog):
     def _route_changed(self) -> None:
         route = str(self._route.currentData())
         self._draft.options.program_route = route
-        self._route_detail.setText(PROGRAM_ROUTES[route][1])
+        self._route_detail.setText(route_text(route)[1])
         for tool in TOOLS:
             box = self._programs[tool.name]
             box.blockSignals(True)
@@ -454,7 +451,9 @@ class InstallWizard(QDialog):
         box = self._programs[tool.name]
         if box.currentData() == "path":
             path, _ = QFileDialog.getOpenFileName(
-                self, f"Choose {tool.title}", self._paths.get(tool.name, "")
+                self,
+                words.INSTALLER_CHOOSE_TOOL(tool=tool_title(tool.name)),
+                self._paths.get(tool.name, ""),
             )
             if path:
                 self._paths[tool.name] = path
@@ -484,39 +483,52 @@ class InstallWizard(QDialog):
         second, right = surface()
         cards.addWidget(first, 1, Qt.AlignmentFlag.AlignTop)
         cards.addWidget(second, 1)
+        server_detail = words.INSTALLER_SERVER_DETAIL()
         for key, title, detail in (
-            ("desktop", "Desktop app", "Open the workbench to scan, review and apply changes."),
+            (
+                "desktop",
+                words.INSTALLER_DESKTOP(),
+                "Open the workbench to scan, review and apply changes.",
+            ),
             (
                 "start_menu_shortcut",
-                "Application shortcut",
+                words.INSTALLER_SHORTCUT(),
                 "Add BeatNeat to your application menu.",
             ),
-            ("desktop_shortcut", "Desktop shortcut", "Add an icon to your desktop."),
+            (
+                "desktop_shortcut",
+                words.INSTALLER_DESKTOP_SHORTCUT(),
+                "Add an icon to your desktop.",
+            ),
             (
                 "cli",
-                "Command line",
+                words.INSTALLER_CLI(),
                 "For scripts and other programs.",
             ),
-            ("add_to_path", "Add the command to PATH", "Use beatneat from a new terminal."),
-            ("use_server", SERVER_USE, SERVER_DETAIL),
+            ("add_to_path", words.INSTALLER_ADD_COMMAND(), "Use beatneat from a new terminal."),
+            ("use_server", words.INSTALLER_SERVER_USE(), server_detail),
         ):
             self._extras[key] = self._check(
                 left, key, title, detail, enabled=bool(getattr(options, key))
             )
         use = self._extras["use_server"]
-        use.setAccessibleDescription(SERVER_DETAIL)
+        use.setAccessibleDescription(server_detail)
         sign_in = QVBoxLayout()
         sign_in.setContentsMargins(24, 0, 0, 0)
         sign_in.setSpacing(6)
-        sign_in.addWidget(label(SERVER_DETAIL, name="setupMuted"))
+        sign_in.addWidget(label(server_detail, name="setupMuted"))
         left.addLayout(sign_in)
         for key, title, checked in (
             (
                 "show_icon_at_sign_in",
-                SHOW_ICON,
+                words.INSTALLER_SHOW_ICON(),
                 not options.use_server or options.show_icon_at_sign_in,
             ),
-            ("start_server_at_sign_in", START_SERVER, options.start_server_at_sign_in),
+            (
+                "start_server_at_sign_in",
+                words.INSTALLER_START_SERVER(),
+                options.start_server_at_sign_in,
+            ),
         ):
             child = self._check(sign_in, key, title, "", enabled=checked)
             self._extras[key] = child
@@ -526,7 +538,7 @@ class InstallWizard(QDialog):
             self._addons[addon.key] = self._check(
                 right,
                 addon.key,
-                addon.title,
+                addon_title(addon.key),
                 addon.setup_text,
                 enabled=addon.key in options.extras(),
             )
@@ -544,7 +556,7 @@ class InstallWizard(QDialog):
             links.addWidget(link)
         right.addLayout(links)
         self._model = QComboBox()
-        self._model.setAccessibleName("Speech model")
+        self._model.setAccessibleName(words.INSTALLER_SPEECH_MODEL())
         for name, size in SPEECH_MODELS.items():
             self._model.addItem(f"{name} · {size}", name)
         self._model.setCurrentIndex(self._model.findData(options.speech_model))
@@ -571,10 +583,10 @@ class InstallWizard(QDialog):
                 name="setupMuted",
             )
         )
-        self._plex = self._address(body, "Plex server address", options.plex_server_url)
+        self._plex = self._address(body, words.SETUP_PLEX_ADDRESS(), options.plex_server_url)
         plex_row = QHBoxLayout()
-        self._find_plex = button("Find on this network")
-        self._find_plex.setAccessibleName("Find Plex Media Server on this network")
+        self._find_plex = button(words.INSTALLER_FIND())
+        self._find_plex.setAccessibleName(words.INSTALLER_FIND_PLEX())
         self._find_plex.clicked.connect(self._discover_plex)
         self._find_plex.setEnabled(not self._draft.env.offline)
         plex_row.addWidget(self._find_plex)
@@ -617,11 +629,14 @@ class InstallWizard(QDialog):
         if index == _AI_APPS:
             panel = self.ai_apps
             skips = bool(panel.states()) and not panel.chosen() and not panel.disconnects()
-            text = "Skip this step" if skips else "Next: Review"
+            text = words.SETUP_SKIP() if skips else words.INSTALLER_NEXT_REVIEW()
         else:
             skips = False
-            following = ("Programs", "Extras", "AI apps")
-            text = "Install" if index >= len(following) else f"Next: {following[index]}"
+            text = (
+                words.INSTALLER_INSTALL()
+                if index == len(SETUP_STEPS) - 1
+                else words.INSTALLER_NEXT(step=STEP_LABELS[index + 1]())
+            )
         review = index == len(SETUP_STEPS) - 1
         self._next.setText(text)
         self._next.setProperty("setupPrimary", not review and not skips)
@@ -678,7 +693,7 @@ class InstallWizard(QDialog):
         folder.addWidget(label("Program folder", style="heading"))
         self._program_folder = label(str(self._draft.layout.root))
         folder.addWidget(self._program_folder, 1)
-        self._change_program_folder = button("Change…")
+        self._change_program_folder = button(words.COVERS_WRITE_CHANGE())
         self._change_program_folder.setAccessibleName("Choose the program folder")
         self._change_program_folder.clicked.connect(self._browse_program_folder)
         folder.addWidget(self._change_program_folder)
@@ -704,7 +719,7 @@ class InstallWizard(QDialog):
         self._back.setEnabled(index > 0)
         for position, stage in enumerate(self._stages):
             previous = position < index
-            stage.setText(f"{'✓' if previous else position + 1}  {SETUP_STEPS[position]}")
+            stage.setText(f"{'✓' if previous else position + 1}  {STEP_LABELS[position]()}")
             stage.setObjectName(
                 "setupStepActive"
                 if position == index

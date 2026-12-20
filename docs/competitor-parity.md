@@ -665,8 +665,18 @@ From the earlier refreshes, still valid:
 ## On the roadmap
 
 This section follows the [roadmap in project status](project-status.md#the-roadmap-at-a-glance)
-as of 19 December 2026. The comparison above keeps its dates and scores. What shipped from 0.8.65 to
+as of 20 December 2026. The comparison above keeps its dates and scores. What shipped from 0.8.65 to
 0.9.0 is under [What changed since 6 December](#what-changed-since-6-december).
+
+**Shipped in 0.9.3**
+
+- Create a new Plex playlist from an M3U or M3U8 file, with a preview and Undo.
+- Compare files with an earlier record, even when their size and date are unchanged.
+
+**Shipped in 0.9.2**
+
+- **File and folder names:** the year and more parts than 0.9.1's five, with one folder per album.
+- **An album's other files:** scans, logs, cue sheets and playlists move along with the album.
 
 **Shipped in 0.9.1**
 
@@ -674,18 +684,12 @@ as of 19 December 2026. The comparison above keeps its dates and scores. What sh
   finds long silence, and pieces of the previous or next song on radio recordings. Each cut is
   confirmed, has Undo and never encodes an MP3 again.
 
-**Shipped in 0.9.2**
-
-- **File and folder names:** the year and more parts than 0.9.1's five, with one folder per album.
-- **An album's other files:** scans, logs, cue sheets and playlists move along with the album.
-
 **Planned, in this order**
 
 Project status has the [whole list in five steps](project-status.md#what-comes-next). These items
 touch features compared on this page:
 
-1. **Playlists and names:** M3U files into Plex playlists, and the edition and the release type in
-   folder names.
+1. **Folder names.** The edition and release type in an album folder.
 2. **Artists and classical music:** every artist of a song stored separately, and the conductor, the
    orchestra and the soloists.
 3. **Jellyfin, then Emby:** playlists and plays that follow moves. Today a preview warns before such a

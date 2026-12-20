@@ -34,6 +34,8 @@ class WriteDialogSpec:
     sequence: tuple[str, ...]
     reversibility: str
     confirm_label: str
+    # Rename only. The first N changes describe these pairs. Remaining lines are notes.
+    filename_paths: tuple[tuple[str, str], ...] = ()
 
     def plain_text(self) -> str:
         """Return the same facts for accessibility and test confirmation adapters."""

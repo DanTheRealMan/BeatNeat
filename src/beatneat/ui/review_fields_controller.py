@@ -36,7 +36,6 @@ from beatneat.application.album_name_parts import NamedSong, with_album_parts
 from beatneat.application.album_spelling import converged_album_spelling
 from beatneat.application.credit_spelling import converged_credit, credit_from_file_name
 from beatneat.application.metadata_comparison import (
-    DIFFERENCE_LABELS,
     describe_difference,
     difference_runs,
     keep_file_display_spelling,
@@ -88,6 +87,7 @@ from beatneat.ui.review_items import (
     review_state_word,
     review_values_differ,
 )
+from beatneat.ui.review_labels import difference_label
 from beatneat.ui.review_removals import proposal_clears, removal_summary, removed
 from beatneat.ui.review_title_label import ReviewTitleLabel
 from beatneat.ui.window_controller import WindowController
@@ -315,7 +315,7 @@ class ReviewFieldsController(WindowController):
         elif isinstance(proposed_value, ReviewComparisonLabel) and (
             values is not None or not changed
         ):
-            proposed_value.set_difference(new, new_runs, DIFFERENCE_LABELS[kind])
+            proposed_value.set_difference(new, new_runs, difference_label(kind))
         if row is not None and isinstance(layout, QGridLayout):
             marker = row.findChild(QLabel, "proposalChangeMarker")
             now = grid_widget(layout, 0, NOW_COLUMN)
@@ -725,7 +725,9 @@ class ReviewFieldsController(WindowController):
         if policy is not None:
             policy.setProperty("policySetting", setting)
             policy.setText(
-                f'{escape(message)} <a href="policy">Field write policies</a>' if message else ""
+                f'{escape(message)} <a href="policy">{escape(review_text.QUEUE_POLICY())}</a>'
+                if message
+                else ""
             )
             policy.setVisible(bool(message))
 
@@ -1372,10 +1374,13 @@ class ReviewFieldsController(WindowController):
         if no_genres_selected:
             # 0.8.65: the current genres kept one by one are then the whole value.
             kept_names = page.current_genre_chips.kept_genres() or tuple(current_genres)
-            kept = f"keeping {', '.join(kept_names)}" if kept_names else "stays empty"
+            note = (
+                review_text.QUEUE_GENRE_KEPT(names=", ".join(kept_names))
+                if kept_names
+                else review_text.QUEUE_GENRE_EMPTY()
+            )
             page.review_genre_choice_note.setText(
-                f"Genre: {escape(kept)} (no proposed genres left). "
-                '<a href="restore">Restore proposed genres</a>'
+                f'{escape(note)} <a href="restore">{escape(review_text.QUEUE_RESTORE_GENRES())}</a>'
             )
         page.review_genre_choice_note.setVisible(no_genres_selected)
         if proposed_genres:
@@ -1735,10 +1740,7 @@ class ReviewFieldsController(WindowController):
             and self.nothing_is_proposed(item, candidate)
         ):
             # The song leaves Review as Up to date.
-            page.review_action_status.setText(
-                "Every proposed change is kept back · Approve as is records that the file is "
-                "right as it is, and it leaves Review as Up to date."
-            )
+            page.review_action_status.setText(review_text.QUEUE_ALL_KEPT())
         elif every_change_kept:
             page.review_action_status.setText(
                 "Approve to record that you are keeping all current values."

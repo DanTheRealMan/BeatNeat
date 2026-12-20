@@ -20,20 +20,21 @@ from beatneat.installer.flows import (
     install_summary_rows,
 )
 from beatneat.installer.logs import OperationLog
-from beatneat.installer.options import SERVER_DETAIL, SERVER_USE, AnswersError, ToolChoice
+from beatneat.installer.options import AnswersError, ToolChoice
 from beatneat.installer.planner import CheckRow
 from beatneat.installer.plex_discovery import discover_plex
 from beatneat.installer.programs import (
     DOWNLOAD_PAGES,
-    PROGRAM_ROUTE_INFO,
-    PROGRAM_ROUTES,
     no_archive_message,
     program_archive,
+    route_choices,
 )
 from beatneat.installer.progress import InstallControl, InstallProgress
+from beatneat.installer.setup_labels import addon_title, pause_label, tool_title
 from beatneat.installer.setup_wizard import (
     NEVER_TOUCHED,
     SETUP_STEPS,
+    STEP_LABELS,
     InstallDraft,
     InstallSelection,
     program_choices,
@@ -44,6 +45,7 @@ from beatneat.installer.tools import SPEECH_MODELS, TOOLS
 from beatneat.installer.transaction import TransactionResult
 from beatneat.installer.ui import Cancelled, Console, Toggle, pasted_path
 from beatneat.optional_addons import ADDONS
+from beatneat.ui import review_messages as words
 
 _KEYS = {"\r": "enter", "\n": "enter", " ": "space", "\x1b": "escape", "\x03": "s"}
 _ARROWS = {"A": "up", "B": "down", "C": "right", "D": "left"}
@@ -127,7 +129,7 @@ def render_progress(
 
     bar = progress_bar(caps, state.fraction * 100, 100, width=min(34, caps.width - 10))
     lines = [
-        style(caps, "BeatNeat setup", "bold", "cyan"),
+        style(caps, words.INSTALLER_TITLE(), "bold", "cyan"),
         rule(caps, stage),
         f" {bar}  {remaining}",
     ]
@@ -156,10 +158,9 @@ def render_progress(
             for item in log_tail[-2:]
         )
     lines.append(style(caps, NEVER_TOUCHED, "dim"))
-    pause = "Continue" if state.state in {"paused", "pause-requested"} else "Pause"
-    if state.downloading:
-        pause += " download"
-    lines.append(f" p {pause}   s Stop and put back   l Show log")
+    lines.append(
+        f" p {pause_label(state)}   s {words.INSTALLER_STOP()}   l {words.INSTALLER_SHOW_LOG()}"
+    )
     return lines
 
 
@@ -174,7 +175,7 @@ class TerminalSetupConsole(Console):
     ) -> None:
         super().__init__(caps, out=out, inp=inp)
         self._get_key = read_key
-        self._title = "BeatNeat setup"
+        self._title = words.INSTALLER_TITLE()
         self._stage: tuple[int, int] | None = None
         self._checks: tuple[CheckRow, ...] = ()
         self._in_wizard = False
@@ -192,10 +193,10 @@ class TerminalSetupConsole(Console):
             return
         active = self._stage[0]
         reflow = [
-            style(self.caps, f" {index} {name} ", "reverse", "bold")
+            style(self.caps, f" {index} {name()} ", "reverse", "bold")
             if active == index
-            else style(self.caps, f" {index} {name} ", "dim")
-            for index, name in enumerate(SETUP_STEPS, 1)
+            else style(self.caps, f" {index} {name()} ", "dim")
+            for index, name in enumerate(STEP_LABELS, 1)
         ]
         if self.caps.width < 84:
             self.write(" · ".join(reflow[:2]))
@@ -281,7 +282,7 @@ class TerminalSetupConsole(Console):
                         step += 1
                     else:
                         selected = draft.review()
-                        self.screen(SETUP_STEPS[-1], (len(SETUP_STEPS), len(SETUP_STEPS)))
+                        self.screen(STEP_LABELS[-1](), (len(SETUP_STEPS), len(SETUP_STEPS)))
                         self.box(
                             "What will happen",
                             install_summary_rows(
@@ -311,7 +312,7 @@ class TerminalSetupConsole(Console):
             for check in draft.detected.rows
             if check.title in {"Operating system", "Free disk space"}
         )
-        self.screen(SETUP_STEPS[0], (1, len(SETUP_STEPS)))
+        self.screen(STEP_LABELS[0](), (1, len(SETUP_STEPS)))
         choices = [
             Toggle(path, path, "", path in draft.options.library_folders, recommended=False)
             for path in draft.music_candidates()
@@ -345,18 +346,18 @@ class TerminalSetupConsole(Console):
                     elif str(path) not in draft.options.library_folders:
                         draft.options.library_folders.append(str(path))
             else:
-                draft.options.recovery_folder = pasted_path(self.ask("Recovery folder")) or None
+                draft.options.recovery_folder = pasted_path(self.ask(words.HOME_RECOVERY())) or None
 
     def _programs(self, draft: InstallDraft) -> None:
-        self.screen(SETUP_STEPS[1], (2, len(SETUP_STEPS)))
+        self.screen(STEP_LABELS[1](), (2, len(SETUP_STEPS)))
         options = draft.options
         options.program_route = self.choose(
-            PROGRAM_ROUTE_INFO,
-            [(key, title, detail) for key, (title, detail) in PROGRAM_ROUTES.items()],
+            words.INSTALLER_ROUTE_INFO(),
+            route_choices(),
             options.program_route,
         )
         for tool in TOOLS:
-            title = tool.title
+            title = tool_title(tool.name)
             detected = draft.detected
             if (
                 tool.name == "ffmpeg"
@@ -399,22 +400,28 @@ class TerminalSetupConsole(Console):
                 webbrowser.open(links[int(choice)][2])
 
     def _extras(self, draft: InstallDraft) -> None:
-        self.screen(SETUP_STEPS[2], (3, len(SETUP_STEPS)))
+        self.screen(STEP_LABELS[2](), (3, len(SETUP_STEPS)))
         options = draft.options
         extras = [
-            ("desktop", "Desktop app", "Open the workbench to scan and review."),
-            ("cli", "Command line", "Use BeatNeat in a terminal."),
-            ("add_to_path", "Add the command to PATH", ""),
-            ("start_menu_shortcut", "Application shortcut", ""),
-            ("desktop_shortcut", "Desktop shortcut", ""),
-            ("use_server", SERVER_USE, SERVER_DETAIL),
+            ("desktop", words.INSTALLER_DESKTOP(), "Open the workbench to scan and review."),
+            ("cli", words.INSTALLER_CLI(), "Use BeatNeat in a terminal."),
+            ("add_to_path", words.INSTALLER_ADD_COMMAND(), ""),
+            ("start_menu_shortcut", words.INSTALLER_SHORTCUT(), ""),
+            ("desktop_shortcut", words.INSTALLER_DESKTOP_SHORTCUT(), ""),
+            ("use_server", words.INSTALLER_SERVER_USE(), words.INSTALLER_SERVER_DETAIL()),
             ("online_lookups", "Online lookups", "Fingerprints and short searches only."),
         ]
         flags = [
             Toggle(key, title, detail, bool(getattr(options, key))) for key, title, detail in extras
         ]
         toggles = flags + [
-            Toggle(addon.key, addon.title, addon.setup_text, addon.key in options.extras(), False)
+            Toggle(
+                addon.key,
+                addon_title(addon.key),
+                addon.setup_text,
+                addon.key in options.extras(),
+                False,
+            )
             for addon in ADDONS
         ]
         first = not options.use_server
@@ -432,7 +439,7 @@ class TerminalSetupConsole(Console):
             options.speech_model_download = self.confirm(
                 "Download the speech model now?", options.speech_model_download
             )
-        if not draft.env.offline and self.confirm("Find Plex on this network?", False):
+        if not draft.env.offline and self.confirm(words.INSTALLER_FIND_PROMPT(), False):
             servers = discover_plex(draft.env)
             if servers:
                 options.plex_server_url = (
@@ -447,17 +454,19 @@ class TerminalSetupConsole(Console):
             else:
                 self.status("info", "No Plex server answered", "Enter an address or continue.")
         options.plex_server_url = (
-            self.ask("Plex server address", options.plex_server_url or "") or None
+            self.ask(words.SETUP_PLEX_ADDRESS(), options.plex_server_url or "") or None
         )
         options.musicbrainz_mirror_url = (
             self.ask("MusicBrainz mirror address", options.musicbrainz_mirror_url or "") or None
         )
 
     def _ai_apps(self, draft: InstallDraft) -> None:
-        self.screen(SETUP_STEPS[3], (4, len(SETUP_STEPS)))
+        self.screen(STEP_LABELS[3](), (4, len(SETUP_STEPS)))
         self._notes = ai_app_notes(draft.detected)
         if not draft.detected.ai_apps:
-            self.choose(ai_app_texts.LIST_TITLE, [("next", "Next: Review", "")], "next")
+            self.choose(
+                ai_app_texts.LIST_TITLE, [("next", words.INSTALLER_NEXT_REVIEW(), "")], "next"
+            )
             return
         choose_ai_apps(self, draft.options, draft.detected)
 

@@ -47,6 +47,11 @@ READ_ONLY_OPERATIONS = {
     "integrity": ("library.integrity_audit",),
     # 0.8.63: Check files again saves today's integrity verdicts; no file changes.
     "integrity_recheck": ("library.integrity_recheck.run",),
+    "changed_files": (
+        "library.changed_files.preview",
+        "library.changed_files.run",
+        "library.changed_files.results",
+    ),
     "decode_verify": ("library.decode_verify.audit", "library.decode_verify.findings"),
     "missing_albums": ("library.missing_albums.report",),
     # 0.8.61: its differences become Review proposals; no file changes.

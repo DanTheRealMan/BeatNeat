@@ -35,6 +35,7 @@ from typing import Any, Final
 from beatneat.installation_guard import check_installation_admission
 
 from .lanes import (
+    CACHE_ONLY_OPERATIONS,
     MEDIA_WRITE_EFFECTS,
     LaneEntry,
     LanePolicy,
@@ -370,6 +371,19 @@ class ActivityRegistry:
         with self._lock:
             return any(
                 item.run_id is None and now - item.started_monotonic < seconds
+                for item in self._active.values()
+            )
+
+    def file_read_should_yield(self, operation: str) -> bool:
+        """A cheap check per chunk. Never build a status report or consult storage here."""
+        with self._lock:
+            return any(
+                item.operation != operation
+                and (
+                    item.effect in WRITE_EFFECTS
+                    or item.operation in CACHE_ONLY_OPERATIONS
+                    or item.operation in {"library.scan", "library.fingerprint", "library.process"}
+                )
                 for item in self._active.values()
             )
 

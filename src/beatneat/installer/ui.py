@@ -31,8 +31,9 @@ from beatneat.installer.terminal import (
     truncate,
     wrap,
 )
+from beatneat.ui import review_messages as words
 
-PRODUCT_TITLE = "BeatNeat setup"
+PRODUCT_TITLE = words.INSTALLER_TITLE.text
 
 
 def pasted_path(value: str) -> str:
@@ -98,7 +99,7 @@ class Console:
         if self._clear:
             self.out.write(clear_screen(self.caps))
         subtitle = title if step is None else f"{title}   (step {step[0]} of {step[1]})"
-        self.lines(banner(self.caps, PRODUCT_TITLE, subtitle))
+        self.lines(banner(self.caps, words.INSTALLER_TITLE(), subtitle))
         self.write()
 
     def section(self, title: str) -> None:

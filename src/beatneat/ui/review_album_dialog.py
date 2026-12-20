@@ -31,6 +31,7 @@ from beatneat.application.metadata_mutation import checked_source_status
 from beatneat.application.move_warnings import warning_lines
 from beatneat.application.mutation_plan import deserialize_mutation_manifest
 from beatneat.audio.media import inspect_media
+from beatneat.ui import review_messages as words
 from beatneat.ui.job_choices import confirm_run_cancel
 from beatneat.ui.join_status import display_status
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
@@ -38,6 +39,7 @@ from beatneat.ui.review_album_presentation import (
     FIELD_TITLES,
     AlbumCovers,
     AlbumStateDelegate,
+    album_field_title,
     album_reason_item,
     album_state_item,
     proposal_cell,
@@ -98,7 +100,7 @@ class ReviewAlbumDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("reviewAlbumDialog")
-        self.setWindowTitle("Review album")
+        self.setWindowTitle(words.QUEUE_ALBUM_WINDOW())
         self.resize(1140, 740)
         self._path = path
         self._layout_factory = (
@@ -130,30 +132,36 @@ class ReviewAlbumDialog(QDialog):
 
         header = QHBoxLayout()
         header.setSpacing(16)
-        _, self.current_cover = self._cover_tile(header, "Current cover")
-        self._proposed_tile, self.proposed_cover = self._cover_tile(header, "Proposed cover")
+        _, self.current_cover = self._cover_tile(header, words.QUEUE_ALBUM_CURRENT_COVER())
+        self._proposed_tile, self.proposed_cover = self._cover_tile(
+            header, words.FOLDER_ART_PROPOSED()
+        )
         self._proposed_tile.hide()
         header_copy = QVBoxLayout()
         header_copy.setSpacing(5)
-        self.heading = self._label("Album proposals")
+        self.heading = self._label(words.QUEUE_ALBUM_PROPOSALS())
         self.heading.setProperty("typeStyle", "title")
         header_copy.addWidget(self.heading)
         folder_row = QHBoxLayout()
         self.folder = self._label("")
         self.folder.setProperty("typeStyle", "caption")
         folder_row.addWidget(self.folder)
-        self.open_folder_button = self._button(folder_row, "Open folder", self._open_folder)
-        self.copy_folder_button = self._button(folder_row, "Copy path", self._copy_folder)
-        self.copy_folder_button.setAccessibleName("Copy album folder path")
+        self.open_folder_button = self._button(
+            folder_row, words.QUEUE_OPEN_FOLDER(), self._open_folder
+        )
+        self.copy_folder_button = self._button(
+            folder_row, words.QUEUE_COPY_PATH(), self._copy_folder
+        )
+        self.copy_folder_button.setAccessibleName(words.QUEUE_ALBUM_COPY_PATH())
         folder_row.addStretch()
         header_copy.addLayout(folder_row)
-        self.summary = self._label("Reading the album's current proposals.")
-        self.summary.setAccessibleName("Album Review summary")
+        self.summary = self._label(words.QUEUE_ALBUM_LOADING())
+        self.summary.setAccessibleName(words.QUEUE_ALBUM_SUMMARY())
         header_copy.addWidget(self.summary)
         header.addLayout(header_copy, 1)
         layout.addLayout(header)
 
-        self.table = self._table("Album tracks and their Review proposals", 32)
+        self.table = self._table(words.QUEUE_ALBUM_TRACKS(), 32)
         self.table.setObjectName("reviewAlbumProposals")
         self.table.itemSelectionChanged.connect(self._update_selected)
         self.table.cellDoubleClicked.connect(lambda _row, _column: self._open_track())
@@ -165,30 +173,32 @@ class ReviewAlbumDialog(QDialog):
         details_layout = QVBoxLayout(self.details)
         details_layout.setContentsMargins(16, 12, 16, 12)
         details_layout.setSpacing(8)
-        self.selected_heading = self._label("Selected track")
+        self.selected_heading = self._label(words.TOOL_NFO_TRACK())
         self.selected_heading.setProperty("typeStyle", "heading")
         details_layout.addWidget(self.selected_heading)
         detail_body = QHBoxLayout()
         detail_body.setSpacing(20)
-        self.comparison = self._table("Selected track current and proposed fields", 24)
+        self.comparison = self._table(words.QUEUE_ALBUM_FIELDS(), 24)
         self.comparison.setObjectName("reviewAlbumFields")
         self.comparison.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.comparison.setColumnCount(3)
-        self.comparison.setHorizontalHeaderLabels(["Field", "Current", "Proposed"])
+        self.comparison.setHorizontalHeaderLabels(
+            [words.FIELD(), words.AUDIO_GAIN_CURRENT(), words.PROPOSED()]
+        )
         comparison_header = self.comparison.horizontalHeader()
         comparison_header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         comparison_header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         detail_body.addWidget(self.comparison, 3)
         notes = QVBoxLayout()
-        evidence_title = self._label("Why this proposal")
+        evidence_title = self._label(words.WHY())
         evidence_title.setProperty("typeStyle", "label")
         notes.addWidget(evidence_title)
         self.evidence = self._label("")
-        self.evidence.setAccessibleName("Selected track evidence summary")
+        self.evidence.setAccessibleName(words.QUEUE_ALBUM_EVIDENCE())
         self.evidence.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         notes.addWidget(self.evidence)
         self.detail = self._label("")
-        self.detail.setAccessibleName("Selected track and notes")
+        self.detail.setAccessibleName(words.QUEUE_ALBUM_NOTES())
         notes.addWidget(self.detail)
         notes.addStretch()
         detail_body.addLayout(notes, 2)
@@ -197,30 +207,32 @@ class ReviewAlbumDialog(QDialog):
         layout.addWidget(self.details, 1)
         layout.addStretch(0)
         self.status = self._label("")
-        self.status.setAccessibleName("Album Apply status")
+        self.status.setAccessibleName(words.QUEUE_ALBUM_STATUS())
         self.status.hide()
         layout.addWidget(self.status)
         self.progress = QProgressBar(self)
-        self.progress.setAccessibleName("Album Apply percentage")
+        self.progress.setAccessibleName(words.QUEUE_ALBUM_PERCENT())
         self.progress.hide()
         layout.addWidget(self.progress)
 
         actions = QHBoxLayout()
         layout.addLayout(actions)
-        self.track_button = self._button(actions, "Review selected track", self._open_track)
-        self.refresh_button = self._button(actions, "Refresh", self._load)
-        self.pause_button = self._button(actions, "Pause", lambda: self._run_action("pause"))
-        self.continue_button = self._button(actions, "Continue", self._preview)
+        self.track_button = self._button(actions, words.QUEUE_REVIEW_TRACK(), self._open_track)
+        self.refresh_button = self._button(actions, words.HOME_REFRESH(), self._load)
+        self.pause_button = self._button(
+            actions, words.LIBRARY_PAUSE(), lambda: self._run_action("pause")
+        )
+        self.continue_button = self._button(actions, words.LIBRARY_RESUME(), self._preview)
         # 0.8.61: Cancel (it asks first) instead of Stop; a Pause keeps the run for Continue.
-        self.cancel_button = self._button(actions, "Cancel…", self._cancel)
+        self.cancel_button = self._button(actions, words.LIBRARY_CANCEL(), self._cancel)
         self.cancel_button.setObjectName("albumApplyCancelButton")
-        self.cancel_button.setAccessibleName("Cancel: Album Apply")
+        self.cancel_button.setAccessibleName(words.QUEUE_ALBUM_CANCEL())
         actions.addStretch(1)
-        self.approve_button = self._button(actions, "Approve agreeing tracks", self._approve)
-        self.preview_button = self._button(actions, "Preview album apply…", self._preview)
+        self.approve_button = self._button(actions, words.QUEUE_AGREEING_TRACKS(), self._approve)
+        self.preview_button = self._button(actions, words.QUEUE_PREVIEW_ALBUM(), self._preview)
         for button in (self.approve_button, self.preview_button, self.continue_button):
             button.setProperty("kind", "primary")
-        self.close_button = self._button(actions, "Close", self.reject)
+        self.close_button = self._button(actions, words.CLOSE(), self.reject)
         self._load()
 
     def _table(self, name: str, row_height: int) -> QTableWidget:
@@ -240,7 +252,7 @@ class ReviewAlbumDialog(QDialog):
         stack = QVBoxLayout(tile)
         stack.setContentsMargins(0, 0, 0, 0)
         stack.setSpacing(4)
-        picture = self._label("No cover")
+        picture = self._label(words.LIBRARY_NO_COVER())
         picture.setAccessibleName(name)
         picture.setProperty("albumReviewCover", True)
         picture.setFixedSize(92, 92)
@@ -398,8 +410,12 @@ class ReviewAlbumDialog(QDialog):
         tracks = self._album["tracks"]
         counts = Counter(row["state"] for row in tracks)
         self.summary.setText(
-            f"{len(tracks)} tracks · {counts['ready']} ready · {counts['approved']} approved · "
-            f"{counts['separate']} to review individually"
+            words.QUEUE_ALBUM_COUNTS(
+                n=len(tracks),
+                ready=str(counts["ready"]),
+                approved=str(counts["approved"]),
+                separate=str(counts["separate"]),
+            )
         )
         proposed = {
             field["name"]
@@ -419,7 +435,12 @@ class ReviewAlbumDialog(QDialog):
         try:
             self.table.setColumnCount(reason_column + 1)
             self.table.setHorizontalHeaderLabels(
-                ["Position", *(FIELD_TITLES[name] for name in fields), "State", "Reason"]
+                [
+                    words.RECIPE_EDITOR_POSITION(),
+                    *(album_field_title(name) for name in fields),
+                    words.LIBRARY_STATE(),
+                    words.AUDIO_TRIM_REASON(),
+                ]
             )
             self.table.setItemDelegateForColumn(state_column, self._state_delegate)
             for column in range(reason_column + 1):
@@ -493,8 +514,8 @@ class ReviewAlbumDialog(QDialog):
     def _show_covers(self) -> None:
         self._proposed_tile.setVisible(self._covers.has_proposal)
         previews = (
-            (self.current_cover, self._covers.current, "No cover"),
-            (self.proposed_cover, self._covers.proposed, "Preview unavailable"),
+            (self.current_cover, self._covers.current, words.LIBRARY_NO_COVER()),
+            (self.proposed_cover, self._covers.proposed, words.NO_PREVIEW()),
         )
         for label, image, fallback in previews:
             if image is None:
@@ -507,13 +528,13 @@ class ReviewAlbumDialog(QDialog):
                         Qt.TransformationMode.SmoothTransformation,
                     )
                 )
-        self.proposed_cover.setToolTip("Cover changes are reviewed and applied separately.")
+        self.proposed_cover.setToolTip(words.QUEUE_ALBUM_COVER_TIP())
 
     @Slot()
     def _update_selected(self) -> None:
         row = self._selected_track()
         if row is None:
-            self.selected_heading.setText("Selected track")
+            self.selected_heading.setText(words.TOOL_NFO_TRACK())
             self.comparison.setRowCount(0)
             self.evidence.clear()
             self.detail.clear()
@@ -526,7 +547,7 @@ class ReviewAlbumDialog(QDialog):
             ]
             self.comparison.setRowCount(len(fields))
             for index, field in enumerate(fields):
-                label = FIELD_TITLES[field["name"]]
+                label = album_field_title(field["name"])
                 current, proposed = field["current"], field["proposed"]
                 self.comparison.setItem(index, 0, QTableWidgetItem(label))
                 current_item = QTableWidgetItem(current or "—")
@@ -536,7 +557,7 @@ class ReviewAlbumDialog(QDialog):
                     index, 2, proposal_cell(self.comparison, current, proposed, show_current=False)
                 )
             proposal = row["proposal"] or {}
-            self.evidence.setText(proposal.get("reason") or "No pending proposal.")
+            self.evidence.setText(proposal.get("reason") or words.QUEUE_ALBUM_NO_PROPOSAL())
             self.detail.setText("\n".join(row["reasons"]))
         self._update_controls()
 
@@ -606,7 +627,7 @@ class ReviewAlbumDialog(QDialog):
         row = self._selected_track()
         self.track_button.setEnabled(available and row is not None and bool(row["proposal"]))
         self.approve_button.setText(
-            "Approve agreeing tracks" if counts["ready"] else "Refresh approvals"
+            words.QUEUE_AGREEING_TRACKS() if counts["ready"] else words.QUEUE_REFRESH_APPROVALS()
         )
         self.approve_button.setEnabled(
             available and has_group and (counts["ready"] > 0 or self._declined_or_failed)

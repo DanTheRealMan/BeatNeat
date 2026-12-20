@@ -11,6 +11,7 @@ one amber button. 1, 48 and 2,000 files on a 1366 x 768 screen. All names are in
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -130,6 +131,17 @@ def _open(qtbot: Any, spec: WriteConfirmationSpec) -> StructuredWriteDialog:
 
 def _top_in(widget: QWidget, dialog: QWidget) -> int:
     return widget.mapTo(dialog, widget.rect().topLeft()).y()
+
+
+def test_a_confirmation_uses_the_available_width_before_wrapping_its_title(qtbot: Any) -> None:
+    dialog = _open(qtbot, replace(_spec(1), title="Apply 1 approved change"))
+    title = dialog.panel.title_label
+    assert title.width() >= title.fontMetrics().horizontalAdvance(title.text())
+    assert title.geometry().right() < dialog.panel.chip.geometry().left()
+    dialog.resize(680, 710)
+    QApplication.processEvents()
+    assert title.wordWrap()
+    assert title.geometry().right() < dialog.panel.chip.geometry().left()
 
 
 @pytest.mark.parametrize("files", [1, 48, 2000])

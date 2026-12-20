@@ -14,8 +14,8 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.installer.native_status import Choice
-from beatneat.installer.options import SERVER_DETAIL, SERVER_USE, SHOW_ICON, START_SERVER
 from beatneat.installer.sign_in_settings import Selection
+from beatneat.ui import review_messages as words
 
 
 class SignInDialog(QDialog):
@@ -24,15 +24,16 @@ class SignInDialog(QDialog):
         self.setWindowTitle("BeatNeat at sign-in")
         layout = QVBoxLayout(self)
         old = previous.choice
-        self.use = QCheckBox(SERVER_USE)
+        self.use = QCheckBox(words.INSTALLER_SERVER_USE())
         self.use.setChecked(old.use)
-        self.use.setAccessibleDescription(SERVER_DETAIL)
+        server_detail = words.INSTALLER_SERVER_DETAIL()
+        self.use.setAccessibleDescription(server_detail)
         self.use.setEnabled(not previous.common)
         layout.addWidget(self.use)
-        layout.addWidget(QLabel(SERVER_DETAIL))
-        self.icon = QCheckBox(SHOW_ICON)
+        layout.addWidget(QLabel(server_detail))
+        self.icon = QCheckBox(words.INSTALLER_SHOW_ICON())
         self.icon.setChecked(old.icon or not old.use)
-        self.server = QCheckBox(START_SERVER)
+        self.server = QCheckBox(words.INSTALLER_START_SERVER())
         self.server.setChecked(old.server)
         self.server.setEnabled(not previous.common)
         for box in (self.use, self.icon, self.server):

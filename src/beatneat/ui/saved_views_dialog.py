@@ -46,12 +46,13 @@ from beatneat.domain.saved_views import (
     resolve_view_column,
 )
 from beatneat.domain.tag_editor import CUSTOM_PREFIX, custom_tag_name
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.job_controls import JobControlBar
 from beatneat.ui.list_layout_store import layout_store
 from beatneat.ui.page_controls import PageControls
-from beatneat.ui.review_facets import describe_facets
-from beatneat.ui.review_rail import STATE_SEGMENTS
+from beatneat.ui.review_labels import displayed_facets
+from beatneat.ui.review_rail import state_label
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import PersistentTableBehavior
 from beatneat.ui.window_text import safe_status_error
@@ -63,7 +64,6 @@ if TYPE_CHECKING:
 _OPERATION = "library.saved_views"
 _PAGE_ROWS = 100
 _INVALID_INDEX = QModelIndex()
-_REVIEW_STATE_NAMES = {"all": "All states", **{key: label for key, label, _ in STATE_SEGMENTS}}
 _STATE_COLUMNS = frozenset(
     {
         "audio_integrity",
@@ -251,7 +251,7 @@ class SavedViewsDialog(QDialog):
             self._save.setToolTip("Saving view preferences requires the active database writer.")
             self._remove.setToolTip(self._save.toolTip())
         actions.addWidget(self._save)
-        self._open = self._button("Use filters", "applySavedViewButton", self._open_view)
+        self._open = self._button(words.QUEUE_USE(), "applySavedViewButton", self._open_view)
         self._open.setProperty("kind", "primary")
         actions.addWidget(self._open)
         self._close = self._button("Close", "closeSavedViewsButton", self.reject)
@@ -365,10 +365,10 @@ class SavedViewsDialog(QDialog):
             self._layout = saved.layout
             self._name.setText(saved.name)
         if isinstance(self._layout, ReviewViewLayout):
-            labels = [label for _, label in describe_facets(self._layout.facets)]
+            labels = [label for _, label in displayed_facets(self._layout.facets)]
             if self._layout.text:
-                labels.append(f"Search “{self._layout.text}”")
-            self._status.setText(" · ".join((_REVIEW_STATE_NAMES[self._layout.state], *labels)))
+                labels.append(words.QUEUE_SEARCH(text=self._layout.text))
+            self._status.setText(" · ".join((state_label(self._layout.state), *labels)))
             self._update_controls()
             return
         self._columns.clear()

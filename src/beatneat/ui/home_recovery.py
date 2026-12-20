@@ -6,14 +6,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
+from beatneat.messages import display_date, display_time, viewing_draft
+from beatneat.ui import review_messages as msg
+
 _CHECKS = {
-    "transactions_error": "interrupted changes",
-    "interrupted_jobs_error": "interrupted scans and research",
-    "plex_history_repair_error": "Plex history",
-    "maintenance_activity_error": "interrupted maintenance",
-    "settings_conversion_error": "settings from older versions",
-    "operation_runs_error": "interrupted operations",
-    "restart_resume_error": "resuming paused work",
+    "transactions_error": msg.RECOVERY_CHECK_CHANGES,
+    "interrupted_jobs_error": msg.RECOVERY_CHECK_JOBS,
+    "plex_history_repair_error": msg.RECOVERY_CHECK_PLEX,
+    "maintenance_activity_error": msg.RECOVERY_CHECK_MAINTENANCE,
+    "settings_conversion_error": msg.RECOVERY_CHECK_SETTINGS,
+    "operation_runs_error": msg.RECOVERY_CHECK_OPERATIONS,
+    "restart_resume_error": msg.RECOVERY_CHECK_RESUME,
 }
 
 
@@ -21,7 +24,10 @@ def _since(started: datetime | None) -> str:
     if started is None:
         return ""
     try:
-        return f" since {started.astimezone():%d %b %Y at %H:%M}"
+        local = started.astimezone()
+        if viewing_draft():
+            return msg.RECOVERY_SINCE(day=display_date(local), time=display_time(local))
+        return msg.RECOVERY_SINCE(day=local.strftime("%d %b %Y"), time=local.strftime("%H:%M"))
     except (ValueError, OSError, OverflowError):
         return ""
 
@@ -30,10 +36,10 @@ def failed_checks_line(
     steps: tuple[str, ...], started: datetime | None, *, server: bool = False
 ) -> str:
     """Whole checks need a restart. A waiting file has its own Try again now in Activity."""
-    writer = "Server" if server else "BeatNeat"
-    action = "Restart the server" if server else "Restart BeatNeat"
-    checks = ", ".join(dict.fromkeys(steps)) or "interrupted changes"
-    return f"{writer} checks unfinished{_since(started)} · {checks}. {action} to try again."
+    names = {item.text: item for item in (*_CHECKS.values(), msg.RECOVERY_CHECK_WORK)}
+    checks = ", ".join(names[step]() if step in names else step for step in dict.fromkeys(steps))
+    failure = msg.RECOVERY_SERVER_FAILED if server else msg.RECOVERY_LOCAL_FAILED
+    return failure(since=_since(started), checks=checks or msg.RECOVERY_CHECK_CHANGES())
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,7 +48,18 @@ class ServerRecovery:
 
     requested: int
     runs: int = 0
-    text: str = ""
+    started: datetime | None = None
+    checking: bool = False
+    failed: tuple[str, ...] | None = None
+
+    @property
+    def text(self) -> str:
+        """Render on the display thread, after the server worker has returned."""
+        if self.checking:
+            return msg.RECOVERY_RUNNING(since=_since(self.started))
+        if self.failed is not None:
+            return failed_checks_line(self.failed, self.started, server=True)
+        return ""
 
 
 def server_recovery(requested: int, recovery: object) -> ServerRecovery:
@@ -60,8 +77,7 @@ def server_recovery(requested: int, recovery: object) -> ServerRecovery:
     # A new run can still carry the previous run's summary until it finishes.
     state = recovery.get("state")
     if state == "running":
-        text = f"The server has been checking interrupted changes{_since(started)}."
-        return ServerRecovery(requested, runs, text)
+        return ServerRecovery(requested, runs, started, checking=True)
     summary = recovery.get("summary")
     steps: list[str] = []
     if state in ("completed", "failed") and isinstance(summary, Mapping):
@@ -84,7 +100,7 @@ def server_recovery(requested: int, recovery: object) -> ServerRecovery:
                     ):
                         steps.extend(jobs)
                         continue
-                steps.append(_CHECKS.get(key, "interrupted work"))
+                steps.append(_CHECKS.get(key, msg.RECOVERY_CHECK_WORK).text)
     if not steps and state != "failed":
         return ServerRecovery(requested, runs)
-    return ServerRecovery(requested, runs, failed_checks_line(tuple(steps), started, server=True))
+    return ServerRecovery(requested, runs, started, failed=tuple(steps))

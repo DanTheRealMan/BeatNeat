@@ -43,6 +43,8 @@ from beatneat.db.writer_lease import LeaseHolder
 from beatneat.providers.acoustid import (
     acoustid_rejection_title,
 )
+from beatneat.ui import review_messages as msg
+from beatneat.ui.action_availability import WriterOffer, read_only_reason
 from beatneat.ui.desktop_writer import READ_ONLY_SUMMARY, read_only_details, read_only_title
 from beatneat.ui.library_coverage_notice import coverage_audit_details
 from beatneat.ui.service_task import TaskRunner
@@ -51,7 +53,6 @@ from beatneat.ui.shell_banners import Banner, BannerAction, BannerArea, BannerSp
 
 if TYPE_CHECKING:
     from beatneat.application.recovery_attention import RecoveryAttentionReport
-    from beatneat.ui.writer_takeover import TakeoverRoute
 
 # The steps (percent of the cache volume free) the banner shows again at as free space falls
 # below the warning threshold (0.8.17: 15, 10, 5, 2 and 1 %).
@@ -82,7 +83,7 @@ _PROVIDER_KEY_SETTINGS: Final[dict[str, tuple[str, str, str]]] = {
     "plex": ("plex", "storePlexCredentialButton", "Open Plex settings"),
 }
 
-TAKE_OVER_LABEL: Final = "Take over writing…"
+TAKE_OVER_LABEL: Final = msg.SETTINGS_ACTION_TAKE_OVER.text
 STOP_TAKEOVER_LABEL: Final = "Stop waiting for the server"
 
 
@@ -158,7 +159,7 @@ def _recovery_spec(
     actions = (
         (
             BannerAction(
-                "Check and resolve",
+                msg.ACTIVITY_BANNER_RESOLVE(),
                 check_and_resolve,
                 name="transactionRecoveryCheckButton",
                 tooltip=(
@@ -173,12 +174,12 @@ def _recovery_spec(
     return BannerSpec(
         key=RECOVERY_KEY,
         tone="warning",
-        title="Transaction recovery needs attention",
+        title=msg.RECOVERY_ATTENTION(),
         text=notice_text(report),
         actions=(
             *actions,
             BannerAction(
-                "Open in Activity",
+                msg.HOME_RUN_ACTIVITY(),
                 open_activity,
                 name="transactionRecoveryOpenButton",
                 tooltip="Activity's journal: the recovery list with each transaction.",
@@ -209,7 +210,7 @@ class WindowBanners(QObject):
         self._writer_blocked = False
         # 0.8.x (unreleased; part Y): the read-only banner's last arguments and the newest
         # refusal folded into it (the two banners took about 400 px at Large text and 1024 px).
-        self._writer_shown: tuple[Any, Any, bool, str, bool, str] | None = None
+        self._writer_shown: tuple[Any, WriterOffer, bool, str, bool, str] | None = None
         self._writer_refusal: str | None = None
         self._writer_refusals = 0
         self._cache_following = False
@@ -298,7 +299,7 @@ class WindowBanners(QObject):
     def follow_writer(
         self,
         writer: _Writer | None,
-        route: TakeoverRoute | None,
+        offer: WriterOffer,
         *,
         taking_over: bool = False,
         progress: str = "",
@@ -336,9 +337,12 @@ class WindowBanners(QObject):
             else:
                 self.area.remove(WRITER_KEY)
             return
+        if self._writer_shown is not None and self._writer_shown[1] is not offer:
+            # A previous refusal might name a different writer or an obsolete action.
+            self._writer_refusal = None
         self._writer_shown = (
             writer,
-            route,
+            offer,
             taking_over,
             progress,
             server_connected,
@@ -375,6 +379,10 @@ class WindowBanners(QObject):
             if refusal
             else f"{READ_ONLY_SUMMARY}\n\n{details}"
         )
+        if offer in (WriterOffer.HELPER, WriterOffer.WINDOW):
+            title = msg.WRITER_READ_ONLY()
+        if not refusal and offer is not WriterOffer.TAKE_OVER:
+            message = f"{read_only_reason(offer=offer)}\n\n{READ_ONLY_SUMMARY} {details}"
         if server_refusal and not taking_over:
             title = "Read-only · update the desktop and server"
             message = f"{server_refusal}\n\n{details}"
@@ -400,10 +408,10 @@ class WindowBanners(QObject):
             )
         else:
             text = message
-            if route is not None and route.available:
+            if offer is WriterOffer.TAKE_OVER:
                 actions = (
                     BannerAction(
-                        TAKE_OVER_LABEL,
+                        msg.SETTINGS_ACTION_TAKE_OVER(),
                         self._window.take_over_writing,
                         name="readOnlyTakeOverButton",
                         tooltip="Ask the automation API server that holds the database writer "
@@ -411,8 +419,15 @@ class WindowBanners(QObject):
                         "first).",
                     ),
                 )
-            elif route is not None and route.message:
-                text = f"{message} {route.message}"
+            elif offer is WriterOffer.CHECK:
+                actions = (
+                    BannerAction(
+                        msg.WRITER_CHECK_SERVER(),
+                        self._window.writer_lease_controller.check_writer_server,
+                        name="readOnlyCheckServerButton",
+                        tooltip=msg.WRITER_CHECK_HINT(),
+                    ),
+                )
         self.show(
             BannerSpec(
                 key=WRITER_KEY,
@@ -422,7 +437,7 @@ class WindowBanners(QObject):
                 text=text,
                 actions=actions,
                 # A refusal shows the banner again even after a dismissal.
-                state=f"read-only-{self._writer_epoch}-{self._writer_refusals}"
+                state=f"read-only-{self._writer_epoch}-{self._writer_refusals}-{offer.name}"
                 + ("-server" if server_connected else "")
                 + ("-version" if server_refusal else ""),
                 name="readOnlyStartupNotice",
@@ -444,14 +459,14 @@ class WindowBanners(QObject):
 
         shown = self._writer_shown
         if self._writer_blocked and shown is not None and not self._shut_down:
-            writer, route, taking_over, progress, server_connected, server_refusal = shown
+            writer, offer, taking_over, progress, server_connected, server_refusal = shown
             # Version guidance belongs only to the lease that produced it.
             self._writer_refusal = None if server_refusal else message
             self._writer_refusals += 1
             self.area.remove(WRITE_REFUSED_KEY)
             self.follow_writer(
                 writer,
-                route,
+                offer,
                 taking_over=taking_over,
                 progress=progress,
                 server_connected=server_connected,
@@ -654,7 +669,7 @@ class WindowBanners(QObject):
                 ),
                 actions=(
                     BannerAction(
-                        "Try again now",
+                        msg.HOME_TRY_NOW(),
                         try_again,
                         name="repairCleanupRetryButton",
                         tooltip=(
@@ -663,7 +678,7 @@ class WindowBanners(QObject):
                         ),
                     ),
                     BannerAction(
-                        "Keep both copies",
+                        msg.RECOVERY_KEEP_BOTH(),
                         keep_copies,
                         name="repairCleanupKeepButton",
                         tooltip=(

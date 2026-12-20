@@ -88,7 +88,7 @@ def _confidence_width(font: QFont) -> int:
         metrics.horizontalAdvance("100%")
         + 32
         + int(ConfidenceBarDelegate.BAR_WITH_WORD)
-        + metrics.horizontalAdvance(ConfidenceBarDelegate.LONGEST_WORD)
+        + ConfidenceBarDelegate.word_width(metrics)
     )
 
 

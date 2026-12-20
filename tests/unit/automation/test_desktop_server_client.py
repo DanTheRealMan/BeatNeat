@@ -69,8 +69,10 @@ def test_publication_only_accepts_the_local_api_origin(tmp_path, monkeypatch, ur
         "beatneat.automation.desktop_server.read_token_file",
         lambda _path: pytest.fail("Invalid publication must be refused before reading the token"),
     )
-    with pytest.raises(DesktopServerUnavailable):
+    with pytest.raises(DesktopServerUnavailable) as unavailable:
         DesktopServer.connect(tmp_path / "inventory.sqlite", holder, settings)
+    assert "Take over writing" not in str(unavailable.value)
+    assert "full API access" in str(unavailable.value)
 
 
 def test_holder_handoff_prevents_request_after_connection(tmp_path, monkeypatch):

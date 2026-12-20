@@ -24,6 +24,7 @@ from typing import Any, Final
 from PySide6.QtWidgets import QComboBox, QFormLayout, QSpinBox
 
 from beatneat.config import UserSettings
+from beatneat.ui.settings_captions import choice_caption, field_caption
 
 CHECK_CHOICES: Final[tuple[tuple[str, str], ...]] = (
     ("Refresh in the background · Recommended", "background_refresh"),
@@ -43,7 +44,7 @@ class RecoveryUsageSettingsGroup:
         self.check.setObjectName("recoveryUsageCheckComboBox")
         self.check.setAccessibleName("How a write's recovery capacity check measures the folder")
         for label, value in CHECK_CHOICES:
-            self.check.addItem(label, value)
+            self.check.addItem(choice_caption("recovery_usage_check", value, label), value)
         self.check.setToolTip(
             "Refresh in the background: a check answers from the last walk of the recovery "
             "folder plus the writes allowed since, while a background walk refreshes the "
@@ -75,9 +76,13 @@ class RecoveryUsageSettingsGroup:
         self.set_values(settings)
 
     def add_rows(self, form: QFormLayout) -> None:
-        form.addRow(CHECK_LABEL, self.check)
-        form.addRow(REFRESH_LABEL, self.refresh_minutes)
-        form.addRow(HEADROOM_LABEL, self.headroom_percent)
+        form.addRow(field_caption("recovery_usage_check", CHECK_LABEL), self.check)
+        form.addRow(
+            field_caption("recovery_usage_refresh_minutes", REFRESH_LABEL), self.refresh_minutes
+        )
+        form.addRow(
+            field_caption("recovery_usage_headroom_percent", HEADROOM_LABEL), self.headroom_percent
+        )
 
     def set_values(self, settings: UserSettings) -> None:
         index = self.check.findData(settings.recovery_usage_check)

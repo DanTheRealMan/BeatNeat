@@ -16,6 +16,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Protocol
+from unicodedata import category
 from urllib.parse import unquote, urlsplit
 
 PLAYLIST_SUFFIXES = frozenset({".m3u", ".m3u8"})
@@ -242,6 +243,80 @@ def relocate_playlist(playlist: Path, data: bytes, target: Path, *, folder: Path
     if updated.decode(encoding) != "".join(rewritten):
         raise PlaylistFormatError("The new path cannot use the existing playlist encoding.")
     return bom + updated
+
+
+@dataclass(frozen=True, slots=True)
+class LocalPlaylistEntry:
+    line: int
+    text: str
+    path: Path | None
+    relative: bool
+
+
+def contains_playlist_control(value: str) -> bool:
+    """Spaces, combining marks, joiners and soft hyphens are valid name characters."""
+    return any(category(char) in {"Cc", "Zl", "Zp"} for char in value)
+
+
+def _unsupported_line(line: str) -> str:
+    """Show the skipped line, omitting account information and parameters in links."""
+    value = line.strip()
+    if not _SCHEME.match(value) and not value.startswith("//"):
+        return line
+    if PureWindowsPath(value).is_absolute() and value[1:2] == ":":
+        return line
+    value = value.partition("?")[0].partition("#")[0]
+    if "@" in value:
+        scheme, sep, _ = value.partition("://")
+        value = (scheme + sep if sep else "") + value.rsplit("@", 1)[1]
+    return value or "…"
+
+
+def local_playlist_entries(
+    playlist: Path, data: bytes
+) -> tuple[str, tuple[LocalPlaylistEntry, ...]]:
+    """Read song lines as for a local rewrite. Do not open links or keep credentials."""
+    decoded = _decode(playlist, data)
+    if decoded is None:
+        if playlist.suffix.casefold() == ".m3u8":
+            raise PlaylistFormatError("M3U8 playlists need valid UTF-8 text.")
+        raise PlaylistFormatError("The playlist needs a supported text encoding.")
+    _bom, encoding, content = decoded
+    if "\x00" in content:
+        raise PlaylistFormatError("The playlist contains null bytes.")
+    entries: list[LocalPlaylistEntry] = []
+    count = 0
+    for number, match in enumerate(_RECORD.finditer(content), 1):
+        line = match[1]
+        clean = line.lstrip()
+        if clean.upper().startswith("#EXT-X-"):
+            raise PlaylistFormatError("HLS streams cannot become a local music playlist.")
+        if not clean or clean.startswith("#"):
+            continue
+        count += 1
+        if count > 20_000:
+            continue
+        path = None
+        if len(line) <= 4096 and not contains_playlist_control(line):
+            path = _local_path(playlist.parent, line)
+        if path is None or ":" in line.removeprefix(PureWindowsPath(line).drive):
+            entries.append(LocalPlaylistEntry(number, _unsupported_line(line), None, False))
+        else:
+            entries.append(
+                LocalPlaylistEntry(
+                    number,
+                    line,
+                    Path(os.path.normpath(path)),
+                    not Path(line.replace("\\", os.sep)).is_absolute(),
+                )
+            )
+    if count > 20_000:
+        raise PlaylistFormatError(
+            f"This file has {count:,} entries. A preview can check up to 20,000 entries."
+        )
+    if not entries:
+        raise PlaylistFormatError("This playlist has no song lines.")
+    return encoding, tuple(entries)
 
 
 def mapped_playlist_entries(

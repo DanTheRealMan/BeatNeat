@@ -35,7 +35,14 @@ from beatneat.application.static_plex_playlist import (
     validate_playlist_order,
 )
 from beatneat.automation.playlist_recipe_files import FilePlaylistRecipes
-from beatneat.automation.plex_playlist_operations import _APPLY_LOCK
+from beatneat.automation.playlist_recovery import (
+    close_missing,
+    keep_playlist,
+    recovery_options,
+    remove_verified_playlist,
+)
+from beatneat.automation.plex_playlist_operations import _APPLY_LOCK, playlist_writer
+from beatneat.db.m3u_previews import M3uPreviews
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.plex_playlist_recipe_repository import (
     PlaylistRecipeRepository,
@@ -108,7 +115,10 @@ class PlexPlaylistRecipes:
     def listing(self, limit: int = 100, include_targets: bool = False) -> dict[str, Any]:
         change_limit = min(limit, 50)
         changes = [
-            *(entry.document() for entry in self.journal.list_recent(limit=change_limit)),
+            *(
+                {**entry.document(), "recovery": recovery_options(entry)}
+                for entry in self.journal.list_recent(limit=change_limit)
+            ),
             *self.file_recipes.changes(change_limit),
         ]
         changes.sort(key=lambda item: item["updated_at"], reverse=True)
@@ -318,20 +328,38 @@ class PlexPlaylistRecipes:
         self,
         change_id: str,
         *,
+        mode: str = "undo",
+        confirmation_id: str | None = None,
         progress: Callable[[str], None] = _ignore_progress,
         begin_write: Callable[[str], bool] = _write_directly,
     ) -> dict[str, Any]:
         progress("Checking the playlist for Undo.")
         with _APPLY_LOCK:
             if self.file_recipes.files.store.transaction(change_id):
+                if mode != "undo" or confirmation_id is not None:
+                    raise ValueError("Use Undo for a playlist file.")
                 return self.file_recipes.undo(change_id, begin_write)
             entry = self.journal.entry(change_id)
             if entry is None or entry.state in {"UNDONE", "ABANDONED"}:
                 raise ValueError("This Plex playlist change has no available Undo.")
+            if entry.started.get("source") == "m3u":
+                raise ValueError("Use the M3U playlist Undo to check this playlist's details.")
             _, client, _ = self.service._configured_plex()
             machine, scope = self._server(client)
             if entry.scope != scope:
                 raise ValueError("This playlist change belongs to another Plex connection.")
+            if mode != "undo" or confirmation_id is not None:
+                with playlist_writer(
+                    self.service, "plex.playlists.recipes.undo", "Playlist recovery"
+                ):
+                    return keep_playlist(
+                        self.journal,
+                        entry,
+                        M3uPreviews(self.service.session_factory),
+                        mode,
+                        confirmation_id,
+                        begin_write,
+                    )
             if entry.state == "STARTED":
                 if not begin_write("Closing the interrupted playlist change."):
                     return _cancelled()
@@ -353,18 +381,14 @@ class PlexPlaylistRecipes:
             title = str(entry.started["title"])
             created = bool(entry.started["created"])
             playlist = self._find(client, playlist_key)
-            if (
-                playlist is None
-                and created
-                and entry.outcome.get("delete_started") is True
-                and not client.playlist_exists(playlist_key)
-            ):
-                if not begin_write("Recording that the playlist was removed."):
-                    return _cancelled()
-                self._record(change_id, scope, "UNDONE", {"playlist_key": playlist_key})
-                self._unbind_created(entry, playlist_key)
-                return {"status": "undone", "change_id": change_id}
-            if playlist is None or playlist.title != title:
+            if playlist is None:
+                result = close_missing(
+                    self.journal, entry, client, playlist_key, self._server, begin_write
+                )
+                if created and result["status"] in {"gone", "undone"}:
+                    self._unbind_created(entry, playlist_key)
+                return result
+            if playlist.title != title:
                 raise ValueError(
                     "The playlist identity changed. Undo left the current playlist alone."
                 )
@@ -388,15 +412,10 @@ class PlexPlaylistRecipes:
                 },
             )
             if created:
-                error = None
-                try:
-                    client.delete_static_audio_playlist(playlist_key)
-                except PlexIntegrationError as exc:
-                    error = exc
-                if client.playlist_exists(playlist_key):
-                    raise PlexIntegrationError(
-                        "Plex has not removed the created playlist."
-                    ) from error
+                self._require_target(client, playlist_key, title)
+                if _identity(client.list_playlist_items(playlist_key)) != _identity(current):
+                    raise ValueError("The playlist changed. Undo left the current playlist alone.")
+                remove_verified_playlist(client, playlist_key, scope, self._server)
             else:
                 self._write(
                     client,

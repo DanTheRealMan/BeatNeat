@@ -67,9 +67,8 @@ from beatneat.domain.identification import (
 )
 from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.plugin_provider import PLUGIN_REVIEW_REASON, badge_of
-from beatneat.domain.source_damage import DAMAGED_SOURCE_BADGE, DAMAGED_SOURCE_GUIDANCE
 from beatneat.domain.why import WhyDocument, WhyReviewReason, WhySource
-from beatneat.messages import display_date, viewing_draft
+from beatneat.messages import display_date, display_number, viewing_draft
 from beatneat.providers.lastfm_top_tags import lastfm_tags_attribution_ready
 from beatneat.ui import review_messages as review_text
 from beatneat.ui.action_availability import waits_for
@@ -1028,11 +1027,14 @@ class ReviewSelectionController(WindowController):
         page.analyze_cohort_button.setToolTip("Select 2 to 500 proposals to analyze as a group.")
         page.research_selected_review_action.setEnabled(selected_count >= 1)
         page.group_tools_button.setEnabled(True)
-        page.approve_button.setText("Approve")
-        page.approve_and_apply_button.setText("Approve && Apply")
-        page.keep_unresolved_action.setText(f"Set aside selected proposals ({selected_count})")
+        page.approve_button.setText(review_text.APPROVE())
+        page.approve_and_apply_button.setText(review_text.QUEUE_APPROVE_APPLY())
+        quantity = display_number(selected_count) if viewing_draft() else str(selected_count)
+        page.keep_unresolved_action.setText(review_text.QUEUE_SET_ASIDE(quantity=quantity))
         page.reject_button.setText(
-            review_text.KEEP_IS() if selected_count == 1 else f"Keep {selected_count} as is"
+            review_text.KEEP_IS()
+            if selected_count == 1
+            else review_text.QUEUE_COUNT_KEEP_AS_IS(quantity=quantity)
         )
         self.update_review_decision_actions()
         # 0.8.64: a message said after this selection's read was asked for (a refusal shown
@@ -1067,15 +1069,16 @@ class ReviewSelectionController(WindowController):
             page.review_damage_banner.clear()
             return
         if single is not None:
-            lines = [f"{DAMAGED_SOURCE_BADGE} · retained for manual review"]
+            lines = [review_text.QUEUE_DAMAGE()]
             lines.extend(f"• {line}" for line in review_damage_lines(single))
-            lines.append(DAMAGED_SOURCE_GUIDANCE)
+            lines.append(review_text.LIBRARY_DAMAGE_GUIDANCE())
         else:
             lines = [
-                f"{DAMAGED_SOURCE_BADGE}s · {damaged} of the {selected} selected files "
-                "are damaged sources. A multi-row approval skips them; approve a damaged source "
-                "on its own.",
-                DAMAGED_SOURCE_GUIDANCE,
+                review_text.QUEUE_SELECTION_DAMAGE(
+                    damaged=display_number(damaged) if viewing_draft() else str(damaged),
+                    selected=display_number(selected) if viewing_draft() else str(selected),
+                ),
+                review_text.LIBRARY_DAMAGE_GUIDANCE(),
             ]
         page.review_damage_banner.setText("\n".join(lines))
         page.review_damage_banner.show()
@@ -1205,20 +1208,20 @@ class ReviewSelectionController(WindowController):
             else 0
         )
         page.approve_button.setText(
-            "Approve with my values"
+            review_text.LIBRARY_MINE()
             if editing_values
-            else "Approve as is"
+            else review_text.QUEUE_APPROVE_SAME()
             if as_is
-            else f"Approve {several_as_is:,} as is"
+            else review_text.QUEUE_APPROVE_SAME_COUNT(n=several_as_is)
             if several_as_is
             else review_text.APPROVE()
         )
         page.approve_button.setAccessibleName(
-            "Approve with my values"
+            review_text.LIBRARY_MINE()
             if editing_values
-            else "Approve the selected track as it is"
+            else review_text.QUEUE_APPROVE_SAME_TRACK()
             if as_is
-            else "Approve the selected tracks as they are"
+            else review_text.QUEUE_APPROVE_SAME_TRACKS()
             if several_as_is
             else review_text.APPROVE_A11Y()
         )
@@ -1238,10 +1241,8 @@ class ReviewSelectionController(WindowController):
             if recheck_is_running
             else "Select a proposal flagged for album recheck."
         )
-        page.approve_and_apply_button.setText("Approve && Apply")
-        page.approve_and_apply_button.setAccessibleName(
-            "Approve and apply changes for selected Review files"
-        )
+        page.approve_and_apply_button.setText(review_text.QUEUE_APPROVE_APPLY())
+        page.approve_and_apply_button.setAccessibleName(review_text.QUEUE_APPROVE_APPLY_NAME())
         page.approve_and_apply_button.setEnabled(
             not self._window._safe_mode
             and not editing_values
@@ -1261,21 +1262,11 @@ class ReviewSelectionController(WindowController):
         else:
             recheck_guidance = ""
         if as_is and keep_selection_is_actionable:
-            approve_help = (
-                "Every proposed change is kept back. This confirms the file as it is. It leaves "
-                "Review as Up to date, and research waits until it changes. Nothing is written."
-            )
+            approve_help = review_text.QUEUE_APPROVE_KEPT_TIP()
         elif as_is:
-            approve_help = (
-                "Nothing needs to change. This confirms the file as it is. It leaves Review as "
-                "Up to date, and research waits until it changes. Nothing is written."
-            )
+            approve_help = review_text.QUEUE_APPROVE_SAME_TIP()
         elif several_as_is:
-            approve_help = (
-                "The selected songs need no changes. Each confirmed song leaves Review as Up "
-                "to date. Research waits until it changes. If something now needs changing, "
-                "Review names the song it left out."
-            )
+            approve_help = review_text.QUEUE_APPROVE_SEVERAL_TIP()
         else:
             approve_help = (
                 "Records the metadata and artwork choices. The file stays as it is."
@@ -1440,8 +1431,8 @@ class ReviewSelectionController(WindowController):
         editor = page.review_inline_values
         if editor.target is None:
             return
-        page.approve_button.setText("Approve with my values")
-        page.approve_button.setAccessibleName("Approve with my values")
+        page.approve_button.setText(review_text.LIBRARY_MINE())
+        page.approve_button.setAccessibleName(review_text.LIBRARY_MINE())
         page.approve_button.setEnabled(
             editor.ready()
             and page.approve_values_action.isEnabled()
@@ -1499,8 +1490,7 @@ class ReviewSelectionController(WindowController):
                         or self._window.review_fields_controller.selected_target_path_has_change()
                     )
                     # 0.8.65: it said approval was unnecessary, and the row could only wait.
-                    else "Nothing to change · Approve as is confirms the file and takes it out "
-                    "of Review; nothing is written. A cover can still be chosen first."
+                    else review_text.QUEUE_NOTHING_TO_CHANGE()
                 )
             )
         page = self._window.review_page
@@ -2234,14 +2224,14 @@ class ReviewSelectionController(WindowController):
         self._window.review_selection.artwork_candidate = None
         page.cover_art_metadata_status.setText("Select one release-backed candidate.")
         page.cover_art_metadata_status.setToolTip("")
-        page.approve_button.setText("Approve")
-        page.approve_and_apply_button.setText("Approve && Apply")
+        page.approve_button.setText(review_text.APPROVE())
+        page.approve_and_apply_button.setText(review_text.QUEUE_APPROVE_APPLY())
         page.reject_button.setText(review_text.KEEP_IS())
         page.approve_button.setEnabled(False)
         page.approve_and_apply_button.setEnabled(False)
         page.reject_button.setEnabled(False)
         page.keep_unresolved_action.setEnabled(False)
-        page.keep_unresolved_action.setText("Set aside selected proposals (0)")
+        page.keep_unresolved_action.setText(review_text.QUEUE_SET_ASIDE(quantity="0"))
         page.approve_values_action.setEnabled(False)
         page.analyze_cohort_button.setEnabled(False)
         page.research_selected_review_action.setEnabled(False)

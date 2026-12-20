@@ -4117,6 +4117,61 @@ def create_mcp_server(
             read_only_hint=False, destructive_hint=False, idempotent_hint=False
         )
     )
+    def plex_playlists_m3u_preview(
+        path: str | None = None,
+        name: str | None = None,
+        allow_missing: bool = False,
+        preview_id: str | None = None,
+        skipped_only: bool = False,
+        offset: int = 0,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """Preview a new Plex playlist from an M3U file, or read another page by preview ID."""
+        return service.invoke(
+            "plex.playlists.m3u.preview",
+            _present(
+                path=path,
+                name=name,
+                allow_missing=allow_missing,
+                preview_id=preview_id,
+                skipped_only=skipped_only,
+                offset=offset,
+                limit=limit,
+            ),
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def plex_playlists_m3u_execute(confirmation_id: str) -> dict[str, Any]:
+        """Create the confirmed new Plex playlist from an M3U file."""
+        return service.invoke(
+            "plex.playlists.m3u.execute", _present(confirmation_id=confirmation_id)
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def plex_playlists_m3u_undo(
+        change_id: str,
+        mode: Literal["undo", "preview_keep", "keep"] = "undo",
+        confirmation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Undo an M3U import. For unfinished lists, preview_keep then keep with confirmation_id."""
+        return service.invoke(
+            "plex.playlists.m3u.undo",
+            _present(change_id=change_id, mode=mode, confirmation_id=confirmation_id),
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
     def plex_playlists_recipes_preview(recipe_id: str) -> dict[str, Any]:
         """Preview both orders and, when selected, the key, tempo and Energy transitions."""
         return service.invoke("plex.playlists.recipes.preview", _present(recipe_id=recipe_id))
@@ -4138,9 +4193,16 @@ def create_mcp_server(
             read_only_hint=False, destructive_hint=True, idempotent_hint=False
         )
     )
-    def plex_playlists_recipes_undo(change_id: str) -> dict[str, Any]:
-        """Restore a playlist change by its receipt after verifying the current order."""
-        return service.invoke("plex.playlists.recipes.undo", _present(change_id=change_id))
+    def plex_playlists_recipes_undo(
+        change_id: str,
+        mode: Literal["undo", "preview_keep", "keep"] = "undo",
+        confirmation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Undo a recipe. For unfinished Plex lists, preview_keep then keep with confirmation_id."""
+        return service.invoke(
+            "plex.playlists.recipes.undo",
+            _present(change_id=change_id, mode=mode, confirmation_id=confirmation_id),
+        )
 
     @server.tool(
         annotations=ToolAnnotations(
@@ -5670,6 +5732,62 @@ def create_mcp_server(
         return service.invoke(
             "library.decode_verify.findings",
             _present(statuses=statuses, limit=limit, offset=offset),
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def library_changed_files_preview(
+        folder: str | None = None,
+        speed: Literal["gentle", "normal", "fast"] = "gentle",
+        hours: float | None = None,
+        use_filter: Literal["everything", "saved_since", "saved", "tags"] | None = None,
+    ) -> dict[str, Any]:
+        """Files that changed by themselves. Count and estimate. Set use_filter to saved_since
+        or everything for use_count and use_present. Only ordinary saves are eligible."""
+        return service.invoke(
+            "library.changed_files.preview",
+            _present(folder=folder, speed=speed, hours=hours, use_filter=use_filter),
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False))
+    def library_changed_files_run(
+        folder: str | None = None,
+        speed: Literal["gentle", "normal", "fast"] = "gentle",
+        hours: float | None = None,
+        remember: StrictBool = False,
+        accept: str | None = None,
+        selected: list[str] | None = None,
+        give_up: StrictBool = False,
+    ) -> dict[str, Any]:
+        """Files that changed by themselves. Remember or compare. After confirming the count,
+        pass use_present as accept for the filter, or accept from one save. For findings,
+        pass selected individual accept values and give_up=true only after explicit agreement.
+        The earlier record is given up. BeatNeat can't tell any more whether this file was
+        damaged before. Only local records change. Use operation runs to pause and continue."""
+        return service.invoke(
+            "library.changed_files.run",
+            _present(
+                folder=folder,
+                speed=speed,
+                hours=hours,
+                remember=remember,
+                accept=accept,
+                selected=selected,
+                give_up=give_up,
+            ),
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def library_changed_files_results(
+        folder: str | None = None,
+        limit: int = 100,
+        after: str | None = None,
+        outcome: str | None = None,
+    ) -> dict[str, Any]:
+        """Files that changed by themselves. Pass next as after. Set outcome to needs_look,
+        saved_since, unchanged, could_not_read, everything or one result code."""
+        return service.invoke(
+            "library.changed_files.results",
+            _present(folder=folder, limit=limit, after=after, outcome=outcome),
         )
 
     # 0.8.63: the files an older version of the integrity audit checked.

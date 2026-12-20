@@ -494,6 +494,11 @@ def test_the_notice_and_confirmation_words() -> None:
         }
     )
     assert spec.title == "Catch up 2 playlists"
+    assert spec.button_label == spec.title
+    assert "Catch up" in notice.actions[0].tooltip and "Apply" not in notice.actions[0].tooltip
+    guide = Path(__file__).resolve().parents[2] / "docs/user-guide/review-and-apply.md"
+    section = guide.read_text(encoding="utf8").split("**Playlists to catch up.**")[1]
+    assert f"**{spec.button_label}**" in section and "**Catch up 1 playlist**" in section
     assert [row.track for row in spec.rows] == ["A.m3u8", "B.m3u8"]
     assert spec.problems == ("C.m3u8: The playlist could not be read. It stays on the list.",)
     assert spec.reversibility.startswith("Undo in History puts each playlist back")

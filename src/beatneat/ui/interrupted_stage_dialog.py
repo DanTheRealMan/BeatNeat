@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.job_progress import run_line
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.service_task import TaskRunner
@@ -47,14 +48,14 @@ if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService
     from beatneat.ui.main_window import MainWindow
 
-TITLE: Final = "Clear interrupted-stage copies"
+TITLE: Final = msg.RECOVERY_CLEAR_TITLE.text
 INTRO: Final = (
     "When an Apply, a cover write or an Undo was interrupted before it published anything, "
     "startup recovery moved its own incomplete copy into the backup folder's interrupted-stage "
     "folder and kept it. The file the operation started from was unchanged, so these copies are "
     "no longer needed. Nothing is removed until you confirm the preview."
 )
-DESTINATIONS: Final = (("Move to the Windows Recycle Bin", "recycle_bin"),)
+DESTINATIONS: Final = ((msg.RECOVERY_CLEAR_BIN.text, "recycle_bin"),)
 OPERATION: Final = "maintenance.interrupted_stage.clear"
 
 
@@ -147,13 +148,13 @@ class InterruptedStageDialog(QDialog):
         self._started: float | None = None
         self._announced_runs: set[str] = set()
         self.setObjectName("interruptedStageDialog")
-        self.setWindowTitle(TITLE)
+        self.setWindowTitle(msg.RECOVERY_CLEAR_TITLE())
         self.setModal(True)
         self.resize(620, 420)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(12)
-        heading = QLabel(TITLE)
+        heading = QLabel(self.windowTitle())
         heading.setObjectName("interruptedStageHeading")
         layout.addWidget(heading)
         intro = QLabel(INTRO)
@@ -164,11 +165,13 @@ class InterruptedStageDialog(QDialog):
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
         self.destination = QComboBox()
         self.destination.setObjectName("interruptedStageDestinationComboBox")
-        self.destination.setAccessibleName("Where the interrupted-stage copies go")
+        self.destination.setAccessibleName(msg.RECOVERY_CLEAR_DESTINATION())
         for label, value in DESTINATIONS:
-            self.destination.addItem(label, value)
+            self.destination.addItem(
+                msg.RECOVERY_CLEAR_BIN() if value == "recycle_bin" else label, value
+            )
         self.destination.currentIndexChanged.connect(self._forget_preview)
-        form.addRow("Where", self.destination)
+        form.addRow(msg.RECOVERY_CLEAR_WHERE(), self.destination)
         layout.addLayout(form)
         self.status = QLabel("Preview what would be cleared first.")
         self.status.setObjectName("interruptedStageStatus")
@@ -186,31 +189,31 @@ class InterruptedStageDialog(QDialog):
         layout.addWidget(self.progress)
         layout.addStretch(1)
         row = QHBoxLayout()
-        self.preview_button = QPushButton("Preview")
+        self.preview_button = QPushButton(msg.TOOL_RUN_PREVIEW())
         self.preview_button.setObjectName("interruptedStagePreviewButton")
         self.preview_button.clicked.connect(self._start)
         row.addWidget(self.preview_button)
-        self.pause_button = QPushButton("Pause")
+        self.pause_button = QPushButton(msg.HOME_PAUSE())
         self.pause_button.clicked.connect(self._pause)
         self.pause_button.hide()
         row.addWidget(self.pause_button)
-        self.continue_button = QPushButton("Continue…")
+        self.continue_button = QPushButton(msg.HOME_CONTINUE_OPEN())
         self.continue_button.clicked.connect(self.start_preview)
         self.continue_button.hide()
         row.addWidget(self.continue_button)
         # 0.8.61: Cancel (it asks first) instead of Stop; a Pause keeps the run for Continue.
-        self.cancel_button = QPushButton("Cancel…")
+        self.cancel_button = QPushButton(msg.HOME_CANCEL())
         self.cancel_button.setObjectName("interruptedStageCancelButton")
-        self.cancel_button.setAccessibleName("Cancel: Clearing interrupted copies")
+        self.cancel_button.setAccessibleName(msg.RECOVERY_CLEAR_CANCEL())
         self.cancel_button.clicked.connect(self._cancel)
         self.cancel_button.hide()
         row.addWidget(self.cancel_button)
         row.addStretch(1)
-        self.close_button = QPushButton("Close")
+        self.close_button = QPushButton(msg.CLOSE())
         self.close_button.setObjectName("interruptedStageCloseButton")
         self.close_button.clicked.connect(self.reject)
         row.addWidget(self.close_button)
-        self.confirm_button = QPushButton("Clear…")
+        self.confirm_button = QPushButton(msg.RECOVERY_CLEAR_BUTTON())
         self.confirm_button.setObjectName("interruptedStageConfirmButton")
         self.confirm_button.setProperty("kind", "remove")
         self.confirm_button.setEnabled(False)

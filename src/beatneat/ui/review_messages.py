@@ -2203,22 +2203,31 @@ SETUP_SERVER_WRITING = Message(
     "connect your AcoustID account.",
     "Account connection blocked by the automation server.",
 )
+SETUP_SERVER_WAIT = Message(
+    "setup.server_wait",
+    "The automation server is writing. You can keep reading here. Connect your AcoustID "
+    "account when this window can write again.",
+    "Account connection blocked without a reachable local server.",
+)
 SETUP_HELPER_WRITING = Message(
     "setup.helper_writing",
-    "This window is read-only while the automation helper writes. Take over writing to "
-    "connect your AcoustID account.",
+    "This window is read-only while the automation helper writes. "
+    "Close the automation helper in the app that started it, or keep reading here. "
+    "Connect your AcoustID account when this window can write again.",
     "Account connection blocked by the automation helper.",
 )
 SETUP_WINDOW_WRITING = Message(
     "setup.window_writing",
-    "This window is read-only while another BeatNeat window writes. Take over writing to "
-    "connect your AcoustID account.",
+    "This window is read-only while another BeatNeat window writes. "
+    "Close that window or keep reading here. "
+    "Connect your AcoustID account when this window can write again.",
     "Account connection blocked by another window.",
 )
 SETUP_PROCESS_WRITING = Message(
     "setup.process_writing",
-    "This window is read-only while another BeatNeat process writes. Take over writing to "
-    "connect your AcoustID account.",
+    "This window is read-only while another BeatNeat process writes. "
+    "You can keep reading here. "
+    "Connect your AcoustID account when this window can write again.",
     "Account connection blocked by another process.",
 )
 
@@ -2248,6 +2257,22 @@ DIALOG_HIDE_HOW = Message(
     "dialog.hide_how",
     "Hide how this is done",
     "Spoken action to collapse the steps of a write.",
+)
+DIALOG_FILENAME_NOTES = Message(
+    "dialog.filename_notes",
+    "Filename notes",
+    "Title of the separate list of notes for Rename or its Undo.",
+)
+DIALOG_FILENAME_NOTES_CLOSE = Message(
+    "dialog.filename_notes_close",
+    "Close",
+    "Close the notes and return to the confirmation without writing anything.",
+)
+DIALOG_FILENAME_NOTES_SHOW = Message(
+    "dialog.filename_notes_show",
+    "Show all {count} notes",
+    "Open every note about the proposed filenames. There are at least five.",
+    fields={"count": "number"},
 )
 DIALOG_SHOW_ALL = Message(
     "dialog.show_all",
@@ -2910,9 +2935,9 @@ HOME_OPEN_APPROVALS = Message(
 )
 HOME_APPROVAL_NOTE = Message(
     "home.approval_note",
-    "{n} approvals; writes still need confirmation.",
+    "{n} approval. Apply uses your confirmation setting.",
     "An approval does not write a file.",
-    plural="{n} approvals; writes still need confirmation.",
+    plural="{n} approvals. Apply uses your confirmation setting.",
     fields={"n": "number"},
 )
 HOME_WRITTEN = Message(
@@ -3365,9 +3390,9 @@ HOME_APPLY_NAME = Message(
 )
 HOME_APPLY_TIP = Message(
     "home.apply_tip",
-    "Opens Review's Apply confirmation: it lists every change before anything is written, "
-    "with verified backups. Activity offers one Undo for the batch while its backups are "
-    "kept (the default).",
+    "Review normally asks first. With “Apply approved changes immediately (no confirmation "
+    "window)” on, routine changes can be written without asking again. Activity offers one "
+    "Undo for the batch while its backups are kept.",
     "One Undo for the entire batch while backups are kept.",
 )
 HOME_READING_LOWER = Message(
@@ -5874,8 +5899,9 @@ HOME_SHORTEN_ACTION = Message(
 )
 HOME_SHORTEN_TIP = Message(
     "home.shorten_tip",
-    "Preview the rename of exactly these files to their standard name, shortened at a word "
-    "break so the path fits; nothing changes until you confirm.",
+    "Preview names shortened at word breaks. With “Apply approved changes immediately "
+    "(no confirmation window)” on, routine renames run without asking again. "
+    "Undo requires a kept backup.",
     "Home library quality action names and tooltips.",
 )
 HOME_RETRY_ACTION = Message(
@@ -7497,10 +7523,48 @@ STANDING_NONE = Message(
     "No decision: Review and Full Auto decide as usual.",
     "Review evidence, decision menu and availability for the selected tracks.",
 )
+STANDING_STALE_ROUTE = Message(
+    "standing.stale_route",
+    "By default, Full Auto uses its usual rules for the track. In Settings > Automation > "
+    "Full Auto > Advanced > Stale decisions, you can also flag the track for attention "
+    "or hold it for review.",
+    "Decisions list and Reconcile. Holding the track is optional, never the default.",
+)
+STANDING_GUIDANCE = Message(
+    "standing.guidance",
+    "Your decisions guide Full Auto and survive renames and new research. Decisions that no "
+    "longer fit appear with the stale ones even before you reconcile them. Nothing here "
+    "writes a file.",
+    "Introduction above the list of reviewer decisions.",
+)
+STANDING_RECONCILE_ALL = Message(
+    "standing.reconcile_all",
+    "Reconcile every track with an open decision (at most 500)?",
+    "Reconcile prompt when no track is selected.",
+)
+STANDING_RECONCILE_SELECTED = Message(
+    "standing.reconcile_selected",
+    "Reconcile the {tracks} of the selected decisions?",
+    "Reconcile prompt for the distinct tracks in the selection.",
+    fields={"tracks": "text"},
+)
+STANDING_RECONCILE_EFFECT = Message(
+    "standing.reconcile_effect",
+    "A decision is recorded as stale if the audio or kept tags changed, research no longer "
+    "offers the chosen release or the written values are gone. A candidate or values decision "
+    "that still fits becomes the track's manual Review approval on its current research. "
+    "No file is written.",
+    "Reconcile confirmation. Changes recorded approvals, never media.",
+)
+STANDING_RECONCILE_TITLE = Message(
+    "standing.reconcile_title",
+    "Reconcile decisions",
+    "Confirmation title for checking saved decisions against the current research.",
+)
 STANDING_OBSOLETE = Message(
     "standing.obsolete",
-    "A stale decision no longer decides the track; Full Auto follows Stale decisions (Settings >"
-    " Automation). Revoke it or record a new one.",
+    "A stale decision no longer decides the track. Full Auto follows Settings > Automation > "
+    "Full Auto > Advanced > Stale decisions. Revoke it or record a new one.",
     "Review evidence, decision menu and availability for the selected tracks.",
 )
 STANDING_SELECTION = Message(
@@ -15754,7 +15818,7 @@ LIBRARY_BADGE_APPLIED = Message(
 )
 LIBRARY_BADGE_APPLIED_TIP = Message(
     "library.badge_applied_tip",
-    "Written, verified and reversible.",
+    "Written and verified. File Undo requires a kept backup or recovery copy.",
     "The explanation of this Library badge for a tooltip or screen reader.",
 )
 LIBRARY_BADGE_BLOCKED = Message(
@@ -48466,6 +48530,698 @@ TOOL_META_RESTORE_FAILED = Message(
     "include companions.",
 )
 
+# Files that changed by themselves
+CHANGED_TITLE = Message(
+    "changed_files.title",
+    "Files that changed by themselves",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_DESCRIPTION = Message(
+    "changed_files.description",
+    "Find changes even when the size and date stayed the same. Read only.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_ABOUT = Message(
+    "changed_files.about",
+    "Check whether the contents changed even when the size and date stayed the same. "
+    "Your music files stay untouched.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_FOLDER = Message(
+    "changed_files.folder",
+    "Folder",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_SPEED = Message(
+    "changed_files.speed",
+    "Reading speed",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_GENTLE = Message(
+    "changed_files.gentle",
+    "Gentle · 30 MB/s",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_NORMAL = Message(
+    "changed_files.normal",
+    "Normal · 100 MB/s",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_FAST = Message(
+    "changed_files.fast",
+    "As fast as possible",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_LIMIT = Message(
+    "changed_files.limit",
+    "Pause after",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_UNLIMITED = Message(
+    "changed_files.unlimited",
+    "No time limit",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_SPEED_TIP = Message(
+    "changed_files.speed_tip",
+    "Gentle leaves more time for other work. The estimate updates as files are read.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_LIMIT_TIP = Message(
+    "changed_files.limit_tip",
+    "Choose hours for this session. Continue starts another session at the first unfinished file.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_COVERAGE = Message(
+    "changed_files.coverage",
+    "Can compare: {files}.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    fields={"files": "text"},
+)
+CHANGED_FILES = Message(
+    "changed_files.files",
+    "{n} file",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="{n} files",
+    fields={"n": "number"},
+)
+CHANGED_ESTIMATE = Message(
+    "changed_files.estimate",
+    "Estimate available during the check",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_PRIOR = Message(
+    "changed_files.prior",
+    "The check also looks for earlier records from manifest checks.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_REMEMBER = Message(
+    "changed_files.remember",
+    "Remember these files",
+    "Remember only the local record. Agreement to use a later save changes no music.",
+)
+CHANGED_REMEMBER_TIP = Message(
+    "changed_files.remember_tip",
+    "Compare files with an earlier record and remember the rest for next time. "
+    "Earlier records stay in place.",
+    "Remember only the local record. Agreement to use a later save changes no music.",
+)
+CHANGED_COMPARE = Message(
+    "changed_files.compare",
+    "Compare files",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_COMPARE_TIP = Message(
+    "changed_files.compare_tip",
+    "Read each file again and list files without an earlier record separately.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_RESULT = Message(
+    "changed_files.result",
+    "Result",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_SOURCE = Message(
+    "changed_files.source",
+    "Earlier record",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_DATE = Message(
+    "changed_files.date",
+    "Recorded on",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_CHECKED = Message(
+    "changed_files.checked",
+    "Checked {when}",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    fields={"when": "text"},
+)
+CHANGED_BACKUP = Message(
+    "changed_files.backup",
+    "Compare with a backup copy of this file before you replace anything.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_ACCEPT = Message(
+    "changed_files.accept",
+    "Remember this save…",
+    "Remember only the local record. Agreement to use a later save changes no music.",
+)
+CHANGED_ACCEPT_QUESTION = Message(
+    "changed_files.accept_question",
+    "Use this saved version for future comparisons? BeatNeat will check it again. "
+    "Only the record changes.",
+    "Remember only the local record. Agreement to use a later save changes no music.",
+)
+CHANGED_ALL = Message(
+    "changed_files.all",
+    "All results",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_READING = Message(
+    "changed_files.reading",
+    "Reading saved records…",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_EMPTY = Message(
+    "changed_files.empty",
+    "No results for this selection.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_WAITING = Message(
+    "changed_files.waiting",
+    "Waiting for other work to finish.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_PAUSED = Message(
+    "changed_files.paused",
+    "Paused. Choose Continue when you are ready.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_TIME_LIMIT = Message(
+    "changed_files.time_limit",
+    "Time limit reached. Continue starts another session.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_OFFLINE = Message(
+    "changed_files.offline",
+    "The drive stopped answering. Reconnect it and choose Continue.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_PROGRESS = Message(
+    "changed_files.progress",
+    "{done} of {total} files checked",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    fields={"done": "number", "total": "number"},
+)
+CHANGED_JOB = Message(
+    "changed_files.job",
+    "Comparing files",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_DIFFERENT = Message(
+    "changed_files.different",
+    "Changed by itself",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_SOUND = Message(
+    "changed_files.sound",
+    "The sound differs",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_CONFLICT = Message(
+    "changed_files.conflict",
+    "Earlier records disagree",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_SAVED = Message(
+    "changed_files.saved",
+    "Saved since then",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_WRITTEN = Message(
+    "changed_files.written",
+    "Saved by BeatNeat",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_MISSING = Message(
+    "changed_files.missing",
+    "File missing",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_UNREADABLE = Message(
+    "changed_files.unreadable",
+    "Could not read the file",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_UNSTABLE = Message(
+    "changed_files.unstable",
+    "Changed while this check ran",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_AUDIO_UNKNOWN = Message(
+    "changed_files.audio_unknown",
+    "Could not compare the sound",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_UNCOVERED = Message(
+    "changed_files.uncovered",
+    "No earlier record",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_REMEMBERED = Message(
+    "changed_files.remembered",
+    "Remembered for next time",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_ACCEPTED = Message(
+    "changed_files.accepted",
+    "New record accepted",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_AUDIO_SAME = Message(
+    "changed_files.audio_same",
+    "The sound matches",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_SAME = Message(
+    "changed_files.same",
+    "The file matches",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_DUPLICATES = Message(
+    "changed_files.duplicates",
+    "Duplicates",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_MANIFEST = Message(
+    "changed_files.manifest",
+    "Manifest check",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_BEATNEAT = Message(
+    "changed_files.beatneat",
+    "BeatNeat write",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_ACCEPTED_SAVE = Message(
+    "changed_files.accepted_save",
+    "Accepted save",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_AUDIO = Message(
+    "changed_files.audio",
+    "Sound only",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_WHOLE = Message(
+    "changed_files.whole",
+    "Whole file",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_FIRST = Message(
+    "changed_files.first",
+    "BeatNeat has to read your files once before it can tell later whether one changed.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_WHOLE_COUNT = Message(
+    "changed_files.whole_count",
+    "{n} whole file",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="{n} whole files",
+    fields={"n": "number"},
+)
+CHANGED_SOUND_COUNT = Message(
+    "changed_files.sound_count",
+    "{n} by its sound only",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="{n} by their sound only",
+    fields={"n": "number"},
+)
+CHANGED_THIS_PAGE = Message(
+    "changed_files.this_page",
+    "This page",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_ALBUM = Message(
+    "changed_files.album",
+    "Album folder",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_NEEDS_LOOK = Message(
+    "changed_files.needs_look",
+    "Needs a look ({count})",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    fields={"count": "number"},
+)
+CHANGED_SAVED_SINCE = Message(
+    "changed_files.saved_since",
+    "Saved since then ({count})",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    fields={"count": "number"},
+)
+CHANGED_UNCHANGED = Message(
+    "changed_files.unchanged",
+    "Unchanged ({count})",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    fields={"count": "number"},
+)
+CHANGED_COULD_NOT_READ = Message(
+    "changed_files.could_not_read",
+    "Could not be read ({count})",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    fields={"count": "number"},
+)
+CHANGED_EVERYTHING = Message(
+    "changed_files.everything",
+    "Everything ({count})",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    fields={"count": "number"},
+)
+CHANGED_CHANGED_COUNT = Message(
+    "changed_files.changed_count",
+    "{n} file changed by itself",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="{n} files changed by themselves",
+    fields={"n": "number"},
+)
+CHANGED_SAVED_COUNT = Message(
+    "changed_files.saved_count",
+    "{n} was saved since then",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="{n} were saved since then",
+    fields={"n": "number"},
+)
+CHANGED_UNCHANGED_COUNT = Message(
+    "changed_files.unchanged_count",
+    "{count} unchanged",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    fields={"count": "number"},
+)
+CHANGED_NONE = Message(
+    "changed_files.none",
+    "No file changed by itself.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_PARTIAL = Message(
+    "changed_files.partial",
+    "Some files could not be compared.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_REVEAL = Message(
+    "changed_files.reveal",
+    "Show in folder",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_OPEN_FAILED = Message(
+    "changed_files.open_failed",
+    "Could not open the folder.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_EXPORT = Message(
+    "changed_files.export",
+    "Save the list…",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_EXPORT_TIP = Message(
+    "changed_files.export_tip",
+    "Save every row of the current filter to a new CSV file.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_EXPORT_BUSY = Message(
+    "changed_files.export_busy",
+    "The list is being saved.",
+    "Files that changed by themselves. Explain why a second command cannot start yet.",
+)
+CHANGED_CHECK_BUSY = Message(
+    "changed_files.check_busy",
+    "A check is running. Pause or cancel it first.",
+    "Files that changed by themselves. Explain why a second command cannot start yet.",
+)
+CHANGED_RESUME_FIRST = Message(
+    "changed_files.resume_first",
+    "Continue or cancel the earlier check first.",
+    "Files that changed by themselves. Explain why a second command cannot start yet.",
+)
+CHANGED_RESULTS_BUSY = Message(
+    "changed_files.results_busy",
+    "The page is still reading the saved results.",
+    "Files that changed by themselves. Explain why a second command cannot start yet.",
+)
+CHANGED_EXPORT_OK = Message(
+    "changed_files.export_ok",
+    "Saved the list.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_EXPORT_FAILED = Message(
+    "changed_files.export_failed",
+    "Could not save the list. Choose a new CSV file.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_ETA = Message(
+    "changed_files.eta",
+    "{time} left",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    fields={"time": "text"},
+)
+CHANGED_REMEMBERED_COUNT = Message(
+    "changed_files.remembered_count",
+    "Remembered {n} file for next time.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="Remembered {n} files for next time.",
+    fields={"n": "number"},
+)
+CHANGED_NOT_REMEMBERED = Message(
+    "changed_files.not_remembered",
+    "Not remembered yet: {files}.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    fields={"files": "text"},
+)
+CHANGED_WHY_DISABLED = Message(
+    "changed_files.why_disabled",
+    "BeatNeat needs an earlier record to compare. Choose Remember these files first.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_COMPARED = Message(
+    "changed_files.compared",
+    "{n} file was compared.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="All {n} were compared.",
+    fields={"n": "number"},
+)
+CHANGED_SOUND_DETAIL = Message(
+    "changed_files.sound_detail",
+    "Only the sound was compared. BeatNeat cannot tell whether the tags or cover changed.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_PREVIOUS = Message(
+    "changed_files.previous",
+    "Saved results",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_TAGS = Message(
+    "changed_files.tags",
+    "Only the tags or the cover changed. That is normal after a save. "
+    "BeatNeat can't tell a damaged tag from a changed one.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_SOUND_LOST = Message(
+    "changed_files.sound_lost",
+    "The sound could be read before and can't be read now.",
+    "Files that changed by themselves. A previously readable sound is now unreadable.",
+)
+CHANGED_SOUND_UNCERTAIN = Message(
+    "changed_files.sound_uncertain",
+    "The file is smaller. BeatNeat can't separate the sound from the tags.",
+    "Files that changed by themselves. The file may have been cut short.",
+)
+CHANGED_SOUND_LOST_ROW = Message(
+    "changed_files.sound_lost_row",
+    "Sound unreadable",
+    "Short warning in the comparison table. The sound was readable before.",
+)
+CHANGED_SOUND_UNCERTAIN_ROW = Message(
+    "changed_files.sound_uncertain_row",
+    "Smaller file",
+    "Short warning in the comparison table. The file may have been cut short.",
+)
+CHANGED_CHECK_SOUND_COUNT = Message(
+    "changed_files.check_sound_count",
+    "{n} file needs a look",
+    "Count of files whose sound can no longer be compared.",
+    plural="{n} files need a look",
+    fields={"n": "number"},
+)
+CHANGED_DATABASE_BUSY = Message(
+    "changed_files.database_busy",
+    "The Library database is busy. Choose Continue to try again.",
+    "File comparison paused after several attempts. Continue is the button name.",
+)
+CHANGED_SELECTION_CHANGED = Message(
+    "changed_files.selection_changed",
+    "{n} file no longer matches the selection.",
+    "A later comparison can change which file versions are still eligible after Continue.",
+    plural="{n} files no longer match the selection.",
+    fields={"n": "number"},
+)
+CHANGED_SOUND_SAVED = Message(
+    "changed_files.sound_saved",
+    "Needs a look: the sound changed with a save",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_TAGS_ROW = Message(
+    "changed_files.tags_row",
+    "Tags or cover changed",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_SOUND_ROW = Message(
+    "changed_files.sound_row",
+    "Sound changed on save",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_SOUND_SAVED_COUNT = Message(
+    "changed_files.sound_saved_count",
+    "The sound changed in {n} saved file",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="The sound changed in {n} saved files",
+    fields={"n": "number"},
+)
+CHANGED_USE_PRESENT = Message(
+    "changed_files.use_present",
+    "Use the present files from now on",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_USE_FILTER = Message(
+    "changed_files.use_filter",
+    "Use the present version of {n} saved file from this filter?",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="Use the present versions of {n} saved files from this filter?",
+    fields={"n": "number"},
+)
+CHANGED_USE_FILTER_DETAIL = Message(
+    "changed_files.use_filter_detail",
+    "BeatNeat will read each file again. Files that need a look keep their earlier "
+    "records. Your music stays untouched.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_USE_SELECTED = Message(
+    "changed_files.use_selected",
+    "Use selected files from now on…",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_SELECTED_QUESTION = Message(
+    "changed_files.selected_question",
+    "Give up the earlier record for {n} selected file?",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="Give up the earlier records for {n} selected files?",
+    fields={"n": "number"},
+)
+CHANGED_GIVE_UP = Message(
+    "changed_files.give_up",
+    "The earlier record is given up. BeatNeat can't tell any more whether this file "
+    "was damaged before.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_WHOLE_ONLY = Message(
+    "changed_files.whole_only",
+    "BeatNeat could not record the sound separately. It can compare the whole file.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_RETAINED = Message(
+    "changed_files.retained",
+    "BeatNeat could not check this file again. The earlier finding still stands.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+)
+CHANGED_GONE = Message(
+    "changed_files.gone",
+    "{n} file is no longer in the Library.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="{n} files are no longer in the Library.",
+    fields={"n": "number"},
+)
+CHANGED_RETRIED = Message(
+    "changed_files.retried",
+    "BeatNeat checked {n} changed file again at the end.",
+    "Files that changed by themselves. A record describes earlier bytes. This check "
+    "never changes music.",
+    plural="BeatNeat checked {n} changed files again at the end.",
+    fields={"n": "number"},
+)
+
 # Check files again
 INTEGRITY_RECHECK_JOB = Message(
     "integrity_recheck.job",
@@ -55097,7 +55853,7 @@ NAMING_PART_GENRE = Message(
 )
 NAMING_ABOUT_GENRE = Message(
     "naming.about.genre",
-    "The genre, when all songs of the album have the same one.",
+    "The genre found by research. If none was found, songs with a genre must agree.",
     "Visible and spoken explanation for the genre button.",
 )
 NAMING_PART_FIRST_LETTER = Message(
@@ -55900,4 +56656,2754 @@ SCOPE_MERGES = Message(
     "also merge empty album entries left after tracks move. Plex has no automatic Undo for "
     "these merges.",
     "Server action. Identify what changes before the user starts the job.",
+)
+
+# Settings labels used by the first Help chapters. The reference retains English names.
+SETTINGS_GROUP_IDENTIFICATION = Message(
+    "settings.group.identification",
+    "Identification and research",
+    "Settings group in navigation and search.",
+)
+SETTINGS_GROUP_AUDIO = Message(
+    "settings.group.audio",
+    "Audio and formats",
+    "Settings group in navigation and search.",
+)
+SETTINGS_GROUP_AI = Message(
+    "settings.group.ai",
+    "AI providers",
+    "Settings group in navigation and search.",
+)
+SETTINGS_GROUP_SAFETY = Message(
+    "settings.group.safety",
+    "Backups and recovery",
+    "Settings group in navigation and search.",
+)
+SETTINGS_GROUP_APPEARANCE = Message(
+    "settings.group.appearance",
+    "Appearance",
+    "Settings group in navigation and search.",
+)
+SETTINGS_GROUP_UPDATES = Message(
+    "settings.group.updates",
+    "Updates and diagnostics",
+    "Settings group in navigation and search.",
+)
+SETTINGS_SECTION_SOURCES = Message(
+    "settings.section.sources",
+    "Online sources",
+    "Section heading within a Settings group.",
+)
+SETTINGS_SECTION_POLICIES = Message(
+    "settings.section.policies",
+    "Field write policies",
+    "Section heading within a Settings group.",
+)
+SETTINGS_SECTION_DAMAGED = Message(
+    "settings.section.damaged",
+    "Damaged and unsupported files",
+    "Section heading within a Settings group.",
+)
+SETTINGS_SECTION_AI_APPS = Message(
+    "settings.section.ai_apps",
+    "AI apps",
+    "Section heading within a Settings group.",
+)
+SETTINGS_SECTION_BACKUPS = Message(
+    "settings.section.backups",
+    "Backups and Undo",
+    "Section heading within a Settings group.",
+)
+SETTINGS_SECTION_LIMITS = Message(
+    "settings.section.limits",
+    "Recovery space",
+    "Section heading within a Settings group.",
+)
+SETTINGS_SECTION_DATABASE = Message(
+    "settings.section.database",
+    "Database size",
+    "Section heading within a Settings group.",
+)
+SETTINGS_SECTION_DIAGNOSTICS = Message(
+    "settings.section.diagnostics",
+    "Diagnostics and maintenance",
+    "Section heading within a Settings group.",
+)
+SETTINGS_FIELD_BACKUP_STRATEGY = Message(
+    "settings.field.backup_strategy",
+    "Backup strategy",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_FRAMES_ONLY_BACKUP = Message(
+    "settings.field.frames_only_backup",
+    "Frames-only write backups",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_LIBRARY_MANIFEST_DECODED_MD5 = Message(
+    "settings.field.library_manifest_decoded_md5",
+    "Library manifest: decoded audio",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_LIBRARY_MANIFEST_SCOPE = Message(
+    "settings.field.library_manifest_scope",
+    "Library manifest: files",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_REVIEW_WHY_PANE_START = Message(
+    "settings.field.review_why_pane_start",
+    "Why this proposal at start",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_REVIEW_ALBUM_MODE = Message(
+    "settings.field.review_album_mode",
+    "Album mode in Review",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_REVIEW_START_STATE = Message(
+    "settings.field.review_start_state",
+    "Review opens on",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_REVIEW_ROW_HOVER = Message(
+    "settings.field.review_row_hover",
+    "Hovering a Review row",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_WRITE_DISPLAY_ONLY_SPELLING = Message(
+    "settings.field.write_display_only_spelling",
+    "Display-only spellings",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_HOME_SHOW_APPROVAL_PACE = Message(
+    "settings.field.home_show_approval_pace",
+    "Approval pace",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_MOOD_REVIEW_LOW_CONFIDENCE = Message(
+    "settings.field.mood_review_low_confidence",
+    "Mood Review",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_MOOD_MODEL_DIRECTORY = Message(
+    "settings.field.mood_model_directory",
+    "CLAP model folder override",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_FIELD_POLICY_COVER = Message(
+    "settings.field.field_policy_cover",
+    "Field policy: Cover",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_JOURNAL_TAG_BEFORE_STATE = Message(
+    "settings.field.journal_tag_before_state",
+    "Tag history",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_RECOVERY_USAGE_CHECK = Message(
+    "settings.field.recovery_usage_check",
+    "Recovery usage check",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_RECOVERY_USAGE_REFRESH_MINUTES = Message(
+    "settings.field.recovery_usage_refresh_minutes",
+    "Recovery usage refresh",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_RECOVERY_USAGE_HEADROOM_PERCENT = Message(
+    "settings.field.recovery_usage_headroom_percent",
+    "Recovery usage headroom",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_ONLINE_LOOKUP_ENABLED = Message(
+    "settings.field.online_lookup_enabled",
+    "Network privacy",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_WIKIDATA_EVIDENCE = Message(
+    "settings.field.wikidata_release_corroboration_enabled",
+    "Wikidata release evidence",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_RECOVERY_LIMIT_MODE = Message(
+    "settings.field.recovery_limit_mode",
+    "Recovery capacity limit",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_RECOVERY_MAX_FILE_COUNT = Message(
+    "settings.field.recovery_max_file_count",
+    "Maximum recovery files",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_RECOVERY_MAX_BYTES = Message(
+    "settings.field.recovery_max_bytes",
+    "Maximum recovery space",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_RECOVERY_MIN_FREE_PERCENT = Message(
+    "settings.field.recovery_min_free_percent",
+    "Low disk warning",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_FIELD_BACKUP_RETENTION_DAYS = Message(
+    "settings.field.backup_retention_days",
+    "Retention (days)",
+    "Settings field label. Keep the stored setting key unchanged.",
+)
+SETTINGS_ACTION_REVIEW_RETENTION = Message(
+    "settings.action.review_retention",
+    "Review eligible backups…",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_ACTION_USAGE = Message(
+    "settings.action.usage",
+    "Current backup usage",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_ACTION_RELEASE = Message(
+    "settings.action.release",
+    "Free recovery space…",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_ACTION_INTERRUPTED = Message(
+    "settings.action.interrupted",
+    "Clear interrupted-stage copies…",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_ACTION_COPIES = Message(
+    "settings.action.copies",
+    "Interrupted copies",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_ACTION_CLEAR = Message(
+    "settings.action.clear",
+    "Clear all backups…",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_ACTION_CLEAR_LABEL = Message(
+    "settings.action.clear_label",
+    "Clear backups",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_ACTION_CLEANUP = Message(
+    "settings.action.cleanup",
+    "Backup cleanup",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_ACTION_FREE = Message(
+    "settings.action.free",
+    "Free space",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_ACTION_DATABASE_BACKUP = Message(
+    "settings.action.database_backup",
+    "Create Database Backup…",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_ACTION_CLOSE_ICON = Message(
+    "settings.action.close_icon",
+    "Close this icon…",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+WRITER_CHECK_SERVER = Message(
+    "settings.writer.check_server",
+    "Check the server",
+    "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
+)
+WRITER_READ_ONLY = Message(
+    "settings.writer.read_only",
+    "Read-only",
+    "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
+)
+WRITER_CHECKING = Message(
+    "settings.writer.checking",
+    "Checking the server…",
+    "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
+)
+WRITER_CHECK_HINT = Message(
+    "settings.writer.check_hint",
+    "Check whether the server answers. Nothing will change.",
+    "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
+)
+WRITER_ANSWERED = Message(
+    "settings.writer.answered",
+    "The automation server is writing. Choose Take over writing… to make changes here.",
+    "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
+)
+WRITER_WAITING = Message(
+    "settings.writer.waiting",
+    "This window is read-only while the automation server writes. Check the server or keep "
+    "reading here.",
+    "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
+)
+WRITER_FAILED = Message(
+    "settings.writer.failed",
+    "This window could not verify the server. Check that the server is running on this "
+    "computer and try again, or keep reading here.",
+    "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
+)
+WRITER_HELPER = Message(
+    "settings.writer.helper",
+    "An AI app's helper makes the changes now. Close the AI app that started it, or keep "
+    "reading here.",
+    "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
+)
+WRITER_WINDOW = Message(
+    "settings.writer.window",
+    "Another BeatNeat window is making changes. Close the other window or work there.",
+    "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
+)
+WRITER_SERVER = Message(
+    "settings.writer.server",
+    "This window is read-only while the automation server writes. You can keep reading here "
+    "or stop the server where it runs.",
+    "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
+)
+WRITER_PROCESS = Message(
+    "settings.writer.process",
+    "This window is read-only while another BeatNeat process writes. You can keep reading "
+    "here. Try again when the other process finishes.",
+    "Desktop writing. A status check reads only. Taking over needs separate confirmation.",
+)
+WRITER_NOT_APPROVED = Message(
+    "settings.writer.not_approved",
+    "Not approved",
+    "Short Review status before the explanation of why the desktop cannot write.",
+)
+WRITER_NOT_APPLIED = Message(
+    "settings.writer.not_applied",
+    "Not applied",
+    "Short Review status before the explanation of why the desktop cannot write.",
+)
+WRITER_NOT_BOTH = Message(
+    "settings.writer.not_both",
+    "Not approved or applied",
+    "Short Review status before the explanation of why the desktop cannot write.",
+)
+WRITER_NONE_APPROVED = Message(
+    "settings.writer.none_approved",
+    "Nothing approved",
+    "Short Review status before the explanation of why the desktop cannot write.",
+)
+WRITER_NOT_KEPT = Message(
+    "settings.writer.not_kept",
+    "Not kept as is",
+    "Short Review status before the explanation of why the desktop cannot write.",
+)
+WRITER_NOT_SAVED = Message(
+    "settings.writer.not_saved",
+    "Not saved",
+    "Short Review status before the explanation of why the desktop cannot write.",
+)
+WRITER_NOT_RECORDED = Message(
+    "settings.writer.not_recorded",
+    "Not recorded",
+    "Short Review status before the explanation of why the desktop cannot write.",
+)
+WRITER_NOT_VALUES = Message(
+    "settings.writer.not_values",
+    "Values not approved",
+    "Short Review status before the explanation of why the desktop cannot write.",
+)
+SETTINGS_ACTION_TAKE_OVER = Message(
+    "settings.action.take_over",
+    "Take over writing…",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_ACTION_ABOUT = Message(
+    "settings.action.about",
+    "About BeatNeat",
+    "Desktop action or row named in Help. Keep the same meaning as the corresponding control.",
+)
+SETTINGS_CHOICE_BACKUP_STRATEGY_FULL_FILE = Message(
+    "settings.choice.backup_strategy.full_file",
+    "Full file backup · Recommended",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_BACKUP_STRATEGY_DATABASE_HISTORY = Message(
+    "settings.choice.backup_strategy.database_history",
+    "Database history only (no file Undo after commit)",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_FRAMES_ONLY_BACKUP_RETAIN = Message(
+    "settings.choice.frames_only_backup.retain",
+    "Keep the backup for Undo · Recommended",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_FRAMES_ONLY_BACKUP_BACKUP_STRATEGY = Message(
+    "settings.choice.frames_only_backup.backup_strategy",
+    "Follow the backup strategy",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_LIBRARY_MANIFEST_DECODED_MD5_LOSSLESS = Message(
+    "settings.choice.library_manifest_decoded_md5.lossless",
+    "Lossless files · Recommended",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_LIBRARY_MANIFEST_SCOPE_ALL_FILES = Message(
+    "settings.choice.library_manifest_scope.all_files",
+    "Every file · Recommended",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_LIBRARY_MANIFEST_SCOPE_AUDIO_ONLY = Message(
+    "settings.choice.library_manifest_scope.audio_only",
+    "Audio files only",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_WRITE_DISPLAY_ONLY_SPELLING_WHEN_DECIDED = Message(
+    "settings.choice.write_display_only_spelling.when_decided",
+    "Write them when decided · Recommended",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_REVIEW_WHY_PANE_START_COLLAPSED = Message(
+    "settings.choice.review_why_pane_start.collapsed",
+    "Collapsed · Recommended",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_REVIEW_WHY_PANE_START_EXPANDED = Message(
+    "settings.choice.review_why_pane_start.expanded",
+    "Expanded",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_REVIEW_WHY_PANE_START_LAST = Message(
+    "settings.choice.review_why_pane_start.last",
+    "As last left",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_REVIEW_START_STATE_DECIDE = Message(
+    "settings.choice.review_start_state.decide",
+    "To decide · Recommended",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_REVIEW_START_STATE_ALL = Message(
+    "settings.choice.review_start_state.all",
+    "Every state",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_REVIEW_ALBUM_MODE_ON = Message(
+    "settings.choice.review_album_mode.on",
+    "On",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_REVIEW_ROW_HOVER_CARD = Message(
+    "settings.choice.review_row_hover.card",
+    "Show a card · Recommended",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_REVIEW_ROW_HOVER_SHORT_TEXT = Message(
+    "settings.choice.review_row_hover.short_text",
+    "Show the path and verdict",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_REVIEW_ROW_HOVER_OFF = Message(
+    "settings.choice.review_row_hover.off",
+    "Show nothing",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_POLICY_PROPOSE = Message(
+    "settings.choice.policy.propose",
+    "Propose changes · Recommended",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_POLICY_FILL_IF_EMPTY = Message(
+    "settings.choice.policy.fill_if_empty",
+    "Fill only if empty",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_POLICY_STRONG_EVIDENCE_ONLY = Message(
+    "settings.choice.policy.strong_evidence_only",
+    "Strong evidence only",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_POLICY_NEVER_CHANGE = Message(
+    "settings.choice.policy.never_change",
+    "Never change",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_ANALYSIS_PROPOSE = Message(
+    "settings.choice.analysis.propose",
+    "Propose changes",
+    "Audio analysis option. The recommendation belongs to the option for empty fields.",
+)
+SETTINGS_CHOICE_ANALYSIS_FILL_IF_EMPTY = Message(
+    "settings.choice.analysis.fill_if_empty",
+    "Fill only if empty · Recommended",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_DISABLED = Message(
+    "settings.choice.recovery_limit_mode.disabled",
+    "Disabled",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_FILE_COUNT = Message(
+    "settings.choice.recovery_limit_mode.file_count",
+    "Limit by file count",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_DISK_SPACE = Message(
+    "settings.choice.recovery_limit_mode.disk_space",
+    "Limit by disk space",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_BOTH = Message(
+    "settings.choice.recovery_limit_mode.both",
+    "Limit by files and disk space",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_DESTINATION_RECYCLE_BIN = Message(
+    "settings.choice.destination.recycle_bin",
+    "Move to Windows Recycle Bin (Recoverable)",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_DESTINATION_PERMANENT = Message(
+    "settings.choice.destination.permanent",
+    "Delete Permanently (Not Recoverable)",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_RECOVERY_USAGE_CHECK_BACKGROUND_REFRESH = Message(
+    "settings.choice.recovery_usage_check.background_refresh",
+    "Refresh in the background · Recommended",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_RECOVERY_USAGE_CHECK_WALK_WHEN_STALE = Message(
+    "settings.choice.recovery_usage_check.walk_when_stale",
+    "Walk the folder when the figures are stale",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+SETTINGS_CHOICE_RECOVERY_USAGE_CHECK_WALK_EVERY_CHECK = Message(
+    "settings.choice.recovery_usage_check.walk_every_check",
+    "Walk the folder for every check",
+    "Settings choice. Translate the label only, preserving the recommendation and any warning.",
+)
+
+# Recovery and Activity controls.
+RECOVERY_UNDO = Message(
+    "activity.check.undo",
+    "Undo",
+    "Action to reverse a change. Also a menu group or an accessible action name.",
+)
+RECOVERY_MARK = Message(
+    "activity.check.mark",
+    "Mark as resolved",
+    "Check and resolve. Record the decision in the journal without changing any files.",
+)
+RECOVERY_SETTLE = Message(
+    "activity.check.settle",
+    "Settle automatically",
+    "Check and resolve. Record the result that BeatNeat could verify.",
+)
+RECOVERY_KEEP_BOTH = Message(
+    "activity.check.keep_both",
+    "Keep both copies",
+    "Stop cleanup retries, leaving both copies of the original file.",
+)
+RECOVERY_ATTENTION = Message(
+    "activity.check.attention",
+    "Transaction recovery needs attention",
+    "Warning banner for interrupted transactions requiring a check.",
+)
+RECOVERY_EARLIER = Message(
+    "activity.earlier.title",
+    "Earlier failures",
+    "The read-only check of previously recorded failures in Activity.",
+)
+RECOVERY_FINDING = Message(
+    "activity.earlier.finding",
+    "What the files show",
+    "Current state of the files compared with an earlier failure.",
+)
+RECOVERY_EARLIER_TOTALS = Message(
+    "activity.earlier.totals",
+    "{done} of {total} checked. On this page · {waiting} waiting for a file or drive, "
+    "{uncertain} uncertain.",
+    "Earlier failures. Checked totals cover all pages, waiting and uncertain are page counts.",
+    fields={"done": "number", "total": "number", "waiting": "number", "uncertain": "number"},
+)
+RECOVERY_SERVER_FAILED = Message(
+    "home.recovery.server_failed",
+    "Server checks unfinished{since} · {checks}. Restart the server to try again.",
+    "Home. Restart the server, not the desktop app. The optional time includes its leading space.",
+    fields={"since": "text", "checks": "text"},
+)
+RECOVERY_LOCAL_FAILED = Message(
+    "home.recovery.local_failed",
+    "BeatNeat checks unfinished{since} · {checks}. Restart BeatNeat to try again.",
+    "Home. Restart the desktop app. The optional time includes its leading space.",
+    fields={"since": "text", "checks": "text"},
+)
+RECOVERY_RUNNING = Message(
+    "home.recovery.running",
+    "The server has been checking interrupted changes{since}.",
+    "Home. The optional time includes its leading space.",
+    fields={"since": "text"},
+)
+RECOVERY_SINCE = Message(
+    "home.recovery.since",
+    " since {day} at {time}",
+    "Start of the recovery checks. Keep the initial space.",
+    fields={"day": "text", "time": "text"},
+)
+RECOVERY_CHECK_CHANGES = Message(
+    "home.recovery.check_changes",
+    "interrupted changes",
+    "Home startup recovery. Name of an unfinished check.",
+)
+RECOVERY_CHECK_JOBS = Message(
+    "home.recovery.check_jobs",
+    "interrupted scans and research",
+    "Home startup recovery. Name of an unfinished check.",
+)
+RECOVERY_CHECK_PLEX = Message(
+    "home.recovery.check_plex",
+    "Plex history",
+    "Home startup recovery. Name of an unfinished check.",
+)
+RECOVERY_CHECK_MAINTENANCE = Message(
+    "home.recovery.check_maintenance",
+    "interrupted maintenance",
+    "Home startup recovery. Name of an unfinished check.",
+)
+RECOVERY_CHECK_SETTINGS = Message(
+    "home.recovery.check_settings",
+    "settings from older versions",
+    "Home startup recovery. Name of an unfinished check.",
+)
+RECOVERY_CHECK_OPERATIONS = Message(
+    "home.recovery.check_operations",
+    "interrupted operations",
+    "Home startup recovery. Name of an unfinished check.",
+)
+RECOVERY_CHECK_RESUME = Message(
+    "home.recovery.check_resume",
+    "resuming paused work",
+    "Home startup recovery. Name of an unfinished check.",
+)
+RECOVERY_CHECK_WORK = Message(
+    "home.recovery.check_work",
+    "interrupted work",
+    "Home startup recovery. Name of an unfinished check.",
+)
+RECOVERY_ROW_BULK = Message(
+    "activity.receipt.bulk",
+    "Bulk Apply",
+    "Interrupted Review action in Activity. Keep the original journal reason below the title.",
+)
+RECOVERY_ROW_APPROVE = Message(
+    "activity.receipt.approve",
+    "Approve all",
+    "Interrupted Review action in Activity. Keep the original journal reason below the title.",
+)
+RECOVERY_ROW_UNDO_APPLY = Message(
+    "activity.receipt.undo_apply",
+    "Undo Apply",
+    "Interrupted Review action in Activity. Keep the original journal reason below the title.",
+)
+RECOVERY_ROW_UNDO_BULK = Message(
+    "activity.receipt.undo_bulk",
+    "Undo Bulk Apply",
+    "Interrupted Review action in Activity. Keep the original journal reason below the title.",
+)
+RECOVERY_ROW_UNDO_STOPPED = Message(
+    "activity.receipt.undo_stopped",
+    "Undo stopped Bulk Apply",
+    "Interrupted Review action in Activity. Keep the original journal reason below the title.",
+)
+RECOVERY_ROW_UNDO_COVER = Message(
+    "activity.receipt.undo_cover",
+    "Undo cover change",
+    "Interrupted Review action in Activity. Keep the original journal reason below the title.",
+)
+RECOVERY_ROW_NOT_RUN = Message(
+    "activity.receipt.not_run",
+    "{operation} did not run",
+    "Interrupted Review action in Activity. Keep the original journal reason below the title.",
+    fields={"operation": "text"},
+)
+RECOVERY_ROW_INTERRUPTED = Message(
+    "activity.receipt.interrupted",
+    "{operation} interrupted",
+    "Interrupted Review action in Activity. Keep the original journal reason below the title.",
+    fields={"operation": "text"},
+)
+RECOVERY_ROW_REPAIRED = Message(
+    "activity.receipt.repaired",
+    "Repaired a final frame · cleanup waiting",
+    "Activity after final frame repair. The cleanup has not run yet.",
+)
+RECOVERY_ROW_RESTORED = Message(
+    "activity.receipt.restored",
+    "Restored a final frame · cleanup waiting",
+    "Activity after final frame repair. The cleanup has not run yet.",
+)
+RECOVERY_ROW_UNDONE = Message(
+    "activity.receipt.undone",
+    "{n} undone",
+    "Activity. Append this count to the summary of picture or audio changes.",
+    fields={"n": "number"},
+)
+RECOVERY_ROW_OPEN = Message(
+    "activity.receipt.open",
+    "{n} not finished",
+    "Activity. Append this count to the summary of picture or audio changes.",
+    fields={"n": "number"},
+)
+RECOVERY_ROW_PICTURES = Message(
+    "activity.receipt.pictures",
+    "Saved {saved} of {n} picture",
+    "Activity. Count every picture saved, including any later undone.",
+    plural="Saved {saved} of {n} pictures",
+    fields={"saved": "number", "n": "number"},
+)
+RECOVERY_ROW_TRIM = Message(
+    "activity.receipt.trim",
+    "Trimmed {n} song",
+    "Activity. Count the songs in a trim of song starts and ends.",
+    plural="Trimmed {n} songs",
+    fields={"n": "number"},
+)
+RECOVERY_ROW_SOME = Message(
+    "activity.receipt.some",
+    "Trimmed {done} of {n} song",
+    "Activity. Count the songs in a trim of song starts and ends.",
+    plural="Trimmed {done} of {n} songs",
+    fields={"done": "number", "n": "number"},
+)
+RECOVERY_ROW_PENDING = Message(
+    "activity.receipt.pending",
+    "Trim of {n} song is not finished",
+    "Activity. Count the songs in a trim of song starts and ends.",
+    plural="Trim of {n} songs is not finished",
+    fields={"n": "number"},
+)
+RECOVERY_ROW_UNDO_TRIM = Message(
+    "activity.receipt.undo_trim",
+    "Undid the trim of {n} song",
+    "Activity. Count the songs in a trim of song starts and ends.",
+    plural="Undid the trim of {n} songs",
+    fields={"n": "number"},
+)
+RECOVERY_ROW_STOPPED = Message(
+    "activity.receipt.stopped",
+    "Trim of {n} song stopped",
+    "Activity. Count the songs in a trim of song starts and ends.",
+    plural="Trim of {n} songs stopped",
+    fields={"n": "number"},
+)
+RECOVERY_FREE_TITLE = Message(
+    "recover.free.title",
+    "Free recovery space",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+)
+RECOVERY_FREE_SAFE = Message(
+    "recover.free.safe",
+    "Only backups Undo no longer needs · Recommended",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+)
+RECOVERY_FREE_UNDO = Message(
+    "recover.free.undo",
+    "Also the Undo backups of older changes",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+)
+RECOVERY_FREE_SAFE_NOTE = Message(
+    "recover.free.safe_note",
+    "Changes that failed, were rolled back or were already undone. Every change you can still "
+    "undo keeps its backup.",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+)
+RECOVERY_FREE_UNDO_NOTE = Message(
+    "recover.free.undo_note",
+    "Every finished change older than the chosen age loses its backup: those changes can no "
+    "longer be undone.",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+)
+RECOVERY_FREE_OLDER = Message(
+    "recover.free.older",
+    "Changes older than",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+)
+RECOVERY_FREE_DAYS = Message(
+    "recover.free.days",
+    " days",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+)
+RECOVERY_FREE_AGE = Message(
+    "recover.free.age",
+    "Remove the backups of changes older than",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+)
+RECOVERY_FREE_SCOPE = Message(
+    "recover.free.scope",
+    "What to remove",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+)
+RECOVERY_FREE_EMPTY = Message(
+    "recover.free.empty",
+    "Free space…",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+)
+RECOVERY_FREE_SIZE = Message(
+    "recover.free.size",
+    "Free {size}…",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+    fields={"size": "text"},
+)
+RECOVERY_FREE_CONFIRM = Message(
+    "recover.free.confirm",
+    "Free {size}",
+    "Free recovery space dialog. Only the second scope can cost the user Undo.",
+    fields={"size": "text"},
+)
+RECOVERY_CLEAR_TITLE = Message(
+    "recover.clear.title",
+    "Clear interrupted-stage copies",
+    "Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.",
+)
+RECOVERY_CLEAR_WHERE = Message(
+    "recover.clear.where",
+    "Where",
+    "Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.",
+)
+RECOVERY_CLEAR_DESTINATION = Message(
+    "recover.clear.destination",
+    "Where the interrupted-stage copies go",
+    "Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.",
+)
+RECOVERY_CLEAR_BIN = Message(
+    "recover.clear.bin",
+    "Move to the Windows Recycle Bin",
+    "Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.",
+)
+RECOVERY_CLEAR_CANCEL = Message(
+    "recover.clear.cancel",
+    "Cancel: Clearing interrupted copies",
+    "Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.",
+)
+RECOVERY_CLEAR_BUTTON = Message(
+    "recover.clear.button",
+    "Clear…",
+    "Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.",
+)
+RECOVERY_DB_TITLE = Message(
+    "recover.db.title",
+    "Make the database smaller",
+    "Database compression on the desktop. The current database file is kept.",
+)
+RECOVERY_DB_OPEN = Message(
+    "recover.db.open",
+    "Make the database smaller…",
+    "Database compression on the desktop. The current database file is kept.",
+)
+RECOVERY_DB_STEP_COMPRESS = Message(
+    "recover.db.step_compress",
+    "1. Compress: in short steps you can pause or cancel; each step is checked before it is kept.",
+    "Database compression on the desktop. The current database file is kept.",
+)
+RECOVERY_DB_STEP_SCHEDULE = Message(
+    "recover.db.step_schedule",
+    "2. Schedule: the smaller copy is made at the next start, while nothing can write.",
+    "Database compression on the desktop. The current database file is kept.",
+)
+RECOVERY_DB_STEP_RESTART = Message(
+    "recover.db.step_restart",
+    "3. Restart BeatNeat with no other BeatNeat process running: the start writes and checks "
+    "the copy and swaps it in; the current file is kept beside it.",
+    "Database compression on the desktop. The current database file is kept.",
+)
+RECOVERY_DB_COMPRESSION = Message(
+    "recover.db.compression",
+    "Database compression",
+    "Database compression on the desktop. The current database file is kept.",
+)
+RECOVERY_DB_ON = Message(
+    "recover.db.on",
+    "On · Recommended",
+    "Database compression on the desktop. The current database file is kept.",
+)
+RECOVERY_DB_STORAGE = Message(
+    "recover.db.storage",
+    "How the database stores its largest records",
+    "Database compression on the desktop. The current database file is kept.",
+)
+RECOVERY_DB_CANCEL = Message(
+    "recover.db.cancel",
+    "Cancel: Making the database smaller",
+    "Database compression on the desktop. The current database file is kept.",
+)
+RECOVERY_DB_CONFIRM = Message(
+    "recover.db.confirm",
+    "Make it smaller",
+    "Database compression on the desktop. The current database file is kept.",
+)
+RECOVERY_DB_FINISH = Message(
+    "recover.db.finish",
+    "Restart BeatNeat to finish",
+    "Database compression on the desktop. The current database file is kept.",
+)
+RECOVERY_BACKUP_FOLDERS = Message(
+    "recover.backup.folders",
+    "backup folders",
+    "Desktop backup cleanup status. Continue rechecks the remaining work.",
+)
+RECOVERY_BACKUP_PAUSED = Message(
+    "recover.backup.paused",
+    "Review eligible backups paused · {done} of {total} backup folders checked; Continue "
+    "reads the journal again and checks the rest",
+    "Desktop backup cleanup status. Continue rechecks the remaining work.",
+    fields={"done": "number", "total": "number"},
+)
+RECOVERY_BACKUP_SCOPE = Message(
+    "recover.backup.scope",
+    "{done} of {total} {unit} done",
+    "Desktop backup cleanup status. Continue rechecks the remaining work.",
+    fields={"done": "number", "total": "number", "unit": "text"},
+)
+RECOVERY_BACKUP_SCOPE_ONLY = Message(
+    "recover.backup.scope_only",
+    "{done} {unit}",
+    "Desktop backup cleanup status. Continue rechecks the remaining work.",
+    fields={"done": "number", "unit": "text"},
+)
+RECOVERY_BACKUP_PREVIEW = Message(
+    "recover.backup.preview",
+    "Clear all backups paused while previewing · {scope}; Continue checks the folders left",
+    "Desktop backup cleanup status. Continue rechecks the remaining work.",
+    fields={"scope": "text"},
+)
+RECOVERY_BACKUP_CLEAR = Message(
+    "recover.backup.clear",
+    "Clear all backups paused · {scope} · {left} transactions left; Continue checks them "
+    "again and asks you to confirm them",
+    "Desktop backup cleanup status. Continue rechecks the remaining work.",
+    fields={"scope": "text", "left": "number"},
+)
+RECOVERY_BACKUP_PROTECTED = Message(
+    "recover.backup.protected",
+    "No retention-expired backups · current Undo and recovery evidence remains protected",
+    "Desktop backup cleanup status. Continue rechecks the remaining work.",
+)
+RECOVERY_BACKUP_TOTALS = Message(
+    "recover.backup.totals",
+    " ({files} files · {size}{as_of})",
+    "Desktop backup cleanup status. Continue rechecks the remaining work.",
+    fields={"files": "number", "size": "text", "as_of": "text"},
+)
+RECOVERY_BACKUP_MEASURED = Message(
+    "recover.backup.measured",
+    ", measured {time}",
+    "Desktop backup cleanup status. Continue rechecks the remaining work.",
+    fields={"time": "text"},
+)
+RECOVERY_BACKUP_ALL = Message(
+    "recover.backup.all",
+    "No retention-expired backups · retention preserves current Undo evidence · Clear All can "
+    "retire {count} terminal directories ({files} files · {size}); {protected} "
+    "recovery/unknown directories remain protected{totals}{note}",
+    "Desktop backup cleanup status. Continue rechecks the remaining work.",
+    fields={
+        "count": "number",
+        "files": "number",
+        "size": "text",
+        "protected": "number",
+        "totals": "text",
+        "note": "text",
+    },
+)
+RECOVERY_COUNT_ACTIVE = Message(
+    "recover.count.active",
+    "Counting the recovery folder… {files} so far · {folders}",
+    "Desktop count of the recovery folder. The automation server uses its own English text.",
+    fields={"files": "text", "folders": "text"},
+)
+RECOVERY_COUNT_STOP = Message(
+    "recover.count.stop",
+    "Counting stopped",
+    "Desktop count of the recovery folder. The automation server uses its own English text.",
+)
+RECOVERY_COUNT_DEPLOY = Message(
+    "recover.count.deploy",
+    "Counting stopped: BeatNeat is being updated",
+    "Desktop count of the recovery folder. The automation server uses its own English text.",
+)
+RECOVERY_COUNT_SHUTDOWN = Message(
+    "recover.count.shutdown",
+    "Counting stopped: the automation server is stopping",
+    "Desktop count of the recovery folder. The automation server uses its own English text.",
+)
+
+# Guided installer labels (graphical setup, terminal and maintenance)
+INSTALLER_TITLE = Message(
+    "installer.title",
+    "BeatNeat setup",
+    "Guided setup. Window or section heading.",
+)
+INSTALLER_SETUP = Message(
+    "installer.setup",
+    "Setup",
+    "Guided setup. Window or section heading.",
+)
+INSTALLER_STEPS = Message(
+    "installer.steps",
+    "Setup steps",
+    "Guided setup. Window or section heading.",
+)
+INSTALLER_MUSIC = Message(
+    "installer.music",
+    "Your music",
+    "Guided setup. One of five steps in the sidebar and terminal.",
+)
+INSTALLER_PROGRAMS = Message(
+    "installer.programs",
+    "Programs",
+    "Guided setup. One of five steps in the sidebar and terminal.",
+)
+INSTALLER_EXTRAS = Message(
+    "installer.extras",
+    "Extras",
+    "Guided setup. One of five steps in the sidebar and terminal.",
+)
+INSTALLER_AI_APPS = Message(
+    "installer.ai_apps",
+    "AI apps",
+    "Guided setup. One of five steps in the sidebar and terminal.",
+)
+INSTALLER_REVIEW_INSTALL = Message(
+    "installer.review_install",
+    "Review and install",
+    "Guided setup. One of five steps in the sidebar and terminal.",
+)
+INSTALLER_NEXT = Message(
+    "installer.next",
+    "Next: {step}",
+    "Guided setup. Button to go to the named step or start installation.",
+    fields={"step": "text"},
+)
+INSTALLER_NEXT_REVIEW = Message(
+    "installer.next_review",
+    "Next: Review",
+    "Guided setup. Button to go to the named step or start installation.",
+)
+INSTALLER_INSTALL = Message(
+    "installer.install",
+    "Install",
+    "Guided setup. Button to go to the named step or start installation.",
+)
+INSTALLER_CHECKING = Message(
+    "installer.checking",
+    "Checking this computer",
+    "Guided setup. Window or section heading.",
+)
+INSTALLER_CHECKING_BUSY = Message(
+    "installer.checking_busy",
+    "Checking this computer…",
+    "Guided setup. Window or section heading.",
+)
+INSTALLER_CHOOSE = Message(
+    "installer.choose",
+    "Choose what to install",
+    "Guided setup. Window or section heading.",
+)
+INSTALLER_DESKTOP = Message(
+    "installer.desktop",
+    "Desktop app",
+    "Setup option. Keep the command beatneat and PATH unchanged.",
+)
+INSTALLER_CLI = Message(
+    "installer.cli",
+    "Command line",
+    "Setup option. Keep the command beatneat and PATH unchanged.",
+)
+INSTALLER_PATH = Message(
+    "installer.path",
+    "Put beatneat on your PATH",
+    "Setup option. Keep the command beatneat and PATH unchanged.",
+)
+INSTALLER_ADD_COMMAND = Message(
+    "installer.add_command",
+    "Add the command to PATH",
+    "Setup option. Keep the command beatneat and PATH unchanged.",
+)
+INSTALLER_PUT_COMMAND = Message(
+    "installer.put_command",
+    "Put the command on PATH",
+    "Setup option. Keep the command beatneat and PATH unchanged.",
+)
+INSTALLER_MENU = Message(
+    "installer.menu",
+    "Start Menu shortcuts",
+    "Setup option. Keep the command beatneat and PATH unchanged.",
+)
+INSTALLER_APPLICATIONS = Message(
+    "installer.applications",
+    "Applications menu entry",
+    "Setup option. Keep the command beatneat and PATH unchanged.",
+)
+INSTALLER_SHORTCUT = Message(
+    "installer.shortcut",
+    "Application shortcut",
+    "Setup option. Keep the command beatneat and PATH unchanged.",
+)
+INSTALLER_DESKTOP_SHORTCUT = Message(
+    "installer.desktop_shortcut",
+    "Desktop shortcut",
+    "Setup option. Keep the command beatneat and PATH unchanged.",
+)
+INSTALLER_SERVER_USE = Message(
+    "installer.server_use",
+    "Use BeatNeat with AI apps, scripts or the browser Review.",
+    "Setup and Settings. Distinguish showing the icon from starting the server at sign-in.",
+)
+INSTALLER_SERVER_DETAIL = Message(
+    "installer.server_detail",
+    "It then runs a small server in the background.",
+    "Setup and Settings. Distinguish showing the icon from starting the server at sign-in.",
+)
+INSTALLER_SHOW_ICON = Message(
+    "installer.show_icon",
+    "Show the icon when I sign in",
+    "Setup and Settings. Distinguish showing the icon from starting the server at sign-in.",
+)
+INSTALLER_START_SERVER = Message(
+    "installer.start_server",
+    "Start the server when I sign in",
+    "Setup and Settings. Distinguish showing the icon from starting the server at sign-in.",
+)
+INSTALLER_ADDONS = Message(
+    "installer.addons",
+    "Optional add-ons",
+    "Setup option for a local analysis add-on.",
+)
+INSTALLER_TEMPO = Message(
+    "installer.tempo",
+    "Tempo and key analysis",
+    "Setup option for a local analysis add-on.",
+)
+INSTALLER_SPEECH = Message(
+    "installer.speech",
+    "Speech recognition",
+    "Setup option for a local analysis add-on.",
+)
+INSTALLER_MOOD = Message(
+    "installer.mood",
+    "Mood analysis",
+    "Setup option for a local analysis add-on.",
+)
+INSTALLER_SPEECH_MODEL = Message(
+    "installer.speech_model",
+    "Speech model",
+    "Setup option for a local analysis add-on.",
+)
+INSTALLER_EXTERNAL = Message(
+    "installer.external",
+    "External programs",
+    "Guided setup. Section or choice in the terminal.",
+)
+INSTALLER_EXTERNAL_NUMBER = Message(
+    "installer.external_number",
+    "External programs ({number} of {total})",
+    "Guided setup. Section or choice in the terminal.",
+    fields={"number": "number", "total": "number"},
+)
+INSTALLER_KEEP = Message(
+    "installer.keep",
+    "Keep the existing setting",
+    "Guided setup. Section or choice in the terminal.",
+)
+INSTALLER_LIBRARY = Message(
+    "installer.library",
+    "Your music library",
+    "Guided setup. Section or choice in the terminal.",
+)
+INSTALLER_ACCOUNTS = Message(
+    "installer.accounts",
+    "Online services and accounts",
+    "Guided setup. Section or choice in the terminal.",
+)
+INSTALLER_FIND = Message(
+    "installer.find",
+    "Find on this network",
+    "Setup. Search for a Plex server on the local network.",
+)
+INSTALLER_FIND_PLEX = Message(
+    "installer.find_plex",
+    "Find Plex Media Server on this network",
+    "Setup. Search for a Plex server on the local network.",
+)
+INSTALLER_FIND_PROMPT = Message(
+    "installer.find_prompt",
+    "Find Plex on this network?",
+    "Setup. Search for a Plex server on the local network.",
+)
+INSTALLER_INSTALLING = Message(
+    "installer.installing",
+    "Installing",
+    "Setup. Installation progress.",
+)
+INSTALLER_PROGRESS_TITLE = Message(
+    "installer.progress_title",
+    "BeatNeat setup · Installing",
+    "Setup. Installation progress.",
+)
+INSTALLER_SETUP_PROGRESS = Message(
+    "installer.setup_progress",
+    "Setup progress",
+    "Setup. Installation progress.",
+)
+INSTALLER_PAUSE_DOWNLOAD = Message(
+    "installer.pause_download",
+    "Pause download",
+    "Installation progress. Stop asks setup to reverse its changes.",
+)
+INSTALLER_CONTINUE_DOWNLOAD = Message(
+    "installer.continue_download",
+    "Continue download",
+    "Installation progress. Stop asks setup to reverse its changes.",
+)
+INSTALLER_STOP = Message(
+    "installer.stop",
+    "Stop and put back",
+    "Installation progress. Stop asks setup to reverse its changes.",
+)
+INSTALLER_SHOW_LOG = Message(
+    "installer.show_log",
+    "Show log",
+    "Installation progress. Stop asks setup to reverse its changes.",
+)
+INSTALLER_ROUTE = Message(
+    "installer.route",
+    "Programs route",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+)
+INSTALLER_PROGRAM_ROUTE = Message(
+    "installer.program_route",
+    "Program route",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+)
+INSTALLER_CURRENT_ROUTE = Message(
+    "installer.current_route",
+    "Current route",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+)
+INSTALLER_ROUTE_INFO = Message(
+    "installer.route_info",
+    "How setup obtains external programs. Automatic is the default.",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+)
+INSTALLER_AUTO = Message(
+    "installer.auto",
+    "Automatic",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+)
+INSTALLER_PACKAGE_ONLY = Message(
+    "installer.package_only",
+    "Package manager only",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+)
+INSTALLER_LINK_ONLY = Message(
+    "installer.link_only",
+    "Link only",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+)
+INSTALLER_AUTO_INFO = Message(
+    "installer.auto_info",
+    "Use the copy found or a supported version from the system package manager. "
+    "Review a verified archive before setup downloads it.",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+)
+INSTALLER_PACKAGE_INFO = Message(
+    "installer.package_info",
+    "Use the copy found or install through the system package manager.",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+)
+INSTALLER_LINK_INFO = Message(
+    "installer.link_info",
+    "Use a copy you already have, point at a copy or open the download page.",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+)
+INSTALLER_ROUTE_LINE = Message(
+    "installer.route_line",
+    "Programs route: {route}",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+    fields={"route": "text"},
+)
+INSTALLER_PROGRAM_ROUTE_LINE = Message(
+    "installer.program_route_line",
+    "Program route: {route}",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+    fields={"route": "text"},
+)
+INSTALLER_CURRENT_ROUTE_LINE = Message(
+    "installer.current_route_line",
+    "Current route: {route}",
+    "Guided setup and About. The route is how setup obtains extra programs.",
+    fields={"route": "text"},
+)
+INSTALLER_VALIDATION = Message(
+    "installer.validation",
+    "Validation",
+    "Setup checklist. Keep the command names and PATH unchanged.",
+)
+INSTALLER_VERSION = Message(
+    "installer.version",
+    "Version",
+    "Setup checklist. Keep the command names and PATH unchanged.",
+)
+INSTALLER_LAUNCHERS = Message(
+    "installer.launchers",
+    "Launchers",
+    "Setup checklist. Keep the command names and PATH unchanged.",
+)
+INSTALLER_DOCTOR = Message(
+    "installer.doctor",
+    "Health check (doctor)",
+    "Setup checklist. Keep the command names and PATH unchanged.",
+)
+INSTALLER_QT = Message(
+    "installer.qt",
+    "Desktop (Qt platform plugin)",
+    "Setup checklist. Keep the command names and PATH unchanged.",
+)
+INSTALLER_FPCALC = Message(
+    "installer.fpcalc",
+    "Chromaprint fpcalc",
+    "Setup checklist. Keep the command names and PATH unchanged.",
+)
+INSTALLER_FFMPEG = Message(
+    "installer.ffmpeg",
+    "ffmpeg (with ffprobe)",
+    "Setup checklist. Keep the command names and PATH unchanged.",
+)
+INSTALLER_SPEECH_ADDON = Message(
+    "installer.speech_addon",
+    "Speech add-on",
+    "Setup checklist. Keep the command names and PATH unchanged.",
+)
+INSTALLER_SHORTCUTS = Message(
+    "installer.shortcuts",
+    "Shortcuts and sign-in start",
+    "Setup checklist. Keep the command names and PATH unchanged.",
+)
+INSTALLER_COMMAND_PATH = Message(
+    "installer.command_path",
+    "Command line on PATH",
+    "Setup checklist. Keep the command names and PATH unchanged.",
+)
+INSTALLER_MANAGE = Message(
+    "installer.manage",
+    "Manage BeatNeat",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_UPDATE = Message(
+    "installer.update",
+    "Update",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_UPDATE_BUTTON = Message(
+    "installer.update_button",
+    "Update…",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_MODIFY = Message(
+    "installer.modify",
+    "Add or remove add-ons",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_MODIFY_TITLE = Message(
+    "installer.modify_title",
+    "Change optional add-ons",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_CHANGE_ROUTE = Message(
+    "installer.change_route",
+    "Change route…",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_ASSISTANTS = Message(
+    "installer.assistants",
+    "Shortcuts and AI assistants",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_REPAIR = Message(
+    "installer.repair",
+    "Repair",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_ROLLBACK = Message(
+    "installer.rollback",
+    "Roll back",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_ROLLBACK_BUTTON = Message(
+    "installer.rollback_button",
+    "Roll back…",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_UNINSTALL = Message(
+    "installer.uninstall",
+    "Uninstall",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_UNINSTALL_BUTTON = Message(
+    "installer.uninstall_button",
+    "Uninstall…",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_OPEN = Message(
+    "installer.open",
+    "Open BeatNeat",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_QUIT = Message(
+    "installer.quit",
+    "Quit",
+    "Setup menu. Roll back returns to a previous version. Uninstall removes the app.",
+)
+INSTALLER_INSTALL_CHOICE = Message(
+    "installer.install_choice",
+    "{tool} install choice",
+    "Setup. {tool} names an external program.",
+    fields={"tool": "text"},
+)
+INSTALLER_DOWNLOAD_PAGE = Message(
+    "installer.download_page",
+    "{tool} download page",
+    "Setup. {tool} names an external program.",
+    fields={"tool": "text"},
+)
+INSTALLER_CHOOSE_TOOL = Message(
+    "installer.choose_tool",
+    "Choose {tool}",
+    "Setup. {tool} names an external program.",
+    fields={"tool": "text"},
+)
+
+# Review queue filters, proposals and album actions.
+QUEUE_COVERS = Message(
+    "review.queue.covers",
+    "Looking for covers…{waited}",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+    fields={"waited": "text"},
+)
+QUEUE_FOUND = Message(
+    "review.queue.found",
+    "Looking for more…{waited} · {n} found",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+    plural="Looking for more…{waited} · {n} found",
+    fields={"waited": "text", "n": "number"},
+)
+QUEUE_SEARCH_RUNNING = Message(
+    "review.queue.search_running",
+    "Cover search running",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_SEARCH_PROGRESS = Message(
+    "review.queue.search_progress",
+    "Cover search in progress",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_FILTERS = Message(
+    "review.queue.filters",
+    "Filters",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_SAVED = Message(
+    "review.queue.saved",
+    "Saved queues",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_STRONG = Message(
+    "review.queue.strong",
+    "Strong and ready",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_LOOK = Message(
+    "review.queue.look",
+    "Needs a look",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_ALBUMS = Message(
+    "review.queue.albums",
+    "Albums that disagree",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_ISSUES = Message(
+    "review.queue.issues",
+    "Issues",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_COPY = Message(
+    "review.queue.copy",
+    "Another copy exists",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_LOW = Message(
+    "review.queue.low",
+    "Low confidence",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_HELD = Message(
+    "review.queue.held",
+    "Held by you",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_WHAT = Message(
+    "review.queue.what",
+    "What changes",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_PATH = Message(
+    "review.queue.path",
+    "File name or folder",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_STORE = Message(
+    "review.queue.store",
+    "Apple store",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_LENGTH = Message(
+    "review.queue.length",
+    "File length",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_TAGS = Message(
+    "review.queue.tags",
+    "File tags and name",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_LYRICS = Message(
+    "review.queue.lyrics",
+    "Lyrics",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_BACKUP = Message(
+    "review.queue.backup",
+    "Backup copy",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_SEQUENCE = Message(
+    "review.queue.sequence",
+    "Folder track lengths",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_EARLIER = Message(
+    "review.queue.earlier",
+    "Your earlier decisions",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_OTHER = Message(
+    "review.queue.other",
+    "Other lists",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_DAMAGED = Message(
+    "review.queue.damaged",
+    "Damaged files",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_INTAKE = Message(
+    "review.queue.intake",
+    "Intake inbox",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_SAVE = Message(
+    "review.queue.save",
+    "+ Save these filters…",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_SAVE_NAME = Message(
+    "review.queue.save_name",
+    "Save or reopen Review filters",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_USE = Message(
+    "review.queue.use",
+    "Use filters",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_ACTIVE = Message(
+    "review.queue.active",
+    "Chosen filters",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_REMOVE = Message(
+    "review.queue.remove",
+    "Remove the filter {label}",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+    fields={"label": "text"},
+)
+QUEUE_ALL = Message(
+    "review.queue.all",
+    "All states",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_SEARCH = Message(
+    "review.queue.search",
+    "Search “{text}”",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+    fields={"text": "text"},
+)
+QUEUE_ABOUT = Message(
+    "review.queue.about",
+    "about {time}",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+    fields={"time": "text"},
+)
+QUEUE_PROGRESS = Message(
+    "review.queue.progress",
+    "Review progress",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_BACK = Message(
+    "review.queue.back",
+    "← Proposals",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_BACK_NAME = Message(
+    "review.queue.back_name",
+    "Back to the proposals",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_CHOOSE_COLUMNS = Message(
+    "review.queue.choose_columns",
+    "Choose the list's columns",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_CLEAR = Message(
+    "review.queue.clear",
+    "Clear Review filter",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_PROPOSALS = Message(
+    "review.queue.proposals",
+    "Proposals",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_DAMAGED_SOURCES = Message(
+    "review.queue.damaged_sources",
+    "Damaged sources",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_INBOX = Message(
+    "review.queue.inbox",
+    "Inbox",
+    "Review list filters, progress and covers. Keep filter keys and supplied values unchanged.",
+)
+QUEUE_NAME_DISAGREES = Message(
+    "review.queue.name_disagrees",
+    "File name disagrees",
+    "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
+)
+QUEUE_UNDONE_COVER = Message(
+    "review.queue.undone_cover",
+    "Undone · cover kept",
+    "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
+)
+QUEUE_COVER_WAITING = Message(
+    "review.queue.cover_waiting",
+    "Cover waiting",
+    "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
+)
+QUEUE_UNDO_AVAILABLE = Message(
+    "review.queue.undo_available",
+    "Undo available",
+    "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
+)
+QUEUE_ALBUM_RECHECK = Message(
+    "review.queue.album_recheck",
+    "Album recheck needed",
+    "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
+)
+QUEUE_COVER_ONLY = Message(
+    "review.queue.cover_only",
+    "Cover only",
+    "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
+)
+QUEUE_METADATA_CHANGES = Message(
+    "review.queue.metadata_changes",
+    "Metadata changes",
+    "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
+)
+QUEUE_ARTWORK_NEEDED = Message(
+    "review.queue.artwork_needed",
+    "Artwork needed",
+    "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
+)
+QUEUE_PATH_CHANGE = Message(
+    "review.queue.path_change",
+    "Filename/path change",
+    "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
+)
+QUEUE_ARTWORK_UPDATED = Message(
+    "review.queue.artwork_updated",
+    "Artwork updated · undo available",
+    "Short state or detail displayed on a Review row. Keep the stored state unchanged.",
+)
+QUEUE_CAPITALS = Message(
+    "review.queue.capitals",
+    "Capitals only",
+    "How the proposed spelling differs from the current spelling in Review.",
+)
+QUEUE_SPACES = Message(
+    "review.queue.spaces",
+    "Spaces only",
+    "How the proposed spelling differs from the current spelling in Review.",
+)
+QUEUE_PUNCTUATION = Message(
+    "review.queue.punctuation",
+    "Punctuation style",
+    "How the proposed spelling differs from the current spelling in Review.",
+)
+QUEUE_LOOKALIKE = Message(
+    "review.queue.lookalike",
+    "Look-alike characters",
+    "How the proposed spelling differs from the current spelling in Review.",
+)
+QUEUE_INVISIBLE = Message(
+    "review.queue.invisible",
+    "Invisible characters",
+    "How the proposed spelling differs from the current spelling in Review.",
+)
+QUEUE_UNICODE = Message(
+    "review.queue.unicode",
+    "Same letters, stored differently",
+    "How the proposed spelling differs from the current spelling in Review.",
+)
+QUEUE_NO_CHANGES = Message(
+    "review.queue.no_changes",
+    "No changes",
+    "Short caption in the Review queue or on the proposal under the pointer.",
+)
+QUEUE_CHECK_MORE = Message(
+    "review.queue.check_more",
+    "and {n} more in Why this proposal",
+    "Short caption in the Review queue or on the proposal under the pointer.",
+    fields={"n": "number"},
+)
+QUEUE_CHECKED = Message(
+    "review.queue.checked",
+    "{n} rule checked",
+    "Short caption in the Review queue or on the proposal under the pointer.",
+    plural="{n} rules checked",
+    fields={"n": "number"},
+)
+QUEUE_CORRECT = Message(
+    "review.queue.correct",
+    "already right",
+    "Short caption in the Review queue or on the proposal under the pointer.",
+)
+QUEUE_EMPTY = Message(
+    "review.queue.empty",
+    "empty",
+    "Short caption in the Review queue or on the proposal under the pointer.",
+)
+QUEUE_BECOMES = Message(
+    "review.queue.becomes",
+    "becomes",
+    "Short caption in the Review queue or on the proposal under the pointer.",
+)
+QUEUE_DETAILS = Message(
+    "review.queue.details",
+    "Details below ·",
+    "Short caption in the Review queue or on the proposal under the pointer.",
+)
+QUEUE_DETAILS_KEY = Message(
+    "review.queue.details_key",
+    "Details below; press E for the evidence",
+    "Short caption in the Review queue or on the proposal under the pointer.",
+)
+QUEUE_HOVER_ONE = Message(
+    "review.queue.hover_one",
+    "Hover one row alone, or select one, to see its proposal.",
+    "Short caption in the Review queue or on the proposal under the pointer.",
+)
+QUEUE_DAMAGE = Message(
+    "review.queue.damage",
+    "Damaged source · retained for manual review",
+    "Short caption in the Review queue or on the proposal under the pointer.",
+)
+QUEUE_FINDINGS = Message(
+    "review.queue.findings",
+    "and {n} more findings",
+    "Short caption in the Review queue or on the proposal under the pointer.",
+    fields={"n": "number"},
+)
+QUEUE_NEEDS_COUNT = Message(
+    "review.queue.needs_count",
+    "{n} needs review",
+    "Number of selected Review tracks in one state, shown on hover.",
+    plural="{n} need review",
+    fields={"n": "number"},
+)
+QUEUE_READY_COUNT = Message(
+    "review.queue.ready_count",
+    "{n} is ready",
+    "Number of selected Review tracks in one state, shown on hover.",
+    plural="{n} are ready",
+    fields={"n": "number"},
+)
+QUEUE_APPROVED_COUNT = Message(
+    "review.queue.approved_count",
+    "{n} approved",
+    "Number of selected Review tracks in one state, shown on hover.",
+    plural="{n} approved",
+    fields={"n": "number"},
+)
+QUEUE_APPLIED_COUNT = Message(
+    "review.queue.applied_count",
+    "{n} applied",
+    "Number of selected Review tracks in one state, shown on hover.",
+    plural="{n} applied",
+    fields={"n": "number"},
+)
+QUEUE_KEPT_COUNT = Message(
+    "review.queue.kept_count",
+    "{n} kept as is",
+    "Number of selected Review tracks in one state, shown on hover.",
+    plural="{n} kept as is",
+    fields={"n": "number"},
+)
+QUEUE_LISTEN_COUNT = Message(
+    "review.queue.listen_count",
+    "{n} asks for a listen",
+    "Number of selected Review tracks in one state, shown on hover.",
+    plural="{n} ask for a listen",
+    fields={"n": "number"},
+)
+QUEUE_DAMAGE_COUNT = Message(
+    "review.queue.damage_count",
+    "{n} damaged source",
+    "Number of selected Review tracks in one state, shown on hover.",
+    plural="{n} damaged sources",
+    fields={"n": "number"},
+)
+QUEUE_AGREE = Message(
+    "review.queue.agree",
+    "{n} source agrees",
+    "Source counts on a Review proposal. After the first count the noun can be left out.",
+    plural="{n} sources agree",
+    fields={"n": "number"},
+)
+QUEUE_DISAGREE = Message(
+    "review.queue.disagree",
+    "{n} source disagrees",
+    "Source counts on a Review proposal. After the first count the noun can be left out.",
+    plural="{n} sources disagree",
+    fields={"n": "number"},
+)
+QUEUE_ALSO_DISAGREE = Message(
+    "review.queue.also_disagree",
+    "{n} disagrees",
+    "Source counts on a Review proposal. After the first count the noun can be left out.",
+    plural="{n} disagree",
+    fields={"n": "number"},
+)
+QUEUE_USED = Message(
+    "review.queue.used",
+    "{n} source used",
+    "Source counts on a Review proposal. After the first count the noun can be left out.",
+    plural="{n} sources used",
+    fields={"n": "number"},
+)
+QUEUE_ALSO_USED = Message(
+    "review.queue.also_used",
+    "{n} used",
+    "Source counts on a Review proposal. After the first count the noun can be left out.",
+    plural="{n} used",
+    fields={"n": "number"},
+)
+QUEUE_TITLE_LONG = Message(
+    "review.queue.title_long",
+    "Show the whole title ({characters} characters)",
+    "Review title comparison. Expand or collapse a long title. The character count is "
+    "already formatted.",
+    fields={"characters": "text"},
+)
+QUEUE_TITLE_LESS = Message(
+    "review.queue.title_less",
+    "Show less",
+    "Review title comparison. Expand or collapse a long title. The character count is "
+    "already formatted.",
+)
+QUEUE_REVIEW_ALBUM = Message(
+    "review.queue.review_album",
+    "Review as album…",
+    "Album Review action. Approval records decisions. Preview precedes any confirmed write.",
+)
+QUEUE_ALBUM_COMPACT = Message(
+    "review.queue.album_compact",
+    "Album…",
+    "Album Review action. Approval records decisions. Preview precedes any confirmed write.",
+)
+QUEUE_ALBUM_NAMED = Message(
+    "review.queue.album_named",
+    "Review as album",
+    "Album Review action. Approval records decisions. Preview precedes any confirmed write.",
+)
+QUEUE_REVIEW_TRACK = Message(
+    "review.queue.review_track",
+    "Review selected track",
+    "Album Review action. Approval records decisions. Preview precedes any confirmed write.",
+)
+QUEUE_AGREEING_TRACKS = Message(
+    "review.queue.agreeing_tracks",
+    "Approve agreeing tracks",
+    "Album Review action. Approval records decisions. Preview precedes any confirmed write.",
+)
+QUEUE_REFRESH_APPROVALS = Message(
+    "review.queue.refresh_approvals",
+    "Refresh approvals",
+    "Album Review action. Approval records decisions. Preview precedes any confirmed write.",
+)
+QUEUE_PREVIEW_ALBUM = Message(
+    "review.queue.preview_album",
+    "Preview album apply…",
+    "Album Review action. Approval records decisions. Preview precedes any confirmed write.",
+)
+QUEUE_ALBUM_CANCEL = Message(
+    "review.queue.album_cancel",
+    "Cancel: Album Apply",
+    "Album Review action. Approval records decisions. Preview precedes any confirmed write.",
+)
+QUEUE_APPROVE_SAME = Message(
+    "review.queue.approve_same",
+    "Approve as is",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_APPROVE_SAME_COUNT = Message(
+    "review.queue.approve_same_count",
+    "Approve {n} as is",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+    fields={"n": "number"},
+)
+QUEUE_APPROVE_SAME_TRACK = Message(
+    "review.queue.approve_same_track",
+    "Approve the selected track as it is",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_APPROVE_SAME_TRACKS = Message(
+    "review.queue.approve_same_tracks",
+    "Approve the selected tracks as they are",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_APPROVE_SAME_TIP = Message(
+    "review.queue.approve_same_tip",
+    "Nothing needs to change. This confirms the file as it is. It leaves Review as Up to "
+    "date, and research waits until it changes. Nothing is written.",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_APPROVE_KEPT_TIP = Message(
+    "review.queue.approve_kept_tip",
+    "Every proposed change is kept back. This confirms the file as it is. It leaves "
+    "Review as Up to date, and research waits until it changes. Nothing is written.",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_APPROVE_SEVERAL_TIP = Message(
+    "review.queue.approve_several_tip",
+    "The selected songs need no changes. Each confirmed song leaves Review as Up to date. "
+    "Research waits until it changes. If something now needs changing, Review names the "
+    "song it left out.",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_NOTHING_TO_CHANGE = Message(
+    "review.queue.nothing_to_change",
+    "Nothing to change · Approve as is confirms the file and takes it out of Review; "
+    "nothing is written. A cover can still be chosen first.",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_ALL_KEPT = Message(
+    "review.queue.all_kept",
+    "Every proposed change is kept back · Approve as is records that the file is right as "
+    "it is, and it leaves Review as Up to date.",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_POLICY = Message(
+    "review.queue.policy",
+    "Field write policies",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_RESTORE_GENRES = Message(
+    "review.queue.restore_genres",
+    "Restore proposed genres",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_GENRE_KEPT = Message(
+    "review.queue.genre_kept",
+    "Genre: keeping {names} (no proposed genres left).",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+    fields={"names": "text"},
+)
+QUEUE_GENRE_EMPTY = Message(
+    "review.queue.genre_empty",
+    "Genre: stays empty (no proposed genres left).",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_SKIP_OLD = Message(
+    "review.queue.skip_old",
+    "Apply skipped: check again first · nothing changed",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_SKIP_DAMAGE = Message(
+    "review.queue.skip_damage",
+    "Apply skipped: the file is damaged · nothing changed",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_DAMAGED_KEPT = Message(
+    "review.queue.damaged_kept",
+    "Damaged file left as it is",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_REFUSED = Message(
+    "review.queue.refused",
+    "Apply refused: the write would fail",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_REFUSED_TITLE = Message(
+    "review.queue.refused_title",
+    "Apply refused before any write",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_OLD_REASON = Message(
+    "review.queue.old_reason",
+    "Check again first. An older version of the integrity audit found a problem in this "
+    "file, and it could not be checked again just now, so Apply leaves it as it is. Use "
+    "Tools > Audio files > Check files again, then apply it again.",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+)
+QUEUE_SELECTION_DAMAGE = Message(
+    "review.queue.selection_damage",
+    "Damaged sources · {damaged} of the {selected} selected files are damaged sources. A "
+    "multi-row approval skips them; approve a damaged source on its own.",
+    "Review decisions, policy links and refusals. Keep the distinction between approval "
+    "and writing.",
+    fields={"damaged": "text", "selected": "text"},
+)
+QUEUE_COUNT_APPROVE = Message(
+    "review.queue.count_approve",
+    "Approve {n}",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    fields={"n": "number"},
+)
+QUEUE_COUNT_KEEP = Message(
+    "review.queue.count_keep",
+    "Keep {n}",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    fields={"n": "number"},
+)
+QUEUE_COUNT_KEEP_AS_IS = Message(
+    "review.queue.count_keep_as_is",
+    "Keep {quantity} as is",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    fields={"quantity": "text"},
+)
+QUEUE_COUNT_SKIP = Message(
+    "review.queue.count_skip",
+    "Skip {n}",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    fields={"n": "number"},
+)
+QUEUE_BULK_ACTIONS = Message(
+    "review.queue.bulk_actions",
+    "Decide the selected proposals",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+)
+QUEUE_BULK_EXAMPLE = Message(
+    "review.queue.bulk_example",
+    "Example: {n} selected",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    fields={"n": "number"},
+)
+QUEUE_APPROVE_APPLY = Message(
+    "review.queue.approve_apply",
+    "Approve && Apply",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+)
+QUEUE_SET_ASIDE = Message(
+    "review.queue.set_aside",
+    "Set aside selected proposals ({quantity})",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    fields={"quantity": "text"},
+)
+QUEUE_ALL_TITLE = Message(
+    "review.queue.all_title",
+    "Approve all proposals",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+)
+QUEUE_ALL_QUESTION = Message(
+    "review.queue.all_question",
+    "Approve {n} current metadata proposal(s)?",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    plural="Approve {n} current metadata proposal(s)?",
+    fields={"n": "number"},
+)
+QUEUE_ALL_NO_WRITE = Message(
+    "review.queue.all_no_write",
+    "This records decisions only. It does not write any MP3 file.",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+)
+QUEUE_ALL_UNKNOWN = Message(
+    "review.queue.all_unknown",
+    "{n} proposal(s) from an unrecognized source left for individual review",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    plural="{n} proposal(s) from an unrecognized source left for individual review",
+    fields={"n": "number"},
+)
+QUEUE_ALL_DAMAGE = Message(
+    "review.queue.all_damage",
+    "{n} damaged source(s) are skipped and stay in Review > Damaged sources for manual review.",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    plural=(
+        "{n} damaged source(s) are skipped and stay in Review > Damaged sources for manual review."
+    ),
+    fields={"n": "number"},
+)
+QUEUE_ALL_FILE_DATE = Message(
+    "review.queue.all_file_date",
+    "{n} proposal has a different date. Approval uses the file's date.",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    plural="{n} proposals have a different date. Approval uses the file's date.",
+    fields={"n": "number"},
+)
+QUEUE_ALL_PROPOSED_DATE = Message(
+    "review.queue.all_proposed_date",
+    "{n} proposal has a different date. Approval uses the proposed date.",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    plural="{n} proposals have a different date. Approval uses the proposed date.",
+    fields={"n": "number"},
+)
+QUEUE_APPROVE_APPLY_NAME = Message(
+    "review.queue.approve_apply_name",
+    "Approve and apply changes for selected Review files",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+)
+QUEUE_BULK_ALBUM_TIP = Message(
+    "review.queue.bulk_album_tip",
+    "Open Album mode for the first selected track's album folder: see and approve the "
+    "agreeing proposals together.",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+)
+QUEUE_BULK_CLEAR_TIP = Message(
+    "review.queue.bulk_clear_tip",
+    "Clear the selection.",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+)
+QUEUE_BULK_APPROVE_TIP = Message(
+    "review.queue.bulk_approve_tip",
+    "Approve the {n} selected proposals (A). Approval writes nothing; a damaged source is "
+    "approved on its own.",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    fields={"n": "number"},
+)
+QUEUE_BULK_KEEP_TIP = Message(
+    "review.queue.bulk_keep_tip",
+    "Keep the {n} selected files as they are{key}: their proposals leave Review and "
+    "nothing is written.",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    fields={"n": "number", "key": "text"},
+)
+QUEUE_BULK_SKIP_TIP = Message(
+    "review.queue.bulk_skip_tip",
+    "Skip the {n} selected proposals for now (S): they wait under Skipped and the next "
+    "proposal that needs a decision is selected.",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    fields={"n": "number"},
+)
+QUEUE_BULK_SKIP_APPROVED = Message(
+    "review.queue.bulk_skip_approved",
+    "Skip the selected proposals that need a decision (S). {n} is approved: Skip leaves "
+    "it in the next Apply; use Undo the decision (U) to take it out.",
+    "Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.",
+    plural=(
+        "Skip the selected proposals that need a decision (S). {n} are approved: Skip leaves "
+        "them in the next Apply; use Undo the decision (U) to take them out."
+    ),
+    fields={"n": "number"},
+)
+QUEUE_ALBUM_WINDOW = Message(
+    "review.queue.album_window",
+    "Review album",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_CURRENT_COVER = Message(
+    "review.queue.album_current_cover",
+    "Current cover",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_PROPOSALS = Message(
+    "review.queue.album_proposals",
+    "Album proposals",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_OPEN_FOLDER = Message(
+    "review.queue.open_folder",
+    "Open folder",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_COPY_PATH = Message(
+    "review.queue.copy_path",
+    "Copy path",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_COPY_PATH = Message(
+    "review.queue.album_copy_path",
+    "Copy album folder path",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_LOADING = Message(
+    "review.queue.album_loading",
+    "Reading the album's current proposals.",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_SUMMARY = Message(
+    "review.queue.album_summary",
+    "Album Review summary",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_TRACKS = Message(
+    "review.queue.album_tracks",
+    "Album tracks and their Review proposals",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_FIELDS = Message(
+    "review.queue.album_fields",
+    "Selected track current and proposed fields",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_EVIDENCE = Message(
+    "review.queue.album_evidence",
+    "Selected track evidence summary",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_NOTES = Message(
+    "review.queue.album_notes",
+    "Selected track and notes",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_STATUS = Message(
+    "review.queue.album_status",
+    "Album Apply status",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_PERCENT = Message(
+    "review.queue.album_percent",
+    "Album Apply percentage",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_NO_PROPOSAL = Message(
+    "review.queue.album_no_proposal",
+    "No pending proposal.",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_YEAR = Message(
+    "review.queue.album_year",
+    "Year / date",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_HELD = Message(
+    "review.queue.album_held",
+    "Held",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_SEPARATE = Message(
+    "review.queue.album_separate",
+    "Review individually",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_NONE = Message(
+    "review.queue.album_none",
+    "No proposal",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_HELD_TIP = Message(
+    "review.queue.album_held_tip",
+    "This track needs its own review.",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_SEPARATE_TIP = Message(
+    "review.queue.album_separate_tip",
+    "Review this track by itself.",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_OLD_VALUE = Message(
+    "review.queue.album_old_value",
+    "Current: {value}",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+    fields={"value": "text"},
+)
+QUEUE_ALBUM_NEW_VALUE = Message(
+    "review.queue.album_new_value",
+    "Proposed: {value}",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+    fields={"value": "text"},
+)
+QUEUE_ALBUM_CHANGED = Message(
+    "review.queue.album_changed",
+    "Changed from {before} to {after}",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+    fields={"before": "text", "after": "text"},
+)
+QUEUE_ALBUM_COVER_TIP = Message(
+    "review.queue.album_cover_tip",
+    "Cover changes are reviewed and applied separately.",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_COUNTS = Message(
+    "review.queue.album_counts",
+    "{n} tracks · {ready} ready · {approved} approved · {separate} to review individually",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+    fields={"n": "number", "ready": "text", "approved": "text", "separate": "text"},
+)
+QUEUE_ALBUM_REASON_ALBUM = Message(
+    "review.queue.album_reason_album",
+    "Proposed album differs",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_REASON_ARTIST = Message(
+    "review.queue.album_reason_artist",
+    "Proposed album artist differs",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_REASON_DATE = Message(
+    "review.queue.album_reason_date",
+    "Release date differs",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_REASON_GROUP = Message(
+    "review.queue.album_reason_group",
+    "Release groups differ",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_REASON_HELD = Message(
+    "review.queue.album_reason_held",
+    "Saved reviewer hold",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_REASON_DAMAGE = Message(
+    "review.queue.album_reason_damage",
+    "Audio decode found damage",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_REASON_NAME = Message(
+    "review.queue.album_reason_name",
+    "File name and recording differ",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+QUEUE_ALBUM_REASON_SAME = Message(
+    "review.queue.album_reason_same",
+    "No proposed tag changes",
+    "Album Review dialog, state badges, reasons and fields. Never translate song values.",
+)
+
+M3U_FROM = Message(
+    "m3u.from",
+    "From M3U file",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_SOURCE = Message(
+    "m3u.source",
+    "Source",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_OPEN = Message(
+    "m3u.open",
+    "Open an M3U file…",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_FILTER = Message(
+    "m3u.filter",
+    "Playlists (*.m3u *.m3u8)",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_FILE = Message(
+    "m3u.file",
+    "Playlist file",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_DROP = Message(
+    "m3u.drop",
+    "Choose a file or drop it here.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_NAME = Message(
+    "m3u.name",
+    "New playlist name",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_INTRO = Message(
+    "m3u.intro",
+    "BeatNeat keeps the first occurrence of each song in file order.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_CHOOSE = Message(
+    "m3u.choose",
+    "Choose a file to see which songs Plex can play.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_REVIEW = Message(
+    "m3u.review",
+    "Songs in file order",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_SUMMARY = Message(
+    "m3u.summary",
+    "{tracks} found in Plex · {missing} not found",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"tracks": "number", "missing": "number"},
+)
+M3U_ENCODING = Message(
+    "m3u.encoding",
+    "Read as {encoding}",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"encoding": "text"},
+)
+M3U_LINE = Message(
+    "m3u.line",
+    "Line",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_POSITION = Message(
+    "m3u.position",
+    "Order",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_SONG = Message(
+    "m3u.song",
+    "Song path",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_MATCH = Message(
+    "m3u.match",
+    "Match",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_EXACT = Message(
+    "m3u.exact",
+    "Exact path",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_RELATIVE = Message(
+    "m3u.relative",
+    "Relative path",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_HISTORY = Message(
+    "m3u.history",
+    "Found at its new place",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_REPEAT = Message(
+    "m3u.repeat",
+    "Repeat",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_MISSING = Message(
+    "m3u.missing",
+    "File missing",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_UNSCANNED = Message(
+    "m3u.unscanned",
+    "Not in Plex yet",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_AMBIGUOUS = Message(
+    "m3u.ambiguous",
+    "More than one song fits",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_UNSUPPORTED = Message(
+    "m3u.unsupported",
+    "Unsupported",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_OUTSIDE = Message(
+    "m3u.outside",
+    "Outside Plex",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_CHANGED = Message(
+    "m3u.changed",
+    "Check the file",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_LOCATION = Message(
+    "m3u.location",
+    "Now at {path}",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"path": "text"},
+)
+M3U_PREVIOUS = Message(
+    "m3u.previous",
+    "Previous",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_NEXT = Message(
+    "m3u.next",
+    "Next",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_RANGE = Message(
+    "m3u.range",
+    "{first}\N{EN DASH}{last} of {total}",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"first": "number", "last": "number", "total": "number"},
+)
+M3U_USE = Message(
+    "m3u.use",
+    "Create it with the {tracks} songs that were found",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"tracks": "number"},
+)
+M3U_TAKEN = Message(
+    "m3u.taken",
+    "That name is taken. Try “{name}” or enter another name.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"name": "text"},
+)
+M3U_SUGGEST = Message(
+    "m3u.suggest",
+    "Use suggested name",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_CREATE = Message(
+    "m3u.create",
+    "Create playlist…",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_CONFIRM = Message(
+    "m3u.confirm",
+    "Create playlist in Plex",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_CONFIRM_NAME = Message(
+    "m3u.confirm_name",
+    "New playlist “{name}” with {tracks} songs.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"name": "text", "tracks": "number"},
+)
+M3U_SAFE = Message(
+    "m3u.safe",
+    "The M3U file, songs and existing Plex playlists stay unchanged.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_UNDO = Message(
+    "m3u.undo",
+    "Undo removes the new playlist only if it is still unchanged.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_REMOVE = Message(
+    "m3u.remove",
+    "Remove this new Plex playlist?",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_VERIFIED = Message(
+    "m3u.verified",
+    "“{name}” is in Plex now. Use Undo to remove it.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"name": "text"},
+)
+M3U_WAITING = Message(
+    "m3u.waiting",
+    "Wait for Plex to scan this song, then preview the playlist again.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_OMITTED = Message(
+    "m3u.omitted",
+    "Repeated song. Kept line {line}.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"line": "number"},
+)
+M3U_EMPTY = Message(
+    "m3u.empty",
+    "No songs matched. Check the paths and wait for Plex to scan the songs.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_STOPPED = Message(
+    "m3u.stopped",
+    "Plex stopped before verification. Check the new playlist and use Undo if needed.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_REMOVED = Message(
+    "m3u.removed",
+    "Plex confirmed the playlist was removed. All songs are unchanged.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_HELP = Message(
+    "m3u.help",
+    "How it works",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_ADVICE = Message(
+    "m3u.advice",
+    "Choose an M3U or M3U8 file and a new name. Preview checks paths relative to the file and "
+    "follows known moves. You can include up to 10,000 different songs. If some are missing, "
+    "check each line and choose whether to skip them. Undo removes only the new playlist while "
+    "it is unchanged.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_REASON_MISSING = Message(
+    "m3u.reason_missing",
+    "No file was found here or at a known new location.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_REASON_AMBIGUOUS = Message(
+    "m3u.reason_ambiguous",
+    "More than one song fits.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_REASON_OUTSIDE = Message(
+    "m3u.reason_outside",
+    "This file is outside the music folder shared with Plex.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_REASON_CHANGED = Message(
+    "m3u.reason_changed",
+    "The file could not be verified. Check its location and scan the folder again.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_REASON_UNSUPPORTED = Message(
+    "m3u.reason_unsupported",
+    "Use a local path to a supported song. Links and streams are skipped.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_TOO_LARGE = Message(
+    "m3u.too_large",
+    "Found {tracks} different songs. The limit is 10,000 songs.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"tracks": "number"},
+)
+M3U_ONE_REPEAT = Message(
+    "m3u.one_repeat",
+    "1 repeat left out",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_REPEATS = Message(
+    "m3u.repeats",
+    "{repeats} repeats left out",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"repeats": "number"},
+)
+M3U_FOUND = Message(
+    "m3u.found",
+    "Found",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_SKIPPED = Message(
+    "m3u.skipped",
+    "Show only skipped lines ({lines})",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"lines": "number"},
+)
+M3U_USE_ONE = Message(
+    "m3u.use_one",
+    "Create it with the one song that was found",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_CREATES = Message(
+    "m3u.creates",
+    "Creates a Plex playlist",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_CONFIRM_ONE = Message(
+    "m3u.confirm_one",
+    "New playlist “{name}” with 1 song.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"name": "text"},
+)
+M3U_NONE_LEFT = Message(
+    "m3u.none_left",
+    "No lines were left out.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_ONE_LEFT = Message(
+    "m3u.one_left",
+    "Left out: 1 line",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_LEFT = Message(
+    "m3u.left",
+    "Left out: {lines} lines",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"lines": "number"},
+)
+M3U_CHECK = Message(
+    "m3u.check",
+    "Tick the box to go on without the {lines} skipped lines.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"lines": "number"},
+)
+M3U_CHECK_ONE = Message(
+    "m3u.check_one",
+    "Tick the box to go on without the skipped line.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_FREE = Message(
+    "m3u.free",
+    "Choose a name that is free.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+
+M3U_KEEP = Message(
+    "m3u.keep",
+    "Keep the list and close this change",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_KEEP_WARNING = Message(
+    "m3u.keep_warning",
+    "BeatNeat stops tracking this unfinished change. The playlist stays in Plex as it is now. "
+    "You can't undo it here afterwards.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_KEPT = Message(
+    "m3u.kept",
+    "The playlist stays in Plex. The change is closed.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_GONE = Message(
+    "m3u.gone",
+    "The playlist is no longer in Plex, or this Plex account can't see it. "
+    "There is nothing left to undo here.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_CLOSE_CHANGE = Message(
+    "m3u.close_change",
+    "Close an unfinished change",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+
+M3U_RECOVERY = Message(
+    "m3u.recovery",
+    "If creation stops, check Plex. In Change history, choose Undo or Keep the list and close "
+    "this change. Keeping it ends Undo.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+
+M3U_WRITING = Message(
+    "m3u.writing",
+    "Wait for Plex to verify the new playlist. BeatNeat's other playlist work waits until then.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+)
+M3U_SAME_NAME = Message(
+    "m3u.same_name",
+    "“{name}” is in Plex now. Plex has another playlist with the same name. "
+    "Undo removes only the new one.",
+    "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
+    fields={"name": "text"},
 )

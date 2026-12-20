@@ -507,6 +507,7 @@ def test_every_tool_window_job_is_on_the_job_base_and_in_the_strip(window: MainW
     dialogs = _open_tool_windows(window)
     window.open_cover_facts_dialog()  # 0.8.62: its read joins the strip with the window's job
     window.open_integrity_recheck()  # 0.8.63: so does Check files again
+    window.open_changed_files()
     try:
         jobs = {job.key: job for job in window.tool_jobs()}
         # The Albums view's cover write joins once its flow exists (opening the Albums view).

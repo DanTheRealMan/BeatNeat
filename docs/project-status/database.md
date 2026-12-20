@@ -5,7 +5,7 @@
 | Capability | Current behavior |
 |---|---|
 | Library check-up | Derived counts and dirty ID ranges are transactional with the inventory and fingerprints. Downgrading discards these counts. |
-| Schema | SQLite with 157 Alembic revisions to `0189_folder_rest_events` and plain SQL CHECK constraints. Database triggers guard append-only History and the custom-column export generation. |
+| Schema | SQLite with 159 Alembic revisions to `0191_file_comparisons` and plain SQL CHECK constraints. Database triggers guard append-only History and the custom-column export generation. |
 | SQLite library | The bundled pysqlite3 is the single SQLite library, with Python's own as a self-tested fallback (`sqlite_library`, `system.sqlite_status`, `system.sqlite_update_check`) |
 | Writer lease | One writer at a time, including a one-shot terminal change. A local writer keeps its place through sleep. |
 | Backup and restore | `maintenance.database.backup`, `.preview_restore` and `.restore` with verified, staged, atomic promotion |

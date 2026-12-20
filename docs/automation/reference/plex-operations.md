@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Playback operations](playback-operations.md) · Next: [Media server operations](media-server-operations.md)
 
-The 91 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 94 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -91,6 +91,9 @@ The 91 operations of this area, generated from the code like the rest of the [op
 | [`plex.playlists.repeats.verify.preview`](#op-plex-playlists-repeats-verify-preview) | writes database | yes | — | Preview the scratch playlist creation, exact re-add test and scratch deletion. |
 | [`plex.playlists.repeats.verify.execute`](#op-plex-playlists-repeats-verify-execute) | writes database | yes | `preview_id` | Test exact repeat restoration on a confirmed scratch playlist and delete it. |
 | [`plex.playlists.repeats.history`](#op-plex-playlists-repeats-history) | read-only | yes | — | Read recent repeat verification and restoration receipts for this Plex server. |
+| [`plex.playlists.m3u.preview`](#op-plex-playlists-m3u-preview) | writes database | yes | — | Preview a new Plex playlist from a local M3U or M3U8 file. |
+| [`plex.playlists.m3u.execute`](#op-plex-playlists-m3u-execute) | writes database | yes | `preview_id` | Create the confirmed new Plex playlist from an M3U file. |
+| [`plex.playlists.m3u.undo`](#op-plex-playlists-m3u-undo) | writes database | yes | `operation_id` | Undo a new Plex playlist from an M3U file. |
 | [`plex.playlists.recipes.preview`](#op-plex-playlists-recipes-preview) | writes database | yes | — | Preview the full prior and proposed order of a playlist recipe. |
 | [`plex.playlists.recipes.execute`](#op-plex-playlists-recipes-execute) | writes media and database | yes | `preview_id` | Create or refresh a playlist after confirmation of its current preview. |
 | [`plex.playlists.recipes.undo`](#op-plex-playlists-recipes-undo) | writes media and database | yes | `operation_id` | Restore a playlist change by its receipt after verifying the current order. |
@@ -1746,6 +1749,55 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 
 </details>
 
+<a id="op-plex-playlists-m3u-preview"></a>
+<details>
+<summary><code>plex.playlists.m3u.preview</code>: Preview a new Plex playlist from a local M3U or M3U8 file.</summary>
+
+- **Arguments:** *`allow_missing`*, *`limit`*, *`name`*, *`offset`*, *`path`*, *`preview_id`*,
+  *`skipped_only`*. absolute `path`, optional `name` and `allow_missing` (false by default). For
+  another page use `preview_id`, `offset`, `limit` (1 to 100) and optional `skipped_only` (false by
+  default).
+- **Result:** lines in file order, matches, omissions, encoding and a one-hour confirmation ID when
+  ready.
+- **Safety:** keeps the first occurrence of each song. Stores a preview without changing Plex or any
+  file.
+- **Effect:** writes database; uses the network.
+- **Interfaces:** MCP `plex_playlists_m3u_preview` · HTTP `POST /v1/plex/playlists/m3u/preview` ·
+  terminal `automation call plex.playlists.m3u.preview`.
+
+</details>
+
+<a id="op-plex-playlists-m3u-execute"></a>
+<details>
+<summary><code>plex.playlists.m3u.execute</code>: Create the confirmed new Plex playlist from an M3U file.</summary>
+
+- **Arguments:** `confirmation_id`. the latest `confirmation_id`.
+- **Result:** verified song count and change ID, with `same_name` true if a second playlist took the
+  name during creation, or an interruption notice.
+- **Safety:** checks the file and free name, each page of up to 250 songs and the final order.
+- **Limits:** up to 10,000 distinct songs.
+- **Effect:** writes database; uses the network; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `plex_playlists_m3u_execute` · HTTP `POST /v1/plex/playlists/m3u/execute` ·
+  terminal `automation call plex.playlists.m3u.execute`.
+
+</details>
+
+<a id="op-plex-playlists-m3u-undo"></a>
+<details>
+<summary><code>plex.playlists.m3u.undo</code>: Undo a new Plex playlist from an M3U file.</summary>
+
+- **Arguments:** `change_id`, *`confirmation_id`*, *`mode`*. `change_id` from creation or its
+  interruption. For unfinished changes only, use `mode=preview_keep`, then confirm `mode=keep` with
+  its one-use `confirmation_id` to close without editing Plex.
+- **Result:** verified removal, notice of absence or closure.
+- **Safety:** removes only the unchanged playlist whose exact identity and order were recorded.
+  Leaves the playlist file and songs alone.
+- **Effect:** writes database; uses the network; an execute echoes its preview's `operation_id`.
+- **Interfaces:** MCP `plex_playlists_m3u_undo` · HTTP `POST /v1/plex/playlists/m3u/undo` · terminal
+  `automation call plex.playlists.m3u.undo`.
+
+</details>
+
 <a id="op-plex-playlists-recipes-preview"></a>
 <details>
 <summary><code>plex.playlists.recipes.preview</code>: Preview the full prior and proposed order of a playlist recipe.</summary>
@@ -1783,8 +1835,10 @@ copy; `lossy`: the best retained lossy copy; `same_class`) and the action: `repl
 <details>
 <summary><code>plex.playlists.recipes.undo</code>: Restore a playlist change by its receipt after verifying the current order.</summary>
 
-- **Arguments:** `change_id`. `change_id`.
-- **Result:** the restored order or verified removal of the created playlist.
+- **Arguments:** `change_id`, *`confirmation_id`*, *`mode`*. `change_id`. For unfinished Plex
+  changes only, use `mode=preview_keep`, then confirm `mode=keep` with its one-use `confirmation_id`
+  to close without editing Plex.
+- **Result:** restored order, verified removal, notice of absence or closure.
 - **Safety:** verifies the exact journaled Plex entries or playlist file before restoring.
 - **Effect:** writes media and database; uses the network; an execute echoes its preview's
   `operation_id`.

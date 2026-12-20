@@ -3008,6 +3008,32 @@ class DecodeVerifyFindingsRequest(BaseModel):
 CoverFactsSummaryFilter = Literal["all", "attention", "mixed", "small"]
 
 
+class ChangedFilesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    folder: str | None = None
+    speed: Literal["gentle", "normal", "fast"] = "gentle"
+    hours: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+
+class ChangedFilesPreviewRequest(ChangedFilesRequest):
+    use_filter: Literal["everything", "saved_since", "saved", "tags"] | None = None
+
+
+class ChangedFilesRunRequest(ChangedFilesRequest):
+    remember: bool = False
+    accept: str | None = None
+    selected: list[str] | None = Field(default=None, min_length=1, max_length=500)
+    give_up: bool = False
+
+
+class ChangedFilesResultsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    folder: str | None = None
+    limit: int = Field(default=100, ge=1, le=500)
+    after: str | None = None
+    outcome: str | None = None
+
+
 class IntegrityRecheckRequest(BaseModel):
     """``library.integrity_recheck.run`` (0.8.63): the files an older version of the integrity
     audit checked, audited again."""
@@ -3274,6 +3300,22 @@ class PlexRepeatUndoRequest(BaseModel):
     change_id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
+class M3uPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    path: str | None = None
+    name: str | None = None
+    allow_missing: bool = False
+    preview_id: str | None = None
+    skipped_only: bool = False
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=100, ge=1, le=100)
+
+
+class M3uExecuteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmation_id: str
+
+
 class PlexRecipeListRequest(BaseModel):
     limit: int = Field(default=100, ge=1, le=500)
     include_targets: bool = False
@@ -3293,7 +3335,10 @@ class PlexRecipeExecuteRequest(PlexRecipeRequest):
 
 
 class PlexRecipeUndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     change_id: str
+    mode: Literal["undo", "preview_keep", "keep"] = "undo"
+    confirmation_id: str | None = None
 
 
 class DuplicateRemovalPlaylistJournalRequest(BaseModel):
@@ -4711,6 +4756,24 @@ def create_api_app(
 
         return _refusals_as_400(
             lambda: service.invoke("library.decode_verify.findings", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/changed-files/preview", tags=["library"], dependencies=[secured])
+    def changed_files_preview(request: ChangedFilesPreviewRequest) -> dict[str, Any]:
+        return _refusals_as_400(
+            lambda: service.invoke("library.changed_files.preview", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/changed-files/run", tags=["library"], dependencies=[secured])
+    def changed_files_run(request: ChangedFilesRunRequest) -> dict[str, Any]:
+        return _refusals_as_400(
+            lambda: service.invoke("library.changed_files.run", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/changed-files/results", tags=["library"], dependencies=[secured])
+    def changed_files_results(request: ChangedFilesResultsRequest) -> dict[str, Any]:
+        return _refusals_as_400(
+            lambda: service.invoke("library.changed_files.results", _operation_arguments(request))
         )
 
     # 0.8.63: the files an older version of the integrity audit checked.
@@ -9231,6 +9294,27 @@ def create_api_app(
         """Read recent repeat verification and restoration receipts for this Plex server."""
         return _refusals_as_400(lambda: service.invoke("plex.playlists.repeats.history", {}))
 
+    @app.post("/v1/plex/playlists/m3u/preview", tags=["plex"], dependencies=[secured])
+    def plex_playlists_m3u_preview(request: M3uPreviewRequest) -> dict[str, Any]:
+        """Preview a new Plex playlist from an M3U file, or read another page."""
+        return _refusals_as_400(
+            lambda: service.invoke("plex.playlists.m3u.preview", _operation_arguments(request))
+        )
+
+    @app.post("/v1/plex/playlists/m3u/execute", tags=["plex"], dependencies=[secured])
+    def plex_playlists_m3u_execute(request: M3uExecuteRequest) -> dict[str, Any]:
+        """Create the confirmed new Plex playlist from an M3U file."""
+        return _refusals_as_400(
+            lambda: service.invoke("plex.playlists.m3u.execute", _operation_arguments(request))
+        )
+
+    @app.post("/v1/plex/playlists/m3u/undo", tags=["plex"], dependencies=[secured])
+    def plex_playlists_m3u_undo(request: PlexRecipeUndoRequest) -> dict[str, Any]:
+        """Undo an M3U creation or preview and confirm keeping an unfinished playlist."""
+        return _refusals_as_400(
+            lambda: service.invoke("plex.playlists.m3u.undo", _operation_arguments(request))
+        )
+
     @app.post("/v1/plex/playlists/recipes/list", tags=["plex"], dependencies=[secured])
     def plex_playlists_recipes_list(request: PlexRecipeListRequest) -> dict[str, Any]:
         """List saved playlist recipes and recent change receipts."""
@@ -9265,8 +9349,10 @@ def create_api_app(
 
     @app.post("/v1/plex/playlists/recipes/undo", tags=["plex"], dependencies=[secured])
     def plex_playlists_recipes_undo(request: PlexRecipeUndoRequest) -> dict[str, Any]:
-        """Restore a playlist change by its receipt after verifying the current order."""
-        return service.invoke("plex.playlists.recipes.undo", _operation_arguments(request))
+        """Undo a recipe or preview and confirm keeping an unfinished Plex playlist."""
+        return _refusals_as_400(
+            lambda: service.invoke("plex.playlists.recipes.undo", _operation_arguments(request))
+        )
 
     @app.post("/v1/plex/playlists/tags/read", tags=["plex"], dependencies=[secured])
     def plex_playlists_tags_read() -> dict[str, Any]:

@@ -8,7 +8,11 @@ from beatneat.application.activity_feed import (
     ActivityTrack,
     DecisionDescription,
     FieldChange,
+    InterruptedReviewDescription,
+    PictureSelectionDescription,
+    RepairCleanupDescription,
     ScanDescription,
+    TrimDescription,
     WorkflowDescription,
     WriteDescription,
 )
@@ -26,6 +30,15 @@ from beatneat.ui import review_messages as msg
 from beatneat.ui.activity_jobs import job_name
 from beatneat.ui.home_activity import _change_title
 
+_REVIEW_ACTIONS = {
+    "review.apply.execute": msg.ACTIVITY_WORKFLOW_APPLY,
+    "review.apply.bulk_execute": msg.RECOVERY_ROW_BULK,
+    "review.approve_all.confirmed": msg.RECOVERY_ROW_APPROVE,
+    "review.undo": msg.RECOVERY_ROW_UNDO_APPLY,
+    "review.bulk_undo": msg.RECOVERY_ROW_UNDO_BULK,
+    "review.stopped_batch_undo.execute": msg.RECOVERY_ROW_UNDO_STOPPED,
+    "artwork.undo": msg.RECOVERY_ROW_UNDO_COVER,
+}
 _SCANS = {
     "completed": msg.ACTIVITY_SCAN_COMPLETED,
     "running": msg.ACTIVITY_SCAN_RUNNING,
@@ -103,7 +116,47 @@ def entry_words(entry: ActivityEntry) -> tuple[str, str]:
             return _write(entry, facts)
         if isinstance(facts, WorkflowDescription):
             return _workflow(entry, facts)
+        if isinstance(facts, InterruptedReviewDescription):
+            action = _REVIEW_ACTIONS.get(facts.operation)
+            if action is not None:
+                status = (
+                    msg.RECOVERY_ROW_NOT_RUN if facts.before_write else msg.RECOVERY_ROW_INTERRUPTED
+                )
+                return status(operation=action()), entry.detail
+        if isinstance(facts, RepairCleanupDescription):
+            caption = msg.RECOVERY_ROW_RESTORED if facts.restored else msg.RECOVERY_ROW_REPAIRED
+            return caption(), entry.detail
+        if isinstance(facts, PictureSelectionDescription):
+            title = msg.RECOVERY_ROW_PICTURES(
+                saved=entry.count + facts.undone, n=len(entry.operation_ids)
+            )
+            if facts.undone:
+                title += " · " + msg.RECOVERY_ROW_UNDONE(n=facts.undone)
+            return title, entry.detail
+        if isinstance(facts, TrimDescription):
+            return _trim_title(len(entry.operation_ids), facts), entry.detail
     return entry.title, entry.detail
+
+
+def _trim_title(total: int, trim: TrimDescription) -> str:
+    # The row's track list can be truncated and its count is the number still undoable.
+    if trim.trimmed:
+        title = (
+            msg.RECOVERY_ROW_SOME(done=trim.trimmed, n=total)
+            if trim.trimmed < total
+            else msg.RECOVERY_ROW_TRIM(n=total)
+        )
+    elif trim.still_open:
+        title = msg.RECOVERY_ROW_PENDING(n=total)
+    elif trim.undone:
+        return msg.RECOVERY_ROW_UNDO_TRIM(n=trim.undone)
+    else:
+        return msg.RECOVERY_ROW_STOPPED(n=total)
+    if trim.undone:
+        title += " · " + msg.RECOVERY_ROW_UNDONE(n=trim.undone)
+    if trim.still_open and trim.trimmed:
+        title += " · " + msg.RECOVERY_ROW_OPEN(n=trim.still_open)
+    return title
 
 
 def _scan(entry: ActivityEntry, scan: ScanDescription) -> tuple[str, str]:

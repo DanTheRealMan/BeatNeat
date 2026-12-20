@@ -39,8 +39,9 @@ from beatneat.installer.flows import (
 )
 from beatneat.installer.layout import Manifest
 from beatneat.installer.logs import OperationLog
-from beatneat.installer.programs import DOWNLOAD_PAGES, PROGRAM_ROUTES, recorded_program_route
+from beatneat.installer.programs import DOWNLOAD_PAGES, recorded_program_route, route_text
 from beatneat.installer.progress import InstallControl
+from beatneat.installer.setup_labels import addon_title, pause_label, tool_title
 from beatneat.installer.setup_qt import (
     InstallWizard,
     button,
@@ -51,10 +52,11 @@ from beatneat.installer.setup_qt import (
 )
 from beatneat.installer.setup_wizard import NEVER_TOUCHED, InstallDraft, InstallSelection
 from beatneat.installer.terminal import plain_caps
-from beatneat.installer.tools import TOOLS_BY_NAME
 from beatneat.installer.transaction import TransactionResult
 from beatneat.installer.ui import Cancelled, Console, Toggle
+from beatneat.messages import current_catalog, using_catalog
 from beatneat.optional_addons import ADDONS_BY_KEY
+from beatneat.ui import review_messages as words
 
 _BUSY = {"running", "pause-requested", "paused", "stop-requested", "undoing", "finishing"}
 
@@ -101,8 +103,8 @@ class ProgressWindow(QDialog):
     def __init__(self, control: InstallControl, log: OperationLog, session: Session) -> None:
         super().__init__()
         self.setObjectName("setupWindow")
-        self.setWindowTitle("BeatNeat setup · Installing")
-        self.setAccessibleName("Setup progress")
+        self.setWindowTitle(words.INSTALLER_PROGRESS_TITLE())
+        self.setAccessibleName(words.INSTALLER_SETUP_PROGRESS())
         self.setMinimumSize(640, 440)
         self.resize(960, 640)
         self.control = control
@@ -134,7 +136,7 @@ class ProgressWindow(QDialog):
         check, right = surface(margins=16)
         right.addWidget(label("Steps", style="heading"))
         self._steps = label("")
-        self._steps.setAccessibleName("Setup steps")
+        self._steps.setAccessibleName(words.INSTALLER_STEPS())
         right.addWidget(self._steps)
         right.addStretch()
         self._log_button = button("Open the log")
@@ -152,9 +154,9 @@ class ProgressWindow(QDialog):
         body.addWidget(self._log_tail)
         column.addWidget(scroll, 1)
         footer = _footer(column)
-        self._pause = button("Pause", name="setupPause")
+        self._pause = button(words.HOME_PAUSE(), name="setupPause")
         self._pause.clicked.connect(self._toggle_pause)
-        self._stop = button("Stop and put back", name="setupStop")
+        self._stop = button(words.INSTALLER_STOP(), name="setupStop")
         self._stop.setProperty("dangerAction", True)
         self._stop.clicked.connect(self._stop_setup)
         footer.addWidget(self._pause)
@@ -211,8 +213,7 @@ class ProgressWindow(QDialog):
             detail = f"   {_elapsed(duration)}" if duration is not None else ""
             steps.append(f"{mark}  {name}{detail}")
         self._steps.setText("\n".join(steps))
-        pause = "Continue" if snapshot.state in {"pause-requested", "paused"} else "Pause"
-        self._pause.setText(f"{pause} download" if snapshot.downloading else pause)
+        self._pause.setText(pause_label(snapshot))
         enabled = snapshot.state in {"running", "pause-requested", "paused"}
         self._pause.setEnabled(enabled)
         self._stop.setEnabled(enabled)
@@ -240,7 +241,7 @@ class DoneWindow(QDialog):
     def __init__(self, session: Session, output: str, status: int, elapsed: float) -> None:
         super().__init__()
         self.setObjectName("setupWindow")
-        self.setWindowTitle("BeatNeat setup")
+        self.setWindowTitle(words.INSTALLER_TITLE())
         self.setMinimumSize(640, 440)
         self.resize(960, 640)
         self.start = "none"
@@ -283,7 +284,7 @@ class DoneWindow(QDialog):
                 for item in rows:
                     details.addWidget(label(item))
                 if ai_rows := session.results.get("ai_apps"):
-                    details.addWidget(label("AI apps", style="heading"))
+                    details.addWidget(label(words.INSTALLER_AI_APPS(), style="heading"))
                     for item in ai_rows:
                         details.addWidget(label(item, name="setupMuted" if item == TRY_IT else ""))
                 details.addWidget(label(acoustid_setup_advice()))
@@ -303,20 +304,20 @@ class DoneWindow(QDialog):
             body.addWidget(error, 1)
         column.addWidget(scroll, 1)
         actions = _footer(column)
-        close = button("Close")
+        close = button(words.CLOSE())
         close.clicked.connect(self.accept)
         actions.addWidget(close)
         fallback = session.results.get("program_fallback") if status != EXIT_OK else None
         if fallback:
             title, download_page = fallback
-            download = button(f"{title} download page")
+            download = button(words.INSTALLER_DOWNLOAD_PAGE(tool=title))
             download.setEnabled(session.env.sandbox is None)
             download.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(download_page)))
             actions.addWidget(download)
         for name in session.results.get("program_warnings", {}):
-            title = TOOLS_BY_NAME[name].title
+            title = tool_title(name)
             download_page = DOWNLOAD_PAGES[name]
-            download = button(f"{title} download page")
+            download = button(words.INSTALLER_DOWNLOAD_PAGE(tool=title))
             download.setEnabled(session.env.sandbox is None)
             download.clicked.connect(
                 lambda _checked=False, page=download_page: QDesktopServices.openUrl(QUrl(page))
@@ -327,7 +328,7 @@ class DoneWindow(QDialog):
             open_server.clicked.connect(lambda: self._start("server"))
             actions.addWidget(open_server)
         if installed and session.results.get("open_desktop", False):
-            open_app = button("Open BeatNeat")
+            open_app = button(words.INSTALLER_OPEN())
             open_app.setProperty("setupPrimary", True)
             open_app.clicked.connect(lambda: self._start("desktop"))
             actions.addWidget(open_app)
@@ -341,7 +342,7 @@ class ManageWindow(QDialog):
     def __init__(self, session: Session, manifest: Manifest) -> None:
         super().__init__()
         self.setObjectName("setupWindow")
-        self.setWindowTitle("Manage BeatNeat")
+        self.setWindowTitle(words.INSTALLER_MANAGE())
         self.setMinimumSize(640, 440)
         self.resize(960, 640)
         self.action = "quit"
@@ -354,20 +355,20 @@ class ManageWindow(QDialog):
         bar.addWidget(logs)
         column.addWidget(banner)
         scroll, body = scroll_page()
-        title = f"BeatNeat {current.version} is installed" if current else "Manage BeatNeat"
+        title = f"BeatNeat {current.version} is installed" if current else words.INSTALLER_MANAGE()
         body.addWidget(label(title, style="title"))
         body.addWidget(label(manifest.root, name="setupMuted"))
         if current:
             body.addWidget(label(f"Installed {current.installed_at}", name="setupMuted"))
         extras = (
             ", ".join(
-                ADDONS_BY_KEY[key].title
+                addon_title(key)
                 for key in (current.extras if current else [])
                 if key in ADDONS_BY_KEY
             )
             or "None installed"
         )
-        route = PROGRAM_ROUTES[recorded_program_route(manifest.options)][0]
+        route = route_text(recorded_program_route(manifest.options))[0]
         icon = manifest.startup and manifest.options.get("show_icon_at_sign_in")
         server = manifest.startup and manifest.options.get("start_server_at_sign_in", True)
         management = QGridLayout()
@@ -376,31 +377,41 @@ class ManageWindow(QDialog):
             (
                 (
                     "update",
-                    "Update",
+                    words.INSTALLER_UPDATE(),
                     "Checks the source and backs up the database before switching.",
-                    "Update…",
+                    words.INSTALLER_UPDATE_BUTTON(),
                 ),
-                ("modify", "Add or remove add-ons", f"Installed: {extras}", "Change…"),
-                ("programs", "Programs", f"Current route: {route}", "Change route…"),
+                (
+                    "modify",
+                    words.INSTALLER_MODIFY(),
+                    f"Installed: {extras}",
+                    words.COVERS_WRITE_CHANGE(),
+                ),
+                (
+                    "programs",
+                    words.INSTALLER_PROGRAMS(),
+                    words.INSTALLER_CURRENT_ROUTE_LINE(route=route),
+                    words.INSTALLER_CHANGE_ROUTE(),
+                ),
                 (
                     "shortcuts",
-                    "Shortcuts and sign-in start",
+                    words.INSTALLER_SHORTCUTS(),
                     f"Icon at sign-in: {'on' if icon else 'off'}. "
                     f"Server at sign-in: {'on' if server else 'off'}. "
                     f"AI apps are in BeatNeat's {LATER}.",
-                    "Change…",
+                    words.COVERS_WRITE_CHANGE(),
                 ),
                 (
                     "repair",
-                    "Repair",
+                    words.INSTALLER_REPAIR(),
                     "Checks the installation and offers to restore missing files.",
-                    "Repair…",
+                    words.TOOL_SERVER_REPAIR(),
                 ),
                 (
                     "rollback",
-                    "Roll back",
+                    words.INSTALLER_ROLLBACK(),
                     f"Previous version: {previous.version}" if previous else "No previous version",
-                    "Roll back…",
+                    words.INSTALLER_ROLLBACK_BUTTON(),
                 ),
             )
         ):
@@ -424,9 +435,9 @@ class ManageWindow(QDialog):
         column.addWidget(scroll, 1)
         footer = _footer(column)
         for key, title in (
-            ("uninstall", "Uninstall…"),
-            ("quit", "Close"),
-            ("open-desktop", "Open BeatNeat"),
+            ("uninstall", words.INSTALLER_UNINSTALL_BUTTON()),
+            ("quit", words.CLOSE()),
+            ("open-desktop", words.INSTALLER_OPEN()),
         ):
             if key == "open-desktop" and manifest.options.get("desktop") is False:
                 continue
@@ -473,7 +484,7 @@ class _GuiConsole(Console):
         self.buffer = io.StringIO()
         super().__init__(plain_caps(110, 35), out=self.buffer)
         self._calls = calls
-        self._heading = "BeatNeat setup"
+        self._heading = words.INSTALLER_TITLE()
 
     def screen(self, title: str, step: tuple[int, int] | None = None) -> None:
         self._heading = title
@@ -586,13 +597,13 @@ def run_graphical(app: QApplication, session: Session, operation: Callable[[], i
     session.control = control
     session.interactive = True
     session.offer_start = False
-    preparing = _window("BeatNeat setup")
+    preparing = _window(words.INSTALLER_TITLE())
     preparing.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
     preparing_column = _column(preparing)
     bar, _ = title_bar(__version__)
     preparing_column.addWidget(bar)
     scroll, body = scroll_page()
-    body.addWidget(label("Checking this computer…", style="title"))
+    body.addWidget(label(words.INSTALLER_CHECKING_BUSY(), style="title"))
     body.addWidget(label("Setup opens when this check is ready."))
     body.addStretch()
     preparing_column.addWidget(scroll, 1)
@@ -634,9 +645,12 @@ def run_graphical(app: QApplication, session: Session, operation: Callable[[], i
     session.management_menu = manage
     session.run_transaction = show_progress
 
+    catalog = current_catalog()
+
     def work() -> None:
         try:
-            result.put(operation())
+            with using_catalog(catalog):
+                result.put(operation())
         except Cancelled:
             result.put(EXIT_CANCELLED)
         except Exception as exc:

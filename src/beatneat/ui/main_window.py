@@ -708,6 +708,32 @@ class MainWindow(QMainWindow):
     _integrity_recheck_dialog: IntegrityRecheckDialog | None = None
     _integrity_recheck_page: ToolFormPage | None = None
 
+    _changed_files_page: ToolFormPage | None = None
+
+    def open_changed_files(self) -> None:
+        from beatneat.ui import review_messages as words
+        from beatneat.ui.changed_files_page import ChangedFilesPage
+        from beatneat.ui.tool_form_page import ToolFormPage
+
+        if self._changed_files_page is None:
+            form = ChangedFilesPage(
+                self._create_ui_automation_service,
+                server_factory=self.writer_lease_controller.connect_tool_server,
+                busy=lambda: (
+                    self.job_thread("scan") is not None or self._cover_facts_writes_running()
+                ),
+            )
+            self.register_tool_job(form.job.job)
+            self._changed_files_form = form
+            self._changed_files_page = ToolFormPage(
+                words.CHANGED_TITLE.text,
+                "audio-integrity",
+                form,
+                indicator=form.steps,
+                primary_buttons=(form.compare, form.remember),
+            )
+        self.tools_wiring.show_tool_form(self._changed_files_page)
+
     def integrity_recheck(self) -> IntegrityRecheck:
         """The window's check of outdated integrity verdicts (here while the window holds the
         writer, else on the automation server); the activity strip and Home show it with its
@@ -2343,6 +2369,8 @@ class MainWindow(QMainWindow):
         self._shutdown_cover_facts()
         # 0.8.63: so does a check of outdated integrity verdicts (paused, kept for Continue).
         self._shutdown_integrity_recheck()
+        if self._changed_files_page is not None:
+            self._changed_files_form.shutdown()
         # 0.8.33: the responsiveness monitor's watchdog stops with the window.
         monitor = getattr(self, "responsiveness_monitor", None)
         if monitor is not None:
@@ -2405,6 +2433,10 @@ class MainWindow(QMainWindow):
         root_layout.setSpacing(0)
         self.top_bar = TopBar(theme=self._user_settings.theme)
         self.top_bar.theme_requested.connect(self.navigation_controller.change_theme_from_top_bar)
+        self.top_bar.check_server_action.triggered.connect(
+            self.writer_lease_controller.check_writer_server
+        )
+        self.top_bar.writer_chip.clicked.connect(self.writer_lease_controller.explain_writer)
         self.top_bar.take_over_writing_requested.connect(
             self.writer_lease_controller.take_over_writing
         )

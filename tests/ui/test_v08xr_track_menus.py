@@ -562,7 +562,7 @@ def _assert_writes_disabled(menu: QMenu) -> int:
             assert not action.isEnabled(), action.objectName()
             assert action.toolTip() == (
                 "This window is read-only while another BeatNeat process writes. "
-                f"Take over writing to change {changes}."
+                "You can keep reading here. Try again when the other process finishes."
             ), action.objectName()
             checked += 1
             submenu = action.menu()

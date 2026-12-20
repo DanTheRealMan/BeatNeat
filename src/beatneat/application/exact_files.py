@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
+from beatneat.application import comparison_access
 from beatneat.application import filesystem_safety as safety
 from beatneat.application.mutation_plan import PathIdentity
 from beatneat.filesystem import no_replace
@@ -648,7 +649,7 @@ def replace(
     current_mtime: int | None = None,
 ) -> None:
     """Replace only this version. Supplied proofs stay open from the caller's final reads."""
-    with ExitStack() as stack:
+    with comparison_access.replacing(target), ExitStack() as stack:
         old = held_current or stack.enter_context(hold(target))
         new = held_stage or stack.enter_context(hold(staged))
         if (

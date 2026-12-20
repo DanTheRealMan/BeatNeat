@@ -186,7 +186,7 @@ def test_setup_leaves_no_database_steps_of_another_version() -> None:
     # Cancelled between the two, an update would leave a program that can't start.
     assert re.search(r"(?m)^AllowCancelDuringInstall=no$", script[: script.index("[Files]")])
     # The packaged steps are plain files there, and Alembic counts whatever it finds.
-    assert (root / "src/beatneat/db/migrations/versions/0189_folder_rest_events.py").is_file()
+    assert (root / "src/beatneat/db/migrations/versions/0191_file_comparisons.py").is_file()
 
 
 def test_pending_upgrade_offers_a_verified_backup_before_changing_schema(tmp_path: Path) -> None:

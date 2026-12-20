@@ -42,7 +42,7 @@ from PySide6.QtWidgets import QAbstractButton, QAbstractItemView, QWidget
 from beatneat.domain.pipeline import IdentificationState, ReviewState
 from beatneat.messages import Message, inline_field
 from beatneat.ui import review_messages as words
-from beatneat.ui.action_availability import read_only_reason, waits_for
+from beatneat.ui.action_availability import read_only_reason, server_read_only_reason, waits_for
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.track_context_menu import (
     Changes,
@@ -65,9 +65,7 @@ if TYPE_CHECKING:
     from beatneat.ui.track_server_runs import TrackServerRuns
     from beatneat.ui.window_jobs import WindowJob
 
-READ_ONLY_REASON: Final = read_only_reason(
-    "change files or records", holder="another BeatNeat process"
-)
+READ_ONLY_REASON: Final = read_only_reason("change files or records")
 RECOVERING_REASON: Final = words.LIBRARY_RECOVERING.text
 RECOVERY_FAILED_REASON: Final = words.LIBRARY_RECOVERY_FAILED.text
 SAFE_MODE_REASON: Final = words.LIBRARY_SAFE_MODE.text
@@ -293,7 +291,7 @@ class TrackMenuController(WindowController):
             if self._window.writer_lease_controller.tool_server_connected():
                 if count == 1:
                     return None
-                return "The server records one proposal per request. " + read_only_reason(
+                return "The server records one proposal per request. " + server_read_only_reason(
                     f"{verb} several together"
                 )
             return self.change_blocker(changes)
@@ -1271,7 +1269,7 @@ class TrackMenuController(WindowController):
                     text=words.LIBRARY_EMBED(),
                     changes="files",
                 ),
-                read_only_reason("write the chosen cover"),
+                server_read_only_reason("write the chosen cover"),
             ),
             self._review_rename_item(paths),
             self._server_item(

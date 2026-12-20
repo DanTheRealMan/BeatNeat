@@ -24,8 +24,16 @@ from beatneat.installer.programs import DOWNLOAD_PAGES, program_archive
 from beatneat.installer.sources import PreparedSource
 from beatneat.installer.system import SystemActions
 from beatneat.installer.tools import TOOLS, ToolSpec, find_tool
+from beatneat.ui import review_messages as words
 
-SETUP_STEPS: Final = ("Your music", "Programs", "Extras", "AI apps", "Review and install")
+STEP_LABELS: Final = (
+    words.INSTALLER_MUSIC,
+    words.INSTALLER_PROGRAMS,
+    words.INSTALLER_EXTRAS,
+    words.INSTALLER_AI_APPS,
+    words.INSTALLER_REVIEW_INSTALL,
+)
+SETUP_STEPS: Final = tuple(message.text for message in STEP_LABELS)
 NEVER_TOUCHED: Final = "Never touched: your music files and the recovery folder's contents."
 OPTIONAL_PROGRAMS: Final = (
     ("ollama", "Ollama", "Runs the Assistant on this computer."),

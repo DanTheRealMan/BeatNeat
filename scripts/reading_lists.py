@@ -35,8 +35,8 @@ PAGES = {
     "duplicates look recover": ("Duplikate", "Doublons", "Duplicados"),
     "activity undo": ("Aktivität", "Activité", "Actividad"),
     (
-        "tools decode decode_result effect integrity_recheck "
-        "playlists recipe recheck scope sync_dialog"
+        "tools decode decode_result effect integrity_recheck changed_files "
+        "m3u playlists recipe recheck scope sync_dialog"
     ): (
         "Werkzeuge",
         "Outils",
@@ -47,8 +47,8 @@ PAGES = {
         "Statistiques",
         "Estadísticas",
     ),
-    "claudeplay nameerror naming": ("Einstellungen", "Paramètres", "Ajustes"),
-    "setup": ("Einrichtung", "Installation", "Configuración inicial"),
+    "claudeplay nameerror naming settings": ("Einstellungen", "Paramètres", "Ajustes"),
+    "setup installer": ("Einrichtung", "Installation", "Configuración inicial"),
     "alerts dialog help nav tray": (
         "Menüs, Dialoge und Hilfe",
         "Menus, fenêtres et aide",

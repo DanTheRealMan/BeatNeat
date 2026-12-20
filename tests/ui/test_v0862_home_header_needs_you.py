@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
 from beatneat.application.recovery_attention import RecoveryAttention, RecoveryAttentionReport
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
+from beatneat.ui.action_availability import WriterOffer
 from beatneat.ui.appearance import apply_appearance
 from beatneat.ui.fonts import register_bundled_fonts
 from beatneat.ui.home_dashboard import StatusRow
@@ -53,7 +54,6 @@ from beatneat.ui.plex_sync_controller import REMOVAL_RESCAN_BANNER_KEY, SYNCHRON
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.shell_banners import BannerArea, BannerSpec
 from beatneat.ui.writer_lease_controller import SERVER_RESTART_FAILED_KEY
-from beatneat.ui.writer_takeover import TakeoverRoute
 
 BACKUP = StatusRow(
     "Database backup",
@@ -398,7 +398,7 @@ def _every_notice(window: MainWindow, calls: list[str]) -> dict[str, tuple[str, 
     """One notice of each kind the window shows; returns key -> its action buttons' words."""
 
     banners = window.banners
-    route = TakeoverRoute(None, True, "", "")
+    route = WriterOffer.TAKE_OVER
     window.take_over_writing = lambda: calls.append("take over")  # type: ignore[method-assign]
     banners.follow_writer(_Writer(), route)
     banners.cache_space(8.0, alert=True)

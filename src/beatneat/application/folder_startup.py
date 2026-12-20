@@ -14,8 +14,9 @@ if TYPE_CHECKING:
 # Both library questions need a start without a server. Takeover alone normally
 # restarts the server on close. Only the open desktop can verify and stop it.
 SERVER_STOP_STEPS = (
-    "1. Click Read-only in the top bar. Choose “Take over writing…” and then "
-    "“Wait until idle, then take over”.\n"
+    "1. Click Read-only in the top bar. Choose “Check the server” if offered. "
+    "If the server answers on this computer, choose “Take over writing…” and then "
+    "“Wait until idle, then take over”. Otherwise, stop the server where it runs.\n"
     "2. Once you can save changes, open Settings > Automation > Automation access > Advanced. "
     "Set “After a take-over, on close” to “Leave it stopped”. If you changed it, "
     "review the changes and click Save.\n"

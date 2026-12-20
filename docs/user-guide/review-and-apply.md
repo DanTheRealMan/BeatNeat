@@ -1,4 +1,5 @@
 # Review and apply
+<!-- help:review.intro -->
 
 **[User guide](../user-guide.md)** · Previous: [Identification and research](identification-and-research.md) · Next: [Full Auto and batch processing](full-auto.md)
 
@@ -49,6 +50,7 @@ flowchart LR
 > repaired first or skipped: see [Damaged files at Apply](#damaged-files-at-apply).
 
 ## Reading a proposal
+<!-- help:review.reading-a-proposal -->
 
 Review is filled only from persisted candidate and evidence dossiers. Select a proposal to inspect
 the current and proposed values, the provider source, the retrieval time, supporting and conflicting
@@ -116,6 +118,7 @@ writes them to TCON, TCOM, the producer role of TIPL/IPLS, and TPUB.
   **Rock**, **Traditional Folk Music** becomes **Folk** and **Country Music** becomes **Country**.
 
 ## The Review queue
+<!-- help:review.the-review-queue -->
 
 Review is a workbench. From left to right: the filters, the proposal list, and the selected
 proposal with its decisions. The approved changes wait in one amber bar at the bottom.
@@ -260,6 +263,7 @@ The filename check recognizes verified artist aliases and file names written as 
 or `Album - Track number - Title` when these agree with the proposal.
 
 ## Review an album
+<!-- help:review.review-an-album -->
 
 Turn on **Album mode in Review** in **Settings > Identification and research > Review**.
 Select one Review track and choose **More > Review as album…**, or select several and choose
@@ -287,6 +291,7 @@ have separate reviews.
   retention setting. Undo needs all of the verified backups.
 
 ## Working in Review while a batch runs
+<!-- help:review.working-in-review-while-a-batch-runs -->
 
 Review stays open while processing continues. Decisions, cover-art research and Apply stay
 available for every track except the exact file being read at that moment; that row explains its
@@ -306,6 +311,7 @@ missing; it stays an artwork task. Rows with neither metadata nor artwork work s
 instead of Ready.
 
 ## Keep current choices
+<!-- help:review.keep-current-choices -->
 
 The field table shows **Keep**, **Now** and **Proposed**, from left to right: each field's
 **Keep** box sits just before its current value. **Keep** preserves the current value and leaves
@@ -398,6 +404,7 @@ a restart.
   cover or their album changes, also after a restart. Each still needs your approval.
 
 ### Approve as is
+<!-- help:review.approve-as-is -->
 
 When a proposal changes nothing (no tag, no file name or folder, no cover), the Approve button
 reads **Approve as is**. It records that the file is right as it is:
@@ -426,6 +433,7 @@ change you keep back with its **Keep** box is approved as is too.
   controls.
 
 ## Why this proposal
+<!-- help:review.why-this-proposal -->
 
 **Why this proposal** is part of the Proposal card, under its header, and starts collapsed. It
 shows the same confidence as the proposal header when space allows. Click the title or the
@@ -472,6 +480,7 @@ the same area, read from their stored explanation. Terminal, HTTP API and MCP ca
 account with `review.why.get` (see [automation](../automation.md)).
 
 ### Check Wikidata release
+<!-- help:review.check-wikidata-release -->
 
 In **Why this proposal**, choose **Check Wikidata release** if the proposal has an album title
 and performer and lacks an attached MusicBrainz release or release group. One exact match shows
@@ -485,6 +494,7 @@ available for an eligible selected proposal. Use the window with write access to
 in the provider cache. [What the lookup sends](../providers.md#wikidata-release-evidence).
 
 ## Deciding and applying
+<!-- help:review.deciding-and-applying -->
 
 **Decide fast and apply in batches.** Approve the proposals you agree with. The changes
 wait in the amber bar at the bottom of Review until you apply them together. By default,
@@ -730,6 +740,7 @@ a fresh decision first.
   the refresh.
 
 ## Approve Values: your own values
+<!-- help:review.approve-values-your-own-values -->
 
 Choose **Edit proposal values…** from the Approve menu or **More**, or press `C` for one
 selected track. The Proposed cells become editable with the chosen release's values and your
@@ -754,11 +765,13 @@ approval without researching it again. Activity lists it as **Approved values** 
   numbers with an album change.
 
 ## Disc and track numbers in Approve Values
+<!-- help:review.disc-and-track-numbers-in-approve-values -->
 
 **Approve Values** (`review.approve_values`) accepts disc and track numbers without a new album,
 and Apply writes them.
 
 ## Approving values without research
+<!-- help:review.approving-values-without-research -->
 
 **Settings > Tags and names > Values you enter > Approve values without research** (`approve_values_without_research`, on):
 You can enter and approve your own values for a track that was never identified. How a reviewer's own values are
@@ -768,6 +781,7 @@ written (as given, and whether they may clear a field) is set in Settings > Tags
 <a id="reviewer-decisions-0771"></a>
 
 ## Reviewer decisions
+<!-- help:review.reviewer-decisions -->
 
 A reviewer decision records what you decided about a track so that it holds: it belongs to the track
 (a rename or move does not lose it), survives new research and leads Full Auto. Automation clients
@@ -819,12 +833,13 @@ Decisions**) lists every decision in the list's place; **← Proposals** goes ba
   values) and makes the fitting candidate and values decisions the tracks' approvals. With decisions
   selected it reconciles their tracks; otherwise every track with an open decision.
 
-What Full Auto does with a stale decision's track follows **Settings > Automation > Full Auto > Stale decisions**:
+What Full Auto does with a stale decision's track follows **Settings > Automation > Full Auto > Advanced > Stale decisions**:
 by default the track takes Full Auto's ordinary route and the decision is reported stale. The other
 choices flag the track for attention or hold it until you revoke the decision or record
 a new one. A held track can still get its reviewed cover as described above.
 
 ## What Apply writes
+<!-- help:review.what-apply-writes -->
 
 If a file's size or modification time changes after approval, **Apply** checks that
 the song is still the recording you approved. A cover change, rename or repair in
@@ -976,6 +991,7 @@ also apply to the CLI, API and MCP.
   recovery](activity-undo-and-recovery.md).
 
 ## Classical works and movements
+<!-- help:review.classical-works-and-movements -->
 
 Turn on **Settings > Tags and names > Composers and classical > Classical work tags** to include work,
 movement name and movement number in manual Apply. When the approved recording has one numbered
@@ -988,6 +1004,7 @@ support MP3, MP2, M4A/MP4, FLAC, Ogg Vorbis, Ogg Opus and APE. Full Auto preserv
 classical tags.
 
 ## Applying many files at once
+<!-- help:review.applying-many-files-at-once -->
 
 The apply bar, and **More > Apply the selected changes…** with several approved rows selected, use
 Bulk Apply. It checks the source files in the background, normally asks once, and writes
@@ -1021,6 +1038,7 @@ together if at least two remain. If only one remains, apply it on its own.
   was left out and continues putting back the other files.
 
 ## Damaged files at Apply
+<!-- help:review.damaged-files-at-apply -->
 
 **Settings > Backups and recovery > Writes > When an approved file is damaged** decides what Apply
 does with an approved file whose integrity audit found damage. It covers every way Review writes:
@@ -1113,6 +1131,7 @@ never runs the FLAC repair. Approve All and approvals of several rows still leav
 for a one-row decision.
 
 ## Artist images
+<!-- help:review.artist-images -->
 
 Choose **Artist images** in Review's Covers drawer or in the context menu of one Library track.
 The gallery uses the track's exact MusicBrainz album artist ID. Image tiles show the source,
@@ -1144,6 +1163,7 @@ in Covers settings; those images are then shown for discovery only. Images with 
 restriction on reuse remain available for discovery only.
 
 ## Embedding artwork
+<!-- help:review.embedding-artwork -->
 
 Apply and Approve and apply now embed the selected cover only while **Settings > Covers and art > Writing covers > Embedding**
 (**Embed approved edition-correct artwork**, `embed_artwork`) is on. It is off by default.
@@ -1197,6 +1217,7 @@ first is not required.
 <a id="write-a-cover-only"></a>
 
 ## Write a cover
+<!-- help:review.write-a-cover -->
 
 Use **Tools > Write a cover**, or open it with selected tracks in Library, Review or Albums.
 It audits the selection and fills in reviewed covers when available. **Back** returns to the
@@ -1243,6 +1264,7 @@ folder (Settings > Backups and recovery) the preview is refused. The automation 
 the album must still be available for verification.
 
 ## Look up lyrics
+<!-- help:review.look-up-lyrics -->
 
 Turn on **Lyrics lookup** under **Settings → Identification and research → Research → Advanced** and enable
 online provider lookups. Select one track in **Review** and choose **Look up lyrics** from
@@ -1263,6 +1285,7 @@ and Undo reverses both changes. Rename can carry the file when the track moves.
 evidence](../providers.md#reviewed-lyrics-from-lrclib).
 
 ### Look up an album or the Library
+<!-- help:review.look-up-an-album-or-the-library -->
 
 Open **Library > More > Lyrics…**. Choose **Album** and enter the album title and album artist
 as they appear in the Library, or choose **Entire Library**. When an album has no album-artist tag,
@@ -1283,6 +1306,7 @@ to see the current matches. **Undo batch…** or the batch's Undo in **Activity 
 the checked originals and removes the synced lyrics files created by that batch.
 
 ## Renaming files and the naming patterns
+<!-- help:review.renaming-files-and-the-naming-patterns -->
 
 **Settings > Tags and names** offers nine ready-made patterns, a custom template, or **Keep current
 path and filename (tags/artwork only)**:
@@ -1328,6 +1352,7 @@ path and filename (tags/artwork only)**:
   you need to make a choice.
 
 ### Your own pattern
+<!-- help:review.your-own-pattern -->
 
 Choose **Custom template**, or press a button under **Parts of a pattern**. The button starts from the
 pattern you see and adds the part at the cursor.
@@ -1342,7 +1367,7 @@ pattern you see and adds the part at the cursor.
 | `{disc_track}` | Disc and track number together, such as `01-03` |
 | `{track}` | The track number alone; in the file name only |
 | `{disc}` | The disc number alone; in the file name only |
-| `{genre}` | The genre, when all songs of the album have the same one |
+| `{genre}` | The genre found by research. If none was found, songs with a genre must agree. |
 | `{first_letter}` | The first letter of the album artist, without "The"; numbers and signs give `0-9`. A folder has one only when all songs of the album give the same |
 
 - **Text between `<` and `>` is left out when a part in it has no value.** `{album}< ({year})>` gives
@@ -1352,6 +1377,7 @@ pattern you see and adds the part at the cursor.
   extension. A pattern that does not work can't be saved; the message says what to change.
 
 ### One album, one folder
+<!-- help:review.one-album-one-folder -->
 
 With a pattern that holds the year, the genre or the first letter, all songs of an album get the same
 one, so they share a folder. Songs that would share a folder without these three parts share one with
@@ -1361,7 +1387,8 @@ them, and other songs do not join them.
   quarters of its dated songs carry; one or two dated songs must agree. When they differ, the preview of
   Rename and of Apply says so: "11 of 12 songs say 1973." Otherwise the album gets no year, as on many
   compilations. No tag changes.
-- **The genre** is the one research found, or the one all its songs carry.
+- **The genre** is the one research found for the album. If research found none, BeatNeat uses
+  the genre the songs agree on. Songs without a genre do not count.
 - **The first letter** of a folder is the one all album artists of the album share. In a file name each
   song has the letter of its own album artist.
 - **Songs you apply later** join the folder their album already has, even when their year differs.
@@ -1377,9 +1404,10 @@ them, and other songs do not join them.
   so.
 - **Two albums whose names look alike** don't get one folder through a year. When songs of an album
   titled "Coastlines (1969)" are approved, applied or in that folder, the album "Coastlines" of 1969 gets
-  the folder `Coastlines`, and the preview says why. A folder the album is in already stays its own,
-  unless more songs of the other album come into it. When a Rename makes the other album leave the
-  folder with that name, rename the first one again to give it the year.
+  the folder `Coastlines`, and the preview says why. A folder named for the album alone stays its
+  own. The album keeps a folder with a year unless songs from other albums outnumber its own there.
+  Other songs count only if your pattern puts them there. When a Rename moves the other album out,
+  rename the first one again to give it the year.
 - **A pattern without the album in its folders,** such as `<{year}/>{artist}/{title}.mp3`, files each
   album by its own year, so one artist has songs in several year folders. All songs of one album get the
   same year, also those by a guest in another artist's folder.
@@ -1414,6 +1442,7 @@ each song by itself, as before: none of these rules apply, and songs in a disc f
 album's folder.
 
 ### Scans, logs and playlists
+<!-- help:review.scans-logs-and-playlists -->
 
 When all songs of an album get one new folder, the files that came with the album move along: scans, logs,
 cue sheets, booklets and playlists. The empty old folder then goes. Rename, Apply, Bulk Apply and Full
@@ -1484,6 +1513,7 @@ get new file names, the preview says so: programs that read it won't find these 
 Songs that wait for Navidrome to read their tags move later, and the other files then stay.
 
 ### Long names and taken names
+<!-- help:review.long-names-and-taken-names -->
 
 **Long values.** A value too long for a Windows path, such as a 90-word album title, never blocks a
 write. Fields the pattern does not use are ignored, and a used field is shortened at a word break in
@@ -1667,8 +1697,9 @@ as **Playlists to catch up**:
   folder have finished since, even when its record of playlists is lost and made again.
 - A playlist already on the list keeps every old place it still names when a later check finds
   another one.
-- **Preview…** shows every entry that would change. **Apply** there keeps a verified copy of each
-  playlist in the recovery folder, changes it, and records one line in Activity.
+- **Preview…** shows every entry that would change. The **Catch up** button shows the count,
+  for example **Catch up 1 playlist** or **Catch up 2 playlists**. Choose it to keep a verified
+  copy of each playlist in the recovery folder, update the playlists and record one line in Activity.
 - Each playlist changes only the entries it is listed for. A line you chose to leave stays, even
   when another listed playlist names the same place. The preview shares one limit on how much
   it reads and how many playlists it changes.
@@ -1676,7 +1707,7 @@ as **Playlists to catch up**:
   server is writing to the library, it says so and changes nothing.
 - If another window or the automation server takes over writing while a catch-up or **Undo**
   runs, it stops before the next file and says so. Run it again from the window that writes now.
-- Preview and Apply follow Safe Mode and the other write safeguards. The playlists are read and
+- Preview and Catch up follow Safe Mode and the other write safeguards. The playlists are read and
   written in the background.
 - **Undo** on that Activity line puts each playlist back from its copy. It refuses, and changes
   nothing, when a playlist was saved again after the catch-up (even with the same contents, and
@@ -1726,6 +1757,7 @@ and Full Auto report it the same way. In a tranche job, **Taken file names**
 [Plan a tranche, then run it](full-auto.md#plan-a-tranche-then-run-it)).
 
 ## Long file names and unreadable tag frames
+<!-- help:review.long-file-names-and-unreadable-tag-frames -->
 
 Every write first copies the file beside itself under a hidden working name, then swaps it in.
 Working names stay within the file system's limits; a NAS refuses a name longer than 255 bytes,
@@ -1743,6 +1775,7 @@ and a name full of characters such as ’ or ⁄ counts three bytes for each.
   written back exactly as it was.
 
 ## Tag history and writes that would lose data
+<!-- help:review.tag-history-and-writes-that-would-lose-data -->
 
 - **Settings > Backups and recovery > Backups and Undo > Tag history** is on by default.
   When BeatNeat can read the old tags, it keeps a compact record of them with the change.
@@ -1765,6 +1798,7 @@ and a name full of characters such as ’ or ⁄ counts three bytes for each.
     comment's only copy.
 
 ## Credits and comment frames that earlier writes changed
+<!-- help:review.credits-and-comment-frames-that-earlier-writes-changed -->
 
 Two Library tools repair files that an earlier write changed in ways the current writes no longer
 do. Both check the files first, write only the repaired values with verified backups, and
@@ -1837,6 +1871,7 @@ The terminal, the HTTP API and MCP have the same operations: `library.credits.au
 (see [Automation](../automation.md)).
 
 ## MusicBrainz release ids in written files
+<!-- help:review.musicbrainz-release-ids-in-written-files -->
 
 Files tagged by MusicBrainz Picard and other taggers carry the MusicBrainz release they came from:
 the release and release-group ids, the release track, the album artist, the release type, status
@@ -1877,6 +1912,7 @@ it starts with the selected track's folder in its folder box.
 See also [How BeatNeat works](../business-logic.md) and [Automation](../automation.md).
 
 ## Damaged sources (manual review)
+<!-- help:review.damaged-sources-manual-review -->
 
 BeatNeat marks a file **Damaged (manual review)** when the audio check finds damage
 to the file itself. An incomplete last MP3 frame or a wrong MP3 duration header alone
@@ -1946,6 +1982,7 @@ the audio itself or a backup, then scan and audit it again. The row leaves Damag
 new audit passes or is only repairable.
 
 ## Review in a browser
+<!-- help:review.review-in-a-browser -->
 
 You can read Review, and if you choose decide it, in a web browser on the computer that runs the
 automation server, for example on a second screen.
@@ -1982,6 +2019,7 @@ With **Allow Review decisions**:
   so: read the updated proposal and decide again.
 
 ### Apply approved tracks from the browser
+<!-- help:review.apply-approved-tracks-from-the-browser -->
 
 Turn on **Apply files from browser Review** in Settings while **Allow Review decisions** is
 selected. Open a new session from the BeatNeat desktop while the local automation server
@@ -2034,6 +2072,7 @@ names below your Library folder unless **Show full paths** is on, and shows cove
 the files themselves when **Show cover thumbnails** is on.
 
 ## Format conversion
+<!-- help:review.format-conversion -->
 
 Open **Format conversion** from Tools or Library.
 
@@ -2087,6 +2126,7 @@ The WAV and Shorten preset uses the same playlist review. Full Auto leaves those
 until you review their playlist entries in Format conversion.
 
 ### Make FLAC copies of two WAV tracks
+<!-- help:review.make-flac-copies-of-two-wav-tracks -->
 
 Set a managed recovery folder in **Settings > Backups and recovery** before starting.
 
@@ -2107,6 +2147,7 @@ Set a managed recovery folder in **Settings > Backups and recovery** before star
 </picture>
 
 ### Convert WAV and SHN files to FLAC
+<!-- help:review.convert-wav-and-shn-files-to-flac -->
 
 Choose **WAV and SHN to FLAC preset** to use the established WAV and Shorten conversion policy.
 Its Settings options control whether the preset runs, whether originals go to recovery and which

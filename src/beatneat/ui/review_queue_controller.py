@@ -61,6 +61,7 @@ from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.playlist_source_filters import PlaylistReviewScope
 from beatneat.domain.scope import ScanRoot
 from beatneat.domain.source_damage import classify_source_integrity
+from beatneat.ui import review_messages as words
 from beatneat.ui.damaged_sources_panel import DamagedSourceRow
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.navigation_map import Workspace
@@ -71,7 +72,6 @@ from beatneat.ui.review_facets import (
     ReviewQuery,
     bits_at,
     counts_for,
-    describe_facets,
     query_bits,
     sources_of,
     totals_for,
@@ -90,6 +90,7 @@ from beatneat.ui.review_items import (
     review_item_requires_user_action,
     skipped_with_approved_text,
 )
+from beatneat.ui.review_labels import displayed_facets
 from beatneat.ui.review_proposal_rows import ReviewProposalRows
 from beatneat.ui.review_queue_index import (
     CELL_KEYS,
@@ -958,7 +959,7 @@ class ReviewQueueController(WindowController):
         self._facet_filters = valid_facets(keys)
         page = self._window.review_page
         page.review_filters_rail.set_active(self._facet_filters)
-        page.review_filter_chip_row.set_filters(describe_facets(self._facet_filters))
+        page.review_filter_chip_row.set_filters(displayed_facets(self._facet_filters))
         if page.review_queue_tabs.currentIndex() != 0:
             page.show_proposals_list()
         self.show_review_filter_change()
@@ -973,9 +974,9 @@ class ReviewQueueController(WindowController):
         """The Confidence column's word: as Why this proposal says it."""
 
         return (
-            "Confident"
+            words.CONFIDENT()
             if fraction * 100 + 1e-9 >= self.confidence_threshold_percent()
-            else ("Needs review")
+            else words.NEEDS_REVIEW()
         )
 
     def _review_filter_spec(self) -> _ReviewFilter:
@@ -2983,7 +2984,10 @@ class ReviewQueueController(WindowController):
         self._shown_damaged_rows = rows
         self._window.review_page.damaged_sources_panel.set_rows(rows)
         self._window.review_page.review_queue_tabs.setTabText(
-            1, f"Damaged sources ({len(rows):,})" if rows else "Damaged sources"
+            1,
+            f"{words.QUEUE_DAMAGED_SOURCES()} ({len(rows):,})"
+            if rows
+            else words.QUEUE_DAMAGED_SOURCES(),
         )
         # 0.8.58: the rail's Other lists count them.
         self._window.review_page.review_filters_rail.set_list_count("damaged", len(rows))

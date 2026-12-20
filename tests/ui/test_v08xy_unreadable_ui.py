@@ -20,12 +20,13 @@ from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.writer_lease import LeaseHolder
 from beatneat.ui import unreadable_files_dialog as dialog_module
 from beatneat.ui.about_dialog import AboutDialog
+from beatneat.ui.action_availability import WriterOffer
 from beatneat.ui.help_panel import HelpPanel
 from beatneat.ui.home_health import HomeHealthPanel
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.unreadable_files_dialog import UnreadableFilesDialog
 from beatneat.ui.unreadable_flow import removal_confirmation, row_words
-from beatneat.ui.writer_takeover import API_SERVER_KIND, TakeoverRoute
+from beatneat.ui.writer_takeover import API_SERVER_KIND
 
 
 def _window(qtbot: Any, tmp_path: Path) -> MainWindow:
@@ -277,7 +278,7 @@ def test_the_read_only_banner_says_who_writes_and_folds_the_refusals(
     try:
         record = LeaseHolder(API_SERVER_KIND, 4242, f"{socket.gethostname()}:4242:abcd1234")
         writer = _Writer(holder=record.describe(), holder_record=record)
-        route = TakeoverRoute(record, True, "Take over", "")
+        route = WriterOffer.TAKE_OVER
         banners = window.banners
         banners.follow_writer(writer, route)
         banner = banners.banner("writer")
@@ -306,7 +307,7 @@ def test_the_read_only_banner_says_who_writes_and_folds_the_refusals(
         another = LeaseHolder(API_SERVER_KIND, 7, "elsewhere:7:token")
         writer.state = "read_only"
         writer.holder_record = another
-        banners.follow_writer(writer, TakeoverRoute(another, False, "", "Not here."))
+        banners.follow_writer(writer, WriterOffer.SERVER)
         elsewhere = banners.banner("writer")
         assert elsewhere is not None
         assert (

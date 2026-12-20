@@ -44,7 +44,7 @@ import html
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Final, Literal
 
@@ -64,7 +64,6 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.metadata_comparison import (
-    DIFFERENCE_LABELS,
     describe_difference,
     difference_runs,
 )
@@ -73,17 +72,22 @@ from beatneat.application.why_rules import RULES_BY_ID
 from beatneat.domain.genre_values import split_genre_values
 from beatneat.domain.identification import ReviewQueueItem
 from beatneat.domain.pipeline import ReviewState
-from beatneat.domain.source_damage import DAMAGED_SOURCE_BADGE
 from beatneat.domain.why import WhyDocument, WhyMeter, WhyReviewReason, WhySegment
+from beatneat.messages import Message, inline_field, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.design_system import GlyphLabel
 from beatneat.ui.help_panel import KeyHint
 from beatneat.ui.help_topics import KeyHintSpec
 from beatneat.ui.review_comparison_label import highlighted_difference
 from beatneat.ui.review_confidence import review_confidence
 from beatneat.ui.review_items import review_damage_lines, review_values_differ
+from beatneat.ui.review_labels import difference_label, facet_label
 from beatneat.ui.review_removals import removal_summary, removed
 from beatneat.ui.review_why_panel import WhyMeterBar, review_why_extras
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.why_reasons import display_reason
+from beatneat.ui.why_values import display_meter
+from beatneat.ui.why_verdict import display_verdict
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
 if TYPE_CHECKING:
@@ -109,26 +113,19 @@ MAX_DAMAGE_LINES: Final = 2
 # Whys remembered by candidate id (a hover of a row seen before shows at once).
 CACHE_SIZE: Final = 512
 # The pill's words, by state.
-STATE_WORDS: Final[dict[str, str]] = {
-    "review": "Needs review",
-    "ready": "Ready",
-    "approved": "Approved",
-    "applied": "Applied",
-    "kept": "Kept as is",
+_STATES: Final = {
+    "review": words.NEEDS_REVIEW,
+    "ready": words.LIBRARY_BADGE_READY,
+    "approved": words.LIBRARY_BADGE_APPROVED,
+    "applied": words.LIBRARY_BADGE_APPLIED,
+    "kept": words.WHY_KEPT,
 }
-DAMAGE_OPENING: Final = f"{DAMAGED_SOURCE_BADGE} · retained for manual review"
-FOOTER_DETAILS: Final = "Details below ·"
-FOOTER_EVIDENCE: Final = "evidence"
-SINGLE_ROW_HINT: Final = "Hover one row alone, or select one, to see its proposal."
-# The labels of the values a card can show as changes.
-_CHANGE_LABELS: Final[dict[str, str]] = {
-    "title": "Title",
-    "artist": "Artist",
-    "album": "Album",
-    "date": "Date",
-    "names": "Album artist",
-    "genre": "Genre",
-}
+STATE_WORDS: Final = {key: message.text for key, message in _STATES.items()}
+
+
+def _change_label(name: str) -> str:
+    key = "album_artist" if name == "names" else name
+    return facet_label(f"change:{key}", REVIEW_FIELD_LABELS[key])
 
 
 # -- what the card says (no widgets) ---------------------------------------------------------
@@ -145,7 +142,7 @@ class HoverChange:
 
     @property
     def difference_label(self) -> str:
-        return "" if self.kept else DIFFERENCE_LABELS[describe_difference(self.old, self.new)]
+        return "" if self.kept else difference_label(describe_difference(self.old, self.new))
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,7 +174,7 @@ class HoverCardContent:
 
     @property
     def state_word(self) -> str:
-        return STATE_WORDS.get(self.state, STATE_WORDS["review"])
+        return _STATES.get(self.state, words.NEEDS_REVIEW)()
 
     @property
     def verdict_text(self) -> str:
@@ -185,17 +182,17 @@ class HoverCardContent:
 
     @property
     def check_title(self) -> str:
-        return "Listen before approving" if self.listen else "Check before approving"
+        return words.WHY_LISTEN() if self.listen else words.WHY_CHECK()
 
     @property
     def more_text(self) -> str:
-        return f"and {self.more_checks:,} more in Why this proposal" if self.more_checks else ""
+        return words.QUEUE_CHECK_MORE(n=self.more_checks) if self.more_checks else ""
 
     @property
     def rules_text(self) -> str:
         if not self.rules_checked:
             return ""
-        return f"{self.rules_checked:,} rule{'' if self.rules_checked == 1 else 's'} checked"
+        return words.QUEUE_CHECKED(n=self.rules_checked)
 
     def texts(self) -> list[str]:
         """Every string the card shows, in order (the guard tests check them all)."""
@@ -207,7 +204,7 @@ class HoverCardContent:
         for change in self.changes:
             lines.append(change.label)
             if change.kept:
-                lines.extend((change.new, "already right"))
+                lines.extend((change.new, words.QUEUE_CORRECT()))
             else:
                 lines.extend(
                     value for value in (change.old, change.new, change.difference_label) if value
@@ -219,7 +216,7 @@ class HoverCardContent:
         lines.extend(source.text for source in self.sources)
         if self.rules_text:
             lines.append(self.rules_text)
-        lines.extend((FOOTER_DETAILS, "E", FOOTER_EVIDENCE))
+        lines.extend((words.QUEUE_DETAILS(), "E", inline_field(words.DETAIL_HEADING())))
         return [line for line in lines if line]
 
 
@@ -272,9 +269,7 @@ def hover_changes(item: ReviewQueueItem, document: WhyDocument) -> tuple[HoverCh
                 ("artist", item.current_artist, item.proposed_artist),
             ):
                 if song_after and not _same(song_before, song_after):
-                    changes.append(
-                        HoverChange(_CHANGE_LABELS[key], song_after, song_before or None)
-                    )
+                    changes.append(HoverChange(_change_label(key), song_after, song_before or None))
             continue
         if step.field not in values or step.field in item.cleared_fields:
             continue
@@ -282,20 +277,20 @@ def hover_changes(item: ReviewQueueItem, document: WhyDocument) -> tuple[HoverCh
         if new is None and step.changed and step.field != "genre":
             new = step.value
         if new and not _same(old, new):
-            changes.append(HoverChange(_CHANGE_LABELS[step.field], new, old or None))
+            changes.append(HoverChange(_change_label(step.field), new, old or None))
         elif step.field == "album":
-            changes.append(HoverChange(_CHANGE_LABELS["album"], step.value, kept=True))
+            changes.append(HoverChange(_change_label("album"), step.value, kept=True))
     # A manual approval can remove fields absent from the recorded explanation.
     if item.cleared_fields:
         changes.extend(
-            HoverChange(REVIEW_FIELD_LABELS[name], removed(), before)
+            HoverChange(_change_label(name), removed(), before)
             for name, before, _ in review_field_pairs(item)
             if name in item.cleared_fields
         )
     for label, old, new in (
-        ("Composer", item.current_composer, item.proposed_composer),
-        ("Producer", item.current_producer, item.proposed_producer),
-        ("Publisher", item.current_publisher, item.proposed_publisher),
+        (words.FIELD_COMPOSER(), item.current_composer, item.proposed_composer),
+        (words.FIELD_PRODUCER(), item.current_producer, item.proposed_producer),
+        (words.FIELD_PUBLISHER(), item.current_publisher, item.proposed_publisher),
     ):
         if new and not _same(old, new):
             changes.append(HoverChange(label, new, old or None))
@@ -344,18 +339,16 @@ def hover_sources(document: WhyDocument) -> tuple[HoverSourceCount, ...]:
     agree = sum(1 for source in document.sources if source.verdict in {"agrees", "leads"})
     disagree = sum(1 for source in document.sources if source.verdict == "disagrees")
     used = sum(1 for source in document.sources if source.verdict == "used")
-    groups: tuple[tuple[Literal["agree", "disagree", "used"], int, str, str], ...] = (
-        ("agree", agree, "agrees", "agree"),
-        ("disagree", disagree, "disagrees", "disagree"),
-        ("used", used, "used", "used"),
+    groups: tuple[tuple[Literal["agree", "disagree", "used"], int, Message, Message], ...] = (
+        ("agree", agree, words.QUEUE_AGREE, words.QUEUE_AGREE),
+        ("disagree", disagree, words.QUEUE_DISAGREE, words.QUEUE_ALSO_DISAGREE),
+        ("used", used, words.QUEUE_USED, words.QUEUE_ALSO_USED),
     )
     counts: list[HoverSourceCount] = []
-    for verdict, count, singular, plural in groups:
-        if not count:
-            continue
-        noun = "" if counts else (" source" if count == 1 else " sources")
-        word = singular if count == 1 else plural
-        counts.append(HoverSourceCount(verdict, count, f"{count:,}{noun} {word}"))
+    for verdict, count, first, later in groups:
+        if count:
+            message = later if counts else first
+            counts.append(HoverSourceCount(verdict, count, message(n=count)))
     return tuple(counts)
 
 
@@ -366,12 +359,24 @@ def hover_card_content(
 
     state = hover_state(item, document)
     reasons = hover_reasons(item, document, state)
+    if viewing_draft() and document.origin == "recorded":
+        reasons = tuple(
+            display_reason(reason) if reason in document.review.reasons else reason
+            for reason in reasons
+        )
+        if document.wording:
+            document = replace(
+                document,
+                verdict=display_verdict(document),
+                song_match=display_meter(document.song_match, document.wording),
+                album_choice=display_meter(document.album_choice, document.wording),
+            )
     damage: tuple[str, ...] = ()
     if item.damaged_source:
         findings = review_damage_lines(item)
-        damage = (DAMAGE_OPENING, *(f"• {line}" for line in findings[:MAX_DAMAGE_LINES]))
+        damage = (words.QUEUE_DAMAGE(), *(f"• {line}" for line in findings[:MAX_DAMAGE_LINES]))
         if len(findings) > MAX_DAMAGE_LINES:
-            damage += (f"and {len(findings) - MAX_DAMAGE_LINES:,} more findings",)
+            damage += (words.QUEUE_FINDINGS(n=len(findings) - MAX_DAMAGE_LINES),)
     return HoverCardContent(
         state=state,
         file_name=_file_name(item.path),
@@ -394,9 +399,12 @@ def hover_short_text(item: ReviewQueueItem, document: WhyDocument | None) -> str
 
     lines = [item.path]
     if item.damaged_source:
-        lines.append(DAMAGE_OPENING)
+        lines.append(words.QUEUE_DAMAGE())
     if document is not None and document.verdict_text:
-        lines.append(document.verdict_text)
+        if viewing_draft() and document.origin == "recorded" and document.wording:
+            lines.append("".join(part.text for part in display_verdict(document)))
+        else:
+            lines.append(document.verdict_text)
     if item.cleared_fields:
         lines.append(removal_summary(item.cleared_fields))
     return "\n".join(lines)
@@ -423,23 +431,23 @@ def selection_summary(
         if item.damaged_source:
             damaged += 1
     parts: list[str] = []
-    for state, singular, plural in (
-        ("review", "needs review", "need review"),
-        ("ready", "is ready", "are ready"),
-        ("approved", "approved", "approved"),
-        ("applied", "applied", "applied"),
-        ("kept", "kept as is", "kept as is"),
+    for state, message in (
+        ("review", words.QUEUE_NEEDS_COUNT),
+        ("ready", words.QUEUE_READY_COUNT),
+        ("approved", words.QUEUE_APPROVED_COUNT),
+        ("applied", words.QUEUE_APPLIED_COUNT),
+        ("kept", words.QUEUE_KEPT_COUNT),
     ):
         count = counts.get(state, 0)
         if count:
-            parts.append(f"{count:,} {singular if count == 1 else plural}")
+            parts.append(message(n=count))
         if state == "review" and listen:
             # The listens qualify the rows that wait for a decision ("3 need review · 1 asks
             # for a listen").
-            parts.append(f"{listen:,} ask{'s' if listen == 1 else ''} for a listen")
+            parts.append(words.QUEUE_LISTEN_COUNT(n=listen))
     lines = [" · ".join(parts)]
     if damaged:
-        lines.append(f"{damaged:,} damaged source{'' if damaged == 1 else 's'}")
+        lines.append(words.QUEUE_DAMAGE_COUNT(n=damaged))
     return tuple(line for line in lines if line)
 
 
@@ -565,7 +573,7 @@ class ReviewHoverCard(QFrame):
         pill = _label(word, "reviewHoverPill", wrap=False)
         pill.setProperty("pillState", state)
         pill.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-        pill.setAccessibleName(f"State: {word}")
+        pill.setAccessibleName(words.WHY_STATE(word=word))
         row.addWidget(pill)
         self.file_label = _label("", "reviewHoverFile", wrap=False)
         self.file_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -596,15 +604,17 @@ class ReviewHoverCard(QFrame):
             column.setSpacing(4)
             top = QHBoxLayout()
             top.setSpacing(8)
-            top.addWidget(_label(meter.label, "reviewHoverMeterLabel", wrap=False), 1)
+            labels = {"Song match": words.WHY_MATCH, "Album choice": words.WHY_ALBUM}
+            label = labels[meter.label]() if meter.label in labels else meter.label
+            top.addWidget(_label(label, "reviewHoverMeterLabel", wrap=False), 1)
             top.addWidget(_label(meter.value, "reviewHoverMeterValue", wrap=False))
             column.addLayout(top)
             bar = WhyMeterBar()
             bar.set_percent(meter.percent)
-            bar.setAccessibleName(f"{meter.label}: {meter.value}")
+            bar.setAccessibleName(f"{label}: {meter.value}")
             column.addWidget(bar)
             column.addWidget(_label(meter.word, "reviewHoverMeterWord", wrap=False))
-            box.setAccessibleName(f"{meter.label}: {meter.value}, {meter.word}")
+            box.setAccessibleName(f"{label}: {meter.value}, {meter.word}")
             row.addWidget(box, 1)
         return holder
 
@@ -628,19 +638,20 @@ class ReviewHoverCard(QFrame):
                 new = _label("", "reviewHoverNew", wrap=False)
                 self._elide(new, change.new, value_width - 110)
                 flow.addWidget(new)
-                kept = GlyphLabel("✓", "already right", gap=4)
+                kept = GlyphLabel("✓", words.QUEUE_CORRECT(), gap=4)
                 kept.setObjectName("reviewHoverKept")
                 kept.setFocusPolicy(Qt.FocusPolicy.NoFocus)
                 flow.addWidget(kept)
-                spoken = f"{change.label}: {change.new}, already right"
+                spoken = f"{change.label}: {change.new}, {words.QUEUE_CORRECT()}"
             else:
                 old = _label("", "reviewHoverOld", wrap=False)
-                self._elide(old, change.old or "empty", value_width)
+                before_text = change.old or words.QUEUE_EMPTY()
+                self._elide(old, before_text, value_width)
                 flow.addWidget(old)
                 arrow = GlyphLabel("→")
                 arrow.setObjectName("reviewHoverArrow")
                 arrow.setFixedWidth(14)
-                arrow.setAccessibleName("becomes")
+                arrow.setAccessibleName(words.QUEUE_BECOMES())
                 flow.addWidget(arrow)
                 new = _label("", "reviewHoverNew", wrap=False)
                 self._elide(new, change.new, value_width)
@@ -650,7 +661,7 @@ class ReviewHoverCard(QFrame):
                         label.setTextFormat(Qt.TextFormat.RichText)
                         label.setText(highlighted_difference(runs))
                 flow.addWidget(new)
-                spoken = f"{change.label}: {change.old or 'empty'} becomes {change.new}"
+                spoken = f"{change.label}: {before_text} {words.QUEUE_BECOMES()} {change.new}"
                 if change.difference_label:
                     style = _label(change.difference_label, "reviewHoverDifference", wrap=False)
                     flow.addWidget(style)
@@ -671,7 +682,7 @@ class ReviewHoverCard(QFrame):
         mark = GlyphLabel("!")
         mark.setObjectName("reviewHoverCheckMark")
         mark.setFixedSize(16, 16)
-        mark.setAccessibleName("Attention")
+        mark.setAccessibleName(words.WHY_ATTENTION())
         title_row.addWidget(mark, 0, Qt.AlignmentFlag.AlignVCenter)
         title_row.addWidget(_label(content.check_title, "reviewHoverCheckTitle", wrap=False), 1)
         column.addLayout(title_row)
@@ -701,13 +712,15 @@ class ReviewHoverCard(QFrame):
         row = QHBoxLayout(details)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
-        row.addWidget(_label(FOOTER_DETAILS, "reviewHoverDetailsText", wrap=False))
-        key = KeyHint(KeyHintSpec(("E",), "Open the full evidence"))
+        row.addWidget(_label(words.QUEUE_DETAILS(), "reviewHoverDetailsText", wrap=False))
+        key = KeyHint(KeyHintSpec(("E",), words.WHY_OPEN()))
         key.setObjectName("reviewHoverEvidenceKey")
         key.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         row.addWidget(key)
-        row.addWidget(_label(FOOTER_EVIDENCE, "reviewHoverDetailsText", wrap=False))
-        details.setAccessibleName("Details below; press E for the evidence")
+        row.addWidget(
+            _label(inline_field(words.DETAIL_HEADING()), "reviewHoverDetailsText", wrap=False)
+        )
+        details.setAccessibleName(words.QUEUE_DETAILS_KEY())
         self.footer_layout.addWidget(details)
         self.footer.show()
 
@@ -761,11 +774,11 @@ class ReviewHoverCard(QFrame):
         self.content = None
         self.summary_lines = tuple(lines)
         _clear_layout(self.body_layout)
-        word = f"{count:,} selected"
+        word = words.LIBRARY_SELECTED(n=count)
         self.body_layout.addWidget(self._header(word, "selection", ""))
         for line in lines:
             self.body_layout.addWidget(_label(line, "reviewHoverSummary"))
-        self.body_layout.addWidget(_label(SINGLE_ROW_HINT, "reviewHoverMore"))
+        self.body_layout.addWidget(_label(words.QUEUE_HOVER_ONE(), "reviewHoverMore"))
         _clear_layout(self.footer_layout)
         self.footer.hide()
         self.setAccessibleDescription(f"{word}: {' '.join(lines)}")

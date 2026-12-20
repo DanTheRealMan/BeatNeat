@@ -1284,12 +1284,7 @@ class ReviewerDecisionsView(QWidget):
         if documentation_button is not None:
             heading.addWidget(documentation_button())
         layout.addLayout(heading)
-        guidance = QLabel(
-            "Decisions you recorded for tracks: they follow renames, survive new research and "
-            "lead Full Auto. A stale decision no longer fits the track and holds it until you "
-            "revoke it or record a new one; a decision that no longer fits is listed with the "
-            "stale ones before a reconcile records it. Nothing here writes a file."
-        )
+        guidance = QLabel(f"{words.STANDING_GUIDANCE()} {words.STANDING_STALE_ROUTE()}")
         guidance.setObjectName("reviewDecisionsGuidance")
         guidance.setWordWrap(True)
         layout.addWidget(guidance)
@@ -1729,19 +1724,15 @@ class ReviewerDecisionsView(QWidget):
             return
         selected = self.selected_items()
         paths = sorted({str(item.get("path")) for item in selected if item.get("path")})
-        scope = (
-            f"the {plural(len(paths), 'track')} of the selected decisions"
+        question = (
+            words.STANDING_RECONCILE_SELECTED(tracks=words.HOME_TRACK_COUNT(n=len(paths)))
             if paths
-            else "every track with an open decision (at most 500)"
+            else words.STANDING_RECONCILE_ALL()
         )
         text = (
-            f"Reconcile {scope}?\n\nA decision that no longer fits (the audio or the kept tags "
-            "changed, research no longer offers the chosen release, the written values are "
-            "gone) is recorded stale and holds its track. A fitting candidate or values "
-            "decision becomes the track's manual Review approval on its current research. No "
-            "file is written."
+            f"{question}\n\n{words.STANDING_RECONCILE_EFFECT()}\n\n{words.STANDING_STALE_ROUTE()}"
         )
-        if not self._confirm(self, "Reconcile decisions", text):
+        if not self._confirm(self, words.STANDING_RECONCILE_TITLE(), text):
             self.status_label.setText("Reconcile cancelled · nothing changed")
             return
 

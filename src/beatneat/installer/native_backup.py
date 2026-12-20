@@ -16,7 +16,7 @@ from beatneat.platform_paths import AppPaths, DataFolderStartupError
 @cache
 def packaged_revision() -> str:
     """Keep normal launches cheap. The installer tests compare this with Alembic."""
-    return "0189_folder_rest_events"
+    return "0191_file_comparisons"
 
 
 def _prompt(destination: Path) -> str:
@@ -35,8 +35,7 @@ def _prompt(destination: Path) -> str:
 
 
 OPEN_DESKTOP = (
-    "BeatNeat was updated and has to upgrade your library. Open BeatNeat first: it offers a "
-    "backup before the upgrade. After that the server can start again."
+    "Open BeatNeat first. It offers a backup before upgrading your library. Then start the server."
 )
 _BUSY = frozenset({5, 6})  # SQLITE_BUSY and SQLITE_LOCKED
 

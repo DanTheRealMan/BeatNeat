@@ -155,6 +155,11 @@ def _still_read_only(state: _ReadOnly) -> None:
     assert state.attempted == []  # and nothing tried to write the database
 
 
+def test_waiting_for_save_does_not_assume_a_reachable_server() -> None:
+    assert "Take over writing" not in WAITS_FOR_SAVE
+    assert "Save" in WAITS_FOR_SAVE and "can write" in WAITS_FOR_SAVE
+
+
 def test_a_read_only_window_stores_and_clears_keys_without_taking_over_writing(
     qtbot: Any, read_only: _ReadOnly, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -200,7 +205,8 @@ def test_a_reference_the_key_needs_is_saved_through_the_automation_server(
 ) -> None:
     window = read_only.window
     lease_controller = window.writer_lease_controller
-    holder = object()
+    holder = read_only.writer.holder_record
+    assert holder is not None
     server = _Server([])
     monkeypatch.setattr(lease_controller, "tool_server_holder", lambda: holder)
     monkeypatch.setattr(

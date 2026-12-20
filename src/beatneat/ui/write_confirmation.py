@@ -114,6 +114,7 @@ from beatneat.ui.apply_summary_view import (
     fill_change_table,
     fit_table_height,
 )
+from beatneat.ui.filename_path_table import fill_paths
 from beatneat.ui.help_panel import KeyHint
 from beatneat.ui.help_topics import KeyHintSpec
 from beatneat.ui.image_decode import decode_image
@@ -299,6 +300,10 @@ class WriteConfirmationSpec:
     details_problem: str = ""
     # A file replacement compares two pictures. Neither is a selectable cover candidate.
     picture_comparison: tuple[CoverPicture, CoverPicture] | None = None
+    # None for other confirmations. Rename and Undo compare paths and show notes below.
+    filename_notes: tuple[str, ...] | None = None
+    # List every omission in an open, scrollable panel for a creation with no before/after rows.
+    show_details: bool = False
 
     @property
     def button_label(self) -> str:
@@ -377,8 +382,10 @@ class WriteConfirmationSpec:
                 for choice in cover.ordered()
             )
             parts.append(section(f"{cover.title}: {cover.cover.caption}", lines))
-        if self.rows or not self.cover_sections:
+        if self.rows or not (self.cover_sections or self.show_details):
             parts.append(section(words.EXACT(), changes))
+        if self.filename_notes:
+            parts.extend(self.filename_notes)
         if self.unchanged:
             parts.append(section(words.SAME(), self.unchanged))
         parts.append(
@@ -415,7 +422,17 @@ def spec_from_legacy(spec: WriteDialogSpec) -> WriteConfirmationSpec:
     becomes a table row, any other line a row of its own."""
 
     rows = []
-    for change in spec.changes:
+    notes = None
+    if spec.filename_paths:
+        count = len(spec.filename_paths)
+        rows = [
+            ChangeRow("", "", before, after, tooltip=description)
+            for (before, after), description in zip(
+                spec.filename_paths, spec.changes[:count], strict=True
+            )
+        ]
+        notes = spec.changes[count:]
+    for change in () if spec.filename_paths else spec.changes:
         match = _LEGACY_CHANGE.match(change)
         if match is None:
             rows.append(ChangeRow("", "", None, change))
@@ -435,6 +452,7 @@ def spec_from_legacy(spec: WriteDialogSpec) -> WriteConfirmationSpec:
         scope=spec.scope,
         rows=tuple(rows),
         steps=spec.sequence,
+        filename_notes=notes,
         confirm_label=spec.confirm_label,
         unchanged=spec.unchanged,
         reversibility=spec.reversibility,
@@ -550,12 +568,33 @@ def _label(text: str, object_name: str, type_style: str | None = None) -> QLabel
     return label
 
 
+def _show_filename_notes(parent: QWidget, notes: tuple[str, ...]) -> None:
+    """The full list scrolls independently of the confirmation and its buttons."""
+    view = QDialog(parent)
+    view.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    view.setObjectName("allFilenameNotes")
+    view.setWindowTitle(words.DIALOG_FILENAME_NOTES())
+    layout = QVBoxLayout(view)
+    text = QPlainTextEdit(view)
+    text.setReadOnly(True)
+    text.setAccessibleName(view.windowTitle())
+    text.setPlainText("\n".join(notes))
+    layout.addWidget(text)
+    close = QPushButton(words.DIALOG_FILENAME_NOTES_CLOSE(), view)
+    close.setMinimumHeight(24)
+    close.clicked.connect(view.reject)
+    layout.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
+    view.resize(min(660, parent.window().width()), min(460, parent.window().height()))
+    view.open()
+
+
 class _ChangeTable(QTableWidget):
     """The change table: its columns share the width until the user drags one. 0.8.65: the
     shown page's rows follow a change of width (a narrower After wraps onto more lines), as when
     a page is filled."""
 
     _SHARES: Final[dict[int, tuple[float, ...]]] = {
+        2: (0.5,),
         4: (0.3, 0.16, 0.27),
         3: (0.22, 0.39),
     }
@@ -584,7 +623,15 @@ class _ChangeTable(QTableWidget):
         the height calculation of a page being filled (``fill_change_table``)."""
 
         self.resizeRowsToContents()
-        fit_table_height(self)
+        if self.columnCount() == 2:
+            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            self.setMinimumHeight(
+                self.horizontalHeader().height()
+                + sum(self.rowHeight(i) for i in range(min(3, self.rowCount())))
+                + 4
+            )
+        else:
+            fit_table_height(self)
 
     def fit_columns(self) -> None:
         """Share the width: Track, Field and Now by proportion, After takes the rest.
@@ -609,7 +656,7 @@ class _ChangeTable(QTableWidget):
         )
         shares = self._SHARES.get(self.columnCount(), ())
         widths = [width * share for share in shares]
-        if field < len(widths):
+        if self.columnCount() != 2 and field < len(widths):
             extra = max(0.0, min(needed, width * 0.4) - widths[field])
             others = [column for column in range(len(widths)) if column != field]
             given = sum(shares[column] for column in others)
@@ -709,14 +756,14 @@ class WriteConfirmationPanel(QFrame):
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(12)
         self.title_label = _label(spec.title, "writeConfirmationTitle", "title")
-        self.title_label.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        header.addWidget(self.title_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        # A wrapping label's size hint can be much narrower than a single line.
+        # Give it the space left by the fixed chip and the estimate before it wraps.
+        header.addWidget(self.title_label, 1, Qt.AlignmentFlag.AlignVCenter)
         self.chip = _label(spec.eyebrow, "writeConfirmationChip")
         self.chip.setWordWrap(False)
         self.chip.setProperty("confirmKind", spec.kind)
         self.chip.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         header.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignVCenter)
-        header.addStretch(1)
         self.estimate_box = QWidget()
         self.estimate_box.setObjectName("writeConfirmationEstimate")
         estimate = QVBoxLayout(self.estimate_box)
@@ -888,7 +935,7 @@ class WriteConfirmationPanel(QFrame):
             self.show_all_button = button
             self._toggles.addWidget(button)
         outer.addLayout(self._toggles)
-        outer.addLayout(self._list_box)
+        outer.addLayout(self._list_box, int(spec.filename_notes is not None))
         if self.mode == "single":
             self.care_list = CareList()
         # 0.8.17: the covers the user pre-reviews, with a checkbox per track.
@@ -916,12 +963,49 @@ class WriteConfirmationPanel(QFrame):
             self.cover_review = self._build_cover_review(spec.cover_sections)
             outer.addWidget(self.cover_review, 3)
             outer.addWidget(self.tie_pending_label)
+        elif spec.filename_notes is not None:
+            self._list_box.addWidget(self.table, 1)
+            fill_paths(
+                self.table,
+                tuple((row.before or "", row.after or "", row.tooltip) for row in spec.rows),
+            )
+            self.table.fit_columns()
+            self.table.refit_rows()
+            if spec.filename_notes:
+                lines = spec.filename_notes
+                notes = _label("\n".join(lines[:4]), "filenameChangeNotes", "body")
+                notes.setTextInteractionFlags(
+                    Qt.TextInteractionFlag.TextSelectableByMouse
+                    | Qt.TextInteractionFlag.TextSelectableByKeyboard
+                )
+                self._list_box.addWidget(notes)
+                if len(lines) > 4:
+                    show_notes = QPushButton(
+                        words.DIALOG_FILENAME_NOTES_SHOW(count=len(lines)), self
+                    )
+                    show_notes.setObjectName("showFilenameNotes")
+                    show_notes.setMinimumHeight(24)
+                    show_notes.setAutoDefault(False)
+                    show_notes.clicked.connect(lambda: _show_filename_notes(self, lines))
+                    self._list_box.addWidget(show_notes, 0, Qt.AlignmentFlag.AlignLeft)
+        elif spec.show_details and not spec.rows:
+            self.table.setParent(self)
+            self.table.hide()
         else:
             self._start_summary()
 
         self.more_button: QToolButton | None = None
         self.extra_details: QPlainTextEdit | None = None
-        if spec.extra_details:
+        if spec.show_details and spec.extra_details:
+            self.extra_details = QPlainTextEdit(self)
+            self.extra_details.setAccessibleName(spec.extra_details_name)
+            self.extra_details.setReadOnly(True)
+            self.extra_details.setPlainText(spec.extra_details)
+            line_height = self.extra_details.fontMetrics().lineSpacing()
+            line_count = self.extra_details.blockCount()
+            self.extra_details.setMaximumHeight(min(200, (line_count + 1) * line_height + 16))
+            outer.addWidget(self.extra_details)
+        elif spec.extra_details:
             self.more_button = QToolButton(self)
             self.more_button.setText(words.DIALOG_MORE())
             self.more_button.setAccessibleName(
@@ -984,7 +1068,7 @@ class WriteConfirmationPanel(QFrame):
         self.steps_label.hide()
         outer.addWidget(self.steps_label)
         self.steps_toggle.toggled.connect(self._show_steps)
-        if scroll_body:
+        if scroll_body and spec.filename_notes is None:
             # 0.8.65: extra height goes below the content, never above the title.
             outer.addStretch(1)
 

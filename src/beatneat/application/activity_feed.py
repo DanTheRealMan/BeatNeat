@@ -329,6 +329,29 @@ class WorkflowDescription:
 
 
 @dataclass(frozen=True, slots=True)
+class InterruptedReviewDescription:
+    operation: str
+    before_write: bool
+
+
+@dataclass(frozen=True, slots=True)
+class PictureSelectionDescription:
+    undone: int
+
+
+@dataclass(frozen=True, slots=True)
+class RepairCleanupDescription:
+    restored: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TrimDescription:
+    trimmed: int
+    undone: int
+    still_open: int
+
+
+@dataclass(frozen=True, slots=True)
 class ActivityTrack:
     """One track a row touched: its title and what was done to it."""
 
@@ -405,7 +428,15 @@ class ActivityEntry:
     batch_undo_operation_id: str | None = None
     batch_undo_blocked: str | None = None
     description: (
-        ScanDescription | DecisionDescription | WriteDescription | WorkflowDescription | None
+        ScanDescription
+        | DecisionDescription
+        | WriteDescription
+        | WorkflowDescription
+        | InterruptedReviewDescription
+        | PictureSelectionDescription
+        | RepairCleanupDescription
+        | TrimDescription
+        | None
     ) = field(default=None, compare=False)
 
     @property
@@ -1346,6 +1377,7 @@ def _picture_selection(group: str, files: list[PlexNfoEvent]) -> ActivityEntry:
         count=saved,
         writes_files=bool(saved or undone),
         source="album_cover_group",
+        description=PictureSelectionDescription(undone),
         search_text="Kodi "
         + " ".join(f"{track.title} {track.path}" for track in tracks).casefold(),
         undo_operation=TOOL_UNDO_OPERATIONS["album_cover_group"] if saved else None,
@@ -3066,6 +3098,7 @@ def _workflow_entries(
                 journal="workflow",
                 operation_ids=(run.run_id,),
                 source="review",
+                description=InterruptedReviewDescription(run.operation, run.before_write),
             )
         )
     stopped_messages = {batch.message for batch in stopped_batches}
@@ -3636,6 +3669,7 @@ def _tool_entries(
                 operation_ids=(str(repair["operation_id"]),),
                 writes_files=state != "rolled_back",
                 source="audio_repair",
+                description=RepairCleanupDescription(undone) if waiting else None,
                 search_text=" ".join(_folder_words(path)).casefold(),
                 undo_operation=TOOL_UNDO_OPERATIONS["audio_repair"] if undoable else None,
                 undo_operation_id=str(repair["operation_id"]) if undoable else None,
@@ -3908,6 +3942,7 @@ def _trim_run_entry(run: TrimRun, songs: Sequence[TrimmedSong]) -> ActivityEntry
         journal="lossless_audio_repair",
         operation_ids=tuple(song.entry_id for song in songs),
         count=undoable or back or len(songs),
+        description=TrimDescription(trimmed, back, still_open),
         writes_files=bool(trimmed or back),
         source="lossless_audio_repair",
         search_text=" ".join(

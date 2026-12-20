@@ -104,7 +104,7 @@ NAMING_PARTS: Final[tuple[NamingPart, ...]] = (
     NamingPart(
         "genre",
         "Genre",
-        "The genre, when all songs of the album have the same one.",
+        "The genre found by research. If none was found, songs with a genre must agree.",
         "< [{genre}]>",
         optional=True,
         album_value=True,

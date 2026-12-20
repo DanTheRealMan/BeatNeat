@@ -6,22 +6,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final
 
-PROGRAM_ROUTES: Final = {
-    "auto": (
-        "Automatic",
-        "Use the copy found or a supported version from the system package manager. "
-        "Review a verified archive before setup downloads it.",
-    ),
-    "package-manager-only": (
-        "Package manager only",
-        "Use the copy found or install through the system package manager.",
-    ),
-    "link-only": (
-        "Link only",
-        "Use a copy you already have, point at a copy or open the download page.",
-    ),
+from beatneat.ui import review_messages as words
+
+_ROUTE_LABELS: Final = {
+    "auto": (words.INSTALLER_AUTO, words.INSTALLER_AUTO_INFO),
+    "package-manager-only": (words.INSTALLER_PACKAGE_ONLY, words.INSTALLER_PACKAGE_INFO),
+    "link-only": (words.INSTALLER_LINK_ONLY, words.INSTALLER_LINK_INFO),
 }
-PROGRAM_ROUTE_INFO: Final = "How setup obtains external programs. Automatic is the default."
+# Scripted choices and saved manifests use stable route keys in every language.
+PROGRAM_ROUTES: Final = {
+    key: (label.text, detail.text) for key, (label, detail) in _ROUTE_LABELS.items()
+}
+PROGRAM_ROUTE_INFO: Final = words.INSTALLER_ROUTE_INFO.text
 DOWNLOAD_PAGES: Final = {
     "ffmpeg": "https://ffmpeg.org/download.html",
     "fpcalc": "https://acoustid.org/chromaprint",
@@ -30,6 +26,15 @@ DOWNLOAD_PAGES: Final = {
     "claude": "https://code.claude.com/docs/en/setup",
     "musicbrainz": "https://musicbrainz.org/doc/MusicBrainz_Server/Setup",
 }
+
+
+def route_text(key: str) -> tuple[str, str]:
+    title, description = _ROUTE_LABELS[key]
+    return title(), description()
+
+
+def route_choices() -> list[tuple[str, str, str]]:
+    return [(key, *route_text(key)) for key in PROGRAM_ROUTES]
 
 
 def recorded_program_route(options: Mapping[str, object]) -> str:

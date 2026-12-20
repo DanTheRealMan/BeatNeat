@@ -12,7 +12,7 @@ from beatneat.domain.assistant import provider_label
 from beatneat.installation_guard import INSTALLATION_CHANGED_MESSAGE
 from beatneat.messages import load_catalog, using_catalog
 from beatneat.providers.local_ai import LocalModel, LocalProgram
-from beatneat.ui.action_availability import read_only_reason
+from beatneat.ui import review_messages as words
 from beatneat.ui.appearance import appearance_stylesheet
 from beatneat.ui.first_run import (
     FirstRunCallbacks,
@@ -204,7 +204,15 @@ def test_existing_local_assistant_keeps_its_identity_and_choice(qtbot: Any, tag:
 
 
 @pytest.mark.parametrize(
-    "problem", [INSTALLATION_CHANGED_MESSAGE, read_only_reason("connect your AcoustID account")]
+    "problem",
+    [
+        INSTALLATION_CHANGED_MESSAGE,
+        words.SETUP_SERVER_WRITING.text,
+        words.SETUP_SERVER_WAIT.text,
+        words.SETUP_HELPER_WRITING.text,
+        words.SETUP_WINDOW_WRITING.text,
+        words.SETUP_PROCESS_WRITING.text,
+    ],
 )
 def test_account_refusals_survive_translation(qtbot: Any, problem: str) -> None:
     with using_catalog(load_catalog("fr")):

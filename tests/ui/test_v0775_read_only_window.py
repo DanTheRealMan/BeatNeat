@@ -207,7 +207,13 @@ def test_a_read_only_window_opens_and_browses_without_attempting_a_write(
         # Read-only is a fact, not a warning: neutral, with a padlock (amber marks writes).
         assert chip.property("tone") == "neutral"
         assert chip.has_lock() and not chip.icon().isNull()
-        assert "automation API server" in chip.toolTip()
+        # The lease identifies a local server, but it has not answered a status check.
+        assert chip.toolTip() == (
+            "This window is read-only while the automation server writes. "
+            "Check the server or keep reading here."
+        )
+        assert window.top_bar.check_server_action.isVisible()
+        assert not window.top_bar.take_over_writing_action.isVisible()
         # The window's own engine refuses a write before it runs.
         with pytest.raises(WriterLeaseUnavailableError), window._session_factory() as session:
             UserSettingsRepository(session).save(UserSettings(scan_batch_size=111))

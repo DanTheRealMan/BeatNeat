@@ -31,6 +31,7 @@ _SEPARATE = {
     "cover_facts",
     "look_alikes",
     "integrity_recheck",
+    "changed_files",
     "decode_verify",
     "audio_leveling",
     "audio_trim",

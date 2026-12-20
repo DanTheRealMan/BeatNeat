@@ -119,7 +119,9 @@ if needed and connect your account later.
 Approval saves your AcoustID user API key in the operating system's credential store. It can
 replace a saved user API key. Connecting sends no fingerprint or track information. To connect in the
 desktop, leave Safe Mode and use the window that holds writing. If the automation server
-holds writing, choose **Take over writing…**. If another window holds it, wait for it to finish.
+on this computer answers, choose **Take over writing…**. If another window holds writing,
+close that window when you finish there. Stop an automation helper in the app that started
+it. You can keep reading here and connect your account when this window can write again.
 
 To paste a key yourself, choose **Enter a key…**. **Open your API key page** takes you to
 AcoustID, where you can sign in and copy the key. Paste it in the masked field and choose

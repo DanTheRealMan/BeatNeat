@@ -63,6 +63,7 @@ from beatneat.providers.lastfm_top_tags import (
     LASTFM_ARTWORK_WARNING,
     LASTFM_PERSONAL_USE,
 )
+from beatneat.ui import review_messages as words
 from beatneat.ui.accuracy_engine_settings import ROWS as ACCURACY_ENGINE_ROWS
 from beatneat.ui.accuracy_engine_settings import AccuracyEngineSettingsGroup
 from beatneat.ui.accuracy_evidence_settings import ROWS as ACCURACY_EVIDENCE_ROWS
@@ -1123,7 +1124,7 @@ class SettingsControls(WindowController):
         self.online_lookup_setting = WrappingCheckBox("Allow online identification requests")
         self.online_lookup_setting.setObjectName("onlineLookupCheckBox")
         self.online_lookup_setting.setChecked(self._window._user_settings.online_lookup_enabled)
-        form.addRow("Network privacy", self.online_lookup_setting)
+        form.addRow(words.SETTINGS_FIELD_ONLINE_LOOKUP_ENABLED(), self.online_lookup_setting)
         self.acoustid_enabled_setting: QCheckBox = WrappingCheckBox(
             "Use AcoustID fingerprint lookup"
         )
@@ -1289,7 +1290,10 @@ class SettingsControls(WindowController):
         self.wikidata_release_corroboration_setting.setChecked(
             self._window._user_settings.wikidata_release_corroboration_enabled
         )
-        form.addRow("Wikidata release evidence", self.wikidata_release_corroboration_setting)
+        form.addRow(
+            words.SETTINGS_FIELD_WIKIDATA_EVIDENCE(),
+            self.wikidata_release_corroboration_setting,
+        )
         self.discogs_research_enabled_setting: QCheckBox
         self.discogs_research_credential_setting: QLineEdit
         self.discogs_research_credential_status: CredentialStatusLabel
@@ -2256,6 +2260,7 @@ class SettingsControls(WindowController):
         self.writer_handover_row = WriterHandoverRow(
             lambda: self._window.hand_writing_to_server(),
             lambda: self._window.take_over_writing(),
+            lambda: self._window.writer_lease_controller.check_writer_server(),
         )
         self.writer_handover_row.add_rows(form)
         # 0.8.62 (T0913): Review in a browser (ui/browser_review_settings.py).
@@ -2428,10 +2433,18 @@ class SettingsControls(WindowController):
         form.addRow("Recovery folder", backup_row)
         self.recovery_limit_mode_setting: QComboBox = QComboBox()
         self.recovery_limit_mode_setting.setObjectName("recoveryLimitModeComboBox")
-        self.recovery_limit_mode_setting.addItem("Disabled", "disabled")
-        self.recovery_limit_mode_setting.addItem("Limit by file count", "file_count")
-        self.recovery_limit_mode_setting.addItem("Limit by disk space", "disk_space")
-        self.recovery_limit_mode_setting.addItem("Limit by files and disk space", "both")
+        self.recovery_limit_mode_setting.addItem(
+            words.SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_DISABLED(), "disabled"
+        )
+        self.recovery_limit_mode_setting.addItem(
+            words.SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_FILE_COUNT(), "file_count"
+        )
+        self.recovery_limit_mode_setting.addItem(
+            words.SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_DISK_SPACE(), "disk_space"
+        )
+        self.recovery_limit_mode_setting.addItem(
+            words.SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_BOTH(), "both"
+        )
         self.recovery_limit_mode_setting.setCurrentIndex(
             self.recovery_limit_mode_setting.findData(
                 self._window._user_settings.recovery_limit_mode
@@ -2444,7 +2457,7 @@ class SettingsControls(WindowController):
         self.recovery_limit_mode_setting.currentIndexChanged.connect(
             self._window.backup_controls._update_recovery_limit_controls
         )
-        form.addRow("Recovery capacity limit", self.recovery_limit_mode_setting)
+        form.addRow(words.SETTINGS_FIELD_RECOVERY_LIMIT_MODE(), self.recovery_limit_mode_setting)
         self.recovery_max_file_count_setting: QSpinBox = QSpinBox()
         self.recovery_max_file_count_setting.setObjectName("recoveryMaxFileCountSpinBox")
         self.recovery_max_file_count_setting.setRange(1, 1_000_000)
@@ -2458,7 +2471,9 @@ class SettingsControls(WindowController):
         self.recovery_max_file_count_setting.setToolTip(
             "Maximum regular files allowed in the configured recovery location."
         )
-        form.addRow("Maximum recovery files", self.recovery_max_file_count_setting)
+        form.addRow(
+            words.SETTINGS_FIELD_RECOVERY_MAX_FILE_COUNT(), self.recovery_max_file_count_setting
+        )
         self.recovery_max_gib_setting: QSpinBox = QSpinBox()
         self.recovery_max_gib_setting.setObjectName("recoveryMaxGiBSpinBox")
         self.recovery_max_gib_setting.setRange(1, 1_048_576)
@@ -2472,7 +2487,7 @@ class SettingsControls(WindowController):
         self.recovery_max_gib_setting.setToolTip(
             "Maximum total disk space allowed for regular files in the recovery location."
         )
-        form.addRow("Maximum recovery space", self.recovery_max_gib_setting)
+        form.addRow(words.SETTINGS_FIELD_RECOVERY_MAX_BYTES(), self.recovery_max_gib_setting)
         self.recovery_min_free_percent_setting: QSpinBox = QSpinBox()
         self.recovery_min_free_percent_setting.setObjectName("recoveryMinFreePercentSpinBox")
         self.recovery_min_free_percent_setting.setRange(0, 50)
@@ -2487,7 +2502,9 @@ class SettingsControls(WindowController):
             "Warn before an operation when projected free space on the backup disk would fall "
             "below this percentage. Set 0 to disable the warning."
         )
-        form.addRow("Low disk warning", self.recovery_min_free_percent_setting)
+        form.addRow(
+            words.SETTINGS_FIELD_RECOVERY_MIN_FREE_PERCENT(), self.recovery_min_free_percent_setting
+        )
         # 0.7.88 (part A): the limit proposed from the recovery volume, from the background
         # measurement of Current backup usage (ui/recovery_limit_settings.py).
         self.recovery_limit_settings: RecoveryLimitSettingsGroup = RecoveryLimitSettingsGroup(
@@ -2526,12 +2543,12 @@ class SettingsControls(WindowController):
             "Backups are never deleted automatically. Use the dry run below to review old, "
             "non-recoverable, non-Undo-eligible transaction backups."
         )
-        form.addRow("Retention (days)", self.backup_retention_setting)
+        form.addRow(words.SETTINGS_FIELD_BACKUP_RETENTION_DAYS(), self.backup_retention_setting)
         retention_actions = QWidget()
         retention_actions_layout = QHBoxLayout(retention_actions)
         retention_actions_layout.setContentsMargins(0, 0, 0, 0)
         retention_actions_layout.setSpacing(8)
-        review_retention = QPushButton("Review eligible backups…")
+        review_retention = QPushButton(words.SETTINGS_ACTION_REVIEW_RETENTION())
         review_retention.setObjectName("reviewBackupRetentionButton")
         # 0.8.36 (V-05): words only (its words picked the back arrow).
         review_retention.setProperty("actionIcon", "none")
@@ -2548,7 +2565,7 @@ class SettingsControls(WindowController):
         )
         retention_actions_layout.addStretch(1)
         retention_actions.setObjectName("backupCleanupActions")
-        form.addRow("Backup cleanup", retention_actions)
+        form.addRow(words.SETTINGS_ACTION_CLEANUP(), retention_actions)
         self.backup_retention_status: QLabel = QLabel(
             "Manual only · dry run and explicit confirmation required"
         )
@@ -2568,7 +2585,7 @@ class SettingsControls(WindowController):
         self.backup_usage_status.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
-        form.addRow("Current backup usage", self.backup_usage_status)
+        form.addRow(words.SETTINGS_ACTION_USAGE(), self.backup_usage_status)
         # 0.8.x (unreleased; part H): free the recovery folder's space by removing the backups
         # of older changes, with a preview and a confirmation (ui/free_recovery_space.py).
         free_space_actions = QWidget()
@@ -2576,7 +2593,7 @@ class SettingsControls(WindowController):
         free_space_layout = QHBoxLayout(free_space_actions)
         free_space_layout.setContentsMargins(0, 0, 0, 0)
         free_space_layout.setSpacing(8)
-        self.free_recovery_space_button: QPushButton = QPushButton("Free recovery space…")
+        self.free_recovery_space_button: QPushButton = QPushButton(words.SETTINGS_ACTION_RELEASE())
         self.free_recovery_space_button.setObjectName("freeRecoverySpaceButton")
         self.free_recovery_space_button.setToolTip(
             "Preview and remove the backups of older changes. Only backups Undo no longer needs "
@@ -2590,7 +2607,7 @@ class SettingsControls(WindowController):
         # 0.8.37 (part LA): the incomplete copies startup recovery set aside, with a preview and
         # a confirmation (ui/interrupted_stage_dialog.py).
         self.clear_interrupted_stage_button: QPushButton = QPushButton(
-            "Clear interrupted-stage copies…"
+            words.SETTINGS_ACTION_INTERRUPTED()
         )
         self.clear_interrupted_stage_button.setObjectName("clearInterruptedStageButton")
         self.clear_interrupted_stage_button.setToolTip(
@@ -2602,7 +2619,7 @@ class SettingsControls(WindowController):
             self._window.backup_controls.clear_interrupted_stage
         )
         free_space_layout.addStretch(1)
-        form.addRow("Free space", free_space_actions)
+        form.addRow(words.SETTINGS_ACTION_FREE(), free_space_actions)
         interrupted_actions = QWidget()
         interrupted_actions.setObjectName("clearInterruptedStageActions")
         interrupted_layout = QHBoxLayout(interrupted_actions)
@@ -2610,7 +2627,7 @@ class SettingsControls(WindowController):
         interrupted_layout.setSpacing(8)
         interrupted_layout.addWidget(self.clear_interrupted_stage_button)
         interrupted_layout.addStretch(1)
-        form.addRow("Interrupted copies", interrupted_actions)
+        form.addRow(words.SETTINGS_ACTION_COPIES(), interrupted_actions)
         clear_actions = QWidget()
         clear_actions_layout = QHBoxLayout(clear_actions)
         clear_actions_layout.setContentsMargins(0, 0, 0, 0)
@@ -2618,13 +2635,13 @@ class SettingsControls(WindowController):
         self.backup_clear_destination_setting: QComboBox = QComboBox()
         self.backup_clear_destination_setting.setObjectName("backupClearDestinationComboBox")
         self.backup_clear_destination_setting.addItem(
-            "Move to Windows Recycle Bin (Recoverable)", "recycle_bin"
+            words.SETTINGS_CHOICE_DESTINATION_RECYCLE_BIN(), "recycle_bin"
         )
         self.backup_clear_destination_setting.addItem(
-            "Delete Permanently (Not Recoverable)", "permanent"
+            words.SETTINGS_CHOICE_DESTINATION_PERMANENT(), "permanent"
         )
         clear_actions_layout.addWidget(self.backup_clear_destination_setting, 1)
-        self.clear_all_backups_button: QPushButton = QPushButton("Clear all backups…")
+        self.clear_all_backups_button: QPushButton = QPushButton(words.SETTINGS_ACTION_CLEAR())
         self.clear_all_backups_button.setObjectName("clearAllBackupsButton")
         # 0.8.36 (V-01): it removes backup files (after a preview): a removal.
         self.clear_all_backups_button.setProperty("kind", "remove")
@@ -2638,7 +2655,7 @@ class SettingsControls(WindowController):
         )
         clear_actions_layout.addWidget(self.clear_all_backups_button)
         clear_actions.setObjectName("backupClearActions")
-        form.addRow("Clear backups", clear_actions)
+        form.addRow(words.SETTINGS_ACTION_CLEAR_LABEL(), clear_actions)
         self.backup_clear_progress: QProgressBar = QProgressBar()
         self.backup_clear_progress.setObjectName("backupClearProgressBar")
         self.backup_clear_progress.setAccessibleName("Backup cleanup progress")
@@ -2921,7 +2938,9 @@ class SettingsControls(WindowController):
         maintenance_layout.addWidget(self.settings_profile_status)
 
         database_actions = QHBoxLayout()
-        self.database_backup_button: QPushButton = QPushButton("Create Database Backup…")
+        self.database_backup_button: QPushButton = QPushButton(
+            words.SETTINGS_ACTION_DATABASE_BACKUP()
+        )
         self.database_backup_button.setObjectName("databaseBackupButton")
         self.database_backup_button.setToolTip(
             "Create a verified SQLite snapshot containing application state, not MP3 files."
@@ -3021,9 +3040,9 @@ class SettingsControls(WindowController):
         self.manual_update_blocked.setWordWrap(True)
         self.manual_update_blocked.hide()
         maintenance_layout.addWidget(self.manual_update_blocked)
-        addon_action = QPushButton("Add or remove add-ons\u2026")
+        addon_action = QPushButton(words.AUDIO_TEMPO_ADDONS())
         addon_action.setObjectName("manageOptionalAddonsButton")
-        addon_action.setAccessibleName("Add or remove add-ons")
+        addon_action.setAccessibleName(words.INSTALLER_MODIFY())
         addon_action.setMinimumHeight(24)
         addon_action.clicked.connect(open_addon_setup)
         maintenance_layout.addWidget(addon_action, alignment=Qt.AlignmentFlag.AlignLeft)

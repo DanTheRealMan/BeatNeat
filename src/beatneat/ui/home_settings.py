@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.config import HOME_SECTION_LABELS, UserSettings
+from beatneat.ui import review_messages as words
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
 HOME_NUMBERS: Final = (
@@ -159,7 +160,7 @@ class HomeSettingsGroup:
 
     def add_rows(self, form: QFormLayout) -> None:
         form.addRow("Home sections", self._controls["home_sections"])
-        form.addRow("Approval pace", self._show_pace)
+        form.addRow(words.SETTINGS_FIELD_HOME_SHOW_APPROVAL_PACE(), self._show_pace)
         for key, label, _name, _low, _high, _suffix in HOME_NUMBERS:
             form.addRow(label, self._numbers[key])
         form.addRow("Minimum fpcalc version on Home", self._version)

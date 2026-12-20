@@ -946,6 +946,36 @@ msgctxt "activity.block.undo_undo"
 msgid "Undo waits for the running Undo to finish."
 msgstr ""
 
+#. Warning banner for interrupted transactions requiring a check.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ATTENTION
+msgctxt "activity.check.attention"
+msgid "Transaction recovery needs attention"
+msgstr ""
+
+#. Stop cleanup retries, leaving both copies of the original file.
+#: src/beatneat/ui/review_messages.py:RECOVERY_KEEP_BOTH
+msgctxt "activity.check.keep_both"
+msgid "Keep both copies"
+msgstr ""
+
+#. Check and resolve. Record the decision in the journal without changing any files.
+#: src/beatneat/ui/review_messages.py:RECOVERY_MARK
+msgctxt "activity.check.mark"
+msgid "Mark as resolved"
+msgstr ""
+
+#. Check and resolve. Record the result that BeatNeat could verify.
+#: src/beatneat/ui/review_messages.py:RECOVERY_SETTLE
+msgctxt "activity.check.settle"
+msgid "Settle automatically"
+msgstr ""
+
+#. Action to reverse a change. Also a menu group or an accessible action name.
+#: src/beatneat/ui/review_messages.py:RECOVERY_UNDO
+msgctxt "activity.check.undo"
+msgid "Undo"
+msgstr ""
+
 #. Tool Undo. Keep the restore target and the unchanged files explicit.
 #: src/beatneat/ui/review_messages.py:ACTIVITY_CHOICE_AUDIO
 msgctxt "activity.choice.audio"
@@ -1724,6 +1754,25 @@ msgid "{n} still waiting to be applied"
 msgid_plural "{n} still waiting to be applied"
 msgstr[0] ""
 msgstr[1] ""
+
+#. Current state of the files compared with an earlier failure.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FINDING
+msgctxt "activity.earlier.finding"
+msgid "What the files show"
+msgstr ""
+
+#. The read-only check of previously recorded failures in Activity.
+#: src/beatneat/ui/review_messages.py:RECOVERY_EARLIER
+msgctxt "activity.earlier.title"
+msgid "Earlier failures"
+msgstr ""
+
+#. Arguments: done=number, total=number, uncertain=number, waiting=number
+#. Earlier failures. Checked totals cover all pages, waiting and uncertain are page counts.
+#: src/beatneat/ui/review_messages.py:RECOVERY_EARLIER_TOTALS
+msgctxt "activity.earlier.totals"
+msgid "{done} of {total} checked. On this page · {waiting} waiting for a file or drive, {uncertain} uncertain."
+msgstr ""
 
 #. Short status labels in journal and job tables. The event code remains the original.
 #: src/beatneat/ui/review_messages.py:ACTIVITY_EVENT_ABORTED
@@ -3547,6 +3596,136 @@ msgstr[1] ""
 #: src/beatneat/ui/review_messages.py:ACTIVITY_PICTURES_VERIFY
 msgctxt "activity.pictures.verify"
 msgid "Verify a recovery copy before removing each matching picture."
+msgstr ""
+
+#. Interrupted Review action in Activity. Keep the original journal reason below the title.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_APPROVE
+msgctxt "activity.receipt.approve"
+msgid "Approve all"
+msgstr ""
+
+#. Interrupted Review action in Activity. Keep the original journal reason below the title.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_BULK
+msgctxt "activity.receipt.bulk"
+msgid "Bulk Apply"
+msgstr ""
+
+#. Arguments: operation=text
+#. Interrupted Review action in Activity. Keep the original journal reason below the title.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_INTERRUPTED
+msgctxt "activity.receipt.interrupted"
+msgid "{operation} interrupted"
+msgstr ""
+
+#. Arguments: operation=text
+#. Interrupted Review action in Activity. Keep the original journal reason below the title.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_NOT_RUN
+msgctxt "activity.receipt.not_run"
+msgid "{operation} did not run"
+msgstr ""
+
+#. Arguments: n=number
+#. Activity. Append this count to the summary of picture or audio changes.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_OPEN
+msgctxt "activity.receipt.open"
+msgid "{n} not finished"
+msgstr ""
+
+#. Arguments: n=number
+#. Activity. Count the songs in a trim of song starts and ends.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_PENDING
+msgctxt "activity.receipt.pending"
+msgid "Trim of {n} song is not finished"
+msgid_plural "Trim of {n} songs is not finished"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: n=number, saved=number
+#. Activity. Count every picture saved, including any later undone.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_PICTURES
+msgctxt "activity.receipt.pictures"
+msgid "Saved {saved} of {n} picture"
+msgid_plural "Saved {saved} of {n} pictures"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Activity after final frame repair. The cleanup has not run yet.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_REPAIRED
+msgctxt "activity.receipt.repaired"
+msgid "Repaired a final frame · cleanup waiting"
+msgstr ""
+
+#. Activity after final frame repair. The cleanup has not run yet.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_RESTORED
+msgctxt "activity.receipt.restored"
+msgid "Restored a final frame · cleanup waiting"
+msgstr ""
+
+#. Arguments: done=number, n=number
+#. Activity. Count the songs in a trim of song starts and ends.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_SOME
+msgctxt "activity.receipt.some"
+msgid "Trimmed {done} of {n} song"
+msgid_plural "Trimmed {done} of {n} songs"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: n=number
+#. Activity. Count the songs in a trim of song starts and ends.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_STOPPED
+msgctxt "activity.receipt.stopped"
+msgid "Trim of {n} song stopped"
+msgid_plural "Trim of {n} songs stopped"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: n=number
+#. Activity. Count the songs in a trim of song starts and ends.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_TRIM
+msgctxt "activity.receipt.trim"
+msgid "Trimmed {n} song"
+msgid_plural "Trimmed {n} songs"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Interrupted Review action in Activity. Keep the original journal reason below the title.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_UNDO_APPLY
+msgctxt "activity.receipt.undo_apply"
+msgid "Undo Apply"
+msgstr ""
+
+#. Interrupted Review action in Activity. Keep the original journal reason below the title.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_UNDO_BULK
+msgctxt "activity.receipt.undo_bulk"
+msgid "Undo Bulk Apply"
+msgstr ""
+
+#. Interrupted Review action in Activity. Keep the original journal reason below the title.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_UNDO_COVER
+msgctxt "activity.receipt.undo_cover"
+msgid "Undo cover change"
+msgstr ""
+
+#. Interrupted Review action in Activity. Keep the original journal reason below the title.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_UNDO_STOPPED
+msgctxt "activity.receipt.undo_stopped"
+msgid "Undo stopped Bulk Apply"
+msgstr ""
+
+#. Arguments: n=number
+#. Activity. Count the songs in a trim of song starts and ends.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_UNDO_TRIM
+msgctxt "activity.receipt.undo_trim"
+msgid "Undid the trim of {n} song"
+msgid_plural "Undid the trim of {n} songs"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: n=number
+#. Activity. Append this count to the summary of picture or audio changes.
+#: src/beatneat/ui/review_messages.py:RECOVERY_ROW_UNDONE
+msgctxt "activity.receipt.undone"
+msgid "{n} undone"
 msgstr ""
 
 #. Arguments: n=number
@@ -8495,6 +8674,719 @@ msgctxt "apply.stage"
 msgid "Write only the listed tag and path changes into a staged copy and verify it."
 msgstr ""
 
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_ABOUT
+msgctxt "changed_files.about"
+msgid "Check whether the contents changed even when the size and date stayed the same. Your music files stay untouched."
+msgstr ""
+
+#. Remember only the local record. Agreement to use a later save changes no music.
+#: src/beatneat/ui/review_messages.py:CHANGED_ACCEPT
+msgctxt "changed_files.accept"
+msgid "Remember this save…"
+msgstr ""
+
+#. Remember only the local record. Agreement to use a later save changes no music.
+#: src/beatneat/ui/review_messages.py:CHANGED_ACCEPT_QUESTION
+msgctxt "changed_files.accept_question"
+msgid "Use this saved version for future comparisons? BeatNeat will check it again. Only the record changes."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_ACCEPTED
+msgctxt "changed_files.accepted"
+msgid "New record accepted"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_ACCEPTED_SAVE
+msgctxt "changed_files.accepted_save"
+msgid "Accepted save"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_ALBUM
+msgctxt "changed_files.album"
+msgid "Album folder"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_ALL
+msgctxt "changed_files.all"
+msgid "All results"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_AUDIO
+msgctxt "changed_files.audio"
+msgid "Sound only"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_AUDIO_SAME
+msgctxt "changed_files.audio_same"
+msgid "The sound matches"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_AUDIO_UNKNOWN
+msgctxt "changed_files.audio_unknown"
+msgid "Could not compare the sound"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_BACKUP
+msgctxt "changed_files.backup"
+msgid "Compare with a backup copy of this file before you replace anything."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_BEATNEAT
+msgctxt "changed_files.beatneat"
+msgid "BeatNeat write"
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_CHANGED_COUNT
+msgctxt "changed_files.changed_count"
+msgid "{n} file changed by itself"
+msgid_plural "{n} files changed by themselves"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Files that changed by themselves. Explain why a second command cannot start yet.
+#: src/beatneat/ui/review_messages.py:CHANGED_CHECK_BUSY
+msgctxt "changed_files.check_busy"
+msgid "A check is running. Pause or cancel it first."
+msgstr ""
+
+#. Arguments: n=number
+#. Count of files whose sound can no longer be compared.
+#: src/beatneat/ui/review_messages.py:CHANGED_CHECK_SOUND_COUNT
+msgctxt "changed_files.check_sound_count"
+msgid "{n} file needs a look"
+msgid_plural "{n} files need a look"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: when=text
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_CHECKED
+msgctxt "changed_files.checked"
+msgid "Checked {when}"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_COMPARE
+msgctxt "changed_files.compare"
+msgid "Compare files"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_COMPARE_TIP
+msgctxt "changed_files.compare_tip"
+msgid "Read each file again and list files without an earlier record separately."
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_COMPARED
+msgctxt "changed_files.compared"
+msgid "{n} file was compared."
+msgid_plural "All {n} were compared."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_CONFLICT
+msgctxt "changed_files.conflict"
+msgid "Earlier records disagree"
+msgstr ""
+
+#. Arguments: count=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_COULD_NOT_READ
+msgctxt "changed_files.could_not_read"
+msgid "Could not be read ({count})"
+msgstr ""
+
+#. Arguments: files=text
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_COVERAGE
+msgctxt "changed_files.coverage"
+msgid "Can compare: {files}."
+msgstr ""
+
+#. File comparison paused after several attempts. Continue is the button name.
+#: src/beatneat/ui/review_messages.py:CHANGED_DATABASE_BUSY
+msgctxt "changed_files.database_busy"
+msgid "The Library database is busy. Choose Continue to try again."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_DATE
+msgctxt "changed_files.date"
+msgid "Recorded on"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_DESCRIPTION
+msgctxt "changed_files.description"
+msgid "Find changes even when the size and date stayed the same. Read only."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_DIFFERENT
+msgctxt "changed_files.different"
+msgid "Changed by itself"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_DUPLICATES
+msgctxt "changed_files.duplicates"
+msgid "Duplicates"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_EMPTY
+msgctxt "changed_files.empty"
+msgid "No results for this selection."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_ESTIMATE
+msgctxt "changed_files.estimate"
+msgid "Estimate available during the check"
+msgstr ""
+
+#. Arguments: time=text
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_ETA
+msgctxt "changed_files.eta"
+msgid "{time} left"
+msgstr ""
+
+#. Arguments: count=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_EVERYTHING
+msgctxt "changed_files.everything"
+msgid "Everything ({count})"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_EXPORT
+msgctxt "changed_files.export"
+msgid "Save the list…"
+msgstr ""
+
+#. Files that changed by themselves. Explain why a second command cannot start yet.
+#: src/beatneat/ui/review_messages.py:CHANGED_EXPORT_BUSY
+msgctxt "changed_files.export_busy"
+msgid "The list is being saved."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_EXPORT_FAILED
+msgctxt "changed_files.export_failed"
+msgid "Could not save the list. Choose a new CSV file."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_EXPORT_OK
+msgctxt "changed_files.export_ok"
+msgid "Saved the list."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_EXPORT_TIP
+msgctxt "changed_files.export_tip"
+msgid "Save every row of the current filter to a new CSV file."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_FAST
+msgctxt "changed_files.fast"
+msgid "As fast as possible"
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_FILES
+msgctxt "changed_files.files"
+msgid "{n} file"
+msgid_plural "{n} files"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_FIRST
+msgctxt "changed_files.first"
+msgid "BeatNeat has to read your files once before it can tell later whether one changed."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_FOLDER
+msgctxt "changed_files.folder"
+msgid "Folder"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_GENTLE
+msgctxt "changed_files.gentle"
+msgid "Gentle · 30 MB/s"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_GIVE_UP
+msgctxt "changed_files.give_up"
+msgid "The earlier record is given up. BeatNeat can't tell any more whether this file was damaged before."
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_GONE
+msgctxt "changed_files.gone"
+msgid "{n} file is no longer in the Library."
+msgid_plural "{n} files are no longer in the Library."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_JOB
+msgctxt "changed_files.job"
+msgid "Comparing files"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_LIMIT
+msgctxt "changed_files.limit"
+msgid "Pause after"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_LIMIT_TIP
+msgctxt "changed_files.limit_tip"
+msgid "Choose hours for this session. Continue starts another session at the first unfinished file."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_MANIFEST
+msgctxt "changed_files.manifest"
+msgid "Manifest check"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_MISSING
+msgctxt "changed_files.missing"
+msgid "File missing"
+msgstr ""
+
+#. Arguments: count=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_NEEDS_LOOK
+msgctxt "changed_files.needs_look"
+msgid "Needs a look ({count})"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_NONE
+msgctxt "changed_files.none"
+msgid "No file changed by itself."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_NORMAL
+msgctxt "changed_files.normal"
+msgid "Normal · 100 MB/s"
+msgstr ""
+
+#. Arguments: files=text
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_NOT_REMEMBERED
+msgctxt "changed_files.not_remembered"
+msgid "Not remembered yet: {files}."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_OFFLINE
+msgctxt "changed_files.offline"
+msgid "The drive stopped answering. Reconnect it and choose Continue."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_OPEN_FAILED
+msgctxt "changed_files.open_failed"
+msgid "Could not open the folder."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_PARTIAL
+msgctxt "changed_files.partial"
+msgid "Some files could not be compared."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_PAUSED
+msgctxt "changed_files.paused"
+msgid "Paused. Choose Continue when you are ready."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_PREVIOUS
+msgctxt "changed_files.previous"
+msgid "Saved results"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_PRIOR
+msgctxt "changed_files.prior"
+msgid "The check also looks for earlier records from manifest checks."
+msgstr ""
+
+#. Arguments: done=number, total=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_PROGRESS
+msgctxt "changed_files.progress"
+msgid "{done} of {total} files checked"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_READING
+msgctxt "changed_files.reading"
+msgid "Reading saved records…"
+msgstr ""
+
+#. Remember only the local record. Agreement to use a later save changes no music.
+#: src/beatneat/ui/review_messages.py:CHANGED_REMEMBER
+msgctxt "changed_files.remember"
+msgid "Remember these files"
+msgstr ""
+
+#. Remember only the local record. Agreement to use a later save changes no music.
+#: src/beatneat/ui/review_messages.py:CHANGED_REMEMBER_TIP
+msgctxt "changed_files.remember_tip"
+msgid "Compare files with an earlier record and remember the rest for next time. Earlier records stay in place."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_REMEMBERED
+msgctxt "changed_files.remembered"
+msgid "Remembered for next time"
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_REMEMBERED_COUNT
+msgctxt "changed_files.remembered_count"
+msgid "Remembered {n} file for next time."
+msgid_plural "Remembered {n} files for next time."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_RESULT
+msgctxt "changed_files.result"
+msgid "Result"
+msgstr ""
+
+#. Files that changed by themselves. Explain why a second command cannot start yet.
+#: src/beatneat/ui/review_messages.py:CHANGED_RESULTS_BUSY
+msgctxt "changed_files.results_busy"
+msgid "The page is still reading the saved results."
+msgstr ""
+
+#. Files that changed by themselves. Explain why a second command cannot start yet.
+#: src/beatneat/ui/review_messages.py:CHANGED_RESUME_FIRST
+msgctxt "changed_files.resume_first"
+msgid "Continue or cancel the earlier check first."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_RETAINED
+msgctxt "changed_files.retained"
+msgid "BeatNeat could not check this file again. The earlier finding still stands."
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_RETRIED
+msgctxt "changed_files.retried"
+msgid "BeatNeat checked {n} changed file again at the end."
+msgid_plural "BeatNeat checked {n} changed files again at the end."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_REVEAL
+msgctxt "changed_files.reveal"
+msgid "Show in folder"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SAME
+msgctxt "changed_files.same"
+msgid "The file matches"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SAVED
+msgctxt "changed_files.saved"
+msgid "Saved since then"
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SAVED_COUNT
+msgctxt "changed_files.saved_count"
+msgid "{n} was saved since then"
+msgid_plural "{n} were saved since then"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: count=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SAVED_SINCE
+msgctxt "changed_files.saved_since"
+msgid "Saved since then ({count})"
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SELECTED_QUESTION
+msgctxt "changed_files.selected_question"
+msgid "Give up the earlier record for {n} selected file?"
+msgid_plural "Give up the earlier records for {n} selected files?"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: n=number
+#. A later comparison can change which file versions are still eligible after Continue.
+#: src/beatneat/ui/review_messages.py:CHANGED_SELECTION_CHANGED
+msgctxt "changed_files.selection_changed"
+msgid "{n} file no longer matches the selection."
+msgid_plural "{n} files no longer match the selection."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SOUND
+msgctxt "changed_files.sound"
+msgid "The sound differs"
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SOUND_COUNT
+msgctxt "changed_files.sound_count"
+msgid "{n} by its sound only"
+msgid_plural "{n} by their sound only"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SOUND_DETAIL
+msgctxt "changed_files.sound_detail"
+msgid "Only the sound was compared. BeatNeat cannot tell whether the tags or cover changed."
+msgstr ""
+
+#. Files that changed by themselves. A previously readable sound is now unreadable.
+#: src/beatneat/ui/review_messages.py:CHANGED_SOUND_LOST
+msgctxt "changed_files.sound_lost"
+msgid "The sound could be read before and can't be read now."
+msgstr ""
+
+#. Short warning in the comparison table. The sound was readable before.
+#: src/beatneat/ui/review_messages.py:CHANGED_SOUND_LOST_ROW
+msgctxt "changed_files.sound_lost_row"
+msgid "Sound unreadable"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SOUND_ROW
+msgctxt "changed_files.sound_row"
+msgid "Sound changed on save"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SOUND_SAVED
+msgctxt "changed_files.sound_saved"
+msgid "Needs a look: the sound changed with a save"
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SOUND_SAVED_COUNT
+msgctxt "changed_files.sound_saved_count"
+msgid "The sound changed in {n} saved file"
+msgid_plural "The sound changed in {n} saved files"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Files that changed by themselves. The file may have been cut short.
+#: src/beatneat/ui/review_messages.py:CHANGED_SOUND_UNCERTAIN
+msgctxt "changed_files.sound_uncertain"
+msgid "The file is smaller. BeatNeat can't separate the sound from the tags."
+msgstr ""
+
+#. Short warning in the comparison table. The file may have been cut short.
+#: src/beatneat/ui/review_messages.py:CHANGED_SOUND_UNCERTAIN_ROW
+msgctxt "changed_files.sound_uncertain_row"
+msgid "Smaller file"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SOURCE
+msgctxt "changed_files.source"
+msgid "Earlier record"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SPEED
+msgctxt "changed_files.speed"
+msgid "Reading speed"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_SPEED_TIP
+msgctxt "changed_files.speed_tip"
+msgid "Gentle leaves more time for other work. The estimate updates as files are read."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_TAGS
+msgctxt "changed_files.tags"
+msgid "Only the tags or the cover changed. That is normal after a save. BeatNeat can't tell a damaged tag from a changed one."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_TAGS_ROW
+msgctxt "changed_files.tags_row"
+msgid "Tags or cover changed"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_THIS_PAGE
+msgctxt "changed_files.this_page"
+msgid "This page"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_TIME_LIMIT
+msgctxt "changed_files.time_limit"
+msgid "Time limit reached. Continue starts another session."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_TITLE
+msgctxt "changed_files.title"
+msgid "Files that changed by themselves"
+msgstr ""
+
+#. Arguments: count=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_UNCHANGED
+msgctxt "changed_files.unchanged"
+msgid "Unchanged ({count})"
+msgstr ""
+
+#. Arguments: count=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_UNCHANGED_COUNT
+msgctxt "changed_files.unchanged_count"
+msgid "{count} unchanged"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_UNCOVERED
+msgctxt "changed_files.uncovered"
+msgid "No earlier record"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_UNLIMITED
+msgctxt "changed_files.unlimited"
+msgid "No time limit"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_UNREADABLE
+msgctxt "changed_files.unreadable"
+msgid "Could not read the file"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_UNSTABLE
+msgctxt "changed_files.unstable"
+msgid "Changed while this check ran"
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_USE_FILTER
+msgctxt "changed_files.use_filter"
+msgid "Use the present version of {n} saved file from this filter?"
+msgid_plural "Use the present versions of {n} saved files from this filter?"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_USE_FILTER_DETAIL
+msgctxt "changed_files.use_filter_detail"
+msgid "BeatNeat will read each file again. Files that need a look keep their earlier records. Your music stays untouched."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_USE_PRESENT
+msgctxt "changed_files.use_present"
+msgid "Use the present files from now on"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_USE_SELECTED
+msgctxt "changed_files.use_selected"
+msgid "Use selected files from now on…"
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_WAITING
+msgctxt "changed_files.waiting"
+msgid "Waiting for other work to finish."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_WHOLE
+msgctxt "changed_files.whole"
+msgid "Whole file"
+msgstr ""
+
+#. Arguments: n=number
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_WHOLE_COUNT
+msgctxt "changed_files.whole_count"
+msgid "{n} whole file"
+msgid_plural "{n} whole files"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_WHOLE_ONLY
+msgctxt "changed_files.whole_only"
+msgid "BeatNeat could not record the sound separately. It can compare the whole file."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_WHY_DISABLED
+msgctxt "changed_files.why_disabled"
+msgid "BeatNeat needs an earlier record to compare. Choose Remember these files first."
+msgstr ""
+
+#. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
+#: src/beatneat/ui/review_messages.py:CHANGED_WRITTEN
+msgctxt "changed_files.written"
+msgid "Saved by BeatNeat"
+msgstr ""
+
 #. Arguments: detail=text
 #. Settings, Automation. Save a playback extension for the Claude app. Keep BeatNeat, Claude and the file suffix.
 #: src/beatneat/ui/review_messages.py:CLAUDEPLAY_ERROR
@@ -10304,6 +11196,25 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:DIALOG_EXAMPLE
 msgctxt "dialog.example"
 msgid "An example: this button does nothing here."
+msgstr ""
+
+#. Title of the separate list of notes for Rename or its Undo.
+#: src/beatneat/ui/review_messages.py:DIALOG_FILENAME_NOTES
+msgctxt "dialog.filename_notes"
+msgid "Filename notes"
+msgstr ""
+
+#. Close the notes and return to the confirmation without writing anything.
+#: src/beatneat/ui/review_messages.py:DIALOG_FILENAME_NOTES_CLOSE
+msgctxt "dialog.filename_notes_close"
+msgid "Close"
+msgstr ""
+
+#. Arguments: count=number
+#. Open every note about the proposed filenames. There are at least five.
+#: src/beatneat/ui/review_messages.py:DIALOG_FILENAME_NOTES_SHOW
+msgctxt "dialog.filename_notes_show"
+msgid "Show all {count} notes"
 msgstr ""
 
 #. File count on the resume action. Keep the original English unit.
@@ -21924,15 +22835,15 @@ msgstr ""
 #. One Undo for the entire batch while backups are kept.
 #: src/beatneat/ui/review_messages.py:HOME_APPLY_TIP
 msgctxt "home.apply_tip"
-msgid "Opens Review's Apply confirmation: it lists every change before anything is written, with verified backups. Activity offers one Undo for the batch while its backups are kept (the default)."
+msgid "Review normally asks first. With “Apply approved changes immediately (no confirmation window)” on, routine changes can be written without asking again. Activity offers one Undo for the batch while its backups are kept."
 msgstr ""
 
 #. Arguments: n=number
 #. An approval does not write a file.
 #: src/beatneat/ui/review_messages.py:HOME_APPROVAL_NOTE
 msgctxt "home.approval_note"
-msgid "{n} approvals; writes still need confirmation."
-msgid_plural "{n} approvals; writes still need confirmation."
+msgid "{n} approval. Apply uses your confirmation setting."
+msgid_plural "{n} approvals. Apply uses your confirmation setting."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -24602,6 +25513,82 @@ msgctxt "home.recovery"
 msgid "Recovery folder"
 msgstr ""
 
+#. Home startup recovery. Name of an unfinished check.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CHECK_CHANGES
+msgctxt "home.recovery.check_changes"
+msgid "interrupted changes"
+msgstr ""
+
+#. Home startup recovery. Name of an unfinished check.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CHECK_JOBS
+msgctxt "home.recovery.check_jobs"
+msgid "interrupted scans and research"
+msgstr ""
+
+#. Home startup recovery. Name of an unfinished check.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CHECK_MAINTENANCE
+msgctxt "home.recovery.check_maintenance"
+msgid "interrupted maintenance"
+msgstr ""
+
+#. Home startup recovery. Name of an unfinished check.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CHECK_OPERATIONS
+msgctxt "home.recovery.check_operations"
+msgid "interrupted operations"
+msgstr ""
+
+#. Home startup recovery. Name of an unfinished check.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CHECK_PLEX
+msgctxt "home.recovery.check_plex"
+msgid "Plex history"
+msgstr ""
+
+#. Home startup recovery. Name of an unfinished check.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CHECK_RESUME
+msgctxt "home.recovery.check_resume"
+msgid "resuming paused work"
+msgstr ""
+
+#. Home startup recovery. Name of an unfinished check.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CHECK_SETTINGS
+msgctxt "home.recovery.check_settings"
+msgid "settings from older versions"
+msgstr ""
+
+#. Home startup recovery. Name of an unfinished check.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CHECK_WORK
+msgctxt "home.recovery.check_work"
+msgid "interrupted work"
+msgstr ""
+
+#. Arguments: checks=text, since=text
+#. Home. Restart the desktop app. The optional time includes its leading space.
+#: src/beatneat/ui/review_messages.py:RECOVERY_LOCAL_FAILED
+msgctxt "home.recovery.local_failed"
+msgid "BeatNeat checks unfinished{since} · {checks}. Restart BeatNeat to try again."
+msgstr ""
+
+#. Arguments: since=text
+#. Home. The optional time includes its leading space.
+#: src/beatneat/ui/review_messages.py:RECOVERY_RUNNING
+msgctxt "home.recovery.running"
+msgid "The server has been checking interrupted changes{since}."
+msgstr ""
+
+#. Arguments: checks=text, since=text
+#. Home. Restart the server, not the desktop app. The optional time includes its leading space.
+#: src/beatneat/ui/review_messages.py:RECOVERY_SERVER_FAILED
+msgctxt "home.recovery.server_failed"
+msgid "Server checks unfinished{since} · {checks}. Restart the server to try again."
+msgstr ""
+
+#. Arguments: day=text, time=text
+#. Start of the recovery checks. Keep the initial space.
+#: src/beatneat/ui/review_messages.py:RECOVERY_SINCE
+msgctxt "home.recovery.since"
+msgid " since {day} at {time}"
+msgstr ""
+
 #. Home library quality action names and tooltips.
 #: src/beatneat/ui/review_messages.py:HOME_RECOVERY_ACTION
 msgctxt "home.recovery_action"
@@ -25081,7 +26068,7 @@ msgstr ""
 #. Home library quality action names and tooltips.
 #: src/beatneat/ui/review_messages.py:HOME_SHORTEN_TIP
 msgctxt "home.shorten_tip"
-msgid "Preview the rename of exactly these files to their standard name, shortened at a word break so the path fits; nothing changes until you confirm."
+msgid "Preview names shortened at word breaks. With “Apply approved changes immediately (no confirmation window)” on, routine renames run without asking again. Undo requires a kept backup."
 msgstr ""
 
 #. Arguments: count=number
@@ -26007,6 +26994,536 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:HOME_YOUR_VERSION
 msgctxt "home.your_version"
 msgid "You are running v{version}."
+msgstr ""
+
+#. Guided setup. Section or choice in the terminal.
+#: src/beatneat/ui/review_messages.py:INSTALLER_ACCOUNTS
+msgctxt "installer.accounts"
+msgid "Online services and accounts"
+msgstr ""
+
+#. Setup option. Keep the command beatneat and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_ADD_COMMAND
+msgctxt "installer.add_command"
+msgid "Add the command to PATH"
+msgstr ""
+
+#. Setup option for a local analysis add-on.
+#: src/beatneat/ui/review_messages.py:INSTALLER_ADDONS
+msgctxt "installer.addons"
+msgid "Optional add-ons"
+msgstr ""
+
+#. Guided setup. One of five steps in the sidebar and terminal.
+#: src/beatneat/ui/review_messages.py:INSTALLER_AI_APPS
+msgctxt "installer.ai_apps"
+msgid "AI apps"
+msgstr ""
+
+#. Setup option. Keep the command beatneat and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_APPLICATIONS
+msgctxt "installer.applications"
+msgid "Applications menu entry"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_ASSISTANTS
+msgctxt "installer.assistants"
+msgid "Shortcuts and AI assistants"
+msgstr ""
+
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_AUTO
+msgctxt "installer.auto"
+msgid "Automatic"
+msgstr ""
+
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_AUTO_INFO
+msgctxt "installer.auto_info"
+msgid "Use the copy found or a supported version from the system package manager. Review a verified archive before setup downloads it."
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_CHANGE_ROUTE
+msgctxt "installer.change_route"
+msgid "Change route…"
+msgstr ""
+
+#. Guided setup. Window or section heading.
+#: src/beatneat/ui/review_messages.py:INSTALLER_CHECKING
+msgctxt "installer.checking"
+msgid "Checking this computer"
+msgstr ""
+
+#. Guided setup. Window or section heading.
+#: src/beatneat/ui/review_messages.py:INSTALLER_CHECKING_BUSY
+msgctxt "installer.checking_busy"
+msgid "Checking this computer…"
+msgstr ""
+
+#. Guided setup. Window or section heading.
+#: src/beatneat/ui/review_messages.py:INSTALLER_CHOOSE
+msgctxt "installer.choose"
+msgid "Choose what to install"
+msgstr ""
+
+#. Arguments: tool=text
+#. Setup. {tool} names an external program.
+#: src/beatneat/ui/review_messages.py:INSTALLER_CHOOSE_TOOL
+msgctxt "installer.choose_tool"
+msgid "Choose {tool}"
+msgstr ""
+
+#. Setup option. Keep the command beatneat and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_CLI
+msgctxt "installer.cli"
+msgid "Command line"
+msgstr ""
+
+#. Setup checklist. Keep the command names and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_COMMAND_PATH
+msgctxt "installer.command_path"
+msgid "Command line on PATH"
+msgstr ""
+
+#. Installation progress. Stop asks setup to reverse its changes.
+#: src/beatneat/ui/review_messages.py:INSTALLER_CONTINUE_DOWNLOAD
+msgctxt "installer.continue_download"
+msgid "Continue download"
+msgstr ""
+
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_CURRENT_ROUTE
+msgctxt "installer.current_route"
+msgid "Current route"
+msgstr ""
+
+#. Arguments: route=text
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_CURRENT_ROUTE_LINE
+msgctxt "installer.current_route_line"
+msgid "Current route: {route}"
+msgstr ""
+
+#. Setup option. Keep the command beatneat and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_DESKTOP
+msgctxt "installer.desktop"
+msgid "Desktop app"
+msgstr ""
+
+#. Setup option. Keep the command beatneat and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_DESKTOP_SHORTCUT
+msgctxt "installer.desktop_shortcut"
+msgid "Desktop shortcut"
+msgstr ""
+
+#. Setup checklist. Keep the command names and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_DOCTOR
+msgctxt "installer.doctor"
+msgid "Health check (doctor)"
+msgstr ""
+
+#. Arguments: tool=text
+#. Setup. {tool} names an external program.
+#: src/beatneat/ui/review_messages.py:INSTALLER_DOWNLOAD_PAGE
+msgctxt "installer.download_page"
+msgid "{tool} download page"
+msgstr ""
+
+#. Guided setup. Section or choice in the terminal.
+#: src/beatneat/ui/review_messages.py:INSTALLER_EXTERNAL
+msgctxt "installer.external"
+msgid "External programs"
+msgstr ""
+
+#. Arguments: number=number, total=number
+#. Guided setup. Section or choice in the terminal.
+#: src/beatneat/ui/review_messages.py:INSTALLER_EXTERNAL_NUMBER
+msgctxt "installer.external_number"
+msgid "External programs ({number} of {total})"
+msgstr ""
+
+#. Guided setup. One of five steps in the sidebar and terminal.
+#: src/beatneat/ui/review_messages.py:INSTALLER_EXTRAS
+msgctxt "installer.extras"
+msgid "Extras"
+msgstr ""
+
+#. Setup checklist. Keep the command names and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_FFMPEG
+msgctxt "installer.ffmpeg"
+msgid "ffmpeg (with ffprobe)"
+msgstr ""
+
+#. Setup. Search for a Plex server on the local network.
+#: src/beatneat/ui/review_messages.py:INSTALLER_FIND
+msgctxt "installer.find"
+msgid "Find on this network"
+msgstr ""
+
+#. Setup. Search for a Plex server on the local network.
+#: src/beatneat/ui/review_messages.py:INSTALLER_FIND_PLEX
+msgctxt "installer.find_plex"
+msgid "Find Plex Media Server on this network"
+msgstr ""
+
+#. Setup. Search for a Plex server on the local network.
+#: src/beatneat/ui/review_messages.py:INSTALLER_FIND_PROMPT
+msgctxt "installer.find_prompt"
+msgid "Find Plex on this network?"
+msgstr ""
+
+#. Setup checklist. Keep the command names and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_FPCALC
+msgctxt "installer.fpcalc"
+msgid "Chromaprint fpcalc"
+msgstr ""
+
+#. Guided setup. Button to go to the named step or start installation.
+#: src/beatneat/ui/review_messages.py:INSTALLER_INSTALL
+msgctxt "installer.install"
+msgid "Install"
+msgstr ""
+
+#. Arguments: tool=text
+#. Setup. {tool} names an external program.
+#: src/beatneat/ui/review_messages.py:INSTALLER_INSTALL_CHOICE
+msgctxt "installer.install_choice"
+msgid "{tool} install choice"
+msgstr ""
+
+#. Setup. Installation progress.
+#: src/beatneat/ui/review_messages.py:INSTALLER_INSTALLING
+msgctxt "installer.installing"
+msgid "Installing"
+msgstr ""
+
+#. Guided setup. Section or choice in the terminal.
+#: src/beatneat/ui/review_messages.py:INSTALLER_KEEP
+msgctxt "installer.keep"
+msgid "Keep the existing setting"
+msgstr ""
+
+#. Setup checklist. Keep the command names and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_LAUNCHERS
+msgctxt "installer.launchers"
+msgid "Launchers"
+msgstr ""
+
+#. Guided setup. Section or choice in the terminal.
+#: src/beatneat/ui/review_messages.py:INSTALLER_LIBRARY
+msgctxt "installer.library"
+msgid "Your music library"
+msgstr ""
+
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_LINK_INFO
+msgctxt "installer.link_info"
+msgid "Use a copy you already have, point at a copy or open the download page."
+msgstr ""
+
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_LINK_ONLY
+msgctxt "installer.link_only"
+msgid "Link only"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_MANAGE
+msgctxt "installer.manage"
+msgid "Manage BeatNeat"
+msgstr ""
+
+#. Setup option. Keep the command beatneat and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_MENU
+msgctxt "installer.menu"
+msgid "Start Menu shortcuts"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_MODIFY
+msgctxt "installer.modify"
+msgid "Add or remove add-ons"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_MODIFY_TITLE
+msgctxt "installer.modify_title"
+msgid "Change optional add-ons"
+msgstr ""
+
+#. Setup option for a local analysis add-on.
+#: src/beatneat/ui/review_messages.py:INSTALLER_MOOD
+msgctxt "installer.mood"
+msgid "Mood analysis"
+msgstr ""
+
+#. Guided setup. One of five steps in the sidebar and terminal.
+#: src/beatneat/ui/review_messages.py:INSTALLER_MUSIC
+msgctxt "installer.music"
+msgid "Your music"
+msgstr ""
+
+#. Arguments: step=text
+#. Guided setup. Button to go to the named step or start installation.
+#: src/beatneat/ui/review_messages.py:INSTALLER_NEXT
+msgctxt "installer.next"
+msgid "Next: {step}"
+msgstr ""
+
+#. Guided setup. Button to go to the named step or start installation.
+#: src/beatneat/ui/review_messages.py:INSTALLER_NEXT_REVIEW
+msgctxt "installer.next_review"
+msgid "Next: Review"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_OPEN
+msgctxt "installer.open"
+msgid "Open BeatNeat"
+msgstr ""
+
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_PACKAGE_INFO
+msgctxt "installer.package_info"
+msgid "Use the copy found or install through the system package manager."
+msgstr ""
+
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_PACKAGE_ONLY
+msgctxt "installer.package_only"
+msgid "Package manager only"
+msgstr ""
+
+#. Setup option. Keep the command beatneat and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_PATH
+msgctxt "installer.path"
+msgid "Put beatneat on your PATH"
+msgstr ""
+
+#. Installation progress. Stop asks setup to reverse its changes.
+#: src/beatneat/ui/review_messages.py:INSTALLER_PAUSE_DOWNLOAD
+msgctxt "installer.pause_download"
+msgid "Pause download"
+msgstr ""
+
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_PROGRAM_ROUTE
+msgctxt "installer.program_route"
+msgid "Program route"
+msgstr ""
+
+#. Arguments: route=text
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_PROGRAM_ROUTE_LINE
+msgctxt "installer.program_route_line"
+msgid "Program route: {route}"
+msgstr ""
+
+#. Guided setup. One of five steps in the sidebar and terminal.
+#: src/beatneat/ui/review_messages.py:INSTALLER_PROGRAMS
+msgctxt "installer.programs"
+msgid "Programs"
+msgstr ""
+
+#. Setup. Installation progress.
+#: src/beatneat/ui/review_messages.py:INSTALLER_PROGRESS_TITLE
+msgctxt "installer.progress_title"
+msgid "BeatNeat setup · Installing"
+msgstr ""
+
+#. Setup option. Keep the command beatneat and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_PUT_COMMAND
+msgctxt "installer.put_command"
+msgid "Put the command on PATH"
+msgstr ""
+
+#. Setup checklist. Keep the command names and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_QT
+msgctxt "installer.qt"
+msgid "Desktop (Qt platform plugin)"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_QUIT
+msgctxt "installer.quit"
+msgid "Quit"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_REPAIR
+msgctxt "installer.repair"
+msgid "Repair"
+msgstr ""
+
+#. Guided setup. One of five steps in the sidebar and terminal.
+#: src/beatneat/ui/review_messages.py:INSTALLER_REVIEW_INSTALL
+msgctxt "installer.review_install"
+msgid "Review and install"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_ROLLBACK
+msgctxt "installer.rollback"
+msgid "Roll back"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_ROLLBACK_BUTTON
+msgctxt "installer.rollback_button"
+msgid "Roll back…"
+msgstr ""
+
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_ROUTE
+msgctxt "installer.route"
+msgid "Programs route"
+msgstr ""
+
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_ROUTE_INFO
+msgctxt "installer.route_info"
+msgid "How setup obtains external programs. Automatic is the default."
+msgstr ""
+
+#. Arguments: route=text
+#. Guided setup and About. The route is how setup obtains extra programs.
+#: src/beatneat/ui/review_messages.py:INSTALLER_ROUTE_LINE
+msgctxt "installer.route_line"
+msgid "Programs route: {route}"
+msgstr ""
+
+#. Setup and Settings. Distinguish showing the icon from starting the server at sign-in.
+#: src/beatneat/ui/review_messages.py:INSTALLER_SERVER_DETAIL
+msgctxt "installer.server_detail"
+msgid "It then runs a small server in the background."
+msgstr ""
+
+#. Setup and Settings. Distinguish showing the icon from starting the server at sign-in.
+#: src/beatneat/ui/review_messages.py:INSTALLER_SERVER_USE
+msgctxt "installer.server_use"
+msgid "Use BeatNeat with AI apps, scripts or the browser Review."
+msgstr ""
+
+#. Guided setup. Window or section heading.
+#: src/beatneat/ui/review_messages.py:INSTALLER_SETUP
+msgctxt "installer.setup"
+msgid "Setup"
+msgstr ""
+
+#. Setup. Installation progress.
+#: src/beatneat/ui/review_messages.py:INSTALLER_SETUP_PROGRESS
+msgctxt "installer.setup_progress"
+msgid "Setup progress"
+msgstr ""
+
+#. Setup option. Keep the command beatneat and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_SHORTCUT
+msgctxt "installer.shortcut"
+msgid "Application shortcut"
+msgstr ""
+
+#. Setup checklist. Keep the command names and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_SHORTCUTS
+msgctxt "installer.shortcuts"
+msgid "Shortcuts and sign-in start"
+msgstr ""
+
+#. Setup and Settings. Distinguish showing the icon from starting the server at sign-in.
+#: src/beatneat/ui/review_messages.py:INSTALLER_SHOW_ICON
+msgctxt "installer.show_icon"
+msgid "Show the icon when I sign in"
+msgstr ""
+
+#. Installation progress. Stop asks setup to reverse its changes.
+#: src/beatneat/ui/review_messages.py:INSTALLER_SHOW_LOG
+msgctxt "installer.show_log"
+msgid "Show log"
+msgstr ""
+
+#. Setup option for a local analysis add-on.
+#: src/beatneat/ui/review_messages.py:INSTALLER_SPEECH
+msgctxt "installer.speech"
+msgid "Speech recognition"
+msgstr ""
+
+#. Setup checklist. Keep the command names and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_SPEECH_ADDON
+msgctxt "installer.speech_addon"
+msgid "Speech add-on"
+msgstr ""
+
+#. Setup option for a local analysis add-on.
+#: src/beatneat/ui/review_messages.py:INSTALLER_SPEECH_MODEL
+msgctxt "installer.speech_model"
+msgid "Speech model"
+msgstr ""
+
+#. Setup and Settings. Distinguish showing the icon from starting the server at sign-in.
+#: src/beatneat/ui/review_messages.py:INSTALLER_START_SERVER
+msgctxt "installer.start_server"
+msgid "Start the server when I sign in"
+msgstr ""
+
+#. Guided setup. Window or section heading.
+#: src/beatneat/ui/review_messages.py:INSTALLER_STEPS
+msgctxt "installer.steps"
+msgid "Setup steps"
+msgstr ""
+
+#. Installation progress. Stop asks setup to reverse its changes.
+#: src/beatneat/ui/review_messages.py:INSTALLER_STOP
+msgctxt "installer.stop"
+msgid "Stop and put back"
+msgstr ""
+
+#. Setup option for a local analysis add-on.
+#: src/beatneat/ui/review_messages.py:INSTALLER_TEMPO
+msgctxt "installer.tempo"
+msgid "Tempo and key analysis"
+msgstr ""
+
+#. Guided setup. Window or section heading.
+#: src/beatneat/ui/review_messages.py:INSTALLER_TITLE
+msgctxt "installer.title"
+msgid "BeatNeat setup"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_UNINSTALL
+msgctxt "installer.uninstall"
+msgid "Uninstall"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_UNINSTALL_BUTTON
+msgctxt "installer.uninstall_button"
+msgid "Uninstall…"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_UPDATE
+msgctxt "installer.update"
+msgid "Update"
+msgstr ""
+
+#. Setup menu. Roll back returns to a previous version. Uninstall removes the app.
+#: src/beatneat/ui/review_messages.py:INSTALLER_UPDATE_BUTTON
+msgctxt "installer.update_button"
+msgid "Update…"
+msgstr ""
+
+#. Setup checklist. Keep the command names and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_VALIDATION
+msgctxt "installer.validation"
+msgid "Validation"
+msgstr ""
+
+#. Setup checklist. Keep the command names and PATH unchanged.
+#: src/beatneat/ui/review_messages.py:INSTALLER_VERSION
+msgctxt "installer.version"
+msgid "Version"
 msgstr ""
 
 #. Tools. Read-only integrity recheck. Pausing keeps the results and position. Cancelling forgets the position.
@@ -28460,7 +29977,7 @@ msgstr ""
 #. The explanation of this Library badge for a tooltip or screen reader.
 #: src/beatneat/ui/review_messages.py:LIBRARY_BADGE_APPLIED_TIP
 msgctxt "library.badge_applied_tip"
-msgid "Written, verified and reversible."
+msgid "Written and verified. File Undo requires a kept backup or recovery copy."
 msgstr ""
 
 #. Short badge for a track or album in the Library. The state key stays unchanged.
@@ -33780,6 +35297,466 @@ msgctxt "look.why"
 msgid "Why"
 msgstr ""
 
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_ADVICE
+msgctxt "m3u.advice"
+msgid "Choose an M3U or M3U8 file and a new name. Preview checks paths relative to the file and follows known moves. You can include up to 10,000 different songs. If some are missing, check each line and choose whether to skip them. Undo removes only the new playlist while it is unchanged."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_AMBIGUOUS
+msgctxt "m3u.ambiguous"
+msgid "More than one song fits"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_CHANGED
+msgctxt "m3u.changed"
+msgid "Check the file"
+msgstr ""
+
+#. Arguments: lines=number
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_CHECK
+msgctxt "m3u.check"
+msgid "Tick the box to go on without the {lines} skipped lines."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_CHECK_ONE
+msgctxt "m3u.check_one"
+msgid "Tick the box to go on without the skipped line."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_CHOOSE
+msgctxt "m3u.choose"
+msgid "Choose a file to see which songs Plex can play."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_CLOSE_CHANGE
+msgctxt "m3u.close_change"
+msgid "Close an unfinished change"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_CONFIRM
+msgctxt "m3u.confirm"
+msgid "Create playlist in Plex"
+msgstr ""
+
+#. Arguments: name=text, tracks=number
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_CONFIRM_NAME
+msgctxt "m3u.confirm_name"
+msgid "New playlist “{name}” with {tracks} songs."
+msgstr ""
+
+#. Arguments: name=text
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_CONFIRM_ONE
+msgctxt "m3u.confirm_one"
+msgid "New playlist “{name}” with 1 song."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_CREATE
+msgctxt "m3u.create"
+msgid "Create playlist…"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_CREATES
+msgctxt "m3u.creates"
+msgid "Creates a Plex playlist"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_DROP
+msgctxt "m3u.drop"
+msgid "Choose a file or drop it here."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_EMPTY
+msgctxt "m3u.empty"
+msgid "No songs matched. Check the paths and wait for Plex to scan the songs."
+msgstr ""
+
+#. Arguments: encoding=text
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_ENCODING
+msgctxt "m3u.encoding"
+msgid "Read as {encoding}"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_EXACT
+msgctxt "m3u.exact"
+msgid "Exact path"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_FILE
+msgctxt "m3u.file"
+msgid "Playlist file"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_FILTER
+msgctxt "m3u.filter"
+msgid "Playlists (*.m3u *.m3u8)"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_FOUND
+msgctxt "m3u.found"
+msgid "Found"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_FREE
+msgctxt "m3u.free"
+msgid "Choose a name that is free."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_FROM
+msgctxt "m3u.from"
+msgid "From M3U file"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_GONE
+msgctxt "m3u.gone"
+msgid "The playlist is no longer in Plex, or this Plex account can't see it. There is nothing left to undo here."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_HELP
+msgctxt "m3u.help"
+msgid "How it works"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_HISTORY
+msgctxt "m3u.history"
+msgid "Found at its new place"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_INTRO
+msgctxt "m3u.intro"
+msgid "BeatNeat keeps the first occurrence of each song in file order."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_KEEP
+msgctxt "m3u.keep"
+msgid "Keep the list and close this change"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_KEEP_WARNING
+msgctxt "m3u.keep_warning"
+msgid "BeatNeat stops tracking this unfinished change. The playlist stays in Plex as it is now. You can't undo it here afterwards."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_KEPT
+msgctxt "m3u.kept"
+msgid "The playlist stays in Plex. The change is closed."
+msgstr ""
+
+#. Arguments: lines=number
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_LEFT
+msgctxt "m3u.left"
+msgid "Left out: {lines} lines"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_LINE
+msgctxt "m3u.line"
+msgid "Line"
+msgstr ""
+
+#. Arguments: path=text
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_LOCATION
+msgctxt "m3u.location"
+msgid "Now at {path}"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_MATCH
+msgctxt "m3u.match"
+msgid "Match"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_MISSING
+msgctxt "m3u.missing"
+msgid "File missing"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_NAME
+msgctxt "m3u.name"
+msgid "New playlist name"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_NEXT
+msgctxt "m3u.next"
+msgid "Next"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_NONE_LEFT
+msgctxt "m3u.none_left"
+msgid "No lines were left out."
+msgstr ""
+
+#. Arguments: line=number
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_OMITTED
+msgctxt "m3u.omitted"
+msgid "Repeated song. Kept line {line}."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_ONE_LEFT
+msgctxt "m3u.one_left"
+msgid "Left out: 1 line"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_ONE_REPEAT
+msgctxt "m3u.one_repeat"
+msgid "1 repeat left out"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_OPEN
+msgctxt "m3u.open"
+msgid "Open an M3U file…"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_OUTSIDE
+msgctxt "m3u.outside"
+msgid "Outside Plex"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_POSITION
+msgctxt "m3u.position"
+msgid "Order"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_PREVIOUS
+msgctxt "m3u.previous"
+msgid "Previous"
+msgstr ""
+
+#. Arguments: first=number, last=number, total=number
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_RANGE
+msgctxt "m3u.range"
+msgid "{first}–{last} of {total}"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_REASON_AMBIGUOUS
+msgctxt "m3u.reason_ambiguous"
+msgid "More than one song fits."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_REASON_CHANGED
+msgctxt "m3u.reason_changed"
+msgid "The file could not be verified. Check its location and scan the folder again."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_REASON_MISSING
+msgctxt "m3u.reason_missing"
+msgid "No file was found here or at a known new location."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_REASON_OUTSIDE
+msgctxt "m3u.reason_outside"
+msgid "This file is outside the music folder shared with Plex."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_REASON_UNSUPPORTED
+msgctxt "m3u.reason_unsupported"
+msgid "Use a local path to a supported song. Links and streams are skipped."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_RECOVERY
+msgctxt "m3u.recovery"
+msgid "If creation stops, check Plex. In Change history, choose Undo or Keep the list and close this change. Keeping it ends Undo."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_RELATIVE
+msgctxt "m3u.relative"
+msgid "Relative path"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_REMOVE
+msgctxt "m3u.remove"
+msgid "Remove this new Plex playlist?"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_REMOVED
+msgctxt "m3u.removed"
+msgid "Plex confirmed the playlist was removed. All songs are unchanged."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_REPEAT
+msgctxt "m3u.repeat"
+msgid "Repeat"
+msgstr ""
+
+#. Arguments: repeats=number
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_REPEATS
+msgctxt "m3u.repeats"
+msgid "{repeats} repeats left out"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_REVIEW
+msgctxt "m3u.review"
+msgid "Songs in file order"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_SAFE
+msgctxt "m3u.safe"
+msgid "The M3U file, songs and existing Plex playlists stay unchanged."
+msgstr ""
+
+#. Arguments: name=text
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_SAME_NAME
+msgctxt "m3u.same_name"
+msgid "“{name}” is in Plex now. Plex has another playlist with the same name. Undo removes only the new one."
+msgstr ""
+
+#. Arguments: lines=number
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_SKIPPED
+msgctxt "m3u.skipped"
+msgid "Show only skipped lines ({lines})"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_SONG
+msgctxt "m3u.song"
+msgid "Song path"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_SOURCE
+msgctxt "m3u.source"
+msgid "Source"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_STOPPED
+msgctxt "m3u.stopped"
+msgid "Plex stopped before verification. Check the new playlist and use Undo if needed."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_SUGGEST
+msgctxt "m3u.suggest"
+msgid "Use suggested name"
+msgstr ""
+
+#. Arguments: missing=number, tracks=number
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_SUMMARY
+msgctxt "m3u.summary"
+msgid "{tracks} found in Plex · {missing} not found"
+msgstr ""
+
+#. Arguments: name=text
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_TAKEN
+msgctxt "m3u.taken"
+msgid "That name is taken. Try “{name}” or enter another name."
+msgstr ""
+
+#. Arguments: tracks=number
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_TOO_LARGE
+msgctxt "m3u.too_large"
+msgid "Found {tracks} different songs. The limit is 10,000 songs."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_UNDO
+msgctxt "m3u.undo"
+msgid "Undo removes the new playlist only if it is still unchanged."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_UNSCANNED
+msgctxt "m3u.unscanned"
+msgid "Not in Plex yet"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_UNSUPPORTED
+msgctxt "m3u.unsupported"
+msgid "Unsupported"
+msgstr ""
+
+#. Arguments: tracks=number
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_USE
+msgctxt "m3u.use"
+msgid "Create it with the {tracks} songs that were found"
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_USE_ONE
+msgctxt "m3u.use_one"
+msgid "Create it with the one song that was found"
+msgstr ""
+
+#. Arguments: name=text
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_VERIFIED
+msgctxt "m3u.verified"
+msgid "“{name}” is in Plex now. Use Undo to remove it."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_WAITING
+msgctxt "m3u.waiting"
+msgid "Wait for Plex to scan this song, then preview the playlist again."
+msgstr ""
+
+#. Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.
+#: src/beatneat/ui/review_messages.py:M3U_WRITING
+msgctxt "m3u.writing"
+msgid "Wait for Plex to verify the new playlist. BeatNeat's other playlist work waits until then."
+msgstr ""
+
 #. No common album value was established for this pattern.
 #: src/beatneat/ui/review_messages.py:NAMEERROR_ALBUM
 msgctxt "nameerror.album"
@@ -33962,7 +35939,7 @@ msgstr ""
 #. Visible and spoken explanation for the genre button.
 #: src/beatneat/ui/review_messages.py:NAMING_ABOUT_GENRE
 msgctxt "naming.about.genre"
-msgid "The genre, when all songs of the album have the same one."
+msgid "The genre found by research. If none was found, songs with a genre must agree."
 msgstr ""
 
 #. Visible and spoken explanation for the title button.
@@ -36333,6 +38310,74 @@ msgctxt "recover.back"
 msgid "Restored {name} from the recovery folder - duplicate evidence is available again"
 msgstr ""
 
+#. Arguments: count=number, files=number, note=text, protected=number, size=text, totals=text
+#. Desktop backup cleanup status. Continue rechecks the remaining work.
+#: src/beatneat/ui/review_messages.py:RECOVERY_BACKUP_ALL
+msgctxt "recover.backup.all"
+msgid "No retention-expired backups · retention preserves current Undo evidence · Clear All can retire {count} terminal directories ({files} files · {size}); {protected} recovery/unknown directories remain protected{totals}{note}"
+msgstr ""
+
+#. Arguments: left=number, scope=text
+#. Desktop backup cleanup status. Continue rechecks the remaining work.
+#: src/beatneat/ui/review_messages.py:RECOVERY_BACKUP_CLEAR
+msgctxt "recover.backup.clear"
+msgid "Clear all backups paused · {scope} · {left} transactions left; Continue checks them again and asks you to confirm them"
+msgstr ""
+
+#. Desktop backup cleanup status. Continue rechecks the remaining work.
+#: src/beatneat/ui/review_messages.py:RECOVERY_BACKUP_FOLDERS
+msgctxt "recover.backup.folders"
+msgid "backup folders"
+msgstr ""
+
+#. Arguments: time=text
+#. Desktop backup cleanup status. Continue rechecks the remaining work.
+#: src/beatneat/ui/review_messages.py:RECOVERY_BACKUP_MEASURED
+msgctxt "recover.backup.measured"
+msgid ", measured {time}"
+msgstr ""
+
+#. Arguments: done=number, total=number
+#. Desktop backup cleanup status. Continue rechecks the remaining work.
+#: src/beatneat/ui/review_messages.py:RECOVERY_BACKUP_PAUSED
+msgctxt "recover.backup.paused"
+msgid "Review eligible backups paused · {done} of {total} backup folders checked; Continue reads the journal again and checks the rest"
+msgstr ""
+
+#. Arguments: scope=text
+#. Desktop backup cleanup status. Continue rechecks the remaining work.
+#: src/beatneat/ui/review_messages.py:RECOVERY_BACKUP_PREVIEW
+msgctxt "recover.backup.preview"
+msgid "Clear all backups paused while previewing · {scope}; Continue checks the folders left"
+msgstr ""
+
+#. Desktop backup cleanup status. Continue rechecks the remaining work.
+#: src/beatneat/ui/review_messages.py:RECOVERY_BACKUP_PROTECTED
+msgctxt "recover.backup.protected"
+msgid "No retention-expired backups · current Undo and recovery evidence remains protected"
+msgstr ""
+
+#. Arguments: done=number, total=number, unit=text
+#. Desktop backup cleanup status. Continue rechecks the remaining work.
+#: src/beatneat/ui/review_messages.py:RECOVERY_BACKUP_SCOPE
+msgctxt "recover.backup.scope"
+msgid "{done} of {total} {unit} done"
+msgstr ""
+
+#. Arguments: done=number, unit=text
+#. Desktop backup cleanup status. Continue rechecks the remaining work.
+#: src/beatneat/ui/review_messages.py:RECOVERY_BACKUP_SCOPE_ONLY
+msgctxt "recover.backup.scope_only"
+msgid "{done} {unit}"
+msgstr ""
+
+#. Arguments: as_of=text, files=number, size=text
+#. Desktop backup cleanup status. Continue rechecks the remaining work.
+#: src/beatneat/ui/review_messages.py:RECOVERY_BACKUP_TOTALS
+msgctxt "recover.backup.totals"
+msgid " ({files} files · {size}{as_of})"
+msgstr ""
+
 #. Arguments: name=text
 #. Duplicate recovery or Tools guidance. Keep file names and product names intact.
 #: src/beatneat/ui/review_messages.py:RECOVER_BIN
@@ -36344,6 +38389,42 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:RECOVER_CANCEL
 msgctxt "recover.cancel"
 msgid "Restore cancelled"
+msgstr ""
+
+#. Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CLEAR_BIN
+msgctxt "recover.clear.bin"
+msgid "Move to the Windows Recycle Bin"
+msgstr ""
+
+#. Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CLEAR_BUTTON
+msgctxt "recover.clear.button"
+msgid "Clear…"
+msgstr ""
+
+#. Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CLEAR_CANCEL
+msgctxt "recover.clear.cancel"
+msgid "Cancel: Clearing interrupted copies"
+msgstr ""
+
+#. Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CLEAR_DESTINATION
+msgctxt "recover.clear.destination"
+msgid "Where the interrupted-stage copies go"
+msgstr ""
+
+#. Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CLEAR_TITLE
+msgctxt "recover.clear.title"
+msgid "Clear interrupted-stage copies"
+msgstr ""
+
+#. Interrupted copies cleanup dialog. The Windows Recycle Bin is the destination.
+#: src/beatneat/ui/review_messages.py:RECOVERY_CLEAR_WHERE
+msgctxt "recover.clear.where"
+msgid "Where"
 msgstr ""
 
 #. Arguments: n=number
@@ -36364,11 +38445,176 @@ msgid_plural "Recycled {n} duplicate copies."
 msgstr[0] ""
 msgstr[1] ""
 
+#. Arguments: files=text, folders=text
+#. Desktop count of the recovery folder. The automation server uses its own English text.
+#: src/beatneat/ui/review_messages.py:RECOVERY_COUNT_ACTIVE
+msgctxt "recover.count.active"
+msgid "Counting the recovery folder… {files} so far · {folders}"
+msgstr ""
+
+#. Desktop count of the recovery folder. The automation server uses its own English text.
+#: src/beatneat/ui/review_messages.py:RECOVERY_COUNT_DEPLOY
+msgctxt "recover.count.deploy"
+msgid "Counting stopped: BeatNeat is being updated"
+msgstr ""
+
+#. Desktop count of the recovery folder. The automation server uses its own English text.
+#: src/beatneat/ui/review_messages.py:RECOVERY_COUNT_SHUTDOWN
+msgctxt "recover.count.shutdown"
+msgid "Counting stopped: the automation server is stopping"
+msgstr ""
+
+#. Desktop count of the recovery folder. The automation server uses its own English text.
+#: src/beatneat/ui/review_messages.py:RECOVERY_COUNT_STOP
+msgctxt "recover.count.stop"
+msgid "Counting stopped"
+msgstr ""
+
+#. Database compression on the desktop. The current database file is kept.
+#: src/beatneat/ui/review_messages.py:RECOVERY_DB_CANCEL
+msgctxt "recover.db.cancel"
+msgid "Cancel: Making the database smaller"
+msgstr ""
+
+#. Database compression on the desktop. The current database file is kept.
+#: src/beatneat/ui/review_messages.py:RECOVERY_DB_COMPRESSION
+msgctxt "recover.db.compression"
+msgid "Database compression"
+msgstr ""
+
+#. Database compression on the desktop. The current database file is kept.
+#: src/beatneat/ui/review_messages.py:RECOVERY_DB_CONFIRM
+msgctxt "recover.db.confirm"
+msgid "Make it smaller"
+msgstr ""
+
+#. Database compression on the desktop. The current database file is kept.
+#: src/beatneat/ui/review_messages.py:RECOVERY_DB_FINISH
+msgctxt "recover.db.finish"
+msgid "Restart BeatNeat to finish"
+msgstr ""
+
+#. Database compression on the desktop. The current database file is kept.
+#: src/beatneat/ui/review_messages.py:RECOVERY_DB_ON
+msgctxt "recover.db.on"
+msgid "On · Recommended"
+msgstr ""
+
+#. Database compression on the desktop. The current database file is kept.
+#: src/beatneat/ui/review_messages.py:RECOVERY_DB_OPEN
+msgctxt "recover.db.open"
+msgid "Make the database smaller…"
+msgstr ""
+
+#. Database compression on the desktop. The current database file is kept.
+#: src/beatneat/ui/review_messages.py:RECOVERY_DB_STEP_COMPRESS
+msgctxt "recover.db.step_compress"
+msgid "1. Compress: in short steps you can pause or cancel; each step is checked before it is kept."
+msgstr ""
+
+#. Database compression on the desktop. The current database file is kept.
+#: src/beatneat/ui/review_messages.py:RECOVERY_DB_STEP_RESTART
+msgctxt "recover.db.step_restart"
+msgid "3. Restart BeatNeat with no other BeatNeat process running: the start writes and checks the copy and swaps it in; the current file is kept beside it."
+msgstr ""
+
+#. Database compression on the desktop. The current database file is kept.
+#: src/beatneat/ui/review_messages.py:RECOVERY_DB_STEP_SCHEDULE
+msgctxt "recover.db.step_schedule"
+msgid "2. Schedule: the smaller copy is made at the next start, while nothing can write."
+msgstr ""
+
+#. Database compression on the desktop. The current database file is kept.
+#: src/beatneat/ui/review_messages.py:RECOVERY_DB_STORAGE
+msgctxt "recover.db.storage"
+msgid "How the database stores its largest records"
+msgstr ""
+
+#. Database compression on the desktop. The current database file is kept.
+#: src/beatneat/ui/review_messages.py:RECOVERY_DB_TITLE
+msgctxt "recover.db.title"
+msgid "Make the database smaller"
+msgstr ""
+
 #. Arguments: name=text
 #. Duplicate recovery or Tools guidance. Keep file names and product names intact.
 #: src/beatneat/ui/review_messages.py:RECOVER_FOLDER
 msgctxt "recover.folder"
 msgid "{name} · moved to the recovery folder"
+msgstr ""
+
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_AGE
+msgctxt "recover.free.age"
+msgid "Remove the backups of changes older than"
+msgstr ""
+
+#. Arguments: size=text
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_CONFIRM
+msgctxt "recover.free.confirm"
+msgid "Free {size}"
+msgstr ""
+
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_DAYS
+msgctxt "recover.free.days"
+msgid " days"
+msgstr ""
+
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_EMPTY
+msgctxt "recover.free.empty"
+msgid "Free space…"
+msgstr ""
+
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_OLDER
+msgctxt "recover.free.older"
+msgid "Changes older than"
+msgstr ""
+
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_SAFE
+msgctxt "recover.free.safe"
+msgid "Only backups Undo no longer needs · Recommended"
+msgstr ""
+
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_SAFE_NOTE
+msgctxt "recover.free.safe_note"
+msgid "Changes that failed, were rolled back or were already undone. Every change you can still undo keeps its backup."
+msgstr ""
+
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_SCOPE
+msgctxt "recover.free.scope"
+msgid "What to remove"
+msgstr ""
+
+#. Arguments: size=text
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_SIZE
+msgctxt "recover.free.size"
+msgid "Free {size}…"
+msgstr ""
+
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_TITLE
+msgctxt "recover.free.title"
+msgid "Free recovery space"
+msgstr ""
+
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_UNDO
+msgctxt "recover.free.undo"
+msgid "Also the Undo backups of older changes"
+msgstr ""
+
+#. Free recovery space dialog. Only the second scope can cost the user Undo.
+#: src/beatneat/ui/review_messages.py:RECOVERY_FREE_UNDO_NOTE
+msgctxt "recover.free.undo_note"
+msgid "Every finished change older than the chosen age loses its backup: those changes can no longer be undone."
 msgstr ""
 
 #. Duplicate recovery or Tools guidance. Keep file names and product names intact.
@@ -37103,6 +39349,771 @@ msgctxt "review.ordinal"
 msgid "{index} of {total}"
 msgstr ""
 
+#. Arguments: time=text
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ABOUT
+msgctxt "review.queue.about"
+msgid "about {time}"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ACTIVE
+msgctxt "review.queue.active"
+msgid "Chosen filters"
+msgstr ""
+
+#. Arguments: n=number
+#. Source counts on a Review proposal. After the first count the noun can be left out.
+#: src/beatneat/ui/review_messages.py:QUEUE_AGREE
+msgctxt "review.queue.agree"
+msgid "{n} source agrees"
+msgid_plural "{n} sources agree"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Album Review action. Approval records decisions. Preview precedes any confirmed write.
+#: src/beatneat/ui/review_messages.py:QUEUE_AGREEING_TRACKS
+msgctxt "review.queue.agreeing_tracks"
+msgid "Approve agreeing tracks"
+msgstr ""
+
+#. Album Review action. Approval records decisions. Preview precedes any confirmed write.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_CANCEL
+msgctxt "review.queue.album_cancel"
+msgid "Cancel: Album Apply"
+msgstr ""
+
+#. Arguments: after=text, before=text
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_CHANGED
+msgctxt "review.queue.album_changed"
+msgid "Changed from {before} to {after}"
+msgstr ""
+
+#. Album Review action. Approval records decisions. Preview precedes any confirmed write.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_COMPACT
+msgctxt "review.queue.album_compact"
+msgid "Album…"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_COPY_PATH
+msgctxt "review.queue.album_copy_path"
+msgid "Copy album folder path"
+msgstr ""
+
+#. Arguments: approved=text, n=number, ready=text, separate=text
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_COUNTS
+msgctxt "review.queue.album_counts"
+msgid "{n} tracks · {ready} ready · {approved} approved · {separate} to review individually"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_COVER_TIP
+msgctxt "review.queue.album_cover_tip"
+msgid "Cover changes are reviewed and applied separately."
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_CURRENT_COVER
+msgctxt "review.queue.album_current_cover"
+msgid "Current cover"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_EVIDENCE
+msgctxt "review.queue.album_evidence"
+msgid "Selected track evidence summary"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_FIELDS
+msgctxt "review.queue.album_fields"
+msgid "Selected track current and proposed fields"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_HELD
+msgctxt "review.queue.album_held"
+msgid "Held"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_HELD_TIP
+msgctxt "review.queue.album_held_tip"
+msgid "This track needs its own review."
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_LOADING
+msgctxt "review.queue.album_loading"
+msgid "Reading the album's current proposals."
+msgstr ""
+
+#. Album Review action. Approval records decisions. Preview precedes any confirmed write.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_NAMED
+msgctxt "review.queue.album_named"
+msgid "Review as album"
+msgstr ""
+
+#. Arguments: value=text
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_NEW_VALUE
+msgctxt "review.queue.album_new_value"
+msgid "Proposed: {value}"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_NO_PROPOSAL
+msgctxt "review.queue.album_no_proposal"
+msgid "No pending proposal."
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_NONE
+msgctxt "review.queue.album_none"
+msgid "No proposal"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_NOTES
+msgctxt "review.queue.album_notes"
+msgid "Selected track and notes"
+msgstr ""
+
+#. Arguments: value=text
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_OLD_VALUE
+msgctxt "review.queue.album_old_value"
+msgid "Current: {value}"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_PERCENT
+msgctxt "review.queue.album_percent"
+msgid "Album Apply percentage"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_PROPOSALS
+msgctxt "review.queue.album_proposals"
+msgid "Album proposals"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_REASON_ALBUM
+msgctxt "review.queue.album_reason_album"
+msgid "Proposed album differs"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_REASON_ARTIST
+msgctxt "review.queue.album_reason_artist"
+msgid "Proposed album artist differs"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_REASON_DAMAGE
+msgctxt "review.queue.album_reason_damage"
+msgid "Audio decode found damage"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_REASON_DATE
+msgctxt "review.queue.album_reason_date"
+msgid "Release date differs"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_REASON_GROUP
+msgctxt "review.queue.album_reason_group"
+msgid "Release groups differ"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_REASON_HELD
+msgctxt "review.queue.album_reason_held"
+msgid "Saved reviewer hold"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_REASON_NAME
+msgctxt "review.queue.album_reason_name"
+msgid "File name and recording differ"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_REASON_SAME
+msgctxt "review.queue.album_reason_same"
+msgid "No proposed tag changes"
+msgstr ""
+
+#. Short state or detail displayed on a Review row. Keep the stored state unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_RECHECK
+msgctxt "review.queue.album_recheck"
+msgid "Album recheck needed"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_SEPARATE
+msgctxt "review.queue.album_separate"
+msgid "Review individually"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_SEPARATE_TIP
+msgctxt "review.queue.album_separate_tip"
+msgid "Review this track by itself."
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_STATUS
+msgctxt "review.queue.album_status"
+msgid "Album Apply status"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_SUMMARY
+msgctxt "review.queue.album_summary"
+msgid "Album Review summary"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_TRACKS
+msgctxt "review.queue.album_tracks"
+msgid "Album tracks and their Review proposals"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_WINDOW
+msgctxt "review.queue.album_window"
+msgid "Review album"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUM_YEAR
+msgctxt "review.queue.album_year"
+msgid "Year / date"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALBUMS
+msgctxt "review.queue.albums"
+msgid "Albums that disagree"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALL
+msgctxt "review.queue.all"
+msgid "All states"
+msgstr ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALL_DAMAGE
+msgctxt "review.queue.all_damage"
+msgid "{n} damaged source(s) are skipped and stay in Review > Damaged sources for manual review."
+msgid_plural "{n} damaged source(s) are skipped and stay in Review > Damaged sources for manual review."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALL_FILE_DATE
+msgctxt "review.queue.all_file_date"
+msgid "{n} proposal has a different date. Approval uses the file's date."
+msgid_plural "{n} proposals have a different date. Approval uses the file's date."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALL_KEPT
+msgctxt "review.queue.all_kept"
+msgid "Every proposed change is kept back · Approve as is records that the file is right as it is, and it leaves Review as Up to date."
+msgstr ""
+
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALL_NO_WRITE
+msgctxt "review.queue.all_no_write"
+msgid "This records decisions only. It does not write any MP3 file."
+msgstr ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALL_PROPOSED_DATE
+msgctxt "review.queue.all_proposed_date"
+msgid "{n} proposal has a different date. Approval uses the proposed date."
+msgid_plural "{n} proposals have a different date. Approval uses the proposed date."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALL_QUESTION
+msgctxt "review.queue.all_question"
+msgid "Approve {n} current metadata proposal(s)?"
+msgid_plural "Approve {n} current metadata proposal(s)?"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALL_TITLE
+msgctxt "review.queue.all_title"
+msgid "Approve all proposals"
+msgstr ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALL_UNKNOWN
+msgctxt "review.queue.all_unknown"
+msgid "{n} proposal(s) from an unrecognized source left for individual review"
+msgid_plural "{n} proposal(s) from an unrecognized source left for individual review"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: n=number
+#. Source counts on a Review proposal. After the first count the noun can be left out.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALSO_DISAGREE
+msgctxt "review.queue.also_disagree"
+msgid "{n} disagrees"
+msgid_plural "{n} disagree"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: n=number
+#. Source counts on a Review proposal. After the first count the noun can be left out.
+#: src/beatneat/ui/review_messages.py:QUEUE_ALSO_USED
+msgctxt "review.queue.also_used"
+msgid "{n} used"
+msgid_plural "{n} used"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: n=number
+#. Number of selected Review tracks in one state, shown on hover.
+#: src/beatneat/ui/review_messages.py:QUEUE_APPLIED_COUNT
+msgctxt "review.queue.applied_count"
+msgid "{n} applied"
+msgid_plural "{n} applied"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_APPROVE_APPLY
+msgctxt "review.queue.approve_apply"
+msgid "Approve && Apply"
+msgstr ""
+
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_APPROVE_APPLY_NAME
+msgctxt "review.queue.approve_apply_name"
+msgid "Approve and apply changes for selected Review files"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_APPROVE_KEPT_TIP
+msgctxt "review.queue.approve_kept_tip"
+msgid "Every proposed change is kept back. This confirms the file as it is. It leaves Review as Up to date, and research waits until it changes. Nothing is written."
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_APPROVE_SAME
+msgctxt "review.queue.approve_same"
+msgid "Approve as is"
+msgstr ""
+
+#. Arguments: n=number
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_APPROVE_SAME_COUNT
+msgctxt "review.queue.approve_same_count"
+msgid "Approve {n} as is"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_APPROVE_SAME_TIP
+msgctxt "review.queue.approve_same_tip"
+msgid "Nothing needs to change. This confirms the file as it is. It leaves Review as Up to date, and research waits until it changes. Nothing is written."
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_APPROVE_SAME_TRACK
+msgctxt "review.queue.approve_same_track"
+msgid "Approve the selected track as it is"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_APPROVE_SAME_TRACKS
+msgctxt "review.queue.approve_same_tracks"
+msgid "Approve the selected tracks as they are"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_APPROVE_SEVERAL_TIP
+msgctxt "review.queue.approve_several_tip"
+msgid "The selected songs need no changes. Each confirmed song leaves Review as Up to date. Research waits until it changes. If something now needs changing, Review names the song it left out."
+msgstr ""
+
+#. Arguments: n=number
+#. Number of selected Review tracks in one state, shown on hover.
+#: src/beatneat/ui/review_messages.py:QUEUE_APPROVED_COUNT
+msgctxt "review.queue.approved_count"
+msgid "{n} approved"
+msgid_plural "{n} approved"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Short state or detail displayed on a Review row. Keep the stored state unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ARTWORK_NEEDED
+msgctxt "review.queue.artwork_needed"
+msgid "Artwork needed"
+msgstr ""
+
+#. Short state or detail displayed on a Review row. Keep the stored state unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ARTWORK_UPDATED
+msgctxt "review.queue.artwork_updated"
+msgid "Artwork updated · undo available"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_BACK
+msgctxt "review.queue.back"
+msgid "← Proposals"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_BACK_NAME
+msgctxt "review.queue.back_name"
+msgid "Back to the proposals"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_BACKUP
+msgctxt "review.queue.backup"
+msgid "Backup copy"
+msgstr ""
+
+#. Short caption in the Review queue or on the proposal under the pointer.
+#: src/beatneat/ui/review_messages.py:QUEUE_BECOMES
+msgctxt "review.queue.becomes"
+msgid "becomes"
+msgstr ""
+
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_BULK_ACTIONS
+msgctxt "review.queue.bulk_actions"
+msgid "Decide the selected proposals"
+msgstr ""
+
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_BULK_ALBUM_TIP
+msgctxt "review.queue.bulk_album_tip"
+msgid "Open Album mode for the first selected track's album folder: see and approve the agreeing proposals together."
+msgstr ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_BULK_APPROVE_TIP
+msgctxt "review.queue.bulk_approve_tip"
+msgid "Approve the {n} selected proposals (A). Approval writes nothing; a damaged source is approved on its own."
+msgstr ""
+
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_BULK_CLEAR_TIP
+msgctxt "review.queue.bulk_clear_tip"
+msgid "Clear the selection."
+msgstr ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_BULK_EXAMPLE
+msgctxt "review.queue.bulk_example"
+msgid "Example: {n} selected"
+msgstr ""
+
+#. Arguments: key=text, n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_BULK_KEEP_TIP
+msgctxt "review.queue.bulk_keep_tip"
+msgid "Keep the {n} selected files as they are{key}: their proposals leave Review and nothing is written."
+msgstr ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_BULK_SKIP_APPROVED
+msgctxt "review.queue.bulk_skip_approved"
+msgid "Skip the selected proposals that need a decision (S). {n} is approved: Skip leaves it in the next Apply; use Undo the decision (U) to take it out."
+msgid_plural "Skip the selected proposals that need a decision (S). {n} are approved: Skip leaves them in the next Apply; use Undo the decision (U) to take them out."
+msgstr[0] ""
+msgstr[1] ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_BULK_SKIP_TIP
+msgctxt "review.queue.bulk_skip_tip"
+msgid "Skip the {n} selected proposals for now (S): they wait under Skipped and the next proposal that needs a decision is selected."
+msgstr ""
+
+#. How the proposed spelling differs from the current spelling in Review.
+#: src/beatneat/ui/review_messages.py:QUEUE_CAPITALS
+msgctxt "review.queue.capitals"
+msgid "Capitals only"
+msgstr ""
+
+#. Arguments: n=number
+#. Short caption in the Review queue or on the proposal under the pointer.
+#: src/beatneat/ui/review_messages.py:QUEUE_CHECK_MORE
+msgctxt "review.queue.check_more"
+msgid "and {n} more in Why this proposal"
+msgstr ""
+
+#. Arguments: n=number
+#. Short caption in the Review queue or on the proposal under the pointer.
+#: src/beatneat/ui/review_messages.py:QUEUE_CHECKED
+msgctxt "review.queue.checked"
+msgid "{n} rule checked"
+msgid_plural "{n} rules checked"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_CHOOSE_COLUMNS
+msgctxt "review.queue.choose_columns"
+msgid "Choose the list's columns"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_CLEAR
+msgctxt "review.queue.clear"
+msgid "Clear Review filter"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_COPY
+msgctxt "review.queue.copy"
+msgid "Another copy exists"
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_COPY_PATH
+msgctxt "review.queue.copy_path"
+msgid "Copy path"
+msgstr ""
+
+#. Short caption in the Review queue or on the proposal under the pointer.
+#: src/beatneat/ui/review_messages.py:QUEUE_CORRECT
+msgctxt "review.queue.correct"
+msgid "already right"
+msgstr ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_COUNT_APPROVE
+msgctxt "review.queue.count_approve"
+msgid "Approve {n}"
+msgstr ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_COUNT_KEEP
+msgctxt "review.queue.count_keep"
+msgid "Keep {n}"
+msgstr ""
+
+#. Arguments: quantity=text
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_COUNT_KEEP_AS_IS
+msgctxt "review.queue.count_keep_as_is"
+msgid "Keep {quantity} as is"
+msgstr ""
+
+#. Arguments: n=number
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_COUNT_SKIP
+msgctxt "review.queue.count_skip"
+msgid "Skip {n}"
+msgstr ""
+
+#. Short state or detail displayed on a Review row. Keep the stored state unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_COVER_ONLY
+msgctxt "review.queue.cover_only"
+msgid "Cover only"
+msgstr ""
+
+#. Short state or detail displayed on a Review row. Keep the stored state unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_COVER_WAITING
+msgctxt "review.queue.cover_waiting"
+msgid "Cover waiting"
+msgstr ""
+
+#. Arguments: waited=text
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_COVERS
+msgctxt "review.queue.covers"
+msgid "Looking for covers…{waited}"
+msgstr ""
+
+#. Short caption in the Review queue or on the proposal under the pointer.
+#: src/beatneat/ui/review_messages.py:QUEUE_DAMAGE
+msgctxt "review.queue.damage"
+msgid "Damaged source · retained for manual review"
+msgstr ""
+
+#. Arguments: n=number
+#. Number of selected Review tracks in one state, shown on hover.
+#: src/beatneat/ui/review_messages.py:QUEUE_DAMAGE_COUNT
+msgctxt "review.queue.damage_count"
+msgid "{n} damaged source"
+msgid_plural "{n} damaged sources"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_DAMAGED
+msgctxt "review.queue.damaged"
+msgid "Damaged files"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_DAMAGED_KEPT
+msgctxt "review.queue.damaged_kept"
+msgid "Damaged file left as it is"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_DAMAGED_SOURCES
+msgctxt "review.queue.damaged_sources"
+msgid "Damaged sources"
+msgstr ""
+
+#. Short caption in the Review queue or on the proposal under the pointer.
+#: src/beatneat/ui/review_messages.py:QUEUE_DETAILS
+msgctxt "review.queue.details"
+msgid "Details below ·"
+msgstr ""
+
+#. Short caption in the Review queue or on the proposal under the pointer.
+#: src/beatneat/ui/review_messages.py:QUEUE_DETAILS_KEY
+msgctxt "review.queue.details_key"
+msgid "Details below; press E for the evidence"
+msgstr ""
+
+#. Arguments: n=number
+#. Source counts on a Review proposal. After the first count the noun can be left out.
+#: src/beatneat/ui/review_messages.py:QUEUE_DISAGREE
+msgctxt "review.queue.disagree"
+msgid "{n} source disagrees"
+msgid_plural "{n} sources disagree"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_EARLIER
+msgctxt "review.queue.earlier"
+msgid "Your earlier decisions"
+msgstr ""
+
+#. Short caption in the Review queue or on the proposal under the pointer.
+#: src/beatneat/ui/review_messages.py:QUEUE_EMPTY
+msgctxt "review.queue.empty"
+msgid "empty"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_FILTERS
+msgctxt "review.queue.filters"
+msgid "Filters"
+msgstr ""
+
+#. Arguments: n=number
+#. Short caption in the Review queue or on the proposal under the pointer.
+#: src/beatneat/ui/review_messages.py:QUEUE_FINDINGS
+msgctxt "review.queue.findings"
+msgid "and {n} more findings"
+msgstr ""
+
+#. Arguments: n=number, waited=text
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_FOUND
+msgctxt "review.queue.found"
+msgid "Looking for more…{waited} · {n} found"
+msgid_plural "Looking for more…{waited} · {n} found"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_GENRE_EMPTY
+msgctxt "review.queue.genre_empty"
+msgid "Genre: stays empty (no proposed genres left)."
+msgstr ""
+
+#. Arguments: names=text
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_GENRE_KEPT
+msgctxt "review.queue.genre_kept"
+msgid "Genre: keeping {names} (no proposed genres left)."
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_HELD
+msgctxt "review.queue.held"
+msgid "Held by you"
+msgstr ""
+
+#. Short caption in the Review queue or on the proposal under the pointer.
+#: src/beatneat/ui/review_messages.py:QUEUE_HOVER_ONE
+msgctxt "review.queue.hover_one"
+msgid "Hover one row alone, or select one, to see its proposal."
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_INBOX
+msgctxt "review.queue.inbox"
+msgid "Inbox"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_INTAKE
+msgctxt "review.queue.intake"
+msgid "Intake inbox"
+msgstr ""
+
+#. How the proposed spelling differs from the current spelling in Review.
+#: src/beatneat/ui/review_messages.py:QUEUE_INVISIBLE
+msgctxt "review.queue.invisible"
+msgid "Invisible characters"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_ISSUES
+msgctxt "review.queue.issues"
+msgid "Issues"
+msgstr ""
+
+#. Arguments: n=number
+#. Number of selected Review tracks in one state, shown on hover.
+#: src/beatneat/ui/review_messages.py:QUEUE_KEPT_COUNT
+msgctxt "review.queue.kept_count"
+msgid "{n} kept as is"
+msgid_plural "{n} kept as is"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_LENGTH
+msgctxt "review.queue.length"
+msgid "File length"
+msgstr ""
+
+#. Arguments: n=number
+#. Number of selected Review tracks in one state, shown on hover.
+#: src/beatneat/ui/review_messages.py:QUEUE_LISTEN_COUNT
+msgctxt "review.queue.listen_count"
+msgid "{n} asks for a listen"
+msgid_plural "{n} ask for a listen"
+msgstr[0] ""
+msgstr[1] ""
+
 #. Review queue after a failed read. Name the workspace to reopen.
 #: src/beatneat/ui/review_messages.py:QUEUE_LOAD_FAILED
 msgctxt "review.queue.load_failed"
@@ -37119,6 +40130,320 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:QUEUE_LOADING_HINT
 msgctxt "review.queue.loading_hint"
 msgid "The Review queue is loading in the background."
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_LOOK
+msgctxt "review.queue.look"
+msgid "Needs a look"
+msgstr ""
+
+#. How the proposed spelling differs from the current spelling in Review.
+#: src/beatneat/ui/review_messages.py:QUEUE_LOOKALIKE
+msgctxt "review.queue.lookalike"
+msgid "Look-alike characters"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_LOW
+msgctxt "review.queue.low"
+msgid "Low confidence"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_LYRICS
+msgctxt "review.queue.lyrics"
+msgid "Lyrics"
+msgstr ""
+
+#. Short state or detail displayed on a Review row. Keep the stored state unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_METADATA_CHANGES
+msgctxt "review.queue.metadata_changes"
+msgid "Metadata changes"
+msgstr ""
+
+#. Short state or detail displayed on a Review row. Keep the stored state unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_NAME_DISAGREES
+msgctxt "review.queue.name_disagrees"
+msgid "File name disagrees"
+msgstr ""
+
+#. Arguments: n=number
+#. Number of selected Review tracks in one state, shown on hover.
+#: src/beatneat/ui/review_messages.py:QUEUE_NEEDS_COUNT
+msgctxt "review.queue.needs_count"
+msgid "{n} needs review"
+msgid_plural "{n} need review"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Short caption in the Review queue or on the proposal under the pointer.
+#: src/beatneat/ui/review_messages.py:QUEUE_NO_CHANGES
+msgctxt "review.queue.no_changes"
+msgid "No changes"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_NOTHING_TO_CHANGE
+msgctxt "review.queue.nothing_to_change"
+msgid "Nothing to change · Approve as is confirms the file and takes it out of Review; nothing is written. A cover can still be chosen first."
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_OLD_REASON
+msgctxt "review.queue.old_reason"
+msgid "Check again first. An older version of the integrity audit found a problem in this file, and it could not be checked again just now, so Apply leaves it as it is. Use Tools > Audio files > Check files again, then apply it again."
+msgstr ""
+
+#. Album Review dialog, state badges, reasons and fields. Never translate song values.
+#: src/beatneat/ui/review_messages.py:QUEUE_OPEN_FOLDER
+msgctxt "review.queue.open_folder"
+msgid "Open folder"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_OTHER
+msgctxt "review.queue.other"
+msgid "Other lists"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_PATH
+msgctxt "review.queue.path"
+msgid "File name or folder"
+msgstr ""
+
+#. Short state or detail displayed on a Review row. Keep the stored state unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_PATH_CHANGE
+msgctxt "review.queue.path_change"
+msgid "Filename/path change"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_POLICY
+msgctxt "review.queue.policy"
+msgid "Field write policies"
+msgstr ""
+
+#. Album Review action. Approval records decisions. Preview precedes any confirmed write.
+#: src/beatneat/ui/review_messages.py:QUEUE_PREVIEW_ALBUM
+msgctxt "review.queue.preview_album"
+msgid "Preview album apply…"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_PROGRESS
+msgctxt "review.queue.progress"
+msgid "Review progress"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_PROPOSALS
+msgctxt "review.queue.proposals"
+msgid "Proposals"
+msgstr ""
+
+#. How the proposed spelling differs from the current spelling in Review.
+#: src/beatneat/ui/review_messages.py:QUEUE_PUNCTUATION
+msgctxt "review.queue.punctuation"
+msgid "Punctuation style"
+msgstr ""
+
+#. Arguments: n=number
+#. Number of selected Review tracks in one state, shown on hover.
+#: src/beatneat/ui/review_messages.py:QUEUE_READY_COUNT
+msgctxt "review.queue.ready_count"
+msgid "{n} is ready"
+msgid_plural "{n} are ready"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Album Review action. Approval records decisions. Preview precedes any confirmed write.
+#: src/beatneat/ui/review_messages.py:QUEUE_REFRESH_APPROVALS
+msgctxt "review.queue.refresh_approvals"
+msgid "Refresh approvals"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_REFUSED
+msgctxt "review.queue.refused"
+msgid "Apply refused: the write would fail"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_REFUSED_TITLE
+msgctxt "review.queue.refused_title"
+msgid "Apply refused before any write"
+msgstr ""
+
+#. Arguments: label=text
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_REMOVE
+msgctxt "review.queue.remove"
+msgid "Remove the filter {label}"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_RESTORE_GENRES
+msgctxt "review.queue.restore_genres"
+msgid "Restore proposed genres"
+msgstr ""
+
+#. Album Review action. Approval records decisions. Preview precedes any confirmed write.
+#: src/beatneat/ui/review_messages.py:QUEUE_REVIEW_ALBUM
+msgctxt "review.queue.review_album"
+msgid "Review as album…"
+msgstr ""
+
+#. Album Review action. Approval records decisions. Preview precedes any confirmed write.
+#: src/beatneat/ui/review_messages.py:QUEUE_REVIEW_TRACK
+msgctxt "review.queue.review_track"
+msgid "Review selected track"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_SAVE
+msgctxt "review.queue.save"
+msgid "+ Save these filters…"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_SAVE_NAME
+msgctxt "review.queue.save_name"
+msgid "Save or reopen Review filters"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_SAVED
+msgctxt "review.queue.saved"
+msgid "Saved queues"
+msgstr ""
+
+#. Arguments: text=text
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_SEARCH
+msgctxt "review.queue.search"
+msgid "Search “{text}”"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_SEARCH_PROGRESS
+msgctxt "review.queue.search_progress"
+msgid "Cover search in progress"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_SEARCH_RUNNING
+msgctxt "review.queue.search_running"
+msgid "Cover search running"
+msgstr ""
+
+#. Arguments: damaged=text, selected=text
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_SELECTION_DAMAGE
+msgctxt "review.queue.selection_damage"
+msgid "Damaged sources · {damaged} of the {selected} selected files are damaged sources. A multi-row approval skips them; approve a damaged source on its own."
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_SEQUENCE
+msgctxt "review.queue.sequence"
+msgid "Folder track lengths"
+msgstr ""
+
+#. Arguments: quantity=text
+#. Review bulk actions and approval confirmation. Keep shortcuts and counts unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_SET_ASIDE
+msgctxt "review.queue.set_aside"
+msgid "Set aside selected proposals ({quantity})"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_SKIP_DAMAGE
+msgctxt "review.queue.skip_damage"
+msgid "Apply skipped: the file is damaged · nothing changed"
+msgstr ""
+
+#. Review decisions, policy links and refusals. Keep the distinction between approval and writing.
+#: src/beatneat/ui/review_messages.py:QUEUE_SKIP_OLD
+msgctxt "review.queue.skip_old"
+msgid "Apply skipped: check again first · nothing changed"
+msgstr ""
+
+#. How the proposed spelling differs from the current spelling in Review.
+#: src/beatneat/ui/review_messages.py:QUEUE_SPACES
+msgctxt "review.queue.spaces"
+msgid "Spaces only"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_STORE
+msgctxt "review.queue.store"
+msgid "Apple store"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_STRONG
+msgctxt "review.queue.strong"
+msgid "Strong and ready"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_TAGS
+msgctxt "review.queue.tags"
+msgid "File tags and name"
+msgstr ""
+
+#. Review title comparison. Expand or collapse a long title. The character count is already formatted.
+#: src/beatneat/ui/review_messages.py:QUEUE_TITLE_LESS
+msgctxt "review.queue.title_less"
+msgid "Show less"
+msgstr ""
+
+#. Arguments: characters=text
+#. Review title comparison. Expand or collapse a long title. The character count is already formatted.
+#: src/beatneat/ui/review_messages.py:QUEUE_TITLE_LONG
+msgctxt "review.queue.title_long"
+msgid "Show the whole title ({characters} characters)"
+msgstr ""
+
+#. Short state or detail displayed on a Review row. Keep the stored state unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_UNDO_AVAILABLE
+msgctxt "review.queue.undo_available"
+msgid "Undo available"
+msgstr ""
+
+#. Short state or detail displayed on a Review row. Keep the stored state unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_UNDONE_COVER
+msgctxt "review.queue.undone_cover"
+msgid "Undone · cover kept"
+msgstr ""
+
+#. How the proposed spelling differs from the current spelling in Review.
+#: src/beatneat/ui/review_messages.py:QUEUE_UNICODE
+msgctxt "review.queue.unicode"
+msgid "Same letters, stored differently"
+msgstr ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_USE
+msgctxt "review.queue.use"
+msgid "Use filters"
+msgstr ""
+
+#. Arguments: n=number
+#. Source counts on a Review proposal. After the first count the noun can be left out.
+#: src/beatneat/ui/review_messages.py:QUEUE_USED
+msgctxt "review.queue.used"
+msgid "{n} source used"
+msgid_plural "{n} sources used"
+msgstr[0] ""
+msgstr[1] ""
+
+#. Review list filters, progress and covers. Keep filter keys and supplied values unchanged.
+#: src/beatneat/ui/review_messages.py:QUEUE_WHAT
+msgctxt "review.queue.what"
+msgid "What changes"
 msgstr ""
 
 #. Arguments: rank=number
@@ -37365,6 +40690,618 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:SCOPE_RETRY
 msgctxt "scope.retry"
 msgid "Find the affected files and run synchronization now. This can update Plex for those files."
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_ABOUT
+msgctxt "settings.action.about"
+msgid "About BeatNeat"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_CLEANUP
+msgctxt "settings.action.cleanup"
+msgid "Backup cleanup"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_CLEAR
+msgctxt "settings.action.clear"
+msgid "Clear all backups…"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_CLEAR_LABEL
+msgctxt "settings.action.clear_label"
+msgid "Clear backups"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_CLOSE_ICON
+msgctxt "settings.action.close_icon"
+msgid "Close this icon…"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_COPIES
+msgctxt "settings.action.copies"
+msgid "Interrupted copies"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_DATABASE_BACKUP
+msgctxt "settings.action.database_backup"
+msgid "Create Database Backup…"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_FREE
+msgctxt "settings.action.free"
+msgid "Free space"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_INTERRUPTED
+msgctxt "settings.action.interrupted"
+msgid "Clear interrupted-stage copies…"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_RELEASE
+msgctxt "settings.action.release"
+msgid "Free recovery space…"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_REVIEW_RETENTION
+msgctxt "settings.action.review_retention"
+msgid "Review eligible backups…"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_TAKE_OVER
+msgctxt "settings.action.take_over"
+msgid "Take over writing…"
+msgstr ""
+
+#. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
+#: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_USAGE
+msgctxt "settings.action.usage"
+msgid "Current backup usage"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_ANALYSIS_FILL_IF_EMPTY
+msgctxt "settings.choice.analysis.fill_if_empty"
+msgid "Fill only if empty · Recommended"
+msgstr ""
+
+#. Audio analysis option. The recommendation belongs to the option for empty fields.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_ANALYSIS_PROPOSE
+msgctxt "settings.choice.analysis.propose"
+msgid "Propose changes"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_BACKUP_STRATEGY_DATABASE_HISTORY
+msgctxt "settings.choice.backup_strategy.database_history"
+msgid "Database history only (no file Undo after commit)"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_BACKUP_STRATEGY_FULL_FILE
+msgctxt "settings.choice.backup_strategy.full_file"
+msgid "Full file backup · Recommended"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_DESTINATION_PERMANENT
+msgctxt "settings.choice.destination.permanent"
+msgid "Delete Permanently (Not Recoverable)"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_DESTINATION_RECYCLE_BIN
+msgctxt "settings.choice.destination.recycle_bin"
+msgid "Move to Windows Recycle Bin (Recoverable)"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_FRAMES_ONLY_BACKUP_BACKUP_STRATEGY
+msgctxt "settings.choice.frames_only_backup.backup_strategy"
+msgid "Follow the backup strategy"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_FRAMES_ONLY_BACKUP_RETAIN
+msgctxt "settings.choice.frames_only_backup.retain"
+msgid "Keep the backup for Undo · Recommended"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_LIBRARY_MANIFEST_DECODED_MD5_LOSSLESS
+msgctxt "settings.choice.library_manifest_decoded_md5.lossless"
+msgid "Lossless files · Recommended"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_LIBRARY_MANIFEST_SCOPE_ALL_FILES
+msgctxt "settings.choice.library_manifest_scope.all_files"
+msgid "Every file · Recommended"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_LIBRARY_MANIFEST_SCOPE_AUDIO_ONLY
+msgctxt "settings.choice.library_manifest_scope.audio_only"
+msgid "Audio files only"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_POLICY_FILL_IF_EMPTY
+msgctxt "settings.choice.policy.fill_if_empty"
+msgid "Fill only if empty"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_POLICY_NEVER_CHANGE
+msgctxt "settings.choice.policy.never_change"
+msgid "Never change"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_POLICY_PROPOSE
+msgctxt "settings.choice.policy.propose"
+msgid "Propose changes · Recommended"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_POLICY_STRONG_EVIDENCE_ONLY
+msgctxt "settings.choice.policy.strong_evidence_only"
+msgid "Strong evidence only"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_BOTH
+msgctxt "settings.choice.recovery_limit_mode.both"
+msgid "Limit by files and disk space"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_DISABLED
+msgctxt "settings.choice.recovery_limit_mode.disabled"
+msgid "Disabled"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_DISK_SPACE
+msgctxt "settings.choice.recovery_limit_mode.disk_space"
+msgid "Limit by disk space"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_RECOVERY_LIMIT_MODE_FILE_COUNT
+msgctxt "settings.choice.recovery_limit_mode.file_count"
+msgid "Limit by file count"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_RECOVERY_USAGE_CHECK_BACKGROUND_REFRESH
+msgctxt "settings.choice.recovery_usage_check.background_refresh"
+msgid "Refresh in the background · Recommended"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_RECOVERY_USAGE_CHECK_WALK_EVERY_CHECK
+msgctxt "settings.choice.recovery_usage_check.walk_every_check"
+msgid "Walk the folder for every check"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_RECOVERY_USAGE_CHECK_WALK_WHEN_STALE
+msgctxt "settings.choice.recovery_usage_check.walk_when_stale"
+msgid "Walk the folder when the figures are stale"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_REVIEW_ALBUM_MODE_ON
+msgctxt "settings.choice.review_album_mode.on"
+msgid "On"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_REVIEW_ROW_HOVER_CARD
+msgctxt "settings.choice.review_row_hover.card"
+msgid "Show a card · Recommended"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_REVIEW_ROW_HOVER_OFF
+msgctxt "settings.choice.review_row_hover.off"
+msgid "Show nothing"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_REVIEW_ROW_HOVER_SHORT_TEXT
+msgctxt "settings.choice.review_row_hover.short_text"
+msgid "Show the path and verdict"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_REVIEW_START_STATE_ALL
+msgctxt "settings.choice.review_start_state.all"
+msgid "Every state"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_REVIEW_START_STATE_DECIDE
+msgctxt "settings.choice.review_start_state.decide"
+msgid "To decide · Recommended"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_REVIEW_WHY_PANE_START_COLLAPSED
+msgctxt "settings.choice.review_why_pane_start.collapsed"
+msgid "Collapsed · Recommended"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_REVIEW_WHY_PANE_START_EXPANDED
+msgctxt "settings.choice.review_why_pane_start.expanded"
+msgid "Expanded"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_REVIEW_WHY_PANE_START_LAST
+msgctxt "settings.choice.review_why_pane_start.last"
+msgid "As last left"
+msgstr ""
+
+#. Settings choice. Translate the label only, preserving the recommendation and any warning.
+#: src/beatneat/ui/review_messages.py:SETTINGS_CHOICE_WRITE_DISPLAY_ONLY_SPELLING_WHEN_DECIDED
+msgctxt "settings.choice.write_display_only_spelling.when_decided"
+msgid "Write them when decided · Recommended"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_BACKUP_RETENTION_DAYS
+msgctxt "settings.field.backup_retention_days"
+msgid "Retention (days)"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_BACKUP_STRATEGY
+msgctxt "settings.field.backup_strategy"
+msgid "Backup strategy"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_FIELD_POLICY_COVER
+msgctxt "settings.field.field_policy_cover"
+msgid "Field policy: Cover"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_FRAMES_ONLY_BACKUP
+msgctxt "settings.field.frames_only_backup"
+msgid "Frames-only write backups"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_HOME_SHOW_APPROVAL_PACE
+msgctxt "settings.field.home_show_approval_pace"
+msgid "Approval pace"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_JOURNAL_TAG_BEFORE_STATE
+msgctxt "settings.field.journal_tag_before_state"
+msgid "Tag history"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_LIBRARY_MANIFEST_DECODED_MD5
+msgctxt "settings.field.library_manifest_decoded_md5"
+msgid "Library manifest: decoded audio"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_LIBRARY_MANIFEST_SCOPE
+msgctxt "settings.field.library_manifest_scope"
+msgid "Library manifest: files"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_MOOD_MODEL_DIRECTORY
+msgctxt "settings.field.mood_model_directory"
+msgid "CLAP model folder override"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_MOOD_REVIEW_LOW_CONFIDENCE
+msgctxt "settings.field.mood_review_low_confidence"
+msgid "Mood Review"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_ONLINE_LOOKUP_ENABLED
+msgctxt "settings.field.online_lookup_enabled"
+msgid "Network privacy"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_RECOVERY_LIMIT_MODE
+msgctxt "settings.field.recovery_limit_mode"
+msgid "Recovery capacity limit"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_RECOVERY_MAX_BYTES
+msgctxt "settings.field.recovery_max_bytes"
+msgid "Maximum recovery space"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_RECOVERY_MAX_FILE_COUNT
+msgctxt "settings.field.recovery_max_file_count"
+msgid "Maximum recovery files"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_RECOVERY_MIN_FREE_PERCENT
+msgctxt "settings.field.recovery_min_free_percent"
+msgid "Low disk warning"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_RECOVERY_USAGE_CHECK
+msgctxt "settings.field.recovery_usage_check"
+msgid "Recovery usage check"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_RECOVERY_USAGE_HEADROOM_PERCENT
+msgctxt "settings.field.recovery_usage_headroom_percent"
+msgid "Recovery usage headroom"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_RECOVERY_USAGE_REFRESH_MINUTES
+msgctxt "settings.field.recovery_usage_refresh_minutes"
+msgid "Recovery usage refresh"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_REVIEW_ALBUM_MODE
+msgctxt "settings.field.review_album_mode"
+msgid "Album mode in Review"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_REVIEW_ROW_HOVER
+msgctxt "settings.field.review_row_hover"
+msgid "Hovering a Review row"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_REVIEW_START_STATE
+msgctxt "settings.field.review_start_state"
+msgid "Review opens on"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_REVIEW_WHY_PANE_START
+msgctxt "settings.field.review_why_pane_start"
+msgid "Why this proposal at start"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_WIKIDATA_EVIDENCE
+msgctxt "settings.field.wikidata_release_corroboration_enabled"
+msgid "Wikidata release evidence"
+msgstr ""
+
+#. Settings field label. Keep the stored setting key unchanged.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_WRITE_DISPLAY_ONLY_SPELLING
+msgctxt "settings.field.write_display_only_spelling"
+msgid "Display-only spellings"
+msgstr ""
+
+#. Settings group in navigation and search.
+#: src/beatneat/ui/review_messages.py:SETTINGS_GROUP_AI
+msgctxt "settings.group.ai"
+msgid "AI providers"
+msgstr ""
+
+#. Settings group in navigation and search.
+#: src/beatneat/ui/review_messages.py:SETTINGS_GROUP_APPEARANCE
+msgctxt "settings.group.appearance"
+msgid "Appearance"
+msgstr ""
+
+#. Settings group in navigation and search.
+#: src/beatneat/ui/review_messages.py:SETTINGS_GROUP_AUDIO
+msgctxt "settings.group.audio"
+msgid "Audio and formats"
+msgstr ""
+
+#. Settings group in navigation and search.
+#: src/beatneat/ui/review_messages.py:SETTINGS_GROUP_IDENTIFICATION
+msgctxt "settings.group.identification"
+msgid "Identification and research"
+msgstr ""
+
+#. Settings group in navigation and search.
+#: src/beatneat/ui/review_messages.py:SETTINGS_GROUP_SAFETY
+msgctxt "settings.group.safety"
+msgid "Backups and recovery"
+msgstr ""
+
+#. Settings group in navigation and search.
+#: src/beatneat/ui/review_messages.py:SETTINGS_GROUP_UPDATES
+msgctxt "settings.group.updates"
+msgid "Updates and diagnostics"
+msgstr ""
+
+#. Section heading within a Settings group.
+#: src/beatneat/ui/review_messages.py:SETTINGS_SECTION_AI_APPS
+msgctxt "settings.section.ai_apps"
+msgid "AI apps"
+msgstr ""
+
+#. Section heading within a Settings group.
+#: src/beatneat/ui/review_messages.py:SETTINGS_SECTION_BACKUPS
+msgctxt "settings.section.backups"
+msgid "Backups and Undo"
+msgstr ""
+
+#. Section heading within a Settings group.
+#: src/beatneat/ui/review_messages.py:SETTINGS_SECTION_DAMAGED
+msgctxt "settings.section.damaged"
+msgid "Damaged and unsupported files"
+msgstr ""
+
+#. Section heading within a Settings group.
+#: src/beatneat/ui/review_messages.py:SETTINGS_SECTION_DATABASE
+msgctxt "settings.section.database"
+msgid "Database size"
+msgstr ""
+
+#. Section heading within a Settings group.
+#: src/beatneat/ui/review_messages.py:SETTINGS_SECTION_DIAGNOSTICS
+msgctxt "settings.section.diagnostics"
+msgid "Diagnostics and maintenance"
+msgstr ""
+
+#. Section heading within a Settings group.
+#: src/beatneat/ui/review_messages.py:SETTINGS_SECTION_LIMITS
+msgctxt "settings.section.limits"
+msgid "Recovery space"
+msgstr ""
+
+#. Section heading within a Settings group.
+#: src/beatneat/ui/review_messages.py:SETTINGS_SECTION_POLICIES
+msgctxt "settings.section.policies"
+msgid "Field write policies"
+msgstr ""
+
+#. Section heading within a Settings group.
+#: src/beatneat/ui/review_messages.py:SETTINGS_SECTION_SOURCES
+msgctxt "settings.section.sources"
+msgid "Online sources"
+msgstr ""
+
+#. Desktop writing. A status check reads only. Taking over needs separate confirmation.
+#: src/beatneat/ui/review_messages.py:WRITER_ANSWERED
+msgctxt "settings.writer.answered"
+msgid "The automation server is writing. Choose Take over writing… to make changes here."
+msgstr ""
+
+#. Desktop writing. A status check reads only. Taking over needs separate confirmation.
+#: src/beatneat/ui/review_messages.py:WRITER_CHECK_HINT
+msgctxt "settings.writer.check_hint"
+msgid "Check whether the server answers. Nothing will change."
+msgstr ""
+
+#. Desktop writing. A status check reads only. Taking over needs separate confirmation.
+#: src/beatneat/ui/review_messages.py:WRITER_CHECK_SERVER
+msgctxt "settings.writer.check_server"
+msgid "Check the server"
+msgstr ""
+
+#. Desktop writing. A status check reads only. Taking over needs separate confirmation.
+#: src/beatneat/ui/review_messages.py:WRITER_CHECKING
+msgctxt "settings.writer.checking"
+msgid "Checking the server…"
+msgstr ""
+
+#. Desktop writing. A status check reads only. Taking over needs separate confirmation.
+#: src/beatneat/ui/review_messages.py:WRITER_FAILED
+msgctxt "settings.writer.failed"
+msgid "This window could not verify the server. Check that the server is running on this computer and try again, or keep reading here."
+msgstr ""
+
+#. Desktop writing. A status check reads only. Taking over needs separate confirmation.
+#: src/beatneat/ui/review_messages.py:WRITER_HELPER
+msgctxt "settings.writer.helper"
+msgid "An AI app's helper makes the changes now. Close the AI app that started it, or keep reading here."
+msgstr ""
+
+#. Short Review status before the explanation of why the desktop cannot write.
+#: src/beatneat/ui/review_messages.py:WRITER_NONE_APPROVED
+msgctxt "settings.writer.none_approved"
+msgid "Nothing approved"
+msgstr ""
+
+#. Short Review status before the explanation of why the desktop cannot write.
+#: src/beatneat/ui/review_messages.py:WRITER_NOT_APPLIED
+msgctxt "settings.writer.not_applied"
+msgid "Not applied"
+msgstr ""
+
+#. Short Review status before the explanation of why the desktop cannot write.
+#: src/beatneat/ui/review_messages.py:WRITER_NOT_APPROVED
+msgctxt "settings.writer.not_approved"
+msgid "Not approved"
+msgstr ""
+
+#. Short Review status before the explanation of why the desktop cannot write.
+#: src/beatneat/ui/review_messages.py:WRITER_NOT_BOTH
+msgctxt "settings.writer.not_both"
+msgid "Not approved or applied"
+msgstr ""
+
+#. Short Review status before the explanation of why the desktop cannot write.
+#: src/beatneat/ui/review_messages.py:WRITER_NOT_KEPT
+msgctxt "settings.writer.not_kept"
+msgid "Not kept as is"
+msgstr ""
+
+#. Short Review status before the explanation of why the desktop cannot write.
+#: src/beatneat/ui/review_messages.py:WRITER_NOT_RECORDED
+msgctxt "settings.writer.not_recorded"
+msgid "Not recorded"
+msgstr ""
+
+#. Short Review status before the explanation of why the desktop cannot write.
+#: src/beatneat/ui/review_messages.py:WRITER_NOT_SAVED
+msgctxt "settings.writer.not_saved"
+msgid "Not saved"
+msgstr ""
+
+#. Short Review status before the explanation of why the desktop cannot write.
+#: src/beatneat/ui/review_messages.py:WRITER_NOT_VALUES
+msgctxt "settings.writer.not_values"
+msgid "Values not approved"
+msgstr ""
+
+#. Desktop writing. A status check reads only. Taking over needs separate confirmation.
+#: src/beatneat/ui/review_messages.py:WRITER_PROCESS
+msgctxt "settings.writer.process"
+msgid "This window is read-only while another BeatNeat process writes. You can keep reading here. Try again when the other process finishes."
+msgstr ""
+
+#. Desktop writing. A status check reads only. Taking over needs separate confirmation.
+#: src/beatneat/ui/review_messages.py:WRITER_READ_ONLY
+msgctxt "settings.writer.read_only"
+msgid "Read-only"
+msgstr ""
+
+#. Desktop writing. A status check reads only. Taking over needs separate confirmation.
+#: src/beatneat/ui/review_messages.py:WRITER_SERVER
+msgctxt "settings.writer.server"
+msgid "This window is read-only while the automation server writes. You can keep reading here or stop the server where it runs."
+msgstr ""
+
+#. Desktop writing. A status check reads only. Taking over needs separate confirmation.
+#: src/beatneat/ui/review_messages.py:WRITER_WAITING
+msgctxt "settings.writer.waiting"
+msgid "This window is read-only while the automation server writes. Check the server or keep reading here."
+msgstr ""
+
+#. Desktop writing. A status check reads only. Taking over needs separate confirmation.
+#: src/beatneat/ui/review_messages.py:WRITER_WINDOW
+msgctxt "settings.writer.window"
+msgid "Another BeatNeat window is making changes. Close the other window or work there."
 msgstr ""
 
 #. AcoustID lookup option.
@@ -37900,7 +41837,7 @@ msgstr ""
 #. Account connection blocked by the automation helper.
 #: src/beatneat/ui/review_messages.py:SETUP_HELPER_WRITING
 msgctxt "setup.helper_writing"
-msgid "This window is read-only while the automation helper writes. Take over writing to connect your AcoustID account."
+msgid "This window is read-only while the automation helper writes. Close the automation helper in the app that started it, or keep reading here. Connect your AcoustID account when this window can write again."
 msgstr ""
 
 #. Refer to the shortcut to the summary.
@@ -38331,7 +42268,7 @@ msgstr ""
 #. Account connection blocked by another process.
 #: src/beatneat/ui/review_messages.py:SETUP_PROCESS_WRITING
 msgctxt "setup.process_writing"
-msgid "This window is read-only while another BeatNeat process writes. Take over writing to connect your AcoustID account."
+msgid "This window is read-only while another BeatNeat process writes. You can keep reading here. Connect your AcoustID account when this window can write again."
 msgstr ""
 
 #. Name for the executable file filter.
@@ -38460,6 +42397,12 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:SETUP_SENT
 msgctxt "setup.sent"
 msgid "What may be sent to {provider}"
+msgstr ""
+
+#. Account connection blocked without a reachable local server.
+#: src/beatneat/ui/review_messages.py:SETUP_SERVER_WAIT
+msgctxt "setup.server_wait"
+msgid "The automation server is writing. You can keep reading here. Connect your AcoustID account when this window can write again."
 msgstr ""
 
 #. Account connection blocked by the automation server.
@@ -38761,7 +42704,7 @@ msgstr ""
 #. Account connection blocked by another window.
 #: src/beatneat/ui/review_messages.py:SETUP_WINDOW_WRITING
 msgctxt "setup.window_writing"
-msgid "This window is read-only while another BeatNeat window writes. Take over writing to connect your AcoustID account."
+msgid "This window is read-only while another BeatNeat window writes. Close that window or keep reading here. Connect your AcoustID account when this window can write again."
 msgstr ""
 
 #. Name of the credential store.
@@ -38887,6 +42830,12 @@ msgctxt "standing.gone"
 msgid "the written values are gone (an Undo or a later write)"
 msgstr ""
 
+#. Introduction above the list of reviewer decisions.
+#: src/beatneat/ui/review_messages.py:STANDING_GUIDANCE
+msgctxt "standing.guidance"
+msgid "Your decisions guide Full Auto and survive renames and new research. Decisions that no longer fit appear with the stale ones even before you reconcile them. Nothing here writes a file."
+msgstr ""
+
 #. Review evidence, decision menu and availability for the selected tracks.
 #: src/beatneat/ui/review_messages.py:STANDING_HOLD
 msgctxt "standing.hold"
@@ -38969,7 +42918,7 @@ msgstr ""
 #. Review evidence, decision menu and availability for the selected tracks.
 #: src/beatneat/ui/review_messages.py:STANDING_OBSOLETE
 msgctxt "standing.obsolete"
-msgid "A stale decision no longer decides the track; Full Auto follows Stale decisions (Settings > Automation). Revoke it or record a new one."
+msgid "A stale decision no longer decides the track. Full Auto follows Settings > Automation > Full Auto > Advanced > Stale decisions. Revoke it or record a new one."
 msgstr ""
 
 #. Arguments: n=number
@@ -39010,6 +42959,31 @@ msgstr ""
 #: src/beatneat/ui/review_messages.py:STANDING_RECONCILE
 msgctxt "standing.reconcile"
 msgid "{status}, no longer fits: {reason} (Reconcile)"
+msgstr ""
+
+#. Reconcile prompt when no track is selected.
+#: src/beatneat/ui/review_messages.py:STANDING_RECONCILE_ALL
+msgctxt "standing.reconcile_all"
+msgid "Reconcile every track with an open decision (at most 500)?"
+msgstr ""
+
+#. Reconcile confirmation. Changes recorded approvals, never media.
+#: src/beatneat/ui/review_messages.py:STANDING_RECONCILE_EFFECT
+msgctxt "standing.reconcile_effect"
+msgid "A decision is recorded as stale if the audio or kept tags changed, research no longer offers the chosen release or the written values are gone. A candidate or values decision that still fits becomes the track's manual Review approval on its current research. No file is written."
+msgstr ""
+
+#. Arguments: tracks=text
+#. Reconcile prompt for the distinct tracks in the selection.
+#: src/beatneat/ui/review_messages.py:STANDING_RECONCILE_SELECTED
+msgctxt "standing.reconcile_selected"
+msgid "Reconcile the {tracks} of the selected decisions?"
+msgstr ""
+
+#. Confirmation title for checking saved decisions against the current research.
+#: src/beatneat/ui/review_messages.py:STANDING_RECONCILE_TITLE
+msgctxt "standing.reconcile_title"
+msgid "Reconcile decisions"
 msgstr ""
 
 #. Review evidence, decision menu and availability for the selected tracks.
@@ -39104,6 +43078,12 @@ msgstr[1] ""
 #: src/beatneat/ui/review_messages.py:STANDING_STALE
 msgctxt "standing.stale"
 msgid "Stale"
+msgstr ""
+
+#. Decisions list and Reconcile. Holding the track is optional, never the default.
+#: src/beatneat/ui/review_messages.py:STANDING_STALE_ROUTE
+msgctxt "standing.stale_route"
+msgid "By default, Full Auto uses its usual rules for the track. In Settings > Automation > Full Auto > Advanced > Stale decisions, you can also flag the track for attention or hold it for review."
 msgstr ""
 
 #. Review evidence, decision menu and availability for the selected tracks.

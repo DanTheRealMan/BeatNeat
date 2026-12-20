@@ -1,4 +1,5 @@
 # Activity, Undo and recovery
+<!-- help:recovery.intro -->
 
 **[User guide](../user-guide.md)** · Previous: [Duplicates](duplicates.md) · Next: [Tools](tools.md)
 
@@ -34,6 +35,7 @@ flowchart LR
 <!-- diagram:undo-recovery:end -->
 
 ## When a drive is unavailable
+<!-- help:recovery.when-a-drive-is-unavailable -->
 
 **Home** shows which startup checks could not finish and when the checks started.
 The other checks still run. In a read-only window connected to the local automation server,
@@ -119,6 +121,7 @@ If another program takes a temporary name first, BeatNeat stops the write or Und
 leaves that file in place and names it in **Activity**, even if its contents match.
 
 ## Check earlier failures
+<!-- help:recovery.check-earlier-failures -->
 
 If an earlier conversion, companion file change or removal ended with an error, reconnect
 the drives with your music and recovery copies. In **Activity**, open **All journal entries**.
@@ -145,6 +148,7 @@ The check never changes your files, marks an error as resolved, retries a change
 or makes it eligible for Undo.
 
 ## Settle a folder file
+<!-- help:recovery.settle-a-folder-file -->
 
 After an interrupted write or Undo, another file may have appeared where BeatNeat
 expected a different file or an empty space. Recovery leaves it in place. For a local
@@ -181,6 +185,7 @@ reconnect it and use **Try again now**. A folder with a second cover, an unexpec
 name, a link or an oversized picture needs attention in the folder before you try again.
 
 ## Activity
+<!-- help:recovery.activity -->
 
 **Activity** (`Ctrl+6`) lists one row per thing you did, newest first, under **Today**,
 **Yesterday** and then dates. Every time is your local time. A row has a kind glyph: a pencil for
@@ -332,6 +337,7 @@ message's **View** open Activity at the right row. Automation clients read the s
 automation clients](automation-server.md#activity-for-automation-clients)).
 
 ### Undo album pictures
+<!-- help:recovery.undo-album-pictures -->
 
 When you [save new covers together](media-servers.md#save-a-shared-album-cover) in
 **Tools > Kodi album covers**, look for one row in **Activity**. To undo just one cover,
@@ -365,6 +371,7 @@ refresh cached covers in **Tools > Kodi library**. Scan the folder in Kodi to sh
 embedded picture again.
 
 ## All journal entries
+<!-- help:recovery.all-journal-entries -->
 
 **All journal entries** (in Activity) is the step-level journal the History workspace showed: the
 tabs Decisions, Operations, File transactions, Filename transactions, Batch transactions, Artwork
@@ -398,6 +405,7 @@ reports the newer count; return to the first page to refresh.
 | **Continue selected scan** (Recent jobs) | Continue one queued or interrupted scan from its saved scope. |
 
 ## Recovery attention
+<!-- help:recovery.recovery-attention -->
 
 The **Recovery attention** tab is the authoritative explanation behind any startup recovery count.
 It lists the latest current state of every affected file, artwork or batch operation, even when the
@@ -436,6 +444,7 @@ resolution:
   or a double-click on a row opens it for that row.
 
 ## Check and resolve
+<!-- help:recovery.check-and-resolve -->
 
 **Check and resolve** is for an entry BeatNeat can't settle by itself: its records do not prove
 whether the change took effect. It shows the entry in plain words: what the change was, when it
@@ -483,6 +492,7 @@ Automation clients use `history.recovery_attention.check` (the preview, with its
 under `marked_resolved`.
 
 ## Interrupted writes
+<!-- help:recovery.interrupted-writes -->
 
 A write can be interrupted: a program such as Plex may open the new file at once, or BeatNeat or
 its automation server may be closed in the middle of Full Auto. BeatNeat finishes or closes such
@@ -567,6 +577,7 @@ match; uncertain content stays blocked and no file is changed. For the remaining
 an isolated transaction; the older recovery evidence stays available in Activity.
 
 ## Backup retention and cleanup
+<!-- help:recovery.backup-retention-and-cleanup -->
 
 Backup retention is always manual. Pruning never runs on a timer or as a side effect of saving
 Settings.
@@ -672,6 +683,7 @@ retention selects it).
   changed directories stay protected.
 
 ## Current backup usage
+<!-- help:recovery.current-backup-usage -->
 
 **Current backup usage** (Settings > Backups and recovery) shows the total regular files, the total bytes and the
 free space on the backup disk.
@@ -708,6 +720,7 @@ files and disk space):
 | **Low disk warning** (`recovery_min_free_percent`) | 5% free; set it to 0% to disable the warning |
 
 ## Database size and Make the database smaller
+<!-- help:recovery.database-size-and-make-the-database-smaller -->
 
 BeatNeat's own database keeps the history of every change it wrote, the research results, the
 provider cache and the fingerprints. On a large library it grows to many gigabytes, most of it a few
@@ -753,6 +766,7 @@ records are stored; with Off they are stored as plain text and Make the database
 unavailable. Records already stored read correctly either way.
 
 ## Checking a backup with a library manifest
+<!-- help:recovery.checking-a-backup-with-a-library-manifest -->
 
 `library.manifest.export` writes a manifest of the library: each file's size and SHA-256 and, for
 lossless files, the MD5 of the decoded audio. Store it beside a backup, and check the backup later
@@ -764,6 +778,7 @@ with `library.manifest.verify` and its `against_root` argument.
 | **Library manifest: files** | `library_manifest_scope` | Every file · Recommended (below the roots) or Audio files only |
 
 ## Undo after a frames-only write
+<!-- help:recovery.undo-after-a-frames-only-write -->
 
 **Settings > Backups and recovery > Backups and Undo > Frames-only write backups** (`frames_only_backup`, *Keep the backup for
 Undo · Recommended*): a write that changes only the compilation frames (see [Compilation frames and rule

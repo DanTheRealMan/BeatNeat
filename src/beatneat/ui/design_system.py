@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat import __version__
+from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import (
     NO_ACTION_ICON,
@@ -59,6 +60,7 @@ from beatneat.ui.appearance import THEME_SWITCH_CHOICES
 from beatneat.ui.brand import Wordmark
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.history_buttons import HistoryButton
+from beatneat.ui.library_labels import badge_word
 from beatneat.ui.table_paint import TextItemDelegate, TextTableModel
 from beatneat.ui.widget_paint import widget_painter
 
@@ -132,7 +134,12 @@ STATE_VOCABULARY: tuple[StatePresentation, ...] = (
         "You decided; nothing is written yet.",
     ),
     StatePresentation(
-        "applied", "Applied", "ok", "solid", "✓", "Written, verified and reversible."
+        "applied",
+        "Applied",
+        "ok",
+        "solid",
+        "✓",
+        "Written and verified. File Undo requires a kept backup or recovery copy.",
     ),
     StatePresentation(
         "blocked",
@@ -614,8 +621,43 @@ def _sentence(text: str) -> str:
     return text[:1].upper() + text[1:].lower() if text else text
 
 
-@lru_cache(maxsize=512)
+_REVIEW_DETAILS = {
+    message.text: message
+    for message in (
+        words.QUEUE_NAME_DISAGREES,
+        words.QUEUE_UNDONE_COVER,
+        words.QUEUE_COVER_WAITING,
+        words.AUDIO_LEVEL_UNDONE,
+        words.QUEUE_UNDO_AVAILABLE,
+        words.QUEUE_ALBUM_RECHECK,
+        words.LIBRARY_COVER,
+        words.QUEUE_COVER_ONLY,
+        words.HOME_RESCAN,
+        words.QUEUE_METADATA_CHANGES,
+        words.QUEUE_ARTWORK_NEEDED,
+        words.QUEUE_PATH_CHANGE,
+        words.QUEUE_ARTWORK_UPDATED,
+    )
+}
+
+
+def _review_detail(text: str) -> str:
+    message = _REVIEW_DETAILS.get(text)
+    return message() if message else text
+
+
 def review_state_parts(text: str) -> tuple[StatePresentation, str | None, str]:
+    """Only cache source words. A translated state keeps its normal glyph and tone."""
+    state, word, detail = _review_state_parts(text)
+    if not viewing_draft():
+        return state, word, detail
+    if word is not None:
+        return state, _review_detail(word), ""
+    return replace(state, word=badge_word(state.key)), None, _review_detail(detail)
+
+
+@lru_cache(maxsize=512)
+def _review_state_parts(text: str) -> tuple[StatePresentation, str | None, str]:
     """A Review State text as (the state, the pill's own words or None, the words after it).
 
     "Ready · Metadata Changes" is Ready + "Metadata changes"; "Applied · Undo available" is
@@ -714,7 +756,12 @@ class ConfidenceBarDelegate(TextItemDelegate):
     BAR_MINIMUM = 24
     # With its word the bar is the design's short one (option D).
     BAR_WITH_WORD = 36
-    LONGEST_WORD = "Needs review"
+
+    @staticmethod
+    def word_width(metrics: QFontMetrics) -> int:
+        return max(
+            metrics.horizontalAdvance(label()) for label in (words.CONFIDENT, words.NEEDS_REVIEW)
+        )
 
     def __init__(
         self,
@@ -803,9 +850,7 @@ class ConfidenceBarDelegate(TextItemDelegate):
         hint = super().sizeHint(option, index)
         extra = self.BAR_MAXIMUM + 8
         if self._word is not None:
-            extra = (
-                self.BAR_WITH_WORD + 16 + option.fontMetrics.horizontalAdvance(self.LONGEST_WORD)
-            )
+            extra = self.BAR_WITH_WORD + 16 + self.word_width(option.fontMetrics)
         return QSize(hint.width() + extra, hint.height())
 
 
@@ -817,10 +862,12 @@ def integrity_badge(text: str) -> tuple[str, str]:
     """The Integrity cell's badge: (state key, word). "OK" for no anomaly, "Damaged" for a
     damaged source, else the anomaly's first words ("Truncated -12%")."""
 
-    from beatneat.domain.source_damage import DAMAGED_SOURCE_BADGE
+    from beatneat.domain.source_damage import DAMAGED_SOURCE_BADGE, OUTDATED_LABEL
 
     if text.startswith(DAMAGED_SOURCE_BADGE):
-        return "failed", "Damaged"
+        return "failed", words.LIBRARY_DAMAGED()
+    if text == OUTDATED_LABEL:
+        return "not_started", words.LIBRARY_INTEGRITY_OUTDATED()
     if text.startswith(_INTEGRITY_OK_PREFIX):
         return "applied", "OK"
     return "not_started", text.split(" · ", 1)[0].strip() or text
@@ -1107,7 +1154,7 @@ class TopBar(QFrame):
         self.writer_chip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.writer_menu = QMenu(self.writer_chip)
         self.writer_menu.setObjectName("writerLeaseMenu")
-        self.take_over_writing_action = QAction("Take over writing…", self.writer_menu)
+        self.take_over_writing_action = QAction(words.SETTINGS_ACTION_TAKE_OVER(), self.writer_menu)
         self.take_over_writing_action.setObjectName("takeOverWritingAction")
         self.take_over_writing_action.setToolTip(
             "Ask the automation API server that holds the database writer lease to drain and "
@@ -1129,6 +1176,10 @@ class TopBar(QFrame):
             "(asks for confirmation first)."
         )
         self.hand_writing_action.triggered.connect(self.hand_writing_requested)
+        self.check_server_action = QAction(words.WRITER_CHECK_SERVER(), self.writer_menu)
+        self.check_server_action.setObjectName("checkWriterServerAction")
+        self.check_server_action.setToolTip(words.WRITER_CHECK_HINT())
+        self.writer_menu.addAction(self.check_server_action)
         self.writer_menu.addAction(self.take_over_writing_action)
         self.writer_menu.addAction(self.stop_takeover_action)
         self.writer_menu.addAction(self.hand_writing_action)
@@ -1183,6 +1234,7 @@ class TopBar(QFrame):
         tone: str = "neutral",
         detail: str = "",
         can_take_over: bool = False,
+        can_check: bool = False,
         taking_over: bool = False,
         lock: bool = False,
         can_hand_over: bool = False,
@@ -1200,7 +1252,8 @@ class TopBar(QFrame):
         self.take_over_writing_action.setVisible(can_take_over and not taking_over)
         self.stop_takeover_action.setVisible(taking_over)
         self.hand_writing_action.setVisible(can_hand_over and not taking_over)
-        if can_take_over or taking_over or can_hand_over:
+        self.check_server_action.setVisible(can_check and not taking_over)
+        if can_check or can_take_over or taking_over or can_hand_over:
             chip.setMenu(self.writer_menu)
         else:
             chip.setMenu(None)  # type: ignore[arg-type]  # the stubs omit Qt's nullptr

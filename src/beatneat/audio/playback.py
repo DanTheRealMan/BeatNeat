@@ -899,6 +899,13 @@ _SHARED_LOCK = threading.Lock()
 _SHARED: PlaybackEngine | None = None
 
 
+def is_playing() -> bool:
+    """Let background file reads yield to playback without starting the player."""
+    with _SHARED_LOCK:
+        engine = _SHARED
+    return engine is not None and engine.status()["state"] in {"loading", "playing"}
+
+
 def shared_engine(temp_root: Path) -> PlaybackEngine:
     """The process's one playback engine (created on first use; ``temp_root`` of the first)."""
 

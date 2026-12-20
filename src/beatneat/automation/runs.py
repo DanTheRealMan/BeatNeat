@@ -170,6 +170,7 @@ from beatneat.automation.acoustid_link_contract import ACOUSTID_LINK_OPERATIONS
 from beatneat.automation.ai_app_limits import AI_APP_CALL
 from beatneat.automation.writer_permit import WriterPermitRefused
 from beatneat.db.browser_apply_repository import BrowserApplyConsent, BrowserApplyScope
+from beatneat.db.file_comparisons import discard_progress as discard_comparison_progress
 from beatneat.db.operation_run_repository import (
     ACTIVE_STATUSES,
     TERMINAL_STATUSES,
@@ -388,6 +389,9 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     "review.approve_all.confirmed": RunSpec(
         hooks="review_approvals", items=None, stop="between_items"
     ),
+    "plex.playlists.m3u.preview": RunSpec(hooks="m3u", items=None, stop="before_write"),
+    "plex.playlists.m3u.execute": RunSpec(hooks="m3u", items=None, stop="before_write"),
+    "plex.playlists.m3u.undo": RunSpec(hooks="playlist_recipe", items=None, stop="before_write"),
     "plex.playlists.recipes.preview": RunSpec(
         hooks="playlist_recipe", items=None, stop="before_write"
     ),
@@ -949,6 +953,14 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     "library.cover_facts.read": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all"
     ),
+    "library.changed_files.run": RunSpec(
+        hooks="checkpoint",
+        items=None,
+        stop="between_items",
+        resume="all",
+        resume_after_stop=True,
+        lease_bound=True,
+    ),
     # 0.8.63: checking files again stops between files; a resume selects the files still
     # checked by an older version of the integrity audit (the ones checked are current).
     "library.integrity_recheck.run": RunSpec(
@@ -1049,6 +1061,13 @@ def _submit_problem(operation: str, arguments: Mapping[str, Any]) -> str | None:
     at once with "does not match". Such a run is now refused at submit with the reason.
     """
 
+    if operation == "library.changed_files.run":
+        from beatneat.automation.changed_files import check_options
+
+        try:
+            check_options(arguments)
+        except ValueError as error:
+            return str(error)
     if operation == "history.recovery_attention":
         # No user-supplied path, or arbitrary text disguised as a page number, may
         # enter a run of the earlier-failure check.
@@ -1463,6 +1482,8 @@ SELF_PAUSE_REASONS = frozenset(
         # 0.8.64: the glitch check alone met files in a row a share that answers could not give
         # (decode_verify_runs.SHARE_UNAVAILABLE): Continue only, never resumed by itself.
         "share_unavailable",
+        "session_limit",
+        "database_busy",
         # 0.8.64 (bus 0108): a JRiver send JRiver cut off (application/jriver_follow_up).
         "jriver_not_answering",
         "jriver_sign_in_refused",
@@ -1875,6 +1896,13 @@ class _RunState:
                 "begin_write": self.begin_playlist_write,
                 "is_cancelled": self.should_stop,
             }
+        if kind == "m3u":
+            return {
+                "progress": self.playlist_progress,
+                "begin_write": self.begin_playlist_write,
+                "position": self.position_progress,
+                "is_cancelled": self.should_stop,
+            }
         if kind == "playlist_recipe":
             return {"progress": self.playlist_progress, "begin_write": self.begin_playlist_write}
         if kind == "items":
@@ -1965,6 +1993,12 @@ class _RunState:
             self.message = message[:500]
         self.progress_dirty = True
         self.changed.notify_all()
+
+    def file_read_progress(self, position: dict[str, int], message: str) -> None:
+        """Use measured throughput for file comparisons, including inside a long file."""
+        with self.lock:
+            self.position = position
+            self._touch(None, message)
 
     def position_progress(
         self, done: object, total: object, current: object = None, *, pace_done: int | None = None
@@ -2190,6 +2224,8 @@ class _RunState:
             eta = self.scope.eta_seconds()
             eta_seconds = None if eta is None else round(eta)
         running = self.status == "running"
+        if running and self.operation == "library.changed_files.run" and position:
+            eta_seconds = position.get("eta_seconds")
         unit_name = run_kind(self.operation).unit
         self.local_counts = (scope_done, scope_total, eta_seconds)
         return {
@@ -2877,9 +2913,13 @@ class OperationRunManager:
                 spec = spec_of(row.operation)
                 # A restart may count earlier failures in the journal. Opening their
                 # files again needs the person's explicit Continue even after a drain.
-                if policy != "automatic" or (
-                    row.operation == "history.recovery_attention"
-                    and row.arguments.get("earlier_failures") is True
+                if (
+                    policy != "automatic"
+                    or row.operation == "library.changed_files.run"
+                    or (
+                        row.operation == "history.recovery_attention"
+                        and row.arguments.get("earlier_failures") is True
+                    )
                 ):
                     left.append({**entry, "reason": "manual"})
                     continue
@@ -3886,6 +3926,12 @@ class OperationRunManager:
                     stop_reason=reason[0],
                     finished_at=end["finished_at"],
                 )
+                if state.operation == "library.changed_files.run" and status in {
+                    "completed",
+                    "cancelled",
+                    "failed",
+                }:
+                    discard_comparison_progress(repository.connection, state.run_id)
 
             try:
                 # T1013f: under the segment's writer permit, if its operation took one (T1013g:
@@ -4021,13 +4067,16 @@ class OperationRunManager:
             user_pause = state.pause_origin == USER_PAUSE_ORIGIN
 
         def write(repository: OperationRunRepository) -> str | None:
-            return repository.interrupt_segment(
+            written = repository.interrupt_segment(
                 state.run_id,
                 segment=state.segment,
                 reason=WRITER_LEASE_LOST,
                 user_pause=user_pause,
                 cancel=cancel,
             )
+            if state.operation == "library.changed_files.run" and written == "cancelled":
+                discard_comparison_progress(repository.connection, state.run_id)
+            return written
 
         try:
             with self.fenced():
@@ -4366,6 +4415,8 @@ class OperationRunManager:
             changed = repository.cancel_paused(
                 row.run_id, segment=row.segment, now=now, result=receipt
             )
+            if changed and row.operation == "library.changed_files.run":
+                discard_comparison_progress(repository.connection, row.run_id)
             return changed, receipt
 
         changed, kept = self._write(write)
@@ -4447,6 +4498,8 @@ class OperationRunManager:
                 finished_at=now,
                 result=receipt,
             )
+            if row.operation == "library.changed_files.run":
+                discard_comparison_progress(repository.connection, run_id)
             return True
 
         if not self._write(write):
@@ -4752,6 +4805,8 @@ class OperationRunManager:
             raise ValueError("Continue uses the run's own plugin, tracks and options.")
         if row.operation == "library.checkup.run" and extra:
             raise ValueError("Continue uses the original Library check-up options.")
+        if row.operation == "library.changed_files.run" and extra:
+            raise ValueError("Continue uses the original folder and file check options.")
         if row.operation == "history.recovery_attention" and extra:
             raise ValueError("Continue uses the original recovery check and page.")
         if row.operation == "library.saved_views.export" and extra:

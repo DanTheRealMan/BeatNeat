@@ -940,7 +940,7 @@ DETAILS: dict[str, SettingDetails] = {
             "checked. The desktop and the automation server follow the same choice, and only "
             "one of them checks the whole library at a time. A whole check that finds a new or "
             "changed playlist still naming a song's old place lists it on Home as Playlists to "
-            "catch up, with Preview and Apply."
+            "catch up. Choose Preview… to check the entries, then Catch up or Cancel."
         ),
         when_to_change=(
             "Choose Before each Apply to have every Apply see playlists made a moment ago in "

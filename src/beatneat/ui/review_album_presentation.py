@@ -18,8 +18,10 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
+from beatneat.messages import viewing_draft
 from beatneat.providers.http import ProviderResponseError
 from beatneat.providers.reviewer_artwork import ReviewerArtworkError, read_reviewer_image_file
+from beatneat.ui import review_messages as words
 from beatneat.ui.design_system import (
     STATE_BY_KEY,
     StatePresentation,
@@ -28,6 +30,8 @@ from beatneat.ui.design_system import (
 )
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.image_decode import decode_image
+from beatneat.ui.library_labels import badge_meaning, badge_word
+from beatneat.ui.review_labels import facet_label
 from beatneat.ui.review_selection_reads import COVER_PREVIEW_SIZE, read_current_cover
 from beatneat.ui.reviewer_decisions import cover_decision_prefill
 
@@ -45,27 +49,65 @@ FIELD_TITLES = {
     "album_artist": "Album artist",
     "track": "Track",
     "disc": "Disc",
-    "date": "Year / date",
+    "date": words.QUEUE_ALBUM_YEAR.text,
     "genre": "Genre",
     "composer": "Composer",
     "producer": "Producer",
     "publisher": "Publisher",
 }
 
+
+def album_field_title(name: str) -> str:
+    if name == "date":
+        return words.QUEUE_ALBUM_YEAR()
+    return facet_label(f"change:{name}", FIELD_TITLES[name])
+
+
 _STATE_ROLE = Qt.ItemDataRole.UserRole + 1
 _STATES = {
     "ready": replace(STATE_BY_KEY["ready"], glyph="✓"),
     "approved": STATE_BY_KEY["approved"],
     "held": StatePresentation(
-        "held", "Held", "danger", "outline", "!", "This track needs its own review."
+        "held",
+        words.QUEUE_ALBUM_HELD.text,
+        "danger",
+        "outline",
+        "!",
+        words.QUEUE_ALBUM_HELD_TIP.text,
     ),
     "separate": StatePresentation(
-        "separate", "Review individually", "accent", "outline", "?", "Review this track by itself."
+        "separate",
+        words.QUEUE_ALBUM_SEPARATE.text,
+        "accent",
+        "outline",
+        "?",
+        words.QUEUE_ALBUM_SEPARATE_TIP.text,
     ),
     "no_proposal": StatePresentation(
-        "no_proposal", "No proposal", "neutral", "outline", "○", "No pending proposal."
+        "no_proposal",
+        words.QUEUE_ALBUM_NONE.text,
+        "neutral",
+        "outline",
+        "○",
+        words.QUEUE_ALBUM_NO_PROPOSAL.text,
     ),
 }
+
+
+_ALBUM_STATES = {
+    "held": (words.QUEUE_ALBUM_HELD, words.QUEUE_ALBUM_HELD_TIP),
+    "separate": (words.QUEUE_ALBUM_SEPARATE, words.QUEUE_ALBUM_SEPARATE_TIP),
+    "no_proposal": (words.QUEUE_ALBUM_NONE, words.QUEUE_ALBUM_NO_PROPOSAL),
+}
+
+
+def _display_state(state: StatePresentation) -> StatePresentation:
+    if not viewing_draft():
+        return state
+    if state.key in _ALBUM_STATES:
+        word, tip = _ALBUM_STATES[state.key]
+        return replace(state, word=word(), meaning=tip())
+    return replace(state, word=badge_word(state.key), meaning=badge_meaning(state.key))
 
 
 class AlbumStateDelegate(QStyledItemDelegate):
@@ -89,13 +131,17 @@ class AlbumStateDelegate(QStyledItemDelegate):
         tokens = option_tokens(styled, styled.widget)
         if tokens:
             paint_state_badge(
-                painter, QRectF(styled.rect).adjusted(7, 1, -4, -1), state, tokens, styled.font
+                painter,
+                QRectF(styled.rect).adjusted(7, 1, -4, -1),
+                _display_state(state),
+                tokens,
+                styled.font,
             )
 
 
 def album_state_item(row: dict[str, Any]) -> QTableWidgetItem:
     key = "held" if row.get("held") else row["state"]
-    state = _STATES[key]
+    state = _display_state(_STATES[key])
     item = QTableWidgetItem(state.word)
     item.setData(_STATE_ROLE, key)
     item.setToolTip("\n".join(row["reasons"]) or state.meaning)
@@ -103,21 +149,25 @@ def album_state_item(row: dict[str, Any]) -> QTableWidgetItem:
 
 
 _REASON_LABELS = {
-    "The proposed album differs from the other tracks.": "Proposed album differs",
-    "The proposed album artist differs from the other tracks.": "Proposed album artist differs",
-    "The proposed release date differs from the other tracks.": "Release date differs",
-    "The proposals identify different release groups for this album.": "Release groups differ",
-    "A saved reviewer decision holds this track.": "Saved reviewer hold",
-    "The full audio decode found damage.": "Audio decode found damage",
-    "The file name and the proposed recording disagree.": "File name and recording differ",
+    "The proposed album differs from the other tracks.": words.QUEUE_ALBUM_REASON_ALBUM,
+    "The proposed album artist differs from the other tracks.": words.QUEUE_ALBUM_REASON_ARTIST,
+    "The proposed release date differs from the other tracks.": words.QUEUE_ALBUM_REASON_DATE,
+    "The proposals identify different release groups for this album.": (
+        words.QUEUE_ALBUM_REASON_GROUP
+    ),
+    "A saved reviewer decision holds this track.": words.QUEUE_ALBUM_REASON_HELD,
+    "The full audio decode found damage.": words.QUEUE_ALBUM_REASON_DAMAGE,
+    "The file name and the proposed recording disagree.": words.QUEUE_ALBUM_REASON_NAME,
     "No tag changes are proposed. Review any filename or artwork change individually.": (
-        "No proposed tag changes"
+        words.QUEUE_ALBUM_REASON_SAME
     ),
 }
 
 
 def album_reason_item(reasons: tuple[str, ...] | list[str]) -> QTableWidgetItem:
-    text = _REASON_LABELS.get(reasons[0], reasons[0]) if reasons else ""
+    reason = reasons[0] if reasons else ""
+    message = _REASON_LABELS.get(reason)
+    text = message() if message else reason
     item = QTableWidgetItem(text)
     item.setToolTip("\n".join(reasons))
     return item
@@ -136,9 +186,14 @@ def proposal_cell(
         font = item.font()
         font.setBold(True)
         item.setFont(font)
-        item.setToolTip(f"Current: {current or '—'}\nProposed: {label}")
+        item.setToolTip(
+            words.QUEUE_ALBUM_OLD_VALUE(value=current or "—")
+            + "\n"
+            + words.QUEUE_ALBUM_NEW_VALUE(value=label)
+        )
         item.setData(
-            Qt.ItemDataRole.AccessibleTextRole, f"Changed from {current or 'empty'} to {label}"
+            Qt.ItemDataRole.AccessibleTextRole,
+            words.QUEUE_ALBUM_CHANGED(before=current or words.QUEUE_EMPTY(), after=label),
         )
     else:
         item.setToolTip(label)

@@ -580,7 +580,7 @@ def catch_up_notice(items: tuple[tuple[str, Any], ...], preview: Any, leave: Any
                 "Preview…",
                 preview,
                 name="playlistCatchUpPreviewButton",
-                tooltip="Show every entry that would change, then Apply or Cancel.",
+                tooltip="Show every entry that would change, then choose Catch up or Cancel.",
             ),
             BannerAction(
                 "Leave unchanged",

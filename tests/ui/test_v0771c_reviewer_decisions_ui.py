@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
     QDialog,
+    QLabel,
     QLineEdit,
     QListWidget,
     QPlainTextEdit,
@@ -382,6 +383,38 @@ def test_reject_and_candidate_need_a_musicbrainz_release(
 
 
 # --- stale decisions, the list, revoke, reconcile -------------------------------------------------
+
+
+def test_decisions_and_reconcile_describe_the_stale_route_choices(qtbot: Any) -> None:
+    from beatneat.config import UserSettings
+    from beatneat.ui.logic_settings import STALE_ROUTE_ROW
+    from beatneat.ui.reviewer_decision_settings import ReviewerDecisionSettingsGroup
+    from beatneat.ui.settings_layout import setting_location
+
+    settings = UserSettings()
+    choices = ReviewerDecisionSettingsGroup(settings).stale_route
+    assert choices.currentData() == settings.reviewer_decision_stale_route == "ordinary"
+    assert [choices.itemData(i) for i in range(choices.count())] == [
+        "ordinary",
+        "ordinary_attention",
+        "hold",
+    ]
+    prompts: list[str] = []
+
+    def decline(_parent: QWidget, _title: str, text: str) -> bool:
+        prompts.append(text)
+        return False
+
+    view = ReviewerDecisionsView(lambda: None, confirm=decline)
+    qtbot.addWidget(view)
+    view.reconcile()
+    guidance = view.findChild(QLabel, "reviewDecisionsGuidance")
+    assert guidance is not None
+    route = setting_location("reviewer_decision_stale_route", STALE_ROUTE_ROW).replace(" → ", " > ")
+    for text in (guidance.text(), prompts[0]):
+        assert route in text
+        assert "By default, Full Auto uses its usual rules" in text
+        assert "flag the track" in text and "hold it" in text
 
 
 def test_a_stale_decision_is_shown_listed_first_reconciled_and_revoked(

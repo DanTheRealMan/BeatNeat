@@ -37,17 +37,22 @@ class StripStatusLabel(QLabel):
     """A successful retry can clear its own layout warning, never a later job notice."""
 
     _layout_warning = False
+    # A delayed completion can replace only its own notice, even if two have equal text.
+    revision = 0
 
     def setText(self, text: str, /) -> None:
+        self.revision += 1
         self._layout_warning = False
         super().setText(text)
 
     def clear(self) -> None:
+        self.revision += 1
         self._layout_warning = False
         super().clear()
 
     def layout_save_changed(self, failed: bool) -> None:
         if failed:
+            self.revision += 1
             self._layout_warning = True
             super().setText(msg.ACTIVITY_FEED_LAYOUT_ERROR())
         elif self._layout_warning:

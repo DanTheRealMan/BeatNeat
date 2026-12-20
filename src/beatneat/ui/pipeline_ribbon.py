@@ -522,7 +522,8 @@ class PipelineRibbon(QFrame):
             return (
                 "open_review",
                 "Open approvals",
-                f"{counts.approved:,} approvals; writes still need confirmation.",
+                f"{counts.approved:,} {'approval' if counts.approved == 1 else 'approvals'}. "
+                "Apply uses your confirmation setting.",
             )
         if counts.applied:
             return (

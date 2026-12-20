@@ -847,6 +847,7 @@ from beatneat.automation.lyrics_batch import (
     LyricsBatchScope,
     LyricsBatchTarget,
 )
+from beatneat.automation.m3u_playlists import M3uPlaylists
 from beatneat.automation.media_server_operations import (
     MediaServerOperations,
     after_duplicates_write,
@@ -1194,6 +1195,7 @@ if TYPE_CHECKING:
         MoveRecorder,
     )
     from beatneat.automation.batched_operations import BatchedOperations
+    from beatneat.automation.changed_files import ChangedFiles
     from beatneat.automation.comment_frame_operations import CommentFrameOperations
     from beatneat.automation.credits_operations import CreditsOperations
     from beatneat.automation.decode_verify_runs import DecodeAuditContinuation
@@ -4901,6 +4903,45 @@ _CAPABILITIES = (
         "(audit results); media files are only read. Limits: findings also appear in "
         "`library.inventory.*` and `review.damaged_sources.list`.",
         mutates_database=True,
+    ),
+    AutomationCapability(
+        "library.changed_files.preview",
+        "library",
+        "Files that changed by themselves. Count tracks and bytes in the Library or a saved "
+        "folder. Show how many whole files or sounds have records and the estimated time "
+        "at the chosen speed. Set use_filter to saved_since or everything for the count and "
+        "use_present agreement for ordinary saves. Findings always require a separate selection. "
+        "Safety: reads the database only. A check can find more records in completed local "
+        "manifest checks.",
+    ),
+    AutomationCapability(
+        "library.changed_files.run",
+        "library",
+        "Files that changed by themselves. Read each file again and compare it with an earlier "
+        "record, even when the size and date match. Set remember to true for Remember these "
+        "files. After confirming the count, pass use_present from preview as accept for all "
+        "ordinary saves in the filter or accept from a single save. A finding requires its "
+        "individual accept value in selected and explicit give_up=true after the warning. "
+        "The earlier record is given up. BeatNeat can't tell any more whether this file was "
+        "damaged before. Speeds are Gentle (gentle, about 30 MB/s), "
+        "Normal (normal, about 100 MB/s) or As fast as possible (fast). Omit hours for no "
+        "session limit. Submit as an operation run for Pause, Continue and Cancel. The run "
+        "pauses with database_busy if the database stays busy after retries. Safety: only "
+        "comparison records change. Never changes, repairs or replaces a media file.",
+        mutates_database=True,
+    ),
+    AutomationCapability(
+        "library.changed_files.results",
+        "library",
+        "Files that changed by themselves. Show the latest result per track with differences "
+        "first, separately for the whole file and the sound. Choose a saved folder or an "
+        "outcome. Groups are Needs a look (needs_look), Saved since then (saved_since), "
+        "Unchanged (unchanged), Could not be read (could_not_read) and Everything (everything). "
+        "Needs a look includes sound_lost for previously readable sound and sound_uncertain "
+        "for a smaller file whose sound cannot be separated. Neither is an ordinary save. "
+        "Pass next back as after for another page of up to 500 results. "
+        "Safety: reads saved results only. Compare with a backup copy of this file before you "
+        "replace anything.",
     ),
     # 0.8.63: the files an older version of the integrity audit checked, audited again.
     AutomationCapability(
@@ -11789,6 +11830,43 @@ _CAPABILITIES = (
         uses_network=True,
     ),
     AutomationCapability(
+        "plex.playlists.m3u.preview",
+        "plex",
+        "Preview a new Plex playlist from a local M3U or M3U8 file. Arguments: absolute "
+        "`path`, optional `name` and `allow_missing` (false by default). For another page use "
+        "`preview_id`, `offset`, `limit` (1 to 100) and optional `skipped_only` (false by "
+        "default). Result: lines in file order, matches, "
+        "omissions, encoding and a one-hour confirmation ID when ready. Safety: keeps the "
+        "first occurrence of each song. Stores a preview without changing Plex or any file.",
+        mutates_database=True,
+        uses_network=True,
+    ),
+    AutomationCapability(
+        "plex.playlists.m3u.execute",
+        "plex",
+        "Create the confirmed new Plex playlist from an M3U file. Arguments: the latest "
+        "`confirmation_id`. Result: verified song count and change ID, with `same_name` true "
+        "if a second playlist took the name during creation, or an interruption notice. "
+        "Safety: checks the file and free name, each page of up to 250 songs and the final "
+        "order. Limits: up to 10,000 distinct songs.",
+        mutates_database=True,
+        uses_network=True,
+        confirmation="preview_id",
+    ),
+    AutomationCapability(
+        "plex.playlists.m3u.undo",
+        "plex",
+        "Undo a new Plex playlist from an M3U file. Arguments: `change_id` from creation "
+        "or its interruption. For unfinished changes only, use `mode=preview_keep`, then "
+        "confirm `mode=keep` with its one-use `confirmation_id` to close without editing Plex. "
+        "Result: verified removal, notice of absence or closure. "
+        "Safety: removes only the unchanged playlist whose exact identity and order were "
+        "recorded. Leaves the playlist file and songs alone.",
+        mutates_database=True,
+        uses_network=True,
+        confirmation="operation_id",
+    ),
+    AutomationCapability(
         "plex.playlists.recipes.preview",
         "plex",
         "Preview the full prior and proposed order of a playlist recipe. Arguments: "
@@ -11820,7 +11898,9 @@ _CAPABILITIES = (
         "plex.playlists.recipes.undo",
         "plex",
         "Restore a playlist change by its receipt after verifying the current order. Arguments: "
-        "`change_id`. Result: the restored order or verified removal of the created playlist. "
+        "`change_id`. For unfinished Plex changes only, use `mode=preview_keep`, then confirm "
+        "`mode=keep` with its one-use `confirmation_id` to close without editing Plex. "
+        "Result: restored order, verified removal, notice of absence or closure. "
         "Safety: verifies the exact journaled Plex entries or playlist file before restoring.",
         mutates_media=True,
         mutates_database=True,
@@ -13170,6 +13250,10 @@ class AutomationService(ReviewAlbumArtistRules):
         if operation in ACOUSTID_LINK_OPERATIONS:
             validate_acoustid_link_request(operation, arguments)
         values = {} if arguments is None else dict(arguments)
+        if operation == "library.changed_files.run":
+            from beatneat.automation.changed_files import check_options
+
+            check_options(values)
 
         def path(name: str) -> Path:
             return Path(_required_string(values, name))
@@ -13931,6 +14015,29 @@ class AutomationService(ReviewAlbumArtistRules):
                 reasons=_string_list(values, "reasons") if values.get("reasons") else None,
             ),
             "library.integrity_audit": lambda: self.integrity_audit(paths("paths")),
+            "library.changed_files.preview": lambda: self._changed_files().preview(
+                folder=values.get("folder"),
+                speed=values.get("speed", "gentle"),
+                hours=values.get("hours"),
+                use_filter=values.get("use_filter"),
+            ),
+            "library.changed_files.run": lambda: self._changed_files().run(
+                folder=values.get("folder"),
+                speed=values.get("speed", "gentle"),
+                hours=values.get("hours"),
+                remember=values.get("remember", False),
+                accept=values.get("accept"),
+                selected=values.get("selected"),
+                give_up=values.get("give_up", False),
+                controls=controls,
+                **_run_hooks(controls, "checkpoint"),
+            ),
+            "library.changed_files.results": lambda: self._changed_files().results(
+                folder=values.get("folder"),
+                limit=values.get("limit", 100),
+                after=values.get("after"),
+                outcome=values.get("outcome"),
+            ),
             # 0.8.63: the files an older version of the integrity audit checked.
             "library.integrity_recheck.run": lambda: self.recheck_outdated_integrity(
                 paths=paths("paths") if values.get("paths") is not None else None,
@@ -16179,6 +16286,26 @@ class AutomationService(ReviewAlbumArtistRules):
                     **_run_hooks(controls, "plex_sync"),
                 )
             ),
+            "plex.playlists.m3u.preview": lambda: M3uPlaylists(self).preview(
+                path=_required_string(values, "path") if values.get("path") is not None else None,
+                name=_required_string(values, "name") if values.get("name") is not None else None,
+                allow_missing=_optional_bool(values.get("allow_missing"), "allow_missing") is True,
+                preview_id=_optional_text(values.get("preview_id"), "preview_id"),
+                skipped_only=_optional_bool(values.get("skipped_only"), "skipped_only") is True,
+                offset=values.get("offset", 0),
+                limit=values.get("limit", 100),
+                **_run_hooks(controls, "m3u"),
+            ),
+            "plex.playlists.m3u.execute": lambda: M3uPlaylists(self).execute(
+                _required_string(values, "confirmation_id"),
+                **_run_hooks(controls, "m3u"),
+            ),
+            "plex.playlists.m3u.undo": lambda: M3uPlaylists(self).undo(
+                _required_string(values, "change_id"),
+                mode=_required_string(values, "mode") if "mode" in values else "undo",
+                confirmation_id=_optional_string(values.get("confirmation_id")),
+                **_run_hooks(controls, "playlist_recipe"),
+            ),
             "plex.playlists.recipes.list": lambda: PlexPlaylistRecipes(self).listing(
                 limit=int(values.get("limit", 100)),
                 include_targets=_optional_bool(values.get("include_targets"), "include_targets")
@@ -16240,6 +16367,8 @@ class AutomationService(ReviewAlbumArtistRules):
             ),
             "plex.playlists.recipes.undo": lambda: PlexPlaylistRecipes(self).undo(
                 _required_string(values, "change_id"),
+                mode=_required_string(values, "mode") if "mode" in values else "undo",
+                confirmation_id=_optional_string(values.get("confirmation_id")),
                 **_run_hooks(controls, "playlist_recipe"),
             ),
             "plex.playlists.tags.read": lambda: (
@@ -20004,6 +20133,11 @@ class AutomationService(ReviewAlbumArtistRules):
             selected, cancellation or _NeverCancelled(), progress=progress
         )
         return document(result)
+
+    def _changed_files(self) -> ChangedFiles:
+        from beatneat.automation.changed_files import ChangedFiles
+
+        return ChangedFiles(self)
 
     def recheck_outdated_integrity(
         self,

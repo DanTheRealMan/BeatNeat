@@ -1,9 +1,13 @@
 """Use the same available-at message in controls and their command handlers."""
 
 from collections.abc import Callable
+from enum import Enum, auto
 
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget
+
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as words
 
 _JOB_NAMES = {
     "scan": "scan",
@@ -48,8 +52,50 @@ def waits_for(job: str) -> str:
     return f"Available when {label} finishes."
 
 
-def read_only_reason(action: str, *, holder: str = "the automation server") -> str:
-    return f"This window is read-only while {holder} writes. Take over writing to {action}."
+class WriterOffer(Enum):
+    """The action or explanation for this window, never authority to start a change."""
+
+    TAKE_OVER = auto()
+    CHECK = auto()
+    CHECKING = auto()
+    HELPER = auto()
+    WINDOW = auto()
+    SERVER = auto()
+    PROCESS = auto()
+
+
+_WRITER_REASONS = {
+    WriterOffer.TAKE_OVER: words.WRITER_ANSWERED,
+    WriterOffer.CHECK: words.WRITER_WAITING,
+    WriterOffer.CHECKING: words.WRITER_CHECKING,
+    WriterOffer.HELPER: words.WRITER_HELPER,
+    WriterOffer.WINDOW: words.WRITER_WINDOW,
+    WriterOffer.SERVER: words.WRITER_SERVER,
+    WriterOffer.PROCESS: words.WRITER_PROCESS,
+}
+
+
+def read_only_reason(action: str = "", *, offer: WriterOffer = WriterOffer.PROCESS) -> str:
+    """Use a complete translated explanation when the caller's verb is English."""
+    if offer is WriterOffer.TAKE_OVER and action and not viewing_draft():
+        return (
+            "This window is read-only while the automation server writes. "
+            f"Take over writing to {action}."
+        )
+    return _WRITER_REASONS[offer]()
+
+
+def display_writer_reason(message: str) -> str:
+    """A worker has no draft catalog. Translate only our own full, known explanations."""
+    for reason in _WRITER_REASONS.values():
+        if reason.text == message:
+            return reason()
+    return message
+
+
+def server_read_only_reason(action: str) -> str:
+    """An established server connection cannot perform this particular operation."""
+    return read_only_reason(action, offer=WriterOffer.TAKE_OVER)
 
 
 def report_blocker(reason: str, show: Callable[[str], object]) -> bool:

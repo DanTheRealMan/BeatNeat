@@ -1,4 +1,5 @@
 # Privacy
+<!-- help:privacy.intro -->
 
 BeatNeat is a local desktop application. This page explains what it keeps on your computer,
 how it handles credentials and what each service receives. See [Data safety](data-safety.md)
@@ -10,6 +11,7 @@ for file changes and [Providers](providers.md) for more about individual service
 > providers only. Servers you set up, update checks and downloads you choose have their own controls.
 
 ## Contents
+<!-- help:privacy.contents -->
 
 - [At a glance](#at-a-glance)
 - [Local data](#local-data)
@@ -24,6 +26,7 @@ for file changes and [Providers](providers.md) for more about individual service
 - [Related documentation](#related-documentation)
 
 ## At a glance
+<!-- help:privacy.at-a-glance -->
 
 | What | Where it goes |
 |---|---|
@@ -39,6 +42,7 @@ for file changes and [Providers](providers.md) for more about individual service
 | Crash reports and logs | Local files; nothing is uploaded automatically. |
 
 ## Local data
+<!-- help:privacy.local-data -->
 
 The SQLite database holds inventory metadata, provider-cache records, proposals and immutable
 Review decisions.
@@ -81,6 +85,7 @@ Review decisions.
   the longest tracks, storage by folder); an export is written only where you save it.
 
 ## Credentials
+<!-- help:privacy.credentials -->
 
 Provider credentials are never stored as plaintext settings.
 
@@ -122,6 +127,7 @@ Provider credentials are never stored as plaintext settings.
     setting updates are rejected.
 
 ## Network behavior
+<!-- help:privacy.network-behavior -->
 
 **On a fresh installation, the only scheduled Internet requests are the two update checks.**
 They run daily by default. If you installed from source, the SQLite check can also fetch
@@ -132,6 +138,7 @@ A service also sees the address you connect from and may see the app name and ve
 Where a service requires a key, BeatNeat sends it to that service. See [Credentials](#credentials).
 
 ### Updates on a new installation
+<!-- help:privacy.updates-on-a-new-installation -->
 
 | Service | When | What it receives | To turn it off |
 |---|---|---|---|
@@ -142,6 +149,7 @@ See [Update checks](#update-checks) for manual checks, pending downloads and the
 between the Windows installer and a source installation.
 
 ### Servers you set up
+<!-- help:privacy.servers-you-set-up -->
 
 Each service below starts off or has no address. **Plex and media servers** lists the
 media servers. Each receives requests at the address you give it, which can be on another
@@ -166,6 +174,7 @@ share contacts the file server that holds it. In setup, **Find on this network**
 local discovery request for Plex only when you choose it.
 
 ### Online music lookup
+<!-- help:privacy.online-music-lookup -->
 
 **Network privacy** under **Identification and research > Online sources** starts off.
 Leave online lookups off to prevent all the music requests below. With them on,
@@ -188,6 +197,7 @@ schedule, turn off **Intake check schedule**. It defaults to daily at 03:00 with
 | Brave (`api.search.brave.com`) | Optional image search when other sources have no picture | Artist and album or title. | Turn off **Brave Image Search**. |
 
 ### Downloads you choose
+<!-- help:privacy.downloads-you-choose -->
 
 | Download | When | What the service receives | To avoid it |
 |---|---|---|---|
@@ -204,6 +214,7 @@ release at `api.github.com` and fetch its archive from `github.com` and
 `release-assets.githubusercontent.com`.
 
 ### AI, plugins and connection tests
+<!-- help:privacy.ai-plugins-and-connection-tests -->
 
 | Service | When | What it receives | To turn it off |
 |---|---|---|---|
@@ -228,6 +239,7 @@ cannot change your library. See [Playback and track links](automation/playback-a
 A plugin that can read audio excerpts also needs **Send what it hears** to use the network.
 
 ### Links you open in a browser
+<!-- help:privacy.links-you-open-in-a-browser -->
 
 Your browser decides which further pages and resources to load. Skip the link or button
 to avoid the visit.
@@ -241,6 +253,7 @@ to avoid the visit.
 | A service's own pages | You open a link to a help, download, key or result page | An ordinary visit. The address of a result page can name the album or artist. |
 
 ### Identification and research
+<!-- help:privacy.identification-and-research -->
 
 You can calculate a fingerprint without sending it anywhere. For a lookup, AcoustID receives
 the Chromaprint fingerprint, duration and two keys over HTTPS. The application key can be
@@ -256,6 +269,7 @@ content. Its retention period for this endpoint is unconfirmed.
 [AudD terms](https://audd.io/legal/terms/) · [AudD policy](https://audd.io/privacy/)
 
 ### Artwork
+<!-- help:privacy.artwork -->
 
 With online lookups on, selecting a song in Review can start a search if a cover is missing
 or the album changed. Opening a research proposal can also start one. BeatNeat downloads
@@ -278,6 +292,7 @@ requests carry a descriptive `User-Agent` and no credential. A generated text co
 locally.
 
 ### A MusicBrainz mirror of your own
+<!-- help:privacy.a-musicbrainz-mirror-of-your-own -->
 
 With a self-hosted MusicBrainz mirror (`musicbrainz_mirror_url`), MusicBrainz queries go to that
 server. A status check can also ask the mirror for a fixed artist, even with online lookup off.
@@ -296,6 +311,7 @@ edits. The form stays on this computer until you press **Continue to MusicBrainz
 page, and then your browser posts the values the page shows.
 
 ### Plex
+<!-- help:privacy.plex -->
 
 **Plex integration** is off by default. Once you set it up, choosing manual sync still allows
 regular reads from the configured server.
@@ -324,6 +340,7 @@ regular reads from the configured server.
   changing the Plex configuration clears it.
 
 ### The Assistant
+<!-- help:privacy.the-assistant -->
 
 Before the [Assistant](user-guide/the-assistant.md) sends a question, you choose a provider
 and confirm what it may receive. Changing the provider or privacy level requires a new
@@ -350,6 +367,7 @@ BeatNeat keeps the conversation in memory until the window closes. It records th
 privacy level and time of your confirmation in the application database.
 
 ### AI evidence
+<!-- help:privacy.ai-evidence -->
 
 The AI research report (`ai_research_report_provider`) and cover image reading
 (`ai_cover_reading_provider`) send nothing while their provider is off (the default). Once chosen,
@@ -376,6 +394,7 @@ browser for a single request through a local page with caching disabled. BeatNea
 numeric request usage and cost in the database.
 
 ### Update checks
+<!-- help:privacy.update-checks -->
 
 **BeatNeat** checks `api.github.com` for releases. It announces new versions without
 downloading or installing them automatically.
@@ -402,6 +421,7 @@ these checks. You can change both settings under **Settings > Updates and diagno
   With automatic updates enabled, a manual check can also download an update.
 
 ## Related documentation
+<!-- help:privacy.related-documentation -->
 
 - [Documentation index](README.md)
 - [Data safety](data-safety.md): what a write reads, changes and keeps

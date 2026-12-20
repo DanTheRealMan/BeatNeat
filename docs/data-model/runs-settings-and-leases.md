@@ -129,6 +129,7 @@ One row per operation run: a long job started in the background, from the deskto
 - Index `ix_operation_run_status` on `status, submitted_at`.
 - Referred to by [`audio_leveling_measurements`](repairs-conversions-and-leveling.md#audio_leveling_measurements).`run_id` (on delete: cascade).
 - Referred to by [`browser_apply_consents`](runs-settings-and-leases.md#browser_apply_consents).`run_id` (on delete: cascade).
+- Referred to by [`file_comparison_retries`](analysis-and-check-up.md#file_comparison_retries).`run_id` (on delete: cascade).
 - Referred to by [`operation_run_items`](runs-settings-and-leases.md#operation_run_items).`run_id` (on delete: cascade).
 - Referred to by [`tempo_key_batches`](analysis-and-check-up.md#tempo_key_batches).`run_id` (on delete: cascade).
 - Triggers (3): `operation_runs_delete_guard`, `operation_runs_insert_guard`, `operation_runs_update_guard`.

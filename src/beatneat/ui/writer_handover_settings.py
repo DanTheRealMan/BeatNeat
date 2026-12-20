@@ -16,6 +16,7 @@ from typing import Final
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFormLayout, QHBoxLayout, QLabel, QPushButton, QWidget
 
+from beatneat.ui import review_messages as words
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.writer_handover import HAND_OVER_TEXT
 
@@ -26,7 +27,12 @@ WRITING_HERE: Final = "This window writes the library database."
 class WriterHandoverRow:
     """The "Who writes" row: a status line and the hand-over buttons."""
 
-    def __init__(self, hand_over: Callable[[], object], take_over: Callable[[], object]) -> None:
+    def __init__(
+        self,
+        hand_over: Callable[[], object],
+        take_over: Callable[[], object],
+        check_server: Callable[[], object],
+    ) -> None:
         self.actions = QWidget()
         self.actions.setObjectName("writerHandoverActions")
         layout = QHBoxLayout(self.actions)
@@ -49,7 +55,12 @@ class WriterHandoverRow:
         )
         self.hand_over_button.clicked.connect(hand_over)
         layout.addWidget(self.hand_over_button)
-        self.take_over_button = QPushButton("Take over writing…")
+        self.check_button = QPushButton(words.WRITER_CHECK_SERVER())
+        self.check_button.setObjectName("checkWriterServerSettingsButton")
+        self.check_button.setToolTip(words.WRITER_CHECK_HINT())
+        self.check_button.clicked.connect(check_server)
+        layout.addWidget(self.check_button)
+        self.take_over_button = QPushButton(words.SETTINGS_ACTION_TAKE_OVER())
         self.take_over_button.setObjectName("takeOverWritingSettingsButton")
         self.take_over_button.setToolTip(
             "Ask the automation server that writes now to stop, then write here (offered while "
@@ -62,7 +73,10 @@ class WriterHandoverRow:
     def add_rows(self, form: QFormLayout) -> None:
         form.addRow(ROW_LABEL, self.actions)
 
-    def show_state(self, text: str, *, can_hand_over: bool, can_take_over: bool) -> None:
+    def show_state(
+        self, text: str, *, can_hand_over: bool, can_take_over: bool, can_check: bool = False
+    ) -> None:
         self.status.setText(text)
         self.hand_over_button.setVisible(can_hand_over)
         self.take_over_button.setVisible(can_take_over)
+        self.check_button.setVisible(can_check)

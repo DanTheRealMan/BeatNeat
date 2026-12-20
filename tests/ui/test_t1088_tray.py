@@ -361,7 +361,10 @@ def test_a_start_that_waits_for_the_person_says_why_even_when_quiet(qtbot):
         qtbot.waitUntil(lambda: bool(control.commands) and not presenter.pending)
         assert control.commands == ["start"] and presenter.view.state == "stopped"
         assert [note[1] for note in fake.notes] == [OPEN_DESKTOP]
-        assert len(OPEN_DESKTOP) < 256  # Windows cuts a longer notification.
+        # The Windows notification clipped the end of the former 152-character text.
+        assert len(OPEN_DESKTOP) <= 100
+        assert "Open BeatNeat first" in OPEN_DESKTOP
+        assert "backup" in OPEN_DESKTOP and "server" in OPEN_DESKTOP
     finally:
         presenter.close()
 

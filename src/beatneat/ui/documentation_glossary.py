@@ -81,7 +81,8 @@ GLOSSARY_GROUPS: tuple[tuple[str, str, tuple[tuple[str, str], ...]], ...] = (
             (
                 "Fingerprint",
                 "A Chromaprint summary of a file's audio, computed on your computer by "
-                "<code>fpcalc</code>. Only the fingerprint and the length are sent, never audio "
+                "<code>fpcalc</code>. For a lookup, AcoustID receives the fingerprint, duration "
+                "and both keys, never audio "
                 '(<a href="doc:fingerprinting">Fingerprinting</a>).',
             ),
             (

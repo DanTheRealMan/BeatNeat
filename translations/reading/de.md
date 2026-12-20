@@ -4,15 +4,15 @@ BeatNeat hilft Ihnen, Ihre Musiksammlung zu ordnen. Bitte vergleichen Sie die de
 
 Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor den Varianten zeigen, welche Form bei welcher Anzahl erscheint.
 
-## 1. Warnungen und Bestätigungen (1566)
+## 1. Warnungen und Bestätigungen (1651)
 
-### Zuerst prüfen · mögliche Datenverluste (397)
+### Zuerst prüfen · mögliche Datenverluste (414)
 
 #### Start
 
 | Nr. | Englisch | Deutscher Entwurf |
 | ---: | --- | --- |
-| 1 | Opens Review's Apply confirmation: it lists every change before anything is written, with verified backups. Activity offers one Undo for the batch while its backups are kept (the default). | Öffnet die Bestätigung in der Prüfung. Sie zeigt vor dem Schreiben alle Änderungen mit geprüften Sicherungen. Unter „Aktivität“ können Sie den ganzen Stapel rückgängig machen, solange die Sicherungen erhalten bleiben (Standardeinstellung). |
+| 1 | Review normally asks first. With “Apply approved changes immediately (no confirmation window)” on, routine changes can be written without asking again. Activity offers one Undo for the batch while its backups are kept. | Unter „Prüfen“ werden Sie normalerweise um Bestätigung gebeten. Bei aktiviertem „Apply approved changes immediately (no confirmation window)“ können einfache Änderungen ohne Rückfrage geschrieben werden. Unter Aktivität können Sie den ganzen Stapel rückgängig machen, solange die Sicherungen erhalten bleiben. |
 | 2 | Home has no record of a verified backup of the library database. A backup puts the database back as it was if the file is ever damaged or lost. | Auf der Startseite ist keine geprüfte Sicherung der Bibliotheksdatenbank verzeichnet. Bei Dateischäden oder Verlust lässt sich der gesicherte Stand wiederherstellen. |
 | 3 | Ratings and plays not carried for {detail} | Bewertungen und Wiedergaben nicht übernommen für {detail} |
 | 4 | Lidarr can retag shared files | Lidarr kann Tags gemeinsamer Dateien ändern |
@@ -39,6 +39,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 20 | BeatNeat can't read its record of this Rename. So it can't undo the Rename or finish it. | BeatNeat kann den Eintrag zu dieser Umbenennung nicht lesen und sie daher weder rückgängig machen noch abschließen. |
 | 21 | opens one confirmation listing every change before anything is written. Activity offers one Undo for the batch while its backups are kept (the default). | Vor dem Schreiben sehen Sie alle Änderungen zusammen und bestätigen sie einmal. Unter „Aktivität“ können Sie den ganzen Stapel rückgängig machen, solange die Sicherungen erhalten bleiben (Standardeinstellung). |
 | 22 | Only the album frames change: the original-date frames follow the album date, and the compilation flag and a Various Artists album-artist sort are cleared | Nur die Albumfelder ändern sich. Die Felder für das Originaldatum übernehmen das Albumdatum. Die Kennzeichnung als Zusammenstellung und die Sortierung nach „Various Artists“ als Albuminterpret werden entfernt |
+| 1579 | 1 · Skip the selected proposals that need a decision (S). {n} is approved: Skip leaves it in the next Apply; use Undo the decision (U) to take it out.<br>2 · Skip the selected proposals that need a decision (S). {n} are approved: Skip leaves them in the next Apply; use Undo the decision (U) to take them out. | 1 · Die ausgewählten offenen Vorschläge überspringen (S). {n} ist freigegeben und bleibt für das nächste Anwenden vorgemerkt. Mit „Entscheidung zurücknehmen“ (U) entfernen Sie ihn.<br>2 · Die ausgewählten offenen Vorschläge überspringen (S). {n} sind freigegeben und bleiben für das nächste Anwenden vorgemerkt. Mit „Entscheidung zurücknehmen“ (U) entfernen Sie sie. |
 
 #### Bibliothek
 
@@ -141,6 +142,15 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 112 | Verify bytes or play a copy to compare the fingerprint matches. Confirmed moves go to the Windows Recycle Bin, or to the BeatNeat recovery folder for network files. Open Activity &gt; Duplicates to find each removal batch and its restore options. | Vergleichen Sie die Bytes oder spielen Sie eine Kopie ab. Nach Bestätigung kommen lokale Dateien in den Windows-Papierkorb und Netzwerkdateien in den Wiederherstellungsordner von BeatNeat. Unter Aktivität &gt; Duplikate finden Sie alle Vorgänge und die Möglichkeiten zur Wiederherstellung. |
 | 113 | Restore this exact verified file? | Genau diese geprüfte Datei wiederherstellen? |
 | 114 | Recycle unavailable - Windows returned no verified result; file state needs refresh | Entfernen nicht möglich – Windows lieferte kein bestätigtes Ergebnis. Dateistatus aktualisieren |
+| 1567 | No retention-expired backups · retention preserves current Undo evidence · Clear All can retire {count} terminal directories ({files} files · {size}); {protected} recovery/unknown directories remain protected{totals}{note} | Keine Sicherungen mit abgelaufener Frist · Die Nachweise zum Rückgängigmachen bleiben erhalten. „Alle Sicherungen entfernen“ kann {count} Ordner abgeschlossener Vorgänge entfernen ({files} Dateien · {size}). Geschützte Wiederherstellungsordner oder unbekannte Ordner: {protected}{totals}{note} |
+| 1568 | Clear all backups paused · {scope} · {left} transactions left; Continue checks them again and asks you to confirm them | Alle Sicherungen entfernen pausiert · {scope} · {left} Vorgänge übrig. Mit „Fortsetzen“ prüft BeatNeat sie erneut und bittet um Bestätigung. |
+| 1569 | Clear all backups paused while previewing · {scope}; Continue checks the folders left | Alle Sicherungen entfernen: Vorschau pausiert · {scope}. Mit „Fortsetzen“ prüft BeatNeat die übrigen Ordner. |
+| 1570 | No retention-expired backups · current Undo and recovery evidence remains protected | Keine Sicherungen mit abgelaufener Frist · Die für Rückgängigmachen und Wiederherstellung benötigten Nachweise bleiben geschützt. |
+| 1571 | Also the Undo backups of older changes | Auch die zum Rückgängigmachen älterer Änderungen benötigten Sicherungen |
+| 1572 | Every finished change older than the chosen age loses its backup: those changes can no longer be undone. | Für jede abgeschlossene Änderung, die älter ist als der gewählte Zeitraum, entfällt die Sicherung. Sie können diese Änderungen dann nicht mehr rückgängig machen. |
+| 1573 | Only backups Undo no longer needs · Recommended | Nur Sicherungen, die zum Rückgängigmachen nicht mehr benötigt werden · Empfohlen |
+| 1574 | Changes that failed, were rolled back or were already undone. Every change you can still undo keeps its backup. | Fehlgeschlagene, zurückgerollte oder bereits rückgängig gemachte Änderungen. Für jede Änderung, die Sie noch rückgängig machen können, bleibt die Sicherung erhalten. |
+| 1575 | 3. Restart BeatNeat with no other BeatNeat process running: the start writes and checks the copy and swaps it in; the current file is kept beside it. | 3. BeatNeat neu starten: Beenden Sie zuerst alle anderen BeatNeat-Prozesse. Beim Start schreibt BeatNeat die Kopie, prüft sie und setzt sie ein. Die aktuelle Datei bleibt daneben erhalten. |
 
 #### Aktivität
 
@@ -429,6 +439,18 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 390 | Clean removes songs whose files are gone. Refresh cached covers for a replacement. For a new picture, Kodi must scan the folder. | Die Bereinigung entfernt Titel ohne Datei. Aktualisieren Sie nach einem Coverwechsel die zwischengespeicherten Bilder. Bei neuen Bildern muss Kodi den Ordner einlesen. |
 | 391 | Merge the checked duplicate items of an artist into its primary item: verified by reading Plex again, with no automatic Undo. It plans first and asks before Plex changes; media files never change. | Führt markierte Duplikate eines Künstlers mit dem Haupteintrag zusammen. Vor der Änderung in Plex sehen Sie eine Vorschau und bestätigen den Vorgang. Anschließend wird Plex zur Kontrolle erneut gelesen. Keine automatische Wiederherstellung. Mediendateien bleiben unverändert. |
 | 392 | Showing the first {shown} of {total} field differences; the confirmed operation still includes every compared track. | Sie sehen die ersten {shown} von {total} Feldunterschieden. Ihre Bestätigung umfasst alle verglichenen Titel. |
+| 1621 | Compare with a backup copy of this file before you replace anything. | Vergleichen Sie die Datei mit einer Sicherungskopie, bevor Sie etwas ersetzen. |
+| 1662 | 1 · Use the present version of {n} saved file from this filter?<br>2 · Use the present versions of {n} saved files from this filter? | 1 · Die aktuelle Fassung von {n} gespeicherten Datei aus diesem Filter verwenden?<br>2 · Die aktuellen Fassungen von {n} gespeicherten Dateien aus diesem Filter verwenden? |
+| 1665 | 1 · Give up the earlier record for {n} selected file?<br>2 · Give up the earlier records for {n} selected files? | 1 · Den früheren Eintrag für {n} ausgewählte Datei aufgeben?<br>2 · Die früheren Einträge für {n} ausgewählte Dateien aufgeben? |
+| 1666 | The earlier record is given up. BeatNeat can't tell any more whether this file was damaged before. | Der frühere Eintrag geht verloren. BeatNeat kann dann nicht mehr feststellen, ob diese Datei vorher beschädigt war. |
+
+#### Einstellungen
+
+| Nr. | Englisch | Deutscher Entwurf |
+| ---: | --- | --- |
+| 1576 | Database history only (no file Undo after commit) | Nur Datenbankverlauf (Dateiänderungen nach dem Speichern nicht rückgängig zu machen) |
+| 1577 | Delete Permanently (Not Recoverable) | Endgültig löschen (nicht wiederherstellbar) |
+| 1578 | Move to Windows Recycle Bin (Recoverable) | In den Windows-Papierkorb verschieben (wiederherstellbar) |
 
 #### Einrichtung
 
@@ -445,14 +467,14 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 396 | No more files are written. The files already written stay written. Check Activity for available Undo actions. | Es werden keine weiteren Dateien geschrieben. Gespeicherte Änderungen bleiben erhalten. Unter „Aktivität“ sehen Sie, welche Änderungen Sie rückgängig machen können. |
 | 397 | If the sound differs or cannot be compared after an outside edit, listen to the song and approve it again if the proposal fits. | Wenn der Titel nach einer externen Änderung anders klingt oder sich der Ton nicht vergleichen lässt, hören Sie ihn an. Geben Sie ihn erneut frei, wenn der Vorschlag passt. |
 
-### Weitere Warnungen und Bestätigungen (1169)
+### Weitere Warnungen und Bestätigungen (1237)
 
 #### Start
 
 | Nr. | Englisch | Deutscher Entwurf |
 | ---: | --- | --- |
 | 398 | 1 · {n} file changed. Undo in Activity needs the saved backup.<br>2 · {n} files changed. Undo in Activity needs the saved backups. | 1 · {n} Datei geändert. Zum Rückgängigmachen unter „Aktivität“ brauchen Sie die Sicherung.<br>2 · {n} Dateien geändert. Zum Rückgängigmachen unter „Aktivität“ brauchen Sie die Sicherungen. |
-| 399 | 1 · {n} approvals; writes still need confirmation.<br>2 · {n} approvals; writes still need confirmation. | 1 · {n} Freigabe. Schreiben erfordert noch eine Bestätigung.<br>2 · {n} Freigaben. Schreiben erfordert noch eine Bestätigung. |
+| 399 | 1 · {n} approval. Apply uses your confirmation setting.<br>2 · {n} approvals. Apply uses your confirmation setting. | 1 · {n} Freigabe. Beim Anwenden gilt Ihre Einstellung zur Bestätigung.<br>2 · {n} Freigaben. Beim Anwenden gilt Ihre Einstellung zur Bestätigung. |
 | 400 | The last verified backup ({amount}) finished {age}. Home asks for one every {interval}. | Die letzte geprüfte Sicherung ({amount}) wurde {age} abgeschlossen. Die Startseite erinnert alle {interval} daran. |
 | 401 | Database backup is overdue | Datenbanksicherung überfällig |
 | 402 | A confirmation follows. | Es folgt eine Bestätigung. |
@@ -465,8 +487,10 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 409 | Check the reconnected drive and settle the interrupted file change. | Das wieder verbundene Laufwerk prüfen und die unterbrochene Dateiänderung klären. |
 | 410 | Review the matching album pictures before moving them to recovery. | Passende Albumbilder prüfen, bevor sie in die Wiederherstellung verschoben werden. |
 | 411 | Compare the folder now with the earlier file and choose what to keep. | Aktuellen Ordner mit der früheren Datei vergleichen und auswählen, was bleiben soll. |
-| 412 | Preview the rename of exactly these files to their standard name, shortened at a word break so the path fits; nothing changes until you confirm. | Vorschau der Umbenennung genau dieser Dateien. Der Standardname wird an einer Wortgrenze gekürzt, damit der Pfad passt. Erst Ihre Bestätigung ändert etwas. |
+| 412 | Preview names shortened at word breaks. With “Apply approved changes immediately (no confirmation window)” on, routine renames run without asking again. Undo requires a kept backup. | Vorschau der an Wortgrenzen gekürzten Namen. Bei aktiviertem „Apply approved changes immediately (no confirmation window)“ erfolgen einfache Umbenennungen ohne Rückfrage. Zum Rückgängigmachen muss die Sicherung erhalten bleiben. |
 | 413 | Every file's backup and result were verified before it counted. | Vor dem Zählen jeder Datei wurden Sicherung und Ergebnis geprüft. |
+| 1580 | BeatNeat checks unfinished{since} · {checks}. Restart BeatNeat to try again. | BeatNeat-Prüfungen nicht abgeschlossen{since} · {checks}. Starten Sie BeatNeat neu, um es erneut zu versuchen. |
+| 1581 | Server checks unfinished{since} · {checks}. Restart the server to try again. | Serverprüfungen nicht abgeschlossen{since} · {checks}. Starten Sie den Server neu, um es erneut zu versuchen. |
 
 #### Prüfen
 
@@ -563,7 +587,7 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 502 | the written values are gone (an Undo or a later write) | die geschriebenen Werte fehlen nach dem Rückgängigmachen oder erneutem Schreiben |
 | 503 | Never write the track automatically. | Diesen Titel nie automatisch schreiben. |
 | 504 | The current tags are right: close the Review row; Full Auto leaves the track. | Die aktuellen Tags stimmen. Die Zeile in „Prüfen“ wird geschlossen. Die Vollautomatik lässt den Titel unverändert. |
-| 505 | A stale decision no longer decides the track; Full Auto follows Stale decisions (Settings &gt; Automation). Revoke it or record a new one. | Eine veraltete Entscheidung gilt nicht mehr für diesen Titel. Die Vollautomatik folgt „Veraltete Entscheidungen“ unter Einstellungen &gt; Automatisierung. Widerrufen Sie die Entscheidung oder speichern Sie eine neue. |
+| 505 | A stale decision no longer decides the track. Full Auto follows Settings &gt; Automation &gt; Full Auto &gt; Advanced &gt; Stale decisions. Revoke it or record a new one. | Eine veraltete Entscheidung gilt nicht mehr für diesen Titel. Die Vollautomatik folgt der Einstellung unter Einstellungen &gt; Automation &gt; Full Auto &gt; Advanced &gt; Stale decisions. Widerrufen Sie die Entscheidung oder speichern Sie eine neue. |
 | 506 | Record a durable decision for the selected track or tracks: it survives new research and renames and leads Full Auto. Nothing is written to the files. | Speichert eine dauerhafte Entscheidung für die Auswahl. Sie bleibt nach neuen Recherchen und Umbenennungen erhalten und leitet die Vollautomatik. Die Dateien bleiben unverändert. |
 | 507 | Never propose or approve automatically the candidate's MusicBrainz release (one row: the chosen candidate; several: each row's proposal). | Diese MusicBrainz-Ausgabe nie automatisch vorschlagen oder freigeben. Bei einer Zeile gilt die getroffene Auswahl, bei mehreren der Vorschlag jeder Zeile. |
 | 508 | Withdraw one of this track's open decisions, with a reason. The Review row and any approval it made stay as they are. | Widerruft mit Begründung eine offene Entscheidung für diesen Titel. Die Zeile in „Prüfen“ und eine etwaige Freigabe bleiben erhalten. |
@@ -657,6 +681,26 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 596 | The soundtrack's credit may name one act or several. | Beim Soundtrack könnten ein oder mehrere Interpreten angegeben sein. |
 | 597 | Nothing tells whether this is a film soundtrack or a stage cast album. | Es ist unklar, ob es sich um einen Filmsoundtrack oder die Aufnahme einer Bühnenbesetzung handelt. |
 | 598 | MusicBrainz changed this recording after the track was matched. Check the new values before you approve them. | MusicBrainz hat diese Aufnahme nach der Zuordnung des Titels geändert. Prüfen Sie die neuen Angaben, bevor Sie sie freigeben. |
+| 1585 | 1 · {n} damaged source(s) are skipped and stay in Review &gt; Damaged sources for manual review.<br>2 · {n} damaged source(s) are skipped and stay in Review &gt; Damaged sources for manual review. | 1 · {n} beschädigte Quelle wird übersprungen und bleibt zur manuellen Prüfung unter Prüfen &gt; Beschädigte Quellen.<br>2 · {n} beschädigte Quellen werden übersprungen und bleiben zur manuellen Prüfung unter Prüfen &gt; Beschädigte Quellen. |
+| 1586 | 1 · {n} proposal has a different date. Approval uses the file's date.<br>2 · {n} proposals have a different date. Approval uses the file's date. | 1 · {n} Vorschlag hat ein abweichendes Datum. Bei der Freigabe gilt das Datum aus der Datei.<br>2 · {n} Vorschläge haben ein abweichendes Datum. Bei der Freigabe gilt das Datum aus der jeweiligen Datei. |
+| 1587 | This records decisions only. It does not write any MP3 file. | Nur Ihre Entscheidungen werden gespeichert. Es wird in keine MP3-Datei geschrieben. |
+| 1588 | 1 · {n} proposal has a different date. Approval uses the proposed date.<br>2 · {n} proposals have a different date. Approval uses the proposed date. | 1 · {n} Vorschlag hat ein abweichendes Datum. Bei der Freigabe gilt das vorgeschlagene Datum.<br>2 · {n} Vorschläge haben ein abweichendes Datum. Bei der Freigabe gilt das jeweils vorgeschlagene Datum. |
+| 1589 | 1 · Approve {n} current metadata proposal(s)?<br>2 · Approve {n} current metadata proposal(s)? | 1 · {n} aktuellen Metadatenvorschlag freigeben?<br>2 · {n} aktuelle Metadatenvorschläge freigeben? |
+| 1590 | 1 · {n} proposal(s) from an unrecognized source left for individual review<br>2 · {n} proposal(s) from an unrecognized source left for individual review | 1 · {n} Vorschlag aus unbekannter Quelle bleibt zur Einzelprüfung<br>2 · {n} Vorschläge aus unbekannter Quelle bleiben zur Einzelprüfung |
+| 1591 | Every proposed change is kept back. This confirms the file as it is. It leaves Review as Up to date, and research waits until it changes. Nothing is written. | Alle vorgeschlagenen Änderungen sind ausgeschlossen. Sie bestätigen die Datei unverändert. Sie verlässt „Prüfen“ mit dem Status „Aktuell“. Die Recherche wartet, bis sich die Datei ändert. Es wird nichts geschrieben. |
+| 1592 | Nothing needs to change. This confirms the file as it is. It leaves Review as Up to date, and research waits until it changes. Nothing is written. | Keine Änderung nötig. Sie bestätigen die Datei unverändert. Sie verlässt „Prüfen“ mit dem Status „Aktuell“. Die Recherche wartet, bis sich die Datei ändert. Es wird nichts geschrieben. |
+| 1593 | The selected songs need no changes. Each confirmed song leaves Review as Up to date. Research waits until it changes. If something now needs changing, Review names the song it left out. | Die ausgewählten Titel brauchen keine Änderungen. Jeder bestätigte Titel verlässt „Prüfen“ mit dem Status „Aktuell“. Die Recherche wartet, bis er sich ändert. Ist inzwischen eine Änderung nötig, nennt „Prüfen“ den ausgelassenen Titel. |
+| 1594 | Approve the {n} selected proposals (A). Approval writes nothing; a damaged source is approved on its own. | Die {n} ausgewählten Vorschläge freigeben (A). Bei der Freigabe wird nichts geschrieben. Beschädigte Quellen müssen Sie einzeln freigeben. |
+| 1595 | Keep the {n} selected files as they are{key}: their proposals leave Review and nothing is written. | Die {n} ausgewählten Dateien unverändert lassen{key}. Die Vorschläge verschwinden aus „Prüfen“. Es wird nichts geschrieben. |
+| 1596 | Nothing to change · Approve as is confirms the file and takes it out of Review; nothing is written. A cover can still be chosen first. | Keine Änderung nötig · „Unverändert freigeben“ bestätigt die Datei und entfernt sie aus „Prüfen“. Es wird nichts geschrieben. Sie können vorher noch ein Cover auswählen. |
+| 1597 | Check again first. An older version of the integrity audit found a problem in this file, and it could not be checked again just now, so Apply leaves it as it is. Use Tools &gt; Audio files &gt; Check files again, then apply it again. | Zuerst erneut prüfen. Eine ältere Version der Integritätsprüfung hat ein Problem in dieser Datei gefunden. Die erneute Prüfung war gerade nicht möglich. Deshalb bleibt die Datei beim Anwenden unverändert. Wählen Sie Werkzeuge &gt; Audiodateien &gt; Dateien erneut prüfen und wenden Sie die Änderungen dann erneut an. |
+| 1598 | Damaged sources · {damaged} of the {selected} selected files are damaged sources. A multi-row approval skips them; approve a damaged source on its own. | Beschädigte Quellen · Beschädigte Dateien in der Auswahl: {damaged} von {selected}. Bei der Freigabe mehrerer Zeilen werden sie übersprungen. Geben Sie jede beschädigte Quelle einzeln frei. |
+| 1599 | Apply skipped: the file is damaged · nothing changed | Anwenden übersprungen: Datei beschädigt · nichts geändert |
+| 1600 | Apply skipped: check again first · nothing changed | Anwenden übersprungen: zuerst erneut prüfen · nichts geändert |
+| 1623 | By default, Full Auto uses its usual rules for the track. In Settings &gt; Automation &gt; Full Auto &gt; Advanced &gt; Stale decisions, you can also flag the track for attention or hold it for review. | Standardmäßig gelten für diesen Titel die üblichen Regeln der Vollautomatik. Unter Einstellungen &gt; Automation &gt; Full Auto &gt; Advanced &gt; Stale decisions können Sie den Titel zusätzlich markieren oder zurückhalten lassen. |
+| 1624 | Reconcile every track with an open decision (at most 500)? | Entscheidungen für alle Titel mit einer offenen Entscheidung abgleichen (höchstens 500)? |
+| 1625 | Reconcile the {tracks} of the selected decisions? | Entscheidungen für {tracks} abgleichen? |
+| 1626 | A decision is recorded as stale if the audio or kept tags changed, research no longer offers the chosen release or the written values are gone. A candidate or values decision that still fits becomes the track's manual Review approval on its current research. No file is written. | Wenn sich das Audio oder die beibehaltenen Tags geändert haben, die gewählte Veröffentlichung in der Suche fehlt oder die geschriebenen Werte fehlen, wird die Entscheidung als veraltet vermerkt. Ein passender Vorschlag oder passende Werte gelten als manuelle Freigabe für die aktuelle Suche. Keine Datei wird geschrieben. |
 
 #### Bibliothek
 
@@ -884,6 +928,9 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 813 | Restore cancelled - recovery copy retained | Wiederherstellung abgebrochen – die Wiederherstellungskopie bleibt erhalten |
 | 814 | {name} is back from the recovery folder. | {name} wurde aus dem Wiederherstellungsordner zurückgeholt. |
 | 815 | Moved to recoverable storage; the kept copies are unchanged. | Wiederherstellung möglich. Die beibehaltenen Kopien sind unverändert. |
+| 1582 | Review eligible backups paused · {done} of {total} backup folders checked; Continue reads the journal again and checks the rest | Prüfung der infrage kommenden Sicherungen pausiert · {done} von {total} Sicherungsordnern geprüft. Mit „Fortsetzen“ liest BeatNeat das Protokoll erneut und prüft den Rest. |
+| 1583 | 1. Compress: in short steps you can pause or cancel; each step is checked before it is kept. | 1. Komprimieren: in kurzen Schritten, die Sie pausieren oder abbrechen können. BeatNeat prüft jeden Schritt vor dem Speichern. |
+| 1584 | 2. Schedule: the smaller copy is made at the next start, while nothing can write. | 2. Einplanen: Beim nächsten Start erstellt BeatNeat die kleinere Kopie, solange keine Schreibvorgänge möglich sind. |
 
 #### Aktivität
 
@@ -1625,6 +1672,39 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1544 | Confirming starts the required Plex folder scan automatically and waits for Plex to settle. It then retries any pending physical-path matches and updates and locks only changed Plex fields. | Nach Ihrer Bestätigung startet der erforderliche Plex-Ordnerscan automatisch. Sobald Plex bereit ist, werden ausstehende Pfadzuordnungen erneut versucht. Nur geänderte Plex-Felder werden aktualisiert und gesperrt. |
 | 1545 | Confirming starts the required Plex folder scan automatically and waits for Plex to settle. It then retries any pending physical-path matches and verifies the result without changing differing Plex fields because Reconciliation is disabled. | Nach Ihrer Bestätigung startet der erforderliche Plex-Ordnerscan automatisch. Sobald Plex bereit ist, werden ausstehende Pfadzuordnungen erneut versucht und das Ergebnis geprüft. Da der Abgleich deaktiviert ist, bleiben abweichende Plex-Felder unverändert. |
 | 1546 | The Plex setup or database writer changed. Compare the scope again. | Die Plex-Konfiguration oder der Schreibzugriff auf die Datenbank hat sich geändert. Vergleichen Sie die Auswahl erneut. |
+| 1601 | Create playlist in Plex | Wiedergabeliste in Plex erstellen |
+| 1602 | Create it with the {tracks} songs that were found | Mit den {tracks} gefundenen Titeln erstellen |
+| 1603 | The M3U file, songs and existing Plex playlists stay unchanged. | Die M3U-Datei, Titel und vorhandenen Plex-Wiedergabelisten bleiben unverändert. |
+| 1604 | Undo removes the new playlist only if it is still unchanged. | Rückgängig entfernt die neue Wiedergabeliste nur, wenn sie noch unverändert ist. |
+| 1605 | Remove this new Plex playlist? | Diese neue Plex-Wiedergabeliste entfernen? |
+| 1606 | Plex stopped before verification. Check the new playlist and use Undo if needed. | Plex hat vor der Prüfung angehalten. Prüfen Sie die neue Wiedergabeliste und machen Sie den Vorgang bei Bedarf rückgängig. |
+| 1607 | Tick the box to go on without the {lines} skipped lines. | Kreuzen Sie das Kästchen an, um ohne die {lines} ausgelassenen Zeilen fortzufahren. |
+| 1622 | Use this saved version for future comparisons? BeatNeat will check it again. Only the record changes. | Diese Fassung für künftige Vergleiche verwenden? BeatNeat prüft sie erneut. Nur der Eintrag ändert sich. |
+| 1634 | Keep the list and close this change | Liste behalten und Änderung abschließen |
+| 1635 | BeatNeat stops tracking this unfinished change. The playlist stays in Plex as it is now. You can't undo it here afterwards. | BeatNeat verfolgt diese unvollständige Änderung nicht weiter. Die Wiedergabeliste bleibt in Plex, wie sie jetzt ist. Sie können die Änderung hier danach nicht mehr rückgängig machen. |
+| 1656 | Only the tags or the cover changed. That is normal after a save. BeatNeat can't tell a damaged tag from a changed one. | Nur die Tags oder das Cover haben sich geändert. Das ist nach dem Speichern normal. BeatNeat kann einen beschädigten Tag nicht von einem geänderten unterscheiden. |
+| 1657 | Needs a look: the sound changed with a save | Bitte prüfen: Beim Speichern hat sich der Ton geändert |
+| 1658 | Tags or cover changed | Tags oder Cover geändert |
+| 1659 | Sound changed on save | Ton beim Speichern geändert |
+| 1660 | 1 · The sound changed in {n} saved file<br>2 · The sound changed in {n} saved files | 1 · Der Ton hat sich in {n} gespeicherten Datei geändert<br>2 · Der Ton hat sich in {n} gespeicherten Dateien geändert |
+| 1661 | Use the present files from now on | Ab jetzt die aktuellen Dateien verwenden |
+| 1663 | BeatNeat will read each file again. Files that need a look keep their earlier records. Your music stays untouched. | BeatNeat liest jede Datei erneut. Bei Dateien, die Sie prüfen sollten, bleibt der frühere Eintrag erhalten. Ihre Musik bleibt unverändert. |
+| 1664 | Use selected files from now on… | Ab jetzt die ausgewählten Dateien verwenden… |
+| 1667 | BeatNeat could not record the sound separately. It can compare the whole file. | BeatNeat konnte den Ton nicht getrennt erfassen. Die ganze Datei lässt sich vergleichen. |
+| 1668 | BeatNeat could not check this file again. The earlier finding still stands. | BeatNeat konnte diese Datei nicht erneut prüfen. Der frühere Befund bleibt bestehen. |
+| 1669 | 1 · {n} file is no longer in the Library.<br>2 · {n} files are no longer in the Library. | 1 · {n} Datei ist nicht mehr in der Mediathek.<br>2 · {n} Dateien sind nicht mehr in der Mediathek. |
+| 1670 | 1 · BeatNeat checked {n} changed file again at the end.<br>2 · BeatNeat checked {n} changed files again at the end. | 1 · BeatNeat hat am Ende {n} geänderte Datei erneut geprüft.<br>2 · BeatNeat hat am Ende {n} geänderte Dateien erneut geprüft. |
+| 1690 | The sound could be read before and can't be read now. | Der Ton war vorher lesbar und kann jetzt nicht mehr gelesen werden. |
+| 1691 | The file is smaller. BeatNeat can't separate the sound from the tags. | Die Datei ist kleiner. BeatNeat kann den Ton nicht von den Tags trennen. |
+| 1692 | Sound unreadable | Ton nicht lesbar |
+| 1693 | Smaller file | Kleinere Datei |
+| 1694 | 1 · {n} file needs a look<br>2 · {n} files need a look | 1 · {n} Datei muss geprüft werden<br>2 · {n} Dateien müssen geprüft werden |
+| 1695 | The Library database is busy. Choose Continue to try again. | Die Datenbank der Bibliothek ist belegt. Wählen Sie Weiter, um es erneut zu versuchen. |
+| 1696 | 1 · {n} file no longer matches the selection.<br>2 · {n} files no longer match the selection. | 1 · {n} Datei passt nicht mehr zur Auswahl.<br>2 · {n} Dateien passen nicht mehr zur Auswahl. |
+| 1705 | The list is being saved. | Die Liste wird gespeichert. |
+| 1706 | A check is running. Pause or cancel it first. | Eine Prüfung läuft. Pausieren Sie sie zuerst oder brechen Sie sie ab. |
+| 1707 | Continue or cancel the earlier check first. | Setzen Sie zuerst die frühere Prüfung fort oder brechen Sie sie ab. |
+| 1708 | The page is still reading the saved results. | Die Seite liest noch die gespeicherten Ergebnisse. |
 
 #### Einstellungen
 
@@ -1639,6 +1719,13 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1553 | Songs you approve and apply are also renamed and moved into artist and album folders: every preview shows it, and you can change it in Settings &gt; Tags and names. | Wenn Sie Titel genehmigen und die Änderungen anwenden, werden die Dateien auch umbenannt und in Ordner für Interpreten und Alben verschoben. Das sehen Sie in jeder Vorschau. Sie können es unter Einstellungen &gt; Tags und Namen ändern. |
 | 1554 | Songs you approve and apply are also renamed: every preview shows it, and you can change it in Settings &gt; Tags and names. | Wenn Sie Titel genehmigen und die Änderungen anwenden, werden die Dateien auch umbenannt. Das sehen Sie in jeder Vorschau. Sie können es unter Einstellungen &gt; Tags und Namen ändern. |
 | 1555 | Songs you approve and apply are also renamed and moved into the folders of your own pattern: every preview shows it, and you can change it in Settings &gt; Tags and names. | Wenn Sie Titel genehmigen und die Änderungen anwenden, werden die Dateien auch umbenannt und in die Ordner Ihres eigenen Musters verschoben. Das sehen Sie in jeder Vorschau. Sie können es unter Einstellungen &gt; Tags und Namen ändern. |
+| 1627 | The automation server is writing. Choose Take over writing… to make changes here. | Der Automatisierungsserver schreibt. Wählen Sie „Schreibzugriff übernehmen…“, um hier Änderungen vorzunehmen. |
+| 1628 | This window is read-only while the automation server writes. Check the server or keep reading here. | Solange der Automatisierungsserver schreibt, ist dieses Fenster schreibgeschützt. Prüfen Sie den Server oder lesen Sie hier weiter. |
+| 1629 | This window could not verify the server. Check that the server is running on this computer and try again, or keep reading here. | Dieses Fenster konnte den Server nicht überprüfen. Prüfen Sie, ob er auf diesem Computer läuft, und versuchen Sie es erneut. Sie können hier weiterlesen. |
+| 1630 | An AI app's helper makes the changes now. Close the AI app that started it, or keep reading here. | Das Hilfsprogramm einer KI-App nimmt gerade die Änderungen vor. Schließen Sie die KI-App, die es gestartet hat, oder lesen Sie hier weiter. |
+| 1631 | Another BeatNeat window is making changes. Close the other window or work there. | Ein anderes BeatNeat-Fenster nimmt Änderungen vor. Schließen Sie das andere Fenster oder arbeiten Sie dort weiter. |
+| 1632 | This window is read-only while the automation server writes. You can keep reading here or stop the server where it runs. | Solange der Automatisierungsserver schreibt, ist dieses Fenster schreibgeschützt. Sie können hier weiterlesen oder den Server dort anhalten, wo er läuft. |
+| 1633 | This window is read-only while another BeatNeat process writes. You can keep reading here. Try again when the other process finishes. | Solange ein anderer BeatNeat-Prozess schreibt, ist dieses Fenster schreibgeschützt. Sie können hier weiterlesen. Versuchen Sie es erneut, wenn der andere Prozess beendet ist. |
 
 #### Einrichtung
 
@@ -1660,18 +1747,21 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1564 | Pick at least one cover to continue | Wählen Sie mindestens ein Cover aus, um fortzufahren |
 | 1565 | Use Keep to preserve the exact value already in a file. | Mit „Beibehalten“ bleibt der Wert in der Datei genau so, wie er ist. |
 | 1566 | Approving writes nothing. | Die Freigabe allein ändert keine Datei. |
+| 1700 | Filename notes | Hinweise zu Dateinamen |
+| 1701 | Close | Schließen |
+| 1702 | Show all {count} notes | Alle {count} Hinweise anzeigen |
 
-## 2. Übrige Texte nach Seite (8277)
+## 2. Übrige Texte nach Seite (8822)
 
 | Seite | Anzahl |
 | --- | ---: |
-| [Start](../de.po) | 647 |
-| [Prüfen](../de.po) | 916 |
+| [Start](../de.po) | 657 |
+| [Prüfen](../de.po) | 1067 |
 | [Bibliothek](../de.po) | 911 |
-| [Duplikate](../de.po) | 820 |
-| [Aktivität](../de.po) | 658 |
-| [Werkzeuge](../de.po) | 2607 |
+| [Duplikate](../de.po) | 851 |
+| [Aktivität](../de.po) | 684 |
+| [Werkzeuge](../de.po) | 2754 |
 | [Analysen](../de.po) | 1246 |
-| [Einstellungen](../de.po) | 80 |
-| [Einrichtung](../de.po) | 226 |
+| [Einstellungen](../de.po) | 172 |
+| [Einrichtung](../de.po) | 314 |
 | [Menüs, Dialoge und Hilfe](../de.po) | 166 |

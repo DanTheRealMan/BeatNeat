@@ -30,7 +30,7 @@ from beatneat.application.plex_playlist_repeats import (
     ordered_occurrences,
     repeat_groups,
 )
-from beatneat.automation.plex_playlist_operations import _APPLY_LOCK
+from beatneat.automation.plex_playlist_operations import playlist_writer
 from beatneat.db.plex_playlist_repeats import PlaylistRepeatRepository, RepeatAction
 from beatneat.db.plex_repair_journal import JournalEntry, NewJournalEvent, validate_hex_id
 from beatneat.db.writer_lease import WriterLease, WriterLeaseUnavailableError
@@ -174,28 +174,8 @@ class PlexPlaylistRepeats:
     @contextmanager
     def _writer(self, operation: str) -> Iterator[WriterLease]:
         """Hold the same process lock and database lease used to protect app writes."""
-        with _APPLY_LOCK:
-            if self.service.writer_readiness is not None:
-                self.service.writer_readiness.admit_operation(operation)
-            if not self.service.derived_writes_allowed():
-                raise WriterLeaseUnavailableError("This BeatNeat process cannot write now.")
-            existing = self.service.writer_lease
-            if existing is not None:
-                if not existing.held:
-                    raise WriterLeaseUnavailableError("This BeatNeat process cannot write now.")
-                yield existing
-                return
-            lease = WriterLease(
-                self.service.engine, kind="Plex repeat action", acquire_in_background=False
-            )
-            try:
-                if not lease.start():
-                    raise WriterLeaseUnavailableError(
-                        "Another BeatNeat process holds the writer lease."
-                    )
-                yield lease
-            finally:
-                lease.stop()
+        with playlist_writer(self.service, operation, "Plex repeat action") as lease:
+            yield lease
 
     def audit(self, playlist_key: str | None = None) -> dict[str, Any]:
         _, client, _ = self.service._configured_plex()

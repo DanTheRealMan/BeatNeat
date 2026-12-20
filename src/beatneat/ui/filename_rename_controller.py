@@ -77,6 +77,39 @@ _REST: Final = "files"
 _DOUBTFUL: Final = "doubtful folders"
 
 
+def _scope(count: int, unchanged: int = 0, skipped: int = 0, *, undo: bool = False) -> str:
+    if undo:
+        text = "1 file." if count == 1 else f"{count:,} files."
+    else:
+        text = (
+            "1 file gets a new name or folder."
+            if count == 1
+            else f"{count:,} files get a new name or folder."
+        )
+    if unchanged:
+        text += " 1 already fits." if unchanged == 1 else f" {unchanged:,} already fit."
+    if skipped:
+        text += (
+            " 1 is left out because of a conflict."
+            if skipped == 1
+            else f" {skipped:,} are left out because of conflicts."
+        )
+        text += " See below the table."
+    if count > 24:
+        text += f" Showing the first 24 of {count:,}."
+    return text
+
+
+def _relative_paths(plan: FilenameRenamePlan, *, undo: bool = False) -> tuple[tuple[str, str], ...]:
+    """Keep the two values separate, even when a name itself contains an arrow."""
+    pairs = []
+    for member in plan.members[:24]:
+        old = str(member.source.path.relative_to(member.library_root))
+        new = str(member.target_path.relative_to(member.library_root))
+        pairs.append((new, old) if undo else (old, new))
+    return tuple(pairs)
+
+
 def _folder_choices(
     preview: FilenameRenamePreview, choice: FolderRestChoice, *, again: bool
 ) -> tuple[PreviewChoice, ...]:
@@ -488,23 +521,21 @@ class FilenameRenameController(JobController):
             + f"{member.source.path.name} → {member.target_path.relative_to(member.library_root)}"
             for member in plan.members[:24]
         )
-        if len(plan.members) > 24:
-            visible_changes += (f"…and {len(plan.members) - 24:,} more exact path changes",)
-        remaining_slots = max(0, 24 - len(visible_changes))
-        if remaining_slots:
-            visible_changes += tuple(
-                f"Skipped safely · {item.source_path.name} — {item.reason}"
-                for item in result.skipped[:remaining_slots]
-            )
+        visible_changes += tuple(
+            f"Left out · {item.source_path.name} — {item.reason}" for item in result.skipped
+        )
+        visible_changes += tuple(folder.message for folder in result.moving_along)
+        visible_changes += tuple(staying_files_note(folder) for folder in result.staying_files)
+        visible_changes += tuple(kept_folder_note(album) for album in result.kept_album_folders)
         # 0.9.2: an album whose songs carry different years says which one it gets, and an album
         # that keeps its folder says why.
-        visible_changes += tuple(year_note(album) for album in result.album_years[:24])
         visible_changes += tuple(
-            kept_folder_note(album) for album in result.kept_album_folders[:24]
+            f"Renamed to fit: {member.source.path.relative_to(member.library_root)}"
+            for member in plan.members[:24]
+            if member.source.path in fitted
         )
-        visible_changes += tuple(folder.message for folder in result.moving_along[:24])
-        visible_changes += tuple(staying_files_note(folder) for folder in result.staying_files[:24])
-        visible_changes += result.cue_sheet_notes[:24]
+        visible_changes += tuple(year_note(album) for album in result.album_years)
+        visible_changes += result.cue_sheet_notes
         visible_changes += tuple(
             f"{'Copy album image' if item.copy else 'Companion file'} · "
             f"{item.source.path} → {item.target_path}"
@@ -525,13 +556,10 @@ class FilenameRenameController(JobController):
                 if fitted and len(fitted) == len(plan.members)
                 else "Confirm filename updates"
             ),
-            operation="FILENAME-ONLY WRITE · EXACT SELECTED FILES",
-            scope=(
-                f"{len(plan.members):,} changed of {result.requested_count:,} selected; "
-                f"{result.unchanged_count:,} already matched; "
-                f"{skipped_count:,} conflict(s) skipped"
-            ),
+            operation="Only names and folders change. Tags, sound and covers stay as they are.",
+            scope=_scope(len(plan.members), result.unchanged_count, skipped_count),
             changes=visible_changes,
+            filename_paths=_relative_paths(plan),
             unchanged=(
                 "Audio and tag bytes",
                 "Fingerprints, integrity results, identification evidence, and artwork",
@@ -882,8 +910,8 @@ class FilenameRenameController(JobController):
         changes = tuple(
             f"{member.target_path} → {member.source.path}" for member in receipt.plan.members[:24]
         )
-        if len(receipt.plan.members) > 24:
-            changes += (f"…and {len(receipt.plan.members) - 24:,} more restored paths",)
+        if receipt.plan.folder_rest is not None:
+            changes += (COMES_BACK,)
         changes += tuple(
             f"Recover copied album image · {item.target_path}"
             if item.copy
@@ -893,15 +921,14 @@ class FilenameRenameController(JobController):
         changes += tuple(
             f"Restore the playlist at {edit.path}" for edit in receipt.plan.playlist_edits
         )
-        if receipt.plan.folder_rest is not None:
-            changes += (COMES_BACK,)
         if not confirm_write(
             self._window,
             WriteDialogSpec(
                 title="Undo filename updates",
-                operation="UNDO · FILENAME-ONLY TRANSACTION",
-                scope=f"{len(receipt.plan.members):,} exact file path(s)",
+                operation="The files get their earlier names and folders back.",
+                scope=_scope(len(receipt.plan.members), undo=True),
                 changes=changes,
+                filename_paths=_relative_paths(receipt.plan, undo=True),
                 unchanged=("Audio and tag bytes", "Current naming settings"),
                 sequence=(
                     "Verify every renamed target and transaction backup.",

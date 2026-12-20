@@ -38,6 +38,8 @@ from beatneat.domain.review_album_agreement import (
     AlbumAgreement,
     required_album_matches,
 )
+from beatneat.messages import display_number
+from beatneat.ui import review_messages as words
 from beatneat.ui.review_facets import BITS, mask_percent
 from beatneat.ui.review_removals import removal_summary, removed
 
@@ -193,7 +195,7 @@ class ReviewBulkBar(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("reviewBulkBar")
-        self.setAccessibleName("Decide the selected proposals")
+        self.setAccessibleName(words.QUEUE_BULK_ACTIONS())
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(6)
@@ -206,19 +208,16 @@ class ReviewBulkBar(QFrame):
         self.keep_button.clicked.connect(self.keep_requested)
         self.skip_button = self._button("reviewBulkSkipButton", "S")
         self.skip_button.clicked.connect(self.skip_requested)
-        self.album_button = QPushButton("Review as album…")
+        self.album_button = QPushButton(words.QUEUE_REVIEW_ALBUM())
         self.album_button.setObjectName("reviewBulkAlbumButton")
-        self.album_button.setToolTip(
-            "Open Album mode for the first selected track's album folder: see and approve the "
-            "agreeing proposals together."
-        )
+        self.album_button.setToolTip(words.QUEUE_BULK_ALBUM_TIP())
         self.album_button.clicked.connect(self.album_requested)
         self.clear_button = QPushButton("✕")
         self.clear_button.setObjectName("reviewBulkClearButton")
         self.clear_button.setProperty("kind", "quiet")
         self.clear_button.setProperty("actionIcon", "none")
-        self.clear_button.setAccessibleName("Clear the selection")
-        self.clear_button.setToolTip("Clear the selection.")
+        self.clear_button.setAccessibleName(words.LIBRARY_CLEAR_ROWS_NAME())
+        self.clear_button.setToolTip(words.QUEUE_BULK_CLEAR_TIP())
         self.clear_button.clicked.connect(self.clear_requested)
         for button in (self.approve_button, self.keep_button, self.skip_button):
             layout.addWidget(button)
@@ -247,7 +246,7 @@ class ReviewBulkBar(QFrame):
             self.clear_button,
         ):
             button.setEnabled(False)
-            button.setToolTip("An example: this button does nothing here.")
+            button.setToolTip(words.DIALOG_EXAMPLE())
         # Album mode is a setting of its own; the example leaves its button out (room for the
         # word Example in a narrow list). The real bar shows it again by the setting.
         self.album_button.hide()
@@ -267,11 +266,8 @@ class ReviewBulkBar(QFrame):
             self.clear_button,
         ):
             button.setEnabled(True)
-        self.clear_button.setToolTip("Clear the selection.")
-        self.album_button.setToolTip(
-            "Open Album mode for the first selected track's album folder: see and approve the "
-            "agreeing proposals together."
-        )
+        self.clear_button.setToolTip(words.QUEUE_BULK_CLEAR_TIP())
+        self.album_button.setToolTip(words.QUEUE_BULK_ALBUM_TIP())
         self.hide()
 
     def _button(self, name: str, key: str, *, primary: bool = False) -> QPushButton:
@@ -290,24 +286,13 @@ class ReviewBulkBar(QFrame):
 
         self._count = count
         self._apply_texts(compact=False)
-        self.approve_button.setToolTip(
-            f"Approve the {count:,} selected proposals (A). Approval writes nothing; a damaged "
-            "source is approved on its own."
-        )
+        self.approve_button.setToolTip(words.QUEUE_BULK_APPROVE_TIP(n=count))
         key = f" ({keep_key})" if keep_key else ""
-        self.keep_button.setToolTip(
-            f"Keep the {count:,} selected files as they are{key}: their proposals leave Review "
-            "and nothing is written."
-        )
+        self.keep_button.setToolTip(words.QUEUE_BULK_KEEP_TIP(n=count, key=key))
         self.skip_button.setToolTip(
-            f"Skip the {count:,} selected proposals for now (S): they wait under Skipped and "
-            "the next proposal that needs a decision is selected."
+            words.QUEUE_BULK_SKIP_TIP(n=count)
             if not approved_pending
-            else f"Skip the selected proposals that need a decision (S). {approved_pending:,} "
-            f"{'is' if approved_pending == 1 else 'are'} approved: Skip leaves "
-            f"{'it' if approved_pending == 1 else 'them'} in the next Apply; use Undo the "
-            "decision (U) to take "
-            f"{'it' if approved_pending == 1 else 'them'} out."
+            else words.QUEUE_BULK_SKIP_APPROVED(n=approved_pending)
         )
 
     def _apply_texts(self, *, compact: bool) -> None:
@@ -317,16 +302,21 @@ class ReviewBulkBar(QFrame):
         count = getattr(self, "_count", 0)
         # The tour's example always says it is one ("Example" alone where the list is narrow).
         if self._sample:
-            self.count_label.setText("Example" if compact else f"Example: {count:,} selected")
+            self.count_label.setText(
+                words.NAMING_EXAMPLE() if compact else words.QUEUE_BULK_EXAMPLE(n=count)
+            )
         else:
-            self.count_label.setText(f"{count:,} selected")
+            self.count_label.setText(words.LIBRARY_SELECTED(n=count))
         self.count_label.setVisible(not compact or self._sample)
-        self.approve_button.setText(f"Approve {count:,}")
-        self.keep_button.setText(f"Keep {count:,}" if compact else f"Keep {count:,} as is")
-        self.keep_button.setAccessibleName(f"Keep {count:,} as is")
-        self.skip_button.setText(f"Skip {count:,}")
-        self.album_button.setText("Album…" if compact else "Review as album…")
-        self.album_button.setAccessibleName("Review as album")
+        self.approve_button.setText(words.QUEUE_COUNT_APPROVE(n=count))
+        keep = words.QUEUE_COUNT_KEEP_AS_IS(quantity=display_number(count))
+        self.keep_button.setText(words.QUEUE_COUNT_KEEP(n=count) if compact else keep)
+        self.keep_button.setAccessibleName(keep)
+        self.skip_button.setText(words.QUEUE_COUNT_SKIP(n=count))
+        self.album_button.setText(
+            words.QUEUE_ALBUM_COMPACT() if compact else words.QUEUE_REVIEW_ALBUM()
+        )
+        self.album_button.setAccessibleName(words.QUEUE_ALBUM_NAMED())
 
     def place(self, area: QWidget) -> None:
         """Float centred near the bottom of ``area`` (its parent's coordinates); a list too

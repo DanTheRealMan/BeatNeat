@@ -593,3 +593,69 @@ def test_the_documentation_diagrams_are_current() -> None:
     ]
 
     assert stale == []
+
+
+def test_glossary_lookup_discloses_both_acoustid_keys() -> None:
+    from beatneat.ui.documentation_glossary import GLOSSARY_GROUPS
+
+    terms = {name: meaning for _, _, entries in GLOSSARY_GROUPS for name, meaning in entries}
+    manual = (PROJECT_ROOT / "docs/glossary.md").read_text(encoding="utf8")
+    for entry in (terms["Fingerprint"], manual.split("### Fingerprint")[1].split("###")[0]):
+        text = " ".join(entry.split())
+        assert "For a lookup" in text
+        assert "fingerprint, duration and both keys" in text
+        assert "never audio" in text
+
+
+def test_glossary_and_applied_badge_qualify_file_undo() -> None:
+    from beatneat.ui import review_messages
+    from beatneat.ui.design_system import STATE_VOCABULARY
+
+    applied = next(state for state in STATE_VOCABULARY if state.key == "applied")
+    assert applied.meaning == review_messages.LIBRARY_BADGE_APPLIED_TIP.text
+    assert "Undo" in applied.meaning and "backup" in applied.meaning
+    manual = (PROJECT_ROOT / "docs/glossary.md").read_text(encoding="utf8")
+    assert applied.meaning in manual
+    assert "**What each state badge means**" in manual
+
+
+def test_start_guide_names_the_fingerprints_section() -> None:
+    from beatneat.ui.settings_layout import GROUPS_BY_KEY
+
+    group = GROUPS_BY_KEY["identification"]
+    label = group.section("fingerprints").label
+    guide = (PROJECT_ROOT / "docs/user-guide.md").read_text(encoding="utf8")
+    assert f"**Settings > {group.label} > {label}**" in guide.split("## Current limitations")[-1]
+
+
+def test_start_guide_attaches_the_larger_limit_to_all_groups() -> None:
+    from beatneat.ui.review_messages import LOOK_ALL
+
+    guide = (PROJECT_ROOT / "docs/user-guide.md").read_text(encoding="utf8")
+    assert f"**{LOOK_ALL.text}**" in guide
+    assert "100 groups and 256 moves" in " ".join(guide.split(f"**{LOOK_ALL.text}**")[1].split())
+
+
+def test_naming_genre_help_matches_the_songs_that_have_a_genre() -> None:
+    from beatneat.domain.album_name_rule import AlbumSong, settled_parts
+    from beatneat.domain.naming_parts import NAMING_PARTS
+    from beatneat.ui.review_messages import NAMING_ABOUT_GENRE
+
+    folk, blank, rock = AlbumSong(genre="Folk"), AlbumSong(), AlbumSong(genre="Rock")
+    assert settled_parts([folk, blank]).genre == "Folk"
+    assert settled_parts([folk, rock, blank]).genre is None
+    researched = AlbumSong(genre="Jazz", genre_researched=True)
+    assert settled_parts([folk, rock, blank, researched]).genre == "Jazz"
+    part = next(part for part in NAMING_PARTS if part.name == "genre")
+    assert part.explanation == NAMING_ABOUT_GENRE.text
+    assert "research" in part.explanation and "songs with a genre" in part.explanation
+    guide = (PROJECT_ROOT / "docs/user-guide/review-and-apply.md").read_text(encoding="utf8")
+    table = next(line for line in guide.splitlines() if line.startswith("| `{genre}` |"))
+    assert "songs with a genre" in table
+    assert "Songs without a genre" in guide.split("### One album, one folder")[1]
+
+
+def test_rename_guide_explains_when_another_album_outnumbers_the_first() -> None:
+    guide = (PROJECT_ROOT / "docs/user-guide/review-and-apply.md").read_text(encoding="utf8")
+    explanation = guide.split("**Two albums whose names look alike**")[1].split("\n- **")[0]
+    assert "songs from other albums outnumber its own" in " ".join(explanation.split())

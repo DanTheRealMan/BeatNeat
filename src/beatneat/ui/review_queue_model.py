@@ -37,11 +37,18 @@ from PySide6.QtCore import (
     Qt,
 )
 
+from beatneat.domain.source_damage import DAMAGED_SOURCE_BADGE, OUTDATED_LABEL
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as words
+from beatneat.ui.design_system import review_state_parts
+from beatneat.ui.review_labels import row_labels
 from beatneat.ui.review_queue_index import (
     CELL_KEYS,
     CELL_TEXTS,
     CELL_TONE,
     CHANGES_COLUMN,
+    DURATION_COLUMN,
+    EVIDENCE_COLUMN,
     REVIEW_COLUMNS,
     STATE_COLUMN,
     ReviewQueueIndex,
@@ -51,20 +58,20 @@ from beatneat.ui.review_queue_index import (
 from beatneat.ui.table_paint import TextTableModel
 from beatneat.ui.table_widgets import PIPELINE_ROW_TONE_ROLE
 
-REVIEW_HEADERS: Final = (
-    "File",
-    "Artist",
-    "Title",
-    "Album",
-    "Confidence",
-    "Provider",
-    "State",
-    # 0.8.58 (Review option D): "Integrity" (it was "Duration integrity"), then what the
-    # proposal changes and the evidence behind it.
-    "Integrity",
-    "Changes",
-    "Evidence",
+_HEADERS: Final = (
+    words.LIBRARY_FILE,
+    words.FIELD_ARTIST,
+    words.FIELD_TITLE,
+    words.FIELD_ALBUM,
+    words.CONFIDENCE,
+    words.DETAIL_PROVIDER,
+    words.LIBRARY_STATE,
+    words.LIBRARY_INTEGRITY,
+    words.HOME_CHANGES,
+    words.DETAIL_HEADING,
 )
+# The saved layout uses stable source labels, independent of the displayed headers.
+REVIEW_HEADERS: Final = tuple(message.text for message in _HEADERS)
 # The columns' order on screen (option D): Title, Artist, Album, Changes, Confidence, Integrity,
 # then the ones the Columns menu shows: Evidence, State, File and Provider.
 REVIEW_VISUAL_ORDER: Final = (2, 1, 3, 8, 4, 7, 9, 6, 0, 5)
@@ -159,7 +166,7 @@ class ReviewQueueModel(TextTableModel):
         if role != _DISPLAY:
             return None
         if orientation == Qt.Orientation.Horizontal:
-            return REVIEW_HEADERS[section] if 0 <= section < REVIEW_COLUMNS else None
+            return _HEADERS[section]() if 0 <= section < REVIEW_COLUMNS else None
         return section + 1
 
     def flags(self, index: QModelIndex | QPersistentModelIndex) -> Qt.ItemFlag:
@@ -178,10 +185,26 @@ class ReviewQueueModel(TextTableModel):
         return self._value(self._rows[row], index.column(), int(role))
 
     def text_for_paint(self, row: int, column: int) -> str:
-        return self._cells[self._rows[row]][CELL_TEXTS][column]
+        text = self._cells[self._rows[row]][CELL_TEXTS][column]
+        if column in (CHANGES_COLUMN, EVIDENCE_COLUMN) and viewing_draft():
+            return row_labels(text)
+        return text
 
     def _value(self, source: int, column: int, role: int) -> object:
         cells = self._cells[source]
+        if role in (_DISPLAY, _ACCESSIBLE) and viewing_draft():
+            text = cells[CELL_TEXTS][column]
+            if column in (CHANGES_COLUMN, EVIDENCE_COLUMN):
+                return row_labels(text)
+            # State and Integrity delegates consume the original text when painting.
+            if role == _ACCESSIBLE and column == STATE_COLUMN and text:
+                state, word, detail = review_state_parts(text)
+                return " · ".join(part for part in (word or state.word, detail) if part)
+            if role == _ACCESSIBLE and column == DURATION_COLUMN:
+                if text == OUTDATED_LABEL:
+                    return words.LIBRARY_INTEGRITY_OUTDATED()
+                if text.startswith(DAMAGED_SOURCE_BADGE):
+                    return words.LIBRARY_DAMAGE_BADGE() + text.removeprefix(DAMAGED_SOURCE_BADGE)
         if role in (_DISPLAY, _EDIT) or (role == _ACCESSIBLE and column == CHANGES_COLUMN):
             return cells[CELL_TEXTS][column]
         if role == _TONE:

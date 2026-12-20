@@ -1253,7 +1253,10 @@ class InventoryRepository:
                 and not self._retire_unavailable_occupant(occupied)
             ):
                 raise ValueError(f"Cannot rename onto an existing inventory path: {target_path}")
+        from beatneat.db.file_comparisons import carry_path
+
         _remember_path_left(self._session, model, target_normalized, reason="filename_rename")
+        carry_path(self._session, model.id, source_normalized, target_normalized)
         model.path = str(target_path)
         model.normalized_path = target_normalized
         model.filename = target_path.name

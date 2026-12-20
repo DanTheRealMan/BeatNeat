@@ -21,6 +21,8 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import QFrame, QLabel, QProgressBar, QVBoxLayout, QWidget
 
+from beatneat.ui import review_messages as words
+
 _STRIP_HEIGHT = 34
 # From this many seconds on, the line says how long the search has been running.
 _ELAPSED_FROM_SECONDS = 3
@@ -37,7 +39,7 @@ class CoverSearchIndicator(QFrame):
         self.setObjectName("coverSearchIndicator")
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.setAutoFillBackground(True)  # readable over a cover: the window's own background
-        self.setAccessibleName("Cover search running")
+        self.setAccessibleName(words.QUEUE_SEARCH_RUNNING())
         self._text = QLabel()
         self._text.setObjectName("coverSearchIndicatorText")
         self._text.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -49,7 +51,7 @@ class CoverSearchIndicator(QFrame):
         self._bar.setObjectName("coverSearchIndicatorBar")
         self._bar.setTextVisible(False)
         self._bar.setFixedHeight(6)
-        self._bar.setAccessibleName("Cover search in progress")
+        self._bar.setAccessibleName(words.QUEUE_SEARCH_PROGRESS())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 4, 6, 4)
         layout.setSpacing(4)
@@ -103,9 +105,9 @@ class CoverSearchIndicator(QFrame):
     def _render(self) -> None:
         waited = f" {self._elapsed} s" if self._elapsed >= _ELAPSED_FROM_SECONDS else ""
         if self._found:
-            self._text.setText(f"Looking for more…{waited} · {self._found:,} found")
+            self._text.setText(words.QUEUE_FOUND(waited=waited, n=self._found))
         else:
-            self._text.setText(f"Looking for covers…{waited}")
+            self._text.setText(words.QUEUE_COVERS(waited=waited))
         self.setToolTip(
             "The cover search is running. Covers appear as they are found, and the search ends "
             "by itself within 90 seconds."

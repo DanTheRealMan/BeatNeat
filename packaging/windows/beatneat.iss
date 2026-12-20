@@ -184,8 +184,9 @@ begin
   if (Step = usUninstall) and not IsAdminInstallMode then
   begin
     CreateMutex('BeatNeat.Setup.DanTheRealMan');
+    { Exit 3 means the elevated helper found no personal sign-in entry to remove. }
     if not Exec(ExpandConstant('{app}\{#AppExeName}'), '--native-status-sign-in remove',
-        '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+        '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or ((ResultCode <> 0) and (ResultCode <> 3)) then
       SuppressibleMsgBox('Your sign-in entry could not be verified and was kept.',
         mbInformation, MB_OK, IDOK);
   end;

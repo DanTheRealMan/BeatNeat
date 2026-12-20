@@ -44,6 +44,7 @@ from beatneat.automation.access import connection_file_path, read_token_file
 from beatneat.automation.desktop_server import (
     SERVER_MODE_LABEL,
     DesktopServer,
+    DesktopServerDisconnected,
     DesktopServerUnavailable,
     DesktopVersionMismatch,
     local_api_holder,
@@ -64,7 +65,8 @@ from beatneat.installation_guard import (
     installation_changed,
 )
 from beatneat.logging import diagnostic_event
-from beatneat.ui.action_availability import read_only_reason
+from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import WriterOffer, read_only_reason
 from beatneat.ui.desktop_writer import (
     DESKTOP_WRITER_KIND,
     DesktopWriter,
@@ -84,7 +86,6 @@ from beatneat.ui.writer_handover import (
     failed_handover,
     find_waiting_server,
     hand_writing_to_server,
-    writer_name,
 )
 from beatneat.ui.writer_handover_dialog import (
     WriterHandoverDialogs,
@@ -117,6 +118,20 @@ if TYPE_CHECKING:
 
 # 0.7.80: the two background tasks of "Take over writing…" (the status read, then the take-over).
 _TAKEOVER_CHECK = "writer_takeover_check"
+_MANUAL_CHECK = "writer_status_only"
+_REVIEW_OUTCOMES = {
+    label.text: label
+    for label in (
+        words.WRITER_NOT_APPROVED,
+        words.WRITER_NOT_APPLIED,
+        words.WRITER_NOT_BOTH,
+        words.WRITER_NONE_APPROVED,
+        words.WRITER_NOT_KEPT,
+        words.WRITER_NOT_SAVED,
+        words.WRITER_NOT_RECORDED,
+        words.WRITER_NOT_VALUES,
+    )
+}
 
 
 _TAKEOVER_RUN = "writer_takeover"
@@ -154,7 +169,7 @@ _WORK_INPUT: Final = frozenset(
 class WriterLeaseController(WindowController):
     """Follows the database writer lease and runs Take over writing."""
 
-    _server_connection_checked = Signal(str, bool, str, str, object)
+    _server_connection_checked = Signal(str, bool, str, str, object, bool)
 
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
@@ -162,9 +177,14 @@ class WriterLeaseController(WindowController):
         # one (tests, embedders) writes as before.
         self._database_writer: DesktopWriter | None = None
         self._server_holder: str | None = None
+        # A status read on the drain route is evidence for the offer only. It never
+        # grants a server connection, starts a drain or bypasses the takeover checks.
+        self._checked_server: tuple[LeaseHolder, bool] | None = None
+        self._checking_server: LeaseHolder | None = None
+        self._checking_revision = 0
         self._server_issue: tuple[str, str] | None = None
         self._review_request_blocker: str | None = None
-        self._shown_writer_facts: tuple[str, str | None, bool, str] | None = None
+        self._shown_writer_facts: tuple[str, str | None, bool, str, WriterOffer] | None = None
         self._server_connection_checked.connect(self._show_server_connection)
         self._tool_server_probe = TaskRunner(self)
         self._tool_server_probe.succeeded.connect(self._on_tool_server_found)
@@ -473,7 +493,8 @@ class WriterLeaseController(WindowController):
         """Why a Review change did not happen, in plain words: ``done`` says what did not
         happen ("Not approved"), ``verb`` what the user wanted to do ("approve")."""
 
-        return f"{done} · {self._review_reason(verb)}"
+        label = _REVIEW_OUTCOMES.get(done)
+        return f"{label() if label else done} · {self._review_reason(verb)}"
 
     def review_read_only_hint(self, verb: str) -> str:
         """While this window may not write: what a Review control will say, for its tooltip and
@@ -485,6 +506,9 @@ class WriterLeaseController(WindowController):
         return reason[:1].upper() + reason[1:]
 
     def _review_reason(self, verb: str) -> str:
+        return self._transition_reason(verb) or self.read_only_change_reason(verb)
+
+    def _transition_reason(self, verb: str) -> str:
         if installation_changed():
             return INSTALLATION_CHANGED_MESSAGE
         writer = self._database_writer
@@ -496,21 +520,51 @@ class WriterLeaseController(WindowController):
         if writer is not None and getattr(writer, "handing_over", False):
             # 0.8.59: no change starts here while writing is handed to the server.
             return f"this window is handing writing to the server; {verb} again in a moment."
-        return self.read_only_change_reason(verb)
+        return ""
+
+    def account_connection_hint(self) -> str:
+        """Describe the current holder without probing or changing it from the setup page."""
+        if self._window.database_writer_state == "ready":
+            return ""
+        if (
+            reason := self._transition_reason("connect your AcoustID account")
+            or self._version_refusal()
+        ):
+            return reason[:1].upper() + reason[1:]
+        return {
+            WriterOffer.TAKE_OVER: words.SETUP_SERVER_WRITING,
+            WriterOffer.CHECK: words.SETUP_SERVER_WAIT,
+            WriterOffer.CHECKING: words.SETUP_SERVER_WAIT,
+            WriterOffer.SERVER: words.SETUP_SERVER_WAIT,
+            WriterOffer.HELPER: words.SETUP_HELPER_WRITING,
+            WriterOffer.WINDOW: words.SETUP_WINDOW_WRITING,
+            WriterOffer.PROCESS: words.SETUP_PROCESS_WRITING,
+        }[self.writer_offer()]()
+
+    def writer_offer(self) -> WriterOffer:
+        """One decision for the chip, banner, Settings, Review and unrouted tools."""
+        record = getattr(self._database_writer, "holder_record", None)
+        if not isinstance(record, LeaseHolder):
+            return WriterOffer.PROCESS
+        if record.kind == MCP_SERVER_KIND:
+            return WriterOffer.HELPER
+        if record.kind == DESKTOP_WRITER_KIND:
+            return WriterOffer.WINDOW
+        if record.kind != API_SERVER_KIND:
+            return WriterOffer.PROCESS
+        if not local_api_holder(record) or installation_changed():
+            return WriterOffer.SERVER
+        if self._checking_server == record and self._writer_takeover_runner.phase == _MANUAL_CHECK:
+            return WriterOffer.CHECKING
+        if self._checked_server is not None and self._checked_server[0] == record:
+            answered = self._checked_server[1]
+        else:
+            answered = not record.quiet_since and self.tool_server_connected()
+        return WriterOffer.TAKE_OVER if answered else WriterOffer.CHECK
 
     def read_only_change_reason(self, action: str) -> str:
         """Name this window's current writer in the shared read-only sentence."""
-
-        record = getattr(self._database_writer, "holder_record", None)
-        if reason := self._version_refusal():
-            return reason
-        kind = record.kind if isinstance(record, LeaseHolder) else ""
-        holder = {
-            API_SERVER_KIND: "the automation server",
-            MCP_SERVER_KIND: "the automation helper",
-            DESKTOP_WRITER_KIND: "another BeatNeat window",
-        }.get(kind, "another BeatNeat process")
-        return read_only_reason(action, holder=holder)
+        return self._version_refusal() or read_only_reason(action, offer=self.writer_offer())
 
     def refuse_review_change(self, done: str, verb: str, show: Callable[[str], None]) -> bool:
         """Before a Review decision or write starts: refuse it, visibly, while this window may
@@ -700,7 +754,12 @@ class WriterLeaseController(WindowController):
         except DesktopServerUnavailable as error:
             issue = str(error) if isinstance(error, DesktopVersionMismatch) else ""
             self._server_connection_checked.emit(
-                holder.holder, False, issue, "", server_recovery(requested, error.recovery)
+                holder.holder,
+                False,
+                issue,
+                "",
+                server_recovery(requested, error.recovery),
+                not isinstance(error, DesktopServerDisconnected),
             )
             raise
         # A different release can still answer queries, but cannot accept a change.
@@ -711,10 +770,11 @@ class WriterLeaseController(WindowController):
             issue,
             client.review_request_blocker() or "",
             server_recovery(requested, getattr(client, "recovery", None)),
+            bool(issue),
         )
         return client
 
-    @Slot(str, bool, str, str, object)
+    @Slot(str, bool, str, str, object, bool)
     def _show_server_connection(
         self,
         holder_id: str,
@@ -722,6 +782,7 @@ class WriterLeaseController(WindowController):
         issue: str,
         review_blocker: str = "",
         recovery: ServerRecovery | None = None,
+        keep_manual_check: bool = False,
     ) -> None:
         """Every connection made or refused comes here, a timer's and a view switch's too. Only a
         change in who writes, or in whether that server answers, redraws the writer state (the
@@ -744,6 +805,11 @@ class WriterLeaseController(WindowController):
                 self._recovery_timer.stop()
             elif not self._recovery_timer.isActive():
                 self._recovery_timer.start()
+        # A version or publication refusal is about tool access. It says nothing
+        # about a separate status reply from this same lease holder. Only a new
+        # connection or a failed attempt to get a reply supersedes that check.
+        if not keep_manual_check:
+            self._checked_server = None
         self._server_holder = holder_id if available else None
         self._server_issue = (holder_id, issue) if issue else None
         prior_blocker = self._review_request_blocker
@@ -762,14 +828,14 @@ class WriterLeaseController(WindowController):
                 return self._server_issue[1]
         return ""
 
-    def _writer_facts(self) -> tuple[str, str | None, bool, str]:
+    def _writer_facts(self) -> tuple[str, str | None, bool, str, WriterOffer]:
         """Who writes, and whether that server answers: what the window shows about writing."""
 
         record = getattr(self._database_writer, "holder_record", None)
         holder = record.describe() if isinstance(record, LeaseHolder) else None
         state = self._window.database_writer_state
         refusal = self._handover_refusal if state == "ready" else self._version_refusal()
-        return state, holder, self.tool_server_connected(), refusal
+        return state, holder, self.tool_server_connected(), refusal, self.writer_offer()
 
     def tool_server_connected(self) -> bool:
         holder = self.tool_server_holder()
@@ -787,7 +853,17 @@ class WriterLeaseController(WindowController):
         # Read before drawing: a writer that changes meanwhile is then drawn at the next check.
         facts = self._writer_facts()
         writer = self._database_writer
-        state, _, server_connected, server_refusal = facts
+        state, _, server_connected, server_refusal, offer = facts
+        if self._checked_server is not None and (
+            state != "read_only"
+            or self._checked_server[0] != getattr(writer, "holder_record", None)
+        ):
+            self._checked_server = None
+        taking_over = (
+            state == "read_only"
+            and self._writer_takeover_runner.busy
+            and self._writer_takeover_runner.phase != _MANUAL_CHECK
+        )
         detail = server_refusal or ("" if writer is None else writer.refusal() or "")
         handing_over = self.handover_active
         if installation_changed():
@@ -801,7 +877,7 @@ class WriterLeaseController(WindowController):
                 tone="accent",
                 detail=f"Handing writing to the server: {self._handover_progress or 'working'}.",
             )
-        elif state == "read_only" and self._writer_takeover_runner.busy:
+        elif taking_over:
             self._window.top_bar.set_writer_state(
                 "Taking over…",
                 tone="accent",
@@ -810,12 +886,12 @@ class WriterLeaseController(WindowController):
             )
         elif state == "read_only":
             self._window.top_bar.set_writer_state(
-                "Read-only",
+                words.WRITER_READ_ONLY(),
                 tone="neutral",
                 lock=True,
-                detail=detail + " Take over writing… (this chip's menu) drains an automation API "
-                "server holding the lease, or says how another holder is stopped.",
-                can_take_over=True,
+                detail=server_refusal or self._writer_explanation(offer),
+                can_take_over=offer is WriterOffer.TAKE_OVER,
+                can_check=offer is WriterOffer.CHECK,
             )
         elif state == "recovering":
             self._window.top_bar.set_writer_state("Recovering", tone="accent", detail=detail)
@@ -853,8 +929,8 @@ class WriterLeaseController(WindowController):
         if hasattr(self._window, "banners"):
             self._window.banners.follow_writer(
                 writer,
-                self.writer_takeover_route(),
-                taking_over=state == "read_only" and self._writer_takeover_runner.busy,
+                offer,
+                taking_over=taking_over,
                 progress=self._writer_takeover_progress,
                 server_connected=server_connected,
                 server_refusal=server_refusal,
@@ -885,7 +961,7 @@ class WriterLeaseController(WindowController):
             return
         writer = self._database_writer
         state = self._window.database_writer_state
-        route = self.writer_takeover_route()
+        offer = self.writer_offer()
         if self.handover_active:
             text = f"Handing writing to the server: {self._handover_progress or 'working'}."
         elif writer is None or state == "ready":
@@ -897,11 +973,7 @@ class WriterLeaseController(WindowController):
                 "answers on this computer, so there is nothing to hand writing to."
             )
         elif state == "read_only":
-            record = writer.holder_record
-            text = self._version_refusal() or (
-                f"{writer_name(record)[:1].upper()}{writer_name(record)[1:]} writes the library "
-                "database; this window is read-only."
-            )
+            text = self._version_refusal() or read_only_reason(offer=offer)
         elif state == "recovering":
             text = "This window checks for interrupted work before it writes."
         else:
@@ -911,7 +983,14 @@ class WriterLeaseController(WindowController):
             can_hand_over=self.handover_server is not None
             and state == "ready"
             and not self.handover_active,
-            can_take_over=route is not None and route.available and not self.handover_active,
+            can_take_over=state == "read_only"
+            and offer is WriterOffer.TAKE_OVER
+            and not self.handover_active
+            and not self._writer_takeover_runner.busy,
+            can_check=state == "read_only"
+            and offer is WriterOffer.CHECK
+            and not self.handover_active
+            and not self._writer_takeover_runner.busy,
         )
 
     def probe_handover_server(self) -> None:
@@ -1204,19 +1283,72 @@ class WriterLeaseController(WindowController):
             restart_on_close=access.restart_on_close,
         )
 
-    def show_read_only_notice(self) -> None:
-        """The read-only banner (0.8.15; a box before): it offers "Take over writing…" when there
-        is a route.
+    def _writer_explanation(self, offer: WriterOffer) -> str:
+        text = read_only_reason(offer=offer)
+        record = getattr(self._database_writer, "holder_record", None)
+        if isinstance(record, LeaseHolder) and record.quiet_since:
+            return f"{text} {record.describe()}"
+        return text
 
-        A holder without a drain route (another desktop, the MCP server, another computer):
-        the banner says how that holder is stopped and offers nothing. The banner follows the
-        writer's state by itself; this shows it again if it was dismissed.
-        """
+    @Slot()
+    def explain_writer(self) -> None:
+        """The chip without a server action explains who can make changes."""
+        if (
+            self._window.database_writer_state != "read_only"
+            or self._window.top_bar.writer_chip.menu()
+        ):
+            return
+        text = self._writer_explanation(self.writer_offer())
+        self._window._show_notice_box(
+            words.WRITER_READ_ONLY(), text, warning=False, name="writerTakeoverNotice"
+        )
+
+    def show_read_only_notice(self) -> None:
+        """Show the current writer banner again, even after dismissal."""
 
         if self._database_writer is None:
             return
         self._window.banners.show_writer_again()
         self.show_database_writer_state()
+
+    @Slot()
+    def check_writer_server(self) -> None:
+        """A separate command. A server reply can change the offer, never take it up."""
+        route = self.writer_takeover_route()
+        if (
+            route is None
+            or not route.available
+            or route.holder is None
+            or self.writer_offer() is not WriterOffer.CHECK
+            or self._writer_takeover_runner.busy
+            or self._drain_cancel_runner.busy
+        ):
+            self.show_database_writer_state()
+            return
+        self._start_writer_check(route.holder, manual=True)
+
+    def _finish_manual_check(self, outcome: object) -> None:
+        holder, self._checking_server = self._checking_server, None
+        self._window._writer_takeover_cancellation = None
+        route = self.writer_takeover_route()
+        if self._closing:
+            return
+        if route is None or holder is None or route.holder != holder:
+            if self._window.status_label.revision == self._checking_revision:
+                self._window.status_label.clear()
+            self.show_database_writer_state()
+            return
+        self._checked_server = (
+            holder,
+            isinstance(outcome, ServerCheck) and outcome.holder == holder,
+        )
+        self.show_database_writer_state()
+        if self._window.status_label.revision == self._checking_revision:
+            self._window.status_label.setText(
+                words.WRITER_ANSWERED()
+                if self.writer_offer() is WriterOffer.TAKE_OVER
+                else words.WRITER_FAILED()
+            )
 
     @Slot()
     def take_over_writing(self) -> None:
@@ -1263,6 +1395,9 @@ class WriterLeaseController(WindowController):
                 "Take over writing is not available · nothing was asked of the lease holder"
             )
             return
+        self._start_writer_check(holder, manual=False)
+
+    def _start_writer_check(self, holder: LeaseHolder, *, manual: bool) -> None:
         cancellation = TakeoverCancellation()
         access = self._window.writer_takeover_access
         connection_file = connection_file_path(self._window._user_settings)
@@ -1272,12 +1407,19 @@ class WriterLeaseController(WindowController):
                 holder, connection_file=connection_file, cancellation=cancellation, access=access
             )
 
-        if not self._writer_takeover_runner.start(_TAKEOVER_CHECK, check):
+        phase = _MANUAL_CHECK if manual else _TAKEOVER_CHECK
+        if not self._writer_takeover_runner.start(phase, check):
             self._window.status_label.setText(
                 "Taking over writing · still waiting for the automation API server"
             )
             return
         self._window._writer_takeover_cancellation = cancellation
+        self._checking_server = holder
+        if manual:
+            self.show_database_writer_state()
+            self._window.status_label.setText(words.WRITER_CHECKING())
+            self._checking_revision = self._window.status_label.revision
+            return
         self._writer_takeover_progress = "reading what the automation API server is doing"
         self.show_database_writer_state()
         self._window.status_label.setText(
@@ -1380,7 +1522,12 @@ class WriterLeaseController(WindowController):
         self.show_database_writer_state()
         self._window.status_label.setText("Taking over writing · " + text)
 
-    def _end_writer_takeover(self) -> None:
+    def _end_writer_takeover(self, *, unreadable: bool = False) -> None:
+        # A fresh failure on the takeover route supersedes an earlier offer. Leave
+        # the separate automatic connection and the actual writer lease untouched.
+        if unreadable and self._checking_server is not None:
+            self._checked_server = (self._checking_server, False)
+        self._checking_server = None
         self._window._writer_takeover_cancellation = None
         self._writer_takeover_progress = ""
         dialog, self._writer_takeover_dialog = self._writer_takeover_dialog, None
@@ -1391,9 +1538,16 @@ class WriterLeaseController(WindowController):
 
     @Slot(str, object)
     def _on_writer_takeover_finished(self, phase: str, outcome: object) -> None:
+        if phase == _MANUAL_CHECK:
+            self._finish_manual_check(outcome)
+            return
         cancellation = self._window._writer_takeover_cancellation
         stopped = cancellation is not None and cancellation.is_cancelled()
-        self._end_writer_takeover()
+        self._end_writer_takeover(
+            unreadable=phase == _TAKEOVER_CHECK
+            and not stopped
+            and not isinstance(outcome, ServerCheck)
+        )
         if phase == _TAKEOVER_CHECK and isinstance(outcome, ServerCheck):
             if stopped:  # "Stop" or the window closing while the status was read
                 self._window.status_label.setText(
@@ -1438,7 +1592,10 @@ class WriterLeaseController(WindowController):
 
     @Slot(str, str)
     def _on_writer_takeover_failed(self, _phase: str, message: str) -> None:
-        self._end_writer_takeover()
+        if _phase == _MANUAL_CHECK:
+            self._finish_manual_check(None)
+            return
+        self._end_writer_takeover(unreadable=_phase == _TAKEOVER_CHECK)
         self._window.status_label.setText("Still read-only · take over writing failed")
         self.show_writer_takeover_notice(
             "Still read-only",

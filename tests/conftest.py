@@ -266,6 +266,8 @@ _REAL_MIGRATION_MODULES = frozenset(
         "test_t1060_upgrade_review.py",
         "test_t1070_first_start.py",
         "test_v0867_upgrade_stops.py",
+        "test_file_comparisons_migration.py",
+        "test_m3u_previews_migration.py",
     }
 )
 

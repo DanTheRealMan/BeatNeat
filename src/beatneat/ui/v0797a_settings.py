@@ -25,6 +25,7 @@ from typing import Final
 
 from PySide6.QtWidgets import QFormLayout
 
+from beatneat.ui.settings_captions import field_caption
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
 
 CHOICES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
@@ -229,7 +230,7 @@ class WritePath0797aSettingsGroup(ScalarSettingsEditors):
 
     def _add(self, form: QFormLayout, fields: tuple[str, ...]) -> None:
         for field in fields:
-            form.addRow(ROW_LABELS[field], self.controls[field])
+            form.addRow(field_caption(field, ROW_LABELS[field]), self.controls[field])
 
     def add_naming_rows(self, form: QFormLayout) -> None:
         self._add(form, NAMING_FIELDS)

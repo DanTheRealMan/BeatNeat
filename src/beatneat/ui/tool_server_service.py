@@ -19,7 +19,7 @@ from beatneat.automation.desktop_server import (
     DesktopServer,
     DesktopServerUnavailable,
 )
-from beatneat.ui.action_availability import read_only_reason
+from beatneat.ui.action_availability import server_read_only_reason
 from beatneat.ui.service_task import Progress
 
 if TYPE_CHECKING:
@@ -103,6 +103,9 @@ _INVOKE: Final = frozenset(
         "plex.playlists.repeats.verify.execute",
         "plex.playlists.repeats.history",
         "plex.playlists.recipes.list",
+        "plex.playlists.m3u.preview",
+        "plex.playlists.m3u.execute",
+        "plex.playlists.m3u.undo",
         "plex.playlists.recipes.save",
         "plex.playlists.recipes.delete.preview",
         "plex.playlists.recipes.delete",
@@ -174,7 +177,7 @@ _LONG_TRIM_CALLS: Final = frozenset({"audio.trim.preview", "audio.trim.undo"})
 _PLAYLIST_RECIPE_RUNS: Final = frozenset(
     f"plex.playlists.recipes.{action}"
     for action in ("preview", "execute", "undo", "delete.preview", "delete")
-)
+) | frozenset(f"plex.playlists.m3u.{action}" for action in ("preview", "execute", "undo"))
 
 # Each repeat edit reads the exact playlist order before and after a Plex write.
 _PLEX_REPEAT_TIMEOUT_SECONDS: Final = 900.0
@@ -234,7 +237,7 @@ class ToolServerService:
         self, operation: str, arguments: Mapping[str, Any], *, controls: Any = None
     ) -> dict[str, Any]:
         if operation not in _INVOKE:
-            raise DesktopServerUnavailable(read_only_reason("run this action"))
+            raise DesktopServerUnavailable(server_read_only_reason("run this action"))
         if operation.startswith("media_servers.kodi.album_covers.group."):
             if controls is not None:
                 return self._server.run_operation(
@@ -264,7 +267,7 @@ class ToolServerService:
         reconnect_while: Callable[[], bool],
     ) -> dict[str, Any]:
         if operation not in _PLAYLIST_RECIPE_RUNS:
-            raise DesktopServerUnavailable(read_only_reason("run this playlist action"))
+            raise DesktopServerUnavailable(server_read_only_reason("run this playlist action"))
         try:
             return self._server.run_operation(
                 operation,
@@ -277,7 +280,7 @@ class ToolServerService:
         except DesktopRunUnconfirmed:
             confirmation = arguments.get("confirmation_id")
             if (
-                operation == "plex.playlists.recipes.execute"
+                operation in {"plex.playlists.recipes.execute", "plex.playlists.m3u.execute"}
                 and isinstance(confirmation, str)
                 and reconnect_while()
             ):
@@ -302,7 +305,7 @@ class ToolServerService:
         operation = _OPERATIONS.get(name)
         if operation is None:
             if name.startswith(_WRITE_METHODS):
-                raise DesktopServerUnavailable(read_only_reason("run this action"))
+                raise DesktopServerUnavailable(server_read_only_reason("run this action"))
             return getattr(self._local, name)
         local_method = getattr(self._local, name)
 
@@ -311,7 +314,7 @@ class ToolServerService:
 
             arguments = signature(local_method).bind(*args, **kwargs).arguments
             if any(key.startswith("_") for key in arguments):
-                raise DesktopServerUnavailable(read_only_reason("run this action"))
+                raise DesktopServerUnavailable(server_read_only_reason("run this action"))
             progress: Progress | None = arguments.pop("progress", None)
             control: Callable[[], bool] | None = arguments.pop("is_cancelled", None)
             # These are local presentation controls. The server validates recovery capacity
@@ -355,7 +358,7 @@ class ToolServerService:
         transport: str = "desktop",
     ) -> dict[str, Any]:
         if operation not in _SUBMIT_RUNS:
-            raise DesktopServerUnavailable(read_only_reason("run this job"))
+            raise DesktopServerUnavailable(server_read_only_reason("run this job"))
         return self._server.submit(operation, arguments or {})
 
     def get_operation_run(
@@ -383,7 +386,7 @@ class ToolServerService:
 
     def list_operation_runs(self, *, operation: str, limit: int = 50) -> dict[str, Any]:
         if operation not in _SUBMIT_RUNS:
-            raise DesktopServerUnavailable(read_only_reason("run this job"))
+            raise DesktopServerUnavailable(server_read_only_reason("run this job"))
         return self._server.list(operation=operation, limit=limit)
 
 

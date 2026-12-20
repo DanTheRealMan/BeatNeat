@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.toast import announce
@@ -46,7 +47,7 @@ from beatneat.ui.window_text import safe_status_error
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
 
-TITLE: Final = "Check and resolve"
+TITLE: Final = msg.ACTIVITY_BANNER_RESOLVE.text
 MIN_TARGET: Final = 24
 
 
@@ -72,15 +73,15 @@ class RecoveryCheckDialog(QDialog):
         self.outcome: dict[str, Any] | None = None
         self._keep_status = False
         self.setObjectName("recoveryCheckDialog")
-        self.setWindowTitle(TITLE)
-        self.setAccessibleName(TITLE)
+        self.setWindowTitle(msg.ACTIVITY_BANNER_RESOLVE())
+        self.setAccessibleName(self.windowTitle())
         self.setModal(True)
         self.resize(720, 560)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(12)
         top = QHBoxLayout()
-        self.heading = QLabel(TITLE)
+        self.heading = QLabel(self.windowTitle())
         self.heading.setObjectName("recoveryCheckTitle")
         self.heading.setProperty("typeStyle", "heading")
         self.heading.setWordWrap(True)
@@ -114,44 +115,48 @@ class RecoveryCheckDialog(QDialog):
         layout.addWidget(self.status)
         row = QHBoxLayout()
         row.setSpacing(8)
-        self.previous_button = self._button("Previous", "recoveryCheckPreviousButton", quiet=True)
+        self.previous_button = self._button(
+            msg.FOLDER_ART_PREVIOUS(), "recoveryCheckPreviousButton", quiet=True
+        )
         self.previous_button.setToolTip("The entry before this one.")
         self.previous_button.clicked.connect(lambda: self._step(-1))
         row.addWidget(self.previous_button)
-        self.next_button = self._button("Next", "recoveryCheckNextButton", quiet=True)
+        self.next_button = self._button(
+            msg.FOLDER_ART_NEXT(), "recoveryCheckNextButton", quiet=True
+        )
         self.next_button.setToolTip("The next entry.")
         self.next_button.clicked.connect(lambda: self._step(1))
         row.addWidget(self.next_button)
-        self.check_again_button = self._button("Check again", "recoveryCheckAgainButton")
+        self.check_again_button = self._button(msg.HOME_CHECK_AGAIN(), "recoveryCheckAgainButton")
         self.check_again_button.setToolTip("Read the files and the library's records again.")
         self.check_again_button.clicked.connect(lambda: self.start_check())
         row.addWidget(self.check_again_button)
         row.addStretch(1)
-        self.review_button = self._button("Open in Review", "recoveryCheckReviewButton")
+        self.review_button = self._button(msg.ACTIVITY_BANNER_REVIEW(), "recoveryCheckReviewButton")
         self.review_button.setToolTip(
             "Decide the files again in Review instead; a fresh decision is needed before any write."
         )
         self.review_button.clicked.connect(self._review)
         row.addWidget(self.review_button)
-        self.settle_button = self._button("Settle automatically", "recoveryCheckSettleButton")
+        self.settle_button = self._button(msg.RECOVERY_SETTLE(), "recoveryCheckSettleButton")
         self.settle_button.setToolTip(
             "BeatNeat can prove what happened to this entry: record it. No file is changed."
         )
         self.settle_button.clicked.connect(self.settle)
         row.addWidget(self.settle_button)
         # Normal style, never amber: it records a decision in the journal and changes no file.
-        self.mark_button = self._button("Mark as resolved", "recoveryCheckMarkButton")
+        self.mark_button = self._button(msg.RECOVERY_MARK(), "recoveryCheckMarkButton")
         self.mark_button.setToolTip(
             "Record that you checked these files and they are as you expect. Only the journal "
             "changes; Undo puts the entry back."
         )
         self.mark_button.clicked.connect(self.mark_resolved)
         row.addWidget(self.mark_button)
-        self.undo_button = self._button("Undo", "recoveryCheckUndoButton")
+        self.undo_button = self._button(msg.RECOVERY_UNDO(), "recoveryCheckUndoButton")
         self.undo_button.setToolTip("Put this entry back in the recovery list. No file changes.")
         self.undo_button.clicked.connect(self.undo)
         row.addWidget(self.undo_button)
-        self.close_button = self._button("Close", "recoveryCheckCloseButton", quiet=True)
+        self.close_button = self._button(msg.CLOSE(), "recoveryCheckCloseButton", quiet=True)
         self.close_button.clicked.connect(self.reject)
         row.addWidget(self.close_button)
         layout.addLayout(row)
@@ -373,7 +378,7 @@ class RecoveryCheckDialog(QDialog):
 
     def show_check(self, check: dict[str, Any]) -> None:
         self.check = check
-        self.heading.setText(str(check.get("title") or TITLE))
+        self.heading.setText(str(check.get("title") or self.windowTitle()))
         self.summary.setText(str(check.get("summary") or ""))
         self._clear_paths()
         for path in check.get("paths") or ():

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QLineEdit, QSpinBox, QWidget
 
 from beatneat.config import UserSettings
+from beatneat.ui.settings_captions import choice_caption, field_caption
 from beatneat.ui.settings_workspace import set_search_terms
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -62,7 +63,7 @@ class ScalarSettingsEditors:
             if row.kind == "choice":
                 combo = QComboBox()
                 for label, value in row.choices:
-                    combo.addItem(label, value)
+                    combo.addItem(choice_caption(row.field, value, label), value)
                 control = combo
             elif row.kind == "number":
                 spin = QSpinBox()
@@ -97,7 +98,7 @@ class ScalarSettingsEditors:
         self, form: QFormLayout, rows: tuple[ScalarSettingRow | _Row, ...]
     ) -> None:
         for row in rows:
-            form.addRow(row.label, self.controls[row.field])
+            form.addRow(field_caption(row.field, row.label), self.controls[row.field])
 
     def set_values(self, settings: UserSettings) -> None:
         for field, control in self.controls.items():

@@ -779,6 +779,7 @@ class ToolsWiring(WindowController):
             "cover_facts": self._window.open_cover_facts_dialog,
             # 0.8.63: the files an older version of the integrity audit checked.
             "integrity_recheck": self._window.open_integrity_recheck,
+            "changed_files": self._window.open_changed_files,
             "decode_verify": self._window.shell.open_decode_verify,
             "loudness_tags": self.open_loudness_dialog,
             "audio_leveling": self.open_audio_leveling,

@@ -408,9 +408,7 @@ class MaintenanceController(JobController):
             return "Connecting an AcoustID account is off in Safe Mode."
         if reason := self._acoustid_key_conflict():
             return reason
-        return self._window.writer_lease_controller.review_read_only_hint(
-            "connect your AcoustID account"
-        )
+        return self._window.writer_lease_controller.account_connection_hint()
 
     def refresh_acoustid_link_control(self) -> None:
         controls = self._window.settings_controls

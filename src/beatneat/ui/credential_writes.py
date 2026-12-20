@@ -36,8 +36,8 @@ if TYPE_CHECKING:
 SAVING_ON_SERVER: Final = "Key stored · saving its reference through the automation server…"
 SAVED_ON_SERVER: Final = "Its reference was saved through the automation server."
 WAITS_FOR_SAVE: Final = (
-    "Key stored. This window is read-only, so its reference is saved by the next Save once this "
-    "window can write (or Take over writing, then Save)."
+    "Key stored. This window is read-only. When it can write again, click Save to save "
+    "the reference."
 )
 SERVER_REFUSED: Final = (
     "Key stored. The automation server did not save its reference ({reason}). Save Settings once "

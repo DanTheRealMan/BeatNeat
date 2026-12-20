@@ -41,6 +41,8 @@ COMPATIBLE_READS: Final = frozenset(
         "library.mood.help",
         "library.tempo_key.batch.results",
         "library.mood.batch.results",
+        "library.changed_files.preview",
+        "library.changed_files.results",
         "library.cover_facts.status",
         "library.decode_verify.findings",
         "library.provider_retries.status",

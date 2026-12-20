@@ -478,7 +478,7 @@ def test_track_menus_across_selections_with_writable_or_unrelated_holder(
                     elif read_only and row["changes"] in {"records", "files"}:
                         assert not row["enabled"]
                         assert (
-                            "Take over writing" in row["reason"]
+                            "Try again when the other process finishes." in row["reason"]
                             or row["reason"] == "Select one track for this."
                         )
                     elif count == "none":
@@ -910,7 +910,8 @@ def test_playlist_recipe_uses_the_selected_track_on_the_verified_writer(
         dialog._confirm = lose_holder_during_confirmation
         dialog.apply_button.click()
         assert not dialog._runner.busy and not plex.lists
-        assert "Take over writing" in dialog.status.text()
+        assert "Check the server" in dialog.status.text()
+        assert "Take over writing" not in dialog.status.text()
 
     dialog.preview_button.click()
     qtbot.waitUntil(dialog.apply_button.isEnabled)

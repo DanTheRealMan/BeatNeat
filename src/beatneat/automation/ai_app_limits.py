@@ -85,6 +85,7 @@ PREPARES: Final[frozenset[str]] = frozenset(
         "media_servers.kodi.covers.preview",
         "media_servers.waiting.preview",
         "plex.nfo.preview",
+        "plex.playlists.m3u.preview",
         "plex.playlists.recipes.delete.preview",
         "plex.playlists.recipes.preview",
         "plex.playlists.repeats.prepare",

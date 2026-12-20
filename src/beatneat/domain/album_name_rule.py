@@ -21,8 +21,8 @@ The values all songs of the album share are settled here, from what each song sa
    genre of the folder it leaves because only its album artist is corrected.
 5. **The value the album's songs agree on.** The year is the one BeatNeat researched for the album,
    else the one at least three quarters of its dated songs carry (:func:`majority`). The genre is
-   the researched one, else the one every song carries (:func:`agreed`). Songs without a value do
-   not disagree. Where a folder holds several albums, such as two artists' "Greatest Hits", each
+   the researched one, else the one the songs with a genre agree on (:func:`agreed`). Missing
+   values do not count. If a folder holds several albums, such as two artists' "Greatest Hits", each
    speaks for itself and all must say the same. Without agreement the album gets no value. The
    first letter is the one all its album artists share. (In a file name it is the song's own.)
 

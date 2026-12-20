@@ -150,7 +150,7 @@ def test_an_old_waiting_server_cannot_be_offered_writing(setup: _Setup) -> None:
     controller._on_handover_probe_finished("", waiting)
     assert controller.handover_server is None
     assert not window.top_bar.hand_writing_action.isVisible()
-    row = WriterHandoverRow(lambda: None, lambda: None)
+    row = WriterHandoverRow(lambda: None, lambda: None, lambda: None)
     controller.refresh_handover_row(row)
     assert row.hand_over_button.isHidden() and reason in row.status.text()
     assert any(reason in b.spec.text for b in window.banners.area.shown_banners())
@@ -175,7 +175,7 @@ def test_the_chip_offers_hand_writing_only_beside_a_waiting_server(
     assert "lease" not in top_bar.writer_chip.toolTip().casefold()
 
     # Settings' "Who writes" row offers it too.
-    row = WriterHandoverRow(lambda: None, lambda: None)
+    row = WriterHandoverRow(lambda: None, lambda: None, lambda: None)
     window.writer_lease_controller.refresh_handover_row(row)
     assert not row.hand_over_button.isHidden() and row.take_over_button.isHidden()
     assert "runs read-only beside it" in row.status.text()
@@ -223,6 +223,8 @@ def test_hand_writing_waits_for_the_window_s_work_then_the_server_writes(
     assert not controller.handover_active and controller.handover_server is None
     # The window is read-only beside the server that writes, and can take writing back.
     qtbot.waitUntil(lambda: _chip(window) == "Read-only", timeout=_WAIT_MS)
+    assert window.top_bar.check_server_action.isVisible()
+    controller._show_server_connection(record.holder, True, "")
     assert window.top_bar.take_over_writing_action.isVisible()
     assert not window.top_bar.hand_writing_action.isVisible()
     # The progress dialog is closed and deleted later, when the event loop next runs.

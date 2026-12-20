@@ -57,6 +57,7 @@ from beatneat.application.backup_retention import (
 )
 from beatneat.application.duplicate_recycle import is_network_path
 from beatneat.db.engine import SessionFactory
+from beatneat.ui import review_messages as msg
 from beatneat.ui.job_controls import track_progress
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.window_jobs import JobControls, WindowJob
@@ -66,17 +67,11 @@ from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, con
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
 
-TITLE: Final = "Free recovery space"
-SAFE_LABEL: Final = "Only backups Undo no longer needs · Recommended"
-SAFE_NOTE: Final = (
-    "Changes that failed, were rolled back or were already undone. Every change you can still "
-    "undo keeps its backup."
-)
-UNDO_LABEL: Final = "Also the Undo backups of older changes"
-UNDO_NOTE: Final = (
-    "Every finished change older than the chosen age loses its backup: those changes can no "
-    "longer be undone."
-)
+TITLE: Final = msg.RECOVERY_FREE_TITLE.text
+SAFE_LABEL: Final = msg.RECOVERY_FREE_SAFE.text
+SAFE_NOTE: Final = msg.RECOVERY_FREE_SAFE_NOTE.text
+UNDO_LABEL: Final = msg.RECOVERY_FREE_UNDO.text
+UNDO_NOTE: Final = msg.RECOVERY_FREE_UNDO_NOTE.text
 INTRO: Final = (
     "Full file backup (the default) keeps the originals for Undo. Remove older backups to "
     "free space in the recovery folder. Library files are never touched, and nothing is "
@@ -278,7 +273,7 @@ def confirmation_spec(preview: CleanupPreview, root: Path) -> WriteConfirmationS
             if preview.destination == "recycle_bin"
             else "Only the NAS recycle bin, if the share has one, can give them back."
         ),
-        confirm_label=f"Free {size}",
+        confirm_label=msg.RECOVERY_FREE_CONFIRM(size=size),
     )
 
 
@@ -292,7 +287,7 @@ class FreeRecoverySpaceDialog(QDialog):
         self.preview: CleanupPreview | None = None
         self.removed: BackupRetentionResult | None = None
         self.setObjectName("freeRecoverySpaceDialog")
-        self.setWindowTitle(TITLE)
+        self.setWindowTitle(msg.RECOVERY_FREE_TITLE())
         self.setModal(True)
         available = window.height() if window.height() > 0 else 760
         self.resize(660, max(420, min(720, available - 40)))
@@ -312,7 +307,7 @@ class FreeRecoverySpaceDialog(QDialog):
         layout.setSpacing(12)
         scroll.setWidget(content)
         outer.addWidget(scroll, 1)
-        heading = QLabel(TITLE)
+        heading = QLabel(self.windowTitle())
         heading.setObjectName("freeRecoverySpaceHeading")
         layout.addWidget(heading)
         intro = QLabel(INTRO)
@@ -333,27 +328,27 @@ class FreeRecoverySpaceDialog(QDialog):
         self.days.setObjectName("freeRecoverySpaceDaysSpinBox")
         self.days.setRange(1, 3650)
         self.days.setValue(max(1, min(3650, days)))
-        self.days.setSuffix(" days")
-        self.days.setAccessibleName("Remove the backups of changes older than")
+        self.days.setSuffix(msg.RECOVERY_FREE_DAYS())
+        self.days.setAccessibleName(msg.RECOVERY_FREE_AGE())
         self.days.valueChanged.connect(self._forget_preview)
-        form.addRow("Changes older than", self.days)
+        form.addRow(msg.RECOVERY_FREE_OLDER(), self.days)
         layout.addLayout(form)
 
-        self.safe = QRadioButton(SAFE_LABEL)
+        self.safe = QRadioButton(msg.RECOVERY_FREE_SAFE())
         self.safe.setObjectName("freeRecoverySpaceSafeRadio")
         self.safe.setChecked(True)
-        self.safe.setAccessibleDescription(SAFE_NOTE)
-        self.undo = QRadioButton(UNDO_LABEL)
+        self.safe.setAccessibleDescription(msg.RECOVERY_FREE_SAFE_NOTE())
+        self.undo = QRadioButton(msg.RECOVERY_FREE_UNDO())
         self.undo.setObjectName("freeRecoverySpaceUndoRadio")
-        self.undo.setAccessibleDescription(UNDO_NOTE)
-        scope_caption = QLabel("What to remove")
+        self.undo.setAccessibleDescription(msg.RECOVERY_FREE_UNDO_NOTE())
+        scope_caption = QLabel(msg.RECOVERY_FREE_SCOPE())
         scope_caption.setObjectName("freeRecoverySpaceCaption")
         layout.addWidget(scope_caption)
-        for button, note in ((self.safe, SAFE_NOTE), (self.undo, UNDO_NOTE)):
+        for button in (self.safe, self.undo):
             button.setProperty("freeSpaceScope", True)
             button.toggled.connect(self._forget_preview)
             layout.addWidget(button)
-            explanation = QLabel(note)
+            explanation = QLabel(button.accessibleDescription())
             explanation.setObjectName("freeRecoverySpaceScopeNote")
             explanation.setWordWrap(True)
             explanation.setIndent(28)
@@ -379,16 +374,16 @@ class FreeRecoverySpaceDialog(QDialog):
         row = QHBoxLayout(buttons)
         row.setContentsMargins(20, 12, 20, 16)
         row.setSpacing(8)
-        self.preview_button = QPushButton("Preview")
+        self.preview_button = QPushButton(msg.TOOL_RUN_PREVIEW())
         self.preview_button.setObjectName("freeRecoverySpacePreviewButton")
         self.preview_button.clicked.connect(self.start_preview)
         row.addWidget(self.preview_button)
         row.addStretch(1)
-        self.close_button = QPushButton("Close")
+        self.close_button = QPushButton(msg.CLOSE())
         self.close_button.setObjectName("freeRecoverySpaceCloseButton")
         self.close_button.clicked.connect(self.reject)
         row.addWidget(self.close_button)
-        self.confirm_button = QPushButton("Free space…")
+        self.confirm_button = QPushButton(msg.RECOVERY_FREE_EMPTY())
         self.confirm_button.setObjectName("freeRecoverySpaceConfirmButton")
         # Moving backups out of the recovery folder: the red-outline remove button.
         self.confirm_button.setProperty("kind", "remove")
@@ -454,7 +449,7 @@ class FreeRecoverySpaceDialog(QDialog):
         self.preview = None
         self._set_preview_lines(())
         self.confirm_button.setEnabled(False)
-        self.confirm_button.setText("Free space…")
+        self.confirm_button.setText(msg.RECOVERY_FREE_EMPTY())
         self.status.setText("Preview what would be removed first.")
 
     @Slot(bool)
@@ -499,11 +494,11 @@ class FreeRecoverySpaceDialog(QDialog):
         self._set_preview_lines(preview_lines(preview))
         if plan.entries:
             self.status.setText("Review what goes, then free the space.")
-            self.confirm_button.setText(f"Free {format_bytes(plan.total_bytes)}…")
+            self.confirm_button.setText(msg.RECOVERY_FREE_SIZE(size=format_bytes(plan.total_bytes)))
             self.confirm_button.setEnabled(not self._window._safe_mode)
         else:
             self.status.setText("Nothing to free with this choice.")
-            self.confirm_button.setText("Free space…")
+            self.confirm_button.setText(msg.RECOVERY_FREE_EMPTY())
             self.confirm_button.setEnabled(False)
 
     # -- confirm and remove ---------------------------------------------------------------
@@ -585,7 +580,7 @@ class FreeRecoverySpaceDialog(QDialog):
         self.preview = None
         self._set_preview_lines(())
         self.confirm_button.setEnabled(False)
-        self.confirm_button.setText("Free space…")
+        self.confirm_button.setText(msg.RECOVERY_FREE_EMPTY())
         controls = getattr(self._window, "backup_controls", None)
         if controls is not None:
             controls.refresh_backup_usage()

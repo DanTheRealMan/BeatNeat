@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from beatneat.installer.layout import InstallLayout, LayoutError
-from beatneat.installer.programs import PROGRAM_ROUTES, recorded_program_route
+from beatneat.installer.programs import recorded_program_route, route_text
+from beatneat.ui import review_messages as words
 
 
 def guided_install_details(directory: Path) -> str | None:
@@ -25,4 +26,4 @@ def guided_install_details(directory: Path) -> str | None:
     if manifest is None or manifest.active != version.name:
         return None
     route = recorded_program_route(manifest.options)
-    return f"Programs route: {PROGRAM_ROUTES[route][0]}"
+    return words.INSTALLER_ROUTE_LINE(route=route_text(route)[0])

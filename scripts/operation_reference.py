@@ -383,6 +383,7 @@ AREAS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "library.integrity_audit",
             # 0.8.63: the files an older version of the integrity audit checked, audited again.
             "library.integrity_recheck",
+            "library.changed_files",
             "library.content_mismatch",
             "library.content_classes",
             "library.content_speech",

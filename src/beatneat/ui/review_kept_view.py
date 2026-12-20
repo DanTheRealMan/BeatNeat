@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.review_lists import KEPT_LIST_LIMIT, KeptTrack, read_kept_tracks
+from beatneat.ui import review_messages as words
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import attach_empty_state, remember_table_layout
 from beatneat.ui.window_text import safe_status_error
@@ -108,13 +109,13 @@ class ReviewKeptView(QWidget):
             title=lambda: EMPTY_TITLE if self._read_once else "",
         )
         actions = QHBoxLayout()
-        self.library_button = QPushButton("Show in Library")
+        self.library_button = QPushButton(words.LIBRARY_MENU_LIBRARY())
         self.library_button.setObjectName("reviewKeptLibraryButton")
         self.library_button.setToolTip("Select the kept track in Library.")
         self.library_button.setEnabled(False)
         self.library_button.clicked.connect(self.show_in_library)
         actions.addWidget(self.library_button)
-        self.activity_button = QPushButton("Activity")
+        self.activity_button = QPushButton(words.NAV_ACTIVITY())
         self.activity_button.setObjectName("reviewKeptActivityButton")
         self.activity_button.setProperty("kind", "quiet")
         self.activity_button.setToolTip("Open Activity: each keep is listed there.")

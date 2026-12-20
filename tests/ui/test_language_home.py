@@ -261,3 +261,26 @@ def test_home_read_progress_is_translated_only_at_display(qtbot: Any) -> None:
         shell._home_wanted = True
         ShellWiring._on_home_read_progress(shell, "quality", 2, 5, "Reading Plex album checks…")
         assert home.findChild(QLabel, "homeQualityReading").text() == progress
+
+
+def test_home_apply_warns_that_routine_changes_can_skip_the_question() -> None:
+    from beatneat.ui.write_safety_settings import FileWritePolicySettingsGroup
+
+    opt = next(
+        r for r in FileWritePolicySettingsGroup.rows if r.field == "apply_changes_immediately"
+    )
+    assert opt.text in msg.HOME_APPLY_TIP.text
+    assert "routine" in msg.HOME_APPLY_TIP.text and "without asking" in msg.HOME_APPLY_TIP.text
+    assert "Undo" in msg.HOME_APPLY_TIP.text and "backups" in msg.HOME_APPLY_TIP.text
+    for lang in ("de", "es", "fr"):
+        with using_catalog(load_catalog(lang)):
+            assert opt.text in msg.HOME_APPLY_TIP()
+
+
+def test_approved_counts_do_not_promise_a_second_confirmation() -> None:
+    for n in (1, 37):
+        counts = PipelineCounts(n, 0, 0, 0, n, n)
+        step = next_step_for(counts)
+        assert step.action == "open_review"
+        assert "confirmation setting" in step.detail
+        assert step.detail == msg.HOME_APPROVAL_NOTE(n=n)

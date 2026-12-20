@@ -474,11 +474,12 @@ def _repair_and_undo_final_frame(
         qtbot.waitUntil(
             lambda: any(
                 words in page.message_label.text().lower()
-                for words in ("database writer changed", "take over writing")
+                for words in ("database writer changed", "check the server")
             ),
             timeout=12000,
         )
         assert not page.busy
+        assert "take over writing" not in page.message_label.text().lower()
         assert target.read_bytes() == damaged
     window.navigation.setCurrentRow(Workspace.LIBRARY)
 

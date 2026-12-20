@@ -286,6 +286,7 @@ TOOL_JOBS: Final[tuple[tuple[str, str], ...]] = (
     ("cover_facts_read", "ui/cover_facts_dialog.py"),
     # 0.8.63: checking files again, an operation run the main window follows.
     ("integrity_recheck", "ui/integrity_recheck_dialog.py"),
+    ("changed_files", "ui/changed_files_page.py"),
     ("reviewer_reconcile", "ui/reviewer_decisions.py"),
     ("duplicates_compare", "ui/duplicates_controller.py"),
     ("duplicates_write", "ui/duplicates_controller.py"),

@@ -631,11 +631,12 @@ close first. The window opens and works as usual while a notice waits.
 **The notices.**
 
 - **Read-only.** When another BeatNeat process holds the database writer lease, a notice with
-  a padlock says plainly who is writing ("Read-only: the automation server on this computer is
-  writing"; its process number, holder id and computer are under **Show details**). It offers
-  **Take over writing…** when the window can ask that process to stop (see
-  [When the window opens read-only](automation-server.md#when-the-window-opens-read-only)); while
-  a take-over waits it shows the progress and **Stop waiting for the server**. A change refused
+  a padlock says who is writing. **Show details** gives the process number, holder ID and
+  computer. **Check the server** reads the local server’s status. When the server answers,
+  **Take over writing…** becomes available. For another window or an AI app’s helper,
+  click **Read-only** to see where you can make changes. See
+  [When the window opens read-only](automation-server.md#when-the-window-opens-read-only).
+  During a takeover the notice shows progress and **Stop waiting for the server**. A change refused
   while the window is read-only ("Not approved · read-only: …") becomes its first line and brings
   it back after a dismissal. The **Read-only** chip in the top bar stays either way.
 - **The cache volume is nearly full.** Below 15 % free space on the drive that holds the cache,
@@ -1162,9 +1163,8 @@ with the button's tooltip saying why when it is not. These rules also apply:
   **Write a cover** can preview, write and undo a selected JPEG or PNG file through the server.
   Take over writing to use a cover choice that was inspected and stored in the desktop.
   Take over writing for several decisions together or for a proposal with a cover chosen
-  in this desktop. Other actions
-  that need the desktop writer show
-  **Take over writing** in their tooltip. Playing, showing and copying stay available. Safe
+  in this desktop. Other actions that need the desktop writer explain who is writing
+  and what you can do. Playing, showing and copying stay available. Safe
   Mode still protects files.
 - **No selection.** Library and Review keep their track actions visible with a tooltip to
   select a track. Review also lists its evidence and cover preview commands, including
