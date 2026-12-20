@@ -27,6 +27,12 @@ from beatneat.application.filename_rename import (
     recovery_places,
     rename_stage,
 )
+from beatneat.application.lyric_export_rename import (
+    ExportMove,
+    move_exported_lyrics,
+    record_transfers,
+    retired_exports,
+)
 from beatneat.application.media_fields_set import FIELDS_SET_KEY
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
@@ -61,6 +67,7 @@ class _Move:
     expected: PathIdentity
     copy: bool
     held: Path
+    export: ExportMove | None = None
 
     @property
     def case_only(self) -> bool:
@@ -82,7 +89,10 @@ def _moves(plan: FilenameRenamePlan, event: FilenameRenameEvent) -> list[_Move]:
                 new = _album_copy_recovery(item, plan.backup_root, event.operation_id)
                 copy = False
         stage = rename_stage(new, event.operation_id, album_copy=copy)
-        moves.append(_Move(index, old, new, stage, backup, item.source, copy, held / backup.name))
+        export = (item.reverse() if undo else item) if isinstance(item, ExportMove) else None
+        moves.append(
+            _Move(index, old, new, stage, backup, item.source, copy, held / backup.name, export)
+        )
     return moves
 
 
@@ -102,12 +112,23 @@ def record_filename_preflight(
     event: FilenameRenameEvent,
     store: FilenameRenameEventStore,
     factory: SessionFactory,
+    *,
+    left: frozenset[str] = frozenset(),
 ) -> list[Evidence]:
     """Record absence before the first copy, including each companion and staging name."""
     items: list[Evidence] = []
     with factory() as session:
         inventory = InventoryRepository(session)
+        gone = retired_exports(session, plan.companion_moves, event.parent_operation_id)
         for move in _moves(plan, event):
+            if move.export and move.export.export_id in gone:
+                items.append(
+                    {"index": move.index, "vacant": True, "undone_export": move.export.export_id}
+                )
+                continue
+            if event.parent_operation_id and move.export and move.export.export_id in left:
+                items.append({"index": move.index, "left_export": move.export.export_id})
+                continue
             source = _at(move.old, exact_case=move.case_only)
             if source is None or _at(move.new, exact_case=move.case_only) is not None:
                 raise FilenameRenameError(f"Filename locations changed before moving {move.old}.")
@@ -330,6 +351,11 @@ def _return_file(move: _Move, action: str, operation_id: str) -> None:
     current = _verified(source, move.expected)
     _assert_no_reparse_components(target)
     target.parent.mkdir(parents=True, exist_ok=True)
+    if move.export is not None:
+        if action != "moved":
+            raise FilenameRenameError(f"Check the exported lyrics at {source}.")
+        move_exported_lyrics(move.export.reverse())
+        return
     # An earlier recovery may have stopped in the middle of its copy to another drive.
     unfinished = rename_stage(target, operation_id)
     if not move.case_only and _at(unfinished) is not None:
@@ -430,6 +456,14 @@ def _reconcile(
                 )
         elif copies:
             store.record_recovery(event, -2, copies, session=session)
+        if commit:
+            record_transfers(
+                session,
+                plan.companion_moves,
+                event.operation_id,
+                parent_id=event.parent_operation_id,
+                preflight=preflight,
+            )
         store.append_in_session(
             session,
             operation_id=event.operation_id,
@@ -456,7 +490,7 @@ def recover_filename_move(
     if preflight and (
         len(preflight) != len(moves)
         or any(
-            item.get("index") != i or item.get("vacant") is not True
+            item.get("index") != i or (item.get("vacant") is not True and "left_export" not in item)
             for i, item in enumerate(preflight)
         )
     ):
@@ -473,9 +507,24 @@ def recover_filename_move(
         len(recorded) != len(resume) or [i for i in order if i in recorded] != list(recorded)
     ):
         raise FilenameRenameError("The order of the recovery plan changed.")
+    with factory() as session:
+        gone = retired_exports(session, plan.companion_moves, event.parent_operation_id)
     for index in order:
         move = moves[index]
         proof = preflight[index] if preflight else None
+        if proof and "left_export" in proof:
+            if (
+                not event.parent_operation_id
+                or not move.export
+                or proof != {"index": index, "left_export": move.export.export_id}
+                or move.export.export_id in gone
+            ):
+                raise FilenameRenameError("The record of the lyrics left behind changed.")
+            continue
+        if move.export and move.export.export_id in gone:
+            if proof and proof.get("undone_export") != move.export.export_id:
+                raise FilenameRenameError(f"Check the exported lyrics at {move.old}.")
+            continue
         prior = recorded.get(index)
         if prior and prior[0] in evidence:
             position, item = prior

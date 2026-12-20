@@ -259,6 +259,21 @@ class PlexPlaylistsDialog(QDialog):
             heading = self._label(words.RECIPE_EDITOR_TITLE())
             heading.setProperty("typeStyle", "title")
             layout.addWidget(heading)
+        setup = self._setup_row = QHBoxLayout()
+        self.setup_prompt = self._label(words.RECIPE_EDITOR_CONNECT())
+        self.setup_prompt.setProperty("typeStyle", "bodyStrong")
+        self.setup_prompt.setContentsMargins(14, 0, 0, 0)
+        self.setup_prompt.setWordWrap(False)
+        setup.addWidget(self.setup_prompt)
+        self.setup_button = QPushButton(words.LIBRARY_PLEX_SETUP(), self, autoDefault=False)
+        self.setup_button.setAccessibleName(words.LIBRARY_PLEX_SETUP_NAME())
+        self.setup_button.setMinimumHeight(28)
+        self.setup_button.setProperty("kind", "primary")
+        self.setup_button.setProperty("actionIcon", "settings")
+        setup.addWidget(self.setup_button)
+        setup.addStretch()
+        layout.addLayout(setup)
+        self._show_setup(False)
         content = QHBoxLayout()
         content.setSpacing(20)
         layout.addLayout(content, 1)
@@ -1086,6 +1101,11 @@ class PlexPlaylistsDialog(QDialog):
         return bool(self.source.currentData() == _M3U_SOURCE)
 
     @property
+    def step_names(self) -> tuple[str, ...]:
+        second = words.TOOL_RUN_CHOOSE_FILE if self._from_m3u else words.TOOL_RUN_RECIPE
+        return ("Scope", second.text, "Preview", "Apply", "Undo if needed")
+
+    @property
     def m3u(self) -> M3uPanel:
         """Build these controls only when the person first chooses the file source."""
         if self._m3u is None:
@@ -1532,7 +1552,13 @@ class PlexPlaylistsDialog(QDialog):
             self.status.setText(message)
         self._controls()
 
+    def _show_setup(self, visible: bool) -> None:
+        self._setup_row.setContentsMargins(0, 12 if visible and self._embedded else 0, 0, 0)
+        self.setup_prompt.setVisible(visible)
+        self.setup_button.setVisible(visible)
+
     def _fill_lists(self, result: Document) -> None:
+        self._show_setup(False)
         self.status.finish_loading(targets_unavailable=bool(result.get("plex_targets_unavailable")))
         old = self.recipe.currentData()
         self._updating = True
@@ -1781,7 +1807,16 @@ class PlexPlaylistsDialog(QDialog):
         if phase in _RECIPE_JOB_LABELS:
             self.progress.hide()
             self._recipe_can_cancel.clear()
-        if phase == "list" and self._showing_change and self.status.text():
+        # Only the built-in refusal to list targets is a setup prompt. A mapped file
+        # destination can still work without Plex, and other failures keep their detail.
+        setup = phase == "list" and message == (
+            "Enable Plex integration in Settings before synchronizing."
+        )
+        if phase == "list":
+            self._show_setup(setup)
+        if setup:
+            self.status.finish_loading(targets_unavailable=False)
+        elif phase == "list" and self._showing_change and self.status.text():
             self.status.setText(words.RECIPE_PREVIEW_HISTORY(detail=self.status.text()))
         else:
             self.status.setText(message)

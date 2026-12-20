@@ -623,3 +623,37 @@ retention = "Kept for good: the rows are append-only."
 [tables.full_auto_album_undo_claims.columns]
 group_id = "The album whose Undo is claimed, as in `full_auto_album_moves`."
 operation_run_id = "The background run doing the album's Undo, as in `operation_runs`; empty when the Undo ran directly."
+
+[tables.lyric_export_events]
+purpose = """
+One reviewed copy of the lyrics in a song to a new file beside it. The journal keeps the identity of each copy and follows its location through Rename and Undo. No lyrics text is stored here.
+"""
+details = [
+    "Each step adds a row. Guards refuse replacements, gaps, changes to the evidence and moves without an active Rename.",
+    "Only a verified text export follows the song automatically in Rename. Undo of the export checks the exact file and its backup. Undo of Rename can leave a changed or missing export alone.",
+    "Recovery waits for disconnected drives. Activity can close an uncertain entry without changing any file. That decision is final.",
+]
+written_by = ["apply", "renames", "undo", "recovery"]
+read_by = ["renames", "undo", "recovery"]
+retention = "Kept permanently for Undo. Downgrade stops while any event exists."
+
+[tables.lyric_export_events.columns]
+sequence = "The position of the event in the journal."
+operation_id = "The unique identifier from this export's confirmed preview."
+event_index = "The step number for this export, starting at 1."
+phase = "Intent, staging, preparation, publication, a confirmed move, an Undo step, an aborted export, a recovery request or a final decision to keep the file."
+stage_path = "The temporary file chosen before staging. Cleanup requires proof that this export created it."
+occurred_at = "When the event was recorded, in nanoseconds since 1970."
+owner_path = "The song's full name at the time of the preview."
+owner_size = "The size of the reviewed song in bytes."
+owner_time = "The modification time of the song in nanoseconds since 1970."
+owner_hash = "The SHA-256 digest of the reviewed song."
+library_root = "The music folder that contained the song at export."
+backup_root = "The recovery folder chosen for this operation."
+target_path = "The name of the lyrics file after this step, ending in .txt or .lrc."
+byte_count = "The length of the exact UTF-8 text in bytes."
+digest = "The SHA-256 digest of the exported bytes."
+device = "The volume identifier of the verified copy, stored as decimal text."
+inode = "The file number on that volume, stored as decimal text."
+modified_ns = "The modification time of the exported copy in nanoseconds since 1970."
+rename_id = "The operation that moved the file, present only for a recorded move."

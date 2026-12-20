@@ -11,6 +11,7 @@ from beatneat.application.filename_rename import (
     FilenameRenameMember,
     FilenameRenamePlan,
     FilenameRenamePreview,
+    FilenameRenameReceipt,
 )
 from beatneat.application.folder_rest_plan import FolderRest
 from beatneat.messages import load_catalog, using_catalog
@@ -65,7 +66,7 @@ def _preview(monkeypatch, *, undo=False, count=3, conflicts=False, year=False):
     monkeypatch.setattr(rename, "confirm_write", confirm)
     if undo:
         service = Mock()
-        service.return_value.committed_receipt.return_value = Mock(plan=plan)
+        service.return_value.preview_undo.return_value = FilenameRenameReceipt("one", plan, ())
         monkeypatch.setattr(rename, "FilenameRenameService", service)
         rename.FilenameRenameController._undo_filename_change(controller, "one")
     else:

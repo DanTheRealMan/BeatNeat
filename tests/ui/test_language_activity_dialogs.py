@@ -214,6 +214,44 @@ def test_strip_names_recovered_work_and_waiting_jobs_without_changing_close(lang
 
 
 @pytest.mark.parametrize("lang", ["de", "fr", "es"])
+def test_history_shows_partial_undo_in_the_selected_language(lang: str) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from beatneat.application.activity_feed import _fold_chunk_runs, entry_for_change
+    from beatneat.application.home_overview import RecentChange
+    from beatneat.db.bulk_write_runs import FillGroup
+    from beatneat.domain.identification import TAG_EDITOR_WRITE_PROVIDER
+    from beatneat.ui import review_messages as msg
+    from beatneat.ui.activity_labels import entry_words
+
+    now = datetime.now(UTC)
+    entries = []
+    for operation, done in (("first", False), ("second", True)):
+        change = RecentChange(
+            "tags",
+            False,
+            "file",
+            (operation,),
+            1,
+            0,
+            now,
+            now,
+            undone=done,
+            source=TAG_EDITOR_WRITE_PROVIDER,
+        )
+        entries.append(entry_for_change(change))
+        now += timedelta(seconds=1)
+    groups = {"first": "run", "second": "run"}
+    with using_catalog(load_catalog(lang)):
+        for fills in ({}, {"run": FillGroup(2, True, 1)}):
+            (entry,) = _fold_chunk_runs(entries, groups, fills)
+            words = " ".join(entry_words(entry))
+            assert msg.ACTIVITY_GROUP_BACK(n=1) in words
+            assert msg.HOME_LATER_UNDONE() not in words
+            assert entry.undo_operation == "library.tags.undo"
+
+
+@pytest.mark.parametrize("lang", ["de", "fr", "es"])
 def test_grouped_review_undo_progress_and_refusal_stay_visible(lang: str) -> None:
     from dataclasses import replace
     from datetime import UTC, datetime

@@ -47,6 +47,8 @@ def playlist_review_inputs(session: Session) -> tuple[dict[str, Any], tuple[Path
 def playlist_review_track_ids(session: Session, scope: PlaylistReviewScope) -> set[int]:
     """Use Review's facet grammar and current proposals independently of desktop widgets."""
     if scope.state == "kept":
+        if "issue:letters" in scope.facets:
+            return set()
         return {
             item.inventory_record_id
             for item in read_kept_tracks(session)
@@ -110,6 +112,10 @@ def playlist_review_track_ids(session: Session, scope: PlaylistReviewScope) -> s
     facets = facets_of(
         flags, items, folders=folders, decide=decide, awaits_apply=awaiting, applied=applied
     )
+    if "issue:letters" in scope.facets:
+        from beatneat.application.letter_filter import letter_bits
+
+        facets.bits["issue:letters"] = letter_bits(session, settings, items)
     dynamic = ReviewDynamic(
         threshold_percent=scope.threshold,
         held=bits_at(held, len(items)),

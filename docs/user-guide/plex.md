@@ -37,8 +37,11 @@ receipt history and Undo remain available when the removal setting is off.
 
 ## Make a Plex playlist from an M3U file
 
-1. Open **Tools > Plex > Plex playlists**. Choose **Source > From M3U file** and
-   **Open an M3U file…**, or drop one local `.m3u` or `.m3u8` file on the page.
+Open **Tools > Plex > Plex playlists**. If the page asks you to connect Plex,
+choose **Plex setup** at the top to open the integration setting.
+
+1. Choose **Source > From M3U file**. At **Choose a file**, select **Open an M3U file…**
+   or drop one local `.m3u` or `.m3u8` file on the page.
 2. Use the file name or enter a new name. Choose **Preview**. If Plex already has a
    playlist with that name, even a smart playlist, use the suggested name or choose
    another and preview again.

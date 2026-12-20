@@ -466,6 +466,8 @@ class LibraryPage(WindowController):
                 open_audio_leveling=self._window.tools_wiring.open_audio_leveling_from_library,
                 open_tempo_key=self._window.tools_wiring.open_tempo_key_from_library,
                 open_lyrics=self.open_lyrics,
+                open_release_fill=self.open_release_fill,
+                open_local_lyrics=self.open_local_lyrics,
                 open_tag_editor=self.open_tag_editor,
                 play_selected=self._window._play_selected_inventory_file,
                 stop_playback=self._window._stop_playback,
@@ -1085,6 +1087,57 @@ class LibraryPage(WindowController):
                 "artwork": window.reviewer_decisions_controller.open_library_cover_only,
                 "ratings": lambda: window.navigation.setCurrentRow(Workspace.DUPLICATES),
             },
+            write_blocker=window.reviewer_decisions_controller.cover_only_write_blocker,
+            parent=window,
+        )
+        dialog.changed.connect(self._after_tag_write)
+        dialog.exec()
+        dialog.deleteLater()
+
+    @Slot()
+    def open_release_fill(self) -> None:
+        from beatneat.ui.release_fill_dialog import ReleaseFillDialog
+
+        window = self._window
+        if reason := window.track_menu_controller.server_change_blocker("files"):
+            window.status_label.setText(reason)
+            return
+        actions = window.library_actions_controller
+        dialog = ReleaseFillDialog(
+            window.tools_wiring._tool_workflow_service,
+            track_source=actions.tag_editor_track_source(),
+            selected_count=actions.inventory_selection_count(),
+            disc=window._user_settings.fill_missing_disc_titles,
+            sorts=window._user_settings.fill_missing_sort_names,
+            write_blocker=window.reviewer_decisions_controller.cover_only_write_blocker,
+            parent=window,
+        )
+        dialog.changed.connect(self._after_tag_write)
+        dialog.limit_requested.connect(dialog.accept)
+        dialog.limit_requested.connect(window.navigation_controller.setup_open_settings)
+        dialog.exec()
+        dialog.deleteLater()
+
+    @Slot()
+    def open_local_lyrics(self) -> None:
+        from beatneat.ui.local_lyrics_dialog import LocalLyricsDialog
+
+        window = self._window
+        if reason := window.track_menu_controller.server_change_blocker("files"):
+            window.status_label.setText(reason)
+            return
+        actions = window.library_actions_controller
+        if actions.inventory_selection_count() != 1:
+            window.status_label.setText(words.LOCAL_LYRICS_PICK())
+            return
+        selected = actions.tag_editor_track_source()()
+        if len(selected) != 1:
+            window.status_label.setText(words.LIBRARY_TRACK_SELECTION_CHANGED())
+            return
+        dialog = LocalLyricsDialog(
+            selected[0],
+            window.tools_wiring._tool_workflow_service,
+            enabled=window._user_settings.local_lyrics_enabled,
             write_blocker=window.reviewer_decisions_controller.cover_only_write_blocker,
             parent=window,
         )

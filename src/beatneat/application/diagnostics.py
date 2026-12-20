@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from beatneat.application.library_version import NewerLibraryError
 from beatneat.db import sqlite_library
 from beatneat.db.sqlite_uri import sqlite_file_uri
 
@@ -220,8 +221,23 @@ _SUPPORTED_SCHEMA_REVISIONS = frozenset(
         "0189_folder_rest_events",
         "0190_m3u_previews",
         "0191_file_comparisons",
+        "0192_lyric_exports",
     }
 )
+
+
+def newer_library(rows: list[tuple[str]]) -> NewerLibraryError | None:
+    """Recognize a later numbered Alembic revision, never a broken or ambiguous stamp."""
+    if len(rows) != 1 or not isinstance(revision := rows[0][0], str):
+        return None
+    if revision in _SUPPORTED_SCHEMA_REVISIONS:
+        return None
+    match = re.fullmatch(r"([0-9]{4})_[A-Za-z0-9][A-Za-z0-9_]{0,122}", revision)
+    if match is None:
+        return None
+    stored = int(match[1])
+    packaged = int(max(_SUPPORTED_SCHEMA_REVISIONS)[:4])
+    return NewerLibraryError(stored, packaged) if stored > packaged else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,6 +247,7 @@ class DatabaseDiagnostics:
     status: DatabaseDiagnosticStatus
     schema_revision: str | None = None
     missing_database_triggers: tuple[str, ...] = ()
+    newer_library: bool = False
 
     @property
     def healthy(self) -> bool:
@@ -275,7 +292,9 @@ def inspect_application_database(database_path: Path) -> DatabaseDiagnostics:
         re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", revision) is None
         or revision not in _SUPPORTED_SCHEMA_REVISIONS
     ):
-        return DatabaseDiagnostics(status="failed")
+        return DatabaseDiagnostics(
+            status="failed", newer_library=newer_library(revision_rows) is not None
+        )
     return DatabaseDiagnostics(
         status="ok", schema_revision=revision, missing_database_triggers=triggers
     )

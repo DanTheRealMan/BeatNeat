@@ -190,3 +190,21 @@ def release_keyboard_modifiers_after_each_test() -> Iterator[None]:
         QTest.keyRelease(widget, Qt.Key.Key_Shift)
     finally:
         widget.deleteLater()
+
+
+@pytest.fixture(autouse=True)
+def release_mouse_buttons_after_each_test() -> Iterator[None]:
+    """A double click can leave a button held offscreen and pause later Activity refreshes."""
+
+    yield
+    if not isinstance(QApplication.instance(), QApplication):
+        return
+    held = QGuiApplication.mouseButtons()
+    if held == Qt.MouseButton.NoButton:
+        return
+    widget = QWidget()
+    try:
+        for button in held:
+            QTest.mouseRelease(widget, button)
+    finally:
+        widget.deleteLater()

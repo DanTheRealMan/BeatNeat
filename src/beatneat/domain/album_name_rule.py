@@ -39,8 +39,9 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
-from beatneat.domain.naming import folder_key
+from beatneat.domain.naming import folder_key, name_key
 from beatneat.domain.naming_parts import AlbumParts
+from beatneat.domain.release_names import ReleaseNames
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +65,8 @@ class AlbumSong:
     place: str = ""
     # The folder 0.9.1 gave this very song (``naming.folder_of_0_9_1``), for the song that is named.
     before: str = ""
+    # None for patterns without release fields. Unknown values have no vote.
+    release: ReleaseNames | None = None
 
 
 def agreed(values: Iterable[tuple[str | None, bool]]) -> str | None:
@@ -88,12 +91,47 @@ def majority(years: Mapping[str, int]) -> str | None:
     return year if years[year] * 4 >= sum(years.values()) * 3 else None
 
 
+def _release_vote(
+    values: Iterable[tuple[AlbumSong, str, int]], total: int
+) -> tuple[str | None, bool]:
+    """The same three-quarter vote as year. An empty string is a known plain edition."""
+    counts: dict[tuple[str, str], Counter[str]] = {}
+    names: dict[str, Counter[str]] = {}
+    for song, value, count in values:
+        key = name_key(value)
+        counts.setdefault((song.album_artist, song.album), Counter())[key] += count
+        names.setdefault(key, Counter())[value] += count
+    different = sum(4 * votes.total() >= total for votes in names.values()) >= 2
+    answers = {majority(album) for album in counts.values()}
+    winner = answers.pop() if len(answers) == 1 else None
+    if winner is None:
+        return None, different
+    choices = names[winner]
+    return min(choices, key=lambda name: (-choices[name], name)), different
+
+
+def release_parts(songs: Counter[AlbumSong]) -> tuple[str | None, str | None, str]:
+    """Only approved releases vote. A small minority on a compilation needs no warning."""
+    known = [(s, r, n) for s, n in songs.items() if (r := s.release) and r.release_id]
+    if not known:
+        return None, None, ""
+    total = songs.total()
+    edition, several = _release_vote(((s, r.edition or "", n) for s, r, n in known), total)
+    kind, types = _release_vote(
+        ((s, r.release_type, n) for s, r, n in known if r.release_type), total
+    )
+    long = any(r.too_long for _, r, _ in known)
+    note = "disputed" if several or types else "too_long" if long else ""
+    return edition, kind, note
+
+
 def settled_parts(songs: Iterable[AlbumSong], evidence: Iterable[AlbumSong] = ()) -> AlbumParts:
     """The values the songs of an album agree on. ``evidence``: further songs that speak for its
     year and genre."""
 
     known = Counter(songs)
-    albums = _albums(known + Counter(evidence))
+    all_songs = known + Counter(evidence)
+    albums = _albums(all_songs)
     years = [found for album in albums if (found := _year_of(album)) is not None]
     genres = {
         genre.casefold() if genre else genre: genre
@@ -103,7 +141,12 @@ def settled_parts(songs: Iterable[AlbumSong], evidence: Iterable[AlbumSong] = ()
     }
     letters = {song.first_letter for song in known}
     one_year = len({year for year, _said in years}) == 1
+    edition, kind, note = release_parts(all_songs)
     return AlbumParts(
+        edition=edition or None,
+        plain_edition=edition == "",
+        release_type=kind,
+        release_note=note,
         year=years[0][0] if one_year else None,
         genre=next(iter(genres.values())) if len(genres) == 1 else None,
         first_letter=next(iter(letters)) if len(letters) == 1 else None,
@@ -170,7 +213,17 @@ def parts_for_song(
     if joined is not None:
         return joined
     settled = settled_parts(others + Counter((song,)), evidence)
-    return settled if left is None else replace(settled, year=left.year, genre=left.genre)
+    return (
+        settled
+        if left is None
+        else replace(
+            settled,
+            year=left.year,
+            genre=left.genre,
+            edition=left.edition,
+            release_type=left.release_type,
+        )
+    )
 
 
 def songs_by_year(songs: Iterable[AlbumSong]) -> dict[str | None, Counter[AlbumSong]]:
@@ -252,6 +305,14 @@ def parts_for_whole_album(songs: Iterable[AlbumSong]) -> AlbumParts:
         or kept({f.year for f in folders}, [any(song.year for song in a) for a in albums]),
         genre=settled.genre
         or kept({f.genre for f in folders}, [any(song.genre for song in a) for a in albums]),
+        edition=settled.edition
+        if settled.plain_edition or settled.edition
+        else kept({f.edition for f in folders}, [any(song.release for song in a) for a in albums]),
+        release_type=settled.release_type
+        or kept(
+            {f.release_type for f in folders},
+            [any(song.release and song.release.release_type for song in a) for a in albums],
+        ),
     )
 
 
@@ -282,7 +343,7 @@ def usual_folder(
 def _others_folder(song: AlbumSong, songs: Mapping[AlbumSong, int]) -> AlbumParts | None:
     present = [other for other in songs if other.folder is not None]
     near = [other for other in present if other.place == song.place] or present
-    counts: Counter[tuple[str | None, str | None, str | None]] = Counter()
+    counts: Counter[tuple[str | None, str | None, str | None, str | None, str | None]] = Counter()
     for other in near:
         if other.folder is not None:
             counts[other.folder.values] += songs[other]
@@ -298,7 +359,7 @@ def _others_folder(song: AlbumSong, songs: Mapping[AlbumSong, int]) -> AlbumPart
             found[2] is None,
         ),
     )
-    chosen = AlbumParts(*values)
+    chosen = AlbumParts(*values[:3], edition=values[3], release_type=values[4])
     discs = {
         other.folder.disc_folder
         for other in songs

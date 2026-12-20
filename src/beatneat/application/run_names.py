@@ -82,6 +82,19 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
     "library.tags.batch.preview": RunKind(
         "Planning a tag edit", "tracks", "scan", False, title="Tag edit preview"
     ),
+    "library.tags.release.preview": RunKind(
+        "Checking disc titles and sort names",
+        "songs",
+        "scan",
+        False,
+        title="Disc titles and sort names preview",
+    ),
+    "library.tags.undo": RunKind(
+        "Undoing a tag edit", "songs", "undo", True, title="Tag edit undone"
+    ),
+    "review.letters.execute": RunKind(
+        "Repairing garbled letters", "songs", "apply", True, title="Garbled letters repaired"
+    ),
     "library.tags.batch.apply": RunKind(
         "Writing a tag edit", "tracks", "apply", True, title="Tag edit"
     ),
@@ -397,10 +410,23 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
 }
 
 
-def run_kind(operation: str) -> RunKind:
+# Fill uses the same confirmed batch writer as an ordinary tag edit.
+_FILL: Final = RunKind(
+    "Filling disc titles and sort names",
+    "songs",
+    "apply",
+    True,
+    title="Disc titles and sort names filled",
+)
+DISPLAY_KINDS: Final = (*RUN_KINDS.values(), _FILL)
+
+
+def run_kind(operation: str, *, release_fill: bool = False) -> RunKind:
     """The plain name, unit and icon of one run's operation (``UNKNOWN_RUN`` when unknown)."""
 
+    if operation == "library.tags.batch.apply" and release_fill:
+        return _FILL
     return RUN_KINDS.get(operation, UNKNOWN_RUN)
 
 
-__all__ = ["RUN_KINDS", "UNKNOWN_RUN", "RunKind", "run_kind"]
+__all__ = ["DISPLAY_KINDS", "RUN_KINDS", "UNKNOWN_RUN", "RunKind", "run_kind"]

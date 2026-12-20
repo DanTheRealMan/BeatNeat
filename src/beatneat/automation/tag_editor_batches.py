@@ -27,11 +27,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import time
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 from uuid import uuid4
@@ -39,7 +41,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from sqlalchemy import delete, select
 
-from beatneat.application import move_warnings
+from beatneat.application import filesystem_safety, move_warnings, release_fill
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationExecutor,
     BulkMutationAuthorization,
@@ -51,6 +53,7 @@ from beatneat.application.gui_yield import pause_for_gui
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
     MetadataMutationExecutor,
+    MetadataMutationReceipt,
     checked_source_status,
     receipt_from_event,
 )
@@ -204,6 +207,8 @@ class _ChunkSummary:
     size_bytes: int
     digest: str
     fields: Counter[str]
+    needs_research: int
+    largest: int
 
 
 def _digest(payload: Mapping[str, Any]) -> str:
@@ -213,6 +218,20 @@ def _digest(payload: Mapping[str, Any]) -> str:
 
 def _chunks(count: int) -> int:
     return (count + CHUNK_TRACKS - 1) // CHUNK_TRACKS
+
+
+def _require_available_fill_target(path: Path) -> None:
+    """Check Windows sharing before Undo has recorded any durable intent."""
+    if exc := filesystem_safety.wait_for_tag_access(path, replacing=True):
+        code = getattr(exc, "winerror", None)
+        if code in filesystem_safety.IN_USE_WINERRORS or code == 5:
+            reason = "is open in another program"
+            if code == 5:
+                reason += " or may not be changed"
+            raise MetadataMutationError(
+                f"{path.name} {reason}.", kind="undo_target_unavailable"
+            ) from exc
+        # Missing and changed targets are handled by the usual exact receipt checks.
 
 
 class TagEditorBatches:
@@ -282,7 +301,7 @@ class TagEditorBatches:
             "_tag_selection": {"id": selection, "count": len(ids)},
         }
 
-    def preview(self, controls: BatchControls) -> dict[str, Any]:
+    def preview(self, controls: BatchControls, *, release: bool = False) -> dict[str, Any]:
         staged = controls.arguments.get("_tag_selection")
         if (
             not isinstance(staged, Mapping)
@@ -294,8 +313,19 @@ class TagEditorBatches:
         file_pattern = controls.arguments.get("file_pattern")
         overwrite: bool | None = None
         edit: Sequence[TagAction] | TagNamePattern
-        settings = self.editor._settings("names" if file_pattern is not None else "editor", count)
-        if file_pattern is not None:
+        if release:
+            if not self.service.derived_writes_allowed():
+                raise ValueError("The Library writer is needed to preview missing release fields.")
+            settings = self.service._settings()
+            if controls.arguments.get("_release_options") != release_fill.options(settings):
+                raise ValueError("The release fields or backup choice changed. Preview again.")
+        else:
+            settings = self.editor._settings(
+                "names" if file_pattern is not None else "editor", count
+            )
+        if release:
+            edit = ()
+        elif file_pattern is not None:
             overwrite = controls.arguments.get("_tag_names_overwrite")
             if not isinstance(overwrite, bool):
                 raise ValueError(_STALE)
@@ -312,6 +342,12 @@ class TagEditorBatches:
         # The plan is kept under the selection, so Continue after a pause or an interruption
         # (a new run) plans only the chunks not planned yet.
         plan = selection
+        room = None
+        deferred: dict[str, Any] = {}
+        if release:
+            from .release_fill import preview_room
+
+            room = preview_room(self, settings)
         summaries: list[_ChunkSummary] = []
         paths: list[Path] = []
         servers = move_warnings.emby(settings)
@@ -328,19 +364,34 @@ class TagEditorBatches:
                     "planned_count": min(count, index * CHUNK_TRACKS),
                 }
             payload = self._read(f"plan:{plan}:{index}")
+            if (
+                payload is not None
+                and room
+                and not room.reuse(payload, min(CHUNK_TRACKS, count - index * CHUNK_TRACKS))
+            ):
+                payload = None
             if payload is None:
                 tracks = self._selection_chunk(selection, index)
-                payload = self._plan_chunk(tracks, edit, settings)
+                if release:
+                    from beatneat.automation.release_fill import plan_chunk
+
+                    payload = plan_chunk(self.sessions, tracks, settings, room)
+                else:
+                    payload = self._plan_chunk(tracks, edit, settings)
                 self._store(f"plan:{plan}:{index}", payload, datetime.now(UTC) + retention)
                 newly_planned += len(tracks)
             summaries.append(_summary(payload))
             if servers:
                 edited.extend(move_warnings.edited_songs(payload["writes"]))
             paths.extend(Path(item["path"]) for item in payload["writes"])
-            done = min(count, (index + 1) * CHUNK_TRACKS)
+            current = summaries[-1]
+            done = index * CHUNK_TRACKS + current.writes + current.left_out + current.unchanged
             controls.position_progress(
                 done, count, f"Planned {done:,} of {count:,} tracks", pace_done=newly_planned
             )
+            if room and room.limit and done < count:
+                deferred = self._defer_tracks(selection, count, done, room.planned, room.limit)
+                break
         document = self._finish_preview(
             plan,
             selection,
@@ -350,9 +401,35 @@ class TagEditorBatches:
             overwrite,
             self._unread_edits(plan, paths, [summary.digest for summary in summaries], controls),
             controls.arguments.get("navidrome_write_now", False),
+            release=release,
+            deferred=deferred,
         )
         document.update(move_warnings.preview_tags(servers, edited))
         return document
+
+    def _defer_tracks(
+        self, selection: str, count: int, done: int, planned: int, limit: str
+    ) -> dict[str, Any]:
+        """Keep an exact list of the unexamined suffix, without granting a write."""
+
+        def rows() -> Iterable[Mapping[str, Any]]:
+            for index in range(done // CHUNK_TRACKS, _chunks(count)):
+                tracks = self._selection_chunk(selection, index)
+                for track in tracks[max(0, done - index * CHUNK_TRACKS) :]:
+                    yield {"inventory_id": track.inventory_id, "path": track.path}
+
+        left = count - done
+        originals = "1 more original" if planned == 1 else f"{planned:,} more originals"
+        songs = (
+            "1 song of your selection is" if left == 1 else f"{left:,} songs of your selection are"
+        )
+        return {
+            "deferred_id": self._fill_report(rows()),
+            "deferred_count": left,
+            "limit_setting": limit,
+            "limit_note": f"The recovery folder has room for {originals}. "
+            f"These songs can be filled now. {songs} left for later.",
+        }
 
     def _plan_chunk(
         self,
@@ -413,6 +490,9 @@ class TagEditorBatches:
         overwrite: bool | None,
         unread: frozenset[Path],
         write_now: bool,
+        *,
+        release: bool = False,
+        deferred: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
         writes = sum(item.writes for item in summaries)
         left_out = sum(item.left_out for item in summaries)
@@ -433,16 +513,24 @@ class TagEditorBatches:
             "left_out": self._sample(plan, summaries, "left_out"),
         }
         status = "ready" if writes else "refused" if left_out else "no_changes"
-        if not writes and overwrite is None:
+        if not writes and overwrite is None and not release:
             self._forget(f"plan:{plan}:")
             return {"status": status, **document}
         backup = settings_backup_root(settings)
-        planned_bytes = sum(item.size_bytes for item in summaries)
+        temporary = release and not release_fill.options(settings)["retained"]
+        planned_bytes = (
+            max((item.largest for item in summaries), default=0)
+            if temporary
+            else sum(item.size_bytes for item in summaries)
+        )
         if writes:
             if backup is None:
                 raise ValueError("Choose a recovery folder in Settings before editing tags.")
             capacity = self.service._recovery_capacity(
-                backup, planned_file_count=writes, planned_bytes=planned_bytes, reserve=False
+                backup,
+                planned_file_count=1 if temporary else writes,
+                planned_bytes=planned_bytes,
+                reserve=False,
             )
             self.service._require_recovery_capacity(capacity)
             document["recovery_capacity"] = asdict(capacity)
@@ -467,6 +555,22 @@ class TagEditorBatches:
         }
         if overwrite is not None:
             header["names_overwrite"] = overwrite
+        if release:
+            from beatneat.application.backup_policy import tag_backup_note
+
+            choice = release_fill.options(settings)
+            header["release_fill"] = choice
+            if deferred:
+                header.update(deferred)
+                document.update(deferred)
+            document["needs_research_count"] = sum(item.needs_research for item in summaries)
+            document["backup_retained"] = choice["retained"]
+            if writes and backup is not None:
+                document["backup_bytes"] = planned_bytes
+                document["backup_drive"] = backup.drive or backup.anchor
+                document["backup_note"] = tag_backup_note(
+                    planned_bytes, backup, retained=choice["retained"]
+                )
         if not isinstance(write_now, bool) or (write_now and not unread):
             raise ValueError("Preview again without Write now.")
         if write_now:
@@ -517,7 +621,7 @@ class TagEditorBatches:
                 skip -= size
                 continue
             payload = self._read(f"plan:{header['plan']}:{index}")
-            if payload is None:
+            if payload is None or _digest(payload) != header["chunks"][index]["digest"]:
                 raise ValueError(_STALE)
             rows = _public(group, payload.get(group, ()))[skip:]
             skip = 0
@@ -544,6 +648,9 @@ class TagEditorBatches:
             raise ValueError(_STALE)
         return {
             "confirmation_id": confirmation,
+            # Identify a Fill interrupted before its first result. Only the verified
+            # confirmation supplies this display hint. Apply still checks the plan.
+            **({"_release_fill": True} if "release_fill" in header else {}),
             **({"navidrome_write_now": True} if navidrome_write_now else {}),
         }
 
@@ -601,7 +708,14 @@ class TagEditorBatches:
         )
 
     def apply(self, confirmation: str, controls: BatchControls) -> dict[str, Any]:
-        self._check_moves(self._header(confirmation), controls)
+        unclaimed = self._header(confirmation)
+        if "release_fill" in unclaimed and not self.service.derived_writes_allowed():
+            raise ValueError("The Library writer is needed to fill missing release fields.")
+        self._check_moves(unclaimed, controls)
+        if "release_fill" in unclaimed:
+            from .release_fill import apply_fill
+
+            return apply_fill(self, confirmation, unclaimed, controls)
         header = self._claim(confirmation, controls)
         # The edit's id: the first run that claimed it. Every chunk is recorded under it, so a
         # Continue in a new run (after an interruption) still makes one Undo.
@@ -783,29 +897,116 @@ class TagEditorBatches:
             "operation_ids": operations,
             "undo_operation": TAG_UNDO,
         }
+        release = "release_fill" in header
+        if release:
+            retained = header["release_fill"]["retained"]
+            result.update(
+                backup_retained=retained,
+                backup_notices=[item["notice"] for item in outcomes.values() if item.get("notice")],
+                undo_operation=TAG_UNDO if retained and written else None,
+                chunk_count=total,
+            )
         if stopped:
-            remaining = sum(
-                int(chunk["writes"])
-                for index, chunk in enumerate(header["chunks"])
-                if index not in outcomes
+            remaining = (
+                total - len(outcomes)
+                if release
+                else sum(
+                    int(chunk["writes"])
+                    for index, chunk in enumerate(header["chunks"])
+                    if index not in outcomes
+                )
             )
             result.update(stopped=True, cancelled=True, remaining_count=remaining)
             return result
-        result["activity_operation_id"] = record_left_out(
-            self.sessions, tool="Tag editor", items=left_out
-        )
+        if release:
+            if header.get("deferred_id"):
+                result.update(
+                    deferred_id=header["deferred_id"], deferred_count=header["deferred_count"]
+                )
+            if left_out:
+                result["report_id"] = self._fill_report(left_out)
+        else:
+            result["activity_operation_id"] = record_left_out(
+                self.sessions, tool="Tag editor", items=left_out
+            )
         self._forget(f"plan:{header['plan']}:")
         self._forget(f"applied:{run}:")
         self._forget(f"confirm:{confirmation}")
         return result
 
+    def _fill_report(self, rows: Iterable[Mapping[str, Any]]) -> str:
+        """Keep every late refusal pageable, with no manifests or second Activity entry."""
+        plan = uuid4().hex
+        expires = datetime.now(UTC) + timedelta(
+            days=self.service._settings().operation_run_retention_days
+        )
+        chunks = []
+        for index, portion in enumerate(batched(rows, CHUNK_TRACKS)):
+            part = list(portion)
+            payload = {"left_out": part, "unchanged": [], "writes": []}
+            self._store(f"plan:{plan}:{index}", payload, expires)
+            chunks.append(
+                {"left_out": len(part), "unchanged": 0, "writes": 0, "digest": _digest(payload)}
+            )
+        header = {"plan": plan, "chunks": chunks}
+        report = _digest(header)
+        self._store(f"confirm:{report}", header, expires)
+        return report
+
     # -- undo ------------------------------------------------------------------------------
 
-    def undo(self, operation_id: str) -> dict[str, Any]:
+    def undo(
+        self,
+        operation_id: str,
+        *,
+        progress: Callable[[int, int, str], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
         """Undo a tag edit: every chunk of a large edit, newest first, else its one write."""
 
-        run = undo_run(self.service, operation_id, self._undo_one)
-        return run if run is not None else self._undo_one(operation_id)
+        groups = BulkWriteRuns(self.sessions)
+        if run_id := groups.run_of(operation_id):
+            fill = groups.fill_groups({run_id}).get(run_id)
+            if fill and not fill.retained:
+                raise ValueError("This Fill kept database history only and cannot be undone.")
+        run = undo_run(
+            self.service,
+            operation_id,
+            self._undo_one,
+            unavailable=self._unavailable,
+            progress=progress,
+            is_cancelled=is_cancelled,
+        )
+        if run is not None:
+            return run
+        if is_cancelled and is_cancelled():
+            return {"status": "cancelled", "cancelled": True, "restored_count": 0}
+        return self._undo_one(operation_id)
+
+    def _unavailable(self, operation: str, error: Exception) -> list[dict[str, str]] | None:
+        """Only preflight refusals can skip a whole transaction. Never split its files."""
+        if not isinstance(error, MetadataMutationError) or error.kind not in {
+            "undo_backup_unavailable",
+            "undo_target_unavailable",
+        }:
+            return None
+        files = FileTransactionEventStore(self.sessions)
+        events = files.load_transaction(operation)
+        receipts: tuple[MetadataMutationReceipt, ...]
+        if events:
+            if events[-1].event_type not in {"COMMITTED", "RECOVERED_COMMITTED"}:
+                return None
+            receipts = (receipt_from_event(events[-1], verify_current_files=False),)
+        else:
+            executor = BulkMetadataMutationExecutor(
+                event_store=BulkFileTransactionEventStore(self.sessions),
+                file_event_store=files,
+                project=FileProjectionService(session_factory=self.sessions).project,
+            )
+            receipts = executor.receipt_for_operation(
+                operation, verify_current_files=False
+            ).member_receipts
+        return [{"path": str(item.target_path), "reason": str(error)} for item in receipts]
 
     def _undo_one(self, operation_id: str) -> dict[str, Any]:
         operation = TagUndoRequest(operation_id=operation_id).operation_id
@@ -813,6 +1014,13 @@ class TagEditorBatches:
         if file_events:
             if file_events[-1].event_type not in {"COMMITTED", "RECOVERED_COMMITTED"}:
                 raise ValueError("Only a committed tag edit can be undone.")
+            if os.name == "nt":
+                # A handle can allow reading but deny the final replacement. Refuse
+                # before Undo starts. The normal receipt checks still run afterwards.
+                probe = receipt_from_event(file_events[-1], verify_current_files=False)
+                patch = probe.manifest.managed_values.tag_patch
+                if patch is not None and patch.release_fill:
+                    _require_available_fill_target(probe.target_path)
             decisions = [receipt_from_event(file_events[-1]).manifest.decision_id]
             kind = "single"
         else:
@@ -905,6 +1113,8 @@ class TagEditorBatches:
         if not any(chunk["writes"] for chunk in header["chunks"]):
             raise ValueError("There are no changes to apply from this preview.")
         _require_name_overwrite(header.get("names_overwrite"), settings)
+        if "release_fill" in header and header["release_fill"] != release_fill.options(settings):
+            raise ValueError("The release fields or backup choice changed. Preview again.")
 
     def _claim(self, confirmation: str, controls: BatchControls) -> dict[str, Any]:
         """Bind the confirmation to one apply once: its first run, and the runs that continue
@@ -949,8 +1159,14 @@ def _summary(payload: Mapping[str, Any]) -> _ChunkSummary:
         left_out=len(payload.get("left_out") or []),
         unchanged=len(payload.get("unchanged") or []),
         size_bytes=sum(int(item.get("size_bytes") or 0) for item in writes),
+        largest=max((int(item.get("size_bytes") or 0) for item in writes), default=0),
         digest=_digest(payload),
         fields=fields,
+        needs_research=sum(
+            bool(row.get("needs_research"))
+            for group in ("writes", "left_out", "unchanged")
+            for row in payload.get(group, ())
+        ),
     )
 
 
@@ -959,7 +1175,16 @@ def _public(group: str, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any
 
     if group != "writes":
         return [dict(row) for row in rows]
-    visible = ("inventory_id", "path", "backup_path", "changes", "values", "sources")
+    visible = (
+        "inventory_id",
+        "path",
+        "backup_path",
+        "changes",
+        "values",
+        "sources",
+        "notes",
+        "needs_research",
+    )
     return [{key: row[key] for key in visible if key in row} for row in rows]
 
 

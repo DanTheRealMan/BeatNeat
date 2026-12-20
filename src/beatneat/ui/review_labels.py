@@ -23,6 +23,7 @@ _FACETS: Final[dict[str, Message]] = {
     "issue:copy": words.QUEUE_COPY,
     "issue:low": words.QUEUE_LOW,
     "issue:held": words.QUEUE_HELD,
+    "issue:letters": words.LETTERS_FILTER,
     "change:album": words.FIELD_ALBUM,
     "change:title": words.FIELD_TITLE,
     "change:artist": words.FIELD_ARTIST,

@@ -394,6 +394,7 @@ def retire(
     readonly_picture: bool = False,
     keep: Held | None = None,
     last_original: bool = False,
+    require_object: bool = False,
 ) -> None:
     """Retire only the verified object, keeping the other copy where it belongs.
 
@@ -405,6 +406,10 @@ def retire(
         current = os.fstat(fd)
         # A share can change its file number. The digest below still has to
         # match the exact approved bytes, including on a drive with no number.
+        if require_object and (
+            approved is None or not same_id(current, approved) or current.st_nlink != 1
+        ):
+            return False
         if approved is not None and current.st_size != approved.st_size:
             return False
         if modified is not None and current.st_mtime_ns != modified:
@@ -505,11 +510,20 @@ def move(
     *,
     approved: os.stat_result | None = None,
     picture_attributes: int = 0,
+    require_object: bool = False,
 ) -> None:
     """Move verified bytes only to a free name. Never undo a race by overwriting a file."""
     _regular(target)
     with hold(source, expected, move=True, attributes=bool(picture_attributes)) as held:
-        # With the exact bytes known, hold has just compared them. An ID adds nothing.
+        # Exported lyrics belong to an exact file object, even when another file has
+        # the same bytes and dates. Ordinary moves can also work on shares without IDs.
+        if require_object and (
+            approved is None
+            or not same_id(held.info, approved)
+            or held.info.st_nlink != 1
+            or held.info.st_mtime_ns != approved.st_mtime_ns
+        ):
+            raise Changed(f'"{source}" was replaced. Check it before trying again.')
         if expected is None and approved is not None and not same_id(held.info, approved):
             raise Changed(f'"{source}" was replaced. Check it before trying again.')
         if os.name == "nt":

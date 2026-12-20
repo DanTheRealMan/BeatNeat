@@ -652,7 +652,8 @@ class PlexAgentFileIdsOperations:
 
         from beatneat.automation.release_id_operations import ReleaseIdOperations
 
-        document = ReleaseIdOperations(self._service).undo(operation_id)
+        # Our run already walks the chunks. Restore just this receipt.
+        document = ReleaseIdOperations(self._service)._undo_chunk(operation_id)
         return {**document, "operation": "plex.artists.agent_mismatch.file_ids.undo"}
 
 

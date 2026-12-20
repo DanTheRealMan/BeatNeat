@@ -502,6 +502,7 @@ def validate_filename_playlist_evidence(
     operation_id: object, kind: object, phase: object, plan_document: object, document: object
 ) -> None:
     from beatneat.application.filename_rename import FilenameRenameError, _deserialize_plan
+    from beatneat.application.lyric_export_rename import ExportMove
     from beatneat.application.mutation_plan import CompanionMove
     from beatneat.application.playlist_file_transactions import playlist_swaps_from_evidence
     from beatneat.application.plex_nfo_planning import NfoFileSnapshot
@@ -535,6 +536,8 @@ def validate_filename_playlist_evidence(
     ):
         raise ValueError("Exact filename playlist publication destinations are required.")
     for move, proof in zip(plan.moves, destinations, strict=True):
+        if undo and isinstance(move, ExportMove) and proof == {"left_export": move.export_id}:
+            continue
         if undo and isinstance(move, CompanionMove) and move.copy:
             if proof is not None:
                 raise ValueError("A copied album image must be retired by filename Undo.")

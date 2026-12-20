@@ -919,6 +919,16 @@ class ReviewPage(WindowController):
         )
         self.approve_values_action.setEnabled(False)
         group_menu.addAction(self.approve_values_action)
+        self.review_letters_action = QAction(words.LETTERS_MENU(), group_menu)
+        self.review_letters_action.setObjectName("reviewLettersAction")
+        self.review_letters_action.setToolTip(words.LETTERS_TIP())
+        self.review_letters_action.setVisible(self._window._user_settings.review_garbled_letters)
+        self.review_letters_action.setEnabled(False)
+        mark_write_action(self.review_letters_action)
+        self.review_letters_action.triggered.connect(
+            self._window.review_approvals_controller.review_letters
+        )
+        group_menu.addAction(self.review_letters_action)
         self.keep_unresolved_action: QAction = QAction(
             words.QUEUE_SET_ASIDE(quantity="0"), group_menu
         )
@@ -1967,6 +1977,7 @@ class ReviewPage(WindowController):
         )
         approve_menu.addAction(self.approve_and_apply_now_action)
         approve_menu.addAction(self.approve_values_action)
+        approve_menu.addAction(self.review_letters_action)
         self.approve_menu_button.setMenu(approve_menu)
         link_split_button(self.approve_button, self.approve_menu_button)  # V-17
         approve_split.addWidget(self.approve_menu_button)

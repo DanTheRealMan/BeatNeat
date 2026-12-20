@@ -284,20 +284,33 @@ class TagPatch:
     """Exact selected values bound into an in-place mutation manifest."""
 
     fields: tuple[tuple[str, TagValue], ...]
+    # A finished song uses the same manual, in-place execution snapshot. Its
+    # release values are never offered as actions or accepted as ordinary edits.
+    release_fill: bool = False
 
     def __post_init__(self) -> None:
         names = tuple(name for name, _value in self.fields)
         if (
             not names
+            or not isinstance(self.release_fill, bool)
             or any(not isinstance(name, str) for name in names)
             or names != tuple(sorted(names))
             or len(set(name.casefold() for name in names)) != len(names)
         ):
             raise ValueError("A tag patch needs valid, distinct fields in canonical order.")
         for name, values in self.fields:
-            validate_tag_field(name)
             if not isinstance(values, tuple) or any(not isinstance(value, str) for value in values):
                 raise ValueError("Each tag patch field needs an ordered tuple of text values.")
+            if self.release_fill:
+                if (
+                    name not in {"disc_title", "artist_sort", "album_artist_sort"}
+                    or len(values) != 1
+                    or not values[0].isprintable()
+                    or values[0] != values[0].strip()
+                ):
+                    raise ValueError("A release fill needs a single saved name for each field.")
+            else:
+                validate_tag_field(name)
             _validate_value(name, values)
         for position in ("track", "disc"):
             number = f"{position}_number"
@@ -313,15 +326,21 @@ class TagPatch:
     def from_document(cls, value: object) -> TagPatch:
         if not isinstance(value, dict):
             raise ValueError("Invalid tag patch.")
+        release_fill = value.keys() == {"release_fill"}
+        if release_fill:
+            value = value["release_fill"]
+            if not isinstance(value, dict):
+                raise ValueError("Invalid release fill.")
         fields: dict[str, TagValue] = {}
         for name, items in value.items():
             if not isinstance(name, str) or not isinstance(items, list):
                 raise ValueError("Invalid tag patch field.")
             fields[name] = tuple(items)
-        return cls.from_mapping(fields)
+        return cls(tuple(sorted(fields.items())), release_fill=release_fill)
 
-    def document(self) -> dict[str, list[str]]:
-        return {name: list(values) for name, values in self.fields}
+    def document(self) -> dict[str, object]:
+        values: dict[str, object] = {name: list(items) for name, items in self.fields}
+        return {"release_fill": values} if self.release_fill else values
 
 
 def plan_tag_changes(

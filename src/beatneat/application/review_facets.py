@@ -123,6 +123,11 @@ ISSUES: Final = FacetGroup(
             "Held by you",
             "A hold you recorded keeps the track waiting until you revoke it.",
         ),
+        Facet(
+            "issue:letters",
+            "Garbled letters",
+            "Saved research proves how to repair the letters in at least one unlocked field.",
+        ),
     ),
     frozenset({"issue:damaged", "issue:copy", "issue:low", "issue:held"}),
 )
@@ -566,6 +571,8 @@ class ReviewDynamic:
     held: int = 0
     skipped: int = 0
     search: int | None = None
+    # Desktop reads this alongside the queue. Browser and playlist indexes carry their own.
+    letters: int | None = None
 
 
 def facet_bits(facets: ReviewFacets, key: str, dynamic: ReviewDynamic) -> int:
@@ -575,6 +582,8 @@ def facet_bits(facets: ReviewFacets, key: str, dynamic: ReviewDynamic) -> int:
         return facets.low_bits(dynamic.threshold_percent)
     if key == "issue:held":
         return dynamic.held
+    if key == "issue:letters" and dynamic.letters is not None:
+        return dynamic.letters
     if key == "queue:strong":
         low = facets.low_bits(dynamic.threshold_percent)
         issues = (
@@ -612,7 +621,8 @@ def _group_bits(
 
     groups: dict[str, int] = {}
     for key in active:
-        group = key.partition(":")[0]
+        # The spelling proof always narrows the result, including with other Issues.
+        group = "letters" if key == "issue:letters" else key.partition(":")[0]
         groups[group] = groups.get(group, 0) | facet_bits(facets, key, dynamic)
     return groups
 
@@ -647,7 +657,8 @@ def counts_for(facets: ReviewFacets, query: ReviewQuery, dynamic: ReviewDynamic)
             if name != rail_group.key:
                 base &= members
         for facet in rail_group.facets:
-            counts[facet.key] = (facet_bits(facets, facet.key, dynamic) & base).bit_count()
+            scope = state & all_groups if facet.key == "issue:letters" else base
+            counts[facet.key] = (facet_bits(facets, facet.key, dynamic) & scope).bit_count()
     rail = search & all_groups
     for key in STATES:
         counts[f"state:{key}"] = (state_bits(facets, key, dynamic) & rail).bit_count()

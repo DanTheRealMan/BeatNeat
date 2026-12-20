@@ -1,4 +1,4 @@
-"""The terminal, the API and MCP take the same patterns as desktop Settings (0.9.2)."""
+"""The terminal, the API and MCP take the same patterns as desktop Settings."""
 
 from __future__ import annotations
 
@@ -25,23 +25,35 @@ def library(tmp_path: Path) -> Iterator[NamedLibrary]:
         yield found
 
 
+@pytest.fixture(
+    params=(
+        YEAR_PATTERN,
+        "{album_artist}/{album}< ({year})>< [{edition}]>< [{release_type}]>/{title}.mp3",
+    ),
+    ids=("year", "year-and-release"),
+)
+def pattern(request: pytest.FixtureRequest) -> str:
+    return str(request.param)
+
+
 def test_settings_update_takes_the_parts_and_refuses_a_pattern_that_does_not_work(
     library: NamedLibrary,
+    pattern: str,
 ) -> None:
     service = library.service
-    service.invoke("settings.update", {"changes": {"naming_template": YEAR_PATTERN}})
-    assert service._settings().naming_template == YEAR_PATTERN
+    service.invoke("settings.update", {"changes": {"naming_template": pattern}})
+    assert service._settings().naming_template == pattern
     with pytest.raises(ValueError, match=r"BeatNeat has no part named \{mood\}"):
         service.invoke("settings.update", {"changes": {"naming_template": UNKNOWN}})
-    assert service._settings().naming_template == YEAR_PATTERN
+    assert service._settings().naming_template == pattern
 
 
 @pytest.mark.allow_loopback
-def test_the_http_api_takes_the_parts(library: NamedLibrary) -> None:
+def test_the_http_api_takes_the_parts(library: NamedLibrary, pattern: str) -> None:
     with TestClient(create_api_app(library.service, api_token="synthetic-token")) as client:
         headers = {"Authorization": "Bearer synthetic-token"}
         saved = client.patch(
-            "/v1/settings", json={"changes": {"naming_template": YEAR_PATTERN}}, headers=headers
+            "/v1/settings", json={"changes": {"naming_template": pattern}}, headers=headers
         )
         assert saved.status_code == 200, saved.text
         refused = client.patch(
@@ -56,15 +68,15 @@ def test_the_http_api_takes_the_parts(library: NamedLibrary) -> None:
         assert preview.status_code == 200, preview.text
         (change,) = preview.json()["changes"]
         assert Path(change["target"]).parent.name == "Coastlines (1969)"
-    assert library.service._settings().naming_template == YEAR_PATTERN
+    assert library.service._settings().naming_template == pattern
 
 
 @pytest.mark.allow_loopback
-def test_mcp_takes_the_parts(library: NamedLibrary) -> None:
+def test_mcp_takes_the_parts(library: NamedLibrary, pattern: str) -> None:
     async def exercise() -> None:
         async with Client(create_mcp_server(library.service)) as client:
             saved = await client.call_tool(
-                "settings_update", {"changes": {"naming_template": YEAR_PATTERN}}
+                "settings_update", {"changes": {"naming_template": pattern}}
             )
             assert not saved.is_error, saved
             refused = await client.call_tool(
@@ -76,10 +88,10 @@ def test_mcp_takes_the_parts(library: NamedLibrary) -> None:
             )
 
     asyncio.run(exercise())
-    assert library.service._settings().naming_template == YEAR_PATTERN
+    assert library.service._settings().naming_template == pattern
 
 
-def test_full_auto_takes_a_pattern_for_one_run(library: NamedLibrary) -> None:
+def test_full_auto_takes_a_pattern_for_one_run(library: NamedLibrary, pattern: str) -> None:
     """``naming_template`` of library.full_auto.preview overrides the saved pattern."""
 
     service = library.service
@@ -91,7 +103,7 @@ def test_full_auto_takes_a_pattern_for_one_run(library: NamedLibrary) -> None:
         }
     )
     song = library.album("Incoming", 1, year="1969")[0]
-    preview = service.preview_full_auto([song], naming_template=YEAR_PATTERN)
-    assert preview["preview"]["settings"]["naming_template"] == YEAR_PATTERN
+    preview = service.preview_full_auto([song], naming_template=pattern)
+    assert preview["preview"]["settings"]["naming_template"] == pattern
     with pytest.raises(ValueError, match=r"BeatNeat has no part named \{mood\}"):
         service.preview_full_auto([song], naming_template=UNKNOWN)

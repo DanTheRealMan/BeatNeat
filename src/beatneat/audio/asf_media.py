@@ -209,8 +209,12 @@ def read_asf_compilation_flag(path: str | PathLike[str]) -> bool:
 def stage_asf_metadata_copy(source: Path, destination: Path, values: ManagedID3Values) -> Path:
     """Create a verified staged WMA copy whose audio packets are the source's."""
 
+    if values.disc_title is not None and values.disc_title.title is not None:
+        raise ID3WriteError("WMA has no supported disc title encoding.")
     if values.classical_tags is not None:
         raise ID3WriteError("WMA has no supported classical movement tag encoding.")
+    if values.planned_sorts is not None:
+        raise ID3WriteError("Sort names are not supported for WMA.")
     require_staging_paths(source, destination)
     try:
         before = asf_audio_payload_digest(source)

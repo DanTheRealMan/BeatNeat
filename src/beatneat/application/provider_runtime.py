@@ -112,6 +112,7 @@ from beatneat.providers.original_album import (
     CombinedOriginalAlbumGateway,
     OriginalAlbumGateway,
 )
+from beatneat.providers.research_fields import ResearchFields
 from beatneat.providers.reviewer_artwork import ReviewerImageFileClient
 from beatneat.providers.wikidata import WikidataGateway
 
@@ -1470,6 +1471,7 @@ def create_identification_service(
         cache_days=settings.cache_ttl_days,
     )
     musicbrainz = MusicBrainzGateway(
+        research_fields=ResearchFields.from_settings(settings),
         http_client=musicbrainz_http,
         cache=cache,
         now=timestamp,
@@ -1532,6 +1534,7 @@ def create_deep_research_service(
     web_service = musicbrainz_web_service(settings)
     musicbrainz_breaker = _shared_circuit_breaker(web_service.name, session_factory)
     musicbrainz = MusicBrainzGateway(
+        research_fields=ResearchFields.from_settings(settings),
         http_client=musicbrainz_http_client(
             settings, session_factory, retry_policy=RetryPolicy(max_attempts=1)
         ),

@@ -216,7 +216,7 @@ def test_the_settings_on_every_interface(service: AutomationService) -> None:
 
 def test_profiles_v70_carry_them_and_v69_profiles_import_without(tmp_path: Path) -> None:
     # 0.8.15: v71 adds cover_facts_at_write above v70's sets.
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v110"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v111"
     assert set(V08XAV_PROFILE_FIELDS) == {
         "albums_small_cover_min_pixels",
         "albums_live_show_detection",
@@ -267,6 +267,7 @@ def test_profiles_v70_carry_them_and_v69_profiles_import_without(tmp_path: Path)
         | _settings_profile.V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
         | _settings_profile.V0910_PROFILE_FIELDS
         | _settings_profile.V0920_PROFILE_FIELDS
+        | _settings_profile.V0940_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

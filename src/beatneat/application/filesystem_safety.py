@@ -6,6 +6,7 @@ import ctypes
 import os
 import stat as stat_module
 import sys
+import time
 from collections.abc import Callable
 from ctypes import wintypes
 from functools import cache
@@ -389,6 +390,27 @@ def files_can_be_held() -> bool:
 
 # Windows' "in use" errors: a sharing violation and a lock violation.
 IN_USE_WINERRORS = frozenset({32, 33})
+
+
+def wait_for_tag_access(path: Path, *, replacing: bool) -> OSError | None:
+    """Wait out a brief Windows reader before checking a song for a tag operation.
+
+    Return the last open error for Undo's preflight. Other callers retain their usual
+    read, write and rollback decisions. No descriptor or identity survives this probe.
+    """
+    if os.name != "nt":
+        return None
+    for delay in (0.05, 0.10, 0.20, 0.40, 0.60, 0.65, None):
+        try:
+            descriptor = open_for_change(path, delete=replacing, share_delete=True)
+        except OSError as error:
+            if delay is None or getattr(error, "winerror", None) not in IN_USE_WINERRORS:
+                return error
+            time.sleep(delay)
+        else:
+            os.close(descriptor)
+            return None
+    raise AssertionError("The final probe always returns")
 
 
 def file_in_use(path: Path) -> bool:

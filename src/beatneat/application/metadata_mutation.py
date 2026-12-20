@@ -33,9 +33,14 @@ from beatneat.application.apply_failure_text import (
     VERIFICATION,
     left_copy_note,
 )
+from beatneat.application.backup_policy import is_still_there
 from beatneat.application.failure_detail import FAILURE_KEY, failure_detail, os_error_text
 from beatneat.application.failure_detail import describe as describe_failure
-from beatneat.application.filesystem_safety import discard_created_file
+from beatneat.application.filesystem_safety import (
+    IN_USE_WINERRORS,
+    discard_created_file,
+    file_in_use,
+)
 from beatneat.application.media_fields_set import FIELDS_SET_KEY, fields_set_by
 from beatneat.application.media_fields_set import document as fields_document
 from beatneat.application.mutation_plan import (
@@ -736,7 +741,16 @@ class MetadataMutationExecutor:
         # refuse is refused here, before any intent, backup or staged copy.
         _require_paths_within_limits(manifest, self._event_store)
 
-        source_descriptor = _open_stable_source_handle(source)
+        try:
+            source_descriptor = _open_stable_source_handle(source)
+        except OSError as exc:
+            if manifest.managed_values.letter_run_id is not None:
+                failure = failure_detail(
+                    exc, paths={"source": source}, step="verify_source_identity"
+                )
+                if held := _letter_access_error(source, failure):
+                    raise held from exc
+            raise
         source_open = True
         try:
             before = _identity_from_open_handle(source, source_descriptor)
@@ -1166,6 +1180,14 @@ class MetadataMutationExecutor:
                         # 0.8.65 review: why the rollback left things as they are.
                         failure["reason"] = rollback_notes[0]
                     self._record(operation_id, "file_apply", "RECOVERY_REQUIRED", outcome_payload)
+            if (
+                manifest.managed_values.letter_run_id is not None
+                and isinstance(exc, OSError)
+                and not isinstance(exc, exact_files.Changed)
+                and step == "promote_staged_copy"
+                and (held := _letter_access_error(source, failure))
+            ):
+                raise held from exc
             error = _apply_error(exc, failure)
             if error is exc:
                 raise
@@ -1930,6 +1952,44 @@ def _undo_failure_message(exc: BaseException, path: Path, failure: dict[str, obj
             "reachable and writable, then try Undo again."
         )
     return "Undo failed safely."
+
+
+def song_access_issue(
+    path: Path, failure: Mapping[str, Any], source: SourceIdentity | None = None
+) -> str | None:
+    """Explain access to the song after a refusal. This check never authorizes a write."""
+    detail = failure.get("os_error") or {}
+    busy = "is open in another program"
+    if detail.get("winerror") in IN_USE_WINERRORS or detail.get("errno") == errno.EBUSY:
+        return busy
+    # A Windows exchange can report access denied for an open destination.
+    if detail.get("winerror") != 5 and detail.get("errno") != errno.EACCES:
+        return None
+    if failure.get("step") not in (None, "promote_staged_copy", "verify_source_identity"):
+        return None
+    try:
+        seen = checked_source_status(path)
+        if file_in_use(path):
+            return busy
+        if source is not None and (
+            capture_source_identity(path) != source or not is_still_there(path, seen)
+        ):
+            return "changed before it could be written. Preview it again"
+    except (OSError, MetadataMutationError):
+        return "can't be read now"
+    if getattr(seen, "st_file_attributes", 0) & stat_module.FILE_ATTRIBUTE_READONLY:
+        return "is read-only"
+    return "is open in another program or may not be changed"
+
+
+def _letter_access_error(song: Path, failure: dict[str, object]) -> MetadataMutationError | None:
+    """Name the song in a single error. A batch already names it before the reason."""
+    issue = song_access_issue(song, failure)
+    if not issue:
+        return None
+    error = MetadataMutationError(f"{song.name} {issue}.", reason=f"the song {issue}")
+    error.detail = failure
+    return error
 
 
 def _apply_error(exc: BaseException, failure: dict[str, object]) -> MetadataMutationError:

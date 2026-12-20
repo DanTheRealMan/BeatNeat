@@ -1,4 +1,4 @@
-"""Explanations of four settings on three Settings tabs: what a generated text cover shows
+"""Explanations of settings on three Settings tabs: what a generated text cover shows
 (Settings > Artwork), the research share of the shared provider rate limiters (Settings >
 Providers), a tagger's identity that the file's own names contradict (Settings > Naming, beside
 the accuracy engine) and the spelling approved credits are written in (Settings > Naming, beside
@@ -7,7 +7,7 @@ the artist-name source).
 
 from __future__ import annotations
 
-from beatneat.ui.setting_details.model import SettingDetails, choice, level
+from beatneat.ui.setting_details.model import SettingDetails, choice, level, off, on
 
 DETAILS: dict[str, SettingDetails] = {
     "representative_generated_cover_text": SettingDetails(
@@ -175,6 +175,36 @@ DETAILS: dict[str, SettingDetails] = {
             "by a trusted tagger."
         ),
         safety=("Research writes no file whatever the value; Review and Apply decide every write."),
+    ),
+    "fill_missing_sort_names": SettingDetails(
+        decides=(
+            "With it, a player lists The Alders under A. The artist and album artist each have a "
+            "separate sort name. The name shown on screen stays the same."
+        ),
+        options=(
+            on(
+                "Fill an empty sort name when the approved MusicBrainz release has one "
+                "artist for that credit, with a matching ID and main name."
+            ),
+            off("Leave sort names as they are."),
+        ),
+        default="Off. Some people choose their own filing order.",
+        interactions=(
+            "Full Auto only adds sort names when it already has other tags to write. "
+            "A joint credit, another name for the same artist or missing research leaves that "
+            "field empty. Start Identify or Deep Research for the song to update older results. "
+            "Automatic processing uses the saved page. "
+            "MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis and "
+            "Opus can hold both names. Other formats are not supported."
+        ),
+        when_to_change="Turn it on if your player uses sort names to alphabetize your Library.",
+        safety=(
+            "A change of artist can remove that artist's old sort name, including one you "
+            "entered. A spelling change keeps it. The preview shows the replacement or an "
+            "empty field. Fill only adds missing names. "
+            "Undo requires a retained backup. Database history alone cannot restore the file."
+        ),
+        example="The band still appears as The Alders. Its sort name is Alders, The.",
     ),
     "approved_credit_spelling": SettingDetails(
         decides=(

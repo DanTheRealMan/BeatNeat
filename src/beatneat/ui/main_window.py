@@ -723,6 +723,9 @@ class MainWindow(QMainWindow):
                     self.job_thread("scan") is not None or self._cover_facts_writes_running()
                 ),
             )
+            form.add_folder.clicked.connect(
+                lambda: self.home_workspace.next_step_requested.emit("add_folder")
+            )
             self.register_tool_job(form.job.job)
             self._changed_files_form = form
             self._changed_files_page = ToolFormPage(

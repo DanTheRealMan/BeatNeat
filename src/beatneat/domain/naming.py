@@ -15,7 +15,11 @@ from typing import Final, Literal
 
 from beatneat.audio.media import SUPPORTED_MEDIA_SUFFIXES
 from beatneat.domain.naming_parts import (
+    EDITION_LIMIT,
     OLDER_PARTS,
+    PRIMARY_TYPES,
+    RELEASE_PARTS,
+    SPECIAL_TYPES,
     AlbumParts,
     Component,
     NamingPattern,
@@ -513,7 +517,9 @@ def validate_naming_template(template: str) -> None:
         track_number=1,
         track_total=1,
         artist="Artist",
-        album_parts=AlbumParts(year="2001", genre="Genre", first_letter="A"),
+        album_parts=AlbumParts(
+            year="2001", genre="Genre", first_letter="A", edition="Remaster", release_type="Live"
+        ),
     )
     render_relative_mp3_path(template, sample)
     if not parse_naming_pattern(template).plain:
@@ -797,6 +803,10 @@ def _part_values(
     missing = {
         name for name in ("year", "genre", "track", "disc", "first_letter") if not values[name]
     }
+    if parts.edition:
+        values["edition"] = _sanitize_segment(parts.edition)
+    if parts.release_type:
+        values["release_type"] = _sanitize_segment(parts.release_type)
     missing.update(
         name
         for name, value in (
@@ -917,6 +927,8 @@ def folder_values(
     return AlbumParts(
         year=parts.year if "year" in fields else None,
         genre=parts.genre if "genre" in fields else None,
+        edition=parts.edition if "edition" in fields else None,
+        release_type=parts.release_type if "release_type" in fields else None,
         first_letter=parts.first_letter if "first_letter" in fields else None,
     )
 
@@ -1039,7 +1051,9 @@ def album_parts_of_folder(
     * a year an album can have come out in;
     * the first letter of the song's album artist, or one of ``letters``;
     * one of ``genres`` (those of the album's songs), or a genre BeatNeat knows
-      (``known_genres``: ``genre_folder_key`` of each).
+      (``known_genres``: ``genre_folder_key`` of each);
+    * a complete edition or type in its place in this pattern, even after the
+      approval that originally supplied it has changed.
 
     The folder has to be the very one the pattern gives: at full length, as today's limits shorten
     it, or the one 0.9.1 gave this song without the new parts. A name that only begins like it is
@@ -1073,8 +1087,88 @@ def album_parts_of_folder(
             AlbumParts(year, genre, letter) for letter in shown for year in years for genre in named
         ]
         parts = _read(pattern, metadata, base, values, known_genres, limits)
+        if parts is None and fields & RELEASE_PARTS:
+            parts = _labelled_folder(pattern, metadata, base, values, known_genres, limits)
         if parts is not None:
             return replace(parts, disc_folder=disc_folder, folder=base)
+    return None
+
+
+_EDITION: Final = "\ue001"
+_KIND: Final = "\ue002"
+_KINDS: Final = "|".join((*PRIMARY_TYPES, *SPECIAL_TYPES)).lower()
+
+
+@lru_cache(maxsize=4096)
+def _label_expression(marked: str) -> re.Pattern[str]:
+    """Match only the optional fields in the rendered pattern, including repeated fields."""
+
+    fields = {
+        _EDITION: ("edition", rf"[^/]{{1,{EDITION_LIMIT}}}"),
+        _KIND: ("release_type", _KINDS),
+        _MARK: ("genre", "[^/]+?"),
+    }
+    seen = set()
+    pieces = []
+    for item in re.split(f"([{_EDITION}{_KIND}{_MARK}])", marked):
+        if item not in fields:
+            pieces.append(re.escape(item))
+            continue
+        name, choices = fields[item]
+        pieces.append(f"(?P={name})" if name in seen else f"(?P<{name}>{choices})")
+        seen.add(name)
+    return re.compile("".join(pieces))
+
+
+def _labelled_folder(
+    pattern: NamingPattern,
+    metadata: NamingMetadata,
+    base: tuple[str, ...],
+    values: list[AlbumParts],
+    known: frozenset[str],
+    limits: FilenameLimits,
+) -> AlbumParts | None:
+    """Read the old spelling in at most three tries per ordinary folder pattern.
+
+    Always render the result again. A literal title, a shorter path or a marker
+    in the input must never turn an unrelated directory into this album.
+    """
+
+    wanted = folder_key(base)
+    original = unicodedata.normalize("NFC", "/".join(base))
+    if any(mark in wanted for mark in (_EDITION, _KIND, _MARK)):
+        return None
+    # Read the older parts first. Otherwise "(1972) (UK)" can be read as
+    # one edition "1972) (UK", losing a retained year on the next Rename.
+    for parts in sorted(values, key=lambda p: (p.year is None, p.genre is None)):
+        for edition, kind in ((_EDITION, _KIND), (None, _KIND), (_EDITION, None)):
+            if (edition and "edition" not in pattern.folder_fields) or (
+                kind and "release_type" not in pattern.folder_fields
+            ):
+                continue
+            probe = replace(parts, edition=edition, release_type=kind)
+            levels = _levels(pattern, replace(metadata, album_parts=probe))
+            if len(levels.all) != len(base):
+                continue
+            marked = folder_key(_shown(levels.all, levels.values))
+            if (edition and edition not in marked) or (kind and kind not in marked):
+                continue
+            match = _label_expression(marked).fullmatch(wanted)
+            if match is None:
+                continue
+            fields = {key: original[slice(*match.span(key))] for key in match.groupdict()}
+            if "genre" in fields and not _is_genre(match["genre"], known):
+                continue
+            if "edition" in fields and not fields["edition"].strip(" ._"):
+                continue
+            found = replace(
+                parts,
+                edition=fields.get("edition"),
+                release_type=fields.get("release_type"),
+                genre=fields.get("genre", parts.genre),
+            )
+            if _read(pattern, metadata, base, [found], known, limits) is not None:
+                return found
     return None
 
 
@@ -1173,7 +1267,7 @@ def _alike(value: str) -> str:
     return name_key(unicodedata.normalize("NFC", value).translate(_APOSTROPHE_STYLES))
 
 
-_ALBUM_VALUES: Final = ("year", "genre", "first_letter")
+_ALBUM_VALUES: Final = ("year", "genre", "first_letter", "edition", "release_type")
 _MARK: Final = "\ue000"
 _FOLDER_YEARS: Final = re.compile(r"(?<!\d)([12]\d{3})(?!\d)")
 DISC_FOLDER: Final = re.compile(r"(?:cd|disc|disk)[ _-]?\d{1,2}$", re.IGNORECASE)

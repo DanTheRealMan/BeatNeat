@@ -52,6 +52,8 @@ def _known_reasons() -> dict[str, Callable[[], str]]:
             add(
                 words.NAMEERROR_OPTIONAL, legacy=False, part=part.field, insert=part.insert, **signs
             )
+        if part.name in {"edition", "release_type"}:
+            add(words.NAMEERROR_FOLDER_ONLY, part=part.field, slash="/")
         if part.file_name_only or part.name == "disc_track":
             add(words.NAMEERROR_FILE_ONLY, part=part.field, slash="/")
     return reasons

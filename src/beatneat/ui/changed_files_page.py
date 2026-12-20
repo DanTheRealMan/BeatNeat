@@ -42,7 +42,7 @@ from beatneat.application.comparison_export import save_list
 from beatneat.automation.changed_files import FINDINGS, OPERATION, SAVES, SOURCES, SPEEDS
 from beatneat.messages import display_date, display_number
 from beatneat.ui import review_messages as w
-from beatneat.ui.action_icons import state_glyph_pixmap
+from beatneat.ui.action_icons import set_action_icon, state_glyph_pixmap
 from beatneat.ui.home_decisions import duration_text
 from beatneat.ui.operation_run_job import OperationRunJob, ServerFactory
 from beatneat.ui.service_task import TaskRunner
@@ -208,9 +208,20 @@ class ChangedFilesPage(QWidget):
         self.intro = _label(w.CHANGED_ABOUT())
         body.addWidget(self.intro)
         self._choices(body)
+        summary = QHBoxLayout()
         self.totals = _label(w.CHANGED_READING(), "bodyStrong")
+        summary.addWidget(self.totals)
+        self.add_folder = QPushButton(w.HOME_ADD())
+        self.add_folder.setProperty("kind", "primary")
+        self.add_folder.setProperty("actionIcon", "folder_add")
+        set_action_icon(self.add_folder, "folder_add")
+        self.add_folder.setAccessibleName(w.HOME_STEP_NAME(button=w.HOME_ADD()))
+        self.add_folder.setMinimumHeight(28)
+        self.add_folder.hide()
+        summary.addWidget(self.add_folder)
+        summary.addStretch()
+        body.addLayout(summary)
         self.coverage = _label()
-        body.addWidget(self.totals)
         body.addWidget(self.coverage)
         self.prior = _label(w.CHANGED_PRIOR(), "caption")
         body.addWidget(self.prior)
@@ -567,6 +578,8 @@ class ChangedFilesPage(QWidget):
         if not self._closed:
             self._loading = False
             self._preview = {}
+            self.add_folder.hide()
+            self.totals.clear()
             self.status.setText(message)
             self._update()
 
@@ -580,6 +593,14 @@ class ChangedFilesPage(QWidget):
         _primary(self.compare, not first)
         self.compare.setToolTip(w.CHANGED_WHY_DISABLED() if first else w.CHANGED_COMPARE_TIP())
         self.intro.setText(w.CHANGED_FIRST() if first else w.CHANGED_ABOUT())
+        self.folder.setToolTip(self.folder.currentData() or w.NAV_LIBRARY())
+        empty = not values["total"] and self.folder.currentData() is None
+        self.add_folder.setVisible(empty)
+        self.totals.setWordWrap(not empty)
+        if empty:
+            self.totals.setText(w.CHANGED_ADD_FOLDER())
+            self.coverage.hide()
+            return
         rate = SPEEDS[self.speed.currentData()]
         estimate = duration_text(values["bytes"] / rate) if rate else w.CHANGED_ESTIMATE()
         self.totals.setText(
@@ -595,7 +616,6 @@ class ChangedFilesPage(QWidget):
             parts.append(w.CHANGED_NOT_REMEMBERED(files=w.CHANGED_FILES(n=values["uncovered"])))
         self.coverage.setText(" ".join(parts))
         self.coverage.setVisible(bool(parts))
-        self.folder.setToolTip(self.folder.currentData() or w.NAV_LIBRARY())
 
     def _selected(self) -> dict[str, Any]:
         index = self.table.currentIndex().row()

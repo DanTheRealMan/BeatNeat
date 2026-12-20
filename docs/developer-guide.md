@@ -162,10 +162,10 @@ Then:
 | Package version | `0.9.0` | `pyproject.toml`, `src/beatneat/__init__.py` |
 | Python | `>=3.12`; CI and releases use 3.12.10 | `pyproject.toml`, `.github/workflows/ci.yml` |
 | Package manager | uv 0.12.1 with the committed `uv.lock` | `.github/workflows/ci.yml` |
-| Schema head | `0191_file_comparisons` (159 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v110` | `application/settings_profile.PROFILE_SCHEMA` |
+| Schema head | `0192_lyric_exports` (160 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v111` | `application/settings_profile.PROFILE_SCHEMA` |
 | Deep Research resolver | `42-identification-fixes` | `application/deep_research_service.DEEP_RESEARCH_RESOLVER_VERSION` |
-| Automation operations | 593 catalog entries | `automation/service._CAPABILITIES` |
+| Automation operations | 603 catalog entries | `automation/service._CAPABILITIES` |
 | Minimum SQLite | 3.37.2 | `db/sqlite_library.MINIMUM_SQLITE_VERSION` |
 
 Query Git and GitHub for the current commit, tree, CI runs, tags, releases and issues; do not infer
@@ -449,6 +449,44 @@ source SHA-256, decoder identity and peak mode. A cache miss decodes the selecte
 
 ### A metadata Apply
 
+**Disc titles.** `application/disc_titles.py` matches an approved release, recording and
+explicit final track position to an unexpired MusicBrainz track list. The final album must
+match both the approval and the album that research derives from that saved release.
+Apply and the finished-song check use the same title source, edition suffix rules and
+punctuation policy as research. This also checks manual approvals that kept the release IDs.
+
+With `fill_missing_disc_titles` enabled, an explicit Identify or Deep Research request
+can refresh the saved page for the leading multidisc release if it lacks medium title keys.
+A stored null title means no title was supplied. The worker marks each selected song with
+`manual_research`. Automatic processing, Full Auto and Apply never request this refresh.
+If the page size changed, the saved release position selects one page on the current
+service. A reply that omits the release leaves the old track list intact.
+The finished-song planner checks readability before reporting an existing disc title.
+The manifest binds `managed_values.disc_title` to the exact title and release ID or a skip
+reason. A change needs confirmation even in immediate mode. Skips add no prompt.
+Activity lists the title for a write with a complete tag before-state. Full Auto only changes
+the title during another tag write. Its dry run uses the same planner. The backup estimate
+excludes refused files and playlist or media-server holds. A cue sheet restricts moves only.
+
+The staged writer checks saved and opaque fields before adding a title. It reads the native
+field again before promotion. ID3v2.3 uses `TXXX:DISCSUBTITLE` and ID3v2.4 uses `TSST`.
+Both count as occupied in either version. An MPEG stream with no ID3v2 tag gets the
+ordinary new tag version. An APEv2 title on the same stream also counts as occupied.
+Both additions and removals keep the existing version. Other writes keep their normal version policy.
+Vorbis comments and APEv2 use `DISCSUBTITLE`.
+MP4 uses `----:com.apple.iTunes:DISCSUBTITLE`. Other formats and ID3 versions are
+unsupported. Ordinary Apply backup, capacity and Undo rules govern the write.
+
+**Changing credits or discs.** With the corresponding option on, Apply compares each
+artist role with the source tag and its MusicBrainz ID. An unchanged ID needs evidence
+from the approved credit. Matching IDs, equivalent spellings
+and a sort name already made from the new name's words protect that field. A disc title
+belongs to its disc number and album. The folded album title or the release ID can
+establish the same album. A different disc number always means a different disc.
+The optional `previous` value in each plan binds a single native field to the preview.
+The writers check it before the change and verify the replacement or removal afterwards.
+Fill has no authority to retire fields. It still requires an empty slot.
+
 Review's desktop and automation planners pass the manifest's source identity to
 `application/review_recording.py` before choosing the tags and path. Matching size and
 modification time cost no extra file read unless an outside edit still needs checking.
@@ -601,6 +639,15 @@ into the verified Apply plan. The raw spreadsheet stays outside the operation-ru
 - SQLite runs in WAL mode. Diagnostics open an immutable read-only URI when no live WAL exists, and
   otherwise copy a stable database/WAL pair into a temporary folder and open that snapshot
   read-only.
+- Before enabling WAL, the first connection checks for a single Alembic revision with a
+  four-digit number above the packaged head. Only a well-formed later revision gets the
+  [Going back](beatneat-upgrade.md#going-back) message. Missing, malformed or ambiguous
+  revisions and damaged databases keep their existing checks. Diagnostics still report failure.
+- A server that refuses a newer library opens no listener. It leaves only `kind`, `stored`
+  and `packaged` (the reason and two schema numbers) in `library-refusal-<port>.json` in
+  the user's BeatNeat status cache. The next server start clears it. The status icon and
+  browser Review launcher use it only for display, for up to 15 minutes. Missing, stale,
+  malformed or mismatched notices leave the usual unavailable message in place.
 - `AppPaths.from_base(temp_root)` creates isolated `data`, `cache` and `logs` folders beneath an
   owned temporary root for tests. Manual writable acceptance testing uses the guarded `seed-uat`
   and `launch-uat` commands (see [`testing-ci-release.md`](testing-ci-release.md)), never normal
@@ -713,8 +760,10 @@ callers. It returns 410 and names its replacement, `analytics.genres.owned_playe
 2. **Behavior.** Put the logic in an application service or a new `automation/*_operations.py`
    module, with a thin `AutomationService` method that imports it lazily.
 3. **Dispatch.** Add the handler to the `handlers` mapping of `AutomationService.invoke`.
-4. **Long runs.** Give a long-running operation a `RunSpec` in `automation/runs.py` (its hooks,
-   where it may stop and how it resumes).
+4. **Long runs.** Add a `RunSpec` to `RUN_SPECS` in `automation/runs.py` with the hooks,
+   stopping points and resume behavior. Register the same operation ID in `RUN_KINDS` in
+   `application/run_names.py`. Give it a plain name, a counting unit and an icon. Match
+   `writes` to the catalog's `mutates_media`. Run `tests/unit/application/test_v0859_home_runs.py`.
 5. **HTTP.** Add a request model and a route in `automation/api.py` that calls `service.invoke`.
    The route path follows the convention `/v1/` + the operation path with `-` for `_`; otherwise
    add it to `interface_map.ROUTE_OPERATIONS`. Preview routes have their own request models
@@ -782,7 +831,9 @@ callers. It returns 410 and names its replacement, `analytics.genres.owned_playe
 3. Keep SQL within SQLite 3.37.2 (see [Database and migration
    policy](#database-and-migration-policy)).
 4. Cover a fresh install, an upgrade from the previous head with data, a downgrade and a
-   re-upgrade. A migration test module joins `_REAL_MIGRATION_MODULES` in `tests/conftest.py`.
+   re-upgrade. Add the migration test filename to `_REAL_MIGRATION_MODULES` in
+   `tests/conftest.py` to exercise the packaged Alembic chain. Run
+   `tests/unit/test_database_template_policy.py` to check the list.
    A downgrade that refuses while data would be lost puts its check in a module-level
    `refuse_downgrade(bind)` and calls it first in `downgrade()`. The migrations' `env.py` runs
    every such check of a downgrade before its first step. SQLite runs the steps' DDL outside a
@@ -1531,8 +1582,8 @@ original XML, and accepting the confirmation submits the same single-use preview
 
 ### Migrations
 
-The schema has 159 additive Alembic revisions, `0001_phase_1_foundation` to
-`0191_file_comparisons`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
+The schema has 160 additive Alembic revisions, `0001_phase_1_foundation` to
+`0192_lyric_exports`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
 0141 to 0149, 0151 to 0159, 0162 to 0164 and 0166 to 0169. The revisions
 reserved as 0123 to 0126 shipped as 0130 to 0133 in 0.8.60. The plugins kept their number
 0140 after 0.8.62's 0136 and 0137. The 0.8.63 media server
@@ -1687,6 +1738,7 @@ of the journals, guards and indexes.
 | `0189_folder_rest_events` | Records the other files of an album, such as scans and logs, that move along when all its songs get one new folder, and their Undo. Append-only. Downgrade requires an empty journal. |
 | `0190_m3u_previews` | Stores the latest M3U preview for one hour. A downgrade discards previews and preserves playlist change receipts. |
 | `0191_file_comparisons` | One remembered whole file or audio signature and the latest comparison per track. Downgrade requires an empty table. |
+| `0192_lyric_exports` | The exact copy of each local lyrics export, its stage, path through Rename, recovery decision and Undo. Downgrade requires an empty journal. |
 
 JRiver treats a journal head at an entry backup or an entry outcome as an interrupted send.
 Continue reconciles the saved key, mapped file and values with the original backup and intended
@@ -1821,6 +1873,7 @@ Versions 52 to 82 can still carry the old worker count. Import keeps this machin
 | v105 | `V0862_PROFILE_FIELDS`, the union of `V0862_BROWSER_REVIEW_PROFILE_FIELDS` (0), `V0862_JOB_CONTROLS_PROFILE_FIELDS` (1), `V0862_PLUGINS_PROFILE_FIELDS` (4), `V0862_MATROSKA_TAGS_PROFILE_FIELDS` (1) and `V0862_MKA_RENAME_PROFILE_FIELDS` (1); `V0862_MACHINE_LOCAL_FIELDS` (19, machine-local: `V0862_BROWSER_REVIEW_MACHINE_LOCAL_FIELDS` 12 and `V0862_PLUGINS_MACHINE_LOCAL_FIELDS` 7) | What closing the window does to a server job it started or continued: `server_job_on_window_close`; the plugins' proposal limits, removal choice and Deep Research choice: `plugin_proposals_per_run`, `plugin_proposals_per_day`, `plugin_removal_proposals`, `plugin_evidence_in_deep_research`; Matroska and WebM: `matroska_ffmpeg_names`, `matroska_rename_to_mka`. Review in a browser and Apply from browser Review add no portable setting; their twelve settings and whether plugins may run, their folder, developer mode, automation installs and each batch's time, memory and processor share stay on this computer, so a profile never turns the browser or plugins on. A v104 or older profile imports without the 0.8.62 fields and the receiving computer keeps its own values. |
 | v106 | `V0863_PROFILE_FIELDS`, the union of `V0863_MEDIA_SERVERS_PROFILE_FIELDS` (10), `V0863_GENRES_PROFILE_FIELDS` (5) and `V0863_LAYER_II_APPLY_PROFILE_FIELDS` (1); `V0863_MEDIA_SERVER_MACHINE_LOCAL_FIELDS` (3, machine-local) | JRiver Media Center's and Kodi's behaviour choices: `jriver_update_mode`, `jriver_moved_files`, `media_server_history_copy`, `media_server_request_pace`, `kodi_update_mode`, `kodi_scan_old_folders`, `kodi_carry_history`, `kodi_rating_field`, `kodi_clean` and `kodi_refresh_covers`; how the Genre explorer counts: `genres_over_time_year`, `genres_over_time_counting`, `genres_over_time_other`, `genres_over_time_artist_names` and `genres_over_time_plays`; whether Apply converts an approved MPEG Layer II file under .mp3 first: `approved_layer_ii_handling`. The JRiver connection (`media_server_jriver`), the Kodi devices (`media_server_kodi`) and the trusted certificates (`media_server_trusted_certificates`) stay on this computer. A v105 or older profile imports without the 0.8.63 fields and the receiving computer keeps its own values. |
 | v110 | `V0920_PROFILE_FIELDS` (1) | `move_folder_rest`: an album's other files move along. `naming_template` may hold parts that 0.9.1 does not know, such as `{year}`, so 0.9.1 refuses the profile. A v109 profile lacks the setting. |
+| v111 | `V0940_PROFILE_FIELDS` (4) | `fill_missing_disc_titles` and `fill_missing_sort_names` control release fields. `review_garbled_letters` enables letter repairs in Review. `local_lyrics_enabled` allows offline lyric copies. Profiles through v110 preserve all four local choices. |
 | v109 | `V0910_PROFILE_FIELDS`, the union of `V0910_AUDIO_TRIM_PROFILE_FIELDS` (3) | What Trim song starts and ends looks for: `audio_trim_silence_seconds`, `audio_trim_keep_seconds` and `audio_trim_silence_level_db`. A v108 or older profile imports without them and the receiving computer keeps its own values. |
 | v108 | `V0865_PLEX_FOLLOWUP_PROFILE_FIELDS` (1) | `plex_nightly_followup` controls the overnight Plex check. A v107 profile preserves the receiving computer's setting. |
 | v107 | `V0864_PROFILE_FIELDS`, the union of `V0864_OVERNIGHT_MEASURE_PROFILE_FIELDS` (5), `V0864_PLAYLIST_CHECK_PROFILE_FIELDS` (1) `V0864_JRIVER_PROFILE_FIELDS` (3) and `V0864_PLEX_PLAYS_PROFILE_FIELDS` (1); `V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS` (1, machine-local) | Measuring mood, tempo and key overnight: `overnight_measure`, `overnight_measure_start`, `overnight_measure_end`, `overnight_measure_tempo_key` and `overnight_measure_mood`; when the playlist index checks the whole library: `playlist_index_check_mode`; what JRiver gets when Duplicates removes a copy: `jriver_history_to_carry`, `jriver_own_fields` and `jriver_old_entries`; how often Plex's whole play history is read again on its own: `plex_plays_read_all_again`. Whose Plex plays count (`genres_over_time_plays_account`) stays on this computer. A v106 or older profile imports without the 0.8.64 fields and the receiving computer keeps its own values. |
@@ -1834,6 +1887,42 @@ its `preserved_on_import` may lack all of them (`_PRE_V0837_MACHINE_LOCAL_FIELDS
 is accepted as `preserved_on_import` for every schema.
 
 </details>
+
+### Fix garbled letters
+
+`domain/garbled_letters.py` reverses one mistaken reading of UTF-8 and requires a unique
+round trip. `application/letter_repair.py` compares the proposed fields with the original
+MusicBrainz recording or release facts for the song's current fingerprint and run. Only
+the proposal's own release can supply a missing album artist. The title and album follow
+`research_punctuation` after proof. A scan can trim the final nonbreaking space of a misread “à”.
+Preview and confirmation require it in the actual tag. Rejects,
+holds, field policies and Keep choices still apply. This operation makes no provider request.
+
+With `review_garbled_letters` enabled, Review computes `issue:letters` from saved facts on
+a worker. A completed count stays visible through concurrent saves. The desktop retries
+after a pause and the browser respects its existing 120-second rebuild interval. The
+filter restricts every result to proven changes even alongside a second issue.
+`review.letters.preview` takes up to 256 songs, each with an inventory ID, path, candidate ID
+and optional Keep list. It accepts no replacement text. `review.letters.execute` takes the
+confirmation and optional one-based row numbers. Omitting a change narrows the patch while
+preserving its source identity and decision ID. Rechecking every original decision in the
+same write transaction prevents even disjoint selections from spending a preview twice.
+The Tag editor transaction checks evidence and patch before binding the execution snapshots.
+It keeps verified originals for `review.undo` or `review.bulk_undo`. The manifest's optional
+`letter_run_id` lets projection retain the matching open Review run, research and fingerprint
+through the verified repair, recovery and Undo. Ordinary Tag editor writes still invalidate
+identification. An older ID3v1 tag stays untouched and the preview discloses it.
+
+When another program holds a song open, the preview or repair names the song. Windows
+can return access denied for a shared file during replacement. The message distinguishes
+a read-only song and leaves room for a permissions problem when a lock is uncertain.
+A batch still reports which changes it put back. The original system error stays in
+the transaction details.
+
+The desktop uses the long server preview timeout and a tracked, non-resumable execution
+with progress. A changed song returns `letter_repair_changed` and its inventory ID (HTTP 409
+on a direct call). The user must confirm the refreshed preview again. Full Auto never
+runs this repair.
 
 ### Tags from names
 

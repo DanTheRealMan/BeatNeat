@@ -91,6 +91,7 @@ from beatneat.ui.review_items import (
     skipped_with_approved_text,
 )
 from beatneat.ui.review_labels import displayed_facets
+from beatneat.ui.review_letter_filter import LetterFilter
 from beatneat.ui.review_proposal_rows import ReviewProposalRows
 from beatneat.ui.review_queue_index import (
     CELL_KEYS,
@@ -380,6 +381,8 @@ class _ReviewFilter:
     skipped: frozenset[str] = frozenset()
     held: frozenset[int] = frozenset()
     threshold: int = 85
+    letters: int = 0
+    letter_index: int | None = None
     # The rows that stay listed until the view changes (their path keys): the selected rows a
     # refresh found, so a proposal decided in To decide stays where it was until you change the
     # state, a filter or the search.
@@ -426,6 +429,7 @@ def _review_dynamic(
     return ReviewDynamic(
         threshold_percent=spec.threshold,
         held=held,
+        letters=spec.letters if spec.letter_index == id(index) else 0,
         skipped=skipped,
         search=None if search is None else bits_at(search, rows),
     )
@@ -455,7 +459,7 @@ def _filter_review_rows(
         return _with_sticky(
             index,
             sources_of(query_bits(facets, ReviewQuery(state, spec.facets, terms), dynamic)),
-            spec.sticky,
+            frozenset() if "issue:letters" in spec.facets else spec.sticky,
         )
     if previous_matches is None:
         candidates: list[int] | range = range(len(index.items))
@@ -798,6 +802,8 @@ class ReviewQueueController(WindowController):
         self._running_read_settings: UserSettings | None = None
         self._published_queue_read: ReviewQueueLoad | None = None
         self._review_read_observer = ReviewReadObserver()
+        self._letter_filter = LetterFilter(self)
+        self._letter_filter.changed.connect(self._on_letter_filter_read)
         # 0.7.80: the actions' refreshes waiting for the next current read, and whether the rows
         # shown predate the last change (Review's decisions and writes wait until they do not).
         self._review_reload_requests: list[ReviewReloadRequest] = []
@@ -880,6 +886,7 @@ class ReviewQueueController(WindowController):
         self._review_reload_requests.clear()
         self._published_queue_read = None
         self._review_sort_wanted = None
+        self._letter_filter.close()
         self._review_read_observer.close()
         for runner in (
             self._review_queue_runner,
@@ -957,6 +964,8 @@ class ReviewQueueController(WindowController):
         """Filter by these rail entries (AND across groups, OR within one)."""
 
         self._facet_filters = valid_facets(keys)
+        if not self._window._user_settings.review_garbled_letters:
+            self._facet_filters -= {"issue:letters"}
         page = self._window.review_page
         page.review_filters_rail.set_active(self._facet_filters)
         page.review_filter_chip_row.set_filters(displayed_facets(self._facet_filters))
@@ -986,6 +995,15 @@ class ReviewQueueController(WindowController):
             facets=self._facet_filters,
             skipped=frozenset(self._skipped),
             held=self._list_facts.held,
+            letter_index=id(self._index) if "issue:letters" in self._facet_filters else None,
+            letters=(
+                self._letter_filter.bits(
+                    self._index, self._review_queue_generation, self._window._user_settings
+                )
+                or 0
+            )
+            if "issue:letters" in self._facet_filters
+            else 0,
             threshold=self.confidence_threshold_percent(),
             sticky=frozenset(self._sticky_keys),
         )
@@ -1096,9 +1114,16 @@ class ReviewQueueController(WindowController):
         spec = self._review_filter_spec()
         facets = self._facets_for(index)
         dynamic = _review_dynamic(index, spec, self._search_sources_for(index, spec.terms))
+        dynamic = replace(
+            dynamic,
+            letters=self._letter_filter.bits(
+                index, self._review_queue_generation, self._window._user_settings
+            )
+            or 0,
+        )
         counts = counts_for(facets, ReviewQuery(spec.state, spec.facets, spec.terms), dynamic)
         counts["state:kept"] = self._list_facts.kept
-        whole = ReviewDynamic(spec.threshold, dynamic.held, dynamic.skipped, None)
+        whole = replace(dynamic, search=None)
         return counts, totals_for(facets, whole)
 
     def _show_rail_counts(self) -> None:
@@ -1106,9 +1131,46 @@ class ReviewQueueController(WindowController):
         rail = getattr(page, "review_filters_rail", None)
         if rail is None:
             return
+        settings = self._window._user_settings
+        index = self.review_queue_index()
+        self._letter_filter.request(
+            index,
+            self._review_queue_generation,
+            settings,
+            self._window._session_factory,
+            self._review_read_observer,
+        )
+        if not settings.review_garbled_letters and "issue:letters" in self._facet_filters:
+            self._facet_filters -= {"issue:letters"}
+            rail.set_active(self._facet_filters)
+            page.review_filter_chip_row.set_filters(displayed_facets(self._facet_filters))
+            self._review_filter_typing.start()
         counts, totals = self._rail_counts()
         rail.set_counts(counts, totals)
+        rail.set_letter_count(
+            settings.review_garbled_letters,
+            self._letter_filter.bits(index, self._review_queue_generation, settings),
+            failed=self._letter_filter.failed,
+        )
         self._window.review_workspace.filter_chips.set_counts(counts)
+
+    def refresh_letter_filter(self) -> None:
+        """A saved preference can change the proof without changing the queue itself."""
+
+        if self._index is None or self._showing_opening_page:
+            return
+        self._show_rail_counts()
+        if "issue:letters" in self._facet_filters:
+            self.show_review_filter_change()
+
+    @Slot()
+    def _on_letter_filter_read(self) -> None:
+        if self._showing_opening_page:
+            return
+        if "issue:letters" in self._facet_filters and self._review_draw_request is None:
+            self.show_review_queue(self._window._review_items)
+        else:
+            self._show_rail_counts()
 
     def _show_progress(self) -> None:
         workspace = self._window.review_workspace

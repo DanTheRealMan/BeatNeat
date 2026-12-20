@@ -101,6 +101,7 @@ _FIELDS = {
     "date": msg.ACTIVITY_TRACK_DATE,
     "genre": msg.FIELD_GENRE,
     "composer": msg.FIELD_COMPOSER,
+    "disc_title": msg.FIELD_WRITTEN_DISC_TITLE,
 }
 
 
@@ -192,6 +193,11 @@ def _decision(entry: ActivityEntry, decision: DecisionDescription) -> tuple[str,
 
 
 def _write(entry: ActivityEntry, write: WriteDescription) -> tuple[str, str]:
+    if write.release_fill:
+        detail = msg.FILL_TITLE()
+        if write.already_back:
+            detail += " · " + msg.ACTIVITY_GROUP_BACK(n=write.already_back)
+        return msg.FILL_HISTORY(n=entry.count), detail
     change = entry.change
     if change is None:
         return entry.title, entry.detail
@@ -219,7 +225,7 @@ def _write(entry: ActivityEntry, write: WriteDescription) -> tuple[str, str]:
         if undo:
             parts.append(msg.ACTIVITY_WRITE_RESTORED())
         else:
-            tagged = msg.ACTIVITY_WRITE_TAGGED(n=change.count)
+            tagged = msg.ACTIVITY_WRITE_TAGGED(n=entry.count)
             if write.moved:
                 tagged += ", " + msg.ACTIVITY_WRITE_MOVED(n=write.moved)
             parts.extend([tagged, msg.ACTIVITY_WRITE_VERIFIED()])
@@ -236,7 +242,7 @@ def _write(entry: ActivityEntry, write: WriteDescription) -> tuple[str, str]:
             "library_removal": msg.ACTIVITY_WRITE_REMOVAL,
         }
         parts.append(action[category]())
-    if change.undone:
+    if change.undone and not (entry.chunks and write.already_back):
         parts.append(msg.HOME_LATER_UNDONE())
     if entry.chunks:
         parts.append(msg.ACTIVITY_WRITE_CHUNKS(n=len(entry.chunks)))

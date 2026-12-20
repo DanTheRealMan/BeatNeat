@@ -204,45 +204,68 @@ def test_a_stopped_read_keeps_what_it_stored_and_resumes_by_selecting_again(
     assert service.invoke("library.cover_facts.read", {})["stored"] == rest
 
 
-def test_a_held_read_waits_and_a_write_holds_it_back(library: Any) -> None:
+def test_a_held_read_waits_and_a_write_holds_it_back(
+    library: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     service, _music, _files = library
     selection = select_targets(service.session_factory)
     writes = threading.Event()
     writes.set()
+    holding = threading.Event()
     gate = threading.Event()
-    progress: list[str] = []
+    waiting = threading.Event()
+    polling = threading.Event()
+    timed_out = threading.Event()
 
     def hold() -> bool:
-        gate.wait(5)
-        return True
+        holding.set()
+        return gate.wait(timeout=30)
+
+    def progress(done: int, total: int, text: str) -> None:
+        if "Waiting for a write" in text:
+            waiting.set()
+
+    def writes_running() -> bool:
+        active = writes.is_set()
+        if waiting.is_set():
+            # The wait timer starts after progress returns. Let the reader observe
+            # one active poll so even a coarse clock records time spent waiting.
+            polling.set()
+        return active
 
     def release() -> None:
-        time.sleep(0.2)
+        if not holding.wait(timeout=30):
+            timed_out.set()
+            return
         gate.set()
-        time.sleep(0.2)
+        # Opening the gate does not mean the reader has seen the write yet.
+        if not polling.wait(timeout=30):
+            timed_out.set()
+            return
         writes.clear()
 
+    # The result reports elapsed time rounded to tenths of a second.
+    monkeypatch.setattr(cover_facts_runs, "WRITE_WAIT_POLL_SECONDS", 0.1)
     worker = threading.Thread(target=release)
     worker.start()
-    original = cover_facts_runs.WRITE_WAIT_POLL_SECONDS
-    cover_facts_runs.WRITE_WAIT_POLL_SECONDS = 0.05
     try:
         result = read_targets(
             service.session_factory,
             selection.targets,
             workers=2,
             controls=ReadControls(
+                is_cancelled=timed_out.is_set,
                 hold=hold,
-                writes_running=writes.is_set,
-                progress=lambda done, total, text: progress.append(text),
+                writes_running=writes_running,
+                progress=progress,
             ),
         )
     finally:
-        cover_facts_runs.WRITE_WAIT_POLL_SECONDS = original
         worker.join()
+    assert not timed_out.is_set()
     assert result["status"] == "completed" and result["stored"] == 4
     assert result["write_waits"] == 1 and result["write_wait_seconds"] > 0
-    assert any("Waiting for a write" in text for text in progress)
+    assert waiting.is_set()
     # A hold that says stop ends the read before it reads anything.
     stopped = read_targets(
         service.session_factory,

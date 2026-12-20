@@ -29,6 +29,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit
 
 from beatneat.config import UserSettings
 from beatneat.domain.tag_editor import MAX_CUSTOM_FIELDS
+from beatneat.ui import review_messages as words
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
 from beatneat.ui.wrapping_check_box import WrappingCheckBox
 
@@ -337,6 +338,9 @@ class ReviewerValuesSettingsGroup:
             "run first: no research and no provider request, bound to the file exactly as "
             "scanned. Off: identify or research the track first."
         )
+        self.letters = WrappingCheckBox(words.LETTERS_SETTING())
+        self.letters.setObjectName("reviewGarbledLettersCheckBox")
+        self.letters.setAccessibleName(self.letters.text())
         self.import_blank_cells = QComboBox()
         self.import_blank_cells.setObjectName("tagImportBlankCellsComboBox")
         self.import_blank_cells.setAccessibleName("Blank cells in CSV tag imports")
@@ -349,10 +353,12 @@ class ReviewerValuesSettingsGroup:
 
     def add_rows(self, form: QFormLayout) -> None:
         form.addRow("Approve values without research", self.without_research)
+        form.addRow("Garbled letters", self.letters)
         form.addRow("Blank cells", self.import_blank_cells)
 
     def set_values(self, settings: UserSettings) -> None:
         self.without_research.setChecked(settings.approve_values_without_research)
+        self.letters.setChecked(settings.review_garbled_letters)
         self.import_blank_cells.setCurrentIndex(
             self.import_blank_cells.findData(settings.tag_import_blank_cells)
         )
@@ -360,5 +366,6 @@ class ReviewerValuesSettingsGroup:
     def values(self) -> dict[str, Any]:
         return {
             "approve_values_without_research": self.without_research.isChecked(),
+            "review_garbled_letters": self.letters.isChecked(),
             "tag_import_blank_cells": self.import_blank_cells.currentData(),
         }

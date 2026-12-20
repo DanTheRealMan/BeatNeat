@@ -662,6 +662,34 @@ DETAILS: dict[str, SettingDetails] = {
         when_to_change="Choose to request them when composer tags are missing in your files.",
         safety=_SAFE,
     ),
+    "fill_missing_disc_titles": SettingDetails(
+        decides=(
+            "For an album with several discs, Apply and Full Auto fill an empty disc title "
+            "when the saved MusicBrainz track list for the approved release names that disc. "
+            "The recording, disc and track must match. "
+            "Full Auto adds the title only when it writes other tag changes."
+        ),
+        options=(
+            on("Add a verified title to an empty disc title field."),
+            off("Leave disc titles alone."),
+        ),
+        default="Off. Portable profiles include this choice.",
+        example='Disc 2 of a box set can have the title "Night takes".',
+        interactions=(
+            "Apply uses saved research. A missing or incomplete track list leaves the field "
+            "empty. Only research you start can refresh one old page for the first choice. "
+            "This works for MP3 and MP2 with new or existing ID3v2.3 or ID3v2.4 tags, "
+            "FLAC, Ogg Vorbis, Opus, Monkey's Audio, M4A and MP4."
+        ),
+        when_to_change="Turn on to keep the names of individual discs in box sets.",
+        safety=(
+            "Changing the album or disc can remove its old title, including one you entered. "
+            "The preview shows a verified replacement or an empty field. "
+            "Older tags and conflicting titles stay. Fill only adds missing titles. "
+            "Undo needs a retained original. With Database history only, you cannot undo "
+            "this change."
+        ),
+    ),
     "classical_work_tags": SettingDetails(
         decides=(
             'Turned on, Apply shows three rows, such as "Piano Suite", "Andante" and movement '

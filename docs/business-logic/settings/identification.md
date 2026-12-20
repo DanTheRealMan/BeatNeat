@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Library and scanning](library.md) · Next: [Albums and releases](albums.md)
 
-How songs are recognised and which online services can help. This page explains the 116 settings of **Settings > Identification and research**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+How songs are recognised and which online services can help. This page explains the 117 settings of **Settings > Identification and research**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 116 Identification and research settings at a glance</summary>
+<summary>The 117 Identification and research settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -63,6 +63,7 @@ How songs are recognised and which online services can help. This page explains 
 | `research_lyrics_evidence` | [Identification and research → Research → Advanced → Sung words as evidence](#setting-research-lyrics-evidence) | Off | `off` · `lrclib` | Compare a local speech transcript with the candidate songs' lyrics. | yes |
 | `lyrics_lookup` | [Identification and research → Research → Advanced → Lyrics lookup](#setting-lyrics-lookup) | Off | `off` · `fill_empty` | Look up missing lyrics in LRCLIB and confirm the exact tag write in Review. | yes |
 | `lyrics_write_lrc` | [Identification and research → Research → Advanced → Synced lyrics file](#setting-lyrics-write-lrc) | Off | On · Off | Also create a reviewed .lrc file beside the track when synced lyrics are available. | yes |
+| `local_lyrics_enabled` | [Identification and research → Research → Advanced → Local lyrics](#setting-local-lyrics-enabled) | Off | On · Off | Copy lyrics between a song and a file beside it, offline. | yes |
 | `research_fingerprint_leads` | [Identification and research → Research → Advanced → Fingerprint matches opened](#setting-research-fingerprint-leads) | Every match | `all` · `first_three` | Choose how many matching recordings Deep Research opens from a fingerprint. | yes |
 | `research_tag_match_rerun` | [Identification and research → Research → Advanced → Matches that confirm the tags](#setting-research-tag-match-rerun) | Again when the album rules change | `on_rules_change` · `never` | Recheck a fingerprint match when the rules for choosing its album change. | yes |
 | `musicbrainz_recheck_age` | [Identification and research → Research → Advanced → Check matched tracks after](#setting-musicbrainz-recheck-age) | 90 days | `every_match` · `30_days` · `90_days` · `180_days` · `365_days` | How old a MusicBrainz match must be before the on-request check compares it again. | yes |
@@ -1447,6 +1448,31 @@ System status checks its version once per session and recommends an upgrade belo
 **What never changes.** Review shows the exact .lrc path and synced text. A file at that path blocks the paired write. Undo restores the previous tags and removes the created file.
 
 *Settings → Identification and research → Research → Advanced → Synced lyrics file · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-local-lyrics-enabled"></a>
+<details>
+<summary><b>Local lyrics</b> · <code>local_lyrics_enabled</code> · default: Off</summary>
+
+**What it decides.** Turn this on to save the lyrics in a song as an .lrc or .txt file, or to fill an empty lyrics tag from such a file.
+
+**Choices and their effect**
+
+- **On**: Compare both sides and confirm one copy at a time.
+- **Off**: Keep local lyrics copying off.
+
+**Default.** Off. Turn it on to use your own lyrics files.
+
+**Example.** River.mp3 gets River.lrc for timed words or River.txt for plain words.
+
+**Works with other settings.** Works offline even with Lyrics lookup and Tag editor off. A later edit leaves the other copy alone. Turning this off stops new copies. Files it wrote before still follow their songs.
+
+**When to change it.** Turn it on to take lyrics to another player or fill an empty lyrics tag.
+
+**What never changes.** Choose one version in the tag or an exact UTF-8 file. Existing words and files stay in place. BeatNeat keeps a verified backup and offers Undo.
+
+*Settings → Identification and research → Research → Advanced → Local lyrics · exported and imported with settings profiles.*
 
 </details>
 

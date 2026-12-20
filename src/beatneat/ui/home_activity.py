@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.activity_feed import (
     FORMAT_CONVERSION_JOURNAL,
+    LETTER_REPAIR,
     SETTLEMENT_PREVIEW,
     SETTLEMENT_UNDO,
     TOOL_SOURCES,
@@ -267,6 +268,8 @@ _SOURCES = {
 def _change_title(entry: ActivityEntry) -> str:
     """Render standard journal changes from their categories. Keep tool-specific titles intact."""
     change = entry.change
+    if change is not None and entry.source == LETTER_REPAIR:
+        return msg.LETTERS_UNDONE() if change.is_undo else msg.LETTERS_REPAIRED()
     if not viewing_draft() or change is None or entry.source in TOOL_SOURCES:
         return entry.title
     names = {

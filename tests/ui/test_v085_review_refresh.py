@@ -675,9 +675,12 @@ def test_evidence_meter_uses_the_proposals_displayed_confidence(qtbot: Any, tmp_
     assert meter.score() is None
 
 
-def test_the_proposal_shows_its_song_its_place_and_why(qtbot: Any, tmp_path: Path) -> None:
+@pytest.mark.parametrize("letters", [False, True])
+def test_the_proposal_shows_its_song_its_place_and_why(
+    qtbot: Any, tmp_path: Path, letters: bool
+) -> None:
     session_factory, _songs = _library(tmp_path, count=2)
-    window = _window(qtbot, session_factory)
+    window = _window(qtbot, session_factory, review_garbled_letters=letters)
     window.review_queue_controller._select_review_row(1)
 
     assert window.review_page.review_proposal_title.text().startswith("Reviewed title")
@@ -697,13 +700,23 @@ def test_the_proposal_shows_its_song_its_place_and_why(qtbot: Any, tmp_path: Pat
     assert "(S)" in window.review_page.review_skip_button.toolTip()
     assert "(A)" in window.review_page.approve_button.toolTip()
     assert "(K)" in window.review_page.reject_button.toolTip()
-    more = {action.text() for action in window.review_page.group_tools_button.menu().actions()}
+    more = {
+        action.text()
+        for action in window.review_page.group_tools_button.menu().actions()
+        if action.isVisible()
+    }
+    assert ("Fix garbled letters…" in more) is letters
     assert {"Apply the selected changes…", "Rename only…", "Research again"} <= more
     assert window.review_page.approve_menu_button.menu() is not None
     approve_menu = [
-        action.text() for action in window.review_page.approve_menu_button.menu().actions()
+        action.text()
+        for action in window.review_page.approve_menu_button.menu().actions()
+        if action.isVisible()
     ]
-    assert approve_menu == ["Approve and apply now…", "Edit proposal values…"]
+    expected = ["Approve and apply now…", "Edit proposal values…"]
+    if letters:
+        expected.append("Fix garbled letters…")
+    assert approve_menu == expected
     # Research is an action of the proposal (the evidence drawer's Research again too).
     assert window.review_page.review_research_button.isEnabled()
     title = window.findChild(QLabel, "reviewProposalTitle")

@@ -143,6 +143,7 @@ class View:
     observation: Observation | None = None
     facts: PanelFacts | None = None
     health: HealthFacts | None = None
+    newer_library: bool = False
 
     @property
     def can_start(self) -> bool:
@@ -248,8 +249,15 @@ class StartWaitsError(OSError):
 class ServiceControl:
     """Used from one worker at a time. Never retry an action on an unknown outcome."""
 
-    def __init__(self, server: LocalServer, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        server: LocalServer,
+        clock: Callable[[], float] = time.monotonic,
+        *,
+        newer_library: Callable[[], bool] = lambda: False,
+    ) -> None:
         self._server = server
+        self._newer_library = newer_library
         self._clock = clock
         self._last: Observation | None = None
         self._restart: tuple[Instance, str] | None = None
@@ -294,7 +302,7 @@ class ServiceControl:
                 return View("occupied")
             if self._restart is not None:
                 return self._launch()
-            return View("down" if self._down else "stopped")
+            return View("down" if self._down else "stopped", newer_library=self._newer_library())
         except OSError:
             return View("unreachable")
 

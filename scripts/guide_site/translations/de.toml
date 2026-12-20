@@ -765,14 +765,28 @@ Sie dort die Bibliothek, bevor Sie es erneut über die andere App versuchen.
 '''
 
 [sections."upgrade.going-back"]
-source_sha256 = "cd0b76031f5dcd32275d58f0ba5f163f2baf2c34d5cf748254c10948a2669713"
+source_sha256 = "32c8e3f4d8315395f306a2f55fcec0ebbbd2e20556ab2e5c8b2ef96af2e08e07"
 approved = false
 text = '''
 ## Zur vorherigen Version zurückkehren
 
 Ein Update kann die Datenbank Ihrer Bibliothek auf eine neuere Version umstellen. Eine
-ältere Programmversion kann sie dann möglicherweise nicht mehr öffnen. Für die Rückkehr
-benötigen Sie die geprüfte Datenbanksicherung, die Sie **vor dem Update** erstellt haben.
+ältere Programmversion kann sie dann möglicherweise nicht mehr öffnen. Wenn diese Meldung
+erscheint, behalten Sie Ihre Änderungen am einfachsten, indem Sie die zuletzt verwendete
+Version öffnen.
+
+> Diese Bibliothek wurde zuletzt mit einer neueren Version von BeatNeat verwendet. Öffnen Sie
+> die Bibliothek mit dieser Version oder nutzen Sie für die Rückkehr die Sicherung, die Sie
+> vor dem Update erstellt haben.
+
+Mit **Zur früheren Version zurückkehren** öffnen Sie diesen Abschnitt direkt aus der Meldung
+in der Desktop-App. Die Befehlszeile und der Server geben denselben Hinweis. Der Server
+stoppt, bevor er eine Seite im Browser öffnen kann. In den nächsten 15 Minuten können auch
+das Statussymbol und der Befehl zum Öffnen von „Prüfen“ im Browser erklären, warum der
+Server nicht gestartet ist.
+
+Für die Rückkehr benötigen Sie die geprüfte Datenbanksicherung, die Sie **vor dem Update**
+erstellt haben.
 Beim Wiederherstellen gehen spätere Änderungen an der Bibliothek verloren. Sichern Sie
 die aktuelle Bibliothek separat, bevor Sie etwas wiederherstellen.
 
@@ -1438,6 +1452,51 @@ Die folgenden Dienste sind anfangs ausgeschaltet oder haben noch keine Adresse. 
 Das Öffnen der Desktop-Anwendung kann auch eine Verbindung zum API-Server von BeatNeat auf demselben Computer herstellen. Die optionale Seite „Prüfen“ im Browser nutzt eine lokale Verbindung. Beim Lesen eines Ordners auf einer Netzwerkfreigabe wird der zugehörige Dateiserver kontaktiert. Bei der Einrichtung sendet **In diesem Netzwerk suchen** nur dann eine lokale Suchanfrage nach Plex, wenn Sie diese Option wählen.
 '''
 
+[sections."review.fix-garbled-letters"]
+source_sha256 = "4bfeab1b2d1416eaab3dc2e151b3288caf1fcb64fbbe70ed75bd836f8d246791"
+approved = false
+text = '''
+## Zeichenfehler korrigieren
+
+Namen wie **CafÃ©** statt **Café** entstehen, wenn ein Programm UTF-8 mit dem falschen
+Zeichensatz liest. BeatNeat prüft nur diesen Fall. Unterstützt werden MP3, MP2, M4A,
+MP4, FLAC, Ogg Vorbis und Opus. Aktivieren Sie **Einstellungen > Tags und Namen >
+Eigene Werte > Erweitert > Zeichenfehler**. Die Option ist anfangs aus. Der Tag-Editor
+kann ausgeschaltet bleiben.
+
+1. Wählen Sie **Prüfung > Probleme > Zeichenfehler**. Die Zahl zeigt, für wie viele Titel
+   die gespeicherten Rechercheergebnisse eine Korrektur belegen. Weitere Filter schränken
+   diese Auswahl ein. Auch mit einem weiteren Problem erscheinen nur belegte Korrekturen.
+2. Wählen Sie bis zu 256 Titel. Nutzen Sie **Freigeben ▾ > Zeichenfehler korrigieren…**,
+   **Mehr** oder das Kontextmenü in der Prüfung.
+   Vergleichen Sie die Schreibweisen und entfernen Sie die Häkchen für
+   unerwünschte Änderungen. Benötigt der Albuminterpret den korrigierten Albumtitel,
+   wird er beim Abwählen des Albums ebenfalls abgewählt.
+3. Prüfen Sie den Speicherplatz und das Laufwerk für die Originale. **Zeichenfehler
+   korrigieren** schreibt nur die markierten Felder. Dateinamen und andere Vorschläge
+   bleiben unverändert. Hat sich ein Titel oder die Recherche geändert, prüfen Sie die
+   aktualisierte Liste und bestätigen Sie erneut.
+4. Über **Verlauf > Rückgängig** stellen Sie alle Originale zusammen wieder her.
+   Selbst bei **Nur Datenbankverlauf** bleibt eine geprüfte Kopie jedes Titels erhalten.
+
+BeatNeat prüft Titel, Interpret, Album und Albuminterpret. Die falsche Lesart muss
+sich exakt umkehren lassen. Das Ergebnis muss den gespeicherten MusicBrainz-Angaben
+zu diesem Titel und dem gewählten Vorschlag entsprechen. Für Titel und Album gilt die
+gleiche Zeichensetzung wie beim Anwenden. Fehlen Zeichen, gibt es mehrere Lesarten oder
+ist das Feld geschützt, bleibt es unverändert. Die Prüfung erfolgt offline.
+Vollautomatik und Sammelfreigaben führen sie nie aus.
+
+Der Titel bleibt in der Prüfung. Abgewählte Felder können Sie später korrigieren.
+Bei MP3- oder MP2-Dateien mit einem älteren ID3v1-Tag weist die Vorschau darauf hin.
+Dieses Tag bleibt unverändert. Manche Player zeigen den Namen daher weiterhin falsch an.
+
+Filtern Sie in Terminal, HTTP-API oder MCP `review.queue.page` nach
+`issue:letters` mit `include_counts`. Senden Sie die gewählten `songs` an
+`review.letters.preview`. Verwenden Sie für `review.letters.execute` die einmalige
+`confirmation_id` und die Zeilennummern in `selected_rows`, ab eins über alle Titel
+gezählt. Lassen Sie die Liste weg, um alle Änderungen zu übernehmen.
+'''
+
 [sections."review.approve-values-your-own-values"]
 source_sha256 = "4dd675ec739bd8f298dd76b8352bf63d4d980aa8a04d48185e31a9ff99689bf1"
 approved = false
@@ -1580,7 +1639,7 @@ weiterhin sein geprüftes Cover erhalten.
 '''
 
 [sections."review.what-apply-writes"]
-source_sha256 = "e367f040ea450a47a82c6a45a9558a68487ec0ebceed2ae7821e6d07395548d5"
+source_sha256 = "6278ebd791e3d6532440e6fa39ceabb1d508fe83247efd4a399c975fa70aaf6c"
 approved = false
 parts = 2
 continued_list = false
@@ -1695,6 +1754,61 @@ Geben Sie unter **Ersatzbild suchen** als Album das vollständige Konzertdatum u
 **Vorschau** legt Bild und Sicherungsoption für den Schreibvorgang fest. Müsste das Plakat zum Einbetten konvertiert werden, wählen Sie ein anderes oder verwenden Sie eine eigene Bilddatei oder eine zugelassene HTTPS-Bildadresse.
 
 Im abgesicherten Modus ist das Schreiben gesperrt. Das gilt auch, wenn eine Hintergrundaufgabe eine der Dateien verarbeitet. Ohne Sicherungsordner (Einstellungen > Sicherungen und Wiederherstellung) wird die Vorschau abgelehnt. Für die Automatisierung gibt es `artwork.cover_only.preview`, `artwork.cover_only.execute` und `artwork.cover_only_batch.execute` (siehe [automation.md](../automation.md)). Die Vorschau führt unter `skipped_covers` die übersprungenen Dateien und die Gründe auf. Nur Titel in `cohort_paths` können das Cover erhalten. Die zur Auswahl des Albums verwendete Datei muss für die Prüfung weiterhin verfügbar sein.
+'''
+
+[sections."review.copy-local-lyrics"]
+source_sha256 = "bc2280018c50ed10ecd0f63fb6e5764563db19a79b509c04415a717179371b66"
+approved = false
+text = '''
+## Lokale Liedtexte kopieren
+
+Aktivieren Sie **Lokale Liedtexte** in den Einstellungen unter Erkennung und Recherche → Recherche → Erweitert.
+Wählen Sie in der **Bibliothek** einen Titel und öffnen Sie **Mehr → Dateien → Lokale Liedtexte**
+oder nutzen Sie das Kontextmenü des Titels.
+Das funktioniert offline, auch bei ausgeschalteter Liedtextsuche und ausgeschaltetem Tag-Editor.
+Wählen Sie zuerst einen Sicherungsordner.
+
+- **Vom Titel in eine Datei** zeigt den Text im Tag. Wählen Sie bei mehreren Versionen eine aus.
+  BeatNeat erstellt in UTF-8 eine neue `.lrc` für Zeilen mit Zeitangaben oder eine `.txt` für reinen Text.
+  Vor dem Kopieren prüft BeatNeat, ob die Laufwerke beständige Dateinummern liefern.
+- **Aus einer Datei in den Titel…** öffnet die gewählte Datei. Wählen Sie für `Winter.mp3` die Datei `Winter.lrc`
+  oder `Winter.txt` im selben Ordner. Verwenden Sie UTF-8 mit oder ohne Byte Order Mark.
+  Nur ein leeres Liedtextfeld lässt sich ausfüllen. Auch ein nicht lesbares Feld gilt als belegt.
+
+Zeitangaben dürfen Kopfzeilen wie `[ar:Artist]` und `[offset:0]`, Kommentare wie `[#: Chorus]`,
+Leerzeilen und mehrere Zeiten für denselben Text enthalten. BeatNeat übernimmt sie ins Tag.
+Bei einem fehlerhaften Zeitstempel nennt es die betroffene Zeile.
+
+Prüfen Sie den Text und beide Namen. Wählen Sie **Liedtext kopieren…** und bestätigen Sie.
+BeatNeat prüft zuerst eine Sicherung. Vorhandene Texte und Dateien bleiben erhalten. Sie können bis zu
+20.000 Zeichen für MP3, MP2, FLAC, Ogg Vorbis und M4A/MP4 kopieren. Die MP4-Datei braucht einen
+vorhandenen Metadaten-Handler. Ein binärer Frame mit synchronisiertem Liedtext lässt sich nicht kopieren.
+
+**Wenn der Titel verschoben wird**
+
+Spätere Änderungen bleiben getrennt. Auch bei ausgeschaltetem Kopieren folgen unveränderte Exporte
+beim Umbenennen ihrem Titel im selben Musikordner. Die Vorschau nennt zurückbleibende Dateien und
+den Grund. Haben Sie einen Export danach geändert oder gelöscht, nennt die Rücknahme die Datei und
+stellt den Titel wieder her, ohne die Liedtextdatei anzutasten.
+Das gilt auch, wenn **Kopieren rückgängig machen…** unterbrochen wurde, selbst wenn Sie
+den Eintrag unter Aktivität geschlossen haben.
+
+Beim Anwenden kann sich der Ordner ändern. Für Dateien mit Zeitangaben gelten die üblichen Regeln.
+Textdateien bleiben zurück, außer Sie verschieben auch die übrigen Albumdateien.
+Prüfen Sie den Namen in der Vorschau. **Lokale Liedtexte** zeigt die frühere Datei, wenn sie sich prüfen lässt.
+
+**Rücknahme und unterbrochene Kopien**
+
+Mit **Kopieren rückgängig machen…** stellen Sie den Titel wieder her oder entfernen einen unveränderten Export.
+Nach dem erneuten Öffnen finden Sie Importe im Verlauf. Wählen Sie für einen Export den Titel erneut und öffnen
+Sie **Lokale Liedtexte**, auch nach dem Umbenennen oder wenn das Kopieren ausgeschaltet ist. Eine von Hand
+verschobene, geänderte oder ersetzte Datei bleibt erhalten.
+
+Die Wiederherstellung wartet auf die Laufwerke und den Ordner des Titels. Schließen Sie das Laufwerk
+wieder an oder stellen Sie den Ordner am ursprünglichen Ort wieder her. Öffnen Sie BeatNeat erneut.
+Kann BeatNeat eine unterbrochene Kopie nicht prüfen, prüfen Sie den Namen unter **Aktivität**.
+Mit **Diese Datei behalten und den Eintrag schließen**
+bleiben alle Dateien unverändert. Sie können diesen Eintrag nicht erneut öffnen und die Kopie nicht rückgängig machen.
 '''
 
 [sections."review.look-up-lyrics"]
@@ -3844,7 +3958,7 @@ Unter **Einstellungen > Tags und Namen** können Sie eines von neun vorgegebenen
 '''
 
 [sections."review.your-own-pattern"]
-source_sha256 = "3dbeec5ffa080d4f17c2345c79b0315cd8a034af25567c62d4fb985a7d988ef2"
+source_sha256 = "987c4f86cfcdddd3b041ac1386858ff9936e6f22707ee098049ad60863b59645"
 approved = false
 text = '''
 ### Ihr eigenes Muster
@@ -3863,9 +3977,15 @@ Wählen Sie **Eigene Vorlage** oder klicken Sie unter **Musterbestandteile** auf
 | `{disc}` | Nur die CD-Nummer, ausschließlich im Dateinamen |
 | `{genre}` | Das bei der Recherche ermittelte Genre. Fehlt es, müssen alle Titel mit Genreangabe übereinstimmen. |
 | `{first_letter}` | Anfangsbuchstabe des Albuminterpreten ohne „The“. Zahlen und Sonderzeichen ergeben `0-9`. Im Ordnernamen erscheint dieser Bestandteil nur, wenn das Ergebnis für alle Titel des Albums gleich ist. |
+| `{edition}` | Die Ausgabe der Veröffentlichung, die Sie in der Prüfung bestätigt haben. Sie kann von der CD abweichen, von der Ihre Dateien stammen. Nur für Ordnernamen. |
+| `{release_type}` | Die Art der Veröffentlichung als englisches Wort, etwa Album, Single oder Live. Nur für Ordnernamen. |
 
-- **Text zwischen `<` und `>` entfällt, wenn für einen Bestandteil darin kein Wert vorliegt.** `{album}< ({year})>` ergibt `Coastlines (1987)` und bei einem Album ohne Jahresangabe `Coastlines`. Die Angaben `{year}`, `{genre}`, `{track}` und `{disc}` können fehlen. Deshalb müssen sie zwischen den beiden Zeichen stehen.
+- **Text zwischen `<` und `>` entfällt, wenn für einen Bestandteil darin kein Wert vorliegt.** `{album}< ({year})>` ergibt `Coastlines (1987)` und bei einem Album ohne Jahresangabe `Coastlines`. Die Angaben `{year}`, `{genre}`, `{edition}`, `{release_type}`, `{track}` und `{disc}` können fehlen. Deshalb müssen sie zwischen den beiden Zeichen stehen.
 - **Ein Muster beginnt im Bibliotheksordner** und endet mit `.mp3` als Platzhalter für die jeweilige Dateiendung. Ungültige Muster können Sie nicht speichern. Die Meldung erklärt, was Sie ändern müssen.
+
+Mit `{album}< ({edition})>< [{release_type}]>/{title}.mp3` kann der Ordner `North Pier (2012 remaster) [Live]` heißen. Beide Angaben gelten für den Ordner des ganzen Albums. Die Tags bleiben unverändert. Geben Sie den Versionen unterschiedliche Albumtitel, um sie getrennt abzulegen.
+
+Wenn Sie `{edition}` oder `{release_type}` aus dem Muster entfernen und das ganze Album umbenennen, prüfen Sie, ob Booklets und andere Dateien im alten Ordner geblieben sind. Entfernen Sie `{year}`, folgen diese Dateien den Titeln, wenn der Ordner zum Album gehört.
 '''
 
 [sections."review.scans-logs-and-playlists"]

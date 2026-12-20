@@ -143,10 +143,19 @@ _INVOKE: Final = frozenset(
         "library.tags.names.preview",
         "library.tags.import.preview",
         "library.tags.apply",
+        "review.letters.preview",
+        "review.letters.execute",
+        "library.tags.release.preview",
         "library.tags.batch.preview",
         "library.tags.batch.items",
         "library.tags.batch.apply",
         "library.tags.undo",
+        "library.lyrics.local.exports",
+        "library.lyrics.local.interrupted",
+        "library.lyrics.local.keep",
+        "library.lyrics.local.preview",
+        "library.lyrics.local.execute",
+        "library.lyrics.local.undo",
         "library.saved_views.save",
         "library.saved_views.delete",
         "library.leveling.plan",
@@ -203,6 +212,7 @@ _SUBMIT_RUNS: Final = frozenset(
         "library.tempo_key.batch.measure",
         "library.tempo_key.batch.execute",
         "library.mood.batch.measure",
+        "library.tags.release.preview",
         "library.tags.batch.preview",
         "library.tags.batch.apply",
         "library.saved_views.export",
@@ -238,6 +248,15 @@ class ToolServerService:
     ) -> dict[str, Any]:
         if operation not in _INVOKE:
             raise DesktopServerUnavailable(server_read_only_reason("run this action"))
+        if operation == "review.letters.preview":
+            return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
+        if operation == "review.letters.execute":
+            receipt = self._server.run_operation(
+                operation, arguments, progress=controls.progress if controls else lambda *_: None
+            )
+            if receipt.get("status") != "written" or not receipt.get("operation_id"):
+                raise DesktopServerUnavailable("No verified repair receipt. Check Activity.")
+            return receipt
         if operation.startswith("media_servers.kodi.album_covers.group."):
             if controls is not None:
                 return self._server.run_operation(
@@ -246,6 +265,8 @@ class ToolServerService:
                     progress=controls.progress,
                     control=lambda: server_control(controls.is_cancelled),
                 )
+            return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
+        if operation.startswith("library.lyrics.local."):
             return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
         if operation in {"media_servers.kodi.album_covers.scan.preview", *_LONG_TRIM_CALLS}:
             return self._server.call(operation, arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS)
@@ -384,9 +405,13 @@ class ToolServerService:
     ) -> dict[str, Any]:
         return self._server.resume(run_id, arguments)
 
-    def list_operation_runs(self, *, operation: str, limit: int = 50) -> dict[str, Any]:
+    def list_operation_runs(
+        self, *, operation: str, status: str | None = None, limit: int = 50
+    ) -> dict[str, Any]:
         if operation not in _SUBMIT_RUNS:
             raise DesktopServerUnavailable(server_read_only_reason("run this job"))
+        if status is not None:
+            return self._server.list(operation=operation, status=status, limit=limit)
         return self._server.list(operation=operation, limit=limit)
 
 

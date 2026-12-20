@@ -230,7 +230,7 @@ def test_the_setting_lives_everywhere_and_v74_profiles_predate_it(tmp_path: Path
     assert over_long_policy(UserSettings(over_long_paths="skip")) == "skip"
     with pytest.raises(ValueError):
         UserSettings.model_validate({"over_long_paths": "truncate"})
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v110"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v111"
     assert set(V08XT_PROFILE_FIELDS) == {"over_long_paths"}
     details = SETTING_DETAILS["over_long_paths"]
     assert details.option_values() == {"shorten", "skip"}
@@ -284,6 +284,7 @@ def test_the_setting_lives_everywhere_and_v74_profiles_predate_it(tmp_path: Path
         | settings_profile.V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
         | settings_profile.V0910_PROFILE_FIELDS
         | settings_profile.V0920_PROFILE_FIELDS
+        | settings_profile.V0940_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

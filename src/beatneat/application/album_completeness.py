@@ -186,12 +186,17 @@ def _cached_tracklists(
 
 
 def _complete_tracklist(payload: str, release_id: str) -> ReleaseTracklist | None:
-    from beatneat.providers.musicbrainz_tracklists import parse_tracklist
-
     try:
         document = json.loads(payload)
     except (TypeError, ValueError):
         return None
+    return complete_tracklist(document, release_id)
+
+
+def complete_tracklist(document: object, release_id: str) -> ReleaseTracklist | None:
+    """Require the exact release and a distinct parsed position for every track."""
+    from beatneat.providers.musicbrainz_tracklists import parse_tracklist
+
     if not isinstance(document, dict) or document.get("id") != release_id:
         return None
     media = document.get("media")

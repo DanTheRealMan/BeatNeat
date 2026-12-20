@@ -29,6 +29,12 @@ def lyric_text(value: object) -> str | None:
     return text
 
 
+def words_after_timestamps(line: str) -> str | None:
+    """Keep the exact text following one or more leading LRC time stamps."""
+    match = _TIMESTAMPS.match(line)
+    return None if match is None else line[match.end() :]
+
+
 def timed_lyric_text(value: object) -> tuple[str, str] | None:
     """Return line-timed LRC and its plain text when every nonblank line has a timestamp."""
 
@@ -40,9 +46,9 @@ def timed_lyric_text(value: object) -> tuple[str, str] | None:
         if not line.strip():
             lyrics.append("")
             continue
-        match = _TIMESTAMPS.match(line)
-        if match is None:
+        words = words_after_timestamps(line)
+        if words is None:
             return None
-        lyrics.append(line[match.end() :])
+        lyrics.append(words)
     plain = lyric_text("\n".join(lyrics).strip("\n"))
     return None if plain is None else (synced, plain)

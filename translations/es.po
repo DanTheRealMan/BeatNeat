@@ -3065,6 +3065,30 @@ msgctxt "activity.kind.write"
 msgid "File change"
 msgstr "Cambio de archivo"
 
+#. Confirmation of the Activity action for one lyrics file.
+#: src/beatneat/ui/review_messages.py:ACTIVITY_LYRICS_CLOSE
+msgctxt "activity.lyrics.close"
+msgid "Leave the song, lyrics file and any backup as they are. Close only this entry."
+msgstr "La canción, el archivo de letra y la copia de seguridad se mantienen intactos. Solo se cierra esta entrada."
+
+#. Activity, followed by the exact lyrics file name.
+#: src/beatneat/ui/review_messages.py:ACTIVITY_LYRICS_INTERRUPTED
+msgctxt "activity.lyrics.interrupted"
+msgid "BeatNeat could not verify an interrupted lyrics copy."
+msgstr "BeatNeat no ha podido verificar una copia de letra interrumpida."
+
+#. Activity action on one unverified local lyrics export.
+#: src/beatneat/ui/review_messages.py:ACTIVITY_LYRICS_KEEP
+msgctxt "activity.lyrics.keep"
+msgid "Keep this file and close the entry"
+msgstr "Conservar este archivo y cerrar la entrada"
+
+#. Closing the interrupted export never changes a file.
+#: src/beatneat/ui/review_messages.py:ACTIVITY_LYRICS_NO_UNDO
+msgctxt "activity.lyrics.no_undo"
+msgid "You cannot reopen this entry or undo this copy."
+msgstr "No podrás volver a abrir esta entrada ni deshacer esta copia."
+
 #. Activity notices. Service outcomes, recovery notes and individual failure reasons stay verbatim.
 #: src/beatneat/ui/review_messages.py:ACTIVITY_NOTICE_ALBUM
 msgctxt "activity.notice.album"
@@ -8396,6 +8420,18 @@ msgctxt "apply.back_up"
 msgid "Back up the file under {folder} and verify the copy."
 msgstr "Guardar una copia de seguridad en {folder} y verificarla."
 
+#. Apply with retained backups. The estimate includes units. Keep the drive name literal.
+#: src/beatneat/ui/review_messages.py:APPLY_BACKUP_ESTIMATE
+msgctxt "apply.backup_estimate"
+msgid "Undo is possible. The originals are kept (about {size} on {drive})."
+msgstr "Puedes deshacer los cambios. Se conservan los originales (unos {size} en {drive})."
+
+#. Apply when the user's setting releases every original. The person can still cancel.
+#: src/beatneat/ui/review_messages.py:APPLY_BACKUP_NO_UNDO
+msgctxt "apply.backup_no_undo"
+msgid "With your backup setting, these changes cannot be undone. Change it in Settings > Backups and recovery."
+msgstr "Con tu configuración de copias de seguridad no podrás deshacer estos cambios. Cámbiala en Ajustes > Copias de seguridad y recuperación."
+
 #. Every original in this batch is retained.
 #: src/beatneat/ui/review_messages.py:APPLY_BATCH_RESTORE
 msgctxt "apply.batch_restore"
@@ -8420,6 +8456,72 @@ msgctxt "apply.check_first"
 msgid "Check the file is exactly as it was when you approved it."
 msgstr "Comprobar que el archivo sigue exactamente igual que cuando lo aprobaste."
 
+#. The album or disc changed and the old title belonged to the previous disc.
+#: src/beatneat/ui/review_messages.py:DISC_TITLE_CLEARED
+msgctxt "apply.disc_title_cleared"
+msgid "The previous disc title is cleared. No new title is confirmed."
+msgstr "Se quita el título anterior del disco. No se ha confirmado ningún título nuevo."
+
+#. The approved album and the exact recording, disc and track must agree.
+#: src/beatneat/ui/review_messages.py:DISC_TITLE_MISMATCH
+msgctxt "apply.disc_title_mismatch"
+msgid "No disc title added. The song or its position could not be matched to the approved release."
+msgstr "No se añade el título del disco. No se pudo asociar la canción o su posición con la edición aprobada."
+
+#. The person can repeat research separately. Apply makes no request.
+#: src/beatneat/ui/review_messages.py:DISC_TITLE_NEEDS_RESEARCH
+msgctxt "apply.disc_title_needs_research"
+msgid "The saved track list is incomplete. Research the song again to get the disc title."
+msgstr "La lista de pistas guardada está incompleta. Vuelve a investigar la canción para obtener el título del disco."
+
+#. An existing title, another spelling or an unreadable field blocks this addition.
+#: src/beatneat/ui/review_messages.py:DISC_TITLE_PRESENT
+msgctxt "apply.disc_title_present"
+msgid "The file may already have a disc title. BeatNeat leaves it alone."
+msgstr "Puede que el archivo ya tenga un título de disco. BeatNeat no lo cambiará."
+
+#. The song has a legacy disc title field or more than one possible value.
+#: src/beatneat/ui/review_messages.py:DISC_TITLE_PROTECTED
+msgctxt "apply.disc_title_protected"
+msgid "An older tag or several possible disc titles are kept."
+msgstr "Se conserva la etiqueta antigua o los posibles títulos de disco."
+
+#. See the per-file reasons under the confirmation steps.
+#: src/beatneat/ui/review_messages.py:DISC_TITLE_SKIPS
+msgctxt "apply.disc_title_skips"
+msgid "The disc title stays as it is in {n} file. See How this is done."
+msgid_plural "Disc titles stay as they are in {n} files. See How this is done."
+msgstr[0] "El título de disco no cambia en {n} archivo. Consulta «Cómo se hace»."
+msgstr[1] "El título de disco no cambia en {n} archivos. Consulta «Cómo se hace»."
+msgstr[2] "El título de disco no cambia en {n} archivos. Consulta «Cómo se hace»."
+
+#. The exact source of a new disc title. Keep the identifier unchanged.
+#: src/beatneat/ui/review_messages.py:DISC_TITLE_SOURCE
+msgctxt "apply.disc_title_source"
+msgid "Disc title from approved MusicBrainz release {release}."
+msgstr "Título de disco de la edición aprobada de MusicBrainz {release}."
+
+#. A preview adds titles only to empty disc fields.
+#: src/beatneat/ui/review_messages.py:DISC_TITLE_SUMMARY
+msgctxt "apply.disc_title_summary"
+msgid "Add {n} disc title from an approved MusicBrainz release."
+msgid_plural "Add {n} disc titles from approved MusicBrainz releases."
+msgstr[0] "Añadir {n} título de disco de una edición aprobada de MusicBrainz."
+msgstr[1] "Añadir {n} títulos de disco de ediciones aprobadas de MusicBrainz."
+msgstr[2] "Añadir {n} títulos de disco de ediciones aprobadas de MusicBrainz."
+
+#. This Apply can continue with other changes.
+#: src/beatneat/ui/review_messages.py:DISC_TITLE_UNSUPPORTED
+msgctxt "apply.disc_title_unsupported"
+msgid "Disc titles are not supported for this file format or tag version."
+msgstr "Los títulos de disco no son compatibles con este formato de archivo o versión de etiquetas."
+
+#. Only displayed for a release with several discs.
+#: src/beatneat/ui/review_messages.py:DISC_TITLE_UNTITLED
+msgctxt "apply.disc_title_untitled"
+msgid "The title of disc {disc} isn't known, so it stays empty."
+msgstr "No se conoce el título del disco {disc}, así que el campo queda vacío."
+
 #. Unchanged, picture embedded in the audio file.
 #: src/beatneat/ui/review_messages.py:EMBEDDED
 msgctxt "apply.embedded"
@@ -8438,11 +8540,23 @@ msgctxt "apply.field_album_artist"
 msgid "Album artist"
 msgstr "Artista del álbum"
 
+#. A player's alphabetical filing name for the album artist.
+#: src/beatneat/ui/review_messages.py:FIELD_ALBUM_ARTIST_SORT
+msgctxt "apply.field_album_artist_sort"
+msgid "Album artist sort"
+msgstr "Nombre de ordenación del artista del álbum"
+
 #. Tag label for the artist of the song.
 #: src/beatneat/ui/review_messages.py:FIELD_ARTIST
 msgctxt "apply.field_artist"
 msgid "Artist"
 msgstr "Artista"
+
+#. A player's alphabetical filing name for the artist of the song.
+#: src/beatneat/ui/review_messages.py:FIELD_ARTIST_SORT
+msgctxt "apply.field_artist_sort"
+msgid "Artist sort"
+msgstr "Nombre de ordenación del artista"
 
 #. Album date tag.
 #: src/beatneat/ui/review_messages.py:FIELD_DATE
@@ -8461,6 +8575,18 @@ msgstr "Género"
 msgctxt "apply.field_title"
 msgid "Title"
 msgstr "Título"
+
+#. Full Auto checks this after approval and uses saved research only.
+#: src/beatneat/ui/review_messages.py:FULL_AUTO_DISC_TITLES
+msgctxt "apply.full_auto_disc_titles"
+msgid "Full Auto can fill missing disc titles from approved MusicBrainz releases only when writing other tag changes. When the album or disc changes, the old disc title is cleared even if no new title is known."
+msgstr "Full Auto solo completa los títulos de disco que faltan con los de las ediciones aprobadas de MusicBrainz al guardar otros cambios de etiquetas. Si cambia el álbum o el disco, se quita el título anterior del disco aunque no se conozca el nuevo."
+
+#. Full Auto is the name of the command. Sort names are used in alphabetical lists.
+#: src/beatneat/ui/review_messages.py:FULL_AUTO_SORT_NAMES
+msgctxt "apply.full_auto_sort_names"
+msgid "Full Auto fills empty artist and album artist sort names from the approved MusicBrainz release only when the artist ID matches. If an artist changes, the old sort name is cleared even if no new one is known."
+msgstr "El proceso automático completo rellena los nombres de ordenación que falten del artista y del artista del álbum con los de la edición aprobada de MusicBrainz solo si coincide el identificador del artista. Si cambia el artista, se quita el nombre de ordenación anterior aunque no se conozca el nuevo."
 
 #. Status after Apply when only the database record remains.
 #: src/beatneat/ui/review_messages.py:APPLY_HISTORY_STATUS
@@ -8552,6 +8678,126 @@ msgctxt "apply.reversible"
 msgid "Undo restores the exact backup and the original path."
 msgstr "Al deshacer el cambio, se recuperan la copia exacta y la ruta original."
 
+#. The saved artist information cannot be trusted for this file.
+#: src/beatneat/ui/review_messages.py:SORT_NAMES_MISMATCH
+msgctxt "apply.sort_names_mismatch"
+msgid "The saved credits do not match a single artist for this song."
+msgstr "Los créditos guardados no identifican a un único artista para esta canción."
+
+#. The saved research lacks a matching artist ID or sort name.
+#: src/beatneat/ui/review_messages.py:SORT_NAMES_NEED_RESEARCH
+msgctxt "apply.sort_names_need_research"
+msgid "Research this song first."
+msgstr "Investigue primero esta canción."
+
+#. The song already has sort names for the artist and album artist.
+#: src/beatneat/ui/review_messages.py:SORT_NAMES_PRESENT
+msgctxt "apply.sort_names_present"
+msgid "Both names are already filled."
+msgstr "Ambos nombres ya están rellenados."
+
+#. An Apply can still write other approved changes to the song.
+#: src/beatneat/ui/review_messages.py:SORT_NAMES_SKIP
+msgctxt "apply.sort_names_skip"
+msgid "No sort names added. {reason}"
+msgstr "No se han añadido nombres de ordenación. {reason}"
+
+#. Apply summary. The change table lists only the additions.
+#: src/beatneat/ui/review_messages.py:SORT_NAMES_SKIPPED_COUNT
+msgctxt "apply.sort_names_skipped_count"
+msgid "Songs with a skipped sort name · {count}. See the steps for details."
+msgstr "Canciones con algún nombre de ordenación omitido · {count}. Consulte los pasos para más detalles."
+
+#. Only the sort names in the change table are being added.
+#: src/beatneat/ui/review_messages.py:SORT_NAMES_SOURCE
+msgctxt "apply.sort_names_source"
+msgid "Sort names come from the approved MusicBrainz release."
+msgstr "Los nombres de ordenación proceden de la edición aprobada de MusicBrainz."
+
+#. This file cannot safely receive a sort name.
+#: src/beatneat/ui/review_messages.py:SORT_NAMES_UNSUPPORTED
+msgctxt "apply.sort_names_unsupported"
+msgid "Sort names are not supported for this file."
+msgstr "Este archivo no admite nombres de ordenación."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_ABSENT
+msgctxt "apply.sort_role_absent"
+msgid "No release was approved."
+msgstr "No se aprobó ninguna edición."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_ALIAS
+msgctxt "apply.sort_role_alias"
+msgid "This artist is credited under another name."
+msgstr "Este artista figura con otro nombre en los créditos."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_CLEAR
+msgctxt "apply.sort_role_clear"
+msgid "The old Various Artists sort name is cleared."
+msgstr "Se borra el nombre de ordenación anterior «Various Artists»."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_CREDIT
+msgctxt "apply.sort_role_credit"
+msgid "The name differs from the saved artist credit."
+msgstr "El nombre no coincide con el del artista guardado en los créditos."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_EXISTING
+msgctxt "apply.sort_role_existing"
+msgid "Already filled."
+msgstr "Ya está rellenado."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_IDS
+msgctxt "apply.sort_role_ids"
+msgid "The artist IDs do not match one artist."
+msgstr "Los identificadores no corresponden a un único artista."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_JOINT
+msgctxt "apply.sort_role_joint"
+msgid "A joint credit has no single sort name."
+msgstr "Varios artistas acreditados juntos no tienen un único nombre de ordenación."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_MAIN
+msgctxt "apply.sort_role_main"
+msgid "Needs research first. No saved main name."
+msgstr "Primero hay que investigar. No se ha guardado el nombre principal."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_MISSING_ID
+msgctxt "apply.sort_role_missing_id"
+msgid "Needs research first. No matching artist ID."
+msgstr "Primero hay que investigar. No coincide ningún identificador de artista."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_NO_ID
+msgctxt "apply.sort_role_no_id"
+msgid "Needs research first. No saved artist ID."
+msgstr "Primero hay que investigar. No se ha guardado el identificador del artista."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_OFFLINE
+msgctxt "apply.sort_role_offline"
+msgid "MusicBrainz couldn't be reached."
+msgstr "No se pudo conectar con MusicBrainz."
+
+#. The song has a legacy sort field or more than one possible value for this artist role.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_PROTECTED
+msgctxt "apply.sort_role_protected"
+msgid "An older tag or several possible sort names are kept."
+msgstr "Se conserva la etiqueta antigua o los posibles nombres de ordenación."
+
+#. Reason shown for an artist or album artist sort name in Apply.
+#: src/beatneat/ui/review_messages.py:SORT_ROLE_UNUSABLE
+msgctxt "apply.sort_role_unusable"
+msgid "Needs research first. No usable sort name."
+msgstr "Primero hay que investigar. No hay un nombre de ordenación válido."
+
 #. Step 3, change and verify a temporary copy only.
 #: src/beatneat/ui/review_messages.py:STAGE
 msgctxt "apply.stage"
@@ -8587,6 +8833,12 @@ msgstr "Nuevo registro aceptado"
 msgctxt "changed_files.accepted_save"
 msgid "Accepted save"
 msgstr "Versión aceptada"
+
+#. First step in Files that changed by themselves for an empty library.
+#: src/beatneat/ui/review_messages.py:CHANGED_ADD_FOLDER
+msgctxt "changed_files.add_folder"
+msgid "Add your music folder first."
+msgstr "Añade primero tu carpeta de música."
 
 #. Files that changed by themselves. A record describes earlier bytes. This check never changes music.
 #: src/beatneat/ui/review_messages.py:CHANGED_ALBUM
@@ -9467,6 +9719,12 @@ msgctxt "decision.field_disc"
 msgid "Disc"
 msgstr "Disco"
 
+#. The title of this individual disc. The album title is a separate field.
+#: src/beatneat/ui/review_messages.py:FIELD_DISC_TITLE
+msgctxt "decision.field_disc_title"
+msgid "Disc {disc} title"
+msgstr "Título del disco {disc}"
+
 #. File name, excluding the directory.
 #: src/beatneat/ui/review_messages.py:FIELD_FILENAME
 msgctxt "decision.field_filename"
@@ -9490,6 +9748,12 @@ msgstr "Editorial"
 msgctxt "decision.field_track"
 msgid "Track"
 msgstr "Pista"
+
+#. Activity field name for the title of an individual disc.
+#: src/beatneat/ui/review_messages.py:FIELD_WRITTEN_DISC_TITLE
+msgctxt "decision.field_written_disc_title"
+msgid "Disc title"
+msgstr "Título del disco"
 
 #. The file contains an image that cannot be decoded.
 #: src/beatneat/ui/review_messages.py:INVALID_ART
@@ -11069,6 +11333,12 @@ msgstr[0] "archivo"
 msgstr[1] "archivos"
 msgstr[2] "archivos"
 
+#. Button opening the guide to returning to an earlier BeatNeat version.
+#: src/beatneat/ui/review_messages.py:DIALOG_GOING_BACK
+msgctxt "dialog.going_back"
+msgid "Going back"
+msgstr "Volver a la versión anterior"
+
 #. Spoken action to collapse the list under a batch summary.
 #: src/beatneat/ui/review_messages.py:DIALOG_HIDE_ALL
 msgctxt "dialog.hide_all"
@@ -11455,6 +11725,12 @@ msgstr "Más: {details}"
 msgctxt "dialog.need_pictures"
 msgid "Both pictures must be visible before replacing a cover. Preview again."
 msgstr "Para sustituir la carátula deben verse ambas imágenes. Vuelve a abrir la vista previa."
+
+#. Startup cannot open a newer library. Only the backup made before updating can be used.
+#: src/beatneat/ui/review_messages.py:DIALOG_NEWER_LIBRARY
+msgctxt "dialog.newer_library"
+msgid "This library was last used by a newer BeatNeat. Open it with that version, or go back with the backup from before the update."
+msgstr "La última vez que se usó esta biblioteca fue con una versión más reciente de BeatNeat. Ábrela con esa versión o vuelve a la versión anterior con la copia de seguridad que hiciste antes de actualizar."
 
 #. Leave the job paused and dismiss the choice.
 #: src/beatneat/ui/review_messages.py:DIALOG_NOT_NOW
@@ -25805,6 +26081,60 @@ msgctxt "home.table_tip"
 msgid "Show these figures as a table; select again for the charts."
 msgstr "Mostrar las cifras en una tabla. Vuelve a pulsar para ver los gráficos."
 
+#. Home, Running and next. Action name, finished title or song count.
+#: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_CHECK_FILL
+msgctxt "home.tag_run_check_fill"
+msgid "Checking disc titles and sort names"
+msgstr "Comprobando los títulos de disco y los nombres de ordenación"
+
+#. Home, Running and next. Action name, finished title or song count.
+#: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_FILL_PREVIEW
+msgctxt "home.tag_run_fill_preview"
+msgid "Disc titles and sort names preview"
+msgstr "Vista previa de los títulos de disco y los nombres de ordenación"
+
+#. Home, Running and next. Action name, finished title or song count.
+#: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_FILL_TAGS
+msgctxt "home.tag_run_fill_tags"
+msgid "Filling disc titles and sort names"
+msgstr "Completando los títulos de disco y los nombres de ordenación"
+
+#. Home, Running and next. Action name, finished title or song count.
+#: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_LETTERS_REPAIRED
+msgctxt "home.tag_run_letters_repaired"
+msgid "Garbled letters repaired"
+msgstr "Caracteres ilegibles corregidos"
+
+#. Home, Running and next. Action name, finished title or song count.
+#: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_REPAIR_LETTERS
+msgctxt "home.tag_run_repair_letters"
+msgid "Repairing garbled letters"
+msgstr "Corrigiendo caracteres ilegibles"
+
+#. Home, Running and next. Action name, finished title or song count.
+#: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_SONGS
+msgctxt "home.tag_run_songs"
+msgid "Songs"
+msgstr "Canciones"
+
+#. Home, Running and next. Action name, finished title or song count.
+#: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_TAGS_FILLED
+msgctxt "home.tag_run_tags_filled"
+msgid "Disc titles and sort names filled"
+msgstr "Títulos de disco y nombres de ordenación completados"
+
+#. Home, Running and next. Action name, finished title or song count.
+#: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_TAGS_UNDONE
+msgctxt "home.tag_run_tags_undone"
+msgid "Tag edit undone"
+msgstr "Edición de etiquetas deshecha"
+
+#. Home, Running and next. Action name, finished title or song count.
+#: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_UNDO_TAGS
+msgctxt "home.tag_run_undo_tags"
+msgid "Undoing a tag edit"
+msgstr "Deshaciendo una edición de etiquetas"
+
 #. Home decision stages and queues.
 #: src/beatneat/ui/review_messages.py:HOME_TAGLINE
 msgctxt "home.tagline"
@@ -27110,11 +27440,23 @@ msgctxt "joinalbum.changed"
 msgid "The renamed file changed before its receipt was recorded."
 msgstr "El archivo renombrado cambió antes de que BeatNeat pudiera registrar el cambio de nombre."
 
+#. Folder names in the Rename or Apply preview.
+#: src/beatneat/ui/review_messages.py:JOINALBUM_DISPUTED
+msgctxt "joinalbum.disputed"
+msgid "Two versions of this album share one folder. Give them different album titles to keep them apart."
+msgstr "Dos versiones de este álbum comparten una carpeta. Dales títulos de álbum diferentes para separarlas."
+
 #. The album exceeds the rename limit. Total is the maximum in one operation.
 #: src/beatneat/ui/review_messages.py:JOINALBUM_LIMIT
 msgctxt "joinalbum.limit"
 msgid "\"{album}\" has {count} songs. BeatNeat renames up to {total} at a time, so its folder keeps its name."
 msgstr "«{album}» tiene {count} canciones. BeatNeat renombra hasta {total} a la vez, así que la carpeta conserva su nombre."
+
+#. Folder names in the Rename or Apply preview.
+#: src/beatneat/ui/review_messages.py:JOINALBUM_LONG_EDITION
+msgctxt "joinalbum.long_edition"
+msgid "The edition is longer than 40 characters, so it is left out."
+msgstr "Se omite la edición porque supera los 40 caracteres."
 
 #. Leave both parts out of the new folder name to avoid a clash.
 #: src/beatneat/ui/review_messages.py:JOINALBUM_OMIT_BOTH
@@ -27122,11 +27464,29 @@ msgctxt "joinalbum.omit_both"
 msgid "Another album is called \"{album}\", so the year and genre are left out."
 msgstr "Otro álbum se llama «{album}», así que se omiten el año y el género."
 
+#. Folder names in the Rename or Apply preview.
+#: src/beatneat/ui/review_messages.py:JOINALBUM_OMIT_DETAILS
+msgctxt "joinalbum.omit_details"
+msgid "Some details are left out because another album is called \"{album}\"."
+msgstr "Se omiten algunos datos porque otro álbum se llama «{album}»."
+
+#. Folder names in the Rename or Apply preview.
+#: src/beatneat/ui/review_messages.py:JOINALBUM_OMIT_EDITION
+msgctxt "joinalbum.omit_edition"
+msgid "Another album is called \"{album}\", so the edition is left out."
+msgstr "Ya hay un álbum llamado «{album}», así que se omite la edición."
+
 #. Leave the genre out of the new folder name to avoid a clash.
 #: src/beatneat/ui/review_messages.py:JOINALBUM_OMIT_GENRE
 msgctxt "joinalbum.omit_genre"
 msgid "Another album is called \"{album}\", so the genre is left out."
 msgstr "Otro álbum se llama «{album}», así que se omite el género."
+
+#. Folder names in the Rename or Apply preview.
+#: src/beatneat/ui/review_messages.py:JOINALBUM_OMIT_TYPE
+msgctxt "joinalbum.omit_type"
+msgid "Another album is called \"{album}\", so the release type is left out."
+msgstr "Ya hay un álbum llamado «{album}», así que se omite el tipo de lanzamiento."
 
 #. Leave the year out of the new folder name to avoid a clash.
 #: src/beatneat/ui/review_messages.py:JOINALBUM_OMIT_YEAR
@@ -27148,6 +27508,12 @@ msgstr[2] "«{album}» conserva su carpeta. También contiene {n} canciones de o
 msgctxt "joinalbum.partial"
 msgid "\"{album}\" keeps its folder: {count} of its {total} songs are selected. Select all of them to give the folder its new name."
 msgstr "«{album}» conserva su carpeta. Has seleccionado {count} de {total} canciones. Selecciónalas todas para renombrar la carpeta."
+
+#. Folder names in the Rename or Apply preview.
+#: src/beatneat/ui/review_messages.py:JOINALBUM_PATH_LIMIT
+msgctxt "joinalbum.path_limit"
+msgid "The release labels would make the path too long."
+msgstr "Los datos del lanzamiento harían que la ruta fuera demasiado larga."
 
 #. Shown after the first three file names in the list of files that stay.
 #: src/beatneat/ui/review_messages.py:JOINALBUM_REMAINING
@@ -33710,6 +34076,228 @@ msgctxt "library.years_clear"
 msgid "Stop limiting the years"
 msgstr "Quitar el límite de años"
 
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_BACKUP
+msgctxt "local_lyrics.backup"
+msgid "BeatNeat verifies a backup before saving. Undo restores the original song."
+msgstr "BeatNeat verifica una copia de seguridad antes de guardar. Deshacer restaura la canción original."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_CHECKING
+msgctxt "local_lyrics.checking"
+msgid "Checking the song and file…"
+msgstr "Comprobando la canción y el archivo…"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_CHOOSE
+msgctxt "local_lyrics.choose"
+msgid "Choose a version to copy"
+msgstr "Elige la versión que quieres copiar"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_COPY
+msgctxt "local_lyrics.copy"
+msgid "Copy lyrics…"
+msgstr "Copiar letra…"
+
+#. Settings, local lyrics explanation. Keep .lrc and .txt unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_DECIDES
+msgctxt "local_lyrics.decides"
+msgid "Turn this on to save the lyrics in a song as an .lrc or .txt file, or to fill an empty lyrics tag from such a file."
+msgstr "Active esta opción para guardar la letra de una canción en un archivo .lrc o .txt, o para rellenar el campo de letra vacío con el contenido de uno de estos archivos."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_EMPTY
+msgctxt "local_lyrics.empty"
+msgid "The lyrics tag is empty."
+msgstr "La etiqueta de letra está vacía."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_EXISTING
+msgctxt "local_lyrics.existing"
+msgid "The existing file stays as it is."
+msgstr "El archivo existente se conserva."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_EXPORT
+msgctxt "local_lyrics.export"
+msgid "Create a UTF-8 file beside this song. The song stays as it is."
+msgstr "Crea un archivo UTF-8 en la misma carpeta. La canción se conserva."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_FAILED
+msgctxt "local_lyrics.failed"
+msgid "Could not verify this copy. Check the song and try again."
+msgstr "No se pudo verificar esta copia. Comprueba la canción y vuelve a intentarlo."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_FILE
+msgctxt "local_lyrics.file"
+msgid "Lyrics file"
+msgstr "Archivo de letra"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_FILE_TYPE
+msgctxt "local_lyrics.file_type"
+msgid "Lyrics files (*.lrc *.txt)"
+msgstr "Archivos de letras (*.lrc *.txt)"
+
+#. Local lyrics. Full location of a text file after Apply moved its song.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_FORMER_FILE
+msgctxt "local_lyrics.former_file"
+msgid "Earlier lyrics file: {path}"
+msgstr "Archivo de letra anterior: {path}"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_FROM_FILE
+msgctxt "local_lyrics.from_file"
+msgid "From a file into the song…"
+msgstr "De un archivo a la canción…"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_FROM_SONG
+msgctxt "local_lyrics.from_song"
+msgid "From the song to a file"
+msgstr "De la canción a un archivo"
+
+#. Local lyrics window. The title is the selected song's file name without the extension.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_HEADING
+msgctxt "local_lyrics.heading"
+msgid "Lyrics of {title}"
+msgstr "Letra de {title}"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_IMPORT
+msgctxt "local_lyrics.import"
+msgid "Copy the words from this file into the song. The lyrics file stays as it is."
+msgstr "Copia la letra del archivo elegido en la canción. El archivo de letra se conserva."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_INTRO
+msgctxt "local_lyrics.intro"
+msgid "Use the lyrics in the song or choose its .lrc or .txt file. Later changes stay separate."
+msgstr "Usa la letra de la canción o elige su archivo .lrc o .txt. Los cambios posteriores se mantienen separados."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_NEW
+msgctxt "local_lyrics.new"
+msgid "A new file will contain the words shown here."
+msgstr "Un archivo nuevo contendrá la letra que se muestra aquí."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_OFF
+msgctxt "local_lyrics.off"
+msgid "Turn on Local lyrics in Settings to copy lyrics. You can still undo an export."
+msgstr "Activa Letras locales en Ajustes para copiar letras. Aún puedes deshacer una exportación."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_PICK
+msgctxt "local_lyrics.pick"
+msgid "Select one song to compare lyrics."
+msgstr "Elige una canción para comparar las letras."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_READY
+msgctxt "local_lyrics.ready"
+msgid "Check the words and the file name before you copy."
+msgstr "Comprueba la letra y el nombre del archivo antes de copiar."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_RECEIPT
+msgctxt "local_lyrics.receipt"
+msgid "Copy to undo"
+msgstr "Copia que se va a deshacer"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_REMOVE
+msgctxt "local_lyrics.remove"
+msgid "Remove the exported lyrics file"
+msgstr "Retirar el archivo de letra exportado"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_RESTORE
+msgctxt "local_lyrics.restore"
+msgid "Restore the original song"
+msgstr "Restaurar la canción original"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_SAVE
+msgctxt "local_lyrics.save"
+msgid "Create lyrics file"
+msgstr "Crear archivo de letra"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_SAVED
+msgctxt "local_lyrics.saved"
+msgid "Lyrics copied and verified."
+msgstr "Letra copiada y verificada."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_SEPARATE
+msgctxt "local_lyrics.separate"
+msgid "Later edits to one copy leave the other alone."
+msgstr "Si editas una copia después, la otra se conserva."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_SETTING
+msgctxt "local_lyrics.setting"
+msgid "Copy lyrics between a song and a file beside it"
+msgstr "Copiar letras entre una canción y un archivo de la misma carpeta"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_TAG
+msgctxt "local_lyrics.tag"
+msgid "Lyrics in the song"
+msgstr "Letra de la canción"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_TIP
+msgctxt "local_lyrics.tip"
+msgid "Compare lyrics in a song and a file without going online."
+msgstr "Comparar sin conexión la letra de una canción y la de un archivo."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_TITLE
+msgctxt "local_lyrics.title"
+msgid "Local lyrics"
+msgstr "Letras locales"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_UNDO
+msgctxt "local_lyrics.undo"
+msgid "Undo copy…"
+msgstr "Deshacer copia…"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_UNDO_NOTE
+msgctxt "local_lyrics.undo_note"
+msgid "BeatNeat checks the file and its backup first. A file that changed stays in place."
+msgstr "BeatNeat comprueba primero el archivo y su copia de seguridad. Los archivos modificados se conservan."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_UNDONE
+msgctxt "local_lyrics.undone"
+msgid "Copy undone."
+msgstr "Copia deshecha."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_VERIFY
+msgctxt "local_lyrics.verify"
+msgid "BeatNeat verifies a backup before saving. Undo removes only the unchanged file it created."
+msgstr "BeatNeat verifica una copia de seguridad antes de guardar. Deshacer solo retira el archivo que creó si sigue intacto."
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_WAIT
+msgctxt "local_lyrics.wait"
+msgid "Verifying the backup and the copy…"
+msgstr "Verificando la copia de seguridad y la letra…"
+
+#. Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.
+#: src/beatneat/ui/review_messages.py:LOCAL_LYRICS_WRITE
+msgctxt "local_lyrics.write"
+msgid "Fill empty lyrics tag"
+msgstr "Rellenar la etiqueta de letra vacía"
+
 #. Fingerprint look-alikes. A matching audio fingerprint alone does not prove byte identity.
 #: src/beatneat/ui/review_messages.py:LOOK_ABSENT
 msgctxt "look.absent"
@@ -35003,6 +35591,12 @@ msgctxt "nameerror.folder"
 msgid "This pattern puts a folder between the artist and the album. Artist pictures and notes go into the folder right above the album, so they would go there."
 msgstr "Este patrón coloca una carpeta entre la del artista y la del álbum. Las imágenes y notas del artista se guardan en la carpeta situada justo encima del álbum, así que irían en esa carpeta intermedia."
 
+#. Folder names in the Rename or Apply preview.
+#: src/beatneat/ui/review_messages.py:NAMEERROR_FOLDER_ONLY
+msgctxt "nameerror.folder_only"
+msgid "{part} belongs in a folder, before the last {slash}."
+msgstr "Pon {part} en un nombre de carpeta, antes de la última {slash}."
+
 #. Show the complete token without formatting or conversion syntax.
 #: src/beatneat/ui/review_messages.py:NAMEERROR_FORMAT
 msgctxt "nameerror.format"
@@ -35117,6 +35711,12 @@ msgctxt "naming.about.disc_track"
 msgid "Disc and track number together, such as 01-03."
 msgstr "El número de disco y el de pista juntos, por ejemplo 01-03."
 
+#. Settings, file and folder names. Keep the English release type examples.
+#: src/beatneat/ui/review_messages.py:NAMING_ABOUT_EDITION
+msgctxt "naming.about.edition"
+msgid "The edition, such as 2012 remaster, of the release approved in Review. Your disc may differ."
+msgstr "La edición aprobada, como 2012 remaster. La de tu disco puede ser distinta."
+
 #. Visible and spoken explanation for the first_letter button.
 #: src/beatneat/ui/review_messages.py:NAMING_ABOUT_FIRST_LETTER
 msgctxt "naming.about.first_letter"
@@ -35128,6 +35728,12 @@ msgstr "La inicial del artista del álbum, sin «The». No se crea esta carpeta 
 msgctxt "naming.about.genre"
 msgid "The genre found by research. If none was found, songs with a genre must agree."
 msgstr "El género encontrado en la investigación. Si no se encontró ninguno, las canciones con género deben coincidir."
+
+#. Settings, file and folder names. Keep the English release type examples.
+#: src/beatneat/ui/review_messages.py:NAMING_ABOUT_RELEASE_TYPE
+msgctxt "naming.about.release_type"
+msgid "The type in English, such as Live, EP or Album. Three quarters of known types must agree."
+msgstr "El tipo en inglés, como Live, EP o Album. Deben coincidir tres cuartas partes de los tipos conocidos."
 
 #. Visible and spoken explanation for the title button.
 #: src/beatneat/ui/review_messages.py:NAMING_ABOUT_TITLE
@@ -35249,6 +35855,12 @@ msgctxt "naming.part.disc_track"
 msgid "Disc and track"
 msgstr "Disco y pista"
 
+#. Settings, file and folder names. Keep the English release type examples.
+#: src/beatneat/ui/review_messages.py:NAMING_PART_EDITION
+msgctxt "naming.part.edition"
+msgid "Edition"
+msgstr "Edición"
+
 #. Button that inserts a naming part. Only the label is translated.
 #: src/beatneat/ui/review_messages.py:NAMING_PART_FIRST_LETTER
 msgctxt "naming.part.first_letter"
@@ -35260,6 +35872,12 @@ msgstr "Inicial"
 msgctxt "naming.part.genre"
 msgid "Genre"
 msgstr "Género"
+
+#. Settings, file and folder names. Keep the English release type examples.
+#: src/beatneat/ui/review_messages.py:NAMING_PART_RELEASE_TYPE
+msgctxt "naming.part.release_type"
+msgid "Release type"
+msgstr "Tipo de lanzamiento"
 
 #. Button that inserts a naming part. Only the label is translated.
 #: src/beatneat/ui/review_messages.py:NAMING_PART_TITLE
@@ -35416,6 +36034,12 @@ msgstr "Sin año ni género"
 msgctxt "naming.without_genre"
 msgid "Without a genre"
 msgstr "Sin género"
+
+#. Settings, file and folder names. Keep the English release type examples.
+#: src/beatneat/ui/review_messages.py:NAMING_WITHOUT_RELEASE
+msgctxt "naming.without_release"
+msgid "Without release details"
+msgstr "Sin datos del lanzamiento"
 
 #. Settings, Tags and names. Explain the path template and keep literal punctuation.
 #: src/beatneat/ui/review_messages.py:NAMING_WITHOUT_YEAR
@@ -36142,6 +36766,12 @@ msgstr "Cerrar"
 msgctxt "recipe.editor.confirmed"
 msgid "Confirmed playlist change"
 msgstr "Cambio confirmado de la lista"
+
+#. Setup prompt above the playlist editor when Plex is off.
+#: src/beatneat/ui/review_messages.py:RECIPE_EDITOR_CONNECT
+msgctxt "recipe.editor.connect"
+msgid "Connect Plex first to use this page."
+msgstr "Conecta Plex primero para usar esta página."
 
 #. Playlist recipe editor text in Tools. Keep music and server names intact.
 #: src/beatneat/ui/review_messages.py:RECIPE_EDITOR_CONTINUE
@@ -38279,6 +38909,246 @@ msgstr[0] "Reajuste deshecho. La investigación vuelve a usar {model}. Se vuelve
 msgstr[1] "Reajuste deshecho. La investigación vuelve a usar {model}. Se vuelve a calcular la confianza guardada de {n} candidatos."
 msgstr[2] "Reajuste deshecho. La investigación vuelve a usar {model}. Se vuelve a calcular la confianza guardada de {n} candidatos."
 
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_ALBUM_CHANGED
+msgctxt "release_fill.album_changed"
+msgid "The album has changed since approval."
+msgstr "El álbum ha cambiado desde la aprobación."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_CHANGES
+msgctxt "release_fill.changes"
+msgid "Changes ({n})"
+msgstr "Cambios ({n})"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_CHECKING
+msgctxt "release_fill.checking"
+msgid "Checking saved research…"
+msgstr "Comprobando la investigación guardada…"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_DISC_CHANGED
+msgctxt "release_fill.disc_changed"
+msgid "The disc number has changed since approval."
+msgstr "El número de disco ha cambiado desde la aprobación."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_ELAPSED
+msgctxt "release_fill.elapsed"
+msgid "Elapsed {time}"
+msgstr "Tiempo transcurrido {time}"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_FINISHED
+msgctxt "release_fill.finished"
+msgid "Songs changed {changes} · Left out while writing {skipped}"
+msgstr "Canciones modificadas {changes} · Excluidas al guardar {skipped}"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_HISTORY
+msgctxt "release_fill.history"
+msgid "Filled missing release fields ({n})"
+msgstr "Campos de edición completados ({n})"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_INCOMPLETE
+msgctxt "release_fill.incomplete"
+msgid "Fill did not finish. Choose Preview to see which fields are still empty."
+msgstr "No se terminó de rellenar los campos. Elige Vista previa para ver cuáles siguen vacíos."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_INTRO
+msgctxt "release_fill.intro"
+msgid "Use saved research to fill empty fields. Existing values stay as they are."
+msgstr "Completa los campos vacíos con la investigación guardada. Los valores existentes se conservan."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_LATER
+msgctxt "release_fill.later"
+msgid "{n} songs of your selection are left for later."
+msgstr "Quedan {n} canciones de tu selección para más adelante."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_LATER_ONE
+msgctxt "release_fill.later_one"
+msgid "One song of your selection is left for later."
+msgstr "Queda una canción de tu selección para más adelante."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_LEFT_OUT
+msgctxt "release_fill.left_out"
+msgid "Left out ({n})"
+msgstr "Excluidas ({n})"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_LIMITS
+msgctxt "release_fill.limits"
+msgid "Recovery limits"
+msgstr "Límites de recuperación"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_NOTES
+msgctxt "release_fill.notes"
+msgid "Notes"
+msgstr "Notas"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_OFF
+msgctxt "release_fill.off"
+msgid "In Settings, turn on Fill missing disc titles or Fill missing sort names first."
+msgstr "En Ajustes, activa primero la opción de completar los títulos de disco o los nombres de ordenación que faltan."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_PAUSED
+msgctxt "release_fill.paused"
+msgid "Stopped. Choose Continue to pick up where you left off."
+msgstr "Se ha detenido. Elige Continuar para retomar el proceso donde lo dejaste."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_REASON
+msgctxt "release_fill.reason"
+msgid "Reason"
+msgstr "Motivo"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_RESEARCH
+msgctxt "release_fill.research"
+msgid "Needs research first."
+msgstr "Primero se necesita investigar."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_REST
+msgctxt "release_fill.rest"
+msgid "New preview for the rest"
+msgstr "Nueva vista previa del resto"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_RESULTS
+msgctxt "release_fill.results"
+msgid "Results"
+msgstr "Resultados"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_RESUME_PREVIEW
+msgctxt "release_fill.resume_preview"
+msgid "Continue checking the original selection of {n} songs."
+msgstr "Continúa revisando las {n} canciones de la selección original."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_RESUME_WRITE
+msgctxt "release_fill.resume_write"
+msgid "Continue filling the songs you already confirmed."
+msgstr "Continúa completando las canciones que ya confirmaste."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_RETRY
+msgctxt "release_fill.retry"
+msgid "New preview for these songs"
+msgstr "Nueva vista previa para estas canciones"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_ROOM
+msgctxt "release_fill.room"
+msgid "The recovery folder has room for {n} more originals. These songs can be filled now."
+msgstr "En la carpeta de recuperación caben {n} originales más. Puedes completar estas canciones ahora."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_ROOM_ONE
+msgctxt "release_fill.room_one"
+msgid "The recovery folder has room for one more original. This song can be filled now."
+msgstr "En la carpeta de recuperación cabe un original más. Puedes completar esta canción ahora."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_SAMPLE
+msgctxt "release_fill.sample"
+msgid "The table shows the first {n} songs in the preview."
+msgstr "La tabla muestra las primeras {n} canciones de la vista previa."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_SCOPE
+msgctxt "release_fill.scope"
+msgid "Songs to check"
+msgstr "Canciones que se van a comprobar"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_SELECTION
+msgctxt "release_fill.selection"
+msgid "Selected songs ({n})"
+msgstr "Canciones seleccionadas ({n})"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_STEPS
+msgctxt "release_fill.steps"
+msgid "Check each song again and leave out any that have changed since the preview."
+msgstr "Vuelve a comprobar cada canción y omite las que hayan cambiado desde la vista previa."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_STOPPING
+msgctxt "release_fill.stopping"
+msgid "Stopping after this portion…"
+msgstr "Se detendrá al finalizar esta parte…"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_SUMMARY
+msgctxt "release_fill.summary"
+msgid "Songs checked {checked} · To fill {changes} · Need research first {research}"
+msgstr "Canciones comprobadas {checked} · Por completar {changes} · Requieren investigación {research}"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_TITLE
+msgctxt "release_fill.title"
+msgid "Fill missing disc titles and sort names"
+msgstr "Completar los títulos de disco y los nombres de ordenación que faltan"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_TRACK_CHANGED
+msgctxt "release_fill.track_changed"
+msgid "The track number has changed since approval."
+msgstr "El número de pista ha cambiado desde la aprobación."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_UNCHANGED
+msgctxt "release_fill.unchanged"
+msgid "Unchanged ({n})"
+msgstr "Sin cambios ({n})"
+
+#. History, confirmation before undoing Fill missing disc titles and sort names.
+#: src/beatneat/ui/review_messages.py:FILL_UNDO_APPROVALS
+msgctxt "release_fill.undo_approvals"
+msgid "For each song it restores, Undo also clears any Review approvals you gave after Fill."
+msgstr "Al deshacer, cada canción restaurada pierde las aprobaciones que le diste en Revisión después de rellenar los campos."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_UNDO_SKIPPED
+msgctxt "release_fill.undo_skipped"
+msgid "These songs changed after the fill. Undo left them as they are."
+msgstr "Estas canciones cambiaron después de completar los campos. Se han conservado al deshacer."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_UNSUPPORTED
+msgctxt "release_fill.unsupported"
+msgid "Not supported for this file format."
+msgstr "Este formato de archivo no es compatible."
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_WHOLE
+msgctxt "release_fill.whole"
+msgid "Whole library"
+msgstr "Toda la biblioteca"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_WRITE
+msgctxt "release_fill.write"
+msgid "Fill empty fields"
+msgstr "Completar campos vacíos"
+
+#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#: src/beatneat/ui/review_messages.py:FILL_WRITING
+msgctxt "release_fill.writing"
+msgid "Filling empty fields…"
+msgstr "Completando campos vacíos…"
+
 #. Placeholder in the proposed title column until Research returns a result.
 #: src/beatneat/ui/review_messages.py:RESEARCH_PENDING
 msgctxt "research.pending"
@@ -38449,6 +39319,162 @@ msgstr "Identificar más…"
 msgctxt "review.join_last"
 msgid "{first} and {last}"
 msgstr "{first} y {last}"
+
+#. A stale song blocked the group before writing.
+#: src/beatneat/ui/review_messages.py:LETTERS_AGAIN
+msgctxt "review.letters_again"
+msgid "{song} changed. Check the refreshed list and confirm again."
+msgstr "{song} ha cambiado. Revise la lista actualizada y vuelva a confirmar."
+
+#. Size and drive of the verified backup.
+#: src/beatneat/ui/review_messages.py:LETTERS_BACKUP
+msgctxt "review.letters_backup"
+msgid "Undo is possible. The original is kept (about {size} on {drive})."
+msgstr "Puede deshacer el cambio. Se conserva el original (unos {size} en {drive})."
+
+#. Confirmation closed.
+#: src/beatneat/ui/review_messages.py:LETTERS_CANCEL
+msgctxt "review.letters_cancel"
+msgid "No letters changed."
+msgstr "No se ha cambiado ningún carácter."
+
+#. Wait for the local check.
+#: src/beatneat/ui/review_messages.py:LETTERS_CHECK
+msgctxt "review.letters_check"
+msgid "Checking saved research…"
+msgstr "Comprobando los resultados guardados…"
+
+#. A successful repair.
+#: src/beatneat/ui/review_messages.py:LETTERS_DONE
+msgctxt "review.letters_done"
+msgid "Letters fixed. You can undo this change in History."
+msgstr "Caracteres corregidos. Puede deshacer el cambio en el historial."
+
+#. No spelling meets the conditions.
+#: src/beatneat/ui/review_messages.py:LETTERS_EMPTY
+msgctxt "review.letters_empty"
+msgid "The saved research proves no change to the letters in the unlocked fields."
+msgstr "Los resultados guardados no confirman errores de caracteres en los campos desbloqueados."
+
+#. Review Issues filter for proven repairs from saved research.
+#: src/beatneat/ui/review_messages.py:LETTERS_FILTER
+msgctxt "review.letters_filter"
+msgid "Garbled letters"
+msgstr "Caracteres ilegibles"
+
+#. Review Issues filter failed to get its count.
+#: src/beatneat/ui/review_messages.py:LETTERS_FILTER_ERROR
+msgctxt "review.letters_filter_error"
+msgid "Could not check for garbled letters. Reload Review to try again."
+msgstr "No se pudo comprobar si hay caracteres ilegibles. Vuelve a cargar Revisión para intentarlo de nuevo."
+
+#. Review Issues filter is waiting for its count.
+#: src/beatneat/ui/review_messages.py:LETTERS_FILTER_PENDING
+msgctxt "review.letters_filter_pending"
+msgid "Checking saved research for garbled letters…"
+msgstr "Comprobando si hay caracteres ilegibles con la investigación guardada…"
+
+#. Review Issues filter. Filtering makes no changes.
+#: src/beatneat/ui/review_messages.py:LETTERS_FILTER_TIP
+msgctxt "review.letters_filter_tip"
+msgid "Saved research proves how to repair the letters in at least one unlocked field."
+msgstr "La investigación guardada confirma la ortografía correcta en al menos un campo desbloqueado."
+
+#. Shown before a spelling repair when a file also has an older ID3v1 tag.
+#: src/beatneat/ui/review_messages.py:LETTERS_LEGACY
+msgctxt "review.letters_legacy"
+msgid "Older ID3v1 tags stay as they are. Some players may still show the garbled name."
+msgstr "Las etiquetas antiguas ID3v1 se conservan sin cambios. Algunos reproductores pueden seguir mostrando el nombre con caracteres ilegibles."
+
+#. Proof for a group of songs.
+#: src/beatneat/ui/review_messages.py:LETTERS_MANY
+msgctxt "review.letters_many"
+msgid "The saved research for each song spells the names this way."
+msgstr "Los resultados guardados para cada canción confirman estas grafías."
+
+#. Open a preview for the selected song only.
+#: src/beatneat/ui/review_messages.py:LETTERS_MENU
+msgctxt "review.letters_menu"
+msgid "Fix garbled letters…"
+msgstr "Corregir caracteres ilegibles…"
+
+#. Explain a dependent album artist.
+#: src/beatneat/ui/review_messages.py:LETTERS_NEEDS
+msgctxt "review.letters_needs"
+msgid "Needs the repaired album title."
+msgstr "Necesita el título del álbum corregido."
+
+#. All changes unchecked.
+#: src/beatneat/ui/review_messages.py:LETTERS_NOTHING
+msgctxt "review.letters_nothing"
+msgid "Tick at least one change."
+msgstr "Marque al menos un cambio."
+
+#. Explain why the spelling is offered.
+#: src/beatneat/ui/review_messages.py:LETTERS_PROOF
+msgctxt "review.letters_proof"
+msgid "The saved research for this song writes the name this way."
+msgstr "El nombre se escribe así en los resultados guardados para esta canción."
+
+#. Name of a completed spelling repair in History and Activity.
+#: src/beatneat/ui/review_messages.py:LETTERS_REPAIRED
+msgctxt "review.letters_repaired"
+msgid "Garbled letters repaired"
+msgstr "Caracteres ilegibles corregidos"
+
+#. Option for spelling repairs.
+#: src/beatneat/ui/review_messages.py:LETTERS_SETTING
+msgctxt "review.letters_setting"
+msgid "Find and fix garbled letters in Review"
+msgstr "Buscar y corregir caracteres ilegibles en la revisión"
+
+#. The selection or Keep choices changed.
+#: src/beatneat/ui/review_messages.py:LETTERS_STALE
+msgctxt "review.letters_stale"
+msgid "Choose 1 to 256 current proposals and check the letters again."
+msgstr "Seleccione de 1 a 256 propuestas actuales y vuelva a comprobar los caracteres."
+
+#. Confirmation excludes all other fields.
+#: src/beatneat/ui/review_messages.py:LETTERS_STEP
+msgctxt "review.letters_step"
+msgid "Only the checked fields will change."
+msgstr "Solo cambiarán los campos marcados."
+
+#. Space to restore a group together.
+#: src/beatneat/ui/review_messages.py:LETTERS_SUM
+msgctxt "review.letters_sum"
+msgid "One Undo restores all originals (about {size} on {drive})."
+msgstr "Deshacer restaura todos los originales a la vez (unos {size} en {drive})."
+
+#. Explain the manual letter check.
+#: src/beatneat/ui/review_messages.py:LETTERS_TIP
+msgctxt "review.letters_tip"
+msgid "Check up to 256 songs against saved research. Untick any change you want to leave out."
+msgstr "Comparar hasta 256 canciones con los resultados guardados. Desmarque los cambios que quiera omitir."
+
+#. Title and button for the single-song repair.
+#: src/beatneat/ui/review_messages.py:LETTERS_TITLE
+msgctxt "review.letters_title"
+msgid "Fix garbled letters"
+msgstr "Corregir caracteres ilegibles"
+
+#. Name of a restored spelling repair in History and Activity.
+#: src/beatneat/ui/review_messages.py:LETTERS_UNDONE
+msgctxt "review.letters_undone"
+msgid "Garbled letter repair undone"
+msgstr "Corrección de caracteres ilegibles deshecha"
+
+#. A spelling check or repair is already running.
+#: src/beatneat/ui/review_messages.py:LETTERS_WAIT
+msgctxt "review.letters_wait"
+msgid "Wait for Fix garbled letters to finish."
+msgstr "Espere a que termine la corrección de caracteres ilegibles."
+
+#. Wait for the verified write.
+#: src/beatneat/ui/review_messages.py:LETTERS_WRITE
+msgctxt "review.letters_write"
+msgid "Saving originals and writing the letters…"
+msgstr "Guardando los originales y escribiendo los caracteres…"
 
 #. Bar detail, moves into album folders.
 #: src/beatneat/ui/review_messages.py:MOVE_COUNT
@@ -39785,6 +40811,12 @@ msgctxt "scope.retry"
 msgid "Find the affected files and run synchronization now. This can update Plex for those files."
 msgstr "Busca los archivos afectados e inicia la sincronización. BeatNeat puede actualizar las entradas correspondientes en Plex."
 
+#. Accessible name. This does not rename the album or renumber tracks.
+#: src/beatneat/ui/review_messages.py:SETTINGS_DISC_TITLES_ACCESS
+msgctxt "settings.access.fill_missing_disc_titles"
+msgid "Fill an empty disc title from the approved release in Apply and Full Auto"
+msgstr "Completar los títulos de disco que faltan con los de la edición aprobada al aplicar cambios y en Full Auto"
+
 #. Desktop action or row named in Help. Keep the same meaning as the corresponding control.
 #: src/beatneat/ui/review_messages.py:SETTINGS_ACTION_ABOUT
 msgctxt "settings.action.about"
@@ -40073,6 +41105,18 @@ msgctxt "settings.field.field_policy_cover"
 msgid "Field policy: Cover"
 msgstr "Regla del campo Portada"
 
+#. Settings field label. The stored setting key and search terms stay in English.
+#: src/beatneat/ui/review_messages.py:SETTINGS_DISC_TITLES
+msgctxt "settings.field.fill_missing_disc_titles"
+msgid "Disc titles"
+msgstr "Títulos de disco"
+
+#. Settings field label for names a music player uses for alphabetizing.
+#: src/beatneat/ui/review_messages.py:FILL_SORT_NAMES_FIELD
+msgctxt "settings.field.fill_missing_sort_names"
+msgid "Fill missing sort names"
+msgstr "Completar los nombres de ordenación que falten"
+
 #. Settings field label. Keep the stored setting key unchanged.
 #: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_FRAMES_ONLY_BACKUP
 msgctxt "settings.field.frames_only_backup"
@@ -40169,6 +41213,12 @@ msgctxt "settings.field.review_album_mode"
 msgid "Album mode in Review"
 msgstr "Modo de álbum en Revisión"
 
+#. Settings row for the optional Review filter and repair.
+#: src/beatneat/ui/review_messages.py:LETTERS_FIELD
+msgctxt "settings.field.review_garbled_letters"
+msgid "Garbled letters"
+msgstr "Caracteres ilegibles"
+
 #. Settings field label. Keep the stored setting key unchanged.
 #: src/beatneat/ui/review_messages.py:SETTINGS_FIELD_REVIEW_ROW_HOVER
 msgctxt "settings.field.review_row_hover"
@@ -40198,6 +41248,18 @@ msgstr "Indicios de publicación en Wikidata"
 msgctxt "settings.field.write_display_only_spelling"
 msgid "Display-only spellings"
 msgstr "Variantes solo de presentación"
+
+#. The Alders is a fictional band. The switch uses its sort name from the approved release.
+#: src/beatneat/ui/review_messages.py:FILL_SORT_NAMES_EXAMPLE
+msgctxt "settings.fill_sort_names_example"
+msgid "A player can list The Alders under A. Only empty fields with a matching MusicBrainz artist ID are filled."
+msgstr "Un reproductor puede ordenar The Alders por la A. Solo se rellenan los campos vacíos si el identificador del artista en MusicBrainz coincide."
+
+#. Switch. Apply and Full Auto are the names of the two commands.
+#: src/beatneat/ui/review_messages.py:FILL_SORT_NAMES_SWITCH
+msgctxt "settings.fill_sort_names_switch"
+msgid "Add missing sort names for the artist and album artist in Apply and Full Auto."
+msgstr "Añadir los nombres de ordenación que falten del artista y del artista del álbum al aplicar cambios y en el proceso automático completo."
 
 #. Settings group in navigation and search.
 #: src/beatneat/ui/review_messages.py:SETTINGS_GROUP_AI
@@ -40282,6 +41344,12 @@ msgstr "Reglas de escritura de campos"
 msgctxt "settings.section.sources"
 msgid "Online sources"
 msgstr "Fuentes en línea"
+
+#. Opt-in switch for the name of an individual disc in a box set.
+#: src/beatneat/ui/review_messages.py:SETTINGS_FILL_DISC_TITLES
+msgctxt "settings.switch.fill_missing_disc_titles"
+msgid "Fill missing disc titles"
+msgstr "Completar los títulos de disco que faltan"
 
 #. Desktop writing. A status check reads only. Taking over needs separate confirmation.
 #: src/beatneat/ui/review_messages.py:WRITER_ANSWERED
@@ -58345,6 +59413,12 @@ msgstr "Cambiar {item}"
 msgctxt "tools.run.choose"
 msgid "Choose what to check"
 msgstr "Elegir qué comprobar"
+
+#. Second step in Plex playlists when the source is an M3U or M3U8 file.
+#: src/beatneat/ui/review_messages.py:TOOL_RUN_CHOOSE_FILE
+msgctxt "tools.run.choose_file"
+msgid "Choose a file"
+msgstr "Elegir un archivo"
 
 #. Tools, selection count or warning that the preview must be repeated before applying.
 #: src/beatneat/ui/review_messages.py:TOOL_RUN_CHOOSE_THEN_RUN

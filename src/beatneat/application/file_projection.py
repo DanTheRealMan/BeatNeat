@@ -213,13 +213,28 @@ class FileProjectionService:
                 and inspection.status in {"ok", "no_id3"}
                 else None
             )
-            inventory.project_committed_file(
-                source_path=source_path,
-                target_path=target_path,
-                size_bytes=identity.size_bytes,
-                modified_time_ns=identity.modified_time_ns,
-                status=inspection.status,
+            letter_run = receipt.manifest.managed_values.letter_run_id
+            patch = receipt.manifest.managed_values.tag_patch
+            kept_open = (
+                (letter_run is not None or (patch is not None and patch.release_fill))
+                and source_path == target_path == receipt.source_path
+                and inspection.status == "ok"
+                and inventory.project_unchanged_audio(
+                    path=source_path,
+                    expected_run_id=letter_run,
+                    previous=(previous_identity.size_bytes, previous_identity.modified_time_ns),
+                    size_bytes=identity.size_bytes,
+                    modified_time_ns=identity.modified_time_ns,
+                )
             )
+            if not kept_open:
+                inventory.project_committed_file(
+                    source_path=source_path,
+                    target_path=target_path,
+                    size_bytes=identity.size_bytes,
+                    modified_time_ns=identity.modified_time_ns,
+                    status=inspection.status,
+                )
             inventory.mark_inspected(
                 path=target_path,
                 custom_tag_values=inspection.custom_tag_values
@@ -230,7 +245,7 @@ class FileProjectionService:
             )
             if previous_mood is not None:
                 mood.carry_after_tag_write(previous_mood, identity)
-            if carried is not None:
+            if carried is not None and not kept_open:
                 inventory.carry_identification(
                     target_path, state=carried[0], identified_at=carried[1]
                 )

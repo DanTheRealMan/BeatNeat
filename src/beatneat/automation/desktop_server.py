@@ -725,6 +725,18 @@ class DesktopServer(RunsClient):
             }
         error = run.get("error")
         detail = error.get("detail") if isinstance(error, dict) else None
+        if (
+            operation == "review.letters.execute"
+            and status == "refused"
+            and isinstance(detail, dict)
+            and detail.get("error") == "letter_repair_changed"
+            and type(song_id := detail.get("inventory_id")) is int
+            and 0 < song_id < 2**63
+        ):
+            # Review already has the selected songs. Never use a server-supplied path here.
+            from beatneat.automation.tag_editor import LetterRepairChanged
+
+            raise LetterRepairChanged(song_id, "The song or its saved research changed.")
         if identified_review and isinstance(detail, dict) and detail.get("stopped"):
             return detail
         said = error.get("message") if isinstance(error, dict) else None

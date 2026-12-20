@@ -739,6 +739,42 @@ a fresh decision first.
   If you select another proposal while the refresh runs, Review keeps that selection when it survives
   the refresh.
 
+## Fix garbled letters
+<!-- help:review.fix-garbled-letters -->
+
+Names like **CafÃ©** for **Café** can appear when another program reads UTF-8 with the
+wrong alphabet. BeatNeat checks only this kind of mistake. Supported files are MP3, MP2,
+M4A, MP4, FLAC, Ogg Vorbis and Opus. Turn on **Settings > Tags and names > Values you enter >
+Advanced > Garbled letters**. The option starts off. The Tag editor can stay off.
+
+1. Choose **Review > Issues > Garbled letters**. The number tells you how many songs
+   have a repair the saved research can prove. Other filters narrow these results.
+   A song without a proven repair stays out even if it matches another issue.
+2. Select up to 256 songs. Use **Approve ▾ > Fix garbled letters…**, **More** or the
+   right-click menu in Review.
+   Compare each spelling and untick changes to leave out. If an album artist needs the
+   repaired album title, unticking the album also unticks its artist.
+3. Check the space and the drive for the originals. **Fix garbled letters** writes only
+   the checked fields. The filenames and other proposals stay as they are. If a song
+   or its research has changed, check the refreshed list and confirm again.
+4. One **History > Undo** restores all the originals. This repair keeps a verified copy
+   of each song even with **Database history only**.
+
+BeatNeat checks the title, artist, album and album artist. It must be able to reverse the
+mistake exactly, and the result must match the saved MusicBrainz research for this song
+and the selected proposal. The title and album use the same punctuation setting as Apply.
+If letters are missing, two readings are possible or a field is protected, the value
+stays as it is. The check works offline. Full Auto and bulk approvals never run it.
+
+The song stays in Review. You can return to the fields you left unticked. If an MP3
+or MP2 file also has an older ID3v1 tag, the preview tells you. That tag stays as it
+is, so some players may still show the garbled name.
+
+In the terminal, HTTP API and MCP, filter `review.queue.page` by
+`issue:letters` with `include_counts`. Send the chosen `songs` to `review.letters.preview`.
+For `review.letters.execute`, use the single-use `confirmation_id` and the change numbers
+in `selected_rows`, counting from one across all songs. Omit the list to accept every row.
+
 ## Approve Values: your own values
 <!-- help:review.approve-values-your-own-values -->
 
@@ -930,6 +966,34 @@ A change after confirmation requires a new preview, even if only the tags change
 - If artwork was selected when the proposal was approved, the same preview names the cover change,
   and the verified artwork transaction follows the metadata transaction automatically.
 
+**Disc titles.** Disc 2 of a box set might be called *Night takes*. To save that name,
+open **Settings > Albums and releases > Editions and dates > Advanced > Disc titles**.
+Turn on **Fill missing disc titles**. It starts off.
+
+Apply fills an empty disc title only for a release with several discs. The album, recording,
+disc and track must match the complete MusicBrainz track list saved for the approved release.
+If you rename the album to your own compilation, its disc title stays empty.
+Apply shows a new title before writing it. When you apply changes immediately, a skipped
+disc title adds no extra question. Activity shows a title the app added when it has the
+original tag details.
+
+An incomplete track list leaves the field empty. Run research again to check the recording.
+If the saved page for the first choice predates disc titles, BeatNeat can request that one
+page again when you start research for a song or selection. If the reply no longer lists
+the release, BeatNeat keeps the saved track list. Automatic research and Full Auto skip this
+extra request. Apply works from saved research. Full Auto can add a title when it writes
+other tag changes. A missing title alone never starts a Full Auto write or move.
+
+With this option on, moving a song to another album or disc can remove the old disc title,
+including one you entered. Review shows the old title and its replacement, or **Removed**
+when the new disc has no confirmed title. Keep the album and disc in Review to keep the title.
+A spelling change to the same album keeps it. So does the same release on the same disc.
+BeatNeat leaves conflicting titles and older tags alone, including APEv2 titles on MP3 files.
+
+Disc titles work with MP3 and MP2 (ID3v2.3 or ID3v2.4), FLAC,
+Ogg Vorbis, Opus, Monkey's Audio, M4A and MP4. If an MP3 has no ID3v2 tag, Apply can create
+one as usual. The preview tells you whether your backup setting allows Undo.
+
 **After Apply.** Review keeps the viewport at the working position and selects the next remaining
 row from the pre-Apply ordering. Approval, the sorted-row refresh, the detail refresh and the
 post-Apply continuation are painted as one stable transition; an unrelated first row is never shown
@@ -989,6 +1053,40 @@ also apply to the CLI, API and MCP.
   mismatch while keeping the same strict decision/manifest equality check.
 - Rows that are still **Recovery Required** are handled in [Activity, Undo and
   recovery](activity-undo-and-recovery.md).
+
+**Fill missing sort names.** A player can list The Alders under A while still displaying
+The Alders. Turn on **Settings > Tags and names > Artist names > Advanced > Fill missing
+sort names** to use this in Apply, Bulk Apply and Full Auto. It starts off. Review shows
+**Artist sort** and **Album artist sort** separately. For example, either can become
+“Alders, The”. Review explains each skipped name, including in Album mode.
+
+With this option on, changing an artist can remove that artist's old sort name, even one
+you entered. Review shows the replacement or **Removed** if no new sort name is confirmed.
+Keep the artist in Review to keep that sort name. A spelling change, the same artist ID or
+a sort name already made from the new artist's words keeps it. Adding or removing a guest
+also keeps the sort name when the main artist stays the same. If the artist field was
+empty, only a confirmed replacement can take the place of an existing sort name.
+BeatNeat keeps older tags and conflicting sort names. Album cleanup can still clear an old “Various Artists”
+sort name. Full Auto includes sort changes only when it already has other tags to write.
+The separate [Fill command](scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+is also on the right-click menu for a selection in Library. It only adds values to empty
+fields. You can pause and continue the write.
+
+When Apply clears or replaces a sort name or disc title, BeatNeat keeps the original for
+Undo even with **Database history only**. Filling an empty field follows your usual
+backup setting.
+
+Each empty field needs one matching artist ID and the artist’s main name and sort name
+in the saved research for the approved MusicBrainz release. A joint credit or an artist
+credited under another name leaves that field empty. Differences in capitalization,
+punctuation or accents are fine. To update older results, start Identify or Deep Research
+for the song or the selected songs. Only the leading proposal’s recording is checked
+again for missing artist details. If MusicBrainz is unavailable, BeatNeat uses the saved
+page and explains why the sort name is missing. Automatic processing, Full Auto and Apply
+skip this extra check.
+MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis and Opus support these fields. Other formats are
+not supported. Review asks before applying these changes, even with immediate Apply on.
+Keep full backups for Undo. Database history alone cannot restore a song.
 
 ## Classical works and movements
 <!-- help:review.classical-works-and-movements -->
@@ -1263,6 +1361,53 @@ folder (Settings > Backups and recovery) the preview is refused. The automation 
 `skipped_covers`. Only tracks in `cohort_paths` can receive the cover. The file used to select
 the album must still be available for verification.
 
+## Copy local lyrics
+<!-- help:review.copy-local-lyrics -->
+
+Turn on **Local lyrics** in Settings under Identification and research → Research → Advanced.
+Select one song in **Library**, then open **More → Files → Local lyrics** or use the
+song's right-click menu. This works offline
+with Lyrics lookup and Tag editor off. Choose a recovery folder first.
+
+- **From the song to a file** shows the words in the tag. If several versions are available,
+  choose one. BeatNeat creates a UTF-8 `.lrc` for timed lines or a `.txt` for plain words.
+  Before offering a copy, BeatNeat checks that the drives provide stable file numbers.
+- **From a file into the song…** opens the file you select. For `Winter.mp3`, choose
+  `Winter.lrc` or `Winter.txt` in the same folder. Use UTF-8, with or without a byte order mark.
+  Only an empty tag can be filled. A lyrics field BeatNeat cannot read also counts as occupied.
+
+For timed lyrics, you can keep headers such as `[ar:Artist]` and `[offset:0]`, comments
+like `[#: Chorus]`, blank lines and several times before the same words. BeatNeat keeps
+them in the tag. A broken time stamp gives the line to check.
+
+Check the words and both names. Choose **Copy lyrics…** and confirm. BeatNeat verifies a
+backup first. It never replaces existing lyrics or files. You can copy up to 20,000 characters
+for MP3, MP2, FLAC, Ogg Vorbis and M4A/MP4. An MP4 file needs an existing metadata handler.
+A binary synchronized lyrics frame cannot be copied.
+
+**When the song moves**
+
+Later edits stay separate. Turning copying off stops new copies. Rename still takes an
+unchanged export with the song in the same music folder. The preview names any export
+left behind and explains why. If you edit or delete the export after Rename, Undo names
+that file and restores the song without changing the lyrics file.
+The same applies if **Undo copy…** was interrupted, even if you closed its entry in Activity.
+
+Apply can move a song to a new folder. A timed file follows the usual lyrics rules.
+A text file stays where it was unless you move the other album files too. Check the name
+in the preview. Open **Local lyrics** to see the earlier file if BeatNeat can verify it.
+
+**Undo and interrupted copies**
+
+Use **Undo copy…** to restore the song or remove an unchanged export. After reopening, find
+an import in History. For an export, select the song again and open **Local lyrics**, even
+after Rename or with copying off. A moved, edited or replaced file stays in place.
+
+Recovery waits for the drives and the song folder. Reconnect the drive or restore the
+folder to its original path, then reopen BeatNeat. If BeatNeat cannot verify an
+interrupted copy, check the name in **Activity**. Choose **Keep this file and close the entry**
+to leave all files as they are. You cannot reopen that entry or undo that copy.
+
 ## Look up lyrics
 <!-- help:review.look-up-lyrics -->
 
@@ -1369,12 +1514,22 @@ pattern you see and adds the part at the cursor.
 | `{disc}` | The disc number alone; in the file name only |
 | `{genre}` | The genre found by research. If none was found, songs with a genre must agree. |
 | `{first_letter}` | The first letter of the album artist, without "The"; numbers and signs give `0-9`. A folder has one only when all songs of the album give the same |
+| `{edition}` | The edition of the release you approved in Review. It isn't necessarily the disc your files came from. Folders only. |
+| `{release_type}` | One English word for the kind of release, such as Album, Single or Live. Folders only. |
 
 - **Text between `<` and `>` is left out when a part in it has no value.** `{album}< ({year})>` gives
-  `Coastlines (1987)`, and `Coastlines` when the album has no year. `{year}`, `{genre}`, `{track}`
-  and `{disc}` can be missing, so they must stand between the two signs.
+  `Coastlines (1987)`, and `Coastlines` when the album has no year. `{year}`, `{genre}`, `{edition}`,
+  `{release_type}`, `{track}` and `{disc}` can be missing, so they must stand between the two signs.
 - **A pattern starts in the Library folder** and ends in `.mp3`, which stands for each file's own
   extension. A pattern that does not work can't be saved; the message says what to change.
+
+With `{album}< ({edition})>< [{release_type}]>/{title}.mp3`, the folder might be
+`North Pier (2012 remaster) [Live]`. The two parts name the folder for the whole album.
+They leave the tags unchanged. Give two versions different album titles to keep them apart.
+
+When you remove `{edition}` or `{release_type}` from the pattern and rename the whole album,
+check the old folder for booklets and other files. They can stay there. When you remove
+`{year}` from the pattern, those files follow the songs if the folder belongs to the album.
 
 ### One album, one folder
 <!-- help:review.one-album-one-folder -->

@@ -113,7 +113,10 @@ def publish_filename_playlists(
 ) -> None:
     require_playlist_roots(plan.playlist_edits, factory)
     _require_backups(plan, checkpoint)
-    destinations = _destination_evidence(plan, undo=checkpoint.transaction_kind == "filename_undo")
+    left = _omitted_lyrics(store, checkpoint)
+    destinations = _destination_evidence(
+        plan, undo=checkpoint.transaction_kind == "filename_undo", left=left
+    )
     store.append_playlist_checkpoint(checkpoint, "READY", destinations)
     for swap in swaps:
         publish_playlist_swap(swap, checkpoint.operation_id)
@@ -134,7 +137,7 @@ def commit_filename_playlists(
 
     undo = checkpoint.transaction_kind == "filename_undo"
     if store.playlist_checkpoint(checkpoint.operation_id, "READY") != _destination_evidence(
-        plan, undo=undo
+        plan, undo=undo, left=_omitted_lyrics(store, checkpoint)
     ):
         raise FilenameRenameError("A filename destination changed before its receipt was recorded.")
     if preflight is None:
@@ -154,6 +157,15 @@ def commit_filename_playlists(
                 previous=incoming_snapshot(preflight, index, member.source),
                 inspect_changed=inspect_media,
             )
+        from beatneat.application.lyric_export_rename import record_transfers
+
+        record_transfers(
+            session,
+            plan.companion_moves,
+            checkpoint.operation_id,
+            parent_id=checkpoint.parent_operation_id,
+            preflight=preflight,
+        )
         store.append_in_session(
             session,
             operation_id=checkpoint.operation_id,
@@ -263,7 +275,7 @@ def _recover_filename_playlists(
             raise FilenameRenameError(
                 "Nothing proves where an unfinished playlist copy comes from."
             )
-        _destination_evidence(plan, undo=not undo)
+        _destination_evidence(plan, undo=not undo, left=_omitted_lyrics(store, checkpoint))
         for edit in plan.playlist_edits:
             if undo:
                 require_written_playlist(edit)
@@ -282,7 +294,7 @@ def _recover_filename_playlists(
 
         recover_filename_move(plan, checkpoint, store, factory, playlist_pending=True)
     else:
-        if ready != _destination_evidence(plan, undo=undo):
+        if ready != _destination_evidence(plan, undo=undo, left=_omitted_lyrics(store, checkpoint)):
             raise FilenameRenameError("A renamed file has changed. Its playlist recovery paused.")
         if not settle_review_playlist_swaps(swaps, operation_id, commit=True):
             raise FilenameRenameError("A playlist changed during filename recovery.")
@@ -299,9 +311,28 @@ def _has_unproven_stages(plan: FilenameRenamePlan, operation_id: str) -> bool:
     return False
 
 
-def _destination_evidence(plan: FilenameRenamePlan, *, undo: bool) -> dict[str, object]:
+def _omitted_lyrics(
+    store: FilenameRenameEventStore, checkpoint: FilenameRenameEvent
+) -> frozenset[str]:
+    if not checkpoint.parent_operation_id:
+        return frozenset()
+    return frozenset(
+        value
+        for item in store.recovery_evidence(checkpoint.operation_id).get(-1, [])
+        if isinstance(value := item.get("left_export") or item.get("undone_export"), str)
+    )
+
+
+def _destination_evidence(
+    plan: FilenameRenamePlan, *, undo: bool, left: frozenset[str] = frozenset()
+) -> dict[str, object]:
+    from beatneat.application.lyric_export_rename import ExportMove
+
     destinations: list[dict[str, object] | None] = []
     for move in plan.moves:
+        if isinstance(move, ExportMove) and move.export_id in left:
+            destinations.append({"left_export": move.export_id})
+            continue
         original, changed = move.source.path, move.target_path
         if isinstance(move, CompanionMove) and move.copy and undo:
             if path_present(changed):

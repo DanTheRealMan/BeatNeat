@@ -24,6 +24,7 @@ from beatneat.audio.id3_writer import (
 from beatneat.audio.media import is_supported_media_path
 from beatneat.domain.album_frames import AlbumFramePlan
 from beatneat.domain.classical_tags import ClassicalTags
+from beatneat.domain.disc_titles import DiscTitlePlan
 from beatneat.domain.loudness import LoudnessTags
 from beatneat.domain.musical_tag_values import MusicalTagValues
 from beatneat.domain.naming import (
@@ -44,6 +45,7 @@ from beatneat.domain.path_limits import (
     utf16_length,
 )
 from beatneat.domain.release_identity import MusicBrainzTags
+from beatneat.domain.sort_names import SortNamePlan
 from beatneat.domain.tag_editor import TagPatch
 from beatneat.domain.user_frames import UserFramePlan
 
@@ -815,9 +817,12 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
                 "genre_format",
                 "loudness_tags",
                 "lyrics",
+                "disc_title",
                 "classical_tags",
+                "sort_names",
                 "musical_tags",
                 "tag_patch",
+                "letter_run_id",
                 # 0.8.61: only when a WAV write keeps its RIFF INFO list as it is, or stores
                 # its texts as UTF-8.
                 "riff_info",
@@ -860,9 +865,17 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
             managed_payload["loudness_tags"] = LoudnessTags.from_document(
                 managed_payload["loudness_tags"]
             )
+        if "disc_title" in managed_payload:
+            managed_payload["disc_title"] = DiscTitlePlan.from_document(
+                managed_payload["disc_title"]
+            )
         if "classical_tags" in managed_payload:
             managed_payload["classical_tags"] = ClassicalTags.from_document(
                 managed_payload["classical_tags"]
+            )
+        if "sort_names" in managed_payload:
+            managed_payload["sort_names"] = SortNamePlan.from_document(
+                managed_payload["sort_names"]
             )
         if "musical_tags" in managed_payload:
             managed_payload["musical_tags"] = MusicalTagValues.from_document(
@@ -955,9 +968,12 @@ _MANAGED_TEXT_FIELDS: tuple[str, ...] = tuple(
         "genre_format",
         "loudness_tags",
         "lyrics",
+        "disc_title",
         "classical_tags",
+        "sort_names",
         "musical_tags",
         "tag_patch",
+        "letter_run_id",
         "riff_info",
         "riff_info_text",
         "matroska_ffmpeg_names",
@@ -1003,12 +1019,18 @@ def managed_values_document(values: ManagedID3Values, schema_version: int) -> di
         document["loudness_tags"] = values.loudness_tags.document()
     if values.lyrics is not None:
         document["lyrics"] = values.lyrics
+    if values.disc_title is not None:
+        document["disc_title"] = values.disc_title.document()
     if values.classical_tags is not None:
         document["classical_tags"] = values.classical_tags.document()
+    if values.sort_names is not None:
+        document["sort_names"] = values.sort_names.document()
     if values.musical_tags is not None:
         document["musical_tags"] = values.musical_tags.document()
     if values.tag_patch is not None:
         document["tag_patch"] = values.tag_patch.document()
+    if values.letter_run_id is not None:
+        document["letter_run_id"] = values.letter_run_id
     if not values.riff_info:
         # 0.8.61: present only when a WAV write keeps its RIFF INFO list as it is.
         document["riff_info"] = False

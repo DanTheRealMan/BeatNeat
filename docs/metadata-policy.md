@@ -216,11 +216,24 @@ Review and manual approvals are unchanged by these guards.
 
 Naming is centralized in `domain/naming.py`.
 
-- **Templates** use a closed set of ten parts (`domain/naming_parts.py`), sanitize Windows reserved
+- **Templates** use a closed set of twelve parts (`domain/naming_parts.py`), sanitize Windows reserved
   names and characters, and reject traversal, absolute paths and unsafe components. You choose
   **Keep current path and filename** or an explicitly previewed naming template.
 - **Text between `<` and `>`** is left out when a part in it has no value. A part that can be missing
-  (`{year}`, `{genre}`, `{track}`, `{disc}`) must stand there, so a name never holds empty brackets.
+  (`{year}`, `{genre}`, `{track}`, `{disc}`, `{edition}`, `{release_type}`) must stand there.
+- **Edition and release type** are optional folder parts. Only a pattern asking for them reads
+  saved MusicBrainz recordings (`application/release_folder_evidence.py`). The approval, run,
+  recording and release must match the written album title. Artist spelling may differ. Review
+  previews the displayed choice on a worker. Rename counts the last applied choice left after Undo.
+  - The edition is the cleaned release comment, up to 40 characters. A longer comment is omitted.
+    The type is Live, Compilation, Soundtrack or Remix, in that order, then the primary type.
+  - Each part uses the year vote. Three quarters of known values must agree. A known plain
+    edition counts against a label. Unknown releases abstain. A tie or no votes keeps an
+    existing value. Rename all songs together to change it. Neither part separates albums.
+  - When two values of a requested part each account for at least a quarter of the songs, the
+    preview explains the shared folder once. Values compare as Windows folder names. Apply,
+    Bulk Apply, Rename and Full Auto expose `release_note` and `message` in `album_years`.
+    Browser Review uses the same Apply messages.
 - **One album, one folder.** The year, the genre and the first letter are settled once for all songs
   of an album (`domain/album_name_rule.py`, `application/album_name_parts.py`): the folder the song is
   in, else the folder the album's other songs are in, else what the same plan decided, else the year

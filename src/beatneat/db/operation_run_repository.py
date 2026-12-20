@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import OperationalError
 
@@ -1198,6 +1198,22 @@ class OperationRunRepository:
             {"operation": operation, "submitted": submitted_at, "run_id": run_id},
         ).first()
         return row is not None
+
+    def home_release_fills(self, visible: Sequence[RunCard]) -> frozenset[str]:
+        """Only the display flag of visible tag writes. No paths or arguments leave SQLite."""
+        ids = [card.run_id for card in visible if card.operation == "library.tags.batch.apply"]
+        if not ids:
+            return frozenset()
+        return frozenset(
+            self._connection.scalars(
+                text(
+                    "SELECT run_id FROM operation_runs WHERE run_id IN :ids "
+                    "AND operation = 'library.tags.batch.apply' "
+                    "AND json_type(arguments_document, '$._release_fill') = 'true'"
+                ).bindparams(bindparam("ids", expanding=True)),
+                {"ids": ids},
+            )
+        )
 
     def home_done_today(self, since: str, *, limit: int = 3) -> tuple[RunCard, ...]:
         """0.8.59: the newest runs that completed at or after ``since`` (local midnight, as a

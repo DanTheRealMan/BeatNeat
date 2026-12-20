@@ -266,7 +266,7 @@ library into memory.
   | Find and identify | Fingerprint, Process to approval, Full Auto Process, Approve all proposals |
   | Check and repair files | Check audio integrity, Repair truncated frames…, Repair duration header…, Repair FLAC…, Repair MP4 containers… (opens it in Tools), Take audio from a backup copy…, Convert WAV and SHN to FLAC…, Files named as another format…, Write a cover…, About integrity checks |
   | Plex | Sync with Plex, Sync Plex folder, Plex setup (while it is due), Plex artist items…, Duplicate albums in Plex…, Folder artwork… |
-  | Tags and names | Edit tags?, Artist name spellings?, Release IDs?, Credits?, Comment frames?, Open Duplicates |
+  | Tags and names | Edit tags…, Fill missing disc titles and sort names, Artist name spellings…, Release IDs…, Credits…, Comment frames…, Open Duplicates |
   | Library | Export?, Import tags from CSV? |
 
   Artist name spellings?, Release IDs?, Credits?, Comment frames?, Plex artist items? and
@@ -511,6 +511,48 @@ the entire music library.
   Restore any tracks previously sent to the Recycle Bin using Windows. Activity also restores
   companions from their verified backups.
 
+## Fill missing disc titles and sort names
+
+Already finished a box set before turning on disc titles? You can add them now. In Settings,
+turn on **Fill missing disc titles**, **Fill missing sort names** or both. Both switches start
+off. They also apply the next time you write an approved release, including through Full Auto.
+The Tag editor can stay off.
+
+1. In Library, open **More > Tags and names > Fill missing disc titles and sort names**
+   or right-click the selected songs.
+   Choose **Selected songs** or **Whole library**. With nothing selected you can still check
+   the whole Library.
+2. Choose **Preview**. BeatNeat uses the saved research for the last approval you applied
+   for that album. It skips approvals you undid and makes no new lookup. On a large Library,
+   **Stop** finishes the current portion. After a stop or an interruption, reopen the window
+   and choose **Continue** to pick up the same selection. The count includes songs saved
+   just before an interruption. A song waiting for an approved Apply stays out of Fill.
+   That Apply can add the missing fields. Fill keeps current proposals and fingerprints.
+3. Read **Changes**. Only empty fields can be filled. A disc title comes from a named disc
+   of a multi-disc release. An artist or album artist can get a sort name when its artist ID
+   matches. Check **Left out** and **Unchanged** for the other songs. If a song needs research
+   first, research it again before trying another preview.
+4. Check the backup message. With full backups, it estimates how much space the originals
+   need and on which drive. With **Database history only** you cannot undo the changes.
+   Database history needs room for one temporary original at a time. To keep originals,
+   change **Settings > Backups and recovery** and preview again. If only part of the selection
+   fits, choose **Recovery limits** to see the setting or confirm the songs that fit now.
+   After the write, **New preview for the rest** checks the remaining songs.
+5. Choose **Fill empty fields** and confirm once for all the proposed changes. You can pause
+   and continue the write too. **Left out** names songs that are busy, read-only or have
+   changed. Close the other program or check the file, then choose **New preview for these
+   songs**. When a drive goes offline or fills up, reconnect it or make space before choosing
+   **Continue**. BeatNeat checks the recovery folder before it tries the next song. If the
+   message asks for recovery, finish it first.
+
+With full backups, use **Undo** on the single History entry for this fill. BeatNeat restores
+the available originals. It names songs it skipped because another program had them open
+or because the song or its backup changed or went missing. Close the other program and
+try Undo again. Restoring a song clears any Review approvals you gave it after Fill.
+You can cancel between songs. **Partly undone** shows how many files are back.
+Choose **Undo** again to try the remaining songs. Once all originals are back, History
+no longer offers Undo.
+
 ## Edit tags
 
 Select tracks in Library, then choose **Tags and names > Edit tags** or **Edit tags** from
@@ -588,13 +630,16 @@ An edit of more than 256 tracks runs in chunks of 256:
 - **Apply changes** asks for one confirmation for the whole edit. The write runs as a job too,
   with the same controls. Each chunk is checked again and backed up just before it is written.
 - A track that changed since the preview is left out with its reason. The others go ahead.
-- Activity shows the edit as one row, with one Undo that restores every chunk.
+- Activity shows the edit as one row. **Undo** checks each chunk, newest first.
+  If a song or its backup has changed or is missing, Undo leaves that whole chunk alone
+  and restores the other chunks. **Partly undone** means some files are back.
+  Choose **Undo** again to retry only what is left.
 
 The window stays responsive even with 300,000 tracks selected: the selection is listed and
 sent by a background task, and the preview is shown a page at a time.
 
-Apply backs up each changed file and keeps it at its current path. Undo in History restores the
-whole confirmed batch. The editor supports MP3, MP2, FLAC, Ogg Vorbis, Opus, M4A/MP4,
+Apply backs up each changed file and keeps it at its current path.
+The editor supports MP3, MP2, FLAC, Ogg Vorbis, Opus, M4A/MP4,
 WMA, AIFF, WAV, WavPack, Monkey's Audio, Musepack, DSF and DSDIFF. Tags available to edit
 depend on the file format (see [what each format can hold](#what-each-format-can-hold)).
 

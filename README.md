@@ -15,6 +15,9 @@ released, and fixes the tags, covers, file names and duplicates. You see the evi
 anything changes. Every file is backed up and verified first, and with the default backups you can
 undo what BeatNeat wrote. Use the desktop app, or just ask your AI agent.
 
+[New in 0.9.4](CHANGELOG.md#094-2026-12-20) · Disc titles, artist sort names, local lyrics,
+repairs for garbled letters and release details in album folder names.
+
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6.svg)](#status-and-versions)
@@ -48,7 +51,7 @@ five spellings of one artist, missing covers, file names that disagree with thei
 same song in three folders. BeatNeat cleans that up, carefully, and it is built from the ground
 up to work with AI.
 
-- 🤖 **It's AI-forward.** All 593 of its operations are open to AI agents through an MCP server,
+- 🤖 **It's AI-forward.** All 603 of its operations are open to AI agents through an MCP server,
   the command line and a local HTTP API, with the same previews, confirmations and Undo as the
   app. Connect Claude, Codex or ChatGPT in one step and look after your library from a chat,
   without opening the window. [See how](#run-it-from-your-ai-agent).
@@ -78,7 +81,7 @@ up to work with AI.
 - 📊 **It shows you your collection.** Thirteen views of analytics and a Genre explorer, and
   every chart opens exactly the tracks it counts, ready for a playlist or a fix.
 - ⚖️ **Your rules, explained.** Which album a song belongs on, who the album artist is and how
-  compilations are filed are settings. All 828 settings come with a plain explanation, and the
+  compilations are filed are settings. All 838 settings come with a plain explanation, and the
   rules come with a real example.
 
 [See every feature](#features) or [how BeatNeat compares](#how-it-compares).
@@ -696,7 +699,8 @@ See [Data safety](docs/data-safety.md).
   Title` and `Album Artist/Album/Title` reorganize from the library root; `Artist - Title`,
   `Title - Artist` and `Disc-Track - Artist - Title` rename in place. Three more add the album's
   year. Your own pattern can also hold the genre, the first letter of the artist, the track and the
-  disc.
+  disc. In folders you can add the approved edition with `{edition}` and the English
+  release type with `{release_type}`. Both leave the album title in the tags unchanged.
 - **One album, one folder.** All songs of an album get the same year, and an album that has a folder
   keeps it until you rename all its songs.
 - **Long values.** A value too long for a Windows path never blocks a write: the file or folder

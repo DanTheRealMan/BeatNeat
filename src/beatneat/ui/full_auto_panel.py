@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.ui.action_icons import set_action_icon
+from beatneat.ui.album_notes import full_auto_album_notes
 from beatneat.ui.join_status import display_status, recording_progress
 from beatneat.ui.window_text import folder_art_attention_notice
 
@@ -502,6 +503,8 @@ class FullAutoDecisionPanel(QFrame):
             + (" · remaining tracks unchanged" if cancelled else "")
         )
         self._append_activity(self.summary_label.text())
+        for note in full_auto_album_notes(result):
+            self._append_activity(note)
         self._set_controls("finished")
 
     def set_failed(self, message: str) -> None:

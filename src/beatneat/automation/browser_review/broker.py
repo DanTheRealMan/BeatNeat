@@ -104,10 +104,26 @@ class Launch:
 def request_launch(settings: Any, *, family: str = "ipv4", timeout: float = 15.0) -> Launch:
     """Ask the local automation server for a launch (``DesktopServerUnavailable`` if not)."""
 
-    from beatneat.automation.desktop_server import read_publication
+    from beatneat.application.library_version import recent_refusal
+    from beatneat.automation.desktop_server import (
+        DesktopServerDisconnected,
+        DesktopServerUnavailable,
+        read_publication,
+    )
+    from beatneat.automation.drain_client import DEFAULT_URL
 
-    published = read_publication(settings)
-    return launch_from(published.endpoint, published.access, family=family, timeout=timeout)
+    try:
+        published = read_publication(settings)
+    except DesktopServerUnavailable:
+        if refused := recent_refusal(endpoint_of(DEFAULT_URL)[1]):
+            raise refused from None
+        raise
+    try:
+        return launch_from(published.endpoint, published.access, family=family, timeout=timeout)
+    except DesktopServerDisconnected:
+        if refused := recent_refusal(published.endpoint[1]):
+            raise refused from None
+        raise
 
 
 def request_apply_launch(writer: DesktopServer, *, hello_available: bool) -> Launch:

@@ -891,7 +891,7 @@ class ToolsWiring(WindowController):
                 "Plex playlists",
                 "plex",
                 dialog,
-                steps=("Scope", "Review recipe", "Preview", "Apply", "Undo if needed"),
+                steps=dialog.step_names,
                 write_step="Apply",
                 write_description="Changes a Plex playlist or a mapped playlist file.",
                 writing=lambda: dialog.writing,
@@ -899,7 +899,16 @@ class ToolsWiring(WindowController):
             )
             page.back_button.setEnabled(dialog.available)
             dialog.availability_changed.connect(page.back_button.setEnabled)
-            dialog.step_changed.connect(page.steps.set_current)
+            dialog.setup_button.clicked.connect(
+                lambda: window.navigation_controller.setup_open_settings("plex_enabled")
+            )
+
+            def update_step(step: int) -> None:
+                if page.steps.names != dialog.step_names:
+                    page.steps.set_names(dialog.step_names, write_step="Apply")
+                page.steps.set_current(step)
+
+            dialog.step_changed.connect(update_step)
             self._playlists_dialog, self._playlists_page = dialog, page
         else:
             dialog.reload_scope(

@@ -537,11 +537,16 @@ def test_the_parts_settings_shows_are_complete_and_render() -> None:
         "disc",
         "genre",
         "first_letter",
+        "edition",
+        "release_type",
     ]
     for part in NAMING_PARTS:
         assert part.field in part.insert
         assert part.label and part.explanation.endswith(".")
-        naming.validate_naming_template(f"{{album}}/{part.insert}{{title}}.mp3")
+        if part.name in {"edition", "release_type"}:
+            naming.validate_naming_template(f"{{album}}{part.insert}/{{title}}.mp3")
+        else:
+            naming.validate_naming_template(f"{{album}}/{part.insert}{{title}}.mp3")
 
 
 def test_the_new_presets() -> None:

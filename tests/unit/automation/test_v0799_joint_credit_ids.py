@@ -171,6 +171,39 @@ def test_the_rewrite_writes_the_full_credit_ids_and_undo_restores_them(
     assert restored is not None and restored.album_artist_ids == (WAR,)
 
 
+@pytest.mark.parametrize(
+    "operation", ["library.joint_credit_ids.undo", "plex.artists.agent_mismatch.file_ids.undo"]
+)
+def test_identity_repair_undo_visits_each_transaction_once(
+    world: _World, lookups: _Lookups, monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    """Both repair tools use the same release identity receipts."""
+    from beatneat.automation import isolated_writes
+
+    original = _spill_the_wine(world)
+    before = original.read_bytes()
+    paths = [original.with_name(f"clip-{i}.mp3") for i in range(4)]
+    for path in paths:
+        path.write_bytes(before)
+    world.scan()
+    chunks = isolated_writes.chunks_of
+    monkeypatch.setattr(isolated_writes, "chunks_of", lambda files, size: chunks(files, 2))
+    preview = world.service.preview_joint_credit_ids(paths)
+    result = world.service.execute_joint_credit_ids(
+        paths, confirmation_id=preview["confirmation_id"], is_cancelled=lambda: False
+    )
+    ids = result["bulk_operation_ids"]
+    assert len(ids) == 2
+    assert all(path.read_bytes() != before for path in paths)
+    undo = world.service.invoke(operation, {"operation_id": ids[0]})
+    assert undo["status"] == "completed"
+    assert undo["restored_count"] == 4
+    assert undo["chunks_undone"] == ids[::-1]
+    assert undo["chunks_not_undone"] == []
+    assert [item["operation"] for item in undo["chunk_results"]] == [operation, operation]
+    assert all(path.read_bytes() == before for path in paths)
+
+
 def test_member_ids_resolve_a_credit_no_lookup_names(world: _World, lookups: _Lookups) -> None:
     lookups.credit = False
     path = _spill_the_wine(world)

@@ -177,7 +177,13 @@ def _rendered_placement(
         named = functools.partial(
             own_album_parts
             if session_factory is None
-            else functools.partial(with_album_parts, session_factory),
+            else functools.partial(
+                with_album_parts,
+                session_factory,
+                proposed_candidate_id=(
+                    item.top_candidate_id if item.candidate_status == "proposed" else None
+                ),
+            ),
             song,
             template=settings.naming_template,
             library_root=library_root,

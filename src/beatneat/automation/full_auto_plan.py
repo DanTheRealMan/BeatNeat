@@ -47,12 +47,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from beatneat.application import move_warnings
+from beatneat.application.album_name_parts import release_notes
 from beatneat.application.cue_sheets import CueSheetPlan
 from beatneat.application.metadata_comparison import metadata_write_differs
 from beatneat.application.write_readiness import identity_write_refusal
 from beatneat.db.rehearsal import is_busy_error, rehearse
 from beatneat.db.repositories import InventoryRepository, normalize_path
 from beatneat.db.review_repository import IdentificationReviewRepository
+from beatneat.domain.naming_parts import RELEASE_PARTS, parse_naming_pattern
 
 if TYPE_CHECKING:
     from beatneat.automation.service import AutomationService, _FullAutoTrackDecision
@@ -269,6 +271,8 @@ class FullAutoPlanner:
             decided_errors=decided_errors,
         )
         document.update(move_warnings.combined_preview((history, replacements)))
+        if notes := release_notes():
+            document["album_years"] = notes
         return document
 
     def _document(
@@ -327,6 +331,12 @@ class FullAutoPlanner:
                 "Full Auto planned each track in a database rehearsal that was rolled "
                 "back. Nothing was written. A provisional item can change when the actual "
                 "run reads new evidence."
+                + (
+                    " Names can still change when songs are approved during the run."
+                    if context.path_update_mode == "standardized"
+                    and parse_naming_pattern(context.naming_template).folder_fields & RELEASE_PARTS
+                    else ""
+                )
             ),
         }
 
@@ -517,6 +527,7 @@ class FullAutoPlanner:
         hold_cover: dict[str, Any] | None = None
         settled: str | None = None
         outcome: str
+        changes_tags = False
         requires_attention = False
         try:
             if source in context.preflight:
@@ -558,6 +569,10 @@ class FullAutoPlanner:
                 current=decision.current_values,
                 proposed=decision.proposed_values,
             )
+            if changes_tags and context.settings.fill_missing_sort_names:
+                item["sort_names"] = service._planned_sort_names(
+                    source, decision.candidate_id, context.settings
+                )
             outcome = (
                 "applied"
                 if changes_tags or cover.get("action") in {"embed", "discover"}
@@ -622,6 +637,7 @@ class FullAutoPlanner:
             has_candidates=has_candidates,
             context=context,
             route_note=scope.routes.get(key),
+            changes_tags=changes_tags,
         )
 
     def _planned_item(
@@ -640,6 +656,7 @@ class FullAutoPlanner:
         has_candidates: bool,
         context: _PlanContext,
         route_note: str | None,
+        changes_tags: bool,
     ) -> dict[str, Any]:
         key = normalize_path(source)
         reviewer = item.get("reviewer_decision")
@@ -705,6 +722,23 @@ class FullAutoPlanner:
                 **({"date_reason": decision.date_reason} if decision.date_reason else {}),
             }
             write = _planned_writes(decision.current_values, decision.proposed_values)
+            if changes_tags and context.settings.fill_missing_disc_titles:
+                disc_title = self._service._approval_disc_title(
+                    source, decision.candidate_id, context.settings
+                )
+                if disc_title is not None:
+                    planned["disc_title"] = {
+                        **disc_title.document(),
+                        "reason": disc_title.skip_reason(
+                            decision.proposed_values.get("disc_number")
+                        ),
+                    }
+                    if disc_title.changes:
+                        write["disc_title"] = {
+                            "current": disc_title.previous,
+                            "planned": disc_title.title,
+                        }
+            write.update(item.get("sort_names") or {})
             planned["fields"] = {
                 "write": write,
                 "lock": list(decision.locked_fields),

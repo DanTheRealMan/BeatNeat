@@ -31,7 +31,7 @@ PAGES = {
         "Vérification",
         "Revisión",
     ),
-    "library": ("Bibliothek", "Bibliothèque", "Biblioteca"),
+    "library release_fill local_lyrics": ("Bibliothek", "Bibliothèque", "Biblioteca"),
     "duplicates look recover": ("Duplikate", "Doublons", "Duplicados"),
     "activity undo": ("Aktivität", "Activité", "Actividad"),
     (

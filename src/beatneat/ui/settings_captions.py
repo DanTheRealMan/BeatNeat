@@ -35,6 +35,9 @@ _SECTIONS = {
 }
 
 _FIELDS = {
+    "fill_missing_disc_titles": words.SETTINGS_DISC_TITLES,
+    "fill_missing_sort_names": words.FILL_SORT_NAMES_FIELD,
+    "local_lyrics_enabled": words.LOCAL_LYRICS_TITLE,
     "backup_strategy": words.SETTINGS_FIELD_BACKUP_STRATEGY,
     "frames_only_backup": words.SETTINGS_FIELD_FRAMES_ONLY_BACKUP,
     "library_manifest_decoded_md5": words.SETTINGS_FIELD_LIBRARY_MANIFEST_DECODED_MD5,
@@ -62,6 +65,8 @@ _FIELDS = {
 }
 
 _CHOICES = {
+    ("fill_missing_disc_titles", "switch"): words.SETTINGS_FILL_DISC_TITLES,
+    ("fill_missing_disc_titles", "accessible"): words.SETTINGS_DISC_TITLES_ACCESS,
     ("backup_strategy", "full_file"): words.SETTINGS_CHOICE_BACKUP_STRATEGY_FULL_FILE,
     ("backup_strategy", "database_history"): words.SETTINGS_CHOICE_BACKUP_STRATEGY_DATABASE_HISTORY,
     ("frames_only_backup", "retain"): words.SETTINGS_CHOICE_FRAMES_ONLY_BACKUP_RETAIN,

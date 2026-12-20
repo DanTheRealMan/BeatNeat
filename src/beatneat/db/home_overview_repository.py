@@ -141,6 +141,7 @@ class JournalHead:
     # 0.8.67 (Activity): where a file write keeps its original, asked for with ``written``.
     backup: str | None = None
     removal_batch: str | None = None
+    letter_repair: bool = False
 
 
 class HomeOverviewRepository:
@@ -423,6 +424,9 @@ class HomeOverviewRepository:
                         )
                     ),
                     func.json_extract(document, "$.backup"),
+                    case(
+                        (valid == 1, func.json_extract(manifest, "$.managed_values.letter_run_id"))
+                    ),
                 ]
                 if written_values
                 else []
@@ -459,6 +463,7 @@ class HomeOverviewRepository:
                     else None
                 ),
                 backup=_text(row[12]) if written_values else None,
+                letter_repair=written_values and bool(row[13]),
             )
             for row in rows
         ]

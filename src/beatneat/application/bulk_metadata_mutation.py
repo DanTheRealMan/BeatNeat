@@ -46,6 +46,7 @@ from beatneat.application.folder_rest_plan import (
     StayingFiles,
     album_folder,
     bind_last_song,
+    exported_text_staying,
 )
 from beatneat.application.intake_inbox import is_manual_lane, saved_intake_folders
 from beatneat.application.metadata_mutation import (
@@ -374,12 +375,23 @@ def _bind_what_moves_along(
 
     with session_factory() as session:
         settings = UserSettingsRepository(session).load()
-    if not settings.move_folder_rest:
-        return
     albums: dict[Path, list[int]] = {}
+    single: list[int] = []
     for index, member in enumerate(members):
-        if member.manifest.source.path.parent != member.manifest.target_path.parent:
+        if (
+            settings.move_folder_rest
+            and member.manifest.source.path.parent != member.manifest.target_path.parent
+        ):
             albums.setdefault(album_folder(member.manifest.source.path), []).append(index)
+        else:
+            single.append(index)
+    notes = exported_text_staying([members[i].manifest for i in single], session_factory)
+    if notes:
+        by_path = {note.folder / note.names[0]: note for note in notes}
+        for index in single:
+            member = members[index]
+            if note := by_path.get(member.manifest.source.path.with_suffix(".txt")):
+                members[index] = replace(member, staying_files=(*member.staying_files, note))
     for indexes in albums.values():
         *earlier, last = (members[index].manifest for index in indexes)
         bound = bind_last_song(last, session_factory, settings, earlier=earlier)
@@ -1043,7 +1055,14 @@ class BulkMetadataMutationExecutor:
                 manifest.staging_path,
             ),
         )
-        step = next_step(cause)
+        letter_repair = plan is not None and all(
+            member.manifest.managed_values.letter_run_id is not None for member in plan.members
+        )
+        step = (
+            "After fixing the problem, open Fix garbled letters and check the changes again."
+            if letter_repair
+            else next_step(cause)
+        )
         failure_fields["error_reason"] = reason
 
         # 0.8.62: the files put back whose approvals could not be kept (approve them again).
@@ -1066,6 +1085,7 @@ class BulkMetadataMutationExecutor:
                 and at is not None
                 and at < len(receipts),
                 approvals_to_renew=tuple(reversed(renew)),
+                letter_repair=letter_repair,
                 put_back_failure=None
                 if put_back_failure is None
                 else (

@@ -26,7 +26,7 @@ from typing import Any, BinaryIO, cast
 from mutagen import MutagenError
 from mutagen.flac import FLAC
 
-from beatneat.audio import tag_preservation
+from beatneat.audio import disc_titles, tag_preservation
 from beatneat.audio import vorbis_comments as vc
 from beatneat.audio.formats import MediaBackend, StructureAudit, StructureFinding
 from beatneat.audio.id3_reader import (
@@ -179,6 +179,9 @@ def stage_flac_metadata_copy(source: Path, destination: Path, values: ManagedID3
         audio = _load(destination)
         if audio.tags is None:
             audio.add_tags()
+        disc_titles.add_planned_title(
+            audio.tags, values.disc_title, preservation.before, kind="vorbis"
+        )
         vc.apply_managed_values(audio.tags, values)
         audio.save(deleteid3=False)
         if flac_audio_payload_digest(destination) != before:
@@ -194,10 +197,15 @@ def stage_flac_metadata_copy(source: Path, destination: Path, values: ManagedID3
             require_managed_values(inspected.metadata, values, _LABEL)
         saved_tags = _load(destination).tags
         require_musicbrainz_values(saved_tags, values, _LABEL)
+        disc_titles.verify_planned_title(saved_tags, values.disc_title, kind="vorbis")
         if values.classical_tags is not None and not vc.classical_values_written(
             saved_tags, values.classical_tags
         ):
             raise ID3WriteError(f"The staged {_LABEL} copy failed classical tag verification.")
+        if values.sort_names is not None and values.sort_names.changes():
+            from beatneat.audio.sort_names import verify_planned_sorts
+
+            verify_planned_sorts(saved_tags, values.sort_names, kind="vorbis")
         tag_preservation.require_exact_credits(
             destination, ".flac", values.exact_credits, label=_LABEL
         )

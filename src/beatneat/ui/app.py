@@ -41,6 +41,7 @@ from beatneat.application.library_statistics import (
     LibraryStatisticsMonitor,
     LibraryStatisticsService,
 )
+from beatneat.application.library_version import NewerLibraryError
 from beatneat.application.parallel_work import in_multiprocessing_child
 from beatneat.application.recovery_capacity import walk_recovery_folders_in_child_process
 from beatneat.application.recovery_memo import RECOVERY_MEMO_FILE_NAME
@@ -860,6 +861,28 @@ def _release_stopped_start(window: MainWindow | None, prepared: _PreparedDesktop
             dispose()
 
 
+def _show_newer_library() -> None:
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QMessageBox
+
+    from beatneat.ui import review_messages as words
+
+    guide = (
+        "https://github.com/DanTheRealMan/beatneat/blob/master/docs/beatneat-upgrade.md#going-back"
+    )
+    dialog = QMessageBox(
+        QMessageBox.Icon.Warning,
+        APP_NAME,
+        words.DIALOG_NEWER_LIBRARY(),
+        QMessageBox.StandardButton.Close,
+    )
+    back = dialog.addButton(words.DIALOG_GOING_BACK(), QMessageBox.ButtonRole.ActionRole)
+    dialog.exec()
+    if dialog.clickedButton() is back and not QDesktopServices.openUrl(QUrl(guide)):
+        QMessageBox.information(None, words.DIALOG_GOING_BACK(), guide)
+
+
 def _show_startup_error(step: StartupStep, explanation: str) -> None:
     from PySide6.QtWidgets import QMessageBox
 
@@ -1039,6 +1062,8 @@ def _handle_startup_failure(
     restart_required = isinstance(error, StartupRestartRequired)
     if restart_required:
         explanation = "BeatNeat was updated. Close this window and start BeatNeat again."
+    elif isinstance(error, NewerLibraryError):
+        explanation = str(error)
     elif isinstance(error, MigrationRefusedError):
         explanation = (
             "Another BeatNeat process is using an older database. "
@@ -1053,6 +1078,11 @@ def _handle_startup_failure(
     diagnostic_event("desktop_startup_failed", step=step.value, error_type=type(error).__name__)
     crash_store.complete_session()
     crash_store.restore_exception_hooks()
+    if isinstance(error, NewerLibraryError):
+        _print_refusal(explanation)
+        presenter.handoff()
+        _show_newer_library()
+        return False
     if presenter.view is None or presenter.view.mode == "never":
         if isinstance(error, MigrationRefusedError):
             show_migration_refused(error)

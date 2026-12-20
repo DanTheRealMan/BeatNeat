@@ -62,6 +62,8 @@ _PART_MESSAGES = {
     "disc": (words.NAMING_PART_DISC, words.NAMING_ABOUT_DISC),
     "genre": (words.NAMING_PART_GENRE, words.NAMING_ABOUT_GENRE),
     "first_letter": (words.NAMING_PART_FIRST_LETTER, words.NAMING_ABOUT_FIRST_LETTER),
+    "edition": (words.NAMING_PART_EDITION, words.NAMING_ABOUT_EDITION),
+    "release_type": (words.NAMING_PART_RELEASE_TYPE, words.NAMING_ABOUT_RELEASE_TYPE),
 }
 _PRESET_MESSAGES = {
     "album-disc-track-title": words.NAMING_PRESET_ALBUM_DISC_TRACK_TITLE,
@@ -102,7 +104,9 @@ _EXAMPLE_SONG = NamingMetadata(
     track_number=1,
     track_total=10,
     artist="Example Artist",
-    album_parts=AlbumParts(year="1969", genre="Folk", first_letter="E"),
+    album_parts=AlbumParts(
+        year="1969", genre="Folk", first_letter="E", edition="2012 remaster", release_type="Live"
+    ),
 )
 DISPLAYS = (
     DeferredDisplayRow("namingPresetList", words.NAMING_PRESETS.text, caption=words.NAMING_PRESETS),
@@ -473,7 +477,7 @@ class PathNamingSettingsGroup(QObject):
         self.naming_pattern_preview.setText(text)
 
     def _example(self, template: str) -> str:
-        """The invented song under ``template``, and the same without a year or a genre."""
+        """The invented song under ``template``, and examples without optional details."""
 
         validate_naming_template(template)
 
@@ -489,6 +493,9 @@ class PathNamingSettingsGroup(QObject):
         placement = words.NAMING_ROOT() if len(rendered.parts) > 1 else words.NAMING_SAME()
         lines = [f"{placement} → {rendered}"]
         fields = parse_naming_pattern(template).fields
+        if {"edition", "release_type"} & fields:
+            without = replace(example, edition=None, release_type=None)
+            lines.append(f"{words.NAMING_WITHOUT_RELEASE()} → {named(without)}")
         if "year" in fields or "genre" in fields:
             nameless = replace(example, year=None, genre=None)
             if "year" in fields and "genre" in fields:

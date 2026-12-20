@@ -19,6 +19,7 @@ from beatneat.application.plex_integration import PlexPathMapper, PlexTrack
 from beatneat.application.settings_profile import (
     V0910_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
+    V0940_PROFILE_FIELDS,
     SettingsProfileService,
 )
 from beatneat.automation import plex_followup_nightly as nightly
@@ -220,6 +221,11 @@ def test_older_profile_preserves_the_receiving_overnight_plex_choice() -> None:
     assert current["settings"]["plex_nightly_followup"] is True
     assert profiles.preview_document(current, local).settings.plex_nightly_followup is True
     current["schema"] = "mp3-cleaner-settings-profile-v107"
-    for field in ("plex_nightly_followup", *V0910_PROFILE_FIELDS, *V0920_PROFILE_FIELDS):
+    for field in (
+        "plex_nightly_followup",
+        *V0910_PROFILE_FIELDS,
+        *V0920_PROFILE_FIELDS,
+        *V0940_PROFILE_FIELDS,
+    ):
         current["settings"].pop(field)
     assert profiles.preview_document(current, local).settings.plex_nightly_followup is False

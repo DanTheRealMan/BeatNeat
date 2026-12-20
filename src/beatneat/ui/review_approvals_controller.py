@@ -145,6 +145,14 @@ class _ApproveAllPreview:
 
 
 @dataclass(frozen=True, slots=True)
+class _LetterProgress:
+    progress: Callable[[int, int, str], None]
+
+    def hooks(self, kind: str) -> dict[str, Any]:
+        return {"progress": self.progress} if kind == "progress" else {}
+
+
+@dataclass(frozen=True, slots=True)
 class _ApprovalRecorded:
     """What an approval job recorded: the values written, and the shared cover's cohort."""
 
@@ -162,6 +170,8 @@ class _ApprovalRecorded:
     cover_pending: bool = False
     # Several tracks approved as they are.
     as_is: _AsIsOutcome | None = None
+    letters: dict[str, Any] | None = None
+    changed_song: str = ""
 
 
 def _several_as_is_status(
@@ -227,7 +237,9 @@ class ReviewApprovalsController(JobController):
             self.approval_job.label,
             self.approval_job.unit,
             self.approval_job.controls,
+            self.approval_job.closing_status,
         )
+        self._letter_job = False
         self._as_is_relay = ProgressRelay(self._count_as_is, window)
 
     def jobs(self) -> tuple[WindowJob[Any], ...]:
@@ -266,6 +278,8 @@ class ReviewApprovalsController(JobController):
         """0.8.65 (no silent refusals): the Review job a decision waits for."""
 
         if self.busy():
+            if self._letter_job:
+                return words.LETTERS_WAIT()
             return "Available when the approval being recorded finishes."
         if self._window.review_apply_controller.busy():
             return "Available when the Apply finishes."
@@ -651,6 +665,8 @@ class ReviewApprovalsController(JobController):
         page = self._window.review_page
         targets = self.selected_review_targets()
         if not targets:
+            return False
+        if len(targets) == 1 and self._window.review_fields_controller.waiting_for_folder():
             return False
         if queued_recorded is None and (self.busy() or self._window.review_apply_controller.busy()):
             page.review_action_status.setText(
@@ -1402,7 +1418,9 @@ class ReviewApprovalsController(JobController):
         *,
         force_worker: bool = False,
         progress_label: str | None = None,
+        progress_step: str = STEP_APPROVING,
         as_is_token: ScanCancellationToken | None = None,
+        letter_job: bool = False,
     ) -> bool:
         """Record an approval: in ``approval_job`` in the desktop application (the progress line
         names it and the row waits), here in tests and embedders. ``as_is_token``: several
@@ -1427,7 +1445,14 @@ class ReviewApprovalsController(JobController):
         job.total = len(targets)
         self._approval_paths = frozenset(target.path.absolute() for target in targets)
         self._approval_finish = finish
-        if as_is_token is not None:
+        self._letter_job = letter_job
+        if letter_job:
+            job.label = words.LETTERS_TITLE()
+            job.unit = "tracks"
+            job.closing_status = words.LETTERS_WAIT()
+            job.controls = JobControls(pause_note=NOTE_ONE_ITEM, stop_note=words.LETTERS_WAIT())
+            job.begin(len(targets))
+        elif as_is_token is not None:
             job.cancellation = as_is_token
             job.label = "Approving tracks as they are"
             job.unit = "tracks"
@@ -1447,7 +1472,7 @@ class ReviewApprovalsController(JobController):
                     if len(targets) == 1
                     else f"Approving {len(targets):,} proposals"
                 ),
-                STEP_APPROVING,
+                progress_step,
             )
         self._window.review_selection_controller.update_review_editing()
         thread_lifetime.start_worker(job.thread, job.worker)
@@ -1500,11 +1525,12 @@ class ReviewApprovalsController(JobController):
             thread.deleteLater()
         job.thread = None
         job.worker = None
-        if job.cancellation is not None or job.progress.started:
+        if job.cancellation is not None or job.progress.started or self._letter_job:
             # Several tracks approved as they are: their count and controls end with the run,
             # whose outcome Review's status line says.
             job.cancellation = None
-            job.label, job.unit, job.controls = self._approval_defaults
+            job.label, job.unit, job.controls, job.closing_status = self._approval_defaults
+            self._letter_job = False
             job.forget()
         self._approval_paths = frozenset()
         finish, self._approval_finish = self._approval_finish, None
@@ -1816,6 +1842,133 @@ class ReviewApprovalsController(JobController):
         )
 
     @Slot()
+    def review_letters(self) -> None:
+        """Use Review's job and write guards without recording an approval."""
+        from beatneat.automation.tag_editor import LetterRepairChanged
+        from beatneat.ui.review_letters import (
+            LetterChoices,
+            LetterDialog,
+            letter_problem,
+            selected_songs,
+        )
+
+        window = self._window
+        songs = selected_songs(window)
+        if not songs:
+            self._show_review_status(words.LETTERS_STALE())
+            return
+        paths = tuple(Path(song.path) for song in songs)
+        targets = tuple(ReviewDecisionTarget(Path(song.path), song.candidate_id) for song in songs)
+        previous: LetterChoices | None = None
+        changed = ""
+
+        def available() -> bool:
+            if selected_songs(window) != songs:
+                self._show_review_status(words.LETTERS_STALE())
+                return False
+            if reason := window.reviewer_decisions_controller.cover_only_write_blocker(paths):
+                self._show_review_status(reason)
+                return False
+            return not self._refused(
+                words.LETTERS_CANCEL(),
+                words.LETTERS_TITLE(),
+                via_server=window.writer_lease_controller.tool_server_connected(),
+            )
+
+        if not available():
+            return
+        try:
+            service = window.tools_wiring._tool_workflow_service()
+        except RuntimeError as exc:
+            self._show_review_status(safe_status_error(str(exc)))
+            return
+
+        def invoke(operation: str, args: dict[str, Any]) -> _ApprovalRecorded:
+            try:
+                controls = _LetterProgress(
+                    lambda done, total, _text: self._as_is_relay.report(done, total)
+                )
+                return _ApprovalRecorded(
+                    None, None, letters=service.invoke(operation, args, controls=controls)
+                )
+            except LetterRepairChanged as exc:
+                for song in songs:
+                    if song.inventory_id == exc.inventory_id:
+                        return _ApprovalRecorded(None, None, changed_song=song.path)
+                return _ApprovalRecorded(None, None, inline_error=words.LETTERS_STALE())
+            except (ValueError, RuntimeError) as exc:
+                return _ApprovalRecorded(None, None, inline_error=safe_status_error(str(exc)))
+
+        def written(result: _ApprovalRecorded) -> None:
+            nonlocal changed
+            if result.changed_song:
+                changed = result.changed_song
+                # Wait for the specific refusal. A held song may still be unchanged.
+                if available():
+                    preview_songs()
+                return
+            if result.inline_error:
+                self._show_review_status(result.inline_error)
+                return
+            window.library_page._after_tag_write(paths)
+            self._show_review_status(words.LETTERS_DONE())
+
+        def review(result: _ApprovalRecorded) -> None:
+            nonlocal previous
+            if not available():
+                return
+            preview = result.letters
+            if not preview:
+                self._show_review_status(result.inline_error or words.LETTERS_STALE())
+                return
+            if preview.get("navidrome_wait_note"):
+                self._show_review_status(preview["navidrome_wait_note"])
+                return
+            if preview.get("status") != "ready":
+                rows = preview.get("refusals") or []
+                if changed:
+                    rows = [
+                        row
+                        for row in (*rows, *preview.get("unchanged", ()))
+                        if row["path"] == changed
+                    ] or rows
+                self._show_review_status(letter_problem(rows[0]) if rows else words.LETTERS_EMPTY())
+                return
+            dialog = LetterDialog(preview, window, previous=previous, changed=changed)
+            confirmed = dialog.exec()
+            checked = dialog.selected_rows()
+            previous = dialog.choices()
+            dialog.deleteLater()
+            if not confirmed or not checked:
+                self._show_review_status(words.LETTERS_CANCEL())
+                return
+            if not available():
+                return
+            args = {"confirmation_id": preview["confirmation_id"], "selected_rows": list(checked)}
+            self._run_approval(
+                targets,
+                lambda: invoke("review.letters.execute", args),
+                written,
+                force_worker=True,
+                progress_label=words.LETTERS_TITLE(),
+                progress_step=words.LETTERS_WRITE(),
+                letter_job=True,
+            )
+
+        def preview_songs() -> None:
+            args = {"songs": [song.model_dump(mode="json") for song in songs]}
+            self._run_approval(
+                targets,
+                lambda: invoke("review.letters.preview", args),
+                review,
+                force_worker=True,
+                progress_label=words.LETTERS_TITLE(),
+                progress_step=words.LETTERS_CHECK(),
+                letter_job=True,
+            )
+
+        preview_songs()
+
     def approve_selected_values(self) -> None:
         """Open the in-place editor on the current, single Review proposal."""
 

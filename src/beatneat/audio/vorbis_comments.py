@@ -150,6 +150,10 @@ def apply_managed_values(tags: Any, managed: ManagedID3Values) -> None:
     if managed.classical_tags is not None:
         for key, value in classical_comment_values(managed.classical_tags).items():
             _replace(tags, (key,), value)
+    if managed.sort_names is not None and managed.sort_names.changes():
+        from beatneat.audio.sort_names import prepare_sort_targets
+
+        prepare_sort_targets(tags, managed.sort_names, kind="vorbis")
     _replace(tags, (TITLE,), managed.title)
     _replace(tags, (ARTIST,), managed.artist)
     _replace(tags, _ALBUM_ARTIST_KEYS, managed.album_artist)
@@ -199,6 +203,10 @@ def apply_managed_values(tags: Any, managed: ManagedID3Values) -> None:
         from beatneat.audio.album_frames import apply_vorbis_album_frames
 
         apply_vorbis_album_frames(tags, managed.album_frames)
+    if managed.planned_sorts is not None:
+        from beatneat.audio.sort_names import apply_sort_names
+
+        apply_sort_names(tags, managed.planned_sorts, kind="vorbis")
     if managed.user_frames is not None:
         # 0.7.98 part A: a removed duplicate's ratings and play counts.
         from beatneat.audio.user_frames import apply_vorbis_user_frames

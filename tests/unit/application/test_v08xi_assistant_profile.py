@@ -29,7 +29,7 @@ MACHINE_LOCAL = {"assistant_endpoint_url", "assistant_model"}
 def test_the_fields_their_defaults_and_where_they_live() -> None:
     # v68 brought them; the Settings refresh's v69 adds its own two on top, and v70 the
     # Albums view's two and the cover facts' two, and v71 cover_facts_at_write.
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v110"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v111"
     assert set(settings_profile.V08XI_PROFILE_FIELDS) == PORTABLE
     assert set(settings_profile.V08XI_MACHINE_LOCAL_FIELDS) == MACHINE_LOCAL
     assert MACHINE_LOCAL <= settings_profile._MACHINE_LOCAL_FIELDS
@@ -137,6 +137,7 @@ def test_older_profiles_import_without_them_and_may_not_name_them(
         | settings_profile.V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
         | settings_profile.V0910_PROFILE_FIELDS
         | settings_profile.V0920_PROFILE_FIELDS
+        | settings_profile.V0940_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

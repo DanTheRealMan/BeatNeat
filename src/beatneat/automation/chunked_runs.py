@@ -12,7 +12,8 @@ transaction with its own receipt, and a Stop ends the run between two chunks.
 * ``chunk_fields`` is what a tool's result adds: every chunk's receipt (``bulk_operation_ids``,
   ``chunks``), the run's ``chunk_run_id`` and, for a stopped run, ``cancelled`` and what is left;
 * ``undo_run`` is **one action, one Undo**: given any chunk's id, it reverses every chunk of the
-  run, newest first, through the tool's own single-chunk Undo, stops at the first refusal and
+  run, newest first, through the tool's own single-chunk Undo, skips settled chunks
+  and explicitly unavailable transactions, stops at other refusals and
   says which chunks were undone and which were not. A write that was not chunked is undone as
   before.
 """
@@ -80,7 +81,13 @@ def chunk_fields(outcome: WriteOutcome) -> dict[str, Any]:
 
 
 def undo_run(
-    service: Any, operation_id: str, undo_chunk: Callable[[str], dict[str, Any]]
+    service: Any,
+    operation_id: str,
+    undo_chunk: Callable[[str], dict[str, Any]],
+    *,
+    progress: Callable[[int, int, str], None] | None = None,
+    is_cancelled: Callable[[], bool] | None = None,
+    unavailable: Callable[[str, Exception], list[dict[str, str]] | None] | None = None,
 ) -> dict[str, Any] | None:
     """Undo every chunk of the run ``operation_id`` belongs to, newest first (None: it is not a
     chunk of a run; undo it as before)."""
@@ -90,34 +97,64 @@ def undo_run(
     if run_id is None:
         return None
     chunks = runs.chunks(run_id)
+    already = runs.undone_chunks(run_id)
+    left_out: list[dict[str, str]] = []
     undone: list[str] = []
     not_undone: list[str] = []
     results: list[dict[str, Any]] = []
     refusal: str | None = None
+    total = sum(chunk.file_count for chunk in chunks)
+    done = sum(chunk.file_count for chunk in chunks if chunk.chunk_operation_id in already)
+    stopped = False
+    if progress:
+        progress(done, total, "Checking tag backups")
     for chunk in reversed(chunks):
-        if refusal is not None:
+        if chunk.chunk_operation_id in already:
+            continue
+        if not stopped and refusal is None and is_cancelled:
+            stopped = is_cancelled()
+        if stopped or refusal is not None:
             not_undone.append(chunk.chunk_operation_id)
             continue
         try:
             results.append(undo_chunk(chunk.chunk_operation_id))
             undone.append(chunk.chunk_operation_id)
-        except Exception as exc:  # the first refusal ends the run's Undo (reported)
-            refusal = str(exc) or type(exc).__name__
+        except Exception as exc:
             not_undone.append(chunk.chunk_operation_id)
-    if not undone:
+            rows = unavailable(chunk.chunk_operation_id, exc) if unavailable else None
+            if rows:
+                left_out.extend(rows)
+            else:
+                refusal = str(exc) or type(exc).__name__
+        if refusal is None:
+            done += chunk.file_count
+            if progress:
+                progress(done, total, "Checking tag backups")
+    if not undone and not not_undone and already:
+        raise ValueError("This entire edit was already undone.")
+    if not stopped and not undone and (refusal is not None or not left_out):
         raise ValueError(f"Undo refused: {refusal}")
     restored = [path for item in results for path in item.get("restored", []) or []]
     return {
         "operation_id": operation_id,
         "chunk_run_id": run_id,
         "kind": "run",
-        "status": "completed" if not not_undone else "partial" if undone else "refused",
+        "status": "cancelled"
+        if stopped
+        else "completed"
+        if not not_undone
+        else "partial"
+        if undone
+        else "refused",
+        **({"cancelled": True} if stopped else {}),
         "chunks_undone": undone,
         "chunks_not_undone": not_undone,
         "refusal": refusal,
         "restored_count": sum(int(item.get("restored_count", 0) or 0) for item in results),
         "restored": restored,
         "chunk_results": results,
+        **({"already_undone": sorted(already)} if already else {}),
+        **({"left_out": left_out, "left_out_count": len(left_out)} if left_out else {}),
     }
 
 

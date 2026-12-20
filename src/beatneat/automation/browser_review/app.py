@@ -1770,7 +1770,16 @@ def create_browser_review_app(runtime: BrowserReviewRuntime) -> ReviewGuard:
                 "apply": "browser" if session.allows(APPLY, current) else "desktop",
                 "page_size": PAGE_SIZE,
                 "facet_groups": [
-                    [group.key, group.label, [[facet.key, facet.label] for facet in group.facets]]
+                    [
+                        group.key,
+                        group.label,
+                        [
+                            [facet.key, facet.label]
+                            for facet in group.facets
+                            if facet.key != "issue:letters"
+                            or getattr(settings, "review_garbled_letters", False)
+                        ],
+                    ]
                     for group in GROUPS
                 ],
             }

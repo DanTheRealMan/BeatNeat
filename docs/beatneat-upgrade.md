@@ -88,7 +88,18 @@ the other app again.
 <!-- help:upgrade.going-back -->
 
 An update can upgrade the library's database. An earlier version may then be unable to open
-it. Going back requires the verified database backup you made **before the update**.
+it. If you see this message, the easiest way to keep your changes is to open the version
+you used last.
+
+> This library was last used by a newer BeatNeat. Open it with that version, or go back
+> with the backup from before the update.
+
+**Going back** in the desktop message opens this section. The command line and the server
+give the same advice. The server stops before it can open a browser page. For 15 minutes
+after that attempt, the status icon and the command to open Review in a browser can also
+explain why the server didn't start.
+
+Going back requires the verified database backup you made **before the update**.
 Restoring it loses later changes to the library. Keep a separate backup of the current
 library before restoring anything.
 

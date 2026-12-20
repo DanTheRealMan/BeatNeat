@@ -585,6 +585,31 @@ DETAILS: dict[str, SettingDetails] = {
             "entered and preview Apply immediately."
         ),
     ),
+    "review_garbled_letters": SettingDetails(
+        decides=(
+            "Names like “CafÃ©” for “Café” can appear when another program reads UTF-8 "
+            "with the wrong alphabet. BeatNeat checks only this kind of mistake. "
+            "Choose Garbled letters under Issues in Review to see the matching songs."
+        ),
+        options=(
+            on("Choose up to 256 songs. Open Fix garbled letters and untick any changes to skip."),
+            off("Hide the command and refuse repairs through the automation tools."),
+        ),
+        default="Off. Even an unusual spelling can be right.",
+        example=(
+            "A correction must work exactly both ways and match the saved MusicBrainz spelling. "
+            "Supported files are MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis and Opus."
+        ),
+        interactions=(
+            "Checks the title, artist, album and album artist. Keep current and your field "
+            "policies still apply. Older ID3v1 tags stay as they are. The Tag editor can stay off."
+        ),
+        when_to_change="Turn this on if names look garbled after moving music between programs.",
+        safety=(
+            "One confirmation and one Undo. BeatNeat keeps the originals even with "
+            "Database history only. Full Auto and bulk approvals never run this repair."
+        ),
+    ),
     "tag_import_blank_cells": SettingDetails(
         decides="What an empty cell does to the tag from a mapped CSV column.",
         options=(

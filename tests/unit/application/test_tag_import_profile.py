@@ -22,6 +22,7 @@ from beatneat.application.settings_profile import (
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
     V0910_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
+    V0940_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -36,7 +37,7 @@ def test_blank_cell_preference_defaults_to_keep_and_round_trips(tmp_path: Path) 
     service = SettingsProfileService()
     service.export(UserSettings(tag_import_blank_cells="clear"), path)
     document = json.loads(path.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v110"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v111"
     assert document["settings"]["tag_import_blank_cells"] == "clear"
     assert service.preview_import(path, UserSettings()).settings.tag_import_blank_cells == "clear"
 
@@ -64,6 +65,7 @@ def test_v97_keeps_existing_csv_preference_and_refuses_a_v98_value(tmp_path: Pat
         | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
         | V0910_PROFILE_FIELDS
         | V0920_PROFILE_FIELDS
+        | V0940_PROFILE_FIELDS
     ):
         legacy["settings"].pop(field)
     path.write_text(json.dumps(legacy), encoding="utf-8")

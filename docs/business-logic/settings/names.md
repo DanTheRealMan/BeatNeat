@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Albums and releases, continued](albums-compilations.md) · Next: [Covers and art](covers.md)
 
-What can change in tags, file and folder names, credits and genres. This page explains the 77 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+What can change in tags, file and folder names, credits and genres. This page explains the 79 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 77 Tags and names settings at a glance</summary>
+<summary>The 79 Tags and names settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -17,7 +17,7 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `field_policy_date` | [Tags and names → Field write policies → Field policy: Date](#setting-field-policy-date) | Propose changes | `propose` · `fill_if_empty` · `strong_evidence_only` · `never_change` | Choose when a proposal may write the release date. | yes |
 | `field_policy_genre` | [Tags and names → Field write policies → Field policy: Genre](#setting-field-policy-genre) | Propose changes | `propose` · `fill_if_empty` · `strong_evidence_only` · `never_change` | Choose when a proposal may write the genre. | yes |
 | `path_update_mode` | [Tags and names → File and folder names → Advanced mode](#setting-path-update-mode) | Standardized | `standardized` · `keep_current` | Standardized renames from the template; Keep current path writes tags only. | yes |
-| `naming_template` | [Tags and names → File and folder names → Path template](#setting-naming-template) | Album Artist/Album/Disc-Track - Title | A preset template · A custom template · Text between \< and \> · The year, the genre and the first letter · An album that has a folder already · Another template later · A flat template (file name only) · A folder template | Choose the pattern for file names and, optionally, their folders. | yes |
+| `naming_template` | [Tags and names → File and folder names → Path template](#setting-naming-template) | Album Artist/Album/Disc-Track - Title | A preset template · A custom template · Text between \< and \> · Edition and release type in folders · The year, the genre and the first letter · An album that has a folder already · Another template later · A flat template (file name only) · A folder template | Choose the pattern for file names and, optionally, their folders. | yes |
 | `include_disc_when_single` | [Tags and names → File and folder names → Single-disc numbering](#setting-include-disc-when-single) | On | On · Off | Render 01-03 instead of 03 on single-disc releases. | yes |
 | `copy_shared_album_images` | [Tags and names → File and folder names → Copy shared album images](#setting-copy-shared-album-images) | On | On · Off | Copy recognized album images when some tracks move to one folder for the same album. | yes |
 | `move_folder_rest` | [Tags and names → File and folder names → Move an album's other files](#setting-move-folder-rest) | On | On · Off | Move scans, logs and playlists along when a whole album gets a new folder. | yes |
@@ -43,6 +43,7 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `over_long_paths` | [Tags and names → File and folder names → Advanced → Paths too long to write](#setting-over-long-paths) | Shorten the name to fit | `shorten` · `skip` | Choose whether a write shortens a path that is too long to keep or skips that file. | yes |
 | `hidden_folders` | [Tags and names → File and folder names → Advanced → Hidden folders](#setting-hidden-folders) | Keep them | `keep` · `make_visible` | Choose whether writes move tracks from hidden folders to a visible spelling. | yes |
 | `tranche_filename_collisions` | [Tags and names → File and folder names → Advanced → Taken file names](#setting-tranche-filename-collisions) | Duplicates lane or a numbered name | `report_duplicates` · `attention_only` | Choose how a batch handles a generated file name already in use. | yes |
+| `fill_missing_sort_names` | [Tags and names → Artist names → Advanced → Fill missing sort names](#setting-fill-missing-sort-names) | Off | On · Off | Fill empty artist and album artist sort names from the approved release. | yes |
 | `artist_name_preferred_spellings` | [Tags and names → Artist names → Advanced → Band's preferred spellings](#setting-artist-name-preferred-spellings) | 98 Degrees = 98° | 98 Degrees = 98° (default) · Pairs · Empty | List artist spellings to use when the Library contains another version. | yes |
 | `artist_name_release_billing` | [Tags and names → Artist names → Advanced → Act billed shorter than Plex](#setting-artist-name-release-billing) | The release's own billing | `release_credit` · `plex_name` | Choose whether to keep artist billing printed on the release or use Plex's name. | yes |
 | `write_display_only_spelling` | [Tags and names → Artist names → Advanced → Display-only spellings](#setting-write-display-only-spelling) | Write them when decided | `when_decided` · `never` | Choose whether to write reviewed changes to case, apostrophes or ellipses. | yes |
@@ -71,6 +72,7 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `manual_value_convergence` | [Tags and names → Values you enter → Advanced → Reviewer values](#setting-manual-value-convergence) | Write them as given | `write_as_given` · `record_substitution` | Keep the album artist chosen by the reviewer or apply the usual matching rules. | yes |
 | `reviewer_values_clear` | [Tags and names → Values you enter → Advanced → Clearing fields in values rows](#setting-reviewer-values-clear) | Allow clearing | `allow` · `refuse` | Allow your Review decisions to clear dates, genres and track or disc numbers. | yes |
 | `approve_values_without_research` | [Tags and names → Values you enter → Advanced → Approve values without research](#setting-approve-values-without-research) | On | On · Off | Allow approval of your own tag values before a track has been identified. | yes |
+| `review_garbled_letters` | [Tags and names → Values you enter → Advanced → Garbled letters](#setting-review-garbled-letters) | Off | On · Off | Find and fix garbled letters in Review. | yes |
 | `tag_import_blank_cells` | [Tags and names → Values you enter → Advanced → Blank cells](#setting-tag-import-blank-cells) | Keep current tags | `keep` · `clear` | Choose what blank cells do to mapped tags in CSV imports. | yes |
 | `junk_genres` | [Tags and names → Genres → Advanced → Junk genres](#setting-junk-genres) | BadMusic, Other, genre, General Unclassifiable, default, Miscellaneous, misc, Unknown, None, Various, rp, (garbled text) | One name per line · Empty | List genre labels to treat as missing values. | yes |
 | `genre_spelling` | [Tags and names → Genres → Advanced → Genre spelling](#setting-genre-spelling) | The most common spelling | `most_common` · `leave` | Choose whether to use the Library's most common spelling for each genre. | yes |
@@ -270,10 +272,11 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 **Choices and their effect**
 
 - **A preset template**: Each of the nine ready-made patterns fills the field and makes it read-only: `{album_artist}/{album}/{disc_track} - {title}.mp3` (the default), `{title} - {artist}.mp3`, `{artist} - {title}.mp3`, `{artist}/{album}/{disc_track} - {title}.mp3`, `{album_artist}/{album}/{title}.mp3`, `{disc_track} - {artist} - {title}.mp3`, and three with the year: `{album_artist}/{album}< ({year})>/{disc_track} - {title}.mp3`, `{album_artist}/<{year} - >{album}/{disc_track} - {title}.mp3` and `{first_letter}/{album_artist}/{album}< ({year})>/{disc_track} - {title}.mp3`.
-- **A custom template**: Custom template makes the field editable and keeps your text while you compare patterns. It takes these parts: `{album_artist}`, `{album}`, `{year}`, `{artist}`, `{title}`, `{disc_track}`, `{track}`, `{disc}`, `{genre}` and `{first_letter}`. The buttons under Parts of a pattern add them. The pattern starts in the Library folder, has no empty, "." or ".." folder, and ends in `.mp3`, which stands for each file's own extension. Desktop, terminal, HTTP API and MCP refuse to save a pattern that does not work and say what is wrong.
-- **Text between \< and \>**: It is left out when a part in it has no value. `{album}< ({year})>` gives `Coastlines (1987)`, and `Coastlines` without a year. `{year}`, `{genre}`, `{track}` and `{disc}` can be missing, so they must stand between the two signs. `{track}` and `{disc}` belong in the file name: in a folder they would split an album.
+- **A custom template**: Custom template makes the field editable and keeps your text while you compare patterns. It takes these parts: `{album_artist}`, `{album}`, `{year}`, `{artist}`, `{title}`, `{disc_track}`, `{track}`, `{disc}`, `{genre}`, `{first_letter}`, `{edition}` and `{release_type}`. The buttons under Parts of a pattern add them. The pattern starts in the Library folder, has no empty, "." or ".." folder, and ends in `.mp3`, which stands for each file's own extension. Desktop, terminal, HTTP API and MCP refuse to save a pattern that does not work and say what is wrong.
+- **Text between \< and \>**: It is left out when a part in it has no value. `{album}< ({year})>` gives `Coastlines (1987)`, and `Coastlines` without a year. `{year}`, `{genre}`, `{edition}`, `{release_type}`, `{track}` and `{disc}` can be missing, so they must stand between the two signs. `{track}` and `{disc}` belong in the file name: in a folder they would split an album.
+- **Edition and release type in folders**: The release you approved in Review may differ from your disc. `{album}< ({edition})>< [{release_type}]>` can give `North Pier (2012 remaster) [Live]`. Each part needs agreement from three quarters of the known values. An approved release without a comment counts as no edition. Comments over 40 characters are omitted. The type is in English. To keep two versions in separate folders, give them different album titles.
 - **The year, the genre and the first letter**: All songs of an album get the same one in a folder, so they share it. The year is the one research found for the album, or the one at least three quarters of its dated songs carry; the preview says so when they differ. Otherwise the album gets no year. BeatNeat uses the genre found by research. If research found none, the songs with a genre must agree. The first letter is the album artist's, without "The"; numbers and signs give 0-9. A folder has one only when all songs of the album give the same; in a file name each song has its own. A part that does not fit beside a long album name, or that would give the album the folder of another one, is left out of the folder too.
-- **An album that has a folder already**: When the template gives that folder, with a year or without one, the album keeps it, also when its year changes later, and new songs join it. To give the album its year, select all its songs in the Library, right-click and choose Rename. Rename moves up to 256 songs at once, so a larger album keeps its folder. Disc folders such as CD1 stay. A template without the parts that 0.9.2 added names each song by itself, as before.
+- **An album that has a folder already**: When the template gives that folder, with a year or without one, the album keeps it, also when its year changes later, and new songs join it. To give the album its year, select all its songs in the Library, right-click and choose Rename. Rename moves up to 256 songs at once, so a larger album keeps its folder. Disc folders such as CD1 stay. The same rules apply to the edition and release type. The default pattern still names each song by itself.
 - **Another template later**: Choosing one moves nothing by itself. The next Apply files its song by the new template, even when the rest of the album is still in a folder of the old one. One Rename of the whole album brings all its songs over in one go.
 - **A flat template (file name only)**: A template without a folder separator, such as `{artist} - {title}.mp3`, renames each file inside its current folder and never moves it; in a deep folder the name is shortened so the path fits.
 - **A folder template**: A template with folders, such as the default, reorganizes each file below its library root into the rendered folders, creating them as needed. The Example below the field says Keep current folder or Reorganize from library root before you save.
@@ -960,6 +963,35 @@ The desktop and the automation server follow the same choice, and only one of th
 **What never changes.** The file holding the name is only read, never moved, renamed or deleted. Every write still goes through the Apply preview, a verified backup, a staged copy, the write rehearsal, verification and the journal; nothing is ever deleted.
 
 *Settings → Tags and names → File and folder names → Advanced → Taken file names · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-fill-missing-sort-names"></a>
+<details>
+<summary><b>Fill missing sort names</b> · <code>fill_missing_sort_names</code> · default: Off</summary>
+
+**What it decides.** With it, a player lists The Alders under A. The artist and album artist each have a separate sort name. The name shown on screen stays the same.
+
+**Choices and their effect**
+
+- **On**: Fill an empty sort name when the approved MusicBrainz release has one artist for that credit, with a matching ID and main name.
+- **Off**: Leave sort names as they are.
+
+**Default.** Off. Some people choose their own filing order.
+
+**Example.** The band still appears as The Alders. Its sort name is Alders, The.
+
+**Works with other settings.** Full Auto only adds sort names when it already has other tags to write. A joint credit, another name for the same artist or missing research leaves that field empty. Start Identify or Deep Research for the song to update older results.
+
+Automatic processing uses the saved page. MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis and Opus can hold both names. Other formats are not supported.
+
+**When to change it.** Turn it on if your player uses sort names to alphabetize your Library.
+
+**What never changes.** A change of artist can remove that artist's old sort name, including one you entered. A spelling change keeps it. The preview shows the replacement or an empty field.
+
+Fill only adds missing names. Undo requires a retained backup. Database history alone cannot restore the file.
+
+*Settings → Tags and names → Artist names → Advanced → Fill missing sort names · exported and imported with settings profiles.*
 
 </details>
 
@@ -1677,6 +1709,31 @@ A value other than the default changes the album-choice segment of the research 
 **What never changes.** Approving never writes media: the values are written only through Apply or Full Auto, with their preview, verified backup and write transaction with Undo. Every other check stays: an evidence note is required, and a file that changed since its scan or a track whose research is still running is refused.
 
 *Settings → Tags and names → Values you enter → Advanced → Approve values without research · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-review-garbled-letters"></a>
+<details>
+<summary><b>Garbled letters</b> · <code>review_garbled_letters</code> · default: Off</summary>
+
+**What it decides.** Names like “CafÃ©” for “Café” can appear when another program reads UTF-8 with the wrong alphabet. BeatNeat checks only this kind of mistake. Choose Garbled letters under Issues in Review to see the matching songs.
+
+**Choices and their effect**
+
+- **On**: Choose up to 256 songs. Open Fix garbled letters and untick any changes to skip.
+- **Off**: Hide the command and refuse repairs through the automation tools.
+
+**Default.** Off. Even an unusual spelling can be right.
+
+**Example.** A correction must work exactly both ways and match the saved MusicBrainz spelling. Supported files are MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis and Opus.
+
+**Works with other settings.** Checks the title, artist, album and album artist. Keep current and your field policies still apply. Older ID3v1 tags stay as they are. The Tag editor can stay off.
+
+**When to change it.** Turn this on if names look garbled after moving music between programs.
+
+**What never changes.** One confirmation and one Undo. BeatNeat keeps the originals even with Database history only. Full Auto and bulk approvals never run this repair.
+
+*Settings → Tags and names → Values you enter → Advanced → Garbled letters · exported and imported with settings profiles.*
 
 </details>
 

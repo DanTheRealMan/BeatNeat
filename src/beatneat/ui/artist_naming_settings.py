@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import cast
 
-from PySide6.QtWidgets import QComboBox
+from PySide6.QtWidgets import QCheckBox, QComboBox
 
 from beatneat.config import UserSettings
+from beatneat.ui import review_messages as words
 from beatneat.ui.settings_editor_rows import ScalarSettingRow, ScalarSettingsEditors
 
 
@@ -81,10 +82,22 @@ class ArtistNamingSettingsGroup(ScalarSettingsEditors):
                 'Plex artist beside "Tony! Toni! Toné!".'
             ),
         ),
+        ScalarSettingRow(
+            "fill_missing_sort_names",
+            "Fill missing sort names",
+            "fillMissingSortNamesCheckBox",
+            "",
+            "switch",
+            terms=("artist sort", "album artist sort", "filing", "MusicBrainz"),
+        ),
     )
 
     def __init__(self, settings: UserSettings) -> None:
         super().__init__(settings)
+        sorts = cast(QCheckBox, self.controls["fill_missing_sort_names"])
+        sorts.setText(words.FILL_SORT_NAMES_SWITCH())
+        sorts.setAccessibleName(words.FILL_SORT_NAMES_SWITCH())
+        sorts.setToolTip(words.FILL_SORT_NAMES_EXAMPLE())
         policy = cast(QComboBox, self.controls["featured_artist_policy"])
         style = self.controls["featured_artist_join_style"]
 

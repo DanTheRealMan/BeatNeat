@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Full Auto and tranche operations](full-auto-and-tranche-operations.md) · Next: [History operations](history-operations.md)
 
-The 72 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 75 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -13,6 +13,7 @@ The 72 operations of this area, generated from the code like the rest of the [op
 | [`review.mood.confirm`](#op-review-mood-confirm) | writes database |  | — | Record an explicit Energy or Valence choice for `track_id` and current `review_id`. |
 | [`library.rename.preview`](#op-library-rename-preview) | preview |  | — | Preview filename-only updates of the given files from the saved naming settings. |
 | [`library.rename.execute`](#op-library-rename-execute) | writes media and database |  | `preview_id` | Execute a confirmed filename-only plan. |
+| [`library.rename.undo.preview`](#op-library-rename-undo-preview) | preview |  | — | Show the earlier song names, returning companions and any lyrics that stay where they are. |
 | [`library.rename.undo`](#op-library-rename-undo) | writes media and database |  | `operation_id` | Undo a committed filename-only transaction from its verified transaction evidence. |
 | [`review.queue.list`](#op-review-queue-list) | read-only |  | — | List the current Review proposals. |
 | [`review.queue.page`](#op-review-queue-page) | read-only |  | — | Read one page of the Review queue with keyset paging, as Review in a browser shows it. |
@@ -49,6 +50,8 @@ The 72 operations of this area, generated from the code like the rest of the [op
 | [`review.approve`](#op-review-approve) | writes database |  | — | Approve a candidate's exact proposed values, or explicitly kept-current filename and tag values, for one track. |
 | [`review.approvals.batch.preview`](#op-review-approvals-batch-preview) | preview |  | `preview_id` | Preview exact approvals for up to 256 selected proposals without changing records. |
 | [`review.approvals.batch.record`](#op-review-approvals-batch-record) | writes database |  | `preview_id` | Record the exact previewed Review approvals in one transaction. |
+| [`review.letters.preview`](#op-review-letters-preview) | writes database |  | — | Check up to 256 proposed songs for misread UTF-8 against saved MusicBrainz research. |
+| [`review.letters.execute`](#op-review-letters-execute) | writes media and database |  | `preview_id` | Fix the selected fields from one garbled letters preview. |
 | [`review.approve_values`](#op-review-approve_values) | writes database |  | — | Approve explicit reviewer-supplied values for one track when research never offered the right release. |
 | [`review.approve_all`](#op-review-approve_all) | writes database |  | — | Approve every safe current metadata-changing proposal without writing media files. |
 | [`review.approve_all.preview`](#op-review-approve_all-preview) | preview |  | — | Preview the exact eligible Review proposals for Approve all. |
@@ -140,18 +143,21 @@ in the Library or not in `paths`. `album_years` lists the albums that get the ye
 songs carry, not all; that do without it because another album has that name (`left_out`); or that
 stay in several `folders` because the years differ.
 
-When all songs of an album's own folder get one new folder, its scans, logs, playlists and similar
-files go along after them (the `move_folder_rest` setting). Files of any other kind stay, and so
-does everything in a folder that isn't clearly the album's own. `moving_along` lists all files that
-go, `staying_files` those that stay and why, and `cue_sheet_notes` the cue sheets that name a song
-by its old file name.
+For `{edition}` or `{release_type}`, `album_years` may also contain a `release_note` and a `message`
+about an omitted label or versions sharing a folder. When all songs of an album's own folder get one
+new folder, its scans, logs, playlists and similar files go along after them (the `move_folder_rest`
+setting). Files of any other kind stay, and so does everything in a folder that isn't clearly the
+album's own.
 
-A move may take a removed file's name (`replaced_unavailable_count`; a change's
-`replaces_unavailable_record`), but a destination another current record holds is skipped. No
-rendered path starts with ".": a leading dot is written as U+2024, and files named that way earlier
-are repaired. A file whose current path is too long to write (over 240 characters below the library
-root, or a stricter `path_length_limit`) is renamed to its standard name shortened at a word break
-to fit, its folders shortened only when the name alone cannot fit.
+`moving_along` lists all files that go, `staying_files` those that stay and why, and
+`cue_sheet_notes` the cue sheets that name a song by its old file name. A move may take a removed
+file's name (`replaced_unavailable_count`; a change's `replaces_unavailable_record`), but a
+destination another current record holds is skipped. No rendered path starts with ".": a leading dot
+is written as U+2024, and files named that way earlier are repaired.
+
+A file whose current path is too long to write (over 240 characters below the library root, or a
+stricter `path_length_limit`) is renamed to its standard name shortened at a word break to fit, its
+folders shortened only when the name alone cannot fit.
 
 - **Arguments:** `paths`, *`move_folder_rest`*, *`over_long_only`*. `paths`, `over_long_only`
   (optional, default false: rename only the files whose current path a write could not keep, as
@@ -203,6 +209,20 @@ a retired key.
 
 </details>
 
+<a id="op-library-rename-undo-preview"></a>
+<details>
+<summary><code>library.rename.undo.preview</code>: Show the earlier song names, returning companions and any lyrics that stay where they are.</summary>
+
+- **Arguments:** `operation_id`. operation_id from a committed Rename.
+- **Result:** restored_paths, restored_companion_paths and lyrics_notes.
+- **Safety:** read only. Undo checks again.
+- **Effect:** preview.
+- **Interfaces:** MCP `library_rename_undo_preview` · HTTP `POST
+  /v1/library/rename/undo/{operation_id}/preview` · terminal `automation call
+  library.rename.undo.preview`.
+
+</details>
+
 <a id="op-library-rename-undo"></a>
 <details>
 <summary><code>library.rename.undo</code>: Undo a committed filename-only transaction from its verified transaction evidence.</summary>
@@ -247,10 +267,11 @@ a retired key.
 
 - **Arguments:** *`cursor`*, *`descending`*, *`facets`*, *`include_counts`*, *`limit`*, *`search`*,
   *`sort`*, *`state`*. `state` (`decide`, the default, `approved`, `applied`, `kept` or `all`),
-  `facets` (filter keys of the Review filters rail, such as `issue:damaged` or `change:album`: OR
-  within one group, AND between groups), `search`, `sort` (`queue`, the default, `file`, `artist`,
-  `title`, `album` or `confidence`), `descending`, `cursor` (the previous page's), `limit` (1 to
-  100, default 50) and `include_counts`.
+  `facets` (filter keys of the Review filters rail, such as `issue:damaged` or `change:album`, OR
+  within one group, AND between groups). With `review_garbled_letters` on, `issue:letters` always
+  requires proven repairs, even alongside another issue. Other arguments: `search`, `sort` (`queue`,
+  the default, `file`, `artist`, `title`, `album` or `confidence`), `descending`, `cursor` (the
+  previous page's), `limit` (1 to 100, default 50) and `include_counts`.
 - **Result:** `rows` (each with `path`, `candidate_id`, the shown values, `state`, `changes`,
   `evidence` and the `precondition` a decision may carry), `cursor` (null on the last page),
   `revision`, `revision_changed`, `loading` (true while the index the filters, search and other
@@ -873,6 +894,44 @@ the file's diacritics keeps the file's spelling.
 
 </details>
 
+<a id="op-review-letters-preview"></a>
+<details>
+<summary><code>review.letters.preview</code>: Check up to 256 proposed songs for misread UTF-8 against saved MusicBrainz research.</summary>
+
+Supported files are MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis and Opus.
+
+- **Arguments:** `songs`. `songs`, each with `inventory_id`, exact `path`, `candidate_id` and
+  optional `keep` (title, artist, album or album_artist).
+- **Result:** exact proven changes in row order, evidence, recovery size and drive, then a
+  short-lived `confirmation_id` or a reason. An older ID3v1 tag stays unchanged (`id3v1_unchanged`
+  and `id3v1_note`).
+- **Safety:** stores a preview only.
+- **Settings:** `review_garbled_letters`.
+- **Effect:** writes database.
+- **Interfaces:** MCP `review_letters_preview` · HTTP `POST /v1/review/letters/preview` · terminal
+  `automation call review.letters.preview`.
+
+</details>
+
+<a id="op-review-letters-execute"></a>
+<details>
+<summary><code>review.letters.execute</code>: Fix the selected fields from one garbled letters preview.</summary>
+
+- **Arguments:** `confirmation_id`, *`selected_rows`*. `confirmation_id` from
+  `review.letters.preview` and optional `selected_rows` (one-based change numbers across all songs,
+  in preview order). Omit to accept all. A dependent album artist needs the repaired album title.
+- **Result:** `operation_id` and `undo_operation` for one Undo. Execution can run with progress and
+  cannot resume. A changed song returns `letter_repair_changed` and `inventory_id` (HTTP 409 on
+  direct calls). Preview again. The verified repair keeps the song and its other proposals in
+  Review.
+- **Safety:** rechecks the exact song, spelling, field choices and research. Always keeps a verified
+  original, even with Database history only.
+- **Effect:** writes media and database; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `review_letters_execute` · HTTP `POST /v1/review/letters/execute` · terminal
+  `automation call review.letters.execute`.
+
+</details>
+
 <a id="op-review-approve_values"></a>
 <details>
 <summary><code>review.approve_values</code>: Approve explicit reviewer-supplied values for one track when research never offered the right release.</summary>
@@ -1233,13 +1292,23 @@ bytes, MP3 audio or stored fingerprint equal the source's; the occupant is never
 The manifest manages the file's MusicBrainz release identity (`managed_values.musicbrainz`;
 `release_identity` shows the current, written and changed identifiers and the rule: the approved
 release's identifiers are written, a former release's are removed when the album changes without
-one, an unchanged album keeps them). With Classical work tags on, an eligible manual approval
-includes the work, movement name and movement number of its cached MusicBrainz recording in
-`managed_values.classical_tags`. Stale compilation frames count as a write (`frames_only_write`);
-`album_frames` lists the album-level frames planned; `value_convergence` reports values converged to
-one spelling across the album.
+one, an unchanged album keeps them). With `fill_missing_disc_titles` on, `disc_titles` lists the
+approved disc title, its saved MusicBrainz release or the skip reason. A change of album or disc can
+clear the old title or replace it with a verified title.
 
-MP4 (`cpil`) and WMA (`WM/OriginalReleaseYear`, `WM/OriginalReleaseTime`, `WM/IsCompilation`,
+The manifest binds `managed_values.disc_title` and `backup_note` explains Undo. With Classical work
+tags on, an eligible manual approval includes the work, movement name and movement number of its
+cached MusicBrainz recording in `managed_values.classical_tags`. With `fill_missing_sort_names` on,
+`managed_values.sort_names` binds each empty artist or album artist sort field to a matching artist
+ID and main name on the approved release.
+
+`sort_names` lists changes and skip reasons. When an artist changes or album cleanup removes a
+Various Artists sort, it shows old and new values or `cleared` with a null `after`. Read
+`backup_note` before confirming.
+
+Stale compilation frames count as a write (`frames_only_write`); `album_frames` lists the
+album-level frames planned; `value_convergence` reports values converged to one spelling across the
+album. MP4 (`cpil`) and WMA (`WM/OriginalReleaseYear`, `WM/OriginalReleaseTime`, `WM/IsCompilation`,
 `WM/AlbumArtistSortOrder`) fields are written natively.
 
 - **Arguments:** `candidate_id`, `path`, *`lock_album`*, *`lock_artist`*, *`lock_filename`*,
@@ -1260,29 +1329,32 @@ MP4 (`cpil`) and WMA (`WM/OriginalReleaseYear`, `WM/OriginalReleaseTime`, `WM/Is
   saved that this Apply writes after the tags (`path`, `name`, `decision_id`, `picture_sha256`,
   `width`, `height`), bound into the `confirmation_id`; `saved_covers_note` says why none is written
   now (embedding off, no backup folder). `album_years` names the album whose new folder gets the
-  year most of its songs carry, not all, or none because another album has that name.
+  year most of its songs carry, not all, or none because another album has that name. For
+  `{edition}` or `{release_type}`, `album_years` may also contain a `release_note` and a `message`
+  about an omitted label or versions sharing a folder.
 - **Safety:** preview writes no media. If size or modification time changed since the Library last
   saw this file, a fresh local fingerprint must match the approved recording. Otherwise Apply
   refuses the file (HTTP 409, `write_refusal` reason `source_changed`). Preview needs no writing
   role. BeatNeat may keep a matching measurement in its records when it holds the writing role.
   Otherwise Apply checks the recording again.
 - **Settings:** `rehearse_tag_writes`, `path_length_limit`, `over_long_paths`,
-  `classical_work_tags`, `playlist_files_follow_changes` (the playlists are found with
-  `playlist_index_enabled`, `playlist_index_full_listing_days` and `nas_read_lanes`).
-  `playlist_problems` gives paths and reasons for local playlists that cannot be reviewed or
-  updated. The preview supplies a `playlist_exception_confirmation_id` for the choice to leave those
-  playlists unchanged. A library folder the search could not look in (`kind` `folder`) asks for no
-  choice: with only those the id is null. `playlists_last_checked` says when every library folder
-  was last checked for new playlists ('Playlists last checked 2 h ago'; null under Before each
-  Apply, `playlist_index_check_mode`). `playlist_notes` holds plain lines that need no confirmation,
-  such as a Kodi device whose playlist files weren't checked. A file whose stored integrity audit
-  found damage follows When an approved file is damaged (`approved_damage_handling`): `repairs`
-  lists each repair Apply runs first (`steps`: `kind` `final_frames`, `duration_header` or
-  `flac_rebuild`, `text` such as 'Repair: trim 1 truncated final frame (412 bytes)', `plan`,
-  `undo_operation`), bound into the `confirmation_id`; or the file is refused with its `reason`
-  (`write_refusal` `damaged_source`, `writable` false). `repairs` is null for an undamaged file. A
-  finding from an older audit version is checked again first (read-only, in memory); a file that
-  cannot be checked again is refused as `integrity_outdated` before any repair (next step
+  `classical_work_tags`, `fill_missing_disc_titles`, `fill_missing_sort_names`,
+  `playlist_files_follow_changes` (the playlists are found with `playlist_index_enabled`,
+  `playlist_index_full_listing_days` and `nas_read_lanes`). `playlist_problems` gives paths and
+  reasons for local playlists that cannot be reviewed or updated. The preview supplies a
+  `playlist_exception_confirmation_id` for the choice to leave those playlists unchanged. A library
+  folder the search could not look in (`kind` `folder`) asks for no choice: with only those the id
+  is null. `playlists_last_checked` says when every library folder was last checked for new
+  playlists ('Playlists last checked 2 h ago'; null under Before each Apply,
+  `playlist_index_check_mode`). `playlist_notes` holds plain lines that need no confirmation, such
+  as a Kodi device whose playlist files weren't checked. A file whose stored integrity audit found
+  damage follows When an approved file is damaged (`approved_damage_handling`): `repairs` lists each
+  repair Apply runs first (`steps`: `kind` `final_frames`, `duration_header` or `flac_rebuild`,
+  `text` such as 'Repair: trim 1 truncated final frame (412 bytes)', `plan`, `undo_operation`),
+  bound into the `confirmation_id`; or the file is refused with its `reason` (`write_refusal`
+  `damaged_source`, `writable` false). `repairs` is null for an undamaged file. A finding from an
+  older audit version is checked again first (read-only, in memory); a file that cannot be checked
+  again is refused as `integrity_outdated` before any repair (next step
   `library.integrity_recheck.run`). MPEG Layer II audio under an .mp3 name follows When an approved
   file is MPEG Layer II under .mp3 (`approved_layer_ii_handling`): `convert_first` lists the
   conversion as its one step (`kind` `mp2_conversion`, lossy, with the source and target bit rates,
@@ -1374,23 +1446,26 @@ written as the real character (`lookalike_punctuation_repaired`).
   `playlist_exception_confirmation_id` for any exceptions (none for a library folder the search
   could not look in), `playlists_last_checked` (as `review.apply.preview`), `navidrome_warning` for
   combined tag and path changes while Navidrome is enabled, `playlist_notes` (plain lines that need
-  no confirmation), eligible work and movement values in each member's
-  `managed_values.classical_tags`, `skipped_occupied_destinations` and `filename_collisions` for
-  renames skipped because another file holds the name, `renamed_to_fit` with `renamed_to_fit_count`
-  (files renamed because their path is too long to keep, `over_long_paths` `shorten`), `refused`
-  with `refused_count` (files left out because their path cannot be kept: `over_long_paths` `skip`
-  or an unsafe path; the rest is planned), and the `confirmation_id` binding the plan and its backup
-  choice. Members whose stored integrity audit found damage follow When an approved file is damaged
-  (`approved_damage_handling`): `repairs` lists each member Apply repairs first (with `repair_count`
-  steps), bound into the `confirmation_id`; a member the setting or its damage skips is in `refused`
-  (`damaged_source`, with its reason). An MPEG Layer II member under an .mp3 name follows When an
-  approved file is MPEG Layer II under .mp3 (`approved_layer_ii_handling`): converted first
-  (`mp2_conversion`), or in `refused` (`not_writable_codec_mismatch`, naming the conversion).
-  `saved_covers` lists each cover an approval saved that this Apply writes after the tags (`path`,
-  `name`, `decision_id`, `picture_sha256`, `width`, `height`), bound into the `confirmation_id`;
-  `saved_covers_note` says why none is written now (embedding off, no backup folder). `album_years`
-  names the albums whose new folder gets the year most of their songs carry, not all, or none
-  because another album has that name.
+  no confirmation), per-file `disc_titles` and `backup_note` when `fill_missing_disc_titles` is on,
+  eligible work and movement values in each member's `managed_values.classical_tags`, `sort_names`
+  with changes or reasons and `backup_note` when `fill_missing_sort_names` is on,
+  `skipped_occupied_destinations` and `filename_collisions` for renames skipped because another file
+  holds the name, `renamed_to_fit` with `renamed_to_fit_count` (files renamed because their path is
+  too long to keep, `over_long_paths` `shorten`), `refused` with `refused_count` (files left out
+  because their path cannot be kept: `over_long_paths` `skip` or an unsafe path; the rest is
+  planned), and the `confirmation_id` binding the plan and its backup choice. Members whose stored
+  integrity audit found damage follow When an approved file is damaged (`approved_damage_handling`):
+  `repairs` lists each member Apply repairs first (with `repair_count` steps), bound into the
+  `confirmation_id`; a member the setting or its damage skips is in `refused` (`damaged_source`,
+  with its reason). An MPEG Layer II member under an .mp3 name follows When an approved file is MPEG
+  Layer II under .mp3 (`approved_layer_ii_handling`): converted first (`mp2_conversion`), or in
+  `refused` (`not_writable_codec_mismatch`, naming the conversion). `saved_covers` lists each cover
+  an approval saved that this Apply writes after the tags (`path`, `name`, `decision_id`,
+  `picture_sha256`, `width`, `height`), bound into the `confirmation_id`; `saved_covers_note` says
+  why none is written now (embedding off, no backup folder). `album_years` names the albums whose
+  new folder gets the year most of their songs carry, not all, or none because another album has
+  that name. For `{edition}` or `{release_type}`, `album_years` may also contain a `release_note`
+  and a `message` about an omitted label or versions sharing a folder.
 - **Safety:** preview writes no media. As in `review.apply.preview`, preview needs no writing role.
   BeatNeat may keep a matching measurement in its records when it holds the writing role. A
   replacement or a file whose recording cannot be checked is left out (`refused`, `source_changed`).
@@ -1437,6 +1512,8 @@ written as the real character (`lookalike_punctuation_repaired`).
 <a id="op-review-album-apply-preview"></a>
 <details>
 <summary><code>review.album.apply.preview</code>: Show an exact, all-or-restored Apply plan for the approved album proposals, including backup space, any path changes and companions.</summary>
+
+With `fill_missing_sort_names` on, `sort_names` shows each role's changes or skip reason.
 
 - **Arguments:** `path`, `review_id`, *`navidrome_write_now`*. `path` and the approved `review_id`.
 - **Result:** the plan and a `confirmation_id`, plus a separate confirmation when files move. Any

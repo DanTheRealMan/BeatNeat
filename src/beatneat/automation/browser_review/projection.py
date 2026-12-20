@@ -51,6 +51,7 @@ from sqlalchemy.orm import Session
 
 from beatneat.application.confidence_calibration import displayed_confidence
 from beatneat.application.evidence_confidence import confidence_threshold_of
+from beatneat.application.field_policies import policies_of
 from beatneat.application.gui_yield import (
     NEW_REQUEST_SECONDS,
     giving_way_to_requests,
@@ -96,6 +97,7 @@ from beatneat.application.review_rows import (
 )
 from beatneat.application.worker_reads import read_in_worker
 from beatneat.db.review_repository import IdentificationReviewRepository
+from beatneat.domain.field_policies import FieldPolicies
 from beatneat.domain.genre_values import split_genre_values
 from beatneat.domain.identification import ReviewQueueItem
 from beatneat.domain.pipeline import RECORDING_CHECK_REASONS, ReviewState
@@ -383,13 +385,13 @@ class ReviewRevision:
         self._data_version = value
         return changed
 
-    def current(self) -> str:
+    def current(self, *, force: bool = False) -> str:
         """The revision now (the markers are read at most once per ``interval``, and only
         after another connection committed)."""
 
         with self._lock:
             now = self._clock()
-            if now - self._checked < self._interval:
+            if not force and now - self._checked < self._interval:
                 return self._value
             self._checked = now
             if self._markers is None or self._wake():
@@ -533,6 +535,7 @@ class QueueIndex:
     ranks: dict[str, array[int]] = field(default_factory=dict)
     held: frozenset[int] = frozenset()
     _search_cache: OrderedDict[tuple[str, ...], int] = field(default_factory=OrderedDict)
+    letter_policies: tuple[FieldPolicies, str] | None = None
 
     @property
     def rows(self) -> int:
@@ -661,10 +664,15 @@ def _index_in_worker(
     from beatneat.config import UserSettings
 
     started = time.monotonic()
+    settings = UserSettings(**settings_values)
+    letters = None
     with factory() as session:
         items = IdentificationReviewRepository(session).list_full_queue(processes=1)
         held = read_review_list_facts(session).held
-    settings = UserSettings(**settings_values)
+        if settings.review_garbled_letters:
+            from beatneat.application.letter_filter import letter_bits
+
+            letters = letter_bits(session, settings, items, pause=pause_for_gui)
     kinds = path_change_kinds(
         items,
         settings=settings,
@@ -680,6 +688,8 @@ def _index_in_worker(
         confidence_routing=routing,
         confidence_threshold=threshold,
     )
+    if letters is not None:
+        index.facets.bits["issue:letters"] = letters
     return {
         "revision": revision,
         "seconds": round(time.monotonic() - started, 3),
@@ -912,7 +922,10 @@ class ReviewReadModel:
                     ),
                     rows=rows,
                 )
-            self._index = _unpack_index(packed, clock=self._clock)
+            index = _unpack_index(packed, clock=self._clock)
+            if "issue:letters" in index.facets.bits:
+                index.letter_policies = policies_of(settings), settings.research_punctuation
+            self._index = index
             self._failed = None
         except Exception as error:  # the index is a convenience: pages fall back to reads
             self._failed = type(error).__name__
@@ -922,6 +935,30 @@ class ReviewReadModel:
                 self._last_build = self._clock()
 
     # -- pages ------------------------------------------------------------------------------------
+
+    def _proof_ready(self, index: QueueIndex, revision: str, *, requested: bool) -> bool:
+        # Settings changes do not bump the Review revision. An old proof could let a
+        # prohibited spelling through, even with unchanged candidates and research.
+        settings = self._settings()
+        if not getattr(settings, "review_garbled_letters", False):
+            return False
+        if index.revision == revision and index.letter_policies == (
+            policies_of(settings),
+            settings.research_punctuation,
+        ):
+            return True
+        if requested and self._background:
+            self.ensure_index()
+        return False
+
+    def _check_letter_filter(self) -> None:
+        settings = (
+            self._settings.reload()
+            if isinstance(self._settings, CachedSettings)
+            else self._settings()
+        )
+        if not getattr(settings, "review_garbled_letters", False):
+            raise ValueError("Turn on Garbled letters in Settings before using this filter.")
 
     def page(
         self,
@@ -933,17 +970,23 @@ class ReviewReadModel:
     ) -> PageResult:
         if not 1 <= int(limit) <= MAX_PAGE_SIZE:
             raise ValueError("A page holds 1 to 100 rows.")
+        letters = "issue:letters" in query.facets
+        if letters:
+            self._check_letter_filter()
         after = None if not cursor else Cursor.decode(cursor, query)
-        revision = self.revision.current()
+        revision = self.revision.current(force=True) if letters else self.revision.current()
         changed = after is not None and after.revision != revision
         if query.state == "kept":
+            if letters:
+                # Kept tracks left the proposals queue and cannot have this proof.
+                return PageResult([], None, revision, "kept", changed)
             return self._kept_page(query, after, int(limit), revision, changed)
         if query.plain:
             return self._database_page(query, after, int(limit), revision, changed)
         if query.state == "skipped" and not query.facets and not query.terms:
             return self._skipped_page(query, after, int(limit), revision, changed, skipped)
         index = self.current_index()
-        if index is None:
+        if index is None or (letters and not self._proof_ready(index, revision, requested=True)):
             return PageResult([], None, revision, "index", changed, loading=True)
         return self._index_page(index, query, after, int(limit), revision, changed, skipped)
 
@@ -1384,20 +1427,26 @@ class ReviewReadModel:
         """Every state's and filter's count under the other filters (``loading`` until the
         index is ready)."""
 
+        letters = "issue:letters" in query.facets
+        if letters:
+            self._check_letter_filter()
+        revision = self.revision.current(force=True) if letters else self.revision.current()
         index = self.current_index()
-        if index is None:
+        ready = index is not None and self._proof_ready(index, revision, requested=letters)
+        if index is None or (letters and not ready):
             return {"loading": True, "index": self.index_state()}
         dynamic = self._dynamic(index, query, skipped)
         counts = counts_for(
             index.facets, ReviewQuery(query.state, query.facets, query.terms), dynamic
         )
-        revision = self.revision.current()
+        if not ready:
+            counts.pop("issue:letters", None)
         cached = self._kept_count
         if cached is None or cached[0] != revision:
             with self.reads() as session:
                 cached = (revision, read_review_list_facts(session).kept)
             self._kept_count = cached
-        counts["state:kept"] = cached[1]
+        counts["state:kept"] = 0 if "issue:letters" in query.facets else cached[1]
         return {
             "loading": False,
             "counts": counts,

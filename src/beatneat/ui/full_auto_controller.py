@@ -42,7 +42,9 @@ from beatneat.automation.desktop_server import (
     DesktopServer,
     DesktopServerUnavailable,
 )
+from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
+from beatneat.ui.album_notes import full_auto_album_notes
 from beatneat.ui.background_workers import (
     FilePreflightWorker,
     FullAutoWorker,
@@ -372,6 +374,14 @@ class FullAutoController(JobController):
                 f"The paused batch did {done:,} of {total or done + len(paths):,} tracks. "
                 f"Continue processes the {len(paths):,} tracks left, listed below. " + summary
             )
+        settings = self._window._user_settings
+        optional_tags = settings.fill_missing_disc_titles or settings.fill_missing_sort_names
+        if settings.fill_missing_disc_titles:
+            summary += " " + words.FULL_AUTO_DISC_TITLES()
+        if settings.fill_missing_sort_names:
+            summary += " " + words.FULL_AUTO_SORT_NAMES()
+        if optional_tags and settings.backup_strategy == "full_file":
+            summary += " " + words.APPLY_RETAINED_SERVER()
         return WriteConfirmationSpec(
             title=title,
             summary=summary,
@@ -386,6 +396,11 @@ class FullAutoController(JobController):
                 "Record each write in Activity.",
             ),
             problems=(
+                *(
+                    (words.APPLY_BACKUP_NO_UNDO(),)
+                    if optional_tags and settings.backup_strategy != "full_file"
+                    else ()
+                ),
                 *warning_lines(selection_preview(self._window._user_settings, paths)),
                 "The changes are decided while it runs; a failing file stops alone and the rest "
                 "go on.",
@@ -1051,6 +1066,10 @@ class FullAutoController(JobController):
                     preview.get("staying_files", ()) if isinstance(preview, dict) else (),
                 ),
                 problems=(warning_lines(preview) if isinstance(preview, dict) else ())
+                + full_auto_album_notes(preview)
+                + tuple(
+                    note for group in companion_groups for note in group.get("lyrics_notes", ())
+                )
                 + tuple(
                     f"{Path(group['path']).name}: {group['path_change_hold']}"
                     for group in companion_groups

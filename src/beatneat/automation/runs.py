@@ -231,6 +231,7 @@ NOT_RUNNABLE: Final = frozenset(
         # Interactive previews and their expiring confirmations are never durable jobs.
         "library.tags.preview",
         "library.tags.apply",
+        "review.letters.preview",
     }
 )
 # Runs whose progress is their own checkpoint table (the tempo-key batch snapshot): an
@@ -384,6 +385,8 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
         hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
     "review.apply.execute": RunSpec(hooks="review_approvals", stop="before_write"),
+    # One confirmed batch. No automatic Continue or replay of the expiring confirmation.
+    "review.letters.execute": RunSpec(hooks="progress", items=None),
     "review.undo": RunSpec(hooks="review_approvals", items=None, stop="before_write"),
     "review.bulk_undo": RunSpec(hooks="review_approvals", items=None, stop="before_write"),
     "review.approve_all.confirmed": RunSpec(
@@ -434,6 +437,10 @@ RUN_SPECS: Final[Mapping[str, RunSpec]] = {
     "library.tags.batch.preview": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
+    "library.tags.release.preview": RunSpec(
+        hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
+    ),
+    "library.tags.undo": RunSpec(hooks="items", items=None, stop="between_items"),
     "library.tags.batch.apply": RunSpec(
         hooks="items", items=None, stop="between_items", resume="all", resume_after_stop=True
     ),
@@ -1061,6 +1068,20 @@ def _submit_problem(operation: str, arguments: Mapping[str, Any]) -> str | None:
     at once with "does not match". Such a run is now refused at submit with the reason.
     """
 
+    if operation == "review.letters.execute":
+        from beatneat.domain.garbled_letters import LetterExecuteRequest
+
+        try:
+            LetterExecuteRequest.model_validate(arguments)
+        except ValueError:
+            return "Use only the letter preview confirmation and the selected row numbers."
+    if operation == "library.tags.undo":
+        from beatneat.automation.tag_editor_batches import TagUndoRequest
+
+        try:
+            TagUndoRequest.model_validate(arguments)
+        except ValueError:
+            return "Undo needs the exact operation ID of a tag edit."
     if operation == "library.changed_files.run":
         from beatneat.automation.changed_files import check_options
 
@@ -1165,6 +1186,7 @@ def error_document(error: BaseException) -> dict[str, Any]:
     from beatneat.application.bulk_metadata_mutation import BulkMetadataMutationError
     from beatneat.application.filename_rename import FilenameRenameError
     from beatneat.application.metadata_mutation import MetadataMutationError
+    from beatneat.automation.tag_editor import LetterRepairChanged
 
     document: dict[str, Any] = {"type": type(error).__name__, "message": str(error)[:4000]}
     if isinstance(error, WriterLeaseUnavailableError):
@@ -1173,6 +1195,8 @@ def error_document(error: BaseException) -> dict[str, Any]:
         document.update(http_status=409, error=error.code)
     elif isinstance(error, FilenameRenameError):
         document.update(http_status=409, detail=error.document())
+    elif isinstance(error, LetterRepairChanged):
+        document.update(http_status=409, error="refused", detail=error.document())
     elif isinstance(error, (MetadataMutationError, BulkMetadataMutationError)):
         try:
             from .transaction_refusals import media_write_error_detail
@@ -1476,6 +1500,7 @@ SELF_PAUSE_REASONS = frozenset(
         GATE_FAILED,
         PILOT_REVIEW,
         PLEX_UNREACHABLE,
+        "fill_storage",
         "lyrics_provider_unavailable",
         "musicbrainz_unavailable",
         "writer_unavailable",
@@ -1905,6 +1930,8 @@ class _RunState:
             }
         if kind == "playlist_recipe":
             return {"progress": self.playlist_progress, "begin_write": self.begin_playlist_write}
+        if kind == "items" and self.operation == "library.tags.undo":
+            return {"is_cancelled": self.review_should_stop, "progress": self.position_progress}
         if kind == "items":
             # 0.7.82: a read-only pass over items (library.full_auto.plan) that stops between them.
             return {"is_cancelled": self.should_stop, "progress": self.position_progress}
@@ -2226,7 +2253,9 @@ class _RunState:
         running = self.status == "running"
         if running and self.operation == "library.changed_files.run" and position:
             eta_seconds = position.get("eta_seconds")
-        unit_name = run_kind(self.operation).unit
+        unit_name = run_kind(
+            self.operation, release_fill=self.arguments.get("_release_fill") is True
+        ).unit
         self.local_counts = (scope_done, scope_total, eta_seconds)
         return {
             **(
@@ -2425,6 +2454,7 @@ class OperationRunManager:
         catalog: Callable[[], frozenset[str]],
         retention_days: Callable[[], int | None] = lambda: DEFAULT_RETENTION_DAYS,
         refresh_lanes: Callable[[], None] = lambda: None,
+        interrupted_progress: Callable[[dict[str, Any]], None] = lambda _document: None,
         clock: Callable[[], float] = time.monotonic,
         flush_seconds: float = FLUSH_SECONDS,
         process_exists: Callable[[int], bool] | None = None,
@@ -2450,6 +2480,7 @@ class OperationRunManager:
         self._catalog = catalog
         self._retention_days = retention_days
         self._refresh_lanes = refresh_lanes
+        self._interrupted_progress = interrupted_progress
         self._clock = clock
         # 0.7.92: whether this server accepts writes now (its writer readiness:
         # lease held, startup recovery finished, not draining) and
@@ -3087,7 +3118,7 @@ class OperationRunManager:
 
     @staticmethod
     def _display_work(state: _RunState, *, paused: bool = False) -> Work:
-        kind = run_kind(state.operation)
+        kind = run_kind(state.operation, release_fill=state.arguments.get("_release_fill") is True)
         between = state.spec.stop == "between_items"
         control = None
         if (
@@ -3137,7 +3168,10 @@ class OperationRunManager:
                     if status == "running" and first is None:
                         first = state
                     elif status == "queued" and len(upcoming) < 2:
-                        kind = run_kind(state.operation)
+                        kind = run_kind(
+                            state.operation,
+                            release_fill=state.arguments.get("_release_fill") is True,
+                        )
                         total = state.local_counts[1]
                         if total is None and state.spec.items is not None:
                             total = len(state.items) or None
@@ -4815,7 +4849,15 @@ class OperationRunManager:
             raise ValueError("Continue uses the original Full decode check scope and options.")
         if row.operation == "library.tempo_key.batch.execute" and extra:
             raise ValueError("Continue uses the original BPM and key confirmation and tracks.")
-        if row.operation in {"library.tags.batch.preview", "library.tags.batch.apply"} and extra:
+        if (
+            row.operation
+            in {
+                "library.tags.batch.preview",
+                "library.tags.batch.apply",
+                "library.tags.release.preview",
+            }
+            and extra
+        ):
             raise ValueError("Continue uses the original tag edit, tracks and confirmation.")
         if row.operation == "library.full_auto.album_undo.execute" and extra:
             raise ValueError("Continue uses the original album Undo group and confirmation.")
@@ -5098,7 +5140,9 @@ class OperationRunManager:
         """Find the recorded Continue or Cancel of an interrupted run or failed measurement."""
 
         row = self._row(run_id)
-        if row is None or (row.status != "interrupted" and not _failed_measurement(row)):
+        if row is None or (
+            self._effective_status(row)[0] != "interrupted" and not _failed_measurement(row)
+        ):
             return None
         found = self._read(lambda repository: repository.continuation_of(row))
         return None if found is None else str(found[0])
@@ -5314,6 +5358,8 @@ class OperationRunManager:
             "persisted": True,
             "interrupted_reason": reason if status == "interrupted" else None,
         }
+        if status == "interrupted":
+            self._interrupted_progress(document)
         if include_result:
             document["result"] = public_result(row.operation, row.result)
             document["error"] = row.error

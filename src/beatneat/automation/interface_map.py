@@ -100,6 +100,7 @@ ROUTE_OPERATIONS: Final[Mapping[tuple[str, str], str]] = {
     ): "library.provider_retries.preview_prune",
     ("POST", "/v1/library/provider-retries/prune/execute"): "library.provider_retries.prune",
     ("POST", "/v1/library/rename/undo/{operation_id}"): "library.rename.undo",
+    ("POST", "/v1/library/rename/undo/{operation_id}/preview"): "library.rename.undo.preview",
     ("GET", "/v1/review"): "review.queue.list",
     ("GET", "/v1/review/damaged-sources"): "review.damaged_sources.list",
     ("GET", "/v1/review/candidates"): "review.candidates.list",

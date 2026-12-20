@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Albums and releases](albums.md) · Next: [Tags and names](names.md)
 
-Which release becomes each song's album. This page continues [Albums and releases settings](albums.md) with the 64 advanced settings of Compilations and collections, Editions and dates, Discogs proof, Approved copies and twins, Full Auto album writes and Rule conflicts in **Settings > Albums and releases**, in the order the group shows them. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+Which release becomes each song's album. This page continues [Albums and releases settings](albums.md) with the 65 advanced settings of Compilations and collections, Editions and dates, Discogs proof, Approved copies and twins, Full Auto album writes and Rule conflicts in **Settings > Albums and releases**, in the order the group shows them. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 64 Albums and releases settings on this page at a glance</summary>
+<summary>The 65 Albums and releases settings on this page at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -44,6 +44,7 @@ Which release becomes each song's album. This page continues [Albums and release
 | `album_date_film_premiere` | [Albums and releases → Editions and dates → Advanced → Film premiere dates](#setting-album-date-film-premiere) | Ignore a premiere | `ignore` · `allow` | Choose whether a film or TV premiere can supply a soundtrack album's date. | yes |
 | `album_choice_track_position_edition` | [Albums and releases → Editions and dates → Advanced → Track position of an original](#setting-album-choice-track-position-edition) | The original edition | `original_edition` · `proposed_release` | Choose track numbers from the original edition or the proposed reissue. | yes |
 | `album_choice_track_position_ambiguous` | [Albums and releases → Editions and dates → Advanced → Editions that number the song differently](#setting-album-choice-track-position-ambiguous) | No track number | `omit` · `first_edition` | Choose what to write when original editions disagree on a track number. | yes |
+| `fill_missing_disc_titles` | [Albums and releases → Editions and dates → Advanced → Disc titles](#setting-fill-missing-disc-titles) | Off | On · Off | Fill missing disc titles from the approved release in Apply and Full Auto. | yes |
 | `album_write_original_frames` | [Albums and releases → Editions and dates → Advanced → Compilation frames on an album write](#setting-album-write-original-frames) | Align with the album | `align` · `preserve` | Choose whether album writes align original dates and update compilation tags. | yes |
 | `album_frames_without_date` | [Albums and releases → Editions and dates → Advanced → Compilation frames without a date](#setting-album-frames-without-date) | Clear the compilation frames | `clear_compilation_frames` · `skip` | Choose whether album writes clear compilation tags when the file has no date. | yes |
 | `discogs_release_proof` | [Albums and releases → Discogs proof → Advanced → Discogs release proof](#setting-discogs-release-proof) | Propose the release for Review | `propose` · `corroborate_only` · `off` | Choose whether Discogs can supply a missing release or only support existing results. | yes |
@@ -967,6 +968,33 @@ Deep Research reads it when it ranks a recording's releases (Process To Approval
 **What never changes.** The rule only orders and labels research proposals: a proposal is written after a reviewer's approval or a proven Full Auto route, through the preview, a verified backup and Undo. A reviewer's own approval is always written as it stands.
 
 *Settings → Albums and releases → Editions and dates → Advanced → Editions that number the song differently · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-fill-missing-disc-titles"></a>
+<details>
+<summary><b>Disc titles</b> · <code>fill_missing_disc_titles</code> · default: Off</summary>
+
+**What it decides.** For an album with several discs, Apply and Full Auto fill an empty disc title when the saved MusicBrainz track list for the approved release names that disc. The recording, disc and track must match. Full Auto adds the title only when it writes other tag changes.
+
+**Choices and their effect**
+
+- **On**: Add a verified title to an empty disc title field.
+- **Off**: Leave disc titles alone.
+
+**Default.** Off. Portable profiles include this choice.
+
+**Example.** Disc 2 of a box set can have the title "Night takes".
+
+**Works with other settings.** Apply uses saved research. A missing or incomplete track list leaves the field empty. Only research you start can refresh one old page for the first choice. This works for MP3 and MP2 with new or existing ID3v2.3 or ID3v2.4 tags, FLAC, Ogg Vorbis, Opus, Monkey's Audio, M4A and MP4.
+
+**When to change it.** Turn on to keep the names of individual discs in box sets.
+
+**What never changes.** Changing the album or disc can remove its old title, including one you entered. The preview shows a verified replacement or an empty field. Older tags and conflicting titles stay.
+
+Fill only adds missing titles. Undo needs a retained original. With Database history only, you cannot undo this change.
+
+*Settings → Albums and releases → Editions and dates → Advanced → Disc titles · exported and imported with settings profiles.*
 
 </details>
 

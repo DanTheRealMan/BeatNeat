@@ -9,6 +9,7 @@ writes.
 
 from __future__ import annotations
 
+from beatneat.ui.review_messages import LOCAL_LYRICS_DECIDES
 from beatneat.ui.setting_details.model import SettingDetails, choice, level, off, on
 
 _SAFETY = (
@@ -39,6 +40,25 @@ DETAILS: dict[str, SettingDetails] = {
             "confirmation and keeps a verified backup for Undo. Existing lyrics are kept."
         ),
         example="Open More > Look up lyrics in Review. Read the proposal before choosing Write.",
+    ),
+    "local_lyrics_enabled": SettingDetails(
+        decides=LOCAL_LYRICS_DECIDES.text,
+        options=(
+            on("Compare both sides and confirm one copy at a time."),
+            off("Keep local lyrics copying off."),
+        ),
+        default="Off. Turn it on to use your own lyrics files.",
+        interactions=(
+            "Works offline even with Lyrics lookup and Tag editor off. A later edit leaves "
+            "the other copy alone. Turning this off stops new copies. Files it wrote before "
+            "still follow their songs."
+        ),
+        when_to_change="Turn it on to take lyrics to another player or fill an empty lyrics tag.",
+        safety=(
+            "Choose one version in the tag or an exact UTF-8 file. Existing words and files "
+            "stay in place. BeatNeat keeps a verified backup and offers Undo."
+        ),
+        example="River.mp3 gets River.lrc for timed words or River.txt for plain words.",
     ),
     "lyrics_write_lrc": SettingDetails(
         decides="Whether a confirmed lyrics write also creates a synced lyrics file.",

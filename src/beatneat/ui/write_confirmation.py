@@ -163,6 +163,8 @@ class ChangeRow:
     file: str = ""
     album: str = ""
     artist: str = ""
+    # A fixed preview row number for confirmations that let the user untick fields.
+    choice_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -548,6 +550,7 @@ def _details_of(rows: Sequence[ChangeRow]) -> tuple[ChangeDetail, ...]:
             after=row.after,
             tooltip=row.tooltip,
             search="",
+            choice_id=row.choice_id,
         )
         for row in rows
     )
@@ -1007,6 +1010,8 @@ class WriteConfirmationPanel(QFrame):
             outer.addWidget(self.extra_details)
         elif spec.extra_details:
             self.more_button = QToolButton(self)
+            self.more_button.setObjectName("writeConfirmationMoreToggle")
+            self.more_button.setProperty("actionIcon", "none")
             self.more_button.setText(words.DIALOG_MORE())
             self.more_button.setAccessibleName(
                 words.DIALOG_MORE_A11Y(details=spec.extra_details_name)

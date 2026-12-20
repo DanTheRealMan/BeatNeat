@@ -19,7 +19,7 @@ from uuid import uuid4
 
 from beatneat import __version__
 from beatneat.application.local_peer import Channel, Peer, exchange, require_peer, this_process
-from beatneat.application.run_names import RUN_KINDS, UNKNOWN_RUN
+from beatneat.application.run_names import DISPLAY_KINDS, UNKNOWN_RUN
 from beatneat.application.service_control import (
     JOB_COMMANDS,
     Command,
@@ -46,7 +46,7 @@ _ALLOWED = ("read", "stop", "pause_stop", "restart", "pause_restart", "keep", *J
 # Version one ignores stop_id on reads and refuses unknown top-level keys. An
 # offer here keeps both the first read and the first reply usable by old peers.
 _OFFER = "panel/2"
-_NAMES = frozenset(("", UNKNOWN_RUN.name, *(kind.name for kind in RUN_KINDS.values())))
+_NAMES = frozenset(("", UNKNOWN_RUN.name, *(kind.name for kind in DISPLAY_KINDS)))
 _STEPS = ("", *(step.value for step in StartupStep))
 
 
@@ -152,7 +152,7 @@ def _job(raw: object, work: Work) -> Job:
         and (work.running == 0 and work.paused == 1 if job.paused else work.running == 1)
         and any(
             (work.job, job.unit, job.writes) == (kind.name, kind.unit, kind.writes)
-            for kind in RUN_KINDS.values()
+            for kind in DISPLAY_KINDS
         )
     )
     return job
@@ -173,7 +173,7 @@ def _waiting(raw: object) -> Waiting:
         (item.total is None or _integer(item.total))
         and any(
             (item.name, item.unit) == (kind.name, kind.unit)
-            for kind in (UNKNOWN_RUN, *RUN_KINDS.values())
+            for kind in (UNKNOWN_RUN, *DISPLAY_KINDS)
         )
     )
     return item

@@ -279,12 +279,33 @@ def eta_words(seconds: float | None, now: datetime | None = None) -> str:
     return f"{duration_left_text(seconds)} · done around {when}"
 
 
+_TAG_RUN_NAMES = {
+    message.text: message
+    for message in (
+        msg.HOME_TAG_RUN_UNDO_TAGS,
+        msg.HOME_TAG_RUN_TAGS_UNDONE,
+        msg.HOME_TAG_RUN_REPAIR_LETTERS,
+        msg.HOME_TAG_RUN_LETTERS_REPAIRED,
+        msg.HOME_TAG_RUN_CHECK_FILL,
+        msg.HOME_TAG_RUN_FILL_PREVIEW,
+        msg.HOME_TAG_RUN_FILL_TAGS,
+        msg.HOME_TAG_RUN_TAGS_FILLED,
+    )
+}
+
+
+def run_label(name: str) -> str:
+    message = _TAG_RUN_NAMES.get(name)
+    return message() if message else name
+
+
 def _unit(unit: str) -> str:
     names = {
         "files": msg.HOME_FILES,
         "backup folders": msg.RECOVERY_BACKUP_FOLDERS,
         "items": msg.HOME_ITEMS,
         "tracks": msg.HOME_TRACKS,
+        "songs": msg.HOME_TAG_RUN_SONGS,
         "changes": msg.HOME_CHANGES,
     }
     return inline_field(names[unit]()) if viewing_draft() and unit in names else unit
@@ -405,7 +426,7 @@ def server_view(
         continue_tip = msg.HOME_RESUME_AFTER()
     return JobView(
         key=f"run:{card.run_id}",
-        name=card.name or kind.name,
+        name=run_label(card.name or kind.name),
         state=state,
         where="server" if on_server else "computer",
         icon=kind.icon,
@@ -488,6 +509,7 @@ def local_view(job: Any, *, operation: str = "", now: datetime | None = None) ->
     where = "computer"
     if label.endswith(SERVER_SUFFIX):
         label, where = label.removesuffix(SERVER_SUFFIX), "server"
+    label = run_label(label)
     kind = run_kind(operation) if operation else None
     progress = job.progress
     started = bool(progress.started)
@@ -1905,7 +1927,7 @@ class RunningPanel(QFrame):
             layout.setSpacing(8)
             layout.addWidget(IconLabel("", "done", name="homeRunDoneIcon"))
             layout.addWidget(_label(clock_text(finished), "homeRunDoneTime", style="caption"))
-            name = card.name or run_kind(card.operation).done_title
+            name = run_label(card.name or run_kind(card.operation).done_title)
             layout.addWidget(_label(name, "homeRunDoneName"))
             where = _where_label(
                 "server" if card.transport in SERVER_TRANSPORTS else "this computer"

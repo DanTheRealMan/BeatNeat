@@ -2053,7 +2053,10 @@ can start its read immediately.
 The desktop prepares Your decisions and Library quality in stages as Home opens, then arranges
 their columns. Recent activity keeps its visible row budget and prepares new rows across
 event-loop turns. Running and next publishes its runtime ahead of the longer decision and
-configuration reads. Configuration groups and new job cards also draw in separate turns.
+configuration reads. For visible tag batches, Home checks the stored Boolean Fill marker
+by run ID. No argument document leaves SQLite. The marker selects a label and a count
+unit only. The writer still requires the confirmed plan. Configuration groups and new
+job cards also draw in separate turns.
 Home transfers an album index to Albums when Albums can use it, and computes the cover totals
 in the worker. Recent activity transfers its Undo information with the rows.
 

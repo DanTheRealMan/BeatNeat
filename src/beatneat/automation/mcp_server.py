@@ -33,6 +33,7 @@ from beatneat.domain.credential_test import (
     CredentialTestRequest,
     CredentialTestResult,
 )
+from beatneat.domain.garbled_letters import LetterPreviewRequest
 from beatneat.domain.mood_measurements import EnergyChoice, ValenceChoice
 from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput
 from beatneat.domain.representative_cover import RepresentativeKind
@@ -53,6 +54,7 @@ from .mcp_installation import installation_tool_error
 from .musicbrainz_recheck_runs import RECHECK_START, RECHECK_STATUS, RecheckScope
 from .playback_server import add_playback_tools
 from .plugin_runs import PLUGIN_RESULTS, PLUGIN_RUN, PluginRunScope
+from .release_fill import PREVIEW as RELEASE_FILL_PREVIEW
 from .service import AutomationService, _provider_recovery_arguments
 from .standing_decision_contract import (
     StandingBatchKind,
@@ -1573,6 +1575,30 @@ def create_mcp_server(
         """Record one exact confirmed set of approvals and return their durable IDs."""
         return service.record_review_approval_batch(
             ApprovalBatchRecord(selections=selections, confirmation_id=confirmation_id)
+        )
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False))
+    def review_letters_preview(
+        songs: list[LetterPreviewRequest],
+    ) -> dict[str, Any]:
+        """Show proven repairs for up to 256 proposed songs in Review."""
+        return service.invoke(
+            "review.letters.preview",
+            {"songs": [song.model_dump(mode="json") for song in songs]},
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def review_letters_execute(
+        confirmation_id: str, selected_rows: list[int] | None = None
+    ) -> dict[str, Any]:
+        """Confirm all rows or just the listed row numbers, counted from one. One Undo."""
+        return service.invoke(
+            "review.letters.execute",
+            {"confirmation_id": confirmation_id, "selected_rows": selected_rows},
         )
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, idempotent_hint=False))
@@ -5436,6 +5462,32 @@ def create_mcp_server(
             read_only_hint=False, destructive_hint=False, idempotent_hint=False
         )
     )
+    def library_tags_release_preview(
+        tracks: list[TagTrackReference] | None = None,
+        whole_library: StrictBool = False,
+        navidrome_write_now: StrictBool = False,
+    ) -> dict[str, Any]:
+        """Preview empty disc titles and sort names from saved approvals, without new research.
+
+        Choose exact tracks or set whole_library. Review the result and its backup note, then
+        use library_tags_batch_items and library_tags_batch_apply for the same confirmation.
+        """
+        return service.invoke(
+            RELEASE_FILL_PREVIEW,
+            {
+                "tracks": [track.model_dump(mode="json") for track in tracks]
+                if tracks is not None
+                else None,
+                "whole_library": whole_library,
+                "navidrome_write_now": navidrome_write_now,
+            },
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
     def library_tags_batch_preview(
         tracks: list[TagTrackReference],
         actions: list[TagAction] | None = None,
@@ -5498,6 +5550,90 @@ def create_mcp_server(
     def library_tags_undo(operation_id: str) -> dict[str, Any]:
         """Undo one tag edit; a large edit's chunks are all restored, newest first."""
         return service.invoke(TAG_UNDO, {"operation_id": operation_id})
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=True, destructive_hint=False, idempotent_hint=True
+        )
+    )
+    def library_lyrics_local_interrupted() -> dict[str, Any]:
+        """List interrupted exports that need a decision."""
+        return service.invoke("library.lyrics.local.interrupted", {})
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
+    def library_lyrics_local_keep(
+        operation_id: str, event_index: int, confirm: bool
+    ) -> dict[str, Any]:
+        """Close the named entry without changing the file. This cannot be undone."""
+        return service.invoke(
+            "library.lyrics.local.keep",
+            {"operation_id": operation_id, "event_index": event_index, "confirm": confirm},
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=True, destructive_hint=False, idempotent_hint=True
+        )
+    )
+    def library_lyrics_local_exports(inventory_id: int, path: str) -> dict[str, Any]:
+        """Find the operation IDs for Undo of this song's exported lyrics."""
+        return service.invoke(
+            "library.lyrics.local.exports", {"inventory_id": inventory_id, "path": path}
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, idempotent_hint=False
+        )
+    )
+    def library_lyrics_local_preview(
+        inventory_id: int,
+        path: str,
+        direction: Literal["import", "export"],
+        number: int | None = None,
+        lyric_file: str | None = None,
+    ) -> dict[str, Any]:
+        """Compare one song and its local lyrics file without a lookup.
+
+        Select lyric_file for import or a numbered version for export.
+        """
+        return service.invoke(
+            "library.lyrics.local.preview",
+            {
+                "inventory_id": inventory_id,
+                "path": path,
+                "direction": direction,
+                "number": number,
+                "lyric_file": lyric_file,
+            },
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def library_lyrics_local_execute(
+        direction: Literal["import", "export"], confirmation_id: str
+    ) -> dict[str, Any]:
+        """Copy the reviewed lyrics with the exact confirmation from the preview."""
+        return service.invoke(
+            "library.lyrics.local.execute",
+            {"direction": direction, "confirmation_id": confirmation_id},
+        )
+
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=True, idempotent_hint=False
+        )
+    )
+    def library_lyrics_local_undo(operation_id: str) -> dict[str, Any]:
+        """Undo an unchanged lyrics export at its last confirmed location."""
+        return service.invoke("library.lyrics.local.undo", {"operation_id": operation_id})
 
     @server.tool(
         annotations=ToolAnnotations(
@@ -6734,6 +6870,7 @@ def create_mcp_server(
         filename, cover (embed, discover, keep, none) and hold_cover. Decided by Full Auto's own
         code in a database rehearsal that is rolled back; provisional when research is due first,
         the file changed since inventory or a Plex fast path applies.
+        ``album_years`` can explain a shared folder or an omitted release label.
         """
         options: dict[str, Any] = (
             {} if artwork_choices is None else {"artwork_choices": artwork_choices}
@@ -6871,6 +7008,7 @@ def create_mcp_server(
 
         preview.companion_moves binds exact source and destination paths for companion files.
         preview.cue_sheet_holds lists paths kept under full_auto_cue_sheets (default review).
+        ``album_years`` can explain a shared folder or an omitted release label.
         ``artwork_choices`` optionally maps a path to a reviewed cover ``{"provider_key",
         "image_id"}`` or ``{"keep_current": true}``. A reviewed cover may also carry its reviewed
         ``image_url`` (allowed artwork host) and ``sha256``: Full Auto fetches and verifies it when
@@ -6909,6 +7047,7 @@ def create_mcp_server(
 
         Review any companion_review paths and confirm a fresh preview for those songs.
         A cue_sheet_hold keeps the current path while allowing in-place tags.
+        ``album_years`` can explain a shared folder or an omitted release label.
 
         A reviewed cover offered to this track's or a same-album batch track's pre-review is
         embedded; items report artwork_choice_checks when none offers it, and filename_collision
@@ -7005,7 +7144,9 @@ def create_mcp_server(
         The preview normalizes legacy track positions. An album gets a new folder, such as one
         with its year, only when all its songs are in ``paths``; ``kept_album_folders`` names
         the albums that keep theirs and why, ``album_years`` those that get the year most of
-        their songs carry, or none, and why. ``moving_along`` names the other files, such as
+        their songs carry, or none, and why. For edition and release type, ``album_years``
+        may also include a ``release_note`` and a ``message`` about a shared folder or
+        an omitted label. ``moving_along`` names the other files, such as
         scans and logs, that go along with a whole album, and ``staying_files`` those that stay
         and why.
 
@@ -7055,6 +7196,11 @@ def create_mcp_server(
     def library_rename_undo(operation_id: str) -> dict[str, Any]:
         """Restore original audio and companion paths from a committed rename."""
         return service.undo_filename_rename(operation_id)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    def library_rename_undo_preview(operation_id: str) -> dict[str, Any]:
+        """Show the earlier names and lyrics that cannot follow."""
+        return service.invoke("library.rename.undo.preview", {"operation_id": operation_id})
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_delete_preview(

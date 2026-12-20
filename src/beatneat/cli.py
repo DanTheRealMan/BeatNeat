@@ -19,6 +19,12 @@ from beatneat.application.interpreter_lock import (
     answer_while_working,
     freeze_start_up_objects,
 )
+from beatneat.application.library_version import (
+    NEWER_LIBRARY_MESSAGE,
+    NewerLibraryError,
+    recent_refusal,
+    record_refusal,
+)
 from beatneat.application.parallel_work import in_multiprocessing_child, shutdown_worker_pool
 from beatneat.application.startup_progress import (
     StartupEvent,
@@ -1136,6 +1142,8 @@ def _run_automation(args: argparse.Namespace) -> int:
     report_startup = partial(_print_startup_step, label)
     from beatneat.db.writer_lease import MigrationRefusedError, WriterLease
 
+    if args.automation_command == "api":
+        record_refusal(args.port, None)
     try:
         with observe_startup(report_startup):
             startup_restore = (
@@ -1144,9 +1152,9 @@ def _run_automation(args: argparse.Namespace) -> int:
             service = AutomationService.open(
                 foreign_key_check=bool(getattr(args, "foreign_key_check", False))
             )
-    except MigrationRefusedError as refused:
-        # 0.8.37 (part LA): an older process still writes the database; its schema is not
-        # upgraded under it.
+    except (MigrationRefusedError, NewerLibraryError) as refused:
+        if args.automation_command == "api" and isinstance(refused, NewerLibraryError):
+            record_refusal(args.port, refused)
         print(f"automation {args.automation_command}: {refused}", file=sys.stderr)
         return 2
     service.startup_restore = startup_restore
@@ -1684,10 +1692,14 @@ def _run_review_browser(args: argparse.Namespace) -> int:
         launch_from,
         open_launch,
     )
-    from beatneat.automation.desktop_server import DesktopServerUnavailable
-    from beatneat.automation.drain_client import DrainClientError, resolve_target
+    from beatneat.automation.desktop_server import (
+        DesktopServerDisconnected,
+        DesktopServerUnavailable,
+    )
+    from beatneat.automation.drain_client import DEFAULT_URL, DrainClientError, resolve_target
 
     label = f"automation review-browser {args.review_browser_command}"
+    endpoint = None
     try:
         target = resolve_target(
             url=args.url, token=args.token, connection_file=args.connection_file
@@ -1702,6 +1714,19 @@ def _run_review_browser(args: argparse.Namespace) -> int:
         else:
             document = call_from(endpoint, target.token, "POST", SIGN_OUT_ROUTE)
     except (DesktopServerUnavailable, DrainClientError, OSError, ValueError) as exc:
+        if args.review_browser_command in {"open", "status"}:
+            # Only a missing publication or a disconnected server can use a notice.
+            # A real reply, in particular a permission refusal, always speaks for itself.
+            if isinstance(exc, DrainClientError) and args.connection_file is None:
+                with suppress(ValueError):
+                    endpoint = endpoint_of(args.url or DEFAULT_URL)
+            if (
+                endpoint is not None
+                and isinstance(exc, (DesktopServerDisconnected, DrainClientError))
+                and (refused := recent_refusal(endpoint[1]))
+            ):
+                print(f"{label}: {refused}", file=sys.stderr)
+                return 2
         print(f"{label}: {exc}", file=sys.stderr)
         return 2
     if args.as_json:
@@ -2392,6 +2417,9 @@ def _print_uat_seed(result: object) -> None:
 def _print_doctor(diagnostics: DatabaseDiagnostics) -> int:
     """Print sanitized application health without disclosing filesystem paths."""
     print(f"BeatNeat {__version__}")
+    if diagnostics.newer_library:
+        print(NEWER_LIBRARY_MESSAGE)
+        return 1
     if diagnostics.status == "not_initialized":
         print("database: not initialized")
         return 0
@@ -2409,6 +2437,9 @@ def _print_doctor(diagnostics: DatabaseDiagnostics) -> int:
 
 def _print_integrity(diagnostics: DatabaseDiagnostics) -> int:
     """Print the standalone database-integrity result."""
+    if diagnostics.newer_library:
+        print(NEWER_LIBRARY_MESSAGE)
+        return 1
     if diagnostics.status == "not_initialized":
         print("integrity: not initialized")
         return 1

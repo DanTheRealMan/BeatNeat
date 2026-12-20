@@ -480,13 +480,13 @@ This reference is generated from the code by `scripts/operation_reference.py` (a
 | [System operations](automation/reference/system-operations.md) | 26 |
 | [Run operations](automation/reference/run-operations.md) | 7 |
 | [Library and inventory operations](automation/reference/library-and-inventory-operations.md) | 61 |
-| [Processing and research operations](automation/reference/processing-and-research-operations.md) | 66 |
+| [Processing and research operations](automation/reference/processing-and-research-operations.md) | 72 |
 | [Full Auto and tranche operations](automation/reference/full-auto-and-tranche-operations.md) | 15 |
-| [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 72 |
+| [Review and Apply operations](automation/reference/review-and-apply-operations.md) | 75 |
 | [History operations](automation/reference/history-operations.md) | 13 |
 | [Artwork operations](automation/reference/artwork-operations.md) | 32 |
 | [Duplicate operations](automation/reference/duplicate-operations.md) | 31 |
-| [Tag and name operations](automation/reference/tag-and-name-operations.md) | 57 |
+| [Tag and name operations](automation/reference/tag-and-name-operations.md) | 58 |
 | [Audio repair and conversion operations](automation/reference/audio-repair-and-conversion-operations.md) | 43 |
 | [Playback operations](automation/reference/playback-operations.md) | 6 |
 | [Plex operations](automation/reference/plex-operations.md) | 94 |

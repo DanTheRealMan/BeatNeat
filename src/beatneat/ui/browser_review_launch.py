@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox, QWidget
 
+from beatneat.application.library_version import NEWER_LIBRARY_MESSAGE, NewerLibraryError
 from beatneat.automation.browser_review.broker import Launch
 from beatneat.ui import windows_hello
 from beatneat.ui.action_availability import report_blocker, waits_for
@@ -97,7 +98,7 @@ class BrowserReviewLauncher(QObject):
             and settings.browser_review_apply_verification != "disabled"
         )
 
-        def launch(_progress: object) -> tuple[Launch, DesktopServer | None]:
+        def launch(_progress: object) -> tuple[Launch, DesktopServer | None] | None:
             if allow:
                 try:
                     writer = self._connect_writer()
@@ -108,7 +109,10 @@ class BrowserReviewLauncher(QObject):
                         )
                 except DesktopServerUnavailable:
                     pass
-            return request_launch(settings), None
+            try:
+                return request_launch(settings), None
+            except NewerLibraryError:
+                return None
 
         return self._runner.start("open", launch)
 
@@ -206,6 +210,9 @@ class BrowserReviewLauncher(QObject):
         )
 
     def _done(self, phase: str, result: object) -> None:
+        if phase == "open" and result is None:
+            self._show(CompletionMessage("Review in a browser", NEWER_LIBRARY_MESSAGE))
+            return
         if phase == "open" and isinstance(result, tuple):
             launch, writer = result
             if not self._open_url(QUrl(launch.url)):

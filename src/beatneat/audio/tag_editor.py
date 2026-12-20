@@ -82,6 +82,10 @@ def require_tag_editor_format(path: Path) -> None:
 
 
 def tag_patch_scope(patch: TagPatch) -> WriteScope:
+    if patch.release_fill:
+        from beatneat.audio.release_fill import fill_scope
+
+        return fill_scope(patch)
     fields = {
         field.casefold() if custom_tag_name(field) is not None else _SCOPED_FIELDS.get(field, field)
         for field, _values in patch.fields
@@ -354,6 +358,10 @@ def validate_tag_patch(patch: TagPatch) -> None:
 def apply_id3_patch(tags: Any, patch: TagPatch) -> None:
     """Apply the manifest's fields to the staged ID3 tag object."""
     validate_tag_patch(patch)
+    if patch.release_fill:
+        from beatneat.audio.release_fill import write_fill
+
+        return write_fill(tags, patch, kind="id3")
     _apply_custom_patch("id3", tags, patch)
     values: dict[str, TagValue] = dict(patch.fields)
     for field, entries in patch.fields:
@@ -448,12 +456,21 @@ def clear_id3v1_fallback(trailer: bytes | None, patch: TagPatch) -> bytes | None
 
 
 def require_tag_patch_written(path: Path, patch: TagPatch, *, suffix: str) -> None:
+    if patch.release_fill:
+        from beatneat.audio.release_fill import verify_fill
+
+        kind, tags = _read_tag_data(path, suffix)
+        return verify_fill(tags, patch, kind=kind)
     fields = tuple(field for field, _values in patch.fields if custom_tag_name(field))
     _require_values(read_editable_tags(path, suffix=suffix, custom_fields=fields), patch)
 
 
 def require_id3_patch_written(rendered: bytes, patch: TagPatch) -> None:
     tags = _load_id3(io.BytesIO(rendered), load_v1=False)
+    if patch.release_fill:
+        from beatneat.audio.release_fill import verify_fill
+
+        return verify_fill(tags, patch, kind="id3")
     fields = tuple(field for field, _values in patch.fields if custom_tag_name(field))
     values = _id3_values(tags) | _selected_custom_values("id3", tags, fields)
     _require_values(values, patch)
@@ -513,6 +530,10 @@ def _vorbis_values(tags: Any) -> dict[str, TagValue]:
 
 def apply_vorbis_patch(tags: Any, patch: TagPatch) -> None:
     validate_tag_patch(patch)
+    if patch.release_fill:
+        from beatneat.audio.release_fill import write_fill
+
+        return write_fill(tags, patch, kind="vorbis")
     _apply_custom_patch("vorbis", tags, patch)
     keys = _vorbis_keys()
     for field, values in patch.fields:
@@ -578,6 +599,10 @@ def apply_mp4_patch(tags: Any, patch: TagPatch) -> None:
     from beatneat.audio import mp4_writer as mw
 
     validate_tag_patch(patch)
+    if patch.release_fill:
+        from beatneat.audio.release_fill import write_fill
+
+        return write_fill(tags, patch, kind="mp4")
     _apply_custom_patch("mp4", tags, patch)
     values: dict[str, TagValue] = dict(patch.fields)
     keys = _mp4_keys()
@@ -644,6 +669,10 @@ def apply_ape_patch(tags: Any, patch: TagPatch) -> None:
     from beatneat.audio import ape_media as am
 
     validate_tag_patch(patch)
+    if patch.release_fill:
+        from beatneat.audio.release_fill import write_fill
+
+        return write_fill(tags, patch, kind="apev2")
     _apply_custom_patch("apev2", tags, patch)
     values: dict[str, TagValue] = dict(patch.fields)
     keys = _ape_keys()

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Final
 
 from beatneat import __version__
+from beatneat.application.library_version import NEWER_LIBRARY_MESSAGE, recent_refusal
 from beatneat.application.local_peer import Channel, Peer, birth_of, exchange
 from beatneat.application.service_control import (
     Command,
@@ -159,7 +160,11 @@ class LocalProgram(Client):
 
 
 def control_for(port: int, guard: InstallationGuard) -> ServiceControl:
-    return ServiceControl(LocalProgram(installation_id(guard), port, guard))
+    return _control(LocalProgram(installation_id(guard), port, guard))
+
+
+def _control(program: LocalProgram) -> ServiceControl:
+    return ServiceControl(program, newer_library=lambda: recent_refusal(program.port) is not None)
 
 
 def _session(platform: str = sys.platform) -> str:
@@ -193,7 +198,7 @@ def run_icon(guard: InstallationGuard, *, port: int, start_server: bool) -> int:
     app.setQuitOnLastWindowClosed(not has_host)
     program = LocalProgram(installation_id(guard), port, guard)
     presenter = Presenter(
-        ServiceControl(program),
+        _control(program),
         tray=QSystemTrayIcon() if has_host else None,
         open_program=program.open,
         quit_app=app.quit,
@@ -254,6 +259,8 @@ def add_commands(commands: argparse._SubParsersAction[argparse.ArgumentParser]) 
 
 def _report(view: View, port: int, *, structured: bool) -> None:
     document: dict[str, object] = {"port": port, "state": view.state}
+    if view.newer_library:
+        document["message"] = NEWER_LIBRARY_MESSAGE
     observed = view.observation
     if observed is not None:
         document.update(
@@ -272,6 +279,8 @@ def _report(view: View, port: int, *, structured: bool) -> None:
             "update": "an update is waiting",
         }.get(view.state, view.state)
         print(f"BeatNeat server on port {port} is {label}.")
+        if view.newer_library:
+            print(NEWER_LIBRARY_MESSAGE)
         if observed is not None:
             status = observed.status
             work = status.work

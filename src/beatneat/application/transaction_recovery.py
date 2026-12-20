@@ -248,7 +248,10 @@ def _recover_media_transactions(
         format_conversions = FormatConversionTransactions(session_factory).recover_pending()
     companions = 0
     with checks.part("interrupted companion file creation", "folder file"):
+        from beatneat.application.lyric_exports import LyricExports
+
         companions = CompanionCreationService(session_factory).recover_pending()
+        companions += LyricExports(session_factory).recover_pending()
     companion_removals = 0
     with checks.part("interrupted companion file removals", "folder file"):
         companion_removals = recover_companion_removals(session_factory)

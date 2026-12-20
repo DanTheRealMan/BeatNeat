@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PureWindowsPath
@@ -23,14 +23,19 @@ from beatneat.application.bulk_metadata_mutation import (
     BulkMutationMember,
     BulkMutationPlan,
 )
+from beatneat.application.failure_detail import detail_of
 from beatneat.application.field_policies import junk_check, policies_of, refusal_message
 from beatneat.application.file_projection import FileProjectionService
+from beatneat.application.filesystem_safety import wait_for_tag_access
+from beatneat.application.letter_repair import NO_REPAIR, LetterRepair, plan_letter_repair
 from beatneat.application.library_boundaries import containing_mutation_root
+from beatneat.application.local_lyrics import LyricComparison, plan_lyric_import
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
     MetadataMutationExecutor,
     capture_source_identity,
     checked_source_status,
+    song_access_issue,
 )
 from beatneat.application.mutation_plan import (
     MutationAuthorization,
@@ -41,6 +46,7 @@ from beatneat.application.mutation_plan import (
     serialize_mutation_manifest,
 )
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
+from beatneat.application.recovery_limit import format_bytes, recovery_volume_label
 from beatneat.application.write_readiness import (
     apply_write_refusal,
     manifest_path_refusal,
@@ -49,6 +55,7 @@ from beatneat.audio.id3_writer import ID3WriteError, ManagedID3Values
 from beatneat.audio.loudness_tags import read_loudness_tags
 from beatneat.audio.release_identity import read_musicbrainz_identifiers
 from beatneat.audio.tag_editor import read_custom_tags, read_editable_tags, validate_tag_patch
+from beatneat.audio.tag_preservation import id3v1_trailer
 from beatneat.audio.user_frames import read_user_frames
 from beatneat.automation.move_after_tags import unread_move_preview
 from beatneat.config import UserSettings
@@ -65,9 +72,11 @@ from beatneat.db.repositories import (
 from beatneat.db.review_execution_repository import ReviewExecutionSnapshotRepository
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.field_policies import Evidence, decide
+from beatneat.domain.garbled_letters import LetterBatchRequest
 from beatneat.domain.identification import TAG_EDITOR_WRITE_PROVIDER
 from beatneat.domain.tag_editor import (
     MAX_ACTIONS,
+    SetTag,
     TagAction,
     TagChange,
     TagField,
@@ -97,7 +106,7 @@ _EXPIRES: Final = timedelta(minutes=20)
 _STALE: Final = "Open a new tag preview before applying changes."
 _EMPTY_VALUES = ManagedID3Values(None, None, None, None, None, None, None, None, None, None)
 
-type PreviewSource = Literal["editor", "import", "names"]
+type PreviewSource = Literal["editor", "import", "names", "letters", "local_lyrics"]
 
 
 class TagEditRefusal(ValueError):
@@ -172,6 +181,32 @@ class _SavedTrack(BaseModel):
     names_root: str | None = None
 
 
+class _LyricFile(BaseModel):
+    """Bind the exact selected sibling, including its file identity, to one preview."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    path: str = Field(strict=True, min_length=1, max_length=32767)
+    digest: str = Field(strict=True, pattern=r"^[a-f0-9]{64}$")
+
+    @classmethod
+    def reviewed(cls, comparison: LyricComparison) -> _LyricFile:
+        if not comparison.ready or comparison.direction != "import" or comparison.existing is None:
+            raise ValueError(_STALE)
+        evidence = json.dumps(
+            [comparison.owner.sha256_hex, comparison.existing.document()],
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        return cls(path=str(comparison.path), digest=hashlib.sha256(evidence.encode()).hexdigest())
+
+    def require_current(self, manifest: MutationManifest) -> None:
+        current = plan_lyric_import(manifest.source, Path(self.path))
+        expected = TagPatch.from_mapping({"lyrics": (current.words.text,)})
+        if self != self.reviewed(current) or manifest.managed_values.tag_patch != expected:
+            raise ValueError("The song or selected lyrics file changed. " + _STALE)
+
+
 class _SavedPreview(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -181,6 +216,8 @@ class _SavedPreview(BaseModel):
     tracks: tuple[_SavedTrack, ...] = Field(min_length=1, max_length=MAX_TAG_BATCH)
     names_overwrite: bool | None = Field(default=None, strict=True)
     accepted_unread_moves: tuple[str, ...] | None = None
+    letters: tuple[LetterRepair, ...] | None = None
+    lyric_file: _LyricFile | None = None
 
     def confirmation_id(self) -> str:
         return hashlib.sha256(self.model_dump_json(exclude_none=True).encode("utf-8")).hexdigest()
@@ -271,6 +308,47 @@ class TagEditorOperations:
     ) -> dict[str, Any]:
         return self._preview(tracks, source=source, navidrome_write_now=navidrome_write_now)
 
+    def preview_lyric_import(
+        self, track: TagTrackReference, selected: Path, *, navidrome_write_now: bool = False
+    ) -> dict[str, Any]:
+        """Only an explicitly chosen, empty-field import may use this confirmation."""
+        settings = self._settings("local_lyrics", 1)
+        with self.sessions() as session:
+            records = InventoryRepository(session).get_by_ids([track.inventory_id])
+            record = _require_record(records.get(track.inventory_id), track.path)
+            _root(record, RootRepository(session).list_roots(), settings)
+        checked_source_status(record.path)
+        owner = capture_source_identity(record.path)
+        if (owner.size_bytes, owner.modified_time_ns) != (
+            record.size_bytes,
+            record.modified_time_ns,
+        ):
+            raise ValueError("The track changed since scanning. Rescan it before editing tags.")
+        comparison = plan_lyric_import(owner, selected)
+        details = {
+            "lyric_file": str(comparison.path),
+            "lyrics": comparison.words.text,
+            "existing_lyrics": [choice.words.text for choice in comparison.tags.choices],
+        }
+        if not comparison.ready:
+            return {"status": "refused", "reason": comparison.reason, "write_count": 0, **details}
+        edit = TagEditTrack(
+            inventory_id=track.inventory_id,
+            path=track.path,
+            actions=(SetTag(field="lyrics", value=comparison.words.text),),
+        )
+        result = self._preview(
+            [edit],
+            source="local_lyrics",
+            lyric_file=_LyricFile.reviewed(comparison),
+            navidrome_write_now=navidrome_write_now,
+        )
+        return {
+            **result,
+            **details,
+            "backup_bytes": owner.size_bytes if result["write_count"] else 0,
+        }
+
     def preview_names(self, request: TagNamesPreviewRequest) -> dict[str, Any]:
         return self._preview(
             request.tracks,
@@ -280,15 +358,74 @@ class TagEditorOperations:
             navidrome_write_now=request.navidrome_write_now,
         )
 
+    def preview_letters(self, request: LetterBatchRequest) -> dict[str, Any]:
+        """One transaction for the proven rows of the selected Review proposals."""
+        songs = request.songs
+        settings = self._settings("letters", len(songs))
+        ids = [song.inventory_id for song in songs]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Choose each song only once.")
+        tracks: list[TagEditTrack] = []
+        proofs: dict[int, LetterRepair] = {}
+        refused: list[dict[str, object]] = []
+        unchanged: list[dict[str, object]] = []
+        with self.sessions() as session:
+            records = InventoryRepository(session).get_by_ids(ids)
+            for song in songs:
+                try:
+                    record = _require_record(records.get(song.inventory_id), song.path)
+                    repair = plan_letter_repair(
+                        session, record, song.candidate_id, settings, keep=song.keep
+                    )
+                except ValueError as exc:
+                    rows = unchanged if str(exc) == NO_REPAIR else refused
+                    rows.append(
+                        {"inventory_id": song.inventory_id, "path": song.path, "reason": str(exc)}
+                    )
+                    continue
+                proofs[record.id] = repair
+                tracks.append(
+                    TagEditTrack(
+                        inventory_id=record.id,
+                        path=song.path,
+                        actions=tuple(
+                            SetTag(field=c.field, value=c.after[0]) for c in repair.changes
+                        ),
+                    )
+                )
+        preview: dict[str, Any] = (
+            self._preview(tracks, source="letters", letters=proofs)
+            if tracks
+            else {
+                "status": "refused" if refused else "no_changes",
+                "write_count": 0,
+                "items": [],
+                "refusals": [],
+                "unchanged": [],
+            }
+        )
+        preview["selection_count"] = len(songs)
+        preview["refusals"].extend(refused)
+        preview["unchanged"].extend(unchanged)
+        return preview
+
     def _preview(
         self,
         tracks: Sequence[TagTrackReference],
         *,
         source: PreviewSource,
         pattern: TagNamePattern | None = None,
+        letters: Mapping[int, LetterRepair] | None = None,
         navidrome_write_now: bool = False,
         match_only: bool = False,
+        lyric_file: _LyricFile | None = None,
     ) -> dict[str, Any]:
+        if (source == "letters") != (letters is not None):
+            raise ValueError(_STALE)
+        if (source == "local_lyrics") != (lyric_file is not None) or (
+            lyric_file is not None and (len(tracks) != 1 or pattern is not None or match_only)
+        ):
+            raise ValueError(_STALE)
         settings = self._settings(source, len(tracks))
         ids = [track.inventory_id for track in tracks]
         if len(set(ids)) != len(ids):
@@ -315,19 +452,43 @@ class TagEditorOperations:
                     continue
                 actions = track.actions if isinstance(track, TagEditTrack) else ()
                 write, changes, matched = self._prepare(
-                    record, pattern if pattern is not None else actions, roots, settings
+                    record,
+                    pattern if pattern is not None else actions,
+                    roots,
+                    settings,
+                    letter_run_id=letters[record.id].run_id if letters is not None else None,
                 )
+                if letters is not None:
+                    expected = letters[record.id].changes
+                    if len(changes) != len(expected) or any(
+                        actual.field != wanted.field
+                        or actual.after != wanted.after
+                        or not _same_name(actual.before, wanted.before)
+                        for actual, wanted in zip(changes, expected, strict=True)
+                    ):
+                        raise ValueError(
+                            "The tag must contain just the one name the saved research can repair."
+                        )
+                    if record.path.suffix.casefold() in {".mp3", ".mp2"} and id3v1_trailer(
+                        record.path, strict=True
+                    ):
+                        row["id3v1_unchanged"] = True
                 if matched is not None:
                     row.update(matched.document())
             except TagNameNoMatch as exc:
                 unmatched.append(refusal_row(row, exc))
                 continue
             except (OSError, ValueError, ID3WriteError, MetadataMutationError) as exc:
-                refused.append(refusal_row(row, exc))
+                refusal = refusal_row(row, exc)
+                if letters is not None and (issue := _letter_access_issue(Path(track.path), exc)):
+                    refusal["reason"] = issue
+                refused.append(refusal)
                 continue
             if write is None:
                 unchanged.append(row)
                 continue
+            if lyric_file is not None:
+                lyric_file.require_current(write.manifest)
             writes.append(write)
             items.append(
                 {
@@ -363,6 +524,8 @@ class TagEditorOperations:
             )
         )
         saved = _SavedPreview(
+            letters=tuple(letters[w.inventory_id] for w in writes) if letters is not None else None,
+            lyric_file=lyric_file,
             accepted_unread_moves=tuple(sorted(map(str, unread))) if navidrome_write_now else None,
             origin=source,
             nonce=uuid4().hex,
@@ -380,6 +543,35 @@ class TagEditorOperations:
         now = datetime.now(UTC)
         expires = now + _EXPIRES
         token = saved.confirmation_id()
+        if letters is not None:
+            manifest = writes[0].manifest
+            total = sum(w.manifest.source.size_bytes for w in writes)
+            size = format_bytes(total)
+            drive = recovery_volume_label(manifest.backup_path)
+            for row, write in zip(items, writes, strict=True):
+                repair = letters[write.inventory_id]
+                facts = dict(
+                    recording_id=repair.recording_id,
+                    release_id=repair.release_id,
+                    candidate_id=repair.candidate_id,
+                )
+                if len(writes) == 1:
+                    preview.update(facts)
+                row.update(facts)
+                row["backup_bytes"] = write.manifest.source.size_bytes
+            if any(row.get("id3v1_unchanged") for row in items):
+                preview["id3v1_note"] = (
+                    "Older ID3v1 tags stay as they are. Some players may still show "
+                    "the garbled name."
+                )
+            preview.update(
+                proof="The saved research for this song writes the name this way.",
+                provider="MusicBrainz",
+                backup_bytes=total,
+                backup_drive=drive,
+                backup_size=size,
+                backup_note=f"Undo is possible. Originals are kept (about {size} on {drive}).",
+            )
         with self.sessions.begin() as session:
             ProviderCacheRepository(session).upsert(
                 provider=_PREVIEWS,
@@ -402,6 +594,8 @@ class TagEditorOperations:
         *,
         source: PreviewSource | None = None,
         navidrome_write_now: bool = False,
+        selected_rows: tuple[int, ...] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
     ) -> dict[str, Any]:
         if re.fullmatch(r"[a-f0-9]{64}", confirmation_id) is None:
             raise ValueError(_STALE)
@@ -415,6 +609,15 @@ class TagEditorOperations:
                     saved.confirmation_id() != confirmation_id
                     or (saved.accepted_unread_moves is not None) is not navidrome_write_now
                     or (source is not None and saved.origin != source)
+                    or (saved.origin == "letters") != (source == "letters")
+                    or (saved.origin == "letters") != (saved.letters is not None)
+                    or (saved.letters is not None and len(saved.letters) != len(saved.tracks))
+                    or (saved.letters is None and selected_rows is not None)
+                    or (saved.origin == "local_lyrics") != (saved.lyric_file is not None)
+                    or (
+                        saved.lyric_file is not None
+                        and (source != "local_lyrics" or saved.selection_count != 1)
+                    )
                     or len(saved.tracks) > saved.selection_count
                     or (saved.origin == "names") != (saved.names_overwrite is not None)
                     or any(
@@ -440,7 +643,15 @@ class TagEditorOperations:
             )
             roots = RootRepository(session).list_roots()
         if saved.origin != "import":
-            return self._apply_saved(saved, writes, records, roots, evidence.expires_at)
+            return self._apply_saved(
+                saved,
+                writes,
+                records,
+                roots,
+                evidence.expires_at,
+                selected_rows=selected_rows,
+                progress=progress,
+            )
         # 0.8.58: a spreadsheet import ends here; its summary says what imported and what did
         # not, and Activity records it, whether the write finished or not.
         from beatneat.automation.tag_import import finish_import
@@ -463,19 +674,33 @@ class TagEditorOperations:
         records: Mapping[int, InventoryRecord],
         roots: Sequence[RootRecord],
         expires_at: datetime,
+        *,
+        selected_rows: tuple[int, ...] | None = None,
+        progress: Callable[[int, int, str], None] | None = None,
     ) -> dict[str, Any]:
         settings = self._settings(saved.origin, saved.selection_count)
         _require_name_overwrite(saved.names_overwrite, settings)
+        proofs: tuple[tuple[_Write, LetterRepair], ...] = ()
+        if saved.letters is not None:
+            proofs = tuple(zip(writes, saved.letters, strict=True))
+            writes = _selected_letters(proofs, selected_rows, records, roots, settings)
+        elif any(w.manifest.managed_values.letter_run_id is not None for w in writes):
+            raise ValueError(_STALE)
         for write in writes:
             manifest = write.manifest
             record = _require_record(records.get(write.inventory_id), str(manifest.source.path))
             _require_context(manifest, record, roots, settings, names_root=write.names_root)
-            checked_source_status(record.path)
-            patch = manifest.managed_values.tag_patch
-            if patch is None:
-                raise ValueError(_STALE)
-            current = _read_patch_tags(record.path, patch)
-            _require_current_source(manifest, record)
+            try:
+                checked_source_status(record.path)
+                patch = manifest.managed_values.tag_patch
+                if patch is None:
+                    raise ValueError(_STALE)
+                current = _read_patch_tags(record.path, patch)
+                _require_current_source(manifest, record)
+            except (OSError, ID3WriteError, MetadataMutationError) as exc:
+                if proofs and (issue := _letter_access_issue(record.path, exc)):
+                    raise LetterRepairChanged(write.inventory_id, issue) from exc
+                raise
             _require_write_ready(manifest, current, patch, settings)
         paths = self.service.unread_navidrome_tag_changes([w.manifest for w in writes])
         accepted = saved.accepted_unread_moves
@@ -485,11 +710,15 @@ class TagEditorOperations:
         self._capacity(writes, settings)
         if len(writes) == 1:
             write = writes[0]
-            self._bind(writes, settings, expires_at)
+            self._bind(writes, settings, expires_at, proofs=proofs, lyric_file=saved.lyric_file)
+            if progress:
+                progress(0, 1, "Repairing garbled letters")
             receipt = MetadataMutationExecutor(
                 event_store=FileTransactionEventStore(self.sessions)
             ).apply(manifest=write.manifest, authorization=write.authorization)
             FileProjectionService(session_factory=self.sessions).project(receipt.operation_id)
+            if progress:
+                progress(1, 1, "Garbled letters repaired")
             return _result(receipt.operation_id, [receipt.backup_path], "review.undo")
         plan = BulkMutationPlan.build(
             [
@@ -497,11 +726,14 @@ class TagEditorOperations:
                 for write in writes
             ]
         )
-        self._bind(writes, settings, expires_at)
+        self._bind(writes, settings, expires_at, proofs=proofs)
+        if progress:
+            progress(0, len(writes), "Repairing garbled letters")
         bulk_receipt = BulkMetadataMutationExecutor(
             event_store=BulkFileTransactionEventStore(self.sessions),
             file_event_store=FileTransactionEventStore(self.sessions),
             project=FileProjectionService(session_factory=self.sessions).project,
+            progress=progress,
         ).apply(
             plan=plan,
             authorization=BulkMutationAuthorization(
@@ -523,6 +755,8 @@ class TagEditorOperations:
         edit: Sequence[TagAction] | TagNamePattern,
         roots: Sequence[RootRecord],
         settings: UserSettings,
+        *,
+        letter_run_id: str | None = None,
     ) -> tuple[_Write | None, tuple[TagChange, ...], NameMatch | None]:
         root = _root(record, roots, settings)
         matched = (
@@ -533,6 +767,9 @@ class TagEditorOperations:
         backup = settings_backup_root(settings)
         if backup is None:
             raise ValueError("Choose a recovery folder in Settings before editing tags.")
+        if letter_run_id is not None:
+            checked_source_status(record.path)
+            wait_for_tag_access(record.path, replacing=False)
         identity = capture_source_identity(record.path)
         if (identity.size_bytes, identity.modified_time_ns) != (
             record.size_bytes,
@@ -571,6 +808,7 @@ class TagEditorOperations:
                     title=_journal_label(record.title, "Untitled track"),
                     artist=_journal_label(record.artist, "Unknown artist"),
                     tag_patch=patch,
+                    letter_run_id=letter_run_id,
                 ),
                 record.path,
                 settings,
@@ -591,7 +829,18 @@ class TagEditorOperations:
         if not self.service.derived_writes_allowed():
             raise ValueError("Tag editing needs the Library writer to save its preview or apply.")
         settings = self.service._settings()
-        if source != "import" and not settings.tag_editor_enabled:
+        if source == "letters":
+            if not settings.review_garbled_letters:
+                raise ValueError(
+                    "Fix garbled letters is off. Turn it on in Settings > Tags and names."
+                )
+            if not 1 <= count <= MAX_TAG_BATCH:
+                raise ValueError("Choose between 1 and 256 songs in Review.")
+            return settings
+        if source == "local_lyrics":
+            if not settings.local_lyrics_enabled:
+                raise ValueError("Enable local lyrics in Settings to copy lyrics.")
+        elif source != "import" and not settings.tag_editor_enabled:
             raise ValueError("The tag editor is off. Enable Tag editor in Settings.")
         limit = settings.tag_editor_batch_size if source != "import" else MAX_TAG_BATCH
         if count < 1:
@@ -620,24 +869,58 @@ class TagEditorOperations:
         writes: Sequence[_Write],
         settings: UserSettings,
         expires_at: datetime,
+        *,
+        proofs: tuple[tuple[_Write, LetterRepair], ...] = (),
+        release_approval: str | None = None,
+        lyric_file: _LyricFile | None = None,
     ) -> None:
+        if proofs and release_approval is not None:
+            raise ValueError("A letter repair and a release fill need separate confirmations.")
         with self.sessions.begin() as session:
             session.connection().exec_driver_sql("BEGIN IMMEDIATE")
             if expires_at.astimezone(UTC) <= datetime.now(UTC):
                 raise ValueError(_STALE)
             if UserSettingsRepository(session).load() != settings:
                 raise ValueError("Settings changed after the tag preview. " + _STALE)
-            if _already_confirmed(session, writes):
+            # Even two simultaneous confirmations of disjoint subsets spend one preview.
+            original = tuple(write for write, _ in proofs) if proofs else writes
+            if _already_confirmed(session, original):
                 raise ValueError("This preview was already confirmed. " + _STALE)
             records = InventoryRepository(session).get_by_ids(
-                [write.inventory_id for write in writes]
+                [write.inventory_id for write in original]
             )
             roots = RootRepository(session).list_roots()
+            for source, proof in proofs:
+                path = source.manifest.source.path
+                try:
+                    record = _require_record(records.get(source.inventory_id), str(path))
+                    _require_context(source.manifest, record, roots, settings)
+                    if proof != plan_letter_repair(
+                        session, record, proof.candidate_id, settings, keep=proof.keep
+                    ):
+                        raise ValueError("The saved research changed.")
+                except ValueError as exc:
+                    raise LetterRepairChanged(source.inventory_id, f"{path.name} — {exc}") from exc
             batch = str(uuid4()) if len(writes) > 1 else writes[0].manifest.decision_id
             for write in writes:
                 manifest = write.manifest
                 record = _require_record(records.get(write.inventory_id), str(manifest.source.path))
                 _require_context(manifest, record, roots, settings, names_root=write.names_root)
+                patch = manifest.managed_values.tag_patch
+                if patch is not None and patch.release_fill:
+                    from beatneat.application.release_fill import (
+                        decisions,
+                        require_no_pending_approval,
+                    )
+
+                    require_no_pending_approval(record)
+                    current = decisions(session, records).get(write.inventory_id)
+                    if len(writes) != 1 or not current or current.id != release_approval:
+                        raise ValueError("The approved release changed. Preview again.")
+                elif release_approval is not None:
+                    raise ValueError(_STALE)
+                if lyric_file is not None:
+                    lyric_file.require_current(manifest)
                 session.add(
                     ReviewDecisionModel(
                         id=manifest.decision_id,
@@ -660,6 +943,110 @@ class TagEditorOperations:
             repository = ReviewExecutionSnapshotRepository(session)
             for write in writes:
                 repository.bind(write.manifest, write.authorization)
+
+
+class LetterRepairChanged(ValueError):
+    """No write has started. Refresh the affected proposal and require confirmation again."""
+
+    def __init__(self, inventory_id: int, reason: str) -> None:
+        self.inventory_id = inventory_id
+        super().__init__(f"{reason} Check the letters again.")
+
+    def document(self) -> dict[str, object]:
+        return {
+            "error": "letter_repair_changed",
+            "inventory_id": self.inventory_id,
+            "message": str(self),
+        }
+
+
+def _same_name(actual: TagValue, expected: TagValue) -> bool:
+    """Ignore padding and empty entries as the scan does. Never drop another name.
+
+    The source identity still binds every byte. A scan that trimmed the last byte
+    of a misread à needs that exact nonbreaking space in the file to prove it.
+    """
+    names = [value for value in actual if value.strip()]
+    return (
+        len(names) == 1
+        and len(expected) == 1
+        and names[0].strip() == expected[0].strip()
+        and names[0].lstrip().startswith(expected[0])
+    )
+
+
+def _letter_access_issue(path: Path, error: Exception) -> str | None:
+    issue = song_access_issue(path, detail_of(error) or {})
+    return f"{path.name} {issue}." if issue else None
+
+
+def _selected_letters(
+    proofs: tuple[tuple[_Write, LetterRepair], ...],
+    selected_rows: tuple[int, ...] | None,
+    records: Mapping[int, InventoryRecord],
+    roots: Sequence[RootRecord],
+    settings: UserSettings,
+) -> tuple[_Write, ...]:
+    """Narrow a verified patch only by omission. Never accept new text or a different source."""
+    count = sum(len(proof.changes) for _, proof in proofs)
+    rows = selected_rows if selected_rows is not None else tuple(range(1, count + 1))
+    chosen = set(rows)
+    if (
+        not chosen
+        or len(chosen) != len(rows)
+        or any(type(row) is not int or not 1 <= row <= count for row in rows)
+    ):
+        raise ValueError("Choose each change once from the preview.")
+    result = []
+    offset = 0
+    for write, proof in proofs:
+        manifest = write.manifest
+        path = manifest.source.path
+        patch = manifest.managed_values.tag_patch
+        if manifest.managed_values.letter_run_id != proof.run_id or patch != TagPatch.from_mapping(
+            {c.field: c.after for c in proof.changes}
+        ):
+            raise ValueError(_STALE)
+        try:
+            record = _require_record(records.get(write.inventory_id), str(path))
+            _require_context(manifest, record, roots, settings)
+            checked_source_status(path)
+            wait_for_tag_access(path, replacing=True)
+            _require_current_source(manifest, record)
+            current = _read_patch_tags(path, patch)
+            if any(not _same_name(current.get(c.field, ()), c.before) for c in proof.changes):
+                raise ValueError("The tags changed.")
+        except (OSError, ValueError, ID3WriteError, MetadataMutationError) as exc:
+            reason = _letter_access_issue(path, exc) or f"{path.name} — {exc}"
+            raise LetterRepairChanged(write.inventory_id, reason) from exc
+        fields = {
+            change.field: change.after
+            for number, change in enumerate(proof.changes, start=offset + 1)
+            if number in chosen
+        }
+        offset += len(proof.changes)
+        if not fields:
+            continue
+        if (
+            "album_artist" in fields
+            and "album" not in fields
+            and any(c.field == "album" for c in proof.changes)
+        ):
+            raise ValueError(f"{path.name} — Album artist needs the repaired album title.")
+        if len(fields) != len(proof.changes):
+            narrowed = build_mutation_manifest(
+                decision_id=manifest.decision_id,
+                source=manifest.source,
+                managed_values=replace(
+                    manifest.managed_values, tag_patch=TagPatch.from_mapping(fields)
+                ),
+                library_root=manifest.library_root,
+                target_relative_path=manifest.target_relative_path,
+                backup_root=manifest.backup_path.parent.parent,
+            )
+            write = replace(write, manifest=narrowed)
+        result.append(write)
+    return tuple(result)
 
 
 def _already_confirmed(session: Session, writes: Sequence[_Write]) -> bool:

@@ -734,14 +734,27 @@ Démarrer. Vérifiez la bibliothèque dans cette fenêtre avant de réessayer de
 '''
 
 [sections."upgrade.going-back"]
-source_sha256 = "cd0b76031f5dcd32275d58f0ba5f163f2baf2c34d5cf748254c10948a2669713"
+source_sha256 = "32c8e3f4d8315395f306a2f55fcec0ebbbd2e20556ab2e5c8b2ef96af2e08e07"
 approved = false
 text = '''
 ## Revenir à la version précédente
 
 Une mise à jour peut entraîner une mise à niveau de la base de données de la bibliothèque.
-Une version antérieure risque alors de ne plus pouvoir l’ouvrir. Pour revenir en arrière, vous
-avez besoin de la sauvegarde vérifiée de la base de données créée **avant la mise à jour**.
+Une version antérieure risque alors de ne plus pouvoir l’ouvrir. Si ce message s’affiche,
+le plus simple pour conserver vos modifications est d’ouvrir la dernière version utilisée.
+
+> Cette bibliothèque a été utilisée pour la dernière fois avec une version plus récente de
+> BeatNeat. Ouvrez-la avec cette version ou revenez à la version précédente avec la
+> sauvegarde faite avant la mise à jour.
+
+Le bouton **Revenir à la version précédente** du message de l’application de bureau ouvre
+cette section. La ligne de commande et le serveur donnent le même conseil. Le serveur
+s’arrête avant de pouvoir ouvrir une page dans le navigateur. Pendant les 15 minutes qui
+suivent, l’icône d’état et la commande d’ouverture de Vérification dans un navigateur
+peuvent aussi expliquer pourquoi le serveur n’a pas démarré.
+
+Pour revenir en arrière, vous avez besoin de la sauvegarde vérifiée de la base de données
+créée **avant la mise à jour**.
 Sa restauration vous fait perdre les modifications apportées depuis à la bibliothèque.
 Avant toute restauration, faites une sauvegarde distincte de la bibliothèque actuelle.
 
@@ -1557,6 +1570,53 @@ Au départ, chaque service ci-dessous est désactivé ou n’a pas d’adresse. 
 L’ouverture de l’application de bureau peut aussi établir une connexion au serveur API de BeatNeat sur le même ordinateur. La page facultative Vérification dans le navigateur utilise une connexion locale. La lecture d’un dossier partagé sur le réseau contacte le serveur de fichiers qui l’héberge. Pendant la configuration, **Rechercher sur ce réseau** envoie une requête de découverte locale de Plex uniquement si vous choisissez cette commande.
 '''
 
+[sections."review.fix-garbled-letters"]
+source_sha256 = "4bfeab1b2d1416eaab3dc2e151b3288caf1fcb64fbbe70ed75bd836f8d246791"
+approved = false
+text = '''
+## Corriger les caractères illisibles
+
+Un nom comme **Café** peut apparaître sous la forme **CafÃ©** si un autre programme
+lit du texte UTF-8 avec le mauvais alphabet. BeatNeat vérifie uniquement ce type d’erreur.
+Les formats pris en charge sont MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis et Opus.
+Activez **Paramètres > Tags et noms > Valeurs saisies > Avancé >
+Caractères illisibles**. L’option est désactivée au départ. L’éditeur de tags peut
+rester désactivé.
+
+1. Choisissez **Révision > Problèmes > Caractères illisibles**. Le nombre indique
+   combien de titres ont une correction confirmée par les résultats enregistrés.
+   Les autres filtres réduisent la sélection. Un autre problème ne suffit jamais
+   à faire apparaître un titre sans correction confirmée.
+2. Sélectionnez jusqu’à 256 titres. Choisissez **Approuver ▾ > Corriger les caractères
+   illisibles…**, **Plus** ou le menu contextuel de la proposition.
+   Comparez chaque orthographe et décochez les
+   modifications à écarter. Si l’artiste de l’album nécessite le titre corrigé de
+   l’album, décocher l’album décoche aussi son artiste.
+3. Vérifiez l’espace et le lecteur prévus pour les originaux. **Corriger les caractères
+   illisibles** écrit uniquement les champs cochés. Les noms de fichiers et les autres
+   propositions restent intacts. Si un titre ou ses résultats ont changé, vérifiez la
+   liste actualisée et confirmez de nouveau.
+4. **Historique > Annuler** restaure tous les originaux en une fois. BeatNeat garde
+   une copie vérifiée de chaque titre même avec **Historique de la base uniquement**.
+
+BeatNeat vérifie le titre, l’artiste, l’album et l’artiste de l’album. La correction doit
+être exactement réversible et correspondre aux données MusicBrainz enregistrées pour ce
+titre et à la proposition choisie. Le titre et l’album utilisent le même réglage de ponctuation
+qu’Appliquer. Si des caractères manquent, si plusieurs lectures sont possibles ou si un champ
+est protégé, la valeur reste intacte. La vérification se fait hors ligne. Les approbations
+groupées et le mode automatique ne lancent jamais cette correction.
+
+Le titre reste dans Révision. Vous pouvez revenir aux champs décochés. Si un fichier MP3
+ou MP2 contient aussi une ancienne balise ID3v1, l’aperçu vous le signale. Cette balise
+reste inchangée. Certains lecteurs peuvent donc encore afficher le nom incorrect.
+
+Dans le terminal, l’API HTTP et MCP, filtrez
+`review.queue.page` par `issue:letters` avec `include_counts`. Envoyez les `songs`
+choisis à `review.letters.preview`. Pour `review.letters.execute`, fournissez la
+`confirmation_id` à usage unique et les numéros de modification dans `selected_rows`,
+à compter de un pour l’ensemble des titres. Omettez la liste pour accepter toutes les lignes.
+'''
+
 [sections."review.approve-values-your-own-values"]
 source_sha256 = "4dd675ec739bd8f298dd76b8352bf63d4d980aa8a04d48185e31a9ff99689bf1"
 approved = false
@@ -1699,7 +1759,7 @@ peut toujours recevoir sa pochette vérifiée comme indiqué plus haut.
 '''
 
 [sections."review.what-apply-writes"]
-source_sha256 = "e367f040ea450a47a82c6a45a9558a68487ec0ebceed2ae7821e6d07395548d5"
+source_sha256 = "6278ebd791e3d6532440e6fa39ceabb1d508fe83247efd4a399c975fa70aaf6c"
 approved = false
 parts = 2
 continued_list = false
@@ -1858,6 +1918,60 @@ Dans **Trouver une image représentative**, indiquez comme album la date complè
 **Aperçu** fixe l’image et le choix de sauvegarde pour l’écriture. Si l’intégration de l’affiche exige une conversion, choisissez-en une autre ou utilisez votre propre fichier image ou une adresse HTTPS autorisée.
 
 L’écriture est bloquée en mode sans échec ou lorsqu’une tâche de fond traite l’un des fichiers. Sans dossier de sauvegarde (Paramètres > Sauvegarde et récupération), l’aperçu est refusé. Pour automatiser l’opération, utilisez `artwork.cover_only.preview`, `artwork.cover_only.execute` et `artwork.cover_only_batch.execute` (voir [automation.md](../automation.md)). L’aperçu répertorie dans `skipped_covers` les fichiers ignorés et les raisons de leur exclusion. Seuls les morceaux de `cohort_paths` peuvent recevoir la pochette. Le fichier qui a servi à sélectionner l’album doit rester accessible pour vérification.
+'''
+
+[sections."review.copy-local-lyrics"]
+source_sha256 = "bc2280018c50ed10ecd0f63fb6e5764563db19a79b509c04415a717179371b66"
+approved = false
+text = '''
+## Copier des paroles locales
+
+Activez **Paroles locales** dans les paramètres sous Identification et recherche → Recherche → Avancé.
+Sélectionnez un morceau dans la **Bibliothèque**, puis ouvrez **Plus → Fichiers → Paroles locales**
+ou utilisez le menu contextuel du morceau.
+Cette fonction marche hors ligne, même avec la recherche de paroles et l’éditeur de tags désactivés.
+Choisissez d’abord un dossier de sauvegarde.
+
+- **Du morceau vers un fichier** affiche les paroles du tag. Si plusieurs versions sont disponibles, choisissez-en
+  une. BeatNeat crée un nouveau fichier `.lrc` pour les lignes horodatées ou `.txt` pour le texte simple, en UTF-8.
+  Avant de proposer la copie, BeatNeat vérifie que les disques fournissent des identifiants de fichier stables.
+- **D’un fichier vers le morceau…** ouvre le fichier sélectionné. Pour `Winter.mp3`, choisissez `Winter.lrc`
+  ou `Winter.txt` dans le même dossier. Utilisez UTF-8 avec ou sans indicateur d’ordre des octets.
+  Seul un champ de paroles vide peut être rempli. Un champ illisible compte comme occupé.
+
+Les fichiers horodatés peuvent contenir des en-têtes comme `[ar:Artist]` et `[offset:0]`, des commentaires
+comme `[#: Chorus]`, des lignes vides et plusieurs temps pour le même texte. BeatNeat les conserve dans le tag.
+Si une marque de temps est erronée, le message précise la ligne à vérifier.
+
+Vérifiez le texte et les deux noms. Choisissez **Copier les paroles…** et confirmez. BeatNeat vérifie
+d’abord une sauvegarde. Il ne remplace jamais les paroles ou fichiers existants. Vous pouvez copier
+jusqu’à 20 000 caractères pour MP3, MP2, FLAC, Ogg Vorbis et M4A/MP4. Le fichier MP4 doit déjà disposer
+d’un gestionnaire de métadonnées. Les trames binaires de paroles synchronisées ne peuvent pas être copiées.
+
+**Quand le morceau change de place**
+
+Les modifications ultérieures restent séparées. Même si la copie est désactivée, un export intact suit
+le morceau lors d’un renommage dans le même dossier de musique. L’aperçu nomme tout export laissé en place
+et précise pourquoi. Si vous modifiez ou supprimez cet export après le renommage, l’annulation indique son
+nom et rétablit le morceau sans toucher au fichier de paroles.
+Il en va de même si **Annuler la copie…** a été interrompu, même si vous avez fermé
+l’entrée dans Activité.
+
+L’application des changements peut déplacer le morceau. Les règles habituelles s’appliquent aux fichiers
+horodatés. Un fichier texte reste en place, sauf si vous déplacez aussi les autres fichiers de l’album.
+Vérifiez le nom dans l’aperçu. **Paroles locales** affiche l’ancien fichier si BeatNeat peut le vérifier.
+
+**Annulation et copies interrompues**
+
+Avec **Annuler la copie…**, rétablissez le morceau ou retirez un export intact. Après réouverture, retrouvez
+un import dans l’historique. Pour un export, resélectionnez le morceau et ouvrez **Paroles locales**, même
+après un renommage ou si la copie est désactivée. Un fichier déplacé manuellement, modifié ou remplacé reste en place.
+
+La récupération attend que les disques et le dossier du morceau soient accessibles. Reconnectez le disque
+ou remettez le dossier à son emplacement d’origine, puis rouvrez BeatNeat.
+Si BeatNeat ne peut pas vérifier une copie interrompue,
+vérifiez le nom dans **Activité**. Choisissez **Garder ce fichier et fermer l’entrée** pour conserver
+tous les fichiers en l’état. Vous ne pourrez plus ouvrir cette entrée ni annuler la copie.
 '''
 
 [sections."review.look-up-lyrics"]
@@ -4379,7 +4493,7 @@ prédéfinis, créer un modèle personnalisé ou sélectionner **Conserver le ch
 '''
 
 [sections."review.your-own-pattern"]
-source_sha256 = "3dbeec5ffa080d4f17c2345c79b0315cd8a034af25567c62d4fb985a7d988ef2"
+source_sha256 = "987c4f86cfcdddd3b041ac1386858ff9936e6f22707ee098049ad60863b59645"
 approved = false
 text = '''
 ### Votre propre modèle
@@ -4399,14 +4513,20 @@ insère l’élément à la position du curseur dans le modèle affiché.
 | `{disc}` | Numéro de disque seul, uniquement dans le nom du fichier |
 | `{genre}` | Le genre trouvé lors de la recherche. À défaut, les titres dont le genre est renseigné doivent tous avoir le même genre. |
 | `{first_letter}` | Initiale du nom de l’artiste de l’album, sans tenir compte de « The ». Les chiffres et les signes donnent `0-9`. Dans un nom de dossier, cet élément ne figure que si tous les morceaux de l’album donnent le même résultat. |
+| `{edition}` | L’édition de la parution approuvée dans la vérification. Elle peut différer du disque dont proviennent vos fichiers. Uniquement dans les noms de dossiers. |
+| `{release_type}` | Un mot anglais qui désigne le type de parution, par exemple Album, Single ou Live. Uniquement dans les noms de dossiers. |
 
 - **Le texte entre `<` et `>` est omis si l’un des éléments qu’il contient n’a pas de valeur.**
   Ainsi, `{album}< ({year})>` donne `Coastlines (1987)` ou `Coastlines` si l’album n’a pas d’année.
-  Comme `{year}`, `{genre}`, `{track}` et `{disc}` peuvent manquer, vous devez les placer entre ces
+  Comme `{year}`, `{genre}`, `{edition}`, `{release_type}`, `{track}` et `{disc}` peuvent manquer, vous devez les placer entre ces
   deux signes.
 - **Un modèle commence dans le dossier de la bibliothèque** et se termine par `.mp3`, qui représente
   l’extension propre à chaque fichier. Vous ne pouvez pas enregistrer un modèle non valide.
   Un message indique ce qu’il faut modifier.
+
+Avec `{album}< ({edition})>< [{release_type}]>/{title}.mp3`, le dossier peut s’appeler `North Pier (2012 remaster) [Live]`. Les deux éléments s’appliquent au dossier de tout l’album. Les tags restent inchangés. Pour séparer deux versions, donnez-leur des titres d’album différents.
+
+Si vous retirez `{edition}` ou `{release_type}` du modèle et renommez tout l’album, cherchez les livrets et les autres fichiers dans l’ancien dossier. Ils peuvent y rester. Si vous retirez `{year}`, ces fichiers suivent les morceaux si le dossier appartient à l’album.
 '''
 
 [sections."review.scans-logs-and-playlists"]

@@ -434,6 +434,16 @@ def _changes(manifest: MutationManifest) -> list[dict[str, Any]]:
             {"field": FIELD_LABELS[key], "after": ids or None}
             for key, ids in values.musicbrainz.document().items()
         )
+    if values.disc_title is not None and values.disc_title.changes:
+        rows.append(
+            {
+                "field": f"Disc {values.disc_number} title"
+                if values.disc_number is not None
+                else "Disc title",
+                "before": values.disc_title.previous,
+                "after": values.disc_title.title,
+            }
+        )
     if values.classical_tags is not None:
         classical = values.classical_tags
         rows.extend(
@@ -451,13 +461,19 @@ def _changes(manifest: MutationManifest) -> list[dict[str, Any]]:
                 },
             )
         )
+    if values.sort_names is not None:
+        for key, change in values.sort_names.changes().items():
+            label = "Artist sort" if key == "artist_sort" else "Album artist sort"
+            rows.append({"field": label, "before": change["current"], "after": change["planned"]})
     if values.album_frames is not None:
         frames = values.album_frames
         if frames.align_original_date:
             rows.append({"field": "Original album date", "after": frames.original_date})
         if frames.clear_compilation:
             rows.append({"field": "Compilation flag", "after": None})
-        if frames.clear_various_artists_sort:
+        if frames.clear_various_artists_sort and (
+            values.sort_names is None or "album_artist_sort" not in values.sort_names.changes()
+        ):
             rows.append({"field": "Various Artists sort name", "after": None})
     return rows
 
@@ -474,6 +490,7 @@ def _project(
 
     before, after = manifest.source.path, place or manifest.target_path
     source, target = paths.name(before), paths.name(after)
+    disc_title = manifest.managed_values.disc_title
     if (manifest.requires_source_removal or place is not None) and source == target:
         raise ApplyRefused(f"These locations cannot be told apart in the browser. {_DESKTOP}")
     return {
@@ -488,6 +505,34 @@ def _project(
             else "move"
         ),
         "tags": _changes(manifest),
+        **(
+            {
+                "disc_title_note": (
+                    f"Disc title from approved MusicBrainz release {disc_title.release_id}."
+                    if disc_title.title is not None
+                    else disc_title.skip_reason(manifest.managed_values.disc_number)
+                )
+            }
+            if disc_title is not None
+            else {}
+        ),
+        **(
+            {
+                "sort_names_note": " ".join(
+                    [
+                        f"Sort names. {plan.reason}",
+                        *([f"Artist sort. {plan.artist_reason}"] if plan.artist_reason else []),
+                        *(
+                            [f"Album artist sort. {plan.album_artist_reason}"]
+                            if plan.album_artist_reason
+                            else []
+                        ),
+                    ]
+                )
+            }
+            if (plan := manifest.managed_values.sort_names) is not None
+            else {}
+        ),
         "companions": [
             {
                 "source": paths.name(move.source.path),

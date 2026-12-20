@@ -14,6 +14,37 @@
   cambio de carátula. Tras la transacción de metadatos, BeatNeat ejecuta automáticamente la
   transacción verificada de la imagen.
 
+**Títulos de disco.** El disco 2 de una caja puede llamarse *Night takes*. Para guardar
+ese nombre, abre **Ajustes > Albums and releases (Álbumes y ediciones) > Editions and dates
+(Ediciones y fechas) > Advanced (Avanzado) > Títulos de disco**. Activa **Completar los
+títulos de disco que faltan**. La opción viene desactivada.
+
+Aplicar solo completa un título de disco vacío en ediciones de varios discos. El álbum,
+la grabación, el disco y la pista deben coincidir con la lista completa de pistas de MusicBrainz
+guardada para la edición aprobada. Si cambias el nombre del álbum por el de tu propia recopilación,
+el título del disco queda vacío. Antes de escribir verás el nuevo título. Si aplicas los cambios
+de inmediato, omitir un título de disco no añade otra pregunta. Actividad muestra el título
+añadido si se registraron los datos originales de las etiquetas.
+
+Si la lista está incompleta, el campo queda vacío. Vuelve a investigar la canción. Si la
+página guardada para la primera opción es anterior a la función de títulos de disco,
+BeatNeat puede volver a pedir solo esa página cuando inicias la investigación de una o
+varias canciones. Si la respuesta ya no incluye esa edición, BeatNeat conserva la lista de
+pistas guardada. La investigación automática y Full Auto omiten esta consulta adicional.
+Aplicar utiliza los datos guardados.
+Full Auto puede añadir el título al guardar otros cambios de etiquetas. Si solo falta el
+título de disco, Full Auto no escribe ni mueve el archivo.
+
+Con esta opción, al cambiar de álbum o de disco se puede borrar el título del disco anterior,
+aunque lo haya escrito usted. Revisión muestra el nuevo título o **Eliminado** si no hay uno
+confirmado. Conserve el álbum y el disco para mantener el título. También se conserva si solo
+cambia la ortografía o si es el mismo disco de la misma edición. Los títulos contradictorios
+y las etiquetas antiguas, incluidas las APEv2 en MP3, se conservan.
+
+Funciona con MP3 y MP2 (ID3v2.3 o ID3v2.4), FLAC, Ogg Vorbis, Opus, Monkey's
+Audio, M4A y MP4. Si el MP3 no tiene etiqueta ID3v2, Aplicar puede crearla como de costumbre.
+La vista previa indica si tu configuración de copias de seguridad permite deshacer los cambios.
+
 **Después de aplicar los cambios.** Revisión conserva tu posición en la lista y selecciona
 la siguiente fila que queda según el orden anterior a la aplicación de los cambios. La
 aprobación, la actualización de las filas ordenadas y de los detalles y el paso a la siguiente
@@ -91,3 +122,42 @@ campo, BeatNeat la conserva. Estas reglas también se aplican a la línea de com
   el manifiesto coinciden exactamente sigue siendo igual de estricta.
 - Para las filas que aún indican **Recuperación necesaria**, consulta
   [Actividad, Deshacer y recuperación](activity-undo-and-recovery.md).
+
+**Completar los nombres de ordenación que falten.** Un reproductor puede ordenar The Alders
+por la A y seguir mostrando The Alders. Active **Ajustes > Etiquetas y nombres > Nombres de
+artistas > Avanzado > Completar los nombres de ordenación que falten** para aplicar los
+cambios a una canción o a un lote y para el proceso automático completo. La opción empieza
+desactivada. Revisión distingue el **Nombre de ordenación del artista** del **Nombre de
+ordenación del artista del álbum**. Por ejemplo, ambos pueden ser «Alders, The».
+También en el modo de álbum se explica por qué se omite un nombre.
+
+Con esta opción, al cambiar de artista se puede borrar su nombre de ordenación anterior,
+aunque lo haya escrito usted. Revisión muestra el nombre nuevo o **Eliminado** si no hay
+uno confirmado. Conserve el artista para mantener su nombre de ordenación. Se mantiene si
+solo cambia la ortografía, si coincide el identificador o si ya contiene las palabras del
+nuevo nombre. Si solo se añade o se quita un invitado, se mantiene el nombre de ordenación
+del artista principal. Si el campo del artista estaba vacío, solo un nombre de ordenación
+confirmado puede sustituir al anterior. Se conservan las etiquetas antiguas y los nombres contradictorios. La limpieza
+del álbum puede eliminar el nombre de ordenación «Various Artists». El proceso automático
+completo solo cambia estos nombres cuando escribe otras etiquetas. El
+[comando de relleno](scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+también está en el menú contextual de la selección en la Biblioteca. Solo completa
+campos vacíos. Puedes pausar y reanudar la escritura.
+
+Si al aplicar se borra o reemplaza un nombre de ordenación o un título de disco, BeatNeat
+guarda el original para poder deshacer el cambio, incluso con **Solo historial de la
+base de datos**. Para los campos vacíos se usa la configuración de copia habitual.
+
+Para cada campo vacío deben coincidir un único identificador de artista, un crédito y un
+nombre de ordenación en la investigación guardada de la edición aprobada de MusicBrainz.
+El campo queda vacío si figuran varios artistas o se usa otro nombre en lugar del principal.
+Se admiten diferencias de mayúsculas, puntuación o acentos. Para actualizar resultados antiguos,
+inicie la identificación o la investigación a fondo de una o varias canciones. Solo se vuelve
+a consultar la grabación de la primera propuesta para completar los datos del artista.
+Si MusicBrainz no responde, BeatNeat usa la página guardada y explica por qué falta el nombre
+de ordenación. La aplicación de cambios, el procesamiento automático y el proceso automático
+completo omiten esta consulta adicional. MP3, MP2, M4A, MP4,
+FLAC, Ogg Vorbis y Opus admiten estos campos. Los demás formatos no son compatibles.
+Revisión pide confirmación incluso si se ha activado la aplicación inmediata. Conserve
+las copias completas para poder deshacer. El historial de la base de datos por sí solo
+no permite restaurar una canción.

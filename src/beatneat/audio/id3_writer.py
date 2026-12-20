@@ -36,6 +36,7 @@ from mutagen.id3 import (
     ID3NoHeaderError,
 )
 
+from beatneat.audio import disc_titles
 from beatneat.audio.album_frames import apply_id3_album_frames, id3_album_frames_written
 from beatneat.audio.classical_tags import (
     apply_id3_classical_tags,
@@ -58,9 +59,16 @@ from beatneat.audio.id3_reader import (
     read_id3_metadata,
 )
 from beatneat.audio.release_identity import apply_id3_musicbrainz, musicbrainz_values_written
+from beatneat.audio.sort_names import (
+    apply_sort_names,
+    prepare_sort_targets,
+    supports_sort_names,
+    verify_planned_sorts,
+)
 from beatneat.audio.user_frames import apply_id3_user_frames, id3_user_frames_written
 from beatneat.domain.album_frames import AlbumFramePlan
 from beatneat.domain.classical_tags import ClassicalTags
+from beatneat.domain.disc_titles import DiscTitlePlan
 from beatneat.domain.genre_values import (
     GENRE_CONTAINERS,
     GENRE_MULTI_VALUE_FORMATS,
@@ -78,7 +86,8 @@ from beatneat.domain.lyrics import (
     lyric_text,
 )
 from beatneat.domain.musical_tag_values import MusicalTagValues
-from beatneat.domain.release_identity import MusicBrainzTags
+from beatneat.domain.release_identity import MusicBrainzTags, canonical_uuid
+from beatneat.domain.sort_names import SortNamePlan, SortNames
 from beatneat.domain.tag_editor import TagPatch, validate_tag_date
 from beatneat.domain.user_frames import UserFramePlan
 
@@ -681,6 +690,7 @@ class ManagedID3Values:
     lyrics: str | None = None
     # A confirmed classical movement. None leaves the container's work and movement tags intact.
     classical_tags: ClassicalTags | None = None
+    sort_names: SortNamePlan | None = None
     musical_tags: MusicalTagValues | None = None
     tag_patch: TagPatch | None = None
     # 0.8.61: whether a WAV write also writes the RIFF INFO list (the wav_riff_info_tags
@@ -695,6 +705,10 @@ class ManagedID3Values:
     # reads for the album (ALBUM, ALBUM_ARTIST, DATE, DISC: the matroska_ffmpeg_names
     # setting); False writes the Matroska names only and removes those. Other formats ignore it.
     matroska_ffmpeg_names: bool = True
+    disc_title: DiscTitlePlan | None = None
+    # Review's manual spelling repair binds the current research run to this exact patch.
+    # Ordinary Tag editor writes, imports and older manifests never carry this field.
+    letter_run_id: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.riff_info, bool):
@@ -716,6 +730,19 @@ class ManagedID3Values:
             )
         ):
             raise ValueError("A tag editor write manages only the exact selected fields.")
+        if self.letter_run_id is not None:
+            from beatneat.domain.garbled_letters import LETTER_FIELDS
+
+            if (
+                canonical_uuid(self.letter_run_id) != self.letter_run_id
+                or self.tag_patch is None
+                or self.tag_patch.release_fill
+                or any(
+                    name not in LETTER_FIELDS or len(values) != 1
+                    for name, values in self.tag_patch.fields
+                )
+            ):
+                raise ValueError("A letter repair needs its research run and exact name fields.")
         if self.loudness_tags is not None and (
             not isinstance(self.loudness_tags, LoudnessTags)
             or self.musical_tags is not None
@@ -746,6 +773,20 @@ class ManagedID3Values:
                 )
             ):
                 raise ValueError("A lyrics-only write cannot include other tag changes.")
+        if self.disc_title is not None:
+            if not isinstance(self.disc_title, DiscTitlePlan):
+                raise TypeError("disc_title must be a DiscTitlePlan or None.")
+            if any(
+                value is not None
+                for value in (
+                    self.lyrics,
+                    self.loudness_tags,
+                    self.musical_tags,
+                    self.tag_patch,
+                    self.exact_credits,
+                )
+            ):
+                raise ValueError("An isolated write cannot include a disc title.")
         if self.classical_tags is not None:
             if not isinstance(self.classical_tags, ClassicalTags):
                 raise TypeError("classical_tags must be ClassicalTags or None.")
@@ -759,6 +800,24 @@ class ManagedID3Values:
                 raise ValueError(
                     "A restored work frame and classical tags cannot be written together."
                 )
+        if self.sort_names is not None:
+            if not isinstance(self.sort_names, SortNamePlan):
+                raise TypeError("sort_names must be a SortNamePlan or None.")
+            if self.sort_names.cleared_album_artist_sort and (
+                not self.album_frames or not self.album_frames.clear_various_artists_sort
+            ):
+                raise ValueError("Only an approved album cleanup can clear a sort name.")
+            if any(
+                value is not None
+                for value in (
+                    self.tag_patch,
+                    self.lyrics,
+                    self.musical_tags,
+                    self.loudness_tags,
+                    self.exact_credits,
+                )
+            ):
+                raise ValueError("Only a release write can include its sort names.")
         if self.cleared:
             from beatneat.domain.cleared_fields import normalize_clear
 
@@ -823,6 +882,14 @@ class ManagedID3Values:
             _validate_text(name, cast(str | None, getattr(self, name)), _MAX_TEXT_LENGTH)
         _validate_position("track", self.track_number, self.track_total)
         _validate_position("disc", self.disc_number, self.disc_total)
+
+    @property
+    def planned_sorts(self) -> SortNames | None:
+        return None if self.sort_names is None else self.sort_names.values
+
+    @property
+    def changes_sorts(self) -> bool:
+        return self.sort_names is not None and bool(self.sort_names.changes())
 
     def _has_other_fields(self) -> bool:
         return (
@@ -932,8 +999,16 @@ def stage_id3_copy(
         source_path.suffix.casefold() not in LYRICS_TAG_SUFFIXES or artwork is not None
     ):
         raise ID3WriteError("This file format or combined write does not support adding lyrics.")
+    if (
+        values.disc_title is not None
+        and values.disc_title.changes
+        and not disc_titles.supports_disc_title(source_path)
+    ):
+        raise ID3WriteError("This format does not support a disc title.")
     if values.classical_tags is not None and not supports_classical_write(source_path):
         raise ID3WriteError("The file format does not support classical work and movement writes.")
+    if values.changes_sorts and not supports_sort_names(source_path):
+        raise ID3WriteError("Sort names are not supported for this file.")
     backend_format = _container_format(source_path.suffix)
     if values.tag_patch is not None:
         from beatneat.audio.tag_editor import require_tag_editor_format
@@ -990,6 +1065,10 @@ def stage_id3_copy(
         scope = tag_preservation.metadata_scope(
             values, _source_metadata(source_path), artwork=artwork is not None
         )
+        if scope.kind == "release_fill":
+            from beatneat.audio.release_fill import require_empty_id3_fill
+
+            require_empty_id3_fill(source_path, scope.fields)
         preservation = (
             tag_preservation.PreservationCheck.start(source_path, source_path.suffix, scope)
             if source_snapshot is None
@@ -1004,7 +1083,20 @@ def stage_id3_copy(
         keep_unparsed_frames(tags, stored, scope)
         # 0.7.90 (part B): so are text frames that hold no text (Mutagen's save skips them).
         keep_empty_text_frames(tags, stored, scope)
+        if values.disc_title is not None and values.disc_title.changes:
+            disc_titles.require_empty_id3_disc_title(destination_path)
+        disc_titles.add_planned_title(tags, values.disc_title, preservation.before, kind="id3")
+        if values.sort_names is not None and values.sort_names.changes():
+            prepare_sort_targets(
+                tags,
+                values.sort_names,
+                kind="id3",
+                path=destination_path,
+                before=preservation.before,
+            )
         _replace_managed_frames(tags, values)
+        if values.planned_sorts is not None:
+            apply_sort_names(tags, values.planned_sorts, kind="id3")
         movement = values.classical_tags
         mvin = apply_id3_classical_tags(tags, movement) if movement is not None else None
         _remove_copied_v1_comment(tags, values, source_v1_comment)
@@ -1028,6 +1120,14 @@ def stage_id3_copy(
             )
         ):
             raise ID3WriteError("The staged ID3 copy failed classical tag verification.")
+        if values.disc_title is not None and values.disc_title.changes:
+            disc_titles.verify_planned_title(
+                _load_tags_for_rewrite(destination_path), values.disc_title, kind="id3"
+            )
+        if values.sort_names is not None and values.sort_names.changes():
+            verify_planned_sorts(
+                _load_tags_for_rewrite(destination_path), values.sort_names, kind="id3"
+            )
         _verify_copied_v1_comment_removed(destination_path, values)
         if values.tag_patch is None:
             _verify_involved_people(destination_path, source_credits, values)
@@ -1138,7 +1238,16 @@ def rehearse_id3_write(source: str | PathLike[str], values: ManagedID3Values) ->
         _discard_unserializable_legacy_frames(tags)
         keep_unparsed_frames(tags, data, scope)
         keep_empty_text_frames(tags, data, scope)
+        if values.disc_title is not None and values.disc_title.changes:
+            disc_titles.require_empty_id3_disc_title(source_path)
+        disc_titles.add_planned_title(tags, values.disc_title, before, kind="id3")
+        if values.sort_names is not None and values.sort_names.changes():
+            prepare_sort_targets(
+                tags, values.sort_names, kind="id3", path=source_path, before=before
+            )
         _replace_managed_frames(tags, values)
+        if values.planned_sorts is not None:
+            apply_sort_names(tags, values.planned_sorts, kind="id3")
         movement = values.classical_tags
         mvin = apply_id3_classical_tags(tags, movement) if movement is not None else None
         if values.remove_copied_v1_comment is not None:
@@ -1151,12 +1260,18 @@ def rehearse_id3_write(source: str | PathLike[str], values: ManagedID3Values) ->
         buffer = io.BytesIO()
         tags.save(buffer, v1=0, v2_version=output_version, v23_sep=None, padding=lambda _i: 0)
         rendered = buffer.getvalue()
+        if values.disc_title is not None and values.disc_title.changes:
+            disc_titles.verify_planned_title(
+                _tags_from_bytes(rendered), values.disc_title, kind="id3"
+            )
         if (
             movement is not None
             and mvin is not None
             and not id3_classical_tags_written(_tags_from_bytes(rendered), movement, mvin)
         ):
             raise ID3WriteError("The rehearsed ID3 tag failed classical tag verification.")
+        if values.sort_names is not None and values.sort_names.changes():
+            verify_planned_sorts(_tags_from_bytes(rendered), values.sort_names, kind="id3")
         # 0.8.65 (ASF3, item 5): the managed values read back as set. The staged copy checks
         # them once written; a value the tag library reads back otherwise (the genre "(255)",
         # say) is found here, so a batch leaves that file out before it starts.
@@ -1764,6 +1879,13 @@ def _discard_unserializable_legacy_frames(tags: Any) -> tuple[str, ...]:
 
 
 def _replace_managed_frames(tags: Any, values: ManagedID3Values) -> None:
+    if (
+        values.sort_names is not None
+        and tags.size
+        and ("TSOP" in tags or "TSO2" in tags or values.sort_names.status in {"ready", "present"})
+    ):
+        # Existing sorts keep their version even without an addition this time.
+        tags._beatneat_keep_version = True
     if values.tag_patch is not None:
         from beatneat.audio.tag_editor import apply_id3_patch
 
@@ -2021,8 +2143,13 @@ def several_genres_read_back(actual: tuple[str, ...], expected: ManagedID3Values
 def _safe_output_version(tags: Any) -> int:
     unknown_frames = getattr(tags, "unknown_frames", ())
     if not unknown_frames:
-        # Dropping the native 2.4 mood frame on a later save would lose a managed tag.
-        return 4 if getattr(tags, "version", ())[1:2] == (4,) and "TMOO" in tags else 3
+        # A planned addition can request the current version. Existing fields change no policy.
+        return (
+            4
+            if getattr(tags, "version", ())[1:2] == (4,)
+            and ("TMOO" in tags or getattr(tags, "_beatneat_keep_version", False))
+            else 3
+        )
     unknown_version = getattr(tags, "_unknown_v2_version", None)
     if unknown_version == 4:
         return 4

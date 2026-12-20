@@ -247,6 +247,7 @@ def bulk_failure_message(
     recorded_after_write: bool = False,
     approvals_to_renew: Sequence[str] = (),
     put_back_failure: tuple[int, str, str] | None = None,
+    letter_repair: bool = False,
 ) -> str:
     """The sentence a stopped batch shows (see the module): file ``position`` (1-based) of
     ``total`` named ``name`` stopped it for ``reason``; ``completed`` files had been written
@@ -257,23 +258,24 @@ def bulk_failure_message(
 
     others = total - 1
     lines: list[str] = []
+    action = "Fix garbled letters" if letter_repair else "Bulk Apply"
     if recorded_after_write:
         lines.append(
-            f"Bulk Apply stopped after writing file {position} of {total}, {name}: {reason}."
+            f"{action} stopped after writing file {position} of {total}, {name}: {reason}."
         )
     elif compensated and not completed:
         # 0.8.62 (owner): exactly what happened, never "nothing changed, or recovery is needed".
         lines.append(
-            f"Nothing was written: Bulk Apply stopped at file {position} of {total}, {name}, "
+            f"Nothing was written: {action} stopped at file {position} of {total}, {name}, "
             f"because {reason}."
         )
     elif compensated:
         lines.append(
-            f"Bulk Apply stopped at file {position} of {total}, {name}: {reason}, so nothing "
+            f"{action} stopped at file {position} of {total}, {name}: {reason}, so nothing "
             "was written for it."
         )
     else:
-        lines.append(f"Bulk Apply stopped at file {position} of {total}, {name}: {reason}.")
+        lines.append(f"{action} stopped at file {position} of {total}, {name}: {reason}.")
     if not compensated:
         lines.append(
             "The files already written could not all be put back; they need recovery: restart "
@@ -289,6 +291,9 @@ def bulk_failure_message(
                 f"The {completed:,} files already written were put back from their verified "
                 "backups."
             )
+        if letter_repair:
+            lines.append(step)
+            return " ".join(lines)
         if completed and approvals_to_renew:
             named = ", ".join(approvals_to_renew[:3]) + (
                 f" and {len(approvals_to_renew) - 3:,} more" if len(approvals_to_renew) > 3 else ""

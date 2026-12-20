@@ -65,6 +65,8 @@ def test_server_apply_worker_uses_viewers_catalog_only_for_known_year_notes(
     }
     manifest = Mock(requires_source_removal=False, backup_path=Path("backup/one/song.mp3"))
     manifest.managed_values.cleared = ()
+    manifest.managed_values.disc_title = None
+    manifest.managed_values.sort_names = None
     manifest.companions = ()
     manifest.playlist_edits = ()
     manifest.source.path = path

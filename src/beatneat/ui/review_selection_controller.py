@@ -1090,6 +1090,8 @@ class ReviewSelectionController(WindowController):
         spans = self.selection_spans()
         count = spans.count
         page.approve_values_action.setEnabled(count == 1)
+        page.review_letters_action.setVisible(self._window._user_settings.review_garbled_letters)
+        page.review_letters_action.setEnabled(False)
         skip_button = getattr(page, "review_skip_button", None)
         if not spans or spans.first is None:
             if skip_button is not None:
@@ -1168,7 +1170,9 @@ class ReviewSelectionController(WindowController):
         # 0.8.33: while the rows shown predate a change or the selected row is still being read,
         # every decision below is held whatever this says: the approval is not read for it.
         refresh_hold = self._window.review_queue_controller._review_rows_predate_write
-        reading = self._selection_loading
+        reading = self._selection_loading or (
+            count == 1 and self._window.review_fields_controller.waiting_for_folder()
+        )
         if one_approved and not (refresh_hold or reading):
             item = queue.review_item_at_row(spans.first)
             candidate = next(
@@ -1352,6 +1356,13 @@ class ReviewSelectionController(WindowController):
             )
             page.keep_unresolved_action.setToolTip(hint)
             page.approve_and_apply_button.setToolTip(hint)
+        page.review_letters_action.setEnabled(
+            self._window._user_settings.review_garbled_letters
+            and 1 <= count <= 256
+            and decisions_are_pending
+            and (count > 1 or self._window.review_selection.candidate_id is not None)
+            and not (refresh_hold or reading or editing_values or self._window._safe_mode)
+        )
         self.update_review_editing()
 
     def review_busy_paths(self) -> frozenset[Path]:
@@ -1412,6 +1423,7 @@ class ReviewSelectionController(WindowController):
             page.reject_button,
             page.keep_unresolved_action,
             page.approve_values_action,
+            page.review_letters_action,
         ):
             control.setEnabled(False)
         page.approve_button.setToolTip(with_key("approve", "Approve", reason))
@@ -2233,6 +2245,7 @@ class ReviewSelectionController(WindowController):
         page.keep_unresolved_action.setEnabled(False)
         page.keep_unresolved_action.setText(review_text.QUEUE_SET_ASIDE(quantity="0"))
         page.approve_values_action.setEnabled(False)
+        page.review_letters_action.setEnabled(False)
         page.analyze_cohort_button.setEnabled(False)
         page.research_selected_review_action.setEnabled(False)
         page.recheck_selected_albums_action.setEnabled(False)

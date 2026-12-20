@@ -16,6 +16,8 @@ FAMILIES = (
     "application/artwork_recovery",
     "application/filename_rename",
     "application/filename_recovery",
+    "application/lyric_exports",
+    "application/lyric_export_rename",
     "application/folder_art",
     "application/duplicate_recycle",
     "application/backup_copies",

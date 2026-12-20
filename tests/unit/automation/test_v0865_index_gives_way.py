@@ -124,7 +124,13 @@ def test_the_index_build_gives_way_to_browser_pages_and_interface_requests(
         seen.append(answering())
         return "packed"
 
+    index = SimpleNamespace(facets=SimpleNamespace(bits={}))
+
+    def unpack(packed: object, *, clock: object) -> SimpleNamespace:
+        assert packed == "packed"
+        return index
+
     monkeypatch.setattr(projection, "read_in_worker", read)
-    monkeypatch.setattr(projection, "_unpack_index", lambda packed, clock: packed)
-    assert model.build_now() == "packed"
+    monkeypatch.setattr(projection, "_unpack_index", unpack)
+    assert model.build_now() is index
     assert seen == [False, True, True, False]

@@ -62,6 +62,7 @@ _STEPS = {
         words.TOOL_RUN_REVIEW_CHANGES,
         words.TOOL_RUN_VERIFY,
         words.TOOL_RUN_RECIPE,
+        words.TOOL_RUN_CHOOSE_FILE,
     )
 }
 

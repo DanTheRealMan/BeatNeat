@@ -36,6 +36,7 @@ from beatneat.application.credit_model import (
     with_composer_as_performer,
     with_performer_credit,
 )
+from beatneat.application.disc_titles import refresh_researched_disc_title
 from beatneat.application.discogs_proof import (
     DEFAULT_DISCOGS_PROOF_POLICY,
     DISCOGS_PROOF_PROVIDER,
@@ -57,6 +58,8 @@ from beatneat.application.identification_service import (
     _proposal_matches_current_metadata,
     _recording_payload,
     _release_evidence,
+    _researched_sort_page,
+    _save_sort_page,
     duration_integrity_summary,
     fingerprint_album_witness,
     official_first_release_recording,
@@ -70,6 +73,7 @@ from beatneat.application.library_copies import (
     stored_fingerprint,
     window_class,
 )
+from beatneat.application.manual_research import is_manual_research
 from beatneat.application.proposal_quality import (
     RESEARCH_FOUND_SAME_SONG,
     assess_filename_proposal,
@@ -7645,6 +7649,19 @@ class DeepResearchService:
         if mismatch is None and not identity_flagged:
             proposals = self._with_exact_edition_evidence(inventory, proposals, watchdog)
             proposals = self._with_discogs_style_genres(inventory, proposals, watchdog)
+            if is_manual_research():
+                refresh_researched_disc_title(
+                    self._musicbrainz,
+                    proposals,
+                    is_cancelled=None if watchdog is None else watchdog.cancellation(),
+                )
+        sort_page = None
+        if is_manual_research():
+            sort_page = _researched_sort_page(
+                self._musicbrainz,
+                proposals,
+                is_cancelled=None if watchdog is None else watchdog.cancellation(),
+            )
         current_metadata = bool(
             proposals
             and conflict_note is None
@@ -7688,6 +7705,7 @@ class DeepResearchService:
                     stale_summary,
                     **_outcome_timing(watchdog, timed_out=False),
                 )
+            _save_sort_page(work, run_id, sort_page)
             review = IdentificationReviewRepository(session)
             if (
                 provider_state == "completed"

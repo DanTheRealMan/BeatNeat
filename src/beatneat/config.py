@@ -1160,6 +1160,7 @@ class UserSettings(BaseModel):
     research_lyrics_evidence: Literal["off", "lrclib"] = "off"
     lyrics_lookup: Literal["off", "fill_empty"] = "off"
     lyrics_write_lrc: bool = False
+    local_lyrics_enabled: bool = False
     # ---- Accuracy round 2 (0.8.37 part AC2) ----
     # Which of the recordings the file's audio fingerprint names Deep Research opens and gives to
     # the album-choice rules: every one that agrees with the file (all, default: the right album
@@ -1728,6 +1729,7 @@ class UserSettings(BaseModel):
     # artist beside "Tony! Toni! Toné!" and "The Miracles". as_researched: the candidate's own
     # spelling unless the authority recorded one.
     approved_credit_spelling: Literal["library", "as_researched"] = "library"
+    fill_missing_sort_names: bool = False
     # 0.7.91: the album title and album artist an approval writes converge to the spelling the
     # Library's other copies of the same album already use (the same release group or album key;
     # the majority), so spellings such as "Joan Jett" / "Joan Jett & The Blackhearts", a ratio
@@ -1907,6 +1909,7 @@ class UserSettings(BaseModel):
     # recordings: read when cached ("cached_only"), also requested ("fetch", at most two per
     # track at MusicBrainz's 1 request/s), or never ("off").
     credit_model_work_lookups: Literal["cached_only", "fetch", "off"] = "cached_only"
+    fill_missing_disc_titles: bool = False
     classical_work_tags: bool = False
     # The fingerprint recording's length must be within this many seconds of the file's.
     credit_model_length_tolerance_seconds: int = Field(default=3, ge=1, le=15)
@@ -2125,6 +2128,7 @@ class UserSettings(BaseModel):
     # 0.7.55: review.approve_values on a track that was never identified records a minimal
     # manual identification run (no research, no provider request) instead of refusing.
     approve_values_without_research: bool = True
+    review_garbled_letters: bool = False
     tag_import_blank_cells: Literal["keep", "clear"] = "keep"
     # 0.7.56: a credits repair restores, exactly, the genres an earlier ID3v2.3 save joined
     # with "/" (the evidence's genre frame); the first becomes the managed genre, as the reader

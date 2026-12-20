@@ -32,6 +32,7 @@ from beatneat.application.move_warnings import warning_lines
 from beatneat.application.mutation_plan import deserialize_mutation_manifest
 from beatneat.audio.media import inspect_media
 from beatneat.ui import review_messages as words
+from beatneat.ui.disc_titles import disc_title_details, disc_title_summary
 from beatneat.ui.job_choices import confirm_run_cancel
 from beatneat.ui.join_status import display_status
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
@@ -49,6 +50,8 @@ from beatneat.ui.review_items import (
     apply_change_rows,
     folder_rest_rows,
     other_files_text,
+    sort_name_details,
+    sort_name_summary,
     track_label,
 )
 from beatneat.ui.service_task import Progress, TaskRunner
@@ -654,12 +657,14 @@ class ReviewAlbumDialog(QDialog):
 
 def _confirmation(result: _Document) -> WriteConfirmationSpec:
     rows: list[ChangeRow] = []
+    manifests = []
     for member in result["plan"]["members"]:
         manifest = deserialize_mutation_manifest(
             json.dumps(
                 member["manifest"], ensure_ascii=False, sort_keys=True, separators=(",", ":")
             )
         )
+        manifests.append(manifest)
         path = manifest.source.path
         status = checked_source_status(path)
         if (status.st_size, status.st_mtime_ns) != (
@@ -691,7 +696,9 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
     )
     return WriteConfirmationSpec(
         title=f"Apply album changes to {count} tracks",
-        summary=f"Verified backups for this album need {format_bytes(capacity['planned_bytes'])}.",
+        summary=f"Verified backups for this album need {format_bytes(capacity['planned_bytes'])}."
+        + disc_title_summary(manifests)
+        + sort_name_summary(manifests),
         rows=tuple(rows),
         other_files=other_files_text(
             result.get("moving_along") or (), result.get("staying_files") or ()
@@ -700,6 +707,8 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
             result.get("playlist_problems", ()), problems, result.get("playlist_notes", ())
         ),
         steps=(
+            *disc_title_details(manifests),
+            *sort_name_details(manifests),
             "Verify each source and destination.",
             "Back up, stage and verify each write. A failure restores completed tracks "
             "or keeps their recovery evidence.",

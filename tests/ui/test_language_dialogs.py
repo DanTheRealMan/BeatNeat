@@ -59,6 +59,10 @@ def test_write_buttons_keep_their_actions_and_fit(
         dialog._confirm_from_keyboard()
         assert dialog.isVisible()
         assert panel.more_button.text() != "&More"
+        assert (
+            panel.more_button.palette().buttonText().color()
+            == panel.steps_toggle.palette().buttonText().color()
+        )
         assert panel.more_button.shortcut().toString() == "Alt+M"
         assert not panel.more_button.accessibleName().startswith("More:")
         assert "Show the list" not in panel.problems_label.text()

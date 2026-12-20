@@ -8,7 +8,7 @@ Every change BeatNeat makes to a file is a transaction in a journal. A journal r
 
 An Apply records its intent first, then that the backup and the staged copy were verified, then that the file was promoted and the Library updated, and finally that it committed. Undo is a separate operation that names the Apply as its parent and restores the verified backup. At the next start, startup recovery reads the latest event of every operation that did not finish and either completes it, rolls it back or marks it for your attention.
 
-This page describes 20 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
+This page describes 21 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
 
 ## Contents
 
@@ -33,6 +33,7 @@ This page describes 20 tables. Each column's type, whether it is required, its a
 - [`artist_image_events`](#artist_image_events)
 - [`full_auto_album_moves`](#full_auto_album_moves)
 - [`full_auto_album_undo_claims`](#full_auto_album_undo_claims)
+- [`lyric_export_events`](#lyric_export_events)
 
 ## How the tables relate
 
@@ -52,7 +53,7 @@ erDiagram
 
 A solid line is a foreign key, labelled with its column; a dashed line is a link the code keeps without one (a path, an operation or a run). The ends say how many rows meet: a bar is one, a circle allows none, and a crow's foot allows many.
 
-Not drawn, because they stand alone: [`approval_restore_events`](#approval_restore_events), [`folder_rest_events`](#folder_rest_events), [`pending_file_recovery`](#pending_file_recovery), [`waiting_change_marks`](#waiting_change_marks), [`reviewed_sidecar_settlement_events`](#reviewed_sidecar_settlement_events), [`album_cover_group_events`](#album_cover_group_events), [`artist_image_events`](#artist_image_events).
+Not drawn, because they stand alone: [`approval_restore_events`](#approval_restore_events), [`folder_rest_events`](#folder_rest_events), [`pending_file_recovery`](#pending_file_recovery), [`waiting_change_marks`](#waiting_change_marks), [`reviewed_sidecar_settlement_events`](#reviewed_sidecar_settlement_events), [`album_cover_group_events`](#album_cover_group_events), [`artist_image_events`](#artist_image_events), [`lyric_export_events`](#lyric_export_events).
 
 ## `file_transaction_events`
 
@@ -928,6 +929,52 @@ The claim that an album's Undo has started: one row per album, written before th
 
 - Primary key: `group_id`.
 - Triggers (3): `full_auto_album_undo_claim_parent_guard`, `full_auto_album_undo_claims_delete_guard`, `full_auto_album_undo_claims_update_guard`.
+
+## `lyric_export_events`
+
+One reviewed copy of the lyrics in a song to a new file beside it. The journal keeps the identity of each copy and follows its location through Rename and Undo. No lyrics text is stored here.
+
+- Each step adds a row. Guards refuse replacements, gaps, changes to the evidence and moves without an active Rename.
+- Only a verified text export follows the song automatically in Rename. Undo of the export checks the exact file and its backup. Undo of Rename can leave a changed or missing export alone.
+- Recovery waits for disconnected drives. Activity can close an uncertain entry without changing any file. That decision is final.
+
+| | |
+|---|---|
+| **Written by** | [Apply](how-data-is-used.md#apply), [Renames and moves](how-data-is-used.md#renames-and-moves), [Undo](how-data-is-used.md#undo), [Startup recovery](how-data-is-used.md#startup-recovery) |
+| **Read by** | [Renames and moves](how-data-is-used.md#renames-and-moves), [Undo](how-data-is-used.md#undo), [Startup recovery](how-data-is-used.md#startup-recovery) |
+| **Kept** | Kept permanently for Undo. Downgrade stops while any event exists. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `sequence` | `INTEGER` | yes | The position of the event in the journal. *Primary key.* |
+| `operation_id` | `TEXT` | yes | The unique identifier from this export's confirmed preview. |
+| `event_index` | `INTEGER` | yes | The step number for this export, starting at 1. |
+| `phase` | `TEXT` | yes | Intent, staging, preparation, publication, a confirmed move, an Undo step, an aborted export, a recovery request or a final decision to keep the file. *Allowed: `INTENT_RECORDED`, `STAGING`, `PREPARED`, `COMMITTED`, `ABORTED`, `MOVED`, `RECOVERY_REQUIRED`, `KEPT`, `UNDO_INTENT`, `UNDO_PREPARED`, `UNDO_ABORTED`, `UNDONE`.* |
+| `occurred_at` | `INTEGER` | yes | When the event was recorded, in nanoseconds since 1970. |
+| `owner_path` | `TEXT` | yes | The song's full name at the time of the preview. |
+| `owner_size` | `INTEGER` | yes | The size of the reviewed song in bytes. |
+| `owner_time` | `INTEGER` | yes | The modification time of the song in nanoseconds since 1970. |
+| `owner_hash` | `TEXT` | yes | The SHA-256 digest of the reviewed song. |
+| `library_root` | `TEXT` | yes | The music folder that contained the song at export. |
+| `backup_root` | `TEXT` | yes | The recovery folder chosen for this operation. |
+| `stage_path` | `TEXT` | yes | The temporary file chosen before staging. Cleanup requires proof that this export created it. |
+| `target_path` | `TEXT` | yes | The name of the lyrics file after this step, ending in .txt or .lrc. |
+| `byte_count` | `INTEGER` | yes | The length of the exact UTF-8 text in bytes. |
+| `digest` | `TEXT` | yes | The SHA-256 digest of the exported bytes. |
+| `device` | `TEXT` | no | The volume identifier of the verified copy, stored as decimal text. |
+| `inode` | `TEXT` | no | The file number on that volume, stored as decimal text. |
+| `modified_ns` | `INTEGER` | no | The modification time of the exported copy in nanoseconds since 1970. |
+| `rename_id` | `TEXT` | no | The operation that moved the file, present only for a recorded move. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `sequence`.
+- Index `ix_lyric_export_phase` on `phase,operation_id,event_index`.
+- Index `ix_lyric_export_target` on `target_path,sequence`.
+- Unique constraint on `operation_id, event_index`.
+- Triggers (3): `lyric_export_events_delete_guard`, `lyric_export_events_insert_guard`, `lyric_export_events_update_guard`.
 
 ---
 

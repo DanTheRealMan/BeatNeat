@@ -6,7 +6,7 @@ import hashlib
 import re
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Final, Literal
 from urllib.parse import urlencode
@@ -21,6 +21,7 @@ from beatneat.providers.http import (
     ProviderHttpError,
     ProviderResponseError,
 )
+from beatneat.providers.research_fields import ResearchFields
 
 _MUSICBRAINZ_BASE = "https://musicbrainz.org/ws/2"
 # 0.7.78: the public service's documented limit; a self-hosted mirror has its own rate.
@@ -94,6 +95,20 @@ class MusicBrainzRelease:
     # between two acts (A-side first) whose ``artist_credit`` research replaced by the track's own
     # act, so the single counts as that act's; ruling bw then gives its album artist.
     split_single: tuple[str, ...] | None = None
+    # The release's own artists can differ from the recording's. Older caches lack this proof.
+    artist_identities: tuple[MusicBrainzArtistIdentity, ...] = ()
+
+    def artist_evidence(self) -> list[dict[str, str | None]]:
+        """Keep the ID, credit and sort spelling together without duplicating artist profiles."""
+        return [
+            {
+                "artist_id": identity.artist_id,
+                "credited_name": identity.credited_name,
+                "canonical_name": identity.canonical_name,
+                "sort_name": identity.sort_name,
+            }
+            for identity in self.artist_identities
+        ]
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +226,14 @@ class MusicBrainzRecording:
 
 
 @dataclass(frozen=True, slots=True)
+class SortNamePage:
+    """One recording for the selected release, retaining the saved facts during an outage."""
+
+    recording: MusicBrainzRecording
+    unavailable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class MusicBrainzSearchHit:
     """One bounded indexed recording-search result, before full chronology enrichment."""
 
@@ -261,6 +284,7 @@ class MusicBrainzGateway:
         fixed_id_cache_days: object = SAME_AS_CACHE_DAYS,
         base_url: str | None = None,
         browse_time_limit_seconds: float | None = None,
+        research_fields: ResearchFields | None = None,
     ) -> None:
         """``fixed_id_cache_days`` (0.7.69): how long a lookup by a fixed id (a recording, a
         release group's editions, dates and tracklists: ``FIXED_ID_CACHE_KEY_PREFIXES``) stays
@@ -295,6 +319,7 @@ class MusicBrainzGateway:
         self._base = base
         self._http_client = http_client
         self._cache = cache
+        self._research_fields = research_fields or ResearchFields()
         self._now = now
         self._cache_days = cache_days
         self._fixed_id_cache_days = fixed_days
@@ -436,13 +461,70 @@ class MusicBrainzGateway:
         timestamp = _as_utc(self._now())
         cached = self._cache.get(provider="musicbrainz", key=cache_key, now=timestamp)
         if cached is not None:
-            return _parse_recording(
-                cached.payload,
-                cached.retrieved_at,
-                expected_recording_id=canonical_id,
-                from_cache=True,
+            return self._selected_evidence(
+                _parse_recording(
+                    cached.payload,
+                    cached.retrieved_at,
+                    expected_recording_id=canonical_id,
+                    from_cache=True,
+                )
             )
 
+        return self._fetch_recording(canonical_id, cache_key, timestamp, is_cancelled=is_cancelled)
+
+    def refresh_sort_name_page(
+        self,
+        recording_id: str,
+        release_id: str,
+        *,
+        is_cancelled: Callable[[], bool] | None,
+    ) -> SortNamePage | None:
+        """Read the leading release's saved credits. Only reopen a matching legacy page."""
+        if not self._research_fields.sort_names or (is_cancelled and is_cancelled()):
+            return None
+        canonical_id = _canonical_mbid(recording_id)
+        release_id = _canonical_uuid(release_id, label="release ID")
+        cache_key = f"recording:normalized-v7:{canonical_id}"
+        timestamp = _as_utc(self._now())
+        cached = self._cache.get(provider="musicbrainz", key=cache_key, now=timestamp)
+        if cached is None:
+            return None
+        saved = _parse_recording(
+            cached.payload,
+            cached.retrieved_at,
+            expected_recording_id=canonical_id,
+            from_cache=True,
+        )
+        if sum(r.release_id == release_id for r in saved.releases) != 1:
+            return None
+        if not _missing_release_credits(cached.payload, release_id):
+            return SortNamePage(saved)
+        try:
+            fresh = self._fetch_recording(
+                canonical_id,
+                cache_key,
+                timestamp,
+                is_cancelled=is_cancelled,
+                required_release=release_id,
+            )
+        except ProviderHttpError as error:
+            if error.failure_kind == "cancelled":
+                return None
+            return SortNamePage(saved, unavailable=True)
+        except (ProviderResponseError, ValueError):
+            # A missing edition or an invalid response must not displace the old chronology.
+            return SortNamePage(saved)
+        return SortNamePage(fresh)
+
+    def _fetch_recording(
+        self,
+        canonical_id: str,
+        cache_key: str,
+        timestamp: datetime,
+        *,
+        is_cancelled: Callable[[], bool] | None,
+        required_release: str | None = None,
+    ) -> MusicBrainzRecording:
         payload = self._recording_lookup(canonical_id, is_cancelled=is_cancelled)
         recording = _parse_recording(
             payload,
@@ -468,10 +550,15 @@ class MusicBrainzGateway:
             artist_identities=recording.artist_identities,
             disambiguation=recording.disambiguation,
         )
+        if required_release and sum(r.release_id == required_release for r in releases) != 1:
+            raise ProviderResponseError("The refreshed recording lacks the selected release.")
+        recording = self._selected_evidence(recording)
         cache_record = self._cache.upsert(
             provider="musicbrainz",
             key=cache_key,
-            payload=_normalized_cache_payload(recording),
+            payload=_normalized_cache_payload(
+                recording, include_empty_credits=self._research_fields.sort_names
+            ),
             retrieved_at=timestamp,
             expires_at=(
                 None
@@ -492,6 +579,19 @@ class MusicBrainzGateway:
             disambiguation=recording.disambiguation,
         )
 
+    def _selected_evidence(self, recording: MusicBrainzRecording) -> MusicBrainzRecording:
+        """An ordinary run retains precisely the original release evidence, even on a cache hit."""
+        if self._research_fields.sort_names or not any(
+            r.artist_identities for r in recording.releases
+        ):
+            return recording
+        return replace(
+            recording,
+            releases=tuple(
+                replace(release, artist_identities=()) for release in recording.releases
+            ),
+        )
+
     def cached_recording(self, recording_id: str) -> MusicBrainzRecording | None:
         """The recording dossier the cache holds, or None; never a request (0.7.34).
 
@@ -508,11 +608,13 @@ class MusicBrainzGateway:
         )
         if cached is None:
             return None
-        return _parse_recording(
-            cached.payload,
-            cached.retrieved_at,
-            expected_recording_id=canonical_id,
-            from_cache=True,
+        return self._selected_evidence(
+            _parse_recording(
+                cached.payload,
+                cached.retrieved_at,
+                expected_recording_id=canonical_id,
+                from_cache=True,
+            )
         )
 
     def _recording_lookup(
@@ -598,12 +700,68 @@ class MusicBrainzGateway:
         )
         return release_ids
 
+    def refresh_disc_title_page(
+        self,
+        release_group_id: str,
+        release_id: str,
+        *,
+        is_cancelled: Callable[[], bool] | None,
+    ) -> None:
+        """Refresh one older page for this exact release, even after a derived cache hit.
+
+        A stored null title means the provider had no title. Only a missing key identifies
+        a page saved before the opt-in. Never browse further to find a missing release.
+        """
+
+        if not self._research_fields.disc_titles:
+            return
+        group = _canonical_uuid(release_group_id, label="release-group ID")
+        release = _canonical_uuid(release_id, label="release ID")
+        size = self._edition_page_size
+        now = _as_utc(self._now())
+        # An earlier lookup may have used a different page size. Prefer the current
+        # service's page, then map the old position to one bounded page on this service.
+        for saved_size in dict.fromkeys((size, _EDITION_PAGE_SIZE, _MIRROR_EDITION_PAGE_SIZE)):
+            for offset in range(0, _EDITION_BROWSE_LIMIT, saved_size):
+                if is_cancelled is not None and is_cancelled():
+                    return
+                cached = self._cache.get(
+                    provider="musicbrainz",
+                    key=_edition_page_key(group, offset, saved_size),
+                    now=now,
+                )
+                if cached is None:
+                    continue
+                editions = cached.payload.get("releases")
+                if not isinstance(editions, list):
+                    continue
+                for index, item in enumerate(editions[:saved_size]):
+                    if not isinstance(item, Mapping) or item.get("id") != release:
+                        continue
+                    media = item.get("media")
+                    if (
+                        isinstance(media, list)
+                        and len(media) > 1
+                        and any(
+                            isinstance(medium, Mapping) and "title" not in medium
+                            for medium in media
+                        )
+                    ):
+                        self._official_edition_page(
+                            group,
+                            (offset + index) // size * size,
+                            is_cancelled=is_cancelled,
+                            refresh_release=release,
+                        )
+                    return
+
     def _official_edition_page(
         self,
         canonical_group_id: str,
         offset: int,
         *,
         is_cancelled: Callable[[], bool] | None,
+        refresh_release: str | None = None,
     ) -> Mapping[str, object]:
         """One page (25 editions) of a release group's official editions with recordings.
 
@@ -616,15 +774,12 @@ class MusicBrainzGateway:
         """
 
         size = self._edition_page_size
-        cache_key = (
-            f"release-group-official-editions-page:v2:{canonical_group_id}:{offset}"
-            if size == _EDITION_PAGE_SIZE
-            else f"release-group-official-editions-page:v3-{size}:{canonical_group_id}:{offset}"
-        )
+        cache_key = _edition_page_key(canonical_group_id, offset, size)
         timestamp = _as_utc(self._now())
-        cached = self._cache.get(provider="musicbrainz", key=cache_key, now=timestamp)
-        if cached is not None and isinstance(cached.payload.get("releases"), list):
-            return cached.payload
+        if refresh_release is None:
+            cached = self._cache.get(provider="musicbrainz", key=cache_key, now=timestamp)
+            if cached is not None and isinstance(cached.payload.get("releases"), list):
+                return cached.payload
         query = urlencode(
             {
                 "release-group": canonical_group_id,
@@ -649,9 +804,18 @@ class MusicBrainzGateway:
         raw_releases = payload.get("releases")
         if not isinstance(raw_releases, list):
             raise ProviderResponseError("MusicBrainz release-group browse response is invalid.")
+        # Reordering can move the release to another page. An optional lookup
+        # must never discard the saved track list or start browsing other pages.
+        if refresh_release is not None and not any(
+            isinstance(item, Mapping) and item.get("id") == refresh_release for item in raw_releases
+        ):
+            raise ProviderResponseError("The refreshed page no longer includes this release.")
         page = {
             "release-count": payload.get("release-count"),
-            "releases": [_trimmed_edition(raw_release) for raw_release in raw_releases],
+            "releases": [
+                _trimmed_edition(raw_release, disc_titles=self._research_fields.disc_titles)
+                for raw_release in raw_releases
+            ],
         }
         self._cache.upsert(
             provider="musicbrainz",
@@ -1646,7 +1810,25 @@ def _trimmed_artist_credit(raw_credit: object) -> object:
     return trimmed
 
 
-def _trimmed_edition(raw_release: object) -> object:
+def _edition_page_key(group_id: str, offset: int, size: int) -> str:
+    return (
+        f"release-group-official-editions-page:v2:{group_id}:{offset}"
+        if size == _EDITION_PAGE_SIZE
+        else f"release-group-official-editions-page:v3-{size}:{group_id}:{offset}"
+    )
+
+
+def official_edition_page_keys(group_id: str) -> tuple[str, ...]:
+    """The pages existing research may have saved, whether from the mirror or public site."""
+
+    return tuple(
+        _edition_page_key(group_id, offset, size)
+        for size in (_EDITION_PAGE_SIZE, _MIRROR_EDITION_PAGE_SIZE)
+        for offset in range(0, _EDITION_BROWSE_LIMIT, size)
+    )
+
+
+def _trimmed_edition(raw_release: object, *, disc_titles: bool = False) -> object:
     """Keep only the edition fields the release-group readers use; values stay unparsed."""
 
     if not isinstance(raw_release, Mapping):
@@ -1654,20 +1836,34 @@ def _trimmed_edition(raw_release: object) -> object:
     media = raw_release.get("media")
     return {
         "id": raw_release.get("id"),
+        **(
+            {
+                "title": raw_release.get("title"),
+                **{k: raw_release[k] for k in ("track-count", "media-count") if k in raw_release},
+            }
+            if disc_titles
+            else {}
+        ),
         "date": raw_release.get("date"),
         "country": raw_release.get("country"),
-        "media": [_trimmed_medium(medium) for medium in media]
+        "media": [_trimmed_medium(medium, disc_titles=disc_titles) for medium in media]
         if isinstance(media, list)
         else media,
     }
 
 
-def _trimmed_medium(medium: object) -> object:
+def _trimmed_medium(medium: object, *, disc_titles: bool) -> object:
     if not isinstance(medium, Mapping):
         return None
     tracks = medium.get("tracks")
     return {
         "position": medium.get("position"),
+        **({"title": medium.get("title")} if disc_titles else {}),
+        **(
+            {"track-offset": medium["track-offset"]}
+            if disc_titles and "track-offset" in medium
+            else {}
+        ),
         "track-count": medium.get("track-count"),
         "tracks": [_trimmed_track(track) for track in tracks]
         if isinstance(tracks, list)
@@ -1716,7 +1912,25 @@ def _dated_own_single(raw_group: object) -> tuple[str, str] | None:
     return title, date
 
 
-def _normalized_cache_payload(recording: MusicBrainzRecording) -> dict[str, object]:
+def _missing_release_credits(payload: Mapping[str, object], release_id: str) -> bool:
+    """Only reopen the requested recording. Empty credits on a fresh page stay cached."""
+    releases = payload.get("releases")
+    if not isinstance(releases, list):
+        return False
+    for release in releases:
+        if isinstance(release, Mapping) and release.get("id") == release_id:
+            identities = release.get("artist-identities")
+            if not isinstance(identities, list) or any(
+                isinstance(identity, Mapping) and "canonical_name" not in identity
+                for identity in identities
+            ):
+                return True
+    return False
+
+
+def _normalized_cache_payload(
+    recording: MusicBrainzRecording, *, include_empty_credits: bool = False
+) -> dict[str, object]:
     releases: list[dict[str, object]] = []
     for release in recording.releases:
         releases.append(
@@ -1735,6 +1949,11 @@ def _normalized_cache_payload(recording: MusicBrainzRecording) -> dict[str, obje
                 },
                 "artist-credit": (
                     [] if release.artist_credit is None else [{"name": release.artist_credit}]
+                ),
+                **(
+                    {"artist-identities": release.artist_evidence()}
+                    if release.artist_identities or include_empty_credits
+                    else {}
                 ),
                 **(
                     {}
@@ -2318,7 +2537,7 @@ def _parse_recording(
         if len(raw_releases) > _MAX_RELEASES_PER_RECORDING:
             raise ProviderResponseError("MusicBrainz response contains too many releases.")
         for raw_release in raw_releases:
-            parsed_release = _parse_release(raw_release)
+            parsed_release = _parse_release(raw_release, from_cache=from_cache)
             releases.append(parsed_release)
     genres = _parse_genres(payload.get("genres"))
     return MusicBrainzRecording(
@@ -2357,7 +2576,7 @@ def _parse_genres(raw_genres: object) -> tuple[str, ...]:
     return tuple(name for _count, name in ranked[:5])
 
 
-def _parse_release(raw_release: object) -> MusicBrainzRelease:
+def _parse_release(raw_release: object, *, from_cache: bool = False) -> MusicBrainzRelease:
     if not isinstance(raw_release, Mapping):
         raise ProviderResponseError("MusicBrainz release must be an object.")
     release_id = raw_release.get("id")
@@ -2377,7 +2596,9 @@ def _parse_release(raw_release: object) -> MusicBrainzRelease:
     )
     raw_secondary_types = group.get("secondary-types")
     secondary_types = _secondary_types(raw_secondary_types)
-    parsed_artist_credit = _artist_credit(raw_release.get("artist-credit"))
+    parsed_artist_credit, identities = _artist_credit_details(raw_release.get("artist-credit"))
+    if from_cache and not identities:
+        identities = _parse_cached_artist_identities(raw_release.get("artist-identities"))
     return MusicBrainzRelease(
         release_id=_canonical_uuid(clean_release_id, label="release ID"),
         title=clean_title,
@@ -2404,6 +2625,7 @@ def _parse_release(raw_release: object) -> MusicBrainzRelease:
             group.get("primary-type"), label="release-group primary type", max_length=100
         ),
         artist_credit=parsed_artist_credit or None,
+        artist_identities=identities,
         disambiguation=_lenient_disambiguation(raw_release.get("disambiguation")),
         artist_credit_names=_lenient_artist_credit_names(
             raw_release.get("artist-credit-names"), raw_release.get("artist-credit")

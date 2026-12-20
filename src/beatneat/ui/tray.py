@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 from dataclasses import replace
+from textwrap import wrap
 from typing import TYPE_CHECKING, Literal, cast
 
 from PySide6.QtCore import (
@@ -101,6 +102,9 @@ UPDATE_HELP = (
 def lines(view: View, *, split_progress: bool = False) -> list[str]:
     """Only the names and counts approved for the local display, including its tooltip."""
     text = [_HEADINGS[view.state]]
+    if view.newer_library:
+        notice = words.DIALOG_NEWER_LIBRARY()
+        text.extend(wrap(notice, width=40) if split_progress else [notice])
     if view.state == "occupied":
         text.append("Another user or app may be running it. You can only watch.")
     elif view.state == "unreachable":
@@ -864,7 +868,12 @@ class Presenter(QObject):
             self.panel.update_view(view)
         if self.tray is not None:
             self.repaint_icon()
-            self.tray.setToolTip(("BeatNeat · " + "\n".join(lines(view)))[:126])
+            tip = (
+                words.DIALOG_NEWER_LIBRARY()
+                if view.newer_library
+                else "BeatNeat · " + "\n".join(lines(view))
+            )
+            self.tray.setToolTip(tip[:126])
             # The status channel can close just before the process exits. After an
             # acknowledged stop, defer only the first missed check's notification.
             # The live view, disabled commands and next check still reflect the loss.
@@ -878,8 +887,9 @@ class Presenter(QObject):
                 and bool(observed.stop_id)
             )
             if not defer and not self.menu.quiet.isChecked():
-                if view.state in _ALERTS and view.state != self._notice_state:
-                    self.tray.showMessage("BeatNeat", lines(view)[0])
+                new_refusal = view.newer_library and not previous.newer_library
+                if new_refusal or (view.state in _ALERTS and view.state != self._notice_state):
+                    self.tray.showMessage("BeatNeat", tip if new_refusal else lines(view)[0])
                     self._notified = True
                 elif self._notified and view.state in {"ready", "working"}:
                     self.tray.showMessage("BeatNeat", "The server is running again.")

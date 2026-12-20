@@ -133,14 +133,28 @@ def test_the_rail_counts_an_outdated_finding_apart_from_damage() -> None:
 
 
 @pytest.mark.allow_loopback
-def test_the_browser_rail_lists_the_shared_facets_in_order(review: Review) -> None:
+@pytest.mark.parametrize("letters", [False, True])
+def test_the_browser_rail_lists_the_shared_facets_in_order(review: Review, letters: bool) -> None:
+    if letters:
+        review.settings(review_garbled_letters=True)
     cookie, proof = review.sign_in()
     response = review.get("/review/api/session", cookie, proof)
     assert response.status_code == 200
-    assert response.json()["facet_groups"] == [
-        [group.key, group.label, [[facet.key, facet.label] for facet in group.facets]]
+    displayed = response.json()["facet_groups"]
+    assert displayed == [
+        [
+            group.key,
+            group.label,
+            [
+                [facet.key, facet.label]
+                for facet in group.facets
+                if letters or facet.key != "issue:letters"
+            ],
+        ]
         for group in GROUPS
     ]
+    issues = next(items for name, _, items in displayed if name == "issue")
+    assert [key for key, _ in issues].count("issue:letters") == int(letters)
     script = (_ASSETS / "review.js").read_text(encoding="utf-8")
     assert "app.session.facet_groups.forEach" in script
 

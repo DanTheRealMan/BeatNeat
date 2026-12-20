@@ -39,6 +39,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
+from itertools import combinations
 from pathlib import Path, PureWindowsPath
 from types import MappingProxyType
 from typing import Any, Final
@@ -47,6 +48,11 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from beatneat.application.known_genres import known_genres
+from beatneat.application.release_folder_evidence import (
+    ApprovedRelease,
+    displayed_release,
+    read_approved_releases,
+)
 from beatneat.db.data_generations import Generations, read_session_generations
 from beatneat.db.rehearsal import active_rehearsal
 from beatneat.db.repositories import normalize_path
@@ -54,6 +60,7 @@ from beatneat.domain.album_name_rule import (
     AlbumSong,
     parts_for_song,
     parts_for_whole_album,
+    release_parts,
     settled_parts,
     songs_by_year,
     usual_folder,
@@ -75,6 +82,7 @@ from beatneat.domain.naming import (
     sanitize_windows_segment,
 )
 from beatneat.domain.naming_parts import (
+    RELEASE_PARTS,
     AlbumParts,
     NamingPattern,
     album_genre,
@@ -82,6 +90,7 @@ from beatneat.domain.naming_parts import (
     first_letter,
     parse_naming_pattern,
 )
+from beatneat.domain.release_names import ReleaseNames
 
 _WATCHED: Final = ("inventory", "identification")
 _BATCH: Final = 900
@@ -142,6 +151,9 @@ class _Plan:
     spellings: Mapping[str, tuple[str, ...]] | None = None
     rows: dict[str, tuple[_Row, ...]] = field(default_factory=dict)
     approvals: dict[int, _Approval | None] = field(default_factory=dict)
+    releases: dict[int, ApprovedRelease | None] = field(default_factory=dict)
+    release_notes: dict[_AlbumKey, AlbumYear] = field(default_factory=dict)
+    applied: _Plan | None = None
     songs: dict[str, _Row] = field(default_factory=dict)
     facts: dict[_AlbumKey, _Facts] = field(default_factory=dict)
     # The songs in a folder, and whose folder it is when it isn't the album's.
@@ -166,6 +178,7 @@ class _Plan:
             self.spellings, self.rows, self.approvals = None, {}, {}
             self.songs, self.facts, self.places, self.taken = {}, {}, {}, {}
             self.approved = None
+            self.releases.clear()
         self.generations = current
 
     def read_titles(self, session: Session) -> None:
@@ -231,6 +244,7 @@ def with_album_parts(
     template: str,
     library_root: Path | None,
     limits: FilenameLimits = DEFAULT_FILENAME_LIMITS,
+    proposed_candidate_id: str | None = None,
 ) -> NamingMetadata:
     """``song.metadata`` with its album's values for ``template`` (unchanged when it needs none).
 
@@ -243,9 +257,13 @@ def with_album_parts(
     namer = _AlbumNamer(pattern, library_root, limits)
     if session_factory is None or library_root is None:
         return replace(song.metadata, album_parts=namer.alone(song))
-    plan = _PLAN.get() or _Plan()
+    # Never let a proposed choice enter an approved naming plan.
+    projected = proposed_candidate_id if pattern.folder_fields & RELEASE_PARTS else None
+    plan = _Plan() if projected else _PLAN.get() or _Plan()
     with session_factory() as session:
         plan.refresh(session)
+        if projected and (row := _song_row(session, plan, song.source)) is not None:
+            plan.releases[row.record_id] = displayed_release(session, row.record_id, projected)
         return replace(song.metadata, album_parts=namer.song_parts(session, plan, song))
 
 
@@ -356,9 +374,20 @@ class AlbumYear:
     another: str | None = None
     left_out: tuple[str, ...] = ()
     folders: int = 1
+    release_note: str = ""
 
     @property
     def message(self) -> str:
+        if self.release_note:
+            text = {
+                "too_long": "The edition is longer than 40 characters, so it is left out.",
+                "path_limit": "The release labels would make the path too long.",
+                "disputed": "Two versions of this album share one folder. "
+                "Give them different album titles to keep them apart.",
+            }[self.release_note]
+            if self.another is not None or self.folders > 1 or self.dated_songs:
+                return f"{replace(self, release_note='').message} {text}"
+            return f'"{self.album}" — {text}'
         if self.folders > 1:
             count = {2: "two", 3: "three"}.get(self.folders, f"{self.folders:,}")
             return f'"{self.album}" stays in {count} folders because the years differ.'
@@ -382,6 +411,7 @@ class AlbumYear:
             "another_album": self.another,
             "left_out": list(self.left_out),
             "folders": self.folders,
+            **({"release_note": self.release_note} if self.release_note else {}),
             "message": self.message,
         }
 
@@ -390,10 +420,18 @@ def _album_year(metadata: NamingMetadata, parts: AlbumParts) -> AlbumYear | None
     album = str(metadata.album)
     if parts.left_out:
         another, *left_out = parts.left_out
-        return AlbumYear(album, parts.year, another=another, left_out=tuple(left_out))
+        return AlbumYear(
+            album,
+            parts.year,
+            another=another,
+            left_out=tuple(left_out),
+            release_note=parts.release_note,
+        )
     if parts.year is None or parts.year_said is None:
-        return None
-    return AlbumYear(album, parts.year, *parts.year_said)
+        return (
+            AlbumYear(album, None, release_note=parts.release_note) if parts.release_note else None
+        )
+    return AlbumYear(album, parts.year, *parts.year_said, release_note=parts.release_note)
 
 
 def year_of_new_folder(
@@ -403,7 +441,11 @@ def year_of_new_folder(
     or does without one because of another album."""
 
     parts = metadata.album_parts
-    if parts is None or target.parent == current.parent:
+    if parts is None:
+        return None
+    if parts.release_note:
+        return _album_year(metadata, parts)
+    if target.parent == current.parent:
         return None
     if not parts.left_out and (parts.year or "") not in str(target.parent):
         return None
@@ -414,6 +456,12 @@ def album_year_documents(years: Iterable[AlbumYear | None]) -> list[dict[str, ob
     """``album_years`` of a preview: each album once."""
 
     return [year.document() for year in dict.fromkeys(years) if year is not None]
+
+
+def release_notes() -> list[dict[str, object]]:
+    """Full Auto asks about both approved and current names. Show one note per album."""
+    plan = _PLAN.get()
+    return [note.document() for note in plan.release_notes.values()] if plan else []
 
 
 class WholeAlbumRename:
@@ -440,6 +488,12 @@ class WholeAlbumRename:
         self._selected = frozenset(_path_key(path) for path in selected)
         self._held = held
         self._plan = _PLAN.get() or _Plan()
+        if self._pattern.folder_fields & RELEASE_PARTS and _PLAN.get() is not None:
+            # Full Auto also previews Rename. Keep its applied evidence separate
+            # from Apply's waiting approvals in the same plan.
+            if self._plan.applied is None:
+                self._plan.applied = _Plan(release_notes=self._plan.release_notes)
+            self._plan = self._plan.applied
         self._plan.renamed = self._selected
         # Every song of a moved album, by each of its songs, and what each album gets.
         self._together: dict[str, frozenset[str]] = {}
@@ -469,7 +523,11 @@ class WholeAlbumRename:
             if key not in self._whole:
                 self._whole[key] = namer.whole(session, self._plan, song.metadata, album)
         wholes = self._whole[key]
-        year = year_of_song(album.own, {year: whole.songs for year, whole in wholes.items()})
+        year = (
+            next(iter(wholes))
+            if len(wholes) == 1
+            else year_of_song(album.own, {year: whole.songs for year, whole in wholes.items()})
+        )
         found, key = wholes[year], (*key, year or "")
         if (whole := found.parts) is None:
             return self._named(song, kept)
@@ -500,9 +558,14 @@ class WholeAlbumRename:
     def _named(self, song: NamedSong, parts: AlbumParts, *, folders: int = 1) -> NamingMetadata:
         year = _album_year(song.metadata, parts)
         if folders > 1:
-            year = AlbumYear(str(song.metadata.album), None, folders=folders)
+            year = AlbumYear(
+                str(song.metadata.album), None, folders=folders, release_note=parts.release_note
+            )
         if year is not None and (
-            year.left_out or folders > 1 or "year" in self._pattern.album_fields
+            year.left_out
+            or year.release_note
+            or folders > 1
+            or "year" in self._pattern.album_fields
         ):
             self._years[_path_key(song.source)] = year
         return replace(song.metadata, album_parts=parts)
@@ -541,7 +604,7 @@ class WholeAlbumRename:
             dict.fromkeys(
                 year
                 for key, year in self._years.items()
-                if key in moved or year.left_out or year.folders > 1
+                if key in moved or year.left_out or year.release_note or year.folders > 1
             )
         )
 
@@ -566,6 +629,7 @@ class _Facts:
     # What a genre or a letter in a folder of this album may be.
     genres: tuple[str, ...]
     letters: tuple[str, ...]
+    release_note: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -613,6 +677,7 @@ class _AlbumNamer:
         self._limits = limits
         self._by_folder = "album" in pattern.base_folder_fields
         self._in_name = pattern.album_name_fields
+        self._release_fields = pattern.folder_fields & RELEASE_PARTS
         self._where = (pattern.text, "" if library_root is None else _path_key(library_root))
 
     def nameless(self, metadata: NamingMetadata) -> bool:
@@ -661,7 +726,12 @@ class _AlbumNamer:
             return replace(parts, folder=before or None)
         key = self.key(song.metadata)
         row = _song_row(session, plan, song.source)
-        if not nameless and row is not None and self.key(_row_metadata(row)) == key:
+        if (
+            not self._release_fields
+            and not nameless
+            and row is not None
+            and self.key(_row_metadata(row)) == key
+        ):
             # A song that is in its album's folder stays there; the album need not be read.
             own = self._own(song, None, genres=(row.genre,), letters=())
             stays = self._mine(session, plan, song.metadata, own.folder)
@@ -696,7 +766,20 @@ class _AlbumNamer:
             parts = self._free(session, plan, song.metadata, parts)
             parts = replace(parts, folder=self._rendered(song.metadata, parts) or None)
             self.gets(plan, song.metadata, parts)
+        elif self._release_fields and not parts.release_note:
+            # Joining an established folder bypasses the vote. Still explain a shared folder.
+            note = (
+                release_parts(album.songs + Counter(evidence()))[2]
+                if album.joins
+                else album.facts.release_note
+            )
+            if note:
+                parts = replace(parts, release_note=note)
         parts = self._with_names(parts, settled)
+        if parts.release_note:
+            plan.release_notes.setdefault(
+                key, AlbumYear(str(song.metadata.album), None, release_note=parts.release_note)
+            )
         # Later songs of this plan follow, each in its own disc folder if it has one.
         plan.decided.setdefault(place, replace(parts, disc_folder=None))
         plan.decided.setdefault(key, replace(parts, disc_folder=None, folder=None))
@@ -717,16 +800,39 @@ class _AlbumNamer:
         """``parts`` without what would give the album the folder of another one."""
 
         fields = self._pattern.album_folder_fields
-        if not self._by_folder or not {"year", "genre"} & fields:
+        if (parts.edition or parts.release_type) and not new_parts_fit(
+            self._pattern, replace(metadata, album_parts=parts), limits=self._limits
+        ):
+            parts = replace(
+                parts,
+                edition=None,
+                release_type=None,
+                release_note=parts.release_note or "path_limit",
+            )
+        if not self._by_folder or not ({"year", "genre"} | RELEASE_PARTS) & fields:
             return parts
         another: str | None = None
-        for year, genre in dict.fromkeys(
-            ((parts.year, parts.genre), (None, parts.genre), (parts.year, None), (None, None))
+        present = [
+            name
+            for name in ("year", "genre", "edition", "release_type")
+            if name in fields and getattr(parts, name)
+        ]
+        # Leave out as few requested values as possible. The order for year and
+        # genre is the same as before. A combined optional group goes as a whole.
+        found = parts
+        for removed in (
+            item for size in range(len(present) + 1) for item in combinations(present, size)
         ):
-            said = parts.year_said if year else None
-            found = replace(parts, year=year, genre=genre, year_said=said)
+            found = replace(
+                parts,
+                year=None if "year" in removed else parts.year,
+                year_said=None if "year" in removed else parts.year_said,
+                genre=None if "genre" in removed else parts.genre,
+                edition=None if "edition" in removed else parts.edition,
+                release_type=None if "release_type" in removed else parts.release_type,
+            )
             taken = self._other_album(session, plan, metadata, self._rendered(metadata, found))
-            if taken is None or (year, genre) == (None, None):
+            if taken is None or len(removed) == len(present):
                 break
             another = another or taken
         if another is None:
@@ -735,6 +841,8 @@ class _AlbumNamer:
         before, after = (folder_values(self._pattern, metadata, said) for said in (parts, found))
         left = ("year",) * (before.year != after.year)
         left += ("genre",) * (before.genre != after.genre)
+        left += ("edition",) * (before.edition != after.edition)
+        left += ("release type",) * (before.release_type != after.release_type)
         return replace(found, left_out=(another, *left))
 
     def _mine(
@@ -911,7 +1019,9 @@ class _AlbumNamer:
                 return _Whole(None, songs)
             found = self._free(session, plan, metadata, settled_parts(songs))
             if not fits(found):
-                found = replace(found, year=None, genre=None, year_said=None)
+                found = replace(
+                    found, year=None, genre=None, year_said=None, edition=None, release_type=None
+                )
         shown = Counter(
             self._rendered(named, found)
             for named in map(_row_metadata, album.facts.rows)
@@ -931,6 +1041,7 @@ class _AlbumNamer:
             folder=usual,
             year_said=found.year_said if said.year else None,
             left_out=found.left_out,
+            release_note=found.release_note,
         )
         said = self._with_names(said, lambda: settled_parts(songs))
         return _Whole(said, songs)
@@ -963,6 +1074,26 @@ class _AlbumNamer:
             genre=parts.genre or (found.genre if "genre" in named else None),
         )
 
+    def _release(
+        self,
+        plan: _Plan,
+        row: _Row | None,
+        metadata: NamingMetadata,
+    ) -> ReleaseNames | None:
+        if not self._release_fields:
+            return None
+        known = plan.releases.get(row.record_id) if row else None
+        if known is None or not known.matches_album(metadata.album):
+            return None
+        # Omit an unrequested label entirely, including its preview notes.
+        labels = known.labels
+        return ReleaseNames(
+            labels.release_id,
+            labels.edition if "edition" in self._release_fields else None,
+            labels.release_type if "release_type" in self._release_fields else None,
+            labels.too_long and "edition" in self._release_fields,
+        )
+
     def album(self, session: Session, plan: _Plan, song: NamedSong) -> _Album:
         """The song and what the other songs of its album say."""
 
@@ -972,6 +1103,10 @@ class _AlbumNamer:
         others = facts.songs
         if row is not None:
             approval = _approvals(session, plan, [row.record_id]).get(row.record_id)
+            if self._release_fields and row.record_id not in plan.releases:
+                read_approved_releases(
+                    session, [row.record_id], plan.releases, rename=bool(plan.renamed)
+                )
             if (said := facts.said.get(row.record_id)) is not None:
                 others = others.copy()
                 others[said] -= 1
@@ -987,6 +1122,7 @@ class _AlbumNamer:
                 *facts.genres,
             ),
             letters=(*facts.letters, *(() if approval is None else approval.letters)),
+            release=self._release(plan, row, song.metadata),
         )
         own = replace(own, folder=self._mine(session, plan, song.metadata, own.folder))
         return _Album(own, others, facts, row, joins)
@@ -1013,18 +1149,31 @@ class _AlbumNamer:
             *map(_letter, map(_row_metadata, rows)),
             *(letter for approval in known for letter in approval.letters),
         )
+        if self._release_fields:
+            read_approved_releases(
+                session, (row.record_id for row in rows), plan.releases, rename=bool(plan.renamed)
+            )
         said = {}
         for row in rows:
-            says = self._says(row, approvals.get(row.record_id), titles, genres, letters)
+            says = self._says(
+                row,
+                approvals.get(row.record_id),
+                titles,
+                genres,
+                letters,
+                self._release(plan, row, _row_metadata(row)),
+            )
             counts = self._mine(session, plan, _row_metadata(row), says.folder)
             said[row.record_id] = replace(says, folder=counts)
+        songs = Counter(said.values())
         found = _Facts(
             rows,
             said,
-            Counter(said.values()),
+            songs,
             frozenset(_path_key(row.path) for row in rows),
             genres,
             letters,
+            release_parts(songs)[2] if self._release_fields else "",
         )
         plan.facts[key] = found
         return found
@@ -1053,7 +1202,14 @@ class _AlbumNamer:
             else:
                 counts = _title_key(row.album) == title
             if counts:
-                says = self._says(row, approval, frozenset((title,)), (), ())
+                says = self._says(
+                    row,
+                    approval,
+                    frozenset((title,)),
+                    (),
+                    (),
+                    self._release(plan, row, metadata),
+                )
                 yield replace(says, album_artist=_artist_key(metadata), album=title)
 
     def _left(self, row: _Row | None, metadata: NamingMetadata) -> AlbumParts | None:
@@ -1065,7 +1221,11 @@ class _AlbumNamer:
         if not self._pattern.album_folder_fields:
             return None
         left = self._folder_parts(row.path, _row_metadata(row), (row.genre,), ())
-        return left if left is not None and (left.year or left.genre) else None
+        return (
+            left
+            if left is not None and (left.year or left.genre or left.edition or left.release_type)
+            else None
+        )
 
     def _own(
         self,
@@ -1074,6 +1234,7 @@ class _AlbumNamer:
         *,
         genres: Sequence[str | None],
         letters: Sequence[str],
+        release: ReleaseNames | None = None,
     ) -> AlbumSong:
         year, genre = album_year(song.date), album_genre(song.genre)
         researched = song.researched
@@ -1082,6 +1243,7 @@ class _AlbumNamer:
         place = self.place(song.metadata)
         return AlbumSong(
             folder=self._folder_parts(song.source, song.metadata, (genre, *genres), letters),
+            release=release,
             year=year,
             genre=genre,
             year_researched=(
@@ -1115,6 +1277,7 @@ class _AlbumNamer:
         titles: frozenset[str],
         genres: Sequence[str | None],
         letters: Sequence[str],
+        release: ReleaseNames | None,
     ) -> AlbumSong:
         metadata = _row_metadata(row)
         year, genre = row.year, row.genre
@@ -1132,6 +1295,7 @@ class _AlbumNamer:
             genre_researched = approval.genre_researched and _same(approval.genre, genre)
         return AlbumSong(
             folder=self._folder_parts(row.path, metadata, genres, letters),
+            release=release,
             year=year,
             genre=genre,
             year_researched=year_researched,
@@ -1466,6 +1630,7 @@ __all__ = [
     "album_year_documents",
     "needs_album_parts",
     "own_album_parts",
+    "release_notes",
     "with_album_parts",
     "year_of_new_folder",
 ]

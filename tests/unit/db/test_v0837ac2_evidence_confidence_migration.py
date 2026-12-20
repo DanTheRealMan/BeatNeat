@@ -139,7 +139,7 @@ def test_research_stores_the_evidence_confidence_beside_each_candidate(tmp_path:
 
 
 def test_v81_profiles_predate_part_ac2() -> None:
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v110"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v111"
     assert {
         "research_fingerprint_leads",
         "research_tag_match_rerun",

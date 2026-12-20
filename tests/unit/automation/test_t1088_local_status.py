@@ -39,6 +39,24 @@ def _state(status, name="library.process"):
     )
 
 
+def test_local_fill_work_and_queue_use_the_exact_display_name_and_unit():
+    from beatneat.automation.status_channel import _waiting
+
+    manager = _manager()
+    run = _state("running", "library.tags.batch.apply")
+    queued = _state("queued", "library.tags.batch.apply")
+    run.arguments["_release_fill"] = queued.arguments["_release_fill"] = True
+    manager._states.update(current=run, queued=queued)
+    assert run.progress_document()["unit_name"] == "songs"
+    progress = manager.local_progress()
+    assert progress.job == "Filling disc titles and sort names"
+    (next_job,) = progress.upcoming
+    assert _waiting(asdict(next_job)) == next_job
+    assert (next_job.name, next_job.unit) == (progress.job, "songs")
+    run.arguments["_release_fill"] = "true"
+    assert manager.local_progress().job == "Writing a tag edit"
+
+
 def test_cached_whole_scope_ignores_paths_and_inactive_runs():
     manager = _manager()
     run = _state("running")

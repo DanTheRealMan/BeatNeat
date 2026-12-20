@@ -61,7 +61,7 @@ def test_recognition_settings_default_to_off_zero_and_stay_local_on_profile_impo
     path = tmp_path / "preferences.json"
     service.export(current, path)
     document = path.read_text(encoding="utf-8")
-    assert '"schema": "mp3-cleaner-settings-profile-v110"' in document
+    assert '"schema": "mp3-cleaner-settings-profile-v111"' in document
     assert "commercial_recognition" not in document
     preview = service.preview_import(path, current)
     assert preview.settings.commercial_recognition == "on"

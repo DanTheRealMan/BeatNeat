@@ -35,6 +35,7 @@ from beatneat.automation.move_after_tags import MOVE_ANYWAY
 from beatneat.messages import current_catalog, using_catalog
 from beatneat.ui import review_messages as words
 from beatneat.ui.album_notes import year_document_note
+from beatneat.ui.disc_titles import disc_title_details, disc_title_summary
 from beatneat.ui.join_status import display_status, left_out
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
 from beatneat.ui.review_apply_repairs import (
@@ -51,6 +52,9 @@ from beatneat.ui.review_items import (
     folder_rest_rows,
     mixed_backup_note,
     other_files_text,
+    sort_name_details,
+    sort_name_summary,
+    tag_backup_warnings,
 )
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.window_jobs import WindowJob
@@ -297,6 +301,16 @@ def _review_confirmation(
     path_changes = tuple(mutation_path_change_kind(manifest) for manifest in manifests)
     retained = preview.get("backup_retained") is True
     kept = apply_backup_count(manifests, retained)
+    problems.extend(
+        tag_backup_warnings(
+            manifests,
+            retained,
+            show_backup_size=any(
+                m.managed_values.disc_title is not None or m.managed_values.sort_names is not None
+                for m in manifests
+            ),
+        )
+    )
     return WriteConfirmationSpec(
         title=f"Apply {scope}?",
         summary=apply_summary(
@@ -306,8 +320,14 @@ def _review_confirmation(
             moves=path_changes.count("move")
             + sum(path.parent != place.parent for path, place in places.items()),
             retain_backup=retained,
+            show_backup_size=any(
+                m.managed_values.disc_title is not None or m.managed_values.sort_names is not None
+                for m in manifests
+            ),
             cover_paths=covers,
         )
+        + disc_title_summary(manifests)
+        + sort_name_summary(manifests)
         + repair_sentence(repairs),
         scope=str(manifests[0].source.path) if count == 1 else scope,
         rows=tuple(rows),
@@ -315,7 +335,9 @@ def _review_confirmation(
             preview.get("moving_along") or (), preview.get("staying_files") or ()
         ),
         steps=(
+            *disc_title_details(manifests),
             *repair_steps(repairs),
+            *sort_name_details(manifests),
             *apply_steps(
                 manifests[0].backup_path.parent.parent,
                 retain_backup=kept == count,

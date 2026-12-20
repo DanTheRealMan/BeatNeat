@@ -1461,6 +1461,14 @@ class SettingsForm(WindowController):
             # 0.8.36 (part RA): drawn again off the GUI thread, only what the settings change
             # (the whole queue rebuilt here: 98 s at 200,000 rows, about 40 s on production).
             self._window.review_queue_controller.redraw_for_settings()
+        if "review_garbled_letters" in changed or (
+            settings.review_garbled_letters
+            and (
+                "research_punctuation" in changed
+                or any(key.startswith("field_policy_") for key in changed)
+            )
+        ):
+            self._window.review_queue_controller.refresh_letter_filter()
         if self._window.navigation.currentRow() == Workspace.DUPLICATES:
             self._window.look_alikes_controller.reload_look_alikes_if_shown()
         if "duplicate_copies_compact_threshold" in changed and self._window.lazy_pages.is_built(

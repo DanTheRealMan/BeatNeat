@@ -73,7 +73,7 @@ class ScalarSettingsEditors:
                 spin.setSpecialValueText(row.special_value_text)
                 control = spin
             elif row.kind == "switch":
-                control = WrappingCheckBox(row.text)
+                control = WrappingCheckBox(choice_caption(row.field, "switch", row.text))
             elif row.kind == "checkbox":
                 control = QCheckBox(row.text)
             else:
@@ -83,7 +83,7 @@ class ScalarSettingsEditors:
                     edit.setMaxLength(row.text_limit)
                 control = edit
             control.setObjectName(row.object_name)
-            control.setAccessibleName(row.accessible)
+            control.setAccessibleName(choice_caption(row.field, "accessible", row.accessible))
             if row.terms:
                 set_search_terms(control, *self.search_prefix, *row.terms)
             if row.tooltip:

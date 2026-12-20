@@ -10,7 +10,7 @@ from typing import Any, BinaryIO, cast
 
 from mutagen.mp4 import MP4, MP4Cover
 
-from beatneat.audio import tag_preservation
+from beatneat.audio import disc_titles, tag_preservation
 from beatneat.audio.album_frames import apply_mp4_album_frames, mp4_album_frames_written
 from beatneat.audio.classical_tags import mp4_values as classical_mp4_values
 from beatneat.audio.credit_values import credit_entries, credit_unchanged
@@ -33,6 +33,11 @@ from beatneat.audio.mp4_reader import (
     read_mp4_embedded_front_cover,
 )
 from beatneat.audio.release_identity import apply_mp4_musicbrainz, musicbrainz_values_written
+from beatneat.audio.sort_names import (
+    apply_sort_names,
+    prepare_sort_targets,
+    verify_planned_sorts,
+)
 from beatneat.domain.genre_values import stored_genre_values, value_form
 from beatneat.domain.lyrics import MP4_LYRICS_KEY
 
@@ -84,6 +89,8 @@ def stage_mp4_metadata_copy(source: Path, destination: Path, values: ManagedID3V
             preservation.finish(destination, "MP4", lyrics=values.lyrics)
             return destination
         current = metadata_from_mp4_tags(tags)
+        if values.sort_names is not None and values.sort_names.changes():
+            prepare_sort_targets(tags, values.sort_names, kind="mp4")
         exact = values.exact_credits
         for field, key in _TEXT_KEYS.items():
             value = getattr(values, field)
@@ -128,6 +135,8 @@ def stage_mp4_metadata_copy(source: Path, destination: Path, values: ManagedID3V
         if values.album_frames is not None:
             # 0.7.95 (ruling cl): the frames a compilation rip left, aligned with the album.
             apply_mp4_album_frames(tags, values.album_frames)
+        if values.planned_sorts is not None:
+            apply_sort_names(tags, values.planned_sorts, kind="mp4")
         if values.user_frames is not None:
             # 0.7.98 part A: a removed duplicate's ratings and play counts.
             if values.user_frames.tag_system != "mp4":
@@ -135,11 +144,16 @@ def stage_mp4_metadata_copy(source: Path, destination: Path, values: ManagedID3V
             from beatneat.audio.user_frames import apply_mp4_user_frames
 
             apply_mp4_user_frames(tags, values.user_frames)
+        disc_titles.add_planned_title(tags, values.disc_title, preservation.before, kind="mp4")
         classical = values.classical_tags
         if classical is not None:
             tags.update(classical_mp4_values(classical))
         audio.save()
         _verify_payload_and_metadata(destination, source_digest, values)
+        if values.disc_title is not None and values.disc_title.changes:
+            disc_titles.verify_planned_title(
+                _load_writable_mp4(destination).tags, values.disc_title, kind="mp4"
+            )
         if classical is not None:
             saved_classical_tags = _load_writable_mp4(destination).tags or {}
             if any(
@@ -147,6 +161,10 @@ def stage_mp4_metadata_copy(source: Path, destination: Path, values: ManagedID3V
                 for key, expected in classical_mp4_values(classical).items()
             ):
                 raise ID3WriteError("The staged MP4 copy failed classical tag verification.")
+        if values.sort_names is not None and values.sort_names.changes():
+            verify_planned_sorts(
+                _load_writable_mp4(destination).tags, values.sort_names, kind="mp4"
+            )
         if values.album_frames is not None:
             from mutagen.mp4 import MP4
 

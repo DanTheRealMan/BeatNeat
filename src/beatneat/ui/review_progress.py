@@ -317,7 +317,7 @@ class ReviewProgressLine(QFrame):
                 "change nothing, and the approval stays."
             )
         self.cancel_button.setAccessibleName(name)
-        self.cancel_button.setToolTip(tip)
+        self.cancel_button.setToolTip(tip if running or self._paused else "")
         self.skip_button.setVisible(running and self._searching and bool(self._skip_offer))
         self.pause_button.setVisible(running and self._searching)
         self.continue_button.setVisible(self._paused)

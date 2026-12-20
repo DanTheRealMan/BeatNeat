@@ -65,6 +65,7 @@ from beatneat.db.inventory_scope import normalize_path as normalize_path
 from beatneat.db.models import (
     FingerprintModel,
     IdentificationCandidateModel,
+    IdentificationRunModel,
     InventoryRecordModel,
     ProviderCacheEntryModel,
     ScanJobModel,
@@ -1043,6 +1044,56 @@ class InventoryRepository:
         _reset_current_identification(model, datetime.now(UTC))
         self._session.flush()
         return _inventory_record(model)
+
+    def project_unchanged_audio(
+        self,
+        *,
+        path: Path,
+        previous: tuple[int, int],
+        size_bytes: int,
+        modified_time_ns: int,
+        expected_run_id: str | None = None,
+    ) -> bool:
+        """Carry current evidence across a verified in-place write that preserves audio.
+
+        Keep only facts already attached to the exact previous source. This never
+        looks up a historical run to revive it, or transfers approval authority.
+        """
+        self._lock_projection()
+        song = self._model_for(path)
+        if (
+            song is None
+            or song.status != "ok"
+            or song.unresolved_reason in RECORDING_CHECK_REASONS
+            or song.review_state == ReviewState.APPROVED.value
+            or (song.size_bytes, song.modified_time_ns) != previous
+            or song.current_fingerprint_id is None
+        ):
+            return False
+        run_id = song.current_identification_run_id
+        if expected_run_id is not None and (
+            run_id != expected_run_id or song.review_state != ReviewState.REQUIRED.value
+        ):
+            return False
+        if run_id is not None:
+            run = self._session.get(IdentificationRunModel, run_id)
+            if (
+                run is None
+                or run.status != "completed"
+                or run.inventory_record_id != song.id
+                or run.fingerprint_id != song.current_fingerprint_id
+                or (run.source_size_bytes, run.source_modified_time_ns) != previous
+            ):
+                return False
+            run.source_size_bytes = size_bytes
+            run.source_modified_time_ns = modified_time_ns
+        elif song.review_state == ReviewState.REQUIRED.value or song.candidate_count:
+            return False
+        song.size_bytes = size_bytes
+        song.modified_time_ns = modified_time_ns
+        song.outside_change_observed_at_ns = None
+        self._session.flush()
+        return True
 
     def project_committed_file(
         self,

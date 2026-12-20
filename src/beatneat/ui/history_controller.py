@@ -196,6 +196,27 @@ def _read_artwork_events(read: _HistoryRead) -> tuple[ArtworkTransactionEvent, .
     )
 
 
+def _file_kind_label(event: FileTransactionEvent) -> str:
+    document = event.payload.get("manifest_document")
+    if (
+        event.event_type in {"COMMITTED", "RECOVERED_COMMITTED"}
+        and isinstance(document, str)
+        and '"letter_run_id"' in document
+    ):
+        try:
+            manifest = json.loads(document)
+        except ValueError:
+            manifest = None
+        values = manifest.get("managed_values") if isinstance(manifest, dict) else None
+        if isinstance(values, dict) and values.get("letter_run_id"):
+            return (
+                msg.LETTERS_UNDONE()
+                if event.transaction_kind == "file_undo"
+                else msg.LETTERS_REPAIRED()
+            )
+    return kind_label(event.transaction_kind)
+
+
 def _read_file_events(read: _HistoryRead) -> tuple[FileTransactionEvent, ...]:
     column, descending = read.file_sort
     return FileTransactionEventStore(read.session_factory).list_recent(
@@ -883,7 +904,7 @@ class HistoryController(WindowController):
                     JournalTimeItem(event.occurred_at),
                     QStandardItem(source if isinstance(source, str) else ""),
                     QStandardItem(target if isinstance(target, str) else ""),
-                    QStandardItem(kind_label(event.transaction_kind)),
+                    QStandardItem(_file_kind_label(event)),
                     QStandardItem(event.operation_id[:8]),
                     QStandardItem(
                         event.parent_operation_id[:8] if event.parent_operation_id else "—"

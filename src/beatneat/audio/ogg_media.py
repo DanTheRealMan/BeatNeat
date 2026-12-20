@@ -26,7 +26,7 @@ from mutagen import MutagenError
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
-from beatneat.audio import tag_preservation
+from beatneat.audio import disc_titles, tag_preservation
 from beatneat.audio import vorbis_comments as vc
 from beatneat.audio.formats import MediaBackend, StructureAudit, StructureFinding
 from beatneat.audio.id3_reader import (
@@ -194,6 +194,9 @@ def stage_ogg_metadata_copy(
         )
         shutil.copy2(source, destination)
         audio = _load(destination, codec)
+        disc_titles.add_planned_title(
+            audio.tags, values.disc_title, preservation.before, kind="vorbis"
+        )
         vc.apply_managed_values(audio.tags, values)
         audio.save()
         if ogg_audio_payload_digest(destination, codec=codec) != before:
@@ -209,10 +212,15 @@ def stage_ogg_metadata_copy(
             require_managed_values(inspected.metadata, values, codec.label)
         saved_tags = _load(destination, codec).tags
         require_musicbrainz_values(saved_tags, values, codec.label)
+        disc_titles.verify_planned_title(saved_tags, values.disc_title, kind="vorbis")
         if values.classical_tags is not None and not vc.classical_values_written(
             saved_tags, values.classical_tags
         ):
             raise ID3WriteError(f"The staged {codec.label} copy failed classical tag verification.")
+        if values.sort_names is not None and values.sort_names.changes():
+            from beatneat.audio.sort_names import verify_planned_sorts
+
+            verify_planned_sorts(saved_tags, values.sort_names, kind="vorbis")
         tag_preservation.require_exact_credits(
             destination, codec.suffix, values.exact_credits, label=codec.label
         )

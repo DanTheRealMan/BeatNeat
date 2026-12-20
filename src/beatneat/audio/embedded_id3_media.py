@@ -203,6 +203,8 @@ class EmbeddedID3Backend:
     def stage_metadata_copy(
         self, source: Path, destination: Path, values: ManagedID3Values
     ) -> Path:
+        if values.planned_sorts is not None:
+            raise ID3WriteError(f"Sort names are not supported for {self.label}.")
         require_staging_paths(source, destination)
         created = False
         try:

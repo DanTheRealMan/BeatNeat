@@ -856,6 +856,9 @@ Open **Tools > Audio files > Files that changed by themselves** to check whether
 changed even though its size and date stayed the same. Opening the page only reads saved records.
 Your music stays untouched.
 
+If your library is empty, choose **Add folder** to pick your music folder in Library.
+Scan it, then come back here to see how many files you can check.
+
 1. Choose **Library** or a saved folder. Check the number of files, total size, likely time and how
    many files BeatNeat can already compare. An ordinary scan records size and time. A fingerprint
    can identify a recording but cannot tell you whether every byte is the same.

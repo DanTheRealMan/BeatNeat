@@ -572,6 +572,7 @@ research_fingerprint_release_evidence            research      A
 research_lyrics_evidence                         research      A
 lyrics_lookup                                    research      A
 lyrics_write_lrc                                 research      A
+local_lyrics_enabled                             research      A
 research_fingerprint_leads                       research      A
 research_tag_match_rerun                         research      A
 musicbrainz_recheck_age                          research      A
@@ -763,6 +764,7 @@ album_choice_tag_year_original                   editions      A
 album_date_film_premiere                         editions      A
 album_choice_track_position_edition              editions      A
 album_choice_track_position_ambiguous            editions      A
+fill_missing_disc_titles                         editions      A
 album_write_original_frames                      editions      A
 album_frames_without_date                        editions      A
 discogs_release_proof                            discogs       A
@@ -829,6 +831,7 @@ hidden_folders                                   files         A
 tranche_filename_collisions                      files         A
 artist_name_canonical_source                     artists       E
 approved_credit_spelling                         artists       E
+fill_missing_sort_names                          artists       A
 artist_name_preferred_spellings                  artists       A
 artist_name_release_billing                      artists       A
 write_display_only_spelling                      artists       A
@@ -860,6 +863,7 @@ credit_model_composer_names                      composers     A
 manual_value_convergence                         values        A
 reviewer_values_clear                            values        A
 approve_values_without_research                  values        A
+review_garbled_letters                           values        A
 tag_import_blank_cells                           values        A
 junk_genres                                      genres        A
 genre_spelling                                   genres        A
@@ -1357,7 +1361,7 @@ evidence | search | Extra evidence
     research_backup_tags research_fingerprint_release_evidence research_lyrics_evidence
 lyrics | mic | Lyrics
     : Missing lyrics, confirmed in Review.
-    lyrics_lookup lyrics_write_lrc
+    lyrics_lookup lyrics_write_lrc local_lyrics_enabled
 matches | fingerprint | Fingerprint matches
     : Which matches research opens, and when again.
     research_fingerprint_leads research_tag_match_rerun
@@ -1580,9 +1584,9 @@ special_dates | calendar | Dates in special cases
     album_choice_reissue_only_catalog_date album_choice_remaster_outtake_date
     album_choice_tag_year_original album_date_film_premiere
 positions | list | Track positions and frames
-    : Track numbers and compilation frames on album writes.
+    : Track numbers, disc titles and compilation frames on album writes.
     album_choice_track_position_edition album_choice_track_position_ambiguous
-    album_write_original_frames album_frames_without_date
+    fill_missing_disc_titles album_write_original_frames album_frames_without_date
 [albums discogs]
 proof | disc | Discogs release proof
     : Discogs as proof of early releases.
@@ -1652,7 +1656,7 @@ folders | folder | Hidden folders and taken names
 [names artists]
 spelling | people | Artist spelling
     : Where an artist's one spelling comes from.
-    artist_name_canonical_source approved_credit_spelling
+    artist_name_canonical_source approved_credit_spelling fill_missing_sort_names
 special | tag | Spellings in special cases
     : Preferred spellings, billing and display-only names.
     artist_name_preferred_spellings artist_name_release_billing write_display_only_spelling
@@ -1688,6 +1692,9 @@ works | search | Works and matching
 typed | pencil | Values you type
     : How typed values are written, cleared and approved.
     manual_value_convergence reviewer_values_clear approve_values_without_research
+letters | search | Garbled letters
+    : Check the spelling against saved research.
+    review_garbled_letters
 imports | list | Imports
     : Blank cells in tag imports.
     tag_import_blank_cells
@@ -2618,6 +2625,7 @@ REASONS: Final[Mapping[str, str]] = {
     "research_lyrics_evidence": "Sung words against lyrics; costs CPU time.",
     "lyrics_lookup": "Optional online lookup and a separately confirmed tag write.",
     "lyrics_write_lrc": "Also save reviewed synced lyrics to an .lrc file.",
+    "local_lyrics_enabled": "Copy lyrics between a song and a file beside it, offline.",
     "tag_import_blank_cells": "Choose what blank cells do to mapped tags in CSV imports.",
     "research_fingerprint_leads": "Every fingerprint match's albums reach the album rules.",
     "research_tag_match_rerun": "Tag-confirming matches researched when album rules change.",
@@ -2678,6 +2686,7 @@ REASONS: Final[Mapping[str, str]] = {
     "include_disc_when_single": "Whether single-disc albums show a disc number.",
     "artist_name_canonical_source": "Where an artist's one spelling comes from.",
     "approved_credit_spelling": "Which spelling approved artist names are written in.",
+    "fill_missing_sort_names": "Fill empty artist sort names from the approved release.",
     "featured_artist_policy": "Whether featured guests stay in the Artist tag.",
     "featured_artist_join_style": "How a featured guest is written (feat., ft.).",
     "album_artist_featured_credit": "Whether the album artist names featured guests.",

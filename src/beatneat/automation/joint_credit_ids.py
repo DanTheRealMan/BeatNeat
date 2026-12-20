@@ -1041,7 +1041,8 @@ class JointCreditIdsOperations:
     def _undo_chunk(self, operation_id: str) -> dict[str, Any]:
         from beatneat.automation.release_id_operations import ReleaseIdOperations
 
-        document = ReleaseIdOperations(self._service).undo(operation_id)
+        # Our run already walks the chunks. Restore just this receipt.
+        document = ReleaseIdOperations(self._service)._undo_chunk(operation_id)
         return {**document, "operation": UNDO_OPERATION}
 
 

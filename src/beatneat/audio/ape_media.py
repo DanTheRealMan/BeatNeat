@@ -31,7 +31,7 @@ from mutagen import MutagenError
 from mutagen.apev2 import BINARY, APEValue
 from mutagen.monkeysaudio import MonkeysAudio
 
-from beatneat.audio import tag_preservation
+from beatneat.audio import disc_titles, tag_preservation
 from beatneat.audio.classical_tags import comment_values as classical_comment_values
 from beatneat.audio.credit_values import credit_entries, credit_unchanged
 from beatneat.audio.formats import MediaBackend, StructureAudit, StructureFinding
@@ -179,6 +179,8 @@ def read_ape_compilation_flag(path: str | PathLike[str]) -> bool:
 def stage_ape_metadata_copy(source: Path, destination: Path, values: ManagedID3Values) -> Path:
     """Create a verified staged APE copy whose audio bytes are the source's."""
 
+    if values.planned_sorts is not None:
+        raise ID3WriteError("Sort names are not supported for APE.")
     require_staging_paths(source, destination)
     try:
         before = ape_audio_payload_digest(source)
@@ -193,6 +195,9 @@ def stage_ape_metadata_copy(source: Path, destination: Path, values: ManagedID3V
         audio = _load(destination)
         if audio.tags is None:
             audio.add_tags()
+        disc_titles.add_planned_title(
+            audio.tags, values.disc_title, preservation.before, kind="apev2"
+        )
         _apply_managed_values(audio.tags, values)
         classical = values.classical_tags
         if classical is not None:
@@ -211,6 +216,7 @@ def stage_ape_metadata_copy(source: Path, destination: Path, values: ManagedID3V
             require_managed_values(inspected.metadata, values, _LABEL)
         saved_tags = _load(destination).tags
         require_musicbrainz_values(saved_tags, values, _LABEL)
+        disc_titles.verify_planned_title(saved_tags, values.disc_title, kind="apev2")
         if classical is not None and any(
             _texts(saved_tags, key) != (value,)
             for key, value in classical_comment_values(classical).items()

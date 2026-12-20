@@ -205,7 +205,7 @@ def test_the_setting_is_off_by_default_and_travels_in_profiles() -> None:
     assert "genre_discogs_style_proposals" in settings_profile.V0858_PROFILE_FIELDS
     service = SettingsProfileService()
     document = service.portable_document(UserSettings(genre_discogs_style_proposals=True))
-    assert document["schema"] == "mp3-cleaner-settings-profile-v110"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v111"
     assert document["settings"]["genre_discogs_style_proposals"] is True
     preview = service.preview_document(document, UserSettings())
     assert preview.settings.genre_discogs_style_proposals is True

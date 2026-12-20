@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.service_control import Command, Instance, JobCommand, View, Work
 from beatneat.ui import job_choices
+from beatneat.ui import review_messages as words
 from beatneat.ui.fonts import register_bundled_fonts
 from beatneat.ui.layout_items import layout_widgets
 from beatneat.ui.theme import THEME_TOKENS, resolve_theme
@@ -148,6 +149,8 @@ def _details(view: View) -> tuple[str, str, str]:
     """Keep unknown ownership and unknown progress distinct from idleness."""
     observed = view.observation
     if observed is None:
+        if view.newer_library:
+            return "Stopped", words.DIALOG_NEWER_LIBRARY(), ""
         return {
             "occupied": (
                 "In use",
@@ -717,6 +720,10 @@ class TrayPanel(QWidget):
             if box := section.layout():
                 box.activate()
             measured = section.heightForWidth(width - 4)
+            if section is self.body:
+                # The scroll area keeps its minimum even with only the Start row.
+                # Allow that space so it cannot squeeze a wrapped header.
+                measured = max(measured, self.middle.minimumSizeHint().height())
             height += measured if measured > 0 else section.sizeHint().height()
         rect = panel_rect(self._anchor, area, QSize(width, height), screen.geometry())
         if self._floating:
@@ -728,7 +735,7 @@ class TrayPanel(QWidget):
         self._anchor = icon if icon.isValid() else QRect(QCursor.pos(), QSize(1, 1))
         self.clear_facts()
         current = self.menu.view
-        self.update_view(View(current.state, current.observation))
+        self.update_view(replace(current, facts=None, health=None))
         self.showNormal()
         self._fit()
         self.raise_()

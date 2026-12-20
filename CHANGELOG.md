@@ -35,6 +35,43 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.4 (2026-12-20)
+
+**You can fill missing disc titles and artist sort names, repair garbled letters and
+copy lyrics between a song and a file. Album folder names can include the edition and
+release type.** The four new tag options start off. Existing naming patterns still work.
+
+**Upgrade facts.** One migration, `0192_lyric_exports`, brings the total to 160 revisions.
+It records lyric exports for recovery and Undo. There are 603 operations and 838 settings.
+Settings profiles move to v111. Importing a profile through v110 keeps your four local choices.
+Keep the database backup from before the upgrade if you need to return to 0.9.3.
+
+- **Disc titles and sort names.** Use saved research to fill empty fields on selected songs
+  or across your library. A player can list The Alders under A and still display The Alders.
+  Check the preview for each role. During Apply, changing an artist, album or disc can remove
+  or replace a value you entered for the previous one. Adding or removing a guest
+  keeps the main artist's sort name. BeatNeat shows each change and keeps the original
+  for Undo even with **Database history only** when it removes or replaces an old value.
+- **Garbled letters.** In Review, compare a name such as “CafÃ©” with “Café”. BeatNeat offers
+  a repair when the saved research confirms the spelling. Choose the fields to fix. The
+  songs stay in Review.
+- **Local lyrics.** Copy timed lyrics to a UTF-8 `.lrc` file, or plain words to a `.txt`
+  file. You can also fill an empty lyrics tag from the matching file beside the song.
+  Existing files and lyrics stay intact. This works offline.
+- **Album folders.** Add `{edition}` or `{release_type}` to an album folder pattern. Songs
+  with the same album artist and album title still share a folder. Give two editions
+  different album titles to keep them apart.
+- **Interrupted changes.** On Windows, Fill, its Undo and letter repairs wait up to two
+  seconds for another program to release a song before checking it again.
+  Fill names a locked or read-only song and carries on when safe.
+  Continue checks the recovery folder first. History keeps Undo available for the
+  remaining parts of a batch that was only partly undone. You can undo the other songs
+  while one is open elsewhere and retry it after you close that program.
+- **Getting started.** Files that changed by themselves offers a way to add a music
+  folder. The Playlists page points to Plex setup and shows **Choose a file** for an
+  M3U import. BeatNeat explains when a library requires a newer version before opening
+  the database for writing.
+
 ## 0.9.3 (2026-12-20)
 
 **An interrupted Plex playlist change in 0.9.2 no longer blocks later changes after you

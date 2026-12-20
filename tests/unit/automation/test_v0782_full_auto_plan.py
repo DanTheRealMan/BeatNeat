@@ -378,6 +378,23 @@ def test_the_plan_reports_the_release_the_filename_and_research_still_due(
     assert plan["counts"]["provisional"] == 1
 
 
+@pytest.mark.parametrize("part", ["edition", "release_type", "year"])
+def test_full_auto_plan_explains_when_new_approvals_can_change_album_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str
+) -> None:
+    seeded, service = seed(tmp_path, "new_approval")
+    try:
+        enable(service, seeded, monkeypatch)
+        template = "{album}< ({" + part + "})>/{title}.mp3"
+        plan = service.plan_full_auto(
+            [seeded.source_path], naming_template=template, path_update_mode="standardized"
+        )
+    finally:
+        service.close()
+    warning = "Names can still change when songs are approved during the run."
+    assert (warning in plan["note"]) == (part != "year")
+
+
 def test_a_plan_refuses_like_the_preview_when_full_auto_is_off(tmp_path: Path) -> None:
     seeded, service = seed(tmp_path, "disabled")
     try:

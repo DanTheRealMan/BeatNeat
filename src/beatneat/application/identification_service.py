@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Literal, Protocol, cast
 from uuid import UUID
 
+from beatneat.application.disc_titles import refresh_researched_disc_title
+from beatneat.application.manual_research import is_manual_research
 from beatneat.application.metadata_comparison import review_values_differ, with_file_spelling
 from beatneat.application.proposal_quality import (
     assess_filename_proposal,
@@ -69,6 +71,7 @@ from beatneat.domain.identification import (
     EvidenceItem,
     carries_exact_values,
 )
+from beatneat.domain.release_identity import canonical_uuid
 from beatneat.domain.review_dates import (
     manual_review_date,
     release_date_evidence_values,
@@ -84,7 +87,7 @@ from beatneat.providers.http import (
     ProviderResponseError,
     provider_http_error_summary,
 )
-from beatneat.providers.musicbrainz import MusicBrainzRecording, MusicBrainzRelease
+from beatneat.providers.musicbrainz import MusicBrainzRecording, MusicBrainzRelease, SortNamePage
 
 
 class AcoustIdProvider(Protocol):
@@ -727,6 +730,14 @@ class IdentificationService:
             official_dates=official_dates,
             witnesses=self._cached_fingerprint_recordings(acoustid_lookup, recordings),
         )
+        sort_page = None
+        if is_manual_research():
+            refresh_researched_disc_title(
+                self._musicbrainz, proposals, is_cancelled=cancellation_requested
+            )
+            sort_page = _researched_sort_page(
+                self._musicbrainz, proposals, is_cancelled=cancellation_requested
+            )
         filename_conflict = (
             bool(explicit_filename_identity(inventory.path))
             and bool(recordings)
@@ -803,6 +814,7 @@ class IdentificationService:
             if stale_outcome is not None:
                 session.commit()
                 return stale_outcome
+            _save_sort_page(work, run.id, sort_page)
             review = IdentificationReviewRepository(session)
             review.replace_candidates(
                 path,
@@ -1341,6 +1353,55 @@ def _research_date_evidence(proposal: CandidateProposal | CandidateRecord) -> tu
     return getattr(proposal, "date_evidence", ())
 
 
+def _researched_sort_page(
+    gateway: object,
+    proposals: tuple[CandidateProposal, ...],
+    *,
+    is_cancelled: Callable[[], bool] | None,
+) -> SortNamePage | None:
+    """Optional enrichment follows the ranking. Do not reopen all the recordings compared."""
+    refresh = getattr(gateway, "refresh_sort_name_page", None)
+    if not proposals or not callable(refresh):
+        return None
+    lead = proposals[0]
+    recording_id = canonical_uuid(lead.provider_recording_id)
+    release_id = canonical_uuid(lead.provider_release_id)
+    if not recording_id or not release_id:
+        return None
+    try:
+        page = refresh(recording_id, release_id, is_cancelled=is_cancelled)
+    except (ProviderHttpError, ProviderResponseError, ValueError):
+        return None
+    if not isinstance(page, SortNamePage) or page.recording.recording_id != recording_id:
+        return None
+    releases = tuple(r for r in page.recording.releases if r.release_id == release_id)
+    if len(releases) != 1:
+        return None
+    return replace(page, recording=replace(page.recording, releases=releases))
+
+
+def _save_sort_page(
+    work: IdentificationWorkRepository, run_id: str, page: SortNamePage | None
+) -> None:
+    """Keep the original lookup immutable, even on a reused proposal without its own lookup."""
+    if page is None:
+        return
+    recording = page.recording
+    payload = _recording_payload(recording)
+    if page.unavailable:
+        payload["sort_lookup_unavailable"] = True
+    work.store_provider_result(
+        identification_run_id=run_id,
+        provider_lookup_job_id=None,
+        provider="musicbrainz",
+        result_kind="sort_names",
+        external_id=recording.recording_id,
+        payload=payload,
+        from_cache=recording.from_cache,
+        retrieved_at=recording.retrieved_at,
+    )
+
+
 def _recording_payload(recording: MusicBrainzRecording) -> dict[str, object]:
     return {
         "recording_id": recording.recording_id,
@@ -1388,6 +1449,11 @@ def _recording_payload(recording: MusicBrainzRecording) -> dict[str, object]:
                 **(
                     {"artist_credit_names": list(release.artist_credit_names)}
                     if release.artist_credit_names and len(release.artist_credit_names) >= 2
+                    else {}
+                ),
+                **(
+                    {"artist_identities": release.artist_evidence()}
+                    if release.artist_identities
                     else {}
                 ),
             }

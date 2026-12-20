@@ -5,6 +5,32 @@
 The Review queue, candidates and dossiers, approvals, durable reviewer decisions, mood
 confirmations, Apply and bulk Apply, renames, undo, history and recovery attention.
 
+Enable [Fill missing sort names](../user-guide/review-and-apply.md#what-apply-writes)
+with `settings.update` and `{"changes":{"fill_missing_sort_names":true}}`. It defaults to
+false. Single, bulk and album previews list each role in `sort_names`, including skipped
+fields and reasons. Without a release, a manual choice cannot supply a new sort name.
+Request `library.identify` or `library.deep_research` for the selected paths to update
+missing artist details on older pages. Only the leading proposal's recording is checked
+again. If MusicBrainz is unavailable, research still uses the saved page. Check each
+field's reason in the preview. Automatic processing and Full Auto skip this extra check.
+The manifest's `managed_values.sort_names` binds the approved MusicBrainz IDs and exact
+changes. If album cleanup removes a stale Various Artists sort, `before` and `after` show
+the replacement or a `cleared` status and null `after`. The preview shows repeated copies
+of Various Artists once. A separate personal sort that survives the cleanup prevents a
+replacement. Full Auto adds sort names only to an otherwise required tag write.
+Its preview includes `sort_names_note`.
+
+With the matching option enabled, Apply can retire an old artist's sort name or a previous
+disc's title. In `sort_names` and `disc_titles`, check `before` and `after`. A `cleared` row
+has a null `after` when no replacement is proven. The manifest binds the exact old value
+in `previous` only for these changes. Adding or removing a guest without changing the main
+artist keeps the sort name. A sort without a current artist can only be replaced with a
+proven value. The separate Fill command only adds missing fields.
+Clearing or replacing a previous value keeps the original even with **Database history only**.
+The backup count and space check include that song. For additions the usual policy applies.
+Check `backup_note` before confirming. Without a retained backup you cannot undo the write.
+HTTP, MCP and CLI use the same setting and confirmation.
+
 With [Classical work tags](../user-guide/review-and-apply.md#classical-works-and-movements)
 enabled, single and bulk manual Apply previews include eligible work, movement name and movement
 number in each manifest's `managed_values.classical_tags`. The values come from cached
@@ -112,6 +138,44 @@ path and companion plan and its backup-space requirement. Confirm the album sepa
 `source_removal_confirmation_id` too. The operation run reports the percentage and estimated
 time left. Apply uses one album as its transaction boundary and keeps the group's verified
 backups. Pass the receipt's `operation_id` to `review.bulk_undo` to restore the batch.
+
+## Offline lyrics
+
+Enable `local_lyrics_enabled` and configure a recovery folder. One request selects one scanned
+song by `inventory_id` and exact `path`. No provider or caller-supplied lyrics are involved.
+
+| Terminal operation after `automation call` | MCP tool | HTTP POST under `/v1/library/lyrics/local/` |
+|---|---|---|
+| `library.lyrics.local.preview` | `library_lyrics_local_preview` | `preview` |
+| `library.lyrics.local.execute` | `library_lyrics_local_execute` | `execute` |
+| `library.lyrics.local.exports` | `library_lyrics_local_exports` | `exports` |
+| `library.lyrics.local.undo` | `library_lyrics_local_undo` | `undo` |
+| `library.lyrics.local.interrupted` | `library_lyrics_local_interrupted` | `interrupted` |
+| `library.lyrics.local.keep` | `library_lyrics_local_keep` | `keep` |
+
+1. For `direction: import`, include the exact sibling `lyric_file` with a matching stem. The
+   preview compares its UTF-8 text with `existing_lyrics`. Only an empty tag qualifies.
+   For `direction: export`, omit the file. If the status is `choose`, show the languages,
+   descriptions and samples. Repeat the preview with the chosen one-based `number`.
+   Export checks for stable file numbers before offering a confirmation and again on execution.
+2. Show the complete lyrics, both paths and backup size. An occupied destination, changed
+   source or unsupported format cannot authorize a copy. Only a ready preview with one write
+   can be confirmed. After approval, pass just `direction` and `confirmation_id` to execute.
+3. Keep `operation_id` and `undo_operation`. An import uses `review.undo`. For an export
+   the local Undo checks the exact file and its backup. To find an export again, give
+   `exports` the song's current `inventory_id` and `path`. Undo still works with copying off.
+   A verified earlier location in `former_files` is for display only.
+4. For unresolved copies, show each file from `interrupted`. After the user chooses to keep
+   the file and close the entry, call `keep` with the exact `operation_id`, `event_index` and
+   `confirm` set to true. This closes just the entry. No files change and there is no Undo.
+
+Before undoing a Rename, call `library.rename.undo.preview` with its `operation_id`.
+Show `lyrics_notes` alongside the returning paths. Undo checks the files again.
+If an interrupted export Undo needs review or was closed with `keep`, the notes name
+the file left behind. The song can still return to its earlier name.
+
+See [Copy local lyrics](../user-guide/review-and-apply.md#copy-local-lyrics) for the formats
+and the effect of Rename.
 
 ## Reviewed lyrics
 

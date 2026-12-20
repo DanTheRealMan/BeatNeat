@@ -94,8 +94,9 @@ DETAILS: dict[str, SettingDetails] = {
                 "A custom template",
                 "Custom template makes the field editable and keeps your text while you "
                 "compare patterns. It takes these parts: `{album_artist}`, `{album}`, `{year}`, "
-                "`{artist}`, `{title}`, `{disc_track}`, `{track}`, `{disc}`, `{genre}` and "
-                "`{first_letter}`. The buttons under Parts of a pattern add them. The pattern "
+                "`{artist}`, `{title}`, `{disc_track}`, `{track}`, `{disc}`, `{genre}`, "
+                "`{first_letter}`, `{edition}` and `{release_type}`. The buttons under Parts of "
+                "a pattern add them. The pattern "
                 'starts in the Library folder, has no empty, "." or ".." folder, and ends in '
                 "`.mp3`, which stands for each file's own extension. Desktop, terminal, HTTP API "
                 "and MCP refuse to save a pattern that does not work and say what is wrong.",
@@ -104,9 +105,19 @@ DETAILS: dict[str, SettingDetails] = {
                 "Text between < and >",
                 "It is left out when a part in it has no value. `{album}< ({year})>` gives "
                 "`Coastlines (1987)`, and `Coastlines` without a year. `{year}`, `{genre}`, "
-                "`{track}` and `{disc}` can be missing, so they must stand between the two signs. "
+                "`{edition}`, `{release_type}`, `{track}` and `{disc}` can be missing, so they "
+                "must stand between the two signs. "
                 "`{track}` and `{disc}` belong in the file name: in a folder they would split an "
                 "album.",
+            ),
+            level(
+                "Edition and release type in folders",
+                "The release you approved in Review may differ from your disc. "
+                "`{album}< ({edition})>< [{release_type}]>` can give `North Pier (2012 remaster) "
+                "[Live]`. Each part needs agreement from three quarters of the known values. "
+                "An approved release without a comment counts as no edition. Comments over 40 "
+                "characters are omitted. The type is in English. To keep two versions in "
+                "separate folders, give them different album titles.",
             ),
             level(
                 "The year, the genre and the first letter",
@@ -126,8 +137,8 @@ DETAILS: dict[str, SettingDetails] = {
                 "it, also when its year changes later, and new songs join it. To give the album "
                 "its year, select all its songs in the Library, right-click and choose Rename. "
                 "Rename moves up to 256 songs at once, so a larger album keeps its folder. Disc "
-                "folders such as CD1 stay. A template without the parts that 0.9.2 added names "
-                "each song by itself, as before.",
+                "folders such as CD1 stay. The same rules apply to the edition and release type. "
+                "The default pattern still names each song by itself.",
             ),
             level(
                 "Another template later",

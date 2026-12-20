@@ -68,6 +68,7 @@ def _insert(
     status: str = "running",
     progress: dict[str, object] | None = None,
     owner: str | None = None,
+    arguments: dict[str, object] | None = None,
     pid: int | None = None,
     **after: object,
 ) -> str:
@@ -80,7 +81,7 @@ def _insert(
             lane=None,
             status="running" if status not in {"queued", "running"} else status,
             transport=transport,
-            arguments={"paths": ["C:/private-fixture/a.mp3"]},
+            arguments=arguments or {"paths": ["C:/private-fixture/a.mp3"]},
             items=(),
             owner=owner,
             owner_process_id=pid,
@@ -94,6 +95,34 @@ def _insert(
                 fields.setdefault("finished_at", datetime.now(UTC).isoformat())
             repository.update(run_id, **fields)
     return run_id
+
+
+def test_home_names_a_confirmed_fill_and_keeps_ordinary_tag_edits_separate(tmp_path: Path) -> None:
+    database, factory = _database(tmp_path)
+    expected = {}
+    for index, hint in enumerate((True, "true", 1, False)):
+        run = _insert(
+            factory,
+            "library.tags.batch.apply",
+            transport="http",
+            status="running" if index % 2 else "paused",
+            arguments={"_release_fill": hint, "confirmation_id": "private"},
+        )
+        expected[run] = (
+            "Filling disc titles and sort names" if hint is True else "Writing a tag edit"
+        )
+    completed = _insert(
+        factory,
+        "library.tags.batch.apply",
+        transport="http",
+        status="completed",
+        arguments={"_release_fill": True, "confirmation_id": "private"},
+    )
+    runtime = read_home_runtime(factory, UserSettings(), database)  # type: ignore[arg-type]
+    assert {card.run_id: card.name for card in runtime.runs} == expected
+    (card,) = runtime.done_today
+    assert card.run_id == completed and card.name == "Disc titles and sort names filled"
+    assert card.unit == "songs" and card.writes
 
 
 def test_home_lists_paused_runs_of_any_kind_and_recent_interrupted_ones(tmp_path: Path) -> None:

@@ -61,7 +61,12 @@ def test_template_parts_and_unknown_input_are_data(language: str) -> None:
             wrong = _refusal("{" + part.name + "!r}.mp3")
             assert part.field in naming_error_text(str(wrong)) != str(wrong)
             if part.optional:
-                missing = _refusal(f"{part.field} - {{title}}.mp3")
+                if part.name in {"edition", "release_type"}:
+                    misplaced = _refusal(f"{part.insert} - {{title}}.mp3")
+                    assert part.field in naming_error_text(str(misplaced)) != str(misplaced)
+                    missing = _refusal(f"{{album}} {part.field}/{{title}}.mp3")
+                else:
+                    missing = _refusal(f"{part.field} - {{title}}.mp3")
                 assert part.insert in naming_error_text(str(missing)) != str(missing)
             if part.file_name_only or part.name == "disc_track":
                 misplaced = _refusal(f"<{part.field}>/{{title}}.mp3")

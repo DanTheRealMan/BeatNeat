@@ -98,7 +98,7 @@ from beatneat.db.activity_repository import (
 )
 from beatneat.db.album_cover_groups import AlbumCoverGroups
 from beatneat.db.artist_name_repository import ArtistNameEventStore
-from beatneat.db.bulk_write_runs import BulkWriteRuns
+from beatneat.db.bulk_write_runs import BulkWriteRuns, FillGroup
 from beatneat.db.file_transaction_repository import TAG_BEFORE_STATE_KEY
 from beatneat.db.home_overview_repository import (
     MAX_JOURNAL_HEADS,
@@ -182,7 +182,9 @@ _TRIM_CACHE: Final[WeakKeyDictionary[Any, dict[str, tuple[int, ActivityEntry | s
 MAX_HEAD_LIMIT: Final = MAX_JOURNAL_HEADS
 
 # The decision providers that name a tool (their writes are the tool's), and each tool's name.
+LETTER_REPAIR: Final = "review.letters"
 TOOL_SOURCES: Final[dict[str, str]] = {
+    LETTER_REPAIR: "Review",
     ARTIST_NAMES_PROVIDER: "Artist names tool",
     CREDITS_PROVIDER: "Credits tool",
     RELEASE_IDS_PROVIDER: "Release IDs tool",
@@ -199,6 +201,7 @@ SETTLEMENT_PREVIEW: Final = "history.sidecar_settlement.preview"
 SETTLEMENT_EXECUTE: Final = "history.sidecar_settlement.execute"
 SETTLEMENT_UNDO: Final = "history.sidecar_settlement.undo"
 TOOL_UNDO_OPERATIONS: Final[dict[str, str]] = {
+    LETTER_REPAIR: "library.tags.undo",
     "sidecar_settlement": SETTLEMENT_UNDO,
     ARTIST_NAMES_PROVIDER: "library.artist_names.unify.undo",
     CREDITS_PROVIDER: "library.credits.repair.undo",
@@ -263,6 +266,7 @@ _MANUAL_MP3_TITLES: Final[dict[str, tuple[str, str, str]]] = {
     ),
 }
 _TOOL_TITLES: Final[dict[str, tuple[str, str]]] = {
+    LETTER_REPAIR: ("Garbled letters repaired", "Garbled letter repair undone"),
     # source -> (Apply title verb phrase, Undo title verb phrase); {n} is the counted noun.
     ARTIST_NAMES_PROVIDER: ("Unified artist names in {n}", "Restored artist names in {n}"),
     CREDITS_PROVIDER: ("Repaired credits in {n}", "Restored credits in {n}"),
@@ -318,6 +322,7 @@ class WriteDescription:
     unified_artist: str | None
     already_back: int = 0
     group_unavailable: bool = False
+    release_fill: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1628,6 +1633,8 @@ class _Collected:
     before_undos: int = 0
     # 0.8.23: each chunk transaction of a bulk tool's chunked run -> its run.
     chunk_runs: dict[str, str] = field(default_factory=dict)
+    fill_groups: dict[str, FillGroup] = field(default_factory=dict)
+    clipped_runs: dict[str, _RunCounts] = field(default_factory=dict)
     # Batches whose members' facts are read (``complete``: titles too, for a search or a
     # detail) or whose members' paths are (``pathed``: enough for moved counts and folders).
     complete: set[str] = field(default_factory=set)
@@ -1710,7 +1717,7 @@ def _collect(
         # A single-file write's facts come with its head (the same row).
         facts: dict[str, FileWriteFacts] = {
             head.operation_id: FileWriteFacts(
-                head.operation_id, head.source, head.target, *head.written
+                head.operation_id, head.source, head.target, *head.written, head.letter_repair
             )
             for head in heads
             if head.journal == "file" and head.written is not None
@@ -1784,8 +1791,17 @@ def _collect(
             targets = overview.undo_targets()
             laps.lap("undo_targets")
     sources = _Sources(facts, decisions)
+    chunk_runs, fill_groups, clipped_runs = _chunk_runs(session_factory, heads)
+    # Adjacent edits may belong to separate confirmations. Keep each Fill together
+    # and apart from ordinary edits before recent_changes folds nearby tag writes.
+    # A Tag editor chunk can be one song. Keep its own receipt until we group the run.
+    batches = {op: run if run in fill_groups else op for op, run in chunk_runs.items()}
     changes = recent_changes(
-        heads, members, limit=10 * MAX_HEAD_LIMIT, source_of=sources.of, stopped=stopped
+        heads,
+        members,
+        limit=10 * MAX_HEAD_LIMIT,
+        source_of=sources.of,
+        stopped={**stopped, **batches},
     )
     review_groups = _review_groups(changes, stopped)
     laps.lap("group_changes", changes=len(changes))
@@ -1844,7 +1860,9 @@ def _collect(
         others=(*decision_rows, *scan_rows, *workflow, *tool_rows),
         runs=tuple(full_auto_runs),
         older_activity=older_heads or older_decisions or older_scans or older_workflow,
-        chunk_runs=_chunk_runs(session_factory, changes),
+        chunk_runs=chunk_runs,
+        fill_groups=fill_groups,
+        clipped_runs=clipped_runs,
     )
 
 
@@ -2093,7 +2111,9 @@ def _build(
         )
     entries.extend(collected.others)
     folded, absorbed = _fold_full_auto_runs(entries, collected.runs)
-    folded = _fold_chunk_runs(folded, collected.chunk_runs)
+    folded = _fold_chunk_runs(
+        folded, collected.chunk_runs, collected.fill_groups, collected.clipped_runs
+    )
     folded.sort(key=lambda entry: entry.at, reverse=True)
     return folded, absorbed, unresolved
 
@@ -2340,6 +2360,8 @@ class _Sources:
         decision = self.decisions.get(fact.decision_id) if fact and fact.decision_id else None
         if decision is None:
             return "review"
+        if fact and fact.letter_repair and decision.provider == TAG_EDITOR_WRITE_PROVIDER:
+            return LETTER_REPAIR
         if decision.provider in TOOL_SOURCES:
             return str(decision.provider)
         if decision.origin == "full_auto":
@@ -2664,7 +2686,10 @@ CHANGE_FIELDS: Final[tuple[tuple[str, str], ...]] = (
     ("title", "Title"),
     ("artist", "Artist"),
     ("album", "Album"),
+    ("artist_sort", "Artist sort"),
+    ("album_artist_sort", "Album artist sort"),
     ("album_artist", "Album artist"),
+    ("disc_title", "Disc title"),
     ("date", "Date"),
     ("genre", "Genre"),
     ("composer", "Composer"),
@@ -2708,16 +2733,66 @@ def field_changes(payload_document: str) -> tuple[FieldChange, ...]:
     managed = manifest.get("managed_values")
     if not isinstance(state, dict) or not isinstance(managed, dict):
         return ()
+    if managed.get("letter_run_id"):
+        patch = managed.get("tag_patch")
+        if not isinstance(patch, dict):
+            return ()
+        # Other managed values describe the file. Only the chosen names were written.
+        managed = {
+            field: values[0]
+            for field, values in patch.items()
+            if isinstance(values, list) and len(values) == 1 and isinstance(values[0], str)
+        }
     items = state.get("items")
     if not isinstance(items, list):
         return ()
+    sorts = managed.get("sort_names")
+    if isinstance(sorts, dict) and sorts.get("status") == "ready":
+        additions = sorts.get("values")
+        if isinstance(additions, dict):
+            for role in ("artist_sort", "album_artist_sort"):
+                if isinstance(additions.get(role), str):
+                    managed[role] = additions[role]
     complete = not state.get("omitted")
     before: dict[str, str | None] = {}
     for item in items:
         if isinstance(item, list) and len(item) >= 3 and isinstance(item[2], str):
-            before.setdefault(item[2], _before_text(item[1]))
+            name = "album_artist_sort" if item[2] == "album_frames:album_artist_sort" else item[2]
+            before.setdefault(name, _before_text(item[1]))
+    if isinstance(sorts, dict) and isinstance(previous := sorts.get("previous"), dict):
+        for role in ("artist_sort", "album_artist_sort"):
+            if isinstance(previous.get(role), str):
+                before[role] = previous[role]
+                managed.setdefault(role, None)
+    # A skipped addition in the manifest is never a clearing of a person's title.
+    if "disc_title" in managed:
+        disc = managed.pop("disc_title")
+        if isinstance(disc, dict) and isinstance(disc.get("previous"), str):
+            before["disc_title"] = disc["previous"]
+            managed["disc_title"] = None
+        if isinstance(disc, dict) and disc.get("status") == "ready":
+            title = disc.get("title")
+            if isinstance(title, str) and title.strip():
+                managed["disc_title"] = title
+    fields: tuple[tuple[str, str], ...] = CHANGE_FIELDS
+    patch = managed.get("tag_patch")
+    if isinstance(patch, dict) and "release_fill" in patch:
+        # This manifest's ordinary managed values only label the receipt. In particular,
+        # no placeholder for the album or artist is a request to remove it from the song.
+        from beatneat.domain.tag_editor import TagPatch
+
+        try:
+            fill = TagPatch.from_document(patch)
+        except ValueError:
+            return ()
+        managed = {key: value[0] for key, value in fill.fields}
+        fields = (
+            ("disc_title", "Disc title"),
+            ("artist_sort", "Artist sort"),
+            ("album_artist_sort", "Album artist sort"),
+        )
     changes: list[FieldChange] = []
-    for field_name, label in CHANGE_FIELDS:
+    for field_name, label in fields:
         if field_name not in managed:
             continue
         after = _written_text(managed, field_name)
@@ -3438,20 +3513,57 @@ def _activity_name(message: str, default: str) -> str:
     return default
 
 
+@dataclass(frozen=True, slots=True)
+class _RunCounts:
+    files: int
+    restored: int
+    chunks: int
+
+    @property
+    def partial(self) -> bool:
+        return 0 < self.restored < self.files
+
+    def detail(self, text: str) -> str:
+        if not self.partial:
+            return text
+        return f"{text} · partly undone · {self.restored:,} of {self.files:,} files restored"
+
+
 def _chunk_runs(
-    session_factory: sessionmaker[Session], changes: Sequence[RecentChange]
-) -> dict[str, str]:
+    session_factory: sessionmaker[Session], heads: Sequence[JournalHead]
+) -> tuple[dict[str, str], dict[str, FillGroup], dict[str, _RunCounts]]:
     """0.8.23: the chunk transactions among these changes and their runs."""
 
-    ids = [operation for change in changes for operation in change.operation_ids[:1]]
+    ids = [head.operation_id for head in heads if head.journal in {"file", "bulk"}]
+    runs = BulkWriteRuns(session_factory)
     try:
-        return BulkWriteRuns(session_factory).chunk_groups(ids)
+        groups = runs.chunk_groups(ids)
     except Exception:  # a database without the table (older schema): no grouping
-        return {}
+        return {}, {}, {}
+    if not groups:
+        return {}, {}, {}
+    fills = runs.fill_groups(set(groups.values()))
+    # Any Undo of a visible chunk is newer and in the same journal. Only runs that
+    # extend beyond the read window need another look at the journals.
+    visible = Counter(run for run in groups.values() if run not in fills)
+    clipped = {}
+    for run, count in runs.chunk_counts(set(visible)).items():
+        if visible[run] < count:
+            chunks = runs.chunks(run)
+            undone = runs.undone_chunks(run)
+            clipped[run] = _RunCounts(
+                sum(chunk.file_count for chunk in chunks),
+                sum(chunk.file_count for chunk in chunks if chunk.chunk_operation_id in undone),
+                len(chunks),
+            )
+    return groups, fills, clipped
 
 
 def _fold_chunk_runs(
-    entries: list[ActivityEntry], chunk_runs: Mapping[str, str]
+    entries: list[ActivityEntry],
+    chunk_runs: Mapping[str, str],
+    fill_groups: Mapping[str, FillGroup] | None = None,
+    clipped_runs: Mapping[str, _RunCounts] | None = None,
 ) -> list[ActivityEntry]:
     """A bulk tool's chunked run is one row (0.8.23): its Undo is the tool's run Undo
     (every chunk, newest first); each chunk keeps its own Undo in the row's details."""
@@ -3470,24 +3582,85 @@ def _fold_chunk_runs(
     for run, members in groups.items():
         members.sort(key=lambda entry: entry.at)
         newest = members[-1]
+        if fill_groups and (fill := fill_groups.get(run)):
+            # One Undo for all of this confirmation. Its individual receipts
+            # remain internal and are never offered as separate bulk Undos.
+            complete = fill.undone == fill.count
+            can_undo = fill.retained and not complete
+            counts = _RunCounts(fill.count, fill.undone, fill.count)
+            rest.append(
+                replace(
+                    newest,
+                    key=f"chunkrun:{run}",
+                    title=f"Filled missing release fields in {plural(fill.count, 'file')}",
+                    detail=counts.detail("Fill missing disc titles and sort names"),
+                    description=WriteDescription(
+                        0,
+                        None,
+                        already_back=fill.undone if counts.partial else 0,
+                        release_fill=True,
+                    ),
+                    count=fill.count,
+                    outcome="undone" if complete else "done",
+                    first_at=min(entry.first_at for entry in members),
+                    operation_ids=tuple(
+                        operation
+                        for entry in reversed(members)
+                        for operation in entry.operation_ids
+                    ),
+                    search_text=" ".join(entry.search_text for entry in members),
+                    undo_operation=TOOL_UNDO_OPERATIONS[TAG_EDITOR_WRITE_PROVIDER]
+                    if can_undo
+                    else None,
+                    undo_operation_id=newest.operation_ids[0] if can_undo else None,
+                )
+            )
+            continue
         written = [entry for entry in members if entry.change is None or not entry.change.is_undo]
-        total = sum(entry.count for entry in written) or newest.count
         chunks = tuple(
             ActivityChunk(
                 operation_id=entry.operation_ids[0],
                 count=entry.count,
+                undo_operation="review.undo" if entry.journal == "file" else "review.bulk_undo",
                 undone=bool(entry.change is not None and entry.change.undone),
             )
             for entry in written
         )
-        title = _CHUNK_COUNT.sub(plural(total, "file"), newest.title, count=1)
+        counts = (clipped_runs or {}).get(run) or _RunCounts(
+            sum(chunk.count for chunk in chunks) or newest.count,
+            sum(chunk.count for chunk in chunks if chunk.undone),
+            len(chunks),
+        )
+        complete = counts.restored == counts.files
+        title = _CHUNK_COUNT.sub(plural(counts.files, "file"), newest.title, count=1)
+        detail = newest.detail
+        description = newest.description
+        undo_operation, undo_id = newest.undo_operation, newest.undo_operation_id
+        if newest.source == TAG_EDITOR_WRITE_PROVIDER:
+            detail = f"Tag editor · {plural(counts.files, 'file')} tagged · files verified"
+        if counts.partial:
+            # These tools can undo a run by any chunk's ID, even one already restored.
+            if newest.source in {TAG_EDITOR_WRITE_PROVIDER, CREDITS_PROVIDER, RELEASE_IDS_PROVIDER}:
+                undo_operation = TOOL_UNDO_OPERATIONS[newest.source]
+                undo_id = newest.operation_ids[0]
+            detail = counts.detail(detail.removesuffix(" · undone later"))
+            if isinstance(description, WriteDescription):
+                description = replace(description, already_back=counts.restored)
+        if complete:
+            undo_operation = undo_id = None
+            if "undone later" not in detail:
+                detail += " · undone later"
         rest.append(
             replace(
                 newest,
                 key=f"chunkrun:{run}",
                 title=title,
-                detail=f"{newest.detail} · in {plural(len(chunks), 'chunk')}",
-                count=total,
+                detail=f"{detail} · in {plural(counts.chunks, 'chunk')}",
+                description=description,
+                count=counts.files,
+                outcome="undone" if complete else "done",
+                undo_operation=undo_operation,
+                undo_operation_id=undo_id,
                 at=max(entry.at for entry in members),
                 first_at=min(entry.first_at for entry in members),
                 operation_ids=tuple(
@@ -4373,6 +4546,7 @@ __all__ = [
     "HOME_ACTIVITY_LIMIT",
     "HOME_ACTIVITY_PARTS",
     "HOME_HEAD_LIMIT",
+    "LETTER_REPAIR",
     "LEVELING_UNDO_OPERATION",
     "MAX_ACTIVITY_LIMIT",
     "SETTLEMENT_EXECUTE",

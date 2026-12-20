@@ -22,6 +22,7 @@ from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import QComboBox, QFormLayout, QLineEdit, QSpinBox, QWidget
 
 from beatneat.config import CONFIDENCE_REFIT_MINIMUM_FLOOR, UserSettings
+from beatneat.ui import review_messages as words
 from beatneat.ui.album_choice_settings import _Row
 from beatneat.ui.recognition_settings import (
     INVOICE_FIELD,
@@ -291,6 +292,10 @@ class HardTrackSettingsGroup:
         self.refit_minimum.setObjectName("confidenceRefitMinimumExamplesSpinBox")
         self.refit_minimum.setAccessibleName("Confidence refit minimum examples")
         set_search_terms(self.refit_minimum, "fit", "refit", "confidence", "minimum", "examples")
+        self.local_lyrics = WrappingCheckBox(words.LOCAL_LYRICS_SETTING())
+        self.local_lyrics.setObjectName("localLyricsEnabledCheckBox")
+        self.local_lyrics.setAccessibleName(words.LOCAL_LYRICS_SETTING())
+        set_search_terms(self.local_lyrics, "lyrics", "LRC", "TXT", "offline", "import", "export")
         self.lyrics_sidecar = WrappingCheckBox("Save reviewed synced lyrics beside the track")
         self.lyrics_sidecar.setObjectName("lyricsWriteLrcCheckBox")
         set_search_terms(self.lyrics_sidecar, "lyrics", "LRC", "synced", "sidecar")
@@ -335,6 +340,7 @@ class HardTrackSettingsGroup:
                 form.addRow("Confidence refit minimum examples", self.refit_minimum)
             if row.field == "lyrics_lookup":
                 form.addRow("Synced lyrics file", self.lyrics_sidecar)
+                form.addRow(words.LOCAL_LYRICS_TITLE(), self.local_lyrics)
 
     def set_values(self, settings: UserSettings) -> None:
         for field, control in self.controls.items():
@@ -353,6 +359,7 @@ class HardTrackSettingsGroup:
         self.report_minimum.setValue(settings.accuracy_report_min_decisions)
         self.refit_minimum.setValue(settings.confidence_refit_min_examples)
         self.lyrics_sidecar.setChecked(settings.lyrics_write_lrc)
+        self.local_lyrics.setChecked(settings.local_lyrics_enabled)
 
     def values(self) -> dict[str, Any]:
         """The UserSettings fields these controls own."""
@@ -373,6 +380,7 @@ class HardTrackSettingsGroup:
             "accuracy_report_min_decisions": self.report_minimum.value(),
             "confidence_refit_min_examples": self.refit_minimum.value(),
             "lyrics_write_lrc": self.lyrics_sidecar.isChecked(),
+            "local_lyrics_enabled": self.local_lyrics.isChecked(),
         }
 
     def field_widgets(self) -> dict[str, QWidget]:
@@ -387,6 +395,7 @@ class HardTrackSettingsGroup:
             "accuracy_report_min_decisions": self.report_minimum,
             "confidence_refit_min_examples": self.refit_minimum,
             "lyrics_write_lrc": self.lyrics_sidecar,
+            "local_lyrics_enabled": self.local_lyrics,
         }
 
 

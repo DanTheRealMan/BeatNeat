@@ -87,6 +87,7 @@ from beatneat.application.bulk_metadata_mutation import (
 )
 from beatneat.application.classical_work_tags import plan_classical_work_tags
 from beatneat.application.companion_creation import CompanionCreationService
+from beatneat.application.disc_titles import apply_disc_title_plan
 from beatneat.application.field_policies import manifest_refusal
 from beatneat.application.file_projection import FileProjectionService
 from beatneat.application.folder_rest import COMES_BACK, moved_along_line
@@ -166,6 +167,7 @@ from beatneat.application.saved_covers import (
     seal_confirmed_covers,
     stored_payload,
 )
+from beatneat.application.sort_names import plan_sort_names
 from beatneat.application.stopped_review_apply import (
     pending_plex_projection,
     projected_kept_receipts,
@@ -250,6 +252,7 @@ from beatneat.ui.background_workers import (
     ScanCancellationToken,
 )
 from beatneat.ui.desktop_writer import WriteRefused, refusing_lease, review_status_words
+from beatneat.ui.disc_titles import changes_disc_title, disc_title_details, disc_title_summary
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.join_status import display_status, left_out
 from beatneat.ui.navidrome_moves import NavidromeMoves
@@ -284,6 +287,9 @@ from beatneat.ui.review_items import (
     mixed_backup_note,
     other_files_text,
     review_values_differ,
+    sort_name_details,
+    sort_name_summary,
+    tag_backup_warnings,
     track_label,
 )
 from beatneat.ui.review_progress import (
@@ -1782,6 +1788,31 @@ class ReviewApplyController(JobController):
             written_artist=effective_artist,
             album_kept=album_locked,
         )
+        # 0.7.95 (ruling cl): as the automation service writes it.
+        album_frames = plan_album_frames(
+            self._window._user_settings.album_write_original_frames,
+            album_written=not album_locked,
+            date=(None if "date" in cleared else written_date),
+            album_artist=effective_album_artist,
+            suffix=path.suffix,
+            date_cleared="date" in cleared,
+            without_date=self._window._user_settings.album_frames_without_date,
+        )
+        sort_names = None
+        if self._window._user_settings.fill_missing_sort_names:
+            with self._window._session_factory() as session:
+                sort_names = plan_sort_names(
+                    session,
+                    candidate_id,
+                    source,
+                    artist=effective_artist,
+                    album_artist=effective_album_artist,
+                    album=effective_album,
+                    musicbrainz=release_identity.tags,
+                    context=release_identity.context,
+                    album_kept=album_locked,
+                    album_frames=album_frames,
+                )
         collision_safe = build_collision_safe_mutation_manifest(
             decision_id=approved_decision.id,
             source=identity,
@@ -1800,17 +1831,19 @@ class ReviewApplyController(JobController):
                 producer=approved_decision.proposed_producer,
                 publisher=approved_decision.proposed_publisher,
                 musicbrainz=release_identity.tags,
-                classical_tags=classical_tags,
-                # 0.7.95 (ruling cl): as the automation service writes it.
-                album_frames=plan_album_frames(
-                    self._window._user_settings.album_write_original_frames,
-                    album_written=not album_locked,
-                    date=(None if "date" in cleared else written_date),
-                    album_artist=effective_album_artist,
-                    suffix=path.suffix,
-                    date_cleared="date" in cleared,
-                    without_date=self._window._user_settings.album_frames_without_date,
+                disc_title=apply_disc_title_plan(
+                    self._window._session_factory,
+                    self._window._user_settings,
+                    approved_decision,
+                    source,
+                    disc=None if "disc" in cleared else disc_number,
+                    track=None if "track" in cleared else track_number,
+                    album=effective_album,
+                    album_locked=album_locked,
                 ),
+                classical_tags=classical_tags,
+                sort_names=sort_names,
+                album_frames=album_frames,
                 cleared=cleared,
                 # 0.8.61: as the automation service writes it (wav_riff_info_tags).
                 **wav_info_choices(source, self._window._user_settings),
@@ -2059,7 +2092,9 @@ class ReviewApplyController(JobController):
                     or self._window._artwork_mutation_thread is not None
                 )
                 and self._window._user_settings.apply_changes_immediately
+                and not self._window._user_settings.fill_missing_disc_titles
                 and not self._window._user_settings.classical_work_tags
+                and not self._window._user_settings.fill_missing_sort_names
                 and len(selected) == 1
             ):
                 row = selected[0].row()
@@ -2584,6 +2619,14 @@ class ReviewApplyController(JobController):
         problems = tuple(
             text
             for text in (
+                *tag_backup_warnings(
+                    (manifest,),
+                    retain_backup,
+                    show_backup_size=(
+                        manifest.managed_values.disc_title is not None
+                        or manifest.managed_values.sort_names is not None
+                    ),
+                ),
                 *warning_lines(history),
                 *self._move_note(preflight),
                 navidrome_apply_warning(
@@ -2633,7 +2676,9 @@ class ReviewApplyController(JobController):
         asks = bool(
             requires_review_backup(manifest)
             or problems_needing_choice(preflight.playlist_problems)
+            or changes_disc_title(manifest)
             or manifest.managed_values.classical_tags is not None
+            or manifest.managed_values.changes_sorts
             or repairs is not None
             or bool(preflight.unread_moves)
             or preflight.reduced_group
@@ -2654,8 +2699,14 @@ class ReviewApplyController(JobController):
                     renames=int(path_change_kind == "rename"),
                     moves=int(path_change_kind == "move"),
                     retain_backup=retain_backup,
+                    show_backup_size=(
+                        manifest.managed_values.disc_title is not None
+                        or manifest.managed_values.sort_names is not None
+                    ),
                     cover_paths=(manifest.source.path,) if cover_detail is not None else (),
                 )
+                + disc_title_summary((manifest,))
+                + sort_name_summary((manifest,))
                 + repair_sentence((repairs,)),
                 scope=str(manifest.source.path),
                 rows=rows,
@@ -3615,8 +3666,19 @@ class ReviewApplyController(JobController):
             self._window._user_settings.media_server_navidrome,
             (member.manifest for member in removals),
         )
+        manifests = tuple(member.manifest for member in plan.members)
         history = review_history(self._window._user_settings, preflight)
+        manifests = tuple(member.manifest for member in plan.members)
         problems = (
+            *tag_backup_warnings(
+                manifests,
+                retain_backup,
+                show_backup_size=any(
+                    m.managed_values.disc_title is not None
+                    or m.managed_values.sort_names is not None
+                    for m in manifests
+                ),
+            ),
             *warning_lines(history),
             *self._move_note(preflight),
             *((navidrome_warning,) if navidrome_warning else ()),
@@ -3645,7 +3707,6 @@ class ReviewApplyController(JobController):
             ),
         )
         count = len(plan.members)
-        manifests = tuple(member.manifest for member in plan.members)
         kept = apply_backup_count(manifests, retain_backup)
         title = change_count_title(count)
         # 0.8.5: one confirmation for the whole batch, tags and paths in one table (the
@@ -3660,8 +3721,11 @@ class ReviewApplyController(JobController):
             or any(member.manifest.managed_values.cleared for member in plan.members)
             or problems_needing_choice(preflight.playlist_problems)
             or any(
-                member.manifest.managed_values.classical_tags is not None for member in plan.members
+                changes_disc_title(member.manifest)
+                or member.manifest.managed_values.classical_tags is not None
+                for member in plan.members
             )
+            or any(member.manifest.managed_values.changes_sorts for member in plan.members)
             or bool(repair_plans)
             or bool(preflight.unread_moves)
             or preflight.reduced_group
@@ -3682,8 +3746,15 @@ class ReviewApplyController(JobController):
                     renames=len(renames) + renamed,
                     moves=len(moves) + len(waiting) - renamed,
                     retain_backup=retain_backup,
+                    show_backup_size=any(
+                        m.managed_values.disc_title is not None
+                        or m.managed_values.sort_names is not None
+                        for m in manifests
+                    ),
                     cover_paths=cover_details,
                 )
+                + disc_title_summary(manifests)
+                + sort_name_summary(manifests)
                 + repair_sentence(repair_plans),
                 rows=rows,
                 other_files=other_files_text(
@@ -3710,7 +3781,9 @@ class ReviewApplyController(JobController):
                     "settings",
                 ),
                 steps=(
+                    *disc_title_details(manifests),
                     *repair_steps(repair_plans),
+                    *sort_name_details(manifests),
                     *apply_steps(
                         plan.members[0].manifest.backup_path.parent.parent,
                         retain_backup=kept == count,

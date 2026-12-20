@@ -4,24 +4,40 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 
 from beatneat.application.album_name_parts import RENAME_LIMIT, AlbumYear, KeptAlbumFolder
 from beatneat.application.folder_rest_plan import StayingFiles
 from beatneat.messages import viewing_draft
 from beatneat.ui import review_messages as words
 
+_RELEASE_NOTES = {
+    "too_long": words.JOINALBUM_LONG_EDITION,
+    "path_limit": words.JOINALBUM_PATH_LIMIT,
+    "disputed": words.JOINALBUM_DISPUTED,
+}
+
 
 def year_note(value: AlbumYear) -> str:
     if not viewing_draft():
         return value.message
+    if value.release_note:
+        note = _RELEASE_NOTES[value.release_note]()
+        if value.another is not None or value.folders > 1 or value.dated_songs:
+            return f"{year_note(replace(value, release_note=''))} {note}"
+        return f'"{value.album}" — {note}'
     if value.folders > 1:
         return words.JOINALBUM_SPLIT(album=value.album, count=value.folders)
     if value.another is not None:
         omitted = {
             ("year",): words.JOINALBUM_OMIT_YEAR,
             ("genre",): words.JOINALBUM_OMIT_GENRE,
+            ("edition",): words.JOINALBUM_OMIT_EDITION,
+            ("release type",): words.JOINALBUM_OMIT_TYPE,
             ("year", "genre"): words.JOINALBUM_OMIT_BOTH,
         }.get(value.left_out)
+        if omitted is None and set(value.left_out) & {"edition", "release type"}:
+            omitted = words.JOINALBUM_OMIT_DETAILS
         return value.message if omitted is None else omitted(album=value.another)
     if value.year is None:
         return value.message
@@ -52,10 +68,26 @@ def year_document_note(document: Mapping[str, object]) -> str:
         } if all(type(n) is int and 0 <= n <= 2**63 - 1 for n in (songs, dated, folders)) and all(
             isinstance(key, str) for key in omitted
         ):
-            value = AlbumYear(album, year, songs, dated, another, tuple(omitted), folders)
+            note = document.get("release_note", "")
+            if not isinstance(note, str) or (note and note not in _RELEASE_NOTES):
+                return original
+            value = AlbumYear(album, year, songs, dated, another, tuple(omitted), folders, note)
             if original == value.message:
                 return year_note(value)
     return original
+
+
+def full_auto_album_notes(document: object) -> tuple[str, ...]:
+    """The run supplies one note per album, for the confirmation and the activity feed."""
+    if not isinstance(document, dict) or not isinstance(notes := document.get("album_years"), list):
+        return ()
+    return tuple(
+        year_document_note(note)
+        for note in notes
+        if isinstance(note, dict)
+        and note.get("release_note")
+        and isinstance(note.get("message"), str)
+    )
 
 
 def kept_folder_note(value: KeptAlbumFolder) -> str:

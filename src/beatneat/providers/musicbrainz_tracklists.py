@@ -62,6 +62,11 @@ def _release_tracklist_url(base_url: str, release_id: str) -> str:
     )
 
 
+def _exact_edition_url(base_url: str, release_id: str) -> str:
+    query = urlencode({"inc": _EXACT_INCLUDES, "fmt": "json"})
+    return f"{base_url.rstrip('/')}/release/{release_id}?{query}"
+
+
 def _cache_key(kind: str, url: str) -> str:
     return f"{kind}:v1:" + hashlib.sha256(url.encode()).hexdigest()
 
@@ -72,6 +77,13 @@ def release_tracklist_cache_key(base_url: str, release_id: str) -> str | None:
     if not _MBID.fullmatch(release_id):
         return None
     return _cache_key("release-tracklist", _release_tracklist_url(base_url, release_id))
+
+
+def exact_edition_cache_key(base_url: str, release_id: str) -> str | None:
+    """Identify the cached full release after an exact-edition match."""
+    if not _MBID.fullmatch(release_id):
+        return None
+    return _cache_key("exact-edition-release", _exact_edition_url(base_url, release_id))
 
 
 def _credit(value: object) -> str:
@@ -229,9 +241,8 @@ class MusicBrainzTracklistGateway:
 
         editions: list[ReleaseTracklist] = []
         for release_id in ids:
-            query = urlencode({"inc": _EXACT_INCLUDES, "fmt": "json"})
             payload = self._json(
-                f"{self._base_url}/release/{release_id}?{query}",
+                _exact_edition_url(self._base_url, release_id),
                 "exact-edition-release",
                 is_cancelled,
             )

@@ -412,6 +412,21 @@ def create_database(database_path: Path | str, *, foreign_key_check: bool = Fals
         event.listen(engine, "before_cursor_execute", _sqlite_timing_started)
         event.listen(engine, "after_cursor_execute", _sqlite_timing_finished)
 
+        @event.listens_for(engine, "first_connect")
+        def _check_library_version(dbapi_connection: Any, _connection_record: object) -> None:
+            # Even switching a database to WAL changes its header. Refuse a newer
+            # library before the connect hook does that, without scanning its contents.
+            from beatneat.application.diagnostics import newer_library
+
+            if dbapi_connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='alembic_version'"
+            ).fetchone():
+                rows = dbapi_connection.execute(
+                    "SELECT version_num FROM alembic_version LIMIT 2"
+                ).fetchall()
+                if refused := newer_library(rows):
+                    raise refused
+
         @event.listens_for(engine, "connect")
         def _set_sqlite_pragmas(dbapi_connection: Any, _connection_record: object) -> None:
             register_sqlite_validation_functions(dbapi_connection)

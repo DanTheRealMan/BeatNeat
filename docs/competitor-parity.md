@@ -518,7 +518,7 @@ closed and three are not planned. Proposals that were built are listed in
 | Other languages | Mp3tag (34 on Windows, 16 on Mac), SongKong (20), Lexicon (14), Picard, Helium, Meta | On the roadmap: German, French and Spanish come first, each after native speakers have checked it |
 | Store catalogs (Tidal, Bandcamp) | SongKong and Jaikoz 12.7 (Bandcamp), beets (Tidal), OneTagger, Lexicon, Mp3tag web sources | Not used: their terms rule them out. Wikidata release evidence in Review took their place (0.8.60) |
 | Raw frame editing | Kid3, puddletag, Mp3tag | Not proposed; frames a write does not manage are kept as they are |
-| Signed installers and app stores | Picard (Microsoft Store), Mp3tag (Microsoft Store, Mac App Store) | On the roadmap: the 0.9.0 beta installer is unsigned, with checksums and GitHub build records (0.9.0). A request for a free code-signing certificate is approved; see the draft [code signing policy](code-signing-policy.md) |
+| Signed installers and app stores | Picard (Microsoft Store), Mp3tag (Microsoft Store, Mac App Store) | On the roadmap: the Windows installer is unsigned, with checksums and GitHub build records since 0.9.0. The project has applied for a free code-signing certificate; see the draft [code signing policy](code-signing-policy.md) |
 | Mobile apps | foobar2000, MediaMonkey, Kid3 | Not planned |
 
 Closed between 28 November and 6 December, and now under
@@ -668,6 +668,17 @@ This section follows the [roadmap in project status](project-status.md#the-roadm
 as of 20 December 2026. The comparison above keeps its dates and scores. What shipped from 0.8.65 to
 0.9.0 is under [What changed since 6 December](#what-changed-since-6-december).
 
+**Changes in 0.9.4**
+
+These changes complete [step one](project-status.md#step-one-file-check-and-tags).
+
+- [Fill missing disc titles and artist sort names](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+  from saved research and [repair garbled letters](user-guide/review-and-apply.md#fix-garbled-letters) in Review.
+- [Copy local lyrics](user-guide/review-and-apply.md#copy-local-lyrics) to a UTF-8
+  `.lrc` or `.txt` file and fill an empty lyrics tag from a matching file.
+- Add the edition and release type to album folder names. Albums with the same album artist
+  and title still share one folder.
+
 **Shipped in 0.9.3**
 
 - Create a new Plex playlist from an M3U or M3U8 file, with a preview and Undo.
@@ -689,13 +700,12 @@ as of 20 December 2026. The comparison above keeps its dates and scores. What sh
 Project status has the [whole list in five steps](project-status.md#what-comes-next). These items
 touch features compared on this page:
 
-1. **Folder names.** The edition and release type in an album folder.
-2. **Artists and classical music:** every artist of a song stored separately, and the conductor, the
+1. **Artists and classical music:** every artist of a song stored separately, and the conductor, the
    orchestra and the soloists.
-3. **Jellyfin, then Emby:** playlists and plays that follow moves. Today a preview warns before such a
+2. **Jellyfin, then Emby:** playlists and plays that follow moves. Today a preview warns before such a
    loss, and Full Auto leaves those songs for Review (0.8.69).
-4. **Albums in one file:** split them into songs by their cue sheet.
-5. **Songs that sound alike:** playlists of them, worked out on your own computer.
+3. **Albums in one file:** split them into songs by their cue sheet.
+4. **Songs that sound alike:** playlists of them, worked out on your own computer.
 
 **Approved, with no place in the order yet**
 
@@ -751,7 +761,7 @@ Read from each tool's own site or release notes. **Checked** gives the date of t
 
 | Tool | Version (date) | Checked | Note |
 |---|---|---|---|
-| BeatNeat | 0.9.0 beta (2026-12-16) | – | The first public release. Validated Windows desktop, Linux CI, manual macOS desktop testing pending and headless Docker local smoke |
+| BeatNeat | 0.9.4 (2026-12-20) | – | Windows desktop tested by hand; automated checks only on Linux and macOS |
 | MusicBrainz Picard | 3.0.6 (2026-12-01) | 16 December | A maintenance release; 31 plugins in the registry; no 3.1 pre-release |
 | beets | 2.15.0 (2026-12-06) | 16 December | A custom LRCLIB address and a `subsonicupdate` command; no new media-server plugin |
 | Mp3tag | Windows 3.37.1 (2026-12-14); Mac 1.15.2 (2026-12-06) | 16 December | The 3.37.1 beta became the release: fixes only |

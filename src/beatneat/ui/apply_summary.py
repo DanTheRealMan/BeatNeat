@@ -128,6 +128,7 @@ class ChangeDetail:
     # The file, when another file shares the track's label (two copies of a song): the list
     # shows it under the label so the copies can be told apart. Empty otherwise.
     place: str = ""
+    choice_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -261,6 +262,7 @@ def build_summary(spec: WriteConfirmationSpec, *, plex_after_write: bool = False
                 before=row.before,
                 after=row.after,
                 tooltip=row.tooltip,
+                choice_id=row.choice_id,
                 search=" ".join(
                     part
                     for part in (row.track, row.field, row.before, row.after, row.tooltip, file)

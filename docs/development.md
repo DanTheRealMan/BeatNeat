@@ -136,6 +136,10 @@ Before the change is complete:
 - update the user and developer documentation and the compatibility notes; and
 - add parity tests for catalog discovery, shared dispatch and every affected interface.
 
+For each operation added to `RUN_SPECS` in `automation/runs.py`, register its ID in
+`RUN_KINDS` in `application/run_names.py` so Home and `system.status` show its name and unit.
+Check both lists with `tests/unit/application/test_v0859_home_runs.py`.
+
 If an interface genuinely does not apply, record the exception and its rationale in the pull
 request and the documentation, and represent it explicitly in the capability contract or the tests.
 Silent omissions are interface drift and fail this gate. The checks themselves are listed under
@@ -257,9 +261,11 @@ combined shard evidence.
 
 ## Database and migrations
 
-The schema has 159 Alembic revisions in one linear chain under
-`src/beatneat/db/migrations/versions/`. The head is `0191_file_comparisons`.
+The schema has 160 Alembic revisions in one linear chain under
+`src/beatneat/db/migrations/versions/`. The head is `0192_lyric_exports`.
 
+- Add each migration test filename to `_REAL_MIGRATION_MODULES` in `tests/conftest.py` so
+  pytest runs the packaged Alembic chain. Run `tests/unit/test_database_template_policy.py`.
 - Test both fresh-head creation and the real downgrade and upgrade paths. Never simulate an old
   database by rewriting `alembic_version` while future tables stay in place.
 - SQL stays within SQLite 3.37.2. The rules, the migration checklist and the test-database policy

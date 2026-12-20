@@ -769,6 +769,7 @@ class SettingsControls(WindowController):
                 form,
                 ReviewerValuesSettingsGroup,
                 "approve_values_without_research",
+                "review_garbled_letters",
             )
         )
         # 0.7.42: WAV/SHN -> FLAC conversion (ui/lossless_conversion_settings.py).

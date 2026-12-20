@@ -59,6 +59,10 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("application/database_compression.py", ""): (
         "the conversion reads and writes the stored forms, and verifies every value it writes"
     ),
+    (
+        "application/release_folder_evidence.py",
+        "provider_release_id, p.payload",
+    ): "_recorded decodes each exact recording separately so a damaged BLOB costs only its song",
     ("application/cover_facts.py", "f.fingerprint"): "cover_facts.fingerprint, not compressed",
     ("application/audio_trim_copies.py", "SELECT cache_key, payload FROM provider_cache_entries"): (
         "_stored_text decodes it, so that a damaged answer costs its own song only"
@@ -144,3 +148,29 @@ def test_every_allowed_raw_read_still_exists(key: tuple[str, str]) -> None:
     relative, snippet = key
     text = (SOURCE / relative).read_text(encoding="utf-8")
     assert snippet in text, f"{relative} no longer holds {snippet!r}: drop it from ALLOWED"
+
+
+def test_release_evidence_decodes_one_recording_at_a_time() -> None:
+    import json
+
+    from beatneat.application.release_folder_evidence import _recorded
+    from beatneat.db.compressed_text import MARKER, THRESHOLD_BYTES, encode
+
+    recording = "12345678-1234-4234-9234-1234567890ab"
+    release = "12345678-1234-4234-9234-1234567890bc"
+    document = json.dumps(
+        {
+            "recording_id": recording,
+            "releases": [{"release_id": release, "disambiguation": "Deluxe"}],
+            "padding": "a" * THRESHOLD_BYTES,
+        }
+    )
+    stored = encode(document, enabled=True)
+    assert isinstance(stored, bytes)
+    assert _recorded(recording, release, MARKER + b"bad stream") is None
+    assert _recorded(recording, release, b"unmarked") is None
+    assert _recorded(recording, release, None) is None
+    assert _recorded(release, recording, stored) is None
+    labels = _recorded(recording, release, stored)
+    assert labels and labels.edition == "Deluxe"
+    assert labels == _recorded(recording, release, document)

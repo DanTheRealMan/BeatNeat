@@ -1,0 +1,46 @@
+"""Bind optional Apply settings and report the existing Full Auto backup policy once."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from beatneat.application.backup_policy import tag_backup_note
+from beatneat.config import UserSettings
+
+
+def full_auto_tag_notes(
+    settings: UserSettings,
+    preview: dict[str, Any],
+    write_refusals: Sequence[Mapping[str, object]],
+) -> dict[str, str]:
+    """Count each possible tag write once. Cue sheets hold moves only, not tag writes."""
+
+    notes: dict[str, str] = {}
+    bound = preview["settings"]
+    if getattr(settings, "fill_missing_disc_titles", False):
+        bound["fill_missing_disc_titles"] = True
+        notes["disc_titles_note"] = (
+            "Full Auto can fill missing disc titles from approved MusicBrainz releases "
+            "only when writing other tag changes. When the album or disc changes, the old "
+            "disc title is cleared even if no new title is known."
+        )
+    if getattr(settings, "fill_missing_sort_names", False):
+        bound["fill_missing_sort_names"] = True
+        notes["sort_names_note"] = (
+            "Full Auto fills empty artist and album artist sort names only when the approved "
+            "MusicBrainz release has a matching artist ID for that credit. When an artist "
+            "changes, their old sort name is cleared even if no new one is known."
+        )
+    if notes:
+        bound["backup_strategy"] = settings.backup_strategy
+        held = {row["path"] for row in write_refusals}
+        for key in ("media_server_review_holds", "playlist_review_holds"):
+            held.update(row["path"] for row in preview.get(key, ()))
+        notes["backup_note"] = tag_backup_note(
+            sum(row["size_bytes"] for row in preview["sources"] if row["path"] not in held),
+            Path(settings.backup_directory or ""),
+            retained=settings.backup_strategy == "full_file",
+        )
+    return notes

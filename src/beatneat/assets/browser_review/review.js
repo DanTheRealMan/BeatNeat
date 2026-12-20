@@ -826,12 +826,14 @@
       changes.appendChild(rows);
       card.appendChild(changes);
     }
+    if (row.disc_title_note) { card.appendChild(el("p", null, row.disc_title_note)); }
     row.companions.forEach(function (move) {
       addPath(card, move.action, move.source);
       addPath(card, "To", move.target);
     });
     if (row.keep_album_images) { card.appendChild(el("p", null, "Keep the shared album images.")); }
     if (row.cover) { card.appendChild(el("p", null, row.cover)); }
+    if (row.sort_names_note) { card.appendChild(el("p", null, row.sort_names_note)); }
     (row.repairs || []).forEach(function (text) { card.appendChild(el("p", null, text)); });
     row.playlists.forEach(function (playlist) {
       addPath(card, "Update playlist", playlist.name);

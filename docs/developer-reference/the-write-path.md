@@ -202,6 +202,36 @@ A larger edit (more than 256 tracks, up to Unlimited) uses `automation/tag_edito
 - `library.tags.undo` reverses every chunk through `chunked_runs.undo_run`; Activity folds the
   chunks into one Tag editor row.
 
+For finished songs, `library.tags.release.preview` freezes either the selection or the Library
+in the same run store. `application/release_fill.py` joins the applied release evidence used
+by Rename to the saved disc title and sort name planners. The request cannot supply field
+values. A release-only `TagPatch` restricts the native writer and its preservation check to
+those empty fields. The approved decision identifies the saved evidence. Only the new
+confirmation and its per-song authorization permit a write.
+
+`automation/release_fill.py` checks the backup policy and remaining space before the first
+write, then checks the approval, proposed values and exact source again. Each song uses the
+metadata executor, projection and configured backup retention. The original run owns all
+receipts, including after Continue. Activity counts the entire group even when its first
+receipts are outside the recent History window. With retained backups, grouped Undo names
+later edits and unavailable backups, then continues. A completed journalled Undo removes
+that transaction from subsequent attempts. Other recovery errors still stop Undo.
+
+On Windows, Fill, its Undo and letter repairs wait up to two seconds when a sharing or lock
+violation blocks the initial file check. Each probe closes its handle. The usual source,
+receipt, authorization and backup checks still follow. The wait never replays a transaction.
+
+Preview reads native fields before binding one digest per proposed addition. Apply repeats
+the evidence and exact source checks. A pending approval excludes the song at preview,
+confirmation and binding. In-place Fill and its Undo can keep the current fingerprint and
+open proposals through `InventoryRepository.project_unchanged_audio` only when the existing
+inventory and run match the previous source. No approval is transferred.
+
+One recovery slot is checked before planning. Full backups consume the actual file and byte
+budget. A deferred suffix has its own read-only paging ID. Database history reserves one
+temporary original at peak size and rechecks capacity if a copy has to stay. Busy songs are
+reported individually. An offline drive or a recovery problem pauses at a song boundary.
+
 The spreadsheet import's summary (`application/tag_import_summary.py`) is built by the preview,
 kept beside its confirmation, finished by Apply and recorded as a `tool_run` Activity row.
 
@@ -215,6 +245,53 @@ Manual cover writes use the same creation journal for Folder originals and optio
 images. A Cover Art Archive release labels its main back image and classifies disc images as
 Medium. Disc numbering comes from an explicit image comment matched to the track tags. Each
 creation binds its exact source bytes, path and artwork-only approval. [Cover Art Archive API](https://musicbrainz.org/doc/Cover_Art_Archive/API), [Image types](https://musicbrainz.org/doc/Cover_Art/Types)
+
+<details>
+<summary><strong>Local lyrics</strong></summary>
+
+`automation/local_lyrics.py` accepts the exact scanned song. An import requires a user-selected
+sibling. `application/local_lyrics.py` checks the name, competing owners, file identity and
+UTF-8 text. A BOM is accepted on input. `audio/local_lyrics.py` uses the preservation snapshot
+to distinguish versions and protect occupied or opaque slots. Timed lines remain text in the tag.
+Import preserves headers (`ti`, `ar`, `al`, `au`, `by`, `length`, `offset`, `re`, `ve`, `tool`),
+`[#:` comments, blank lines and consecutive cues after BOM and newline handling.
+Imports use the Tag editor's backup, approval, projection and Undo. The preview records the
+companion evidence and origin. The editor and local workflows cannot spend each other's receipts.
+
+An export binds the chosen text, owner, roots, output and expiry in a single-use preview.
+`application/lyric_exports.py` records intent, stages UTF-8 bytes, verifies an independent
+backup and checks the song and the free destination again. A no-replacement move publishes the
+exact stage. Recovery checks journal phase and identity without repeating the move or removal.
+Undo requires the recorded file number, size, modification time, digest and verified backup.
+Preview and execution check the open song against its name and, on a separate recovery
+drive, compare two readings of the nearest existing folder. Missing or unstable file
+numbers stop the export before intent. Each new file still needs its own proof.
+
+Intent names the stage. Prefer the recovery folder on the same volume. Cleanup requires
+the recorded stage identity. Recovery checks the drives and the song folder before and
+after inspecting the files. An unavailable path defers the decision. An ambiguous publication
+enters `RECOVERY_REQUIRED` and other work can proceed. Closing it from Activity records
+`KEPT` for that exact event index. This terminal decision never moves or deletes a file.
+
+`application/lyric_export_rename.py` proves each unchanged exported companion before Rename
+and its Undo. It preserves the file number and records the new name in the Rename receipt's
+database transaction. Automatic following requires a move within the original root and volume.
+A pre-existing text file stays out of this path. The explicit album documents option and the
+usual matching of timed files retain their own rules. An already undone export can be omitted
+from Rename Undo only with a matching journal chain and two empty names.
+
+Turning off copying leaves existing receipts active. Rename checks the journal only when
+a song can move and its folder contains a matching `.txt` or `.lrc`. One indexed query per
+plan skips further lookups when no exports are active. Preflight checks again independently.
+Full Auto checks for a possible text export only for a moving candidate with a matching
+`.txt` in the folder listing. The move and its Undo name
+exports they leave behind. A changed or missing export stays out of the reversal plan.
+The same applies when an interrupted export Undo needs review or has been closed as
+`KEPT`. A completed Rename Undo takes precedence over further companion checks.
+Playlist changes use the same receipt. Apply and Bulk Apply retain their own companion
+rules. An earlier file found through Apply history is display evidence only.
+
+</details>
 
 <details>
 <summary><strong>Reviewed lyrics</strong></summary>
@@ -242,6 +319,44 @@ decisions in one database transaction. A group of multiple files uses
 `BulkMetadataMutationExecutor`; a one-file group uses the standard file journal. Companion
 publication, compensation and startup recovery use each member's durable operation ID.
 Individual members of a multi-file lyrics batch are excluded from standalone Undo.
+
+</details>
+
+<details>
+<summary><strong>Artist sort names</strong></summary>
+
+With `fill_missing_sort_names` on, `application/sort_names.py` reads the candidate's own
+identification run for this file, recording and release. The recording and the selected
+release supply independent `artist_identities` in the saved provider result. Each must have
+one credit matching both the written name and the artist's main name, ignoring case,
+punctuation and accents. Exactly one artist ID must match after the ordinary release
+identity plan. Missing evidence, a locked album or a different edition skips the addition.
+Apply makes no request and never substitutes another run. The Full Auto planner checks
+eligibility only after the ordinary approval has already triggered a tag write.
+
+With the setting enabled, explicit Identify and Deep Research can refresh the leading
+proposal's recording page after ranking. Only a saved page with the matching release
+and missing credit fields qualifies. The original evidence stays intact. A separate
+`sort_names` result records the selected release's credits or an outage. The worker clears
+the manual request when the selected song finishes. Automatic processing and Full Auto
+never request this refresh. Disabling the setting adds no saved credits.
+
+For finished songs, `finished_sort_names` binds the decision to its inventory row,
+candidate, recording and release. Only a missing credit can come from a newer completed
+run on that same song, recording and release. This planner never clears a sort name.
+
+`ManagedID3Values.sort_names` binds the evidence, additions and skips to the manifest.
+Omitting the optional plan preserves earlier documents and confirmation IDs.
+`audio/sort_names.py` checks for existing fields and aliases before compilation cleanup,
+including opaque `XSOP` frames and secondary APEv2 keys. An album write that already
+clears every stale Various Artists sort can fill that slot. The preview shows one name
+as `cleared_album_artist_sort`. For repeated or padded values, `cleared_album_artist_values`
+binds all original spellings, spaces and counts. The staged tag must match before cleanup
+and the field must be empty before addition. Every added spelling is verified after saving.
+MP3 and MP2 use `TSOP` and `TSO2` with ID3v2.3 or v2.4, preserving an existing version.
+An untagged file gets the same first ID3 version as an ordinary Apply. M4A and MP4 use `soar` and `soaa`. FLAC, Ogg Vorbis and Opus use
+`ARTISTSORT` and `ALBUMARTISTSORT`. Other formats are unsupported. These additions do
+not change the existing backup and Undo policy.
 
 </details>
 

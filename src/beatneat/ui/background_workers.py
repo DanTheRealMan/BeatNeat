@@ -29,6 +29,7 @@ from beatneat.application.exact_duplicate_service import ExactDuplicateAnalysisS
 from beatneat.application.fingerprint_service import FingerprintAdapter, FingerprintService
 from beatneat.application.identification_service import IdentificationOutcome
 from beatneat.application.library_processing import LibraryProcessingService
+from beatneat.application.manual_research import manual_research
 from beatneat.application.scan_service import ScanService
 from beatneat.config import UserSettings
 from beatneat.db.repositories import InventoryRecord
@@ -410,6 +411,7 @@ class IdentificationWorker(QObject):
                             index,
                             path,
                             executor.submit(
+                                manual_research,
                                 service.identify,
                                 path,
                                 is_cancelled=self._cancellation_token.is_cancelled,
@@ -776,8 +778,10 @@ class FullAutoWorker(QObject):
                 if group.get("companions")
                 or group.get("retains_album_companions")
                 or group.get("path_change_hold")
+                or group.get("lyrics_notes")
             ]
             albums = authority.get("album_undo_groups", [])
+            album_years = authority.get("album_years")
             folder_rests = authority.get("folder_rests", [])
             staying = preview.get("staying_files", [])
             playlist_holds = authority.get("playlist_review_holds", [])
@@ -787,6 +791,7 @@ class FullAutoWorker(QObject):
                     {
                         "companions": companions,
                         "albums": albums,
+                        **({"album_years": album_years} if album_years else {}),
                         "playlist_holds": playlist_holds,
                         **({"folder_rests": folder_rests} if folder_rests else {}),
                         **({"staying_files": staying} if staying else {}),
@@ -798,6 +803,7 @@ class FullAutoWorker(QObject):
                         ),
                     }
                     if albums
+                    or album_years
                     or folder_rests
                     or staying
                     or playlist_holds

@@ -10,6 +10,7 @@ from beatneat.application.settings_profile import (
     PROFILE_SCHEMA,
     V0910_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
+    V0940_PROFILE_FIELDS,
     SettingsProfileService,
 )
 from beatneat.config import UserSettings
@@ -25,7 +26,7 @@ def test_the_trim_settings_travel_with_a_profile() -> None:
     service = SettingsProfileService()
     assert set(_CHOSEN) <= V0910_PROFILE_FIELDS
     document = service.portable_document(UserSettings(**_CHOSEN))  # type: ignore[arg-type]
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v110"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v111"
     imported = service.preview_document(document, UserSettings()).settings
     assert {field: getattr(imported, field) for field in _CHOSEN} == _CHOSEN
 
@@ -34,7 +35,7 @@ def test_an_older_profile_keeps_this_computers_values() -> None:
     service = SettingsProfileService()
     document = service.portable_document(UserSettings())
     document["schema"] = "mp3-cleaner-settings-profile-v108"
-    for field in V0910_PROFILE_FIELDS | V0920_PROFILE_FIELDS:
+    for field in V0910_PROFILE_FIELDS | V0920_PROFILE_FIELDS | V0940_PROFILE_FIELDS:
         document["settings"].pop(field)
     assert set(document["settings"]) == set(settings_profile._V108_PORTABLE_FIELDS)
     current = UserSettings(**_CHOSEN)  # type: ignore[arg-type]

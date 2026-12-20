@@ -209,6 +209,8 @@ class ApeTaggedBackend:
             raise ID3WriteError(f"The staged {self.label} copy changed audio data or legacy tags.")
 
     def stage_metadata_copy(self, source: Path, dest: Path, values: ManagedID3Values) -> Path:
+        if values.planned_sorts is not None:
+            raise ID3WriteError(f"Sort names are not supported for {self.label}.")
         require_staging_paths(source, dest)
         created = False
         try:

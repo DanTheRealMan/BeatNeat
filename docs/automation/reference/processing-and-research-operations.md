@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Library and inventory operations](library-and-inventory-operations.md) · Next: [Full Auto and tranche operations](full-auto-and-tranche-operations.md)
 
-The 66 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 72 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -19,6 +19,12 @@ The 66 operations of this area, generated from the code like the rest of the [op
 | [`library.tempo_key.execute`](#op-library-tempo_key-execute) | writes media and database |  | `preview_id` | Write the exact BPM and key tags from a confirmed preview. |
 | [`library.tempo_key.batch.plan`](#op-library-tempo_key-batch-plan) | read-only |  | — | Count the inventoried tracks and supported candidates before measuring tempo and key. |
 | [`library.lyrics.batch.lookup`](#op-library-lyrics-batch-lookup) | writes database | yes | — | Find LRCLIB lyrics for an album or the available Library in resumable groups. |
+| [`library.lyrics.local.interrupted`](#op-library-lyrics-local-interrupted) | read-only |  | — | List up to 100 interrupted local lyrics exports that need a decision. |
+| [`library.lyrics.local.keep`](#op-library-lyrics-local-keep) | writes database |  | `operation_id` | Keep the current file and close one interrupted export. |
+| [`library.lyrics.local.exports`](#op-library-lyrics-local-exports) | read-only |  | — | Find the last active export at each lyrics file name for a scanned song. |
+| [`library.lyrics.local.preview`](#op-library-lyrics-local-preview) | writes database |  | — | Compare one scanned song with a lyrics file offline. |
+| [`library.lyrics.local.execute`](#op-library-lyrics-local-execute) | writes media and database |  | `preview_id` | Copy one reviewed set of lyrics. |
+| [`library.lyrics.local.undo`](#op-library-lyrics-local-undo) | writes media and database |  | `operation_id` | Undo a lyrics export by operation_id. |
 | [`library.lyrics.batch.preview`](#op-library-lyrics-batch-preview) | writes database |  | — | Review one finished batch of missing lyrics. |
 | [`library.lyrics.batch.execute`](#op-library-lyrics-batch-execute) | writes media and database |  | `preview_id` | Write one exactly reviewed batch of empty lyrics tags and optional synced lyrics files. |
 | [`library.tempo_key.batch.measure`](#op-library-tempo_key-batch-measure) | writes database |  | — | Start a resumable tempo and key measurement for the selected scope. |
@@ -296,6 +302,89 @@ offset, dropouts, silent gaps, cut-off ends, decoder errors and the FLAC MD5 che
 - **Effect:** writes database; uses the network.
 - **Interfaces:** MCP `library_lyrics_batch_lookup` · HTTP `POST /v1/library/lyrics/batch/lookup` ·
   terminal `automation call library.lyrics.batch.lookup`.
+
+</details>
+
+<a id="op-library-lyrics-local-interrupted"></a>
+<details>
+<summary><code>library.lyrics.local.interrupted</code>: List up to 100 interrupted local lyrics exports that need a decision.</summary>
+
+- **Arguments:** none.
+- **Result:** entries with lyric_file, stage_path, operation_id and event_index.
+- **Safety:** reads the journal only.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_lyrics_local_interrupted` · HTTP `POST
+  /v1/library/lyrics/local/interrupted` · terminal `automation call
+  library.lyrics.local.interrupted`.
+
+</details>
+
+<a id="op-library-lyrics-local-keep"></a>
+<details>
+<summary><code>library.lyrics.local.keep</code>: Keep the current file and close one interrupted export.</summary>
+
+- **Arguments:** `confirm`, `event_index`, `operation_id`. operation_id and event_index from
+  library.lyrics.local.interrupted and confirm set to true. Returns status kept and the file name.
+- **Safety:** changes only the entry. No Undo.
+- **Effect:** writes database; an execute echoes its preview's `operation_id`.
+- **Interfaces:** MCP `library_lyrics_local_keep` · HTTP `POST /v1/library/lyrics/local/keep` ·
+  terminal `automation call library.lyrics.local.keep`.
+
+</details>
+
+<a id="op-library-lyrics-local-exports"></a>
+<details>
+<summary><code>library.lyrics.local.exports</code>: Find the last active export at each lyrics file name for a scanned song.</summary>
+
+- **Arguments:** `inventory_id`, `path`. inventory_id and path.
+- **Result:** lyric_file and operation_id for Undo, plus former_files for display.
+- **Safety:** verifies earlier locations without writing. Undo independently verifies the file and
+  its backup.
+- **Effect:** read-only.
+- **Interfaces:** MCP `library_lyrics_local_exports` · HTTP `POST /v1/library/lyrics/local/exports`
+  · terminal `automation call library.lyrics.local.exports`.
+
+</details>
+
+<a id="op-library-lyrics-local-preview"></a>
+<details>
+<summary><code>library.lyrics.local.preview</code>: Compare one scanned song with a lyrics file offline.</summary>
+
+- **Arguments:** `direction`, `inventory_id`, `path`, *`lyric_file`*, *`number`*. inventory_id, path
+  and direction. For import select the exact UTF-8 lyric_file. For export select a one-based number
+  when versions are offered. Requires local_lyrics_enabled. Returns the words, file path, backup
+  size and confirmation_id.
+- **Safety:** no media changes.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_lyrics_local_preview` · HTTP `POST /v1/library/lyrics/local/preview`
+  · terminal `automation call library.lyrics.local.preview`.
+
+</details>
+
+<a id="op-library-lyrics-local-execute"></a>
+<details>
+<summary><code>library.lyrics.local.execute</code>: Copy one reviewed set of lyrics.</summary>
+
+- **Arguments:** `confirmation_id`, `direction`. direction and confirmation_id. An import fills only
+  an empty tag. An export creates a new .lrc for timed words or .txt for plain words. Returns
+  operation_id and undo_operation.
+- **Safety:** keeps a verified backup.
+- **Effect:** writes media and database; an execute echoes its preview's `preview_id`.
+- **Interfaces:** MCP `library_lyrics_local_execute` · HTTP `POST /v1/library/lyrics/local/execute`
+  · terminal `automation call library.lyrics.local.execute`.
+
+</details>
+
+<a id="op-library-lyrics-local-undo"></a>
+<details>
+<summary><code>library.lyrics.local.undo</code>: Undo a lyrics export by operation_id.</summary>
+
+- **Arguments:** `operation_id`.
+- **Safety:** checks the file identity and backup, including after Rename. A changed or replaced
+  file is left in place. For an import use the undo_operation in its receipt.
+- **Effect:** writes media and database; an execute echoes its preview's `operation_id`.
+- **Interfaces:** MCP `library_lyrics_local_undo` · HTTP `POST /v1/library/lyrics/local/undo` ·
+  terminal `automation call library.lyrics.local.undo`.
 
 </details>
 
@@ -707,6 +796,9 @@ bulk ID (`review.bulk_undo`) for Undo.
 <details>
 <summary><code>library.identify</code>: Identify the selected files from their fingerprints (AcoustID and MusicBrainz) and store the proposals.</summary>
 
+With `fill_missing_disc_titles` on, this request can refresh one saved MusicBrainz page missing disc
+titles for the leading multidisc release. With `fill_missing_sort_names` on, it can refresh missing
+credits for that proposal's recording. Automatic processing and Full Auto skip these extra requests.
 A file byte-identical to the original of another file whose reviewed metadata was written gets
 exactly the values written to that twin as its only proposal (provider `written-twin`, evidence
 `byte_identical_twin_write`), without a provider request.
@@ -757,8 +849,12 @@ values written to that twin as its only proposal (provider `written-twin`, evide
 
 With `research_exact_edition` on, matching edition keys, verified CUE or rip-log disc IDs and
 authenticated Discogs release links appear in Review evidence. The original-album rules still select
-the proposal. Proposals carry reason markers, and a non-default research setting changes the
-`-ac<digest>` segment of the research stamp.
+the proposal. With `fill_missing_disc_titles` on, this request can refresh one saved MusicBrainz
+page missing disc titles for the leading multidisc release.
+
+With `fill_missing_sort_names` on, it can refresh missing credits for that proposal's recording.
+Automatic processing and Full Auto skip these extra requests. Proposals carry reason markers, and a
+non-default research setting changes the `-ac<digest>` segment of the research stamp.
 
 Before the call returns, the rows it left deferred (a provider temporarily unavailable, the safety
 budget, a network failure, a stale or missing fingerprint, a fingerprint flagged for a refresh) are

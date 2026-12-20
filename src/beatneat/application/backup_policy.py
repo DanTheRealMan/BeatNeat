@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -27,11 +27,52 @@ def requires_review_backup(manifest: MutationManifest) -> bool:
     an album's other files along, additionally protects the whole batch, including members
     without such changes.
     """
+    # Replacing a previous credit's sort or an old disc title also removes a
+    # possibly personal value. Filling an empty slot follows the usual setting.
+    values = manifest.managed_values
+    sorts = getattr(values, "sort_names", None)
+    disc = getattr(values, "disc_title", None)
     return bool(
-        manifest.managed_values.cleared
+        values.cleared
+        or (sorts is not None and sorts.previous is not None)
+        or (disc is not None and disc.previous is not None)
         or manifest.companions
         or manifest.playlist_edits
         or manifest.takes_files_along
+    )
+
+
+def tag_backup_note(size_bytes: int, backup_root: Path, *, retained: bool) -> str:
+    """An estimate for a confirmed tag write, never authority to retain a backup."""
+    from beatneat.application.recovery_limit import format_bytes
+
+    if not retained:
+        return (
+            "With your backup setting, these changes cannot be undone. "
+            "Change it in Settings > Backups and recovery."
+        )
+    return (
+        "Undo is possible. The originals are kept "
+        f"(about {format_bytes(size_bytes)} on {backup_root.drive or backup_root.anchor})."
+    )
+
+
+def review_backup_note(manifests: Sequence[MutationManifest], *, retained: bool) -> str:
+    """Describe the established Apply policy, including a batch with some removals."""
+    if not manifests:
+        return ""
+    if not retained:
+        kept = sum(map(requires_review_backup, manifests))
+        if 0 < kept < len(manifests):
+            return (
+                f"Only {kept:,} of {len(manifests):,} originals are kept. "
+                "Undo is available for those files only. Bulk Undo is unavailable."
+            )
+        retained = bool(kept)
+    return tag_backup_note(
+        sum(m.backup_bytes for m in manifests),
+        manifests[0].backup_path.parent.parent,
+        retained=retained,
     )
 
 

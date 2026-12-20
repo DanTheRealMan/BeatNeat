@@ -1628,6 +1628,7 @@ def require_matroska_writable(path: Path) -> None:
 
 def _refuse_unsupported(values: ManagedID3Values, label: str) -> None:
     for name, refused in (
+        ("disc titles", values.disc_title.title if values.disc_title is not None else None),
         ("classical work and movement tags", values.classical_tags),
         ("lyrics", values.lyrics),
         ("loudness tags", values.loudness_tags),
@@ -1643,6 +1644,8 @@ def _refuse_unsupported(values: ManagedID3Values, label: str) -> None:
 def stage_matroska_metadata_copy(source: Path, destination: Path, values: ManagedID3Values) -> Path:
     """Create a verified staged copy whose audio, chapters and indexes are the source's."""
 
+    if values.planned_sorts is not None:
+        raise MatroskaWriteError("Sort names are not supported for Matroska or WebM.")
     require_staging_paths(source, destination)
     label = LABEL
     created = False

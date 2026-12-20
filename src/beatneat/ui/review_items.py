@@ -22,6 +22,7 @@ from beatneat.application.artwork_service import ArtworkCandidate
 from beatneat.application.backup_policy import requires_review_backup
 from beatneat.application.home_overview import plural
 from beatneat.application.mutation_plan import MutationManifest, mutation_path_change_kind
+from beatneat.application.recovery_limit import format_bytes
 from beatneat.application.review_queue_paths import (
     KEEP_CURRENT_PATH_MODE as KEEP_CURRENT_PATH_MODE,
 )
@@ -61,10 +62,12 @@ from beatneat.domain.identification import (
 )
 from beatneat.domain.release_identity import FIELD_LABELS
 from beatneat.domain.scope import ScanRoot
+from beatneat.domain.sort_names import SortNamePlan
 from beatneat.providers.artwork import ArtworkImageBytes
 from beatneat.providers.artwork_policy import REVIEWER_FILE_PROVIDER
 from beatneat.providers.reviewer_artwork import file_url_path, read_reviewer_image_file
 from beatneat.ui import review_messages as words
+from beatneat.ui.disc_titles import disc_title_note
 from beatneat.ui.review_confidence import review_confidence
 from beatneat.ui.review_removals import removed as removal_label
 from beatneat.ui.write_confirmation import ChangeRow
@@ -353,7 +356,26 @@ def _managed_fields(
     if "disc" in values.cleared:
         disc = position(current.disc_number, current.disc_total)
         pairs.append(("disc", words.FIELD_DISC(), disc, None))
+    if values.disc_title is not None and values.disc_title.changes:
+        pairs.append(
+            (
+                "disc_title",
+                words.FIELD_DISC_TITLE(disc=values.disc_number)
+                if values.disc_number is not None
+                else words.FIELD_WRITTEN_DISC_TITLE(),
+                values.disc_title.previous,
+                values.disc_title.title,
+            )
+        )
     classical = values.classical_tags
+    if values.sort_names is not None:
+        for key, change in values.sort_names.changes().items():
+            label = (
+                words.FIELD_ARTIST_SORT()
+                if key == "artist_sort"
+                else words.FIELD_ALBUM_ARTIST_SORT()
+            )
+            pairs.append((key, label, change["current"], change["planned"]))
     if classical is None:
         return tuple(pairs)
     return (
@@ -369,6 +391,62 @@ def _managed_fields(
     )
 
 
+def _sort_skip(plan: SortNamePlan) -> str:
+    labels = {
+        words.SORT_ROLE_EXISTING.text: words.SORT_ROLE_EXISTING,
+        words.SORT_ROLE_PROTECTED.text: words.SORT_ROLE_PROTECTED,
+        words.SORT_ROLE_JOINT.text: words.SORT_ROLE_JOINT,
+        words.SORT_ROLE_CREDIT.text: words.SORT_ROLE_CREDIT,
+        words.SORT_ROLE_ALIAS.text: words.SORT_ROLE_ALIAS,
+        words.SORT_ROLE_IDS.text: words.SORT_ROLE_IDS,
+        words.SORT_ROLE_NO_ID.text: words.SORT_ROLE_NO_ID,
+        words.SORT_ROLE_MISSING_ID.text: words.SORT_ROLE_MISSING_ID,
+        words.SORT_ROLE_MAIN.text: words.SORT_ROLE_MAIN,
+        words.SORT_ROLE_OFFLINE.text: words.SORT_ROLE_OFFLINE,
+        words.SORT_ROLE_UNUSABLE.text: words.SORT_ROLE_UNUSABLE,
+    }
+    skipped = []
+    for name, reason in (
+        (words.FIELD_ARTIST_SORT, plan.artist_reason),
+        (words.FIELD_ALBUM_ARTIST_SORT, plan.album_artist_reason),
+    ):
+        if reason:
+            explanation = labels.get(reason, words.SORT_NAMES_MISMATCH)()
+            skipped.append(f"{name()} · {explanation}")
+    if not skipped and plan.values is None:
+        summary = {
+            "present": words.SORT_NAMES_PRESENT,
+            "unsupported": words.SORT_NAMES_UNSUPPORTED,
+            "needs_research": words.SORT_NAMES_NEED_RESEARCH,
+            "mismatch": words.SORT_NAMES_MISMATCH,
+            "no_release": words.SORT_ROLE_ABSENT,
+        }[plan.status]()
+        skipped.append(words.SORT_NAMES_SKIP(reason=summary))
+    if plan.cleared_album_artist_sort and not (plan.values and plan.values.album_artist_sort):
+        skipped.append(words.SORT_ROLE_CLEAR())
+    return " ".join(skipped)
+
+
+def sort_name_summary(manifests: Sequence[MutationManifest]) -> str:
+    plans = [plan for m in manifests if (plan := m.managed_values.sort_names) is not None]
+    skipped = [line for plan in plans if (line := _sort_skip(plan))]
+    result = " " + words.SORT_NAMES_SOURCE() if any(p.values for p in plans) else ""
+    if len(plans) == 1 and skipped:
+        result += " " + skipped[0]
+    elif skipped:
+        result += " " + words.SORT_NAMES_SKIPPED_COUNT(count=len(skipped))
+    return result
+
+
+def sort_name_details(manifests: Sequence[MutationManifest]) -> tuple[str, ...]:
+    return tuple(
+        f"{manifest.source.path.name} · {skipped}"
+        for manifest in manifests
+        if (plan := manifest.managed_values.sort_names) is not None
+        and (skipped := _sort_skip(plan))
+    )
+
+
 def managed_field_pairs(
     current: ID3Metadata, manifest: MutationManifest
 ) -> tuple[tuple[str, str | None, str | None], ...]:
@@ -378,6 +456,7 @@ def managed_field_pairs(
         (label, before, after)
         for name, label, before, after in _managed_fields(current, manifest)
         if name not in manifest.managed_values.cleared
+        and not (name in {"artist_sort", "album_artist_sort", "disc_title"} and after is None)
     )
 
 
@@ -447,12 +526,24 @@ def apply_change_rows(
             track,
             label,
             before,
-            removal_label() if name in values.cleared else after,
+            removal_label()
+            if name in values.cleared
+            or (name in {"artist_sort", "album_artist_sort", "disc_title"} and after is None)
+            else after,
+            tooltip=(
+                disc_title_note(values.disc_title)
+                if name == "disc_title" and values.disc_title is not None
+                else words.SORT_NAMES_SOURCE()
+                if name in {"artist_sort", "album_artist_sort"} and after is not None
+                else ""
+            ),
             kind="genres" if name == "genre" else "tags",
             **group,
         )
         for name, label, before, after in _managed_fields(current, manifest)
-        if name in values.cleared or review_values_differ(before, after)
+        if name in values.cleared
+        or name in {"artist_sort", "album_artist_sort", "disc_title"}
+        or review_values_differ(before, after)
     ]
     musicbrainz = manifest.managed_values.musicbrainz
     if musicbrainz is not None:
@@ -600,6 +691,18 @@ def mixed_backup_note(kept: int, count: int) -> str:
     return words.APPLY_MIXED_ORIGINALS(kept=kept, count=count)
 
 
+def tag_backup_warnings(
+    manifests: Sequence[MutationManifest], retained: bool, *, show_backup_size: bool
+) -> tuple[str, ...]:
+    """Flag missing Undo where the person sees problems, before the change table."""
+    if not show_backup_size or not manifests or retained:
+        return ()
+    kept = apply_backup_count(manifests, retained)
+    if kept == len(manifests):
+        return ()
+    return (mixed_backup_note(kept, len(manifests)) if kept else words.APPLY_BACKUP_NO_UNDO(),)
+
+
 def apply_summary(
     manifests: Sequence[MutationManifest],
     *,
@@ -607,6 +710,7 @@ def apply_summary(
     moves: int,
     retain_backup: bool,
     cover_paths: Collection[Path] = (),
+    show_backup_size: bool = False,
 ) -> str:
     """The write summary of an Apply confirmation: what changes, and how it is kept safe."""
 
@@ -617,7 +721,11 @@ def apply_summary(
         tuple(m for m in manifests if m.source.path in cover_paths), retain_backup
     )
     cleared = {name for manifest in manifests for name in manifest.managed_values.cleared}
-    if count == 1 and not (renames or moves or covers or cleared) and retain_backup:
+    if (
+        count == 1
+        and not (renames or moves or covers or cleared or show_backup_size)
+        and retain_backup
+    ):
         return words.APPLY_SUMMARY()
     files = f"{count:,} file{'' if count == 1 else 's'}"
     parts = [f"Tags change in {files}"]
@@ -648,13 +756,23 @@ def apply_summary(
         else "Each file is verified first; Activity keeps the record, but backups are not kept "
         "(Settings > Backups and recovery), so file Undo is unavailable."
     )
+    if show_backup_size and count:
+        if kept == count:
+            root = manifests[0].backup_path
+            safety = words.APPLY_BACKUP_ESTIMATE(
+                size=format_bytes(sum(m.backup_bytes for m in manifests)),
+                drive=root.drive or root.anchor,
+            )
+        else:
+            # The warning frame names the files without Undo.
+            safety = ""
     artwork = (
         f" {covers:,} cover{'s' if covers != 1 else ''} to embed. "
         + saved_cover_backup_words(kept_covers, covers)
         if covers
         else ""
     )
-    return f"{what}.{artwork} {safety}"
+    return f"{what}.{artwork} {safety}".rstrip()
 
 
 def apply_steps(

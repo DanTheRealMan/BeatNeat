@@ -37,7 +37,6 @@ from beatneat.application.companion_files import (
     require_album_destination_roles,
     require_published_album_identity,
     same_stem_media,
-    track_companion_moves,
 )
 from beatneat.application.folder_rest import FolderRestService
 from beatneat.application.folder_rest_plan import (
@@ -52,6 +51,16 @@ from beatneat.application.folder_rest_plan import (
 )
 from beatneat.application.intake_inbox import is_manual_lane
 from beatneat.application.library_boundaries import available_mutation_roots
+from beatneat.application.lyric_export_rename import (
+    ExportMove,
+    changed_exports,
+    export_lookup,
+    move_exported_lyrics,
+    record_transfers,
+    rename_companions,
+    restored_companion,
+    retired_exports,
+)
 from beatneat.application.media_fields_set import FIELDS_SET_KEY
 from beatneat.application.media_fields_set import document as fields_document
 from beatneat.application.metadata_mutation import (
@@ -83,6 +92,7 @@ from beatneat.db.filename_rename_repository import (
     FilenameRenameEvent,
     FilenameRenameEventStore,
 )
+from beatneat.db.lyric_exports import LyricExportStore
 from beatneat.db.repositories import InventoryRecord, InventoryRepository, RootRepository
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.folder_art import PLEX_IMAGE_SUFFIXES, album_artist_key, album_title_key
@@ -138,6 +148,7 @@ class FilenameRenameMember:
     target_path: Path
     library_root: Path
     companions: tuple[CompanionMove, ...] = ()
+    lyrics_notes: tuple[str, ...] = ()
 
 
 type RenameMove = FilenameRenameMember | CompanionMove
@@ -164,6 +175,10 @@ class FilenameRenamePlan:
     playlist_edits: tuple[PlaylistEdit, ...] = ()
     # 0.9.2: the files that move along once the songs have moved.
     folder_rest: FolderRestRef | None = None
+
+    @property
+    def lyrics_notes(self) -> tuple[str, ...]:
+        return tuple(note for member in self.members for note in member.lyrics_notes)
 
     @property
     def companion_moves(self) -> tuple[CompanionMove, ...]:
@@ -222,6 +237,16 @@ class FilenameRenameReceipt:
     plan: FilenameRenamePlan
     backup_paths: tuple[Path, ...]
     companion_backup_paths: tuple[Path, ...] = ()
+    lyrics_notes: tuple[str, ...] = ()
+    left_lyrics: frozenset[str] = frozenset()
+
+    @property
+    def restored_companions(self) -> tuple[CompanionMove, ...]:
+        return tuple(
+            item
+            for item in self.plan.companion_moves
+            if not isinstance(item, ExportMove) or item.export_id not in self.left_lyrics
+        )
 
 
 class FilenameRenameService:
@@ -256,6 +281,7 @@ class FilenameRenameService:
         """
 
         held: dict[str, str] = {}
+        exports = export_lookup(self._session_factory)
         with album_names_plan():
             while True:
                 names = WholeAlbumRename(
@@ -274,6 +300,7 @@ class FilenameRenameService:
                     defer_album_copies=defer_album_copies,
                     include_playlist_files=include_playlist_files,
                     names=names,
+                    exports=exports,
                 )
                 stopped = {
                     song: _why_it_stays(skip)
@@ -324,6 +351,7 @@ class FilenameRenameService:
         defer_album_copies: bool,
         include_playlist_files: bool,
         names: WholeAlbumRename,
+        exports: Callable[[], LyricExportStore | None],
     ) -> FilenameRenamePreview:
         """Plan the standard names of ``paths`` (read-only).
 
@@ -495,8 +523,15 @@ class FilenameRenameService:
                 continue
             source = record.path.absolute()
             try:
-                companions = track_companion_moves(
-                    source, target, list_folder(source.parent), list_folder(target.parent)
+                lyrics_notes: list[str] = []
+                companions = rename_companions(
+                    exports,
+                    source,
+                    target,
+                    list_folder(source.parent),
+                    list_folder(target.parent),
+                    library_root=_root,
+                    notes=lyrics_notes,
                 )
                 if companions and planned_audio_stems[_path_key(target.with_suffix(""))] > 1:
                     raise CompanionFileError(
@@ -514,6 +549,7 @@ class FilenameRenameService:
                     target_path=target,
                     library_root=_root,
                     companions=companions,
+                    lyrics_notes=tuple(lyrics_notes),
                 )
             )
         members, folder_skips = _with_folder_companions(
@@ -789,7 +825,9 @@ class FilenameRenameService:
                     plan, checkpoint, self._events, self._session_factory, preflight=preflight
                 )
                 discard_prepared_playlist_swaps(playlist_swaps, operation_id)
-                return FilenameRenameReceipt(operation_id, plan, backup_paths, companion_backups)
+                return FilenameRenameReceipt(
+                    operation_id, plan, backup_paths, companion_backups, plan.lyrics_notes
+                )
             with self._session_factory.begin() as session:
                 inventory = InventoryRepository(session)
                 for index, member in enumerate(plan.members):
@@ -836,7 +874,9 @@ class FilenameRenameService:
                 ),
             ) from exc
         self._close(plan, checkpoint, "COMMITTED", payload)
-        return FilenameRenameReceipt(operation_id, plan, backup_paths, companion_backups)
+        return FilenameRenameReceipt(
+            operation_id, plan, backup_paths, companion_backups, plan.lyrics_notes
+        )
 
     def _close(
         self,
@@ -849,6 +889,30 @@ class FilenameRenameService:
         from beatneat.application import recovery_availability as availability
 
         try:
+            if outcome == "COMMITTED" and any(
+                isinstance(item, ExportMove) for item in plan.companion_moves
+            ):
+                with self._session_factory.begin() as session:
+                    record_transfers(
+                        session,
+                        plan.companion_moves,
+                        checkpoint.operation_id,
+                        parent_id=checkpoint.parent_operation_id,
+                        preflight=self._events.recovery_evidence(checkpoint.operation_id).get(
+                            -1, []
+                        )
+                        if checkpoint.parent_operation_id
+                        else (),
+                    )
+                    self._events.append_in_session(
+                        session,
+                        operation_id=checkpoint.operation_id,
+                        parent_operation_id=checkpoint.parent_operation_id,
+                        transaction_kind=checkpoint.transaction_kind,
+                        event_type=outcome,
+                        payload=payload,
+                    )
+                return
             self._events.append(
                 operation_id=checkpoint.operation_id,
                 parent_operation_id=checkpoint.parent_operation_id,
@@ -909,7 +973,7 @@ class FilenameRenameService:
         )
         from beatneat.application.playlist_file_updates import require_playlist_roots
 
-        committed = self.committed_receipt(operation_id)
+        committed = self.preview_undo(operation_id)
         plan = committed.plan
         guard_rename_plan(self._session_factory, plan)
         backup_paths = committed.backup_paths
@@ -951,14 +1015,15 @@ class FilenameRenameService:
         playlist_swaps: tuple[PlaylistSwap, ...] = ()
         playlists_started = False
         try:
-            self.require_undo_layout(committed)
+            gone = self.require_undo_layout(committed)
+            result = replace(committed, operation_id=undo_id, left_lyrics=gone)
             from beatneat.application.filename_recovery import (
                 incoming_snapshot,
                 record_filename_preflight,
             )
 
             preflight = record_filename_preflight(
-                plan, checkpoint, self._events, self._session_factory
+                plan, checkpoint, self._events, self._session_factory, left=committed.left_lyrics
             )
             if plan.playlist_edits:
                 playlist_swaps = prepare_filename_playlists(
@@ -967,6 +1032,8 @@ class FilenameRenameService:
             for reverse_index, member in enumerate(reversed(plan.members)):
                 moves: tuple[RenameMove, ...] = (*reversed(member.companions), member)
                 for item in moves:
+                    if isinstance(item, ExportMove) and item.export_id in gone:
+                        continue
                     reverse = (
                         _retire_album_copy(
                             item, platform_paths.managed_path(plan.backup_root), undo_id
@@ -993,7 +1060,7 @@ class FilenameRenameService:
                     plan, checkpoint, self._events, self._session_factory, preflight=preflight
                 )
                 discard_prepared_playlist_swaps(playlist_swaps, undo_id)
-                return FilenameRenameReceipt(undo_id, plan, backup_paths, companion_backups)
+                return result
             with self._session_factory.begin() as session:
                 inventory = InventoryRepository(session)
                 for index, member in enumerate(plan.members):
@@ -1037,12 +1104,17 @@ class FilenameRenameService:
                 ),
             ) from exc
         self._close(plan, checkpoint, "COMMITTED", payload)
-        return FilenameRenameReceipt(undo_id, plan, backup_paths, companion_backups)
+        return result
 
-    @staticmethod
-    def require_undo_layout(committed: FilenameRenameReceipt) -> None:
+    def require_undo_layout(self, committed: FilenameRenameReceipt) -> frozenset[str]:
         """Check the current files, destinations and backups without recording intent."""
         plan = committed.plan
+        try:
+            with self._session_factory() as session:
+                gone = retired_exports(session, plan.companion_moves, committed.operation_id)
+            gone |= committed.left_lyrics
+        except CompanionFileError as exc:
+            raise FilenameRenameError(str(exc)) from exc
         if plan.folder_departures:
             from beatneat.application.apply_companions import require_original_album_owners
 
@@ -1058,6 +1130,19 @@ class FilenameRenameService:
             (*committed.backup_paths, *committed.companion_backup_paths),
             strict=True,
         ):
+            if isinstance(item, ExportMove):
+                if not _matches(platform_paths.managed_path(backup), item.source):
+                    raise FilenameRenameError(
+                        f"The verified backup for {item.target_path} changed."
+                    )
+                if item.export_id in gone:
+                    continue
+                try:
+                    item.check(item.target_path)
+                except (OSError, CompanionFileError, MetadataMutationError) as exc:
+                    raise FilenameRenameError(
+                        f"Check the exported lyrics at {item.target_path}."
+                    ) from exc
             if (
                 (not isinstance(item, CompanionMove) or not item.copy)
                 and path_present(item.source.path)
@@ -1087,6 +1172,22 @@ class FilenameRenameService:
                 except CompanionFileError as exc:
                     raise FilenameRenameError(str(exc)) from exc
 
+        return gone
+
+    def preview_undo(self, operation_id: str) -> FilenameRenameReceipt:
+        """Name edited or missing exports before the person confirms the song's return."""
+        receipt = self.committed_receipt(operation_id)
+        if "COMMITTED" in self._events.undo_heads(operation_id):
+            raise FilenameRenameError("This Rename has already been undone.")
+        moves = receipt.plan.companion_moves
+        if not any(isinstance(move, ExportMove) for move in moves):
+            return receipt
+        try:
+            left = changed_exports(self._session_factory, moves, operation_id)
+        except CompanionFileError as exc:
+            raise FilenameRenameError(str(exc)) from exc
+        return replace(receipt, left_lyrics=frozenset(left), lyrics_notes=tuple(left.values()))
+
     def committed_receipt(self, operation_id: str) -> FilenameRenameReceipt:
         """Reconstruct one committed Apply receipt for History preview or Undo."""
 
@@ -1106,12 +1207,15 @@ class FilenameRenameService:
             and (backup_paths, companion_backups) != _backup_paths(plan, operation_id)
         ):
             raise FilenameRenameError("Filename transaction backup evidence is incomplete.")
-        return FilenameRenameReceipt(operation_id, plan, backup_paths, companion_backups)
+        return FilenameRenameReceipt(
+            operation_id, plan, backup_paths, companion_backups, plan.lyrics_notes
+        )
 
     def _preflight_current(
         self, plan: FilenameRenamePlan
     ) -> tuple[tuple[Path, Path, tuple[CompanionMove, ...]], ...]:
         list_folder = cache(folder_paths)
+        exports = export_lookup(self._session_factory)
         for member in plan.members:
             if not _matches(member.source.path, member.source):
                 raise FilenameRenameError(
@@ -1128,12 +1232,18 @@ class FilenameRenameService:
                     f"The proposed destination appeared after preview: {member.target_path}"
                 )
             try:
-                current = track_companion_moves(
+                notes: list[str] = []
+                current = rename_companions(
+                    exports,
                     member.source.path,
                     member.target_path,
                     list_folder(member.source.path.parent),
                     list_folder(member.target_path.parent),
+                    library_root=member.library_root,
+                    notes=notes,
                 )
+                if tuple(notes) != member.lyrics_notes:
+                    raise FilenameRenameError("The lyrics files changed after preview.")
             except CompanionFileError as exc:
                 raise FilenameRenameError(str(exc)) from exc
             if current != tuple(item for item in member.companions if not item.shared_folder):
@@ -1206,6 +1316,16 @@ class FilenameRenameService:
         target = member.target_path
         _assert_no_reparse_components(target)
         target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(member, ExportMove):
+            try:
+                move_exported_lyrics(member)
+            except (OSError, CompanionFileError, MetadataMutationError) as error:
+                if path_present(target) and not path_present(source):
+                    raise FilenameRenameError(
+                        f"Check the lyrics at {target}.", code="filename_rename_recovery_required"
+                    ) from error
+                raise FilenameRenameError(f"Check the lyrics at {source}.") from error
+            return
         case_only = _path_key(source) == _path_key(target)
         staging = rename_stage(target, operation_id)
         if path_present(staging):
@@ -1551,6 +1671,8 @@ def _single_album(keys: set[tuple[str, str]]) -> bool:
 
 
 def _reverse_move(member: RenameMove) -> CompanionMove:
+    if isinstance(member, ExportMove):
+        return member.reverse()
     return CompanionMove(replace(member.source, path=member.target_path), member.source.path)
 
 
@@ -1891,12 +2013,10 @@ def _deserialize_plan(document: str) -> FilenameRenamePlan:
                 source=_identity_from_payload(item["source"], SourceIdentity),
                 target_path=Path(item["target_path"]),
                 library_root=Path(item["library_root"]),
+                lyrics_notes=tuple(item.get("lyrics_notes", ())),
                 companions=tuple(
-                    CompanionMove(
-                        _identity_from_payload(companion["source"], PathIdentity),
-                        Path(companion["target_path"]),
-                        shared_folder=companion.get("shared_folder", False),
-                        copy=companion.get("copy", False),
+                    restored_companion(
+                        _identity_from_payload(companion["source"], PathIdentity), companion
                     )
                     for companion in item.get("companions", ())
                 ),
@@ -1979,7 +2099,10 @@ def _validate_plan(plan: FilenameRenamePlan) -> None:
                 else (
                     not is_album_companion(source)
                     and os.path.normcase(source.stem) == os.path.normcase(member.source.path.stem)
-                    and source.suffix.casefold() in TRACK_COMPANION_SUFFIXES
+                    and (
+                        source.suffix.casefold() in TRACK_COMPANION_SUFFIXES
+                        or isinstance(companion, ExportMove)
+                    )
                     and target == member.target_path.with_suffix(source.suffix)
                 )
             )
@@ -2056,6 +2179,8 @@ def _move_payload(item: RenameMove) -> dict[str, object]:
     source = asdict(item.source)
     source["path"] = str(item.source.path)
     result: dict[str, object] = {"source": source, "target_path": str(item.target_path)}
+    if isinstance(item, ExportMove):
+        result.update(lyrics_export=item.export_id, device=item.device, inode=item.inode)
     if isinstance(item, CompanionMove) and item.shared_folder:
         result["shared_folder"] = True
         if item.copy:
@@ -2065,6 +2190,8 @@ def _move_payload(item: RenameMove) -> dict[str, object]:
 
 def _member_payload(member: FilenameRenameMember) -> dict[str, object]:
     result = {**_move_payload(member), "library_root": str(member.library_root)}
+    if member.lyrics_notes:
+        result["lyrics_notes"] = list(member.lyrics_notes)
     if member.companions:
         result["companions"] = [_move_payload(companion) for companion in member.companions]
     return result

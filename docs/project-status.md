@@ -1,6 +1,6 @@
 # Project status
 
-This page describes the features implemented for BeatNeat 0.9.3, their
+This page covers BeatNeat 0.9.4,
 [known limitations](project-status/known-limitations.md) and the work still planned.
 For installation, see the [quick start](user-guide.md#quick-start). For updates, see
 [Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
@@ -13,6 +13,7 @@ Back to the [documentation index](README.md).
 ## Contents
 
 - [Overview and status at a glance](#overview-and-status-at-a-glance)
+  - [Changes in 0.9.4](#changes-in-094)
   - [Changes in 0.9.3](#changes-in-093)
   - [Changes in 0.9.2](#changes-in-092)
   - [Changes in 0.9.1](#changes-in-091)
@@ -61,18 +62,18 @@ Back to the [documentation index](README.md).
 
 | Item | Current state |
 |---|---|
-| Latest release | [`v0.9.3`](https://github.com/DanTheRealMan/beatneat/releases/tag/v0.9.3), 20 December 2026 |
-| Current development version | `0.9.3` |
-| Previous tag | `v0.9.2` |
+| Latest release | [Available downloads](https://github.com/DanTheRealMan/beatneat/releases) |
+| Current development version | `0.9.4` |
+| Previous tag | `v0.9.3` |
 | Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
 | Windows installer | The per-user build is unsigned. Get Chromaprint during first run or in Settings. |
 | Guided installer | [Review the installation](user-guide.md#install-with-the-guided-installer), choose external programs and AI apps, and manage add-ons, repairs, updates and rollback. |
 | Python | 3.12 or newer. CI uses 3.12.10. |
-| Schema head | `0191_file_comparisons` (159 Alembic revisions) |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v110` |
+| Schema head | `0192_lyric_exports` (160 Alembic revisions) |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v111` |
 | Deep Research resolver | `42-identification-fixes` |
 | Integrity audit version | `media-structural-v9` |
-| Automation operations | 593 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
+| Automation operations | 603 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
 | SQLite | Minimum 3.37.2; the bundled pysqlite3 0.6.2 (SQLite 3.54.1) is the default library, Python's own `sqlite3` the self-tested fallback |
 | Version history | [`CHANGELOG.md`](../CHANGELOG.md) |
 
@@ -116,6 +117,25 @@ flowchart LR
 > original for Undo. **Database history only** can release it after a verified write,
 > leaving a record of the change without a file to restore.
 > See [backup retention and cleanup](user-guide/activity-undo-and-recovery.md#backup-retention-and-cleanup).
+
+### Changes in 0.9.4
+
+- [Fill missing disc titles and sort names](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+  uses saved release details. [Apply](user-guide/review-and-apply.md#what-apply-writes)
+  also shows which old values would go when an artist, album or disc changes.
+- [Repair garbled letters](user-guide/review-and-apply.md#fix-garbled-letters) in Review.
+  Choose each field after checking its suggested spelling.
+- [Copy local lyrics](user-guide/review-and-apply.md#copy-local-lyrics) between one song
+  and a matching `.lrc` or `.txt` file. If you edit a BeatNeat export after a Rename,
+  Undo returns the song and leaves your edited file in place.
+- [Include the edition or release type](user-guide/review-and-apply.md#your-own-pattern)
+  in an album folder name. Give two editions different album titles to keep them apart.
+- An empty file comparison offers to add a music folder. Playlists links to Plex setup.
+  BeatNeat checks for a newer library before it opens the database for writing.
+
+The four new tag settings start off. Settings profiles use v111. The database gains
+one migration for lyric exports. To return to 0.9.3, keep the verified database backup
+from before the update. See [Going back](beatneat-upgrade.md#going-back).
 
 ### Changes in 0.9.3
 
@@ -260,6 +280,10 @@ reference](business-logic.md) explains every setting in detail,
 [album-choice-rules.md](album-choice-rules.md) every release rule with examples, and
 [automation.md](automation.md) every operation's arguments.
 
+- [Fix garbled letters](user-guide/review-and-apply.md#fix-garbled-letters) finds songs whose
+  saved MusicBrainz spellings prove a repair. It starts off. Review up to 256 songs with a
+  choice for each field, a separate confirmation and one Undo. It checks text saved as
+  UTF-8 and read with the wrong alphabet. The song stays in Review.
 - [Mood analysis and Review](user-guide/tools.md#mood) measures independent Energy and Valence,
   estimates four broad mood labels, and lets reviewers confirm indexed bands for Plex recipes.
 - [Files that changed by themselves](user-guide/tools.md#files-that-changed-by-themselves)
@@ -274,6 +298,24 @@ reference](business-logic.md) explains every setting in detail,
 - [Identification](project-status/identification.md)
 - [Deep Research and the release engine](project-status/deep-research.md)
 - [Review and History](project-status/review-and-history.md)
+- [Disc titles](user-guide/review-and-apply.md#what-apply-writes) are off by default.
+  Apply can fill a missing title from the exact approved multidisc release. Full Auto
+  includes it only when already writing other tag changes. Only research you start
+  can refresh an older page for the top proposal. If the release is missing from
+  the reply, the saved list stays. Changing albums or discs can clear the old
+  disc title. Activity lists changes when the original tags were recorded.
+- [Sort names](user-guide/review-and-apply.md#what-apply-writes) are optional. Each role
+  needs one matching artist ID and main name on the approved release. A change of
+  artist can clear that artist's old sort name. Review shows replacements, removals
+  and skipped fields.
+- [Fill missing disc titles and sort names](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+  uses saved research for selected songs or a whole library. Both settings start off.
+  Preview the changes and backup choice before confirming. With full backups, one Undo
+  restores available originals and lists changes or missing backups. Fill can continue after
+  a storage pause and preview the rest of a selection when a recovery limit is reached.
+- [Edition and release type in folder names](user-guide/review-and-apply.md#your-own-pattern)
+  use the approved MusicBrainz release. Two versions can share a folder. The pattern leaves album
+  titles in the tags unchanged.
 - [Full Auto, tranches and operation runs](project-status/full-auto-and-runs.md)
 - [The write path and recovery](project-status/the-write-path-and-recovery.md)
 - [Artwork](project-status/artwork.md)
@@ -333,11 +375,10 @@ tests and documentation.
 
 ### The roadmap at a glance
 
-- **0.9.3.** Finish an interrupted Plex playlist change, make a playlist from an M3U file,
-  check for files that changed by themselves and compare names before Rename or Undo.
-  [More about 0.9.3](#093)
-- **After that.** The edition in folder names and four additions for tags. [Step one](#step-one-file-check-and-tags)
-- **Later, in this order:**
+- **0.9.4.** [Four additions for tags and two parts for album folder names](#changes-in-094).
+  The file comparison and Playlists pages also offer help getting started.
+- [Step one](#step-one-file-check-and-tags) is complete.
+- **Next, in this order**
   - [Step two](#step-two-artists-classical-music-and-names): every artist of a song, classical credits,
     artist names in your alphabet, and one Rename for the whole library.
   - [Step three](#step-three-jellyfin-emby-navidrome-and-moved-folders): Jellyfin, Emby and Navidrome,
@@ -361,15 +402,11 @@ backup and Undo. A new online source starts off, and its terms are read first.
 
 #### Step one: file check and tags
 
-- **M4A files without a file type box (`ftyp`).** Support comparing the sound of these files
-  in [Files that changed by themselves](user-guide/tools.md#files-that-changed-by-themselves).
-- **Edition and release type in folder names,** such as a remaster, or album, single and live. Album
-  titles in your tags stay as they are.
-- **Four additions for tags:**
-  - lyrics from the tag to an `.lrc` file, and back;
-  - disc titles;
-  - sort names, such as "Alders, The";
-  - repair of garbled letters in titles and artists.
+Step one is complete. You can [check files for changes](user-guide/tools.md#files-that-changed-by-themselves),
+[fill missing tags](#changes-in-094) and [choose which details to include in album folder names](user-guide/review-and-apply.md#your-own-pattern).
+
+One file format limitation remains. BeatNeat cannot compare the sound of an M4A file
+without a file type box (`ftyp`). Support for these files is still planned.
 
 #### Step two: artists, classical music and names
 
@@ -421,7 +458,7 @@ Three older ideas stay on the list:
 
 #### German, French and Spanish
 
-- Drafts exist in all three languages. They remain unavailable in 0.9.3.
+- Drafts exist in all three languages. They remain unavailable in 0.9.4.
   Developers can try them in the [language trial](developer/language-trial.md).
   The [offline guide preview](developer/guide-website.md#review-a-language) shows which Help
   sections have a current draft and which still appear in English.
@@ -450,6 +487,11 @@ BeatNeat won't do these unless they are designed anew:
 ### Released milestones
 
 The [changelog](../CHANGELOG.md) lists all changes.
+
+#### 0.9.4
+
+20 December 2026.
+[Changes in 0.9.4](#changes-in-094) and [upgrade details](../CHANGELOG.md#094-2026-12-20).
 
 #### 0.9.3
 
@@ -925,6 +967,13 @@ Work under the surface, for contributors.
 
 #### P2: workflow depth
 
+- Let an exported `.txt` follow an Apply that moves the song, with a verified path and Undo.
+  Today the text stays behind unless the other album files move too.
+- Allow Rename Undo to leave an edited `.lrc` supplied by the user in place. Today the
+  original content must be restored first. BeatNeat's own exports have a separate journal.
+- Refresh the list of songs after an interrupted Rename if someone edited a companion
+  before BeatNeat restarted. Today you may need to scan again to find those songs.
+
 - Extend multi-file Apply/Undo field-pilot evidence and richer album-level review and cohort
   workflows on the existing Keep current snapshots, without broadening authority.
 - Expand provider adapters only behind capability, terms, quota, provenance and privacy manifests,
@@ -937,8 +986,6 @@ Work under the surface, for contributors.
 - Include interrupted Plex album merges, artist merges and artist-name unifications in startup
   recovery and History > Recovery attention.
 
-- More parts for file and folder names: the release type (album, single, live) and the edition. This
-  needs the Library to keep them per album. Both are research evidence today, not Library values.
 - Rename the whole library to a changed pattern: one preview and one confirmation, then album by
   album, each with its own transaction and Undo, with Pause and Continue as in Bulk Apply. Today
   Rename takes up to 256 selected songs.
@@ -964,8 +1011,7 @@ Work under the surface, for contributors.
 ## Version history
 
 The [changelog](../CHANGELOG.md) records additions, fixes and upgrade details by version.
-The latest release is `v0.9.3`. See the
-[release history](https://github.com/DanTheRealMan/beatneat/releases) for available builds.
+See the [release history](https://github.com/DanTheRealMan/beatneat/releases) for available builds.
 
 <details>
 <summary>Rejected release identities (kept to prevent reuse of audit evidence)</summary>

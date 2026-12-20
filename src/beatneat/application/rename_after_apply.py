@@ -255,7 +255,7 @@ def require_delayed_undo(
     restored: dict[Path, tuple[int, str] | None] = {}
     current: dict[Path, Path] = {}
     for rename in renames:
-        FilenameRenameService.require_undo_layout(rename)
+        FilenameRenameService(factory).require_undo_layout(rename)
         for member in rename.plan.members:
             current[member.source.path] = member.target_path
             restored[member.source.path] = (member.source.size_bytes, member.source.sha256_hex)

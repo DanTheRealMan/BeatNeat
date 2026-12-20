@@ -304,3 +304,133 @@ def test_a_changed_track_is_left_out_and_the_rest_are_written(library) -> None:
     assert result["activity_operation_id"]
     kept = [track for index, track in enumerate(tracks) if index != 2]
     assert _titles(kept) == [["TITLE 0"], ["TITLE 1"], ["TITLE 3"], ["TITLE 4"]]
+
+
+@pytest.mark.parametrize("lost", [0, 2, 4])
+def test_missing_backup_leaves_its_transaction_out_and_retry_skips_undone_chunks(library, lost):
+    service, tracks = library
+    saved = [Path(track["path"]).read_bytes() for track in tracks]
+    plan = _preview(service, tracks)
+    backup = Path(plan["items"][lost]["backup_path"])
+    written = service.invoke(TAG_BATCH_APPLY, {"confirmation_id": plan["confirmation_id"]})[
+        "result"
+    ]
+    operation = {"operation_id": written["operation_id"]}
+    parked = backup.with_suffix(".parked")
+    backup.rename(parked)
+    first = service.invoke(TAG_UNDO, operation)
+    blocked = range(lost, min(lost + 2, 5))
+    assert first["status"] == "partial"
+    assert first["restored_count"] == 5 - len(blocked)
+    assert [row["path"] for row in first["left_out"]] == [tracks[i]["path"] for i in blocked]
+    assert tracks[lost]["path"] in first["left_out"][0]["reason"]
+    assert all(
+        (Path(track["path"]).read_bytes() == saved[i]) == (i not in blocked)
+        for i, track in enumerate(tracks)
+    )
+    parked.rename(backup)
+    retry = service.invoke(TAG_UNDO, operation)
+    assert retry["status"] == "completed"
+    assert retry["restored_count"] == len(blocked)
+    assert len(retry["already_undone"]) == 2
+    assert [Path(track["path"]).read_bytes() for track in tracks] == saved
+
+
+@pytest.mark.parametrize("chunk_size, lost", [(2, 0), (2, 4), (1, 2)])
+def test_history_keeps_one_undo_until_all_chunks_are_restored(
+    library, monkeypatch: pytest.MonkeyPatch, chunk_size: int, lost: int
+) -> None:
+    from beatneat.application.activity_feed import read_activity
+
+    monkeypatch.setattr(tag_editor_batches, "CHUNK_TRACKS", chunk_size)
+    service, tracks = library
+    before = [Path(track["path"]).read_bytes() for track in tracks]
+    plan = _preview(service, tracks)
+    written = service.invoke(TAG_BATCH_APPLY, {"confirmation_id": plan["confirmation_id"]})[
+        "result"
+    ]
+    key = "chunkrun:" + written["chunk_run_id"]
+
+    def entry():
+        rows = service.invoke("history.activity", {"filter": "tools"})["entries"]
+        return next(row for row in rows if row["key"] == key)
+
+    initial = entry()
+    assert initial["undo_operation"] == TAG_UNDO
+    backup = Path(plan["items"][lost]["backup_path"])
+    parked = backup.with_suffix(".parked")
+    backup.rename(parked)
+    result = service.invoke(TAG_UNDO, {"operation_id": initial["undo_operation_id"]})
+    assert result["status"] == "partial"
+    partial = entry()
+    assert partial["outcome"] == "done" and partial["undo_operation"] == TAG_UNDO
+    assert "partly undone" in partial["detail"] and "undone later" not in partial["detail"]
+    assert partial["count"] == len(tracks)
+    page = read_activity(service.session_factory, offset=0)
+    row = next(item for item in page.entries if item.key == key)
+    assert row.undo_applies and row.undo_operation == TAG_UNDO
+    assert sum(c.count for c in row.chunks if c.undone) == result["restored_count"]
+    for chunk in row.chunks:
+        assert chunk.undo_operation == ("review.undo" if chunk.count == 1 else "review.bulk_undo")
+    if lost == 0:
+        # This bounded page sees the restored second chunk but not the first.
+        feed = read_activity(service.session_factory, head_limit=2, offset=0)
+        cut = next(row for row in feed.entries if row.key == key)
+        assert cut.count == len(tracks) and cut.undo_operation == TAG_UNDO
+        assert "partly undone" in cut.detail
+    parked.rename(backup)
+    retry = service.invoke(TAG_UNDO, {"operation_id": partial["undo_operation_id"]})
+    assert retry["status"] == "completed"
+    assert result["restored_count"] + retry["restored_count"] == len(tracks)
+    complete = entry()
+    assert complete["outcome"] == "undone"
+    assert complete["undo_operation"] is None and complete["undo_operation_id"] is None
+    assert "partly undone" not in complete["detail"]
+    assert [Path(track["path"]).read_bytes() for track in tracks] == before
+
+
+@pytest.mark.parametrize("changed", [False, True], ids=["missing", "changed"])
+@pytest.mark.parametrize("index", [2, 4], ids=["bulk", "single"])
+def test_unavailable_song_only_blocks_its_own_transaction(library, index, changed):
+    service, tracks = library
+    before = [Path(track["path"]).read_bytes() for track in tracks]
+    plan = _preview(service, tracks)
+    written = service.invoke(TAG_BATCH_APPLY, {"confirmation_id": plan["confirmation_id"]})[
+        "result"
+    ]
+    operation = {"operation_id": written["operation_id"]}
+    after = [Path(track["path"]).read_bytes() for track in tracks]
+    path = Path(tracks[index]["path"])
+    parked = path.with_suffix(".parked")
+    path.rename(parked)
+    if changed:
+        path.write_bytes(parked.read_bytes())
+        tags = ID3(path)
+        tags.add(TIT2(encoding=3, text=["My edit"]))
+        tags.save(path)
+        edited = path.read_bytes()
+    first = service.invoke(TAG_UNDO, operation)
+    blocked = range(index, min(index + 2, len(tracks)))
+    assert first["status"] == "partial" and first["restored_count"] == len(tracks) - len(blocked)
+    assert first["refusal"] is None
+    assert [row["path"] for row in first["left_out"]] == [tracks[i]["path"] for i in blocked]
+    reason = "changed since Apply" if changed else "file is gone"
+    assert all(reason in row["reason"] and str(path) in row["reason"] for row in first["left_out"])
+    again = service.invoke(TAG_UNDO, operation)
+    assert again["status"] == "refused" and again["restored_count"] == 0
+    assert again["left_out"] == first["left_out"]
+    assert all(
+        Path(track["path"]).read_bytes() == (after[i] if i in blocked else before[i])
+        for i, track in enumerate(tracks)
+        if i != index
+    )
+    if changed:
+        assert path.read_bytes() == edited
+        path.rename(path.with_suffix(".edited"))
+    else:
+        assert not path.exists()
+    parked.rename(path)
+    retry = service.invoke(TAG_UNDO, operation)
+    assert retry["status"] == "completed" and retry["restored_count"] == len(blocked)
+    assert len(retry["already_undone"]) == 2
+    assert [Path(track["path"]).read_bytes() for track in tracks] == before

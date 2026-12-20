@@ -11,9 +11,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
+from typing import Final
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session, sessionmaker
+
+FILL_RETAINED: Final = "release-fill"
+FILL_HISTORY: Final = "release-fill-history"
+
+
+@dataclass(frozen=True, slots=True)
+class FillGroup:
+    count: int
+    retained: bool
+    undone: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +100,38 @@ class BulkWriteRuns:
             for row in rows
         ]
 
+    def undone_chunks(self, run_id: str) -> set[str]:
+        """Only a durable, successful Undo removes a chunk from a retry."""
+        with self._session_factory() as session:
+            rows = session.execute(
+                text("""
+                    SELECT c.chunk_operation_id FROM bulk_write_runs AS c
+                    JOIN file_transaction_events AS e ON e.parent_operation_id=c.chunk_operation_id
+                    WHERE c.run_id=:run AND e.transaction_kind='file_undo'
+                    AND e.event_type IN ('COMMITTED','RECOVERED_COMMITTED')
+                    UNION
+                    SELECT c.chunk_operation_id FROM bulk_write_runs AS c
+                    JOIN bulk_file_transaction_events AS e
+                        ON e.parent_operation_id=c.chunk_operation_id
+                    WHERE c.run_id=:run AND e.transaction_kind='bulk_file_undo'
+                    AND e.event_type IN ('COMMITTED','RECOVERED_COMMITTED')
+                """),
+                {"run": str(run_id).strip()},
+            )
+            return {str(row[0]) for row in rows}
+
+    def chunk_counts(self, runs: set[str]) -> dict[str, int]:
+        """Detect runs cut off by the Activity window without reading every receipt."""
+        counts: dict[str, int] = {}
+        query = text(
+            "SELECT run_id, COUNT(*) FROM bulk_write_runs WHERE run_id IN :ids GROUP BY run_id"
+        ).bindparams(bindparam("ids", expanding=True))
+        with self._session_factory() as session:
+            for group in batched(runs, 500):
+                for run, count in session.execute(query, {"ids": group}):
+                    counts[run] = int(count)
+        return counts
+
     def chunk_groups(self, chunk_operation_ids: list[str]) -> dict[str, str]:
         """For each of these chunk ids that belongs to a run: its run id (Activity's grouping)."""
 
@@ -109,5 +153,24 @@ class BulkWriteRuns:
                 found.update({str(row[0]): str(row[1]) for row in rows})
         return found
 
+    def fill_groups(self, runs: set[str]) -> dict[str, FillGroup]:
+        """Count the complete Fill, even when Activity reads just its newest receipt."""
+        result: dict[str, FillGroup] = {}
+        statement = text(
+            "SELECT run_id, SUM(file_count), MIN(provider=:retained), SUM(EXISTS ("
+            "SELECT 1 FROM file_transaction_events AS e "
+            "WHERE e.parent_operation_id=c.chunk_operation_id AND e.transaction_kind='file_undo' "
+            "AND e.event_type IN ('COMMITTED','RECOVERED_COMMITTED'))) FROM bulk_write_runs AS c "
+            "WHERE run_id IN :runs AND provider IN (:retained, :history) GROUP BY run_id"
+        ).bindparams(bindparam("runs", expanding=True))
+        with self._session_factory() as session:
+            for group in batched(runs, 500):
+                rows = session.execute(
+                    statement, {"runs": group, "retained": FILL_RETAINED, "history": FILL_HISTORY}
+                )
+                for run, count, kept, restored in rows:
+                    result[run] = FillGroup(int(count), bool(kept), int(restored))
+        return result
 
-__all__ = ["BulkWriteRuns", "RunChunk"]
+
+__all__ = ["FILL_HISTORY", "FILL_RETAINED", "BulkWriteRuns", "FillGroup", "RunChunk"]

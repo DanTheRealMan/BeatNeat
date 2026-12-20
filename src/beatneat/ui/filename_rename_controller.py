@@ -313,7 +313,10 @@ class FilenameRenameController(JobController):
         operation_id = result.get("operation_id")
         if not isinstance(operation_id, str):
             raise FilenameRenameError("The server returned no verified receipt. Check Activity.")
-        return FilenameRenameService(self._window._session_factory).committed_receipt(operation_id)
+        receipt = FilenameRenameService(self._window._session_factory).committed_receipt(
+            operation_id
+        )
+        return replace(receipt, lyrics_notes=tuple(result.get("lyrics_notes", ())))
 
     def _rename(
         self,
@@ -536,6 +539,7 @@ class FilenameRenameController(JobController):
         )
         visible_changes += tuple(year_note(album) for album in result.album_years)
         visible_changes += result.cue_sheet_notes
+        visible_changes += result.plan.lyrics_notes
         visible_changes += tuple(
             f"{'Copy album image' if item.copy else 'Companion file'} · "
             f"{item.source.path} → {item.target_path}"
@@ -623,6 +627,7 @@ class FilenameRenameController(JobController):
                     *(kept_folder_note(album) for album in result.kept_album_folders[:3]),
                     *(staying_files_note(folder) for folder in result.staying_files[:3]),
                     *result.cue_sheet_notes[:3],
+                    *result.plan.lyrics_notes,
                 )
             ).strip()
         )
@@ -801,6 +806,8 @@ class FilenameRenameController(JobController):
             else f"Filename update completed · {len(result.plan.members):,} file(s) verified"
         )
         detail = f"Operation {result.operation_id}; Undo is available from Activity."
+        if result.lyrics_notes:
+            detail = " ".join((*result.lyrics_notes, detail))
         undone, self._undoing = self._undoing, None
         along = moved_along_line(self._window._session_factory, undone or result.operation_id)
         if along:
@@ -901,7 +908,7 @@ class FilenameRenameController(JobController):
                 return
             operation_id = latest.operation_id
         try:
-            receipt = FilenameRenameService(self._window._session_factory).committed_receipt(
+            receipt = FilenameRenameService(self._window._session_factory).preview_undo(
                 operation_id
             )
         except FilenameRenameError as exc:
@@ -916,8 +923,9 @@ class FilenameRenameController(JobController):
             f"Recover copied album image · {item.target_path}"
             if item.copy
             else f"Companion file · {item.target_path} → {item.source.path}"
-            for item in receipt.plan.companion_moves
+            for item in receipt.restored_companions
         )
+        changes += receipt.lyrics_notes
         changes += tuple(
             f"Restore the playlist at {edit.path}" for edit in receipt.plan.playlist_edits
         )

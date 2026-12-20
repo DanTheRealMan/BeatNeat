@@ -783,7 +783,19 @@ class TrackMenuController(WindowController):
             self._server_item(
                 mirror(page.import_tags_button, key="import_tags", group=TAGS, changes="files")
             ),
+            self._server_item(
+                mirror(page.release_fill_button, key="release_fill", group=TAGS, changes="files")
+            ),
             mirror(page.lyrics_button, key="lyrics", group=TAGS),
+            self._server_item(
+                mirror(
+                    page.local_lyrics_button,
+                    key="local_lyrics",
+                    group=TAGS,
+                    single=True,
+                    changes="files",
+                )
+            ),
             self._server_item(
                 mirror(
                     page.cover_only_button,
@@ -1173,6 +1185,11 @@ class TrackMenuController(WindowController):
                     shortcut="C",
                 ),
                 server_tooltip=words.LIBRARY_MINE_SERVER(),
+            ),
+            self._server_item(
+                mirror(
+                    page.review_letters_action, key="repair_letters", group=TAGS, changes="files"
+                )
             ),
             self._single_server_decision_item(
                 mirror(

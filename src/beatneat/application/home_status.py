@@ -353,13 +353,13 @@ def _accuracy_report(
     return ("Monthly accuracy report", at, "accuracy_report", cadence, "", "server")
 
 
-def _named(card: RunCard) -> RunCard:
+def _named(card: RunCard, *, release_fill: bool = False) -> RunCard:
     """A run card with its plain name and unit, and what Pause, Continue and Cancel can do now
     (the server's own rules: ``automation.runs.OperationRunManager._controls``)."""
 
     from beatneat.application.run_names import run_kind
 
-    kind = run_kind(card.operation)
+    kind = run_kind(card.operation, release_fill=release_fill)
     can_pause = can_cancel = can_continue = needs_preview = False
     try:
         from beatneat.automation.runs import RUN_SPECS
@@ -474,6 +474,11 @@ def read_home_runtime(
             else ()
         )
         done_today = repository.home_done_today(_local_midnight(now))
+        fills = repository.home_release_fills((*runs, *done_today))
+
+    def named(card: RunCard) -> RunCard:
+        return _named(card, release_fill=card.run_id in fills)
+
     return HomeRuntime(
         checked_at=now,
         writer=None if holder is None else holder.kind,
@@ -482,7 +487,7 @@ def read_home_runtime(
         server_started_at=started_at,
         runs=tuple(
             _waits_for_you(card, tracked)
-            for card in map(_named, (*runs, *failed_nights))
+            for card in map(named, (*runs, *failed_nights))
             # An interrupted run is listed while Continue can pick it up.
             if card.status != "interrupted" or card.can_continue
         ),
@@ -491,7 +496,7 @@ def read_home_runtime(
         library_location_notice=platform_paths.library_location_notice(
             reported_by_server=server is recorded and server.get("blocked_old_name") is True,
         ),
-        done_today=tuple(_named(card) for card in done_today),
+        done_today=tuple(named(card) for card in done_today),
     )
 
 

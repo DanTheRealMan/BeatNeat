@@ -4,7 +4,7 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Identification and research](identification.md) · Next: [Albums and releases, continued](albums-compilations.md)
 
-Which release becomes each song's album. This page explains 69 of the 133 settings of **Settings > Albums and releases**, in the order the group shows them: the essentials first, then the advanced settings of Album choice, Singles, edits and versions and Soundtracks. [The next page](albums-compilations.md) has the rest. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+Which release becomes each song's album. This page explains 69 of the 134 settings of **Settings > Albums and releases**, in the order the group shows them: the essentials first, then the advanced settings of Album choice, Singles, edits and versions and Soundtracks. [The next page](albums-compilations.md) has the rest. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
 <summary>The 69 Albums and releases settings on this page at a glance</summary>

@@ -118,7 +118,30 @@ NAMING_PARTS: Final[tuple[NamingPart, ...]] = (
         album_value=True,
         added=True,
     ),
+    NamingPart(
+        "edition",
+        "Edition",
+        "The edition, such as 2012 remaster, of the release approved in Review. "
+        "Your disc may differ.",
+        "< ({edition})>",
+        optional=True,
+        album_value=True,
+        added=True,
+    ),
+    NamingPart(
+        "release_type",
+        "Release type",
+        "The type in English, such as Live, EP or Album. Three quarters of known types must agree.",
+        "< [{release_type}]>",
+        optional=True,
+        album_value=True,
+        added=True,
+    ),
 )
+RELEASE_PARTS: Final = frozenset(("edition", "release_type"))
+PRIMARY_TYPES: Final = ("Album", "EP", "Single", "Broadcast", "Other")
+SPECIAL_TYPES: Final = ("Live", "Compilation", "Soundtrack", "Remix")
+EDITION_LIMIT: Final = 40
 PARTS_BY_NAME: Final = {part.name: part for part in NAMING_PARTS}
 _ADDED: Final = frozenset(part.name for part in NAMING_PARTS if part.added)
 # The parts every pattern had before 0.9.2.
@@ -172,12 +195,17 @@ class AlbumParts:
     folder: tuple[str, ...] | None = None
     year_said: tuple[int, int] | None = field(default=None, compare=False)
     left_out: tuple[str, ...] = field(default=(), compare=False)
+    release_note: str = field(default="", compare=False)
+    # A known plain edition beats a retained folder label. A tie keeps it.
+    plain_edition: bool = field(default=False, compare=False)
+    edition: str | None = None
+    release_type: str | None = None
 
     @property
-    def values(self) -> tuple[str | None, str | None, str | None]:
+    def values(self) -> tuple[str | None, str | None, str | None, str | None, str | None]:
         """What the folder says about the album, without where it is."""
 
-        return self.year, self.genre, self.first_letter
+        return self.year, self.genre, self.first_letter, self.edition, self.release_type
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,7 +359,11 @@ def pattern_note(template: str) -> str | None:
 def _folder_between_note(normalized: str) -> str | None:
     levels = [_fields_of(level) for level in normalized.split("/")[:-1]]
     for above, level, below in zip(levels, levels[1:], levels[2:], strict=False):
-        if above & {"album_artist", "artist"} and level <= {"year", "genre"} and "album" in below:
+        if (
+            above & {"album_artist", "artist"}
+            and level <= {"year", "genre", *RELEASE_PARTS}
+            and "album" in below
+        ):
             return (
                 "This pattern puts a folder between the artist and the album. Artist pictures "
                 "and notes go into the folder right above the album, so they would go there."
@@ -369,7 +401,16 @@ def insert_part(template: str, cursor: int, part: NamingPart) -> tuple[str, int]
             pass
         else:
             return found
-    return _with_part(template, usual, part, name_start)
+    found = _with_part(template, usual, part, name_start)
+    if part.name in RELEASE_PARTS:
+        try:
+            parse_naming_pattern(found[0])
+        except NamingError:
+            # The last slash may itself be inside an optional group. Prepending a
+            # complete level avoids nesting groups or writing into the file name.
+            text = "<" + part.field + "/>"
+            return text + template, len(text)
+    return found
 
 
 def _with_part(template: str, cursor: int, part: NamingPart, name_start: int) -> tuple[str, int]:
@@ -493,6 +534,20 @@ def _folder_fields(tokens: tuple[_Item | _Optional, ...]) -> frozenset[str]:
 
 def _check_pattern(pattern: NamingPattern) -> None:
     bare = {token.name for token in pattern.tokens if isinstance(token, PartField)}
+    if pattern.fields & RELEASE_PARTS:
+        # A slash in a later optional group may go away. Try each group with only
+        # its own fields present, so even then no release label can reach the file name.
+        required = (
+            token.fields
+            for token in pattern.tokens
+            if isinstance(token, _Optional) and token.fields & RELEASE_PARTS
+        )
+        for present in (pattern.fields, *required):
+            for item in pattern.components(present)[-1]:
+                if isinstance(item, PartField) and item.name in RELEASE_PARTS:
+                    raise NamingError(
+                        f"{PARTS_BY_NAME[item.name].field} belongs in a folder, before the last /."
+                    )
     for name in sorted(bare & _OPTIONAL):
         part = PARTS_BY_NAME[name]
         raise NamingError(
@@ -678,6 +733,7 @@ __all__ = [
     "NAMING_PARTS",
     "OLDER_PARTS",
     "PARTS_BY_NAME",
+    "RELEASE_PARTS",
     "AlbumParts",
     "Component",
     "NamingError",

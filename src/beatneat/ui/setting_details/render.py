@@ -18,6 +18,7 @@ from beatneat.application.settings_profile import (
     _PORTABLE_FIELDS,
     V0859_PROFILE_FIELDS,
 )
+from beatneat.ui.review_messages import LOCAL_LYRICS_DECIDES
 from beatneat.ui.setting_details.model import SettingDetails, SettingOption
 from beatneat.ui.settings_layout import setting_location
 
@@ -153,8 +154,10 @@ def _option_markdown(option: SettingOption) -> str:
     return f"- **{inline_markdown(option.name)}**{value}: {inline_markdown(option.effect)}"
 
 
-def _sections(details: SettingDetails) -> Iterable[tuple[str, str]]:
-    yield DECIDES_HEADING, details.decides
+def _sections(details: SettingDetails, field: str = "") -> Iterable[tuple[str, str]]:
+    # The desktop follows the viewer's language. The generated Markdown stays in English.
+    decides = LOCAL_LYRICS_DECIDES() if field == "local_lyrics_enabled" else details.decides
+    yield DECIDES_HEADING, decides
     yield DEFAULT_HEADING, details.default
     if details.example.strip():
         yield EXAMPLE_HEADING, details.example
@@ -168,7 +171,7 @@ def details_html(reference: SettingLike, details: SettingDetails, *, footer: boo
     """The explanation as Qt rich text (paragraphs with bold run-in headings, a list)."""
 
     blocks: list[str] = []
-    for heading, text in _sections(details):
+    for heading, text in _sections(details, reference.field):
         if heading == DEFAULT_HEADING:
             blocks.append(f"<p><b>{OPTIONS_HEADING}</b></p>")
             blocks.append(
@@ -189,7 +192,7 @@ def details_plain(reference: SettingLike, details: SettingDetails) -> str:
     """The explanation as one plain text (the Settings search, accessible descriptions)."""
 
     lines = [f"{topic(reference, details)}."]
-    for heading, text in _sections(details):
+    for heading, text in _sections(details, reference.field):
         if heading == DEFAULT_HEADING:
             lines.append(f"{OPTIONS_HEADING}:")
             lines.extend(f"{option.name}: {option.effect}" for option in details.options)

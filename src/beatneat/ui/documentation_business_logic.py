@@ -791,6 +791,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Allow approval of your own tag values before a track has been identified.",
     ),
     _ref(
+        "review_garbled_letters",
+        "library",
+        "reviewGarbledLettersCheckBox",
+        "Garbled letters",
+        "Off",
+        "Find and fix garbled letters in Review.",
+    ),
+    _ref(
         "tag_import_blank_cells",
         "library",
         "tagImportBlankCellsComboBox",
@@ -2507,6 +2515,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Look up missing lyrics in LRCLIB and confirm the exact tag write in Review.",
     ),
     _ref(
+        "local_lyrics_enabled",
+        "providers",
+        "localLyricsEnabledCheckBox",
+        "Local lyrics",
+        "Off",
+        "Copy lyrics between a song and a file beside it, offline.",
+    ),
+    _ref(
         "lyrics_write_lrc",
         "providers",
         "lyricsWriteLrcCheckBox",
@@ -3245,6 +3261,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Work relationships",
         "When cached",
         "Choose when research uses MusicBrainz's work credits to identify the composer.",
+    ),
+    _ref(
+        "fill_missing_disc_titles",
+        "naming",
+        "fillMissingDiscTitlesCheckBox",
+        "Disc titles",
+        "Off",
+        "Fill missing disc titles from the approved release in Apply and Full Auto.",
     ),
     _ref(
         "classical_work_tags",
@@ -4507,6 +4531,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Approved credit spelling",
         "The Library's spelling",
         "Choose whether approved credits use the Library's spelling or the researched spelling.",
+    ),
+    _ref(
+        "fill_missing_sort_names",
+        "naming",
+        "fillMissingSortNamesCheckBox",
+        "Fill missing sort names",
+        "Off",
+        "Fill empty artist and album artist sort names from the approved release.",
     ),
     # Artwork
     _ref(
@@ -7985,8 +8017,10 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "research_punctuation",
             "artist_name_canonical_source",
             "approved_credit_spelling",
+            "fill_missing_sort_names",
             "album_change_track_numbers",
             "approve_values_without_research",
+            "review_garbled_letters",
             "naming_template",
             "filename_max_characters",
             "filename_max_utf8_bytes",

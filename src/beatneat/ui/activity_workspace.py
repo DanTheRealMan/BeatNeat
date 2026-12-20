@@ -1202,6 +1202,26 @@ class ActivityWorkspace(QWidget):
         self.saved_covers_banner.hide()
         feed_layout.addWidget(self.saved_covers_banner)
 
+        self.lyrics_banner = QFrame()
+        self.lyrics_banner.setObjectName("activityLyricsBanner")
+        lyrics_line = QVBoxLayout(self.lyrics_banner)
+        self.lyrics_file = QLabel()
+        self.lyrics_file.setTextFormat(Qt.TextFormat.PlainText)
+        self.lyrics_file.setWordWrap(True)
+        self.lyrics_file.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.lyrics_banner.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+        self.lyrics_file.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByKeyboard
+            | Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        lyrics_line.addWidget(self.lyrics_file)
+        self.keep_lyrics = QPushButton(msg.ACTIVITY_LYRICS_KEEP())
+        self.keep_lyrics.setAccessibleName(self.keep_lyrics.text())
+        self.keep_lyrics.setMinimumHeight(28)
+        lyrics_line.addWidget(self.keep_lyrics, 0, Qt.AlignmentFlag.AlignLeft)
+        self.lyrics_banner.hide()
+        feed_layout.addWidget(self.lyrics_banner)
+
         self.scroll_area = QScrollArea()
         self.scroll_area.setObjectName("activityScroll")
         self.scroll_area.setWidgetResizable(True)

@@ -15,11 +15,13 @@ writes.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 from html import escape
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Final
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -71,6 +73,7 @@ from beatneat.domain.naming import (
     windows_media_paths_equivalent,
     with_visible_filename,
 )
+from beatneat.domain.naming_parts import RELEASE_PARTS, parse_naming_pattern
 from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.review_dates import (
     ManualReviewDate,
@@ -147,12 +150,24 @@ def proposal_summary_text(fields: Sequence[str], others: Sequence[str] = ()) -> 
     return review_text.CHANGE_LIST(items=shown)
 
 
+@dataclass(frozen=True)
+class _AlbumRead:
+    epoch: int
+    item: ReviewQueueItem
+    candidate: CandidateRecord
+    roots: tuple[Path, ...]
+    result: Future[NamingMetadata]
+
+
 class ReviewFieldsController(WindowController):
     """Runs Review's comparison rows and field locks and computes the values a write uses."""
 
     # 0.8.33: the selected file's path and the available library roots its last selection read
     # brought (the target-path preview of a field lock reuses them).
     _preview_roots: tuple[str, tuple[Path, ...]] | None = None
+    _album_worker: ThreadPoolExecutor | None = None
+    _album_timer: QTimer | None = None
+    _album_read: _AlbumRead | None = None
     # 0.8.37 (part RP): the fields the field write policies keep for the shown proposal (field ->
     # what Review says), checked and disabled while it is shown.
     _policy_kept: dict[str, str] | None = None
@@ -891,6 +906,7 @@ class ReviewFieldsController(WindowController):
         has_any_proposal = metadata_or_filename_kept or artwork_proposed
         return bool(
             has_any_proposal
+            and not self.waiting_for_folder()
             and not self._window.review_selection.candidate_has_metadata_changes
             and not self.selected_target_path_has_change()
             and artwork_kept
@@ -911,6 +927,7 @@ class ReviewFieldsController(WindowController):
         )
         return bool(
             item.review_state == ReviewState.REQUIRED.value
+            and not self.waiting_for_folder()
             and not self._window.review_selection.candidate_has_metadata_changes
             and not self.selected_target_path_has_change()
             and not cover_included
@@ -1488,7 +1505,7 @@ class ReviewFieldsController(WindowController):
                     self._window._last_artwork_receipt is not None
                     and self._window._last_artwork_receipt.source_path == Path(item.path)
                 ),
-                comparison_complete=True,
+                comparison_complete=not self.waiting_for_folder(),
             ),
         )
 
@@ -1517,6 +1534,54 @@ class ReviewFieldsController(WindowController):
             summary = f"{summary} {removals}" if self._summary_fields or others else removals
         self._window.review_page.review_proposal_summary.setText(summary)
 
+    def waiting_for_folder(self) -> bool:
+        read = self._album_read
+        if read is None:
+            return False
+        shown = self._window.review_selection
+        return (
+            shown.render_epoch == read.epoch
+            and shown.review_path == Path(read.item.path)
+            and shown.candidate_id == read.candidate.id
+        )
+
+    def _drop_album_read(self) -> None:
+        if self._album_timer is not None:
+            self._album_timer.stop()
+        if self._album_read is not None:
+            self._album_read.result.cancel()
+            self._album_read = None
+
+    def shutdown(self) -> None:
+        self._drop_album_read()
+        if self._album_worker is not None:
+            self._album_worker.shutdown(wait=False, cancel_futures=True)
+            self._album_worker = None
+
+    @Slot()
+    def _show_album_read(self) -> None:
+        read = self._album_read
+        if read is None or not self.waiting_for_folder():
+            self._drop_album_read()
+            return
+        if not read.result.done():
+            return
+        if self._album_timer is not None:
+            self._album_timer.stop()
+        if read.result.exception() is not None:
+            # No "Approve as is" on a failed comparison. A new selection or edit retries.
+            self._window.review_page.target_path_preview_value.setText(
+                review_text.QUEUE_LOAD_FAILED()
+            )
+            return
+        self._album_read = None
+        self._refresh_target_path_preview(
+            read.item, read.candidate, roots=read.roots, prepared=read.result.result()
+        )
+        self.render_proposal_summary()
+        self.sync_review_row_state(read.item)
+        self._window.review_selection_controller.update_review_decision_actions()
+
     def refresh_target_path_preview(
         self,
         item: ReviewQueueItem,
@@ -1524,6 +1589,7 @@ class ReviewFieldsController(WindowController):
         *,
         roots: tuple[Path, ...] | None = None,
     ) -> None:
+        self._drop_album_read()
         self._summary_path = (False, False)
         try:
             self._refresh_target_path_preview(item, candidate, roots=roots)
@@ -1536,6 +1602,7 @@ class ReviewFieldsController(WindowController):
         candidate: CandidateRecord,
         *,
         roots: tuple[Path, ...] | None = None,
+        prepared: NamingMetadata | None = None,
     ) -> None:
         """The proposed filename and folder. 0.8.33: ``roots`` are the available library roots
         the selection read brought (and kept for this file's later previews, a field lock's);
@@ -1577,31 +1644,65 @@ class ReviewFieldsController(WindowController):
             # 0.7.60: the renderer's limits of the settings, beside the file's library root.
             limits = filename_limits(self._window._user_settings, library_root)
             approved = item.review_state == ReviewState.APPROVED.value
-            rendered = render_relative_media_path(
-                self._window._user_settings.naming_template,
-                with_album_parts(
-                    self._window._session_factory,
-                    NamedSong(
-                        source,
-                        NamingMetadata(
-                            album_artist=album_artist,
-                            album=album,
-                            title=title,
-                            disc_number=disc_number,
-                            disc_total=disc_total,
-                            track_number=track_number,
-                            track_total=track_total,
-                            artist=artist,
-                        ),
-                        album_date,
-                        item.proposed_genre or item.current_genre,
-                        # Before an approval the proposal's own date is what research found.
-                        None if approved else not page.lock_date_field_checkbox.isChecked(),
+            template = self._window._user_settings.naming_template
+            if prepared is None:
+                song = NamedSong(
+                    source,
+                    NamingMetadata(
+                        album_artist=album_artist,
+                        album=album,
+                        title=title,
+                        disc_number=disc_number,
+                        disc_total=disc_total,
+                        track_number=track_number,
+                        track_total=track_total,
+                        artist=artist,
                     ),
-                    template=self._window._user_settings.naming_template,
+                    album_date,
+                    item.proposed_genre or item.current_genre,
+                    # Before an approval the proposal's own date is what research found.
+                    None if approved else not page.lock_date_field_checkbox.isChecked(),
+                )
+                if RELEASE_PARTS & parse_naming_pattern(template).folder_fields:
+                    if self._album_worker is None:
+                        self._album_worker = ThreadPoolExecutor(max_workers=1)
+                    if self._album_timer is None:
+                        self._album_timer = QTimer(self)
+                        self._album_timer.timeout.connect(self._show_album_read)
+                    self._album_read = _AlbumRead(
+                        self._window.review_selection.render_epoch,
+                        item,
+                        candidate,
+                        roots,
+                        self._album_worker.submit(
+                            with_album_parts,
+                            self._window._session_factory,
+                            song,
+                            template=template,
+                            library_root=library_root,
+                            limits=limits,
+                            proposed_candidate_id=None if approved else candidate.id,
+                        ),
+                    )
+                    page.review_path_value.setText(str(source.parent))
+                    page.target_path_preview_value.setText(review_text.QUEUE_ALBUM_LOADING())
+                    page.target_path_preview_value.setProperty("filenameWouldChange", None)
+                    page.target_path_preview_value.setProperty("targetPathChanged", None)
+                    page.target_path_preview_value.setToolTip("")
+                    self.set_comparison_pair_changed(page.target_path_preview_value, changed=False)
+                    self.set_comparison_pair_changed(page.review_path_value, changed=False)
+                    self._album_timer.start(25)
+                    return
+                prepared = with_album_parts(
+                    self._window._session_factory,
+                    song,
+                    template=template,
                     library_root=library_root,
                     limits=limits,
-                ),
+                )
+            rendered = render_relative_media_path(
+                template,
+                prepared,
                 source_suffix=source.suffix,
                 include_disc_when_single=self._window._user_settings.include_disc_when_single,
                 limits=limits,

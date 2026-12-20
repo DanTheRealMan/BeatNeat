@@ -362,7 +362,10 @@ class ReviewFiltersRail(QScrollArea):
         return heading
 
     def _entry(self, facet: Facet) -> ReviewRailEntry:
-        entry = ReviewRailEntry(facet.key, facet_label(facet.key, facet.label), facet.tooltip)
+        tooltip = words.LETTERS_FILTER_TIP() if facet.key == "issue:letters" else facet.tooltip
+        entry = ReviewRailEntry(facet.key, facet_label(facet.key, facet.label), tooltip)
+        if facet.key == "issue:letters":
+            entry.hide()
         entry.clicked.connect(
             lambda checked=False, key=facet.key: self.facet_toggled.emit(key, checked)
         )
@@ -389,6 +392,18 @@ class ReviewFiltersRail(QScrollArea):
             entry.setVisible(
                 key in self._always or entry.isChecked() or int(totals.get(key, 0)) > 0
             )
+
+    def set_letter_count(self, enabled: bool, bits: int | None, *, failed: bool) -> None:
+        entry = self.entries["issue:letters"]
+        entry.setVisible(enabled)
+        entry.setEnabled(enabled and bits is not None)
+        if enabled and bits is None:
+            entry.count.setText("—" if failed else "…")
+            label = words.LETTERS_FILTER_ERROR() if failed else words.LETTERS_FILTER_PENDING()
+            entry.setAccessibleName(label)
+            entry.setToolTip(label)
+        else:
+            entry.setToolTip(words.LETTERS_FILTER_TIP())
 
     def set_list_count(self, key: str, count: int | None) -> None:
         """The count beside one of the other lists (None: no count)."""

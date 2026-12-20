@@ -16,7 +16,7 @@
     }
   },
   "docs/beatneat-upgrade.md": {
-    "words": 1063,
+    "words": 1161,
     "sections": {
       "upgrade.intro": "bd43ffd629c209088bcaa8ab51186ae1a4b66823889fc5ad99024410d9daa136",
       "upgrade.before-you-update": "799b3513fa0959d48746e9179b49876ed07c2af0355f4fdbc2f3f7fe5cd1390b",
@@ -25,12 +25,12 @@
       "upgrade.your-saved-keys": "cbb07cb041ef1a7138e710bf708bb000987600ec4b4b36e09a414e4d8a45ad20",
       "upgrade.windows-installer-notes": "10884ea55518d719b13a61c1f45bf61822edbb1ce5898a9e22cd3b682f9a97bf",
       "upgrade.a-start-from-another-app": "bcd816ef1a860f2f87f68b84647af7f25fee9b0e3ea4a52670acf1aac0fc0a86",
-      "upgrade.going-back": "cd0b76031f5dcd32275d58f0ba5f163f2baf2c34d5cf748254c10948a2669713",
+      "upgrade.going-back": "32c8e3f4d8315395f306a2f55fcec0ebbbd2e20556ab2e5c8b2ef96af2e08e07",
       "upgrade.missing-from-installed-apps": "fd35d523490a2d9161c015c0f1b61da133099c213215f9510dba7dfe452481dc"
     }
   },
   "docs/user-guide/review-and-apply.md": {
-    "words": 23550,
+    "words": 25222,
     "sections": {
       "review.intro": "7a7cd24f2b94d7c88a50b438e90ea2ac5670d0544ee0eb065045b8cb3874bdee",
       "review.reading-a-proposal": "3945e284f66c6d3e97c8f7a5ac5e20fdc1d072eb9074eeb4dfcfac74639987fa",
@@ -42,21 +42,23 @@
       "review.why-this-proposal": "e1c91108872f996f73349158b79c40f1a4bafb1732ad3e59a29abc478e00b423",
       "review.check-wikidata-release": "024ef030c0dc249401c8691cba71bde55601b8f634f3652ec2aeda7c5866f58b",
       "review.deciding-and-applying": "2b5cbe30987e8c3147c5688b7f382ddaeac428046f9ee46e1d69dec551e5cca7",
+      "review.fix-garbled-letters": "4bfeab1b2d1416eaab3dc2e151b3288caf1fcb64fbbe70ed75bd836f8d246791",
       "review.approve-values-your-own-values": "4dd675ec739bd8f298dd76b8352bf63d4d980aa8a04d48185e31a9ff99689bf1",
       "review.disc-and-track-numbers-in-approve-values": "b582ed5b9d3822fe81e142488dc69f677a61f10705aba0ef29eb384da9a91543",
       "review.approving-values-without-research": "e7999595b8e9897b25ec7b1f64a1c8bdd4ecd4c729f6e1d1ab9aa38ed529259c",
       "review.reviewer-decisions": "1284da066c7d380f55ab30fe863d9f300ebdf867ab227d2392cd95fbf3d4b353",
-      "review.what-apply-writes": "e367f040ea450a47a82c6a45a9558a68487ec0ebceed2ae7821e6d07395548d5",
+      "review.what-apply-writes": "6278ebd791e3d6532440e6fa39ceabb1d508fe83247efd4a399c975fa70aaf6c",
       "review.classical-works-and-movements": "0e04131b337e5a69e648c039867c76cdf2e7baab3212f825a870fb339f758fa2",
       "review.applying-many-files-at-once": "8c953b24a41c3e90ae39173acad97a010cd204db2c63a393ec12a2811ff5d13e",
       "review.damaged-files-at-apply": "8c676593a61f0ddda44dd501332dc7f2f40492bceae5781c613cf407f9ed0971",
       "review.artist-images": "82ac40e6033b1468c16104c3f3662088b9c2999eca3286c2ae7abe0d48650455",
       "review.embedding-artwork": "46124314e6695b4dcd9717678f0f74024dfecb50a07499f7a5f7191efe228fe0",
       "review.write-a-cover": "93474f49e08f7eb14931c3220adf09e418f6f40a576f2857f56269a9949007f8",
+      "review.copy-local-lyrics": "bc2280018c50ed10ecd0f63fb6e5764563db19a79b509c04415a717179371b66",
       "review.look-up-lyrics": "787b5d381e36b76c0b4f8fd04e3d9d76dc3c01f6820ff3969639a77f9d667482",
       "review.look-up-an-album-or-the-library": "c82f423de6d4ba1a7facaadd9f3abc765705c38bf3c30c39794917622830f1b9",
       "review.renaming-files-and-the-naming-patterns": "95539f1c2089ca4582736c1eefca0d0e754e9e333262adefff67a67d9fa2a6db",
-      "review.your-own-pattern": "3dbeec5ffa080d4f17c2345c79b0315cd8a034af25567c62d4fb985a7d988ef2",
+      "review.your-own-pattern": "987c4f86cfcdddd3b041ac1386858ff9936e6f22707ee098049ad60863b59645",
       "review.one-album-one-folder": "7a5133846941eb5e3b5fa884ecaabbe6c86ba8adb040397ee2ee2bf72e55eebb",
       "review.scans-logs-and-playlists": "998ad2436b1a44f730d3c78e8a72f2189c4cf3e7b26e928e3d4d97bde06fc993",
       "review.long-names-and-taken-names": "b3560a5cf69df4b14504fdb42bc4753240d69f43166ec1ba73a115c6c495ed9a",

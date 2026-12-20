@@ -4,7 +4,7 @@
 
 **[Automation](../../automation.md) > [Operation reference](../../automation.md#operation-reference)** · Previous: [Duplicate operations](duplicate-operations.md) · Next: [Audio repair and conversion operations](audio-repair-and-conversion-operations.md)
 
-The 57 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
+The 58 operations of this area, generated from the code like the rest of the [operation reference](../../automation.md#operation-reference), which explains the columns and the argument notation. Select an operation's name for its details.
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
@@ -13,9 +13,10 @@ The 57 operations of this area, generated from the code like the rest of the [op
 | [`library.tags.preview`](#op-library-tags-preview) | writes database |  | — | Preview exact tag edits on the selected Library tracks after turning on Tag editor in Settings. |
 | [`library.tags.names.preview`](#op-library-tags-names-preview) | writes database |  | — | Preview tags from the file and folder names of up to 256 selected tracks. |
 | [`library.tags.apply`](#op-library-tags-apply) | writes media and database |  | `preview_id` | Apply the exact tag editor, name pattern or CSV import preview once. |
+| [`library.tags.release.preview`](#op-library-tags-release-preview) | writes database |  | — | Fill missing disc titles and sort names. |
 | [`library.tags.batch.preview`](#op-library-tags-batch-preview) | writes database |  | — | Start a resumable preview of one tag edit on any number of selected Library tracks, planned in chunks of 256. |
 | [`library.tags.batch.items`](#op-library-tags-batch-items) | read-only |  | — | Read one page of a large tag edit preview. |
-| [`library.tags.batch.apply`](#op-library-tags-batch-apply) | writes media and database |  | `preview_id` | Write one confirmed large tag edit as a resumable run, one verified bulk transaction per chunk of 256 tracks. |
+| [`library.tags.batch.apply`](#op-library-tags-batch-apply) | writes media and database |  | `preview_id` | Write one confirmed large tag edit or fill missing release fields in a resumable run. |
 | [`library.tags.undo`](#op-library-tags-undo) | writes media and database |  | `operation_id` | Undo one tag edit. |
 | [`library.approved_contradictions.audit`](#op-library-approved_contradictions-audit) | read-only |  | — | List approved library copies whose album, edition or album-artist spelling contradicts the copy of the same recording that the album-choice rules choose. |
 | [`library.approved_placeholders.audit`](#op-library-approved_placeholders-audit) | read-only |  | — | List approved library copies that carry a placeholder value instead of a real one. |
@@ -146,6 +147,25 @@ Returns existing custom text as `custom_fields` using the stored names.
 
 </details>
 
+<a id="op-library-tags-release-preview"></a>
+<details>
+<summary><code>library.tags.release.preview</code>: Fill missing disc titles and sort names.</summary>
+
+Preview in portions for finished songs from saved research and the last applied approval on the same
+album.
+
+- **Arguments:** *`navidrome_write_now`*, *`tracks`*, *`whole_library`*. `tracks` with exact
+  `inventory_id` and `path`, or `whole_library` true.
+- **Result:** a run with progress, Pause and Continue. Read `needs_research_count`, `backup_note`
+  and the planned changes before confirming. Page with `library.tags.batch.items`.
+- **Safety:** no new lookup or file write. Only empty fields enabled by `fill_missing_disc_titles`
+  and `fill_missing_sort_names` are eligible.
+- **Effect:** writes database.
+- **Interfaces:** MCP `library_tags_release_preview` · HTTP `POST /v1/library/tags/release/preview`
+  · terminal `automation call library.tags.release.preview`.
+
+</details>
+
 <a id="op-library-tags-batch-preview"></a>
 <details>
 <summary><code>library.tags.batch.preview</code>: Start a resumable preview of one tag edit on any number of selected Library tracks, planned in chunks of 256.</summary>
@@ -174,8 +194,8 @@ Returns existing custom text as `custom_fields` using the stored names.
 <summary><code>library.tags.batch.items</code>: Read one page of a large tag edit preview.</summary>
 
 - **Arguments:** `confirmation_id`, *`kind`*, *`limit`*, *`offset`*. `confirmation_id` (for paging a
-  name preview with no writes, use its `preview_id` in that field); `kind` (`changes`, `left_out` or
-  `unchanged`; default `changes`); `offset` and `limit` (1 to 500, default 100).
+  name or release preview with no writes, use its `preview_id` in that field); `kind` (`changes`,
+  `left_out` or `unchanged`; default `changes`); `offset` and `limit` (1 to 500, default 100).
 - **Result:** `total` and the page's `items`, each with its `inventory_id`, `path` and exact before
   and after values or reason. Name matches also carry their parsed values and sources.
 - **Safety:** read-only.
@@ -187,14 +207,15 @@ Returns existing custom text as `custom_fields` using the stored names.
 
 <a id="op-library-tags-batch-apply"></a>
 <details>
-<summary><code>library.tags.batch.apply</code>: Write one confirmed large tag edit as a resumable run, one verified bulk transaction per chunk of 256 tracks.</summary>
+<summary><code>library.tags.batch.apply</code>: Write one confirmed large tag edit or fill missing release fields in a resumable run.</summary>
 
 - **Arguments:** `confirmation_id`, *`navidrome_write_now`*. `confirmation_id` from
-  `library.tags.batch.preview`.
-- **Result:** an operation run with Pause, Continue, Cancel, percent and estimated time; its result
-  counts the tracks written and left out and names `undo_operation` with an `operation_id`.
-- **Safety:** checks every track again right before its chunk; one that changed is left out with its
-  reason. Every changed file is backed up, and one Undo restores the whole edit.
+  `library.tags.batch.preview` or `library.tags.release.preview`.
+- **Result:** a run with Pause, Continue, Cancel, percent and estimated time. Its result counts the
+  tracks written and left out and names `undo_operation` with an `operation_id` when available.
+- **Safety:** every file is verified and backed up. A changed file is left out with its reason.
+  Release fields require the same saved approval. With Database history only, their originals are
+  released after successful writes and there is no Undo.
 - **Effect:** writes media and database; an execute echoes its preview's `preview_id`.
 - **Interfaces:** MCP `library_tags_batch_apply` · HTTP `POST /v1/library/tags/batch/apply` ·
   terminal `automation call library.tags.batch.apply`.
@@ -205,9 +226,11 @@ Returns existing custom text as `custom_fields` using the stored names.
 <details>
 <summary><code>library.tags.undo</code>: Undo one tag edit.</summary>
 
-- **Arguments:** `operation_id`. `operation_id` from the apply result or Activity. A large edit's
-  chunks are all restored, newest first, from any chunk's operation ID.
-- **Result:** the restored count and paths, and for a large edit which chunks were undone.
+- **Arguments:** `operation_id`. `operation_id` from the apply result or Activity. A large edit
+  restores the available transactions newest first. Submit it as a run for progress and cancellation
+  between transactions. A new Undo skips restored transactions. The result gives the restored count
+  and paths, completed transactions and any songs left out because a song or its backup changed or
+  went missing (`left_out`).
 - **Safety:** restores each file from its verified backup; it refuses an operation that is not a tag
   edit.
 - **Effect:** writes media and database; an execute echoes its preview's `operation_id`.

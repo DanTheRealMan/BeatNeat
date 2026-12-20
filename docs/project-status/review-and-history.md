@@ -12,6 +12,7 @@
 | Reviewer decisions | Durable decisions that follow renames (`review.decisions.record`, `.list`, `.revoke`, `.reconcile`) |
 | Damaged sources | A Damaged sources (N) tab; approvals in bulk skip damaged sources |
 | Apply and Undo | `review.apply.preview` / `.execute`, `review.apply.bulk_preview` / `.bulk_execute` (2-256), `review.undo`, `review.bulk_undo`. Exact track companions and eligible folder images are previewed and journaled with a path change. Apply keeps the confirmed backup choice through a queue or restart. The configured drive or share spelling applies to new backups. Undo and recovery use the path recorded in each journal. |
+| Local lyrics | [Copy local lyrics](../user-guide/review-and-apply.md#copy-local-lyrics) compares a selected song and its adjacent UTF-8 file. The separate opt-in starts off. One confirmation creates a new file or fills an empty tag. Each copy has a verified backup and Undo. |
 | Reviewed lyrics | `review.lyrics.preview` / `.execute` and `review.undo`. Lookup is opt-in. Fill an empty lyrics tag or also save an exact synced lyrics file when `lyrics_write_lrc` is on. |
 | Album and Library lyrics | `library.lyrics.batch.lookup` checkpoints a resumable LRCLIB run. `library.lyrics.batch.preview` and `.execute` confirm exact groups of up to 16 empty tags and optional synced lyrics files. Each batch has one verified Undo. |
 | History | Paged, append-only History (`history.list`) of decisions, file, artwork, batch and filename transactions, recoverable removals and workflow failures |

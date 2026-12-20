@@ -28,9 +28,9 @@ The 15 operations of this area, generated from the code like the rest of the [op
 <details>
 <summary><code>library.full_auto.plan</code>: Plan Full Auto for up to 1,000 tracks as a dry run, decided by Full Auto's own code with no write.</summary>
 
-Each track is decided inside a database rehearsal that is rolled back: nothing is kept, and no
-media, Plex or provider request is made. It takes the same naming overrides and `artwork_choices` as
-the preview.
+For release labels, `album_years` can explain a shared folder or an omitted label. Each track is
+decided inside a database rehearsal that is rolled back: nothing is kept, and no media, Plex or
+provider request is made. It takes the same naming overrides and `artwork_choices` as the preview.
 
 - **Arguments:** `paths`, *`artwork_choices`*, *`naming_template`*, *`path_update_mode`*. `paths`
   (at most 1,000); `artwork_choices`; `naming_template`; `path_update_mode`.
@@ -38,12 +38,12 @@ the preview.
   execute would take (`full`, `album`, `catalog`, `identity`, `replay`, `refresh`, `manual`,
   `reviewer`, `written_twin`, `discogs_proof`, `credit_model`; or `hold`, `settle`, `source_health`,
   `write_refused`), the `expected_outcome` and `hold` reason code and message, the `fields` it would
-  write (`fields.write`: current and planned values, track and disc numbers included) and those it
-  keeps (`lock`), the `candidate` and release it would approve, the `album_artist` and target
-  `filename`, the `cover` it would embed (a reviewed choice, a remembered discovery, or discovered
-  at write time) and a held track's reviewed cover-only write (`hold_cover`). An item is provisional
-  when research is due first, the file changed since it was inventoried, or a Plex fast path may
-  leave it as it is.
+  write (`fields.write` shows current and planned values, track and disc numbers and eligible
+  `disc_title`, `artist_sort` and `album_artist_sort` changes), the fields it keeps (`lock`), the
+  `candidate` and release it would approve, the `album_artist` and target `filename`, the `cover` it
+  would embed (a reviewed choice, a remembered discovery, or discovered at write time) and a held
+  track's reviewed cover-only write (`hold_cover`). An item is provisional when research is due
+  first, the file changed since it was inventoried, or a Plex fast path may leave it as it is.
 - **Safety:** read-only; the rehearsal is always rolled back.
 - **Limits:** a reviewed Discogs cover of a self-titled album from another year's release is refused
   at write time (`artwork_choice_checks` discovery `self_titled_edition`, result `year_mismatch`),
@@ -64,22 +64,29 @@ the preview.
 <details>
 <summary><code>library.full_auto.preview</code>: Preview the exact enabled Full Auto batch and return its immutable confirmation identifier.</summary>
 
-The preview binds the sources, the saved filename policy or an explicit request override, the
-reviewed covers and every setting that changes what execute writes. `preview.companion_moves` binds
-exact lyrics and image moves or copies with current or already approved metadata. A complete album
-folder going to one destination binds the shared images and the exact earlier audio moves in
-`folder_departures`.
+For release labels, `album_years` can explain a shared folder or an omitted label. The preview binds
+the sources, the saved filename policy or an explicit request override, the reviewed covers and
+every setting that changes what execute writes. The preview binds `fill_missing_disc_titles` and
+`fill_missing_sort_names` when enabled.
 
-`preview.cue_sheet_holds` lists paths Full Auto keeps because a nearby cue sheet names a song or
-cannot be checked. On this computer `full_auto_cue_sheets` defaults to `review`. Choose
-`change_anyway` only if you accept broken links in cue sheets.
+Each adds a `disc_titles_note` or `sort_names_note`. With either option it binds the backup strategy
+and includes one `backup_note` about Undo. The space estimate excludes refused songs and playlist or
+media-server review holds.
 
-SHN paths, and WAV paths while `wav_processing` is `convert_to_flac` (the default), are converted to
-verified FLAC first when `lossless_conversion_enabled` is on (the preview binds the conversion's
-`confirmation_id`), else they are listed in `conversion_pending`; under `tag_in_place` WAV paths are
-researched and written in place like any track. `write_refusals` lists files whose writer would
-refuse even a write that keeps every value (rehearsed in memory; execute leaves them `write_refused`
-before research).
+`preview.companion_moves` binds exact lyrics and image moves or copies with current or already
+approved metadata. A complete album folder going to one destination binds the shared images and the
+exact earlier audio moves in `folder_departures`. `preview.cue_sheet_holds` lists paths Full Auto
+keeps because a nearby cue sheet names a song or cannot be checked.
+
+On this computer `full_auto_cue_sheets` defaults to `review`. Choose `change_anyway` only if you
+accept broken links in cue sheets. SHN paths, and WAV paths while `wav_processing` is
+`convert_to_flac` (the default), are converted to verified FLAC first when
+`lossless_conversion_enabled` is on (the preview binds the conversion's `confirmation_id`), else
+they are listed in `conversion_pending`; under `tag_in_place` WAV paths are researched and written
+in place like any track.
+
+`write_refusals` lists files whose writer would refuse even a write that keeps every value
+(rehearsed in memory; execute leaves them `write_refused` before research).
 
 - **Arguments:** `paths`, *`artwork_choices`*, *`naming_template`*, *`path_update_mode`*. `paths`;
   `naming_template` and `path_update_mode` (override the saved naming policy); `artwork_choices` (a
@@ -127,19 +134,21 @@ before research).
 <details>
 <summary><code>library.full_auto.execute</code>: Run a confirmed Full Auto batch: prepare the exact tracks through bounded rolling evidence lanes, then choose artwork, approve and apply on one serialized verified-write lane with per-file failure isolation.</summary>
 
-The execute rebuilds the preview and refuses a stale `confirmation_id`; every safe terminal track is
-reconciled to the saved filename convention unless the request overrides that policy. An exact
-companion move in the confirmed preview follows the track, with verified backups and Undo. If a
-companion or destination changes during processing, review the paths in `companion_review` and
-confirm a fresh preview for `companion_review_paths`.
+For release labels, `album_years` can explain a shared folder or an omitted label. The execute
+rebuilds the preview and refuses a stale `confirmation_id`; every safe terminal track is reconciled
+to the saved filename convention unless the request overrides that policy. An exact companion move
+in the confirmed preview follows the track, with verified backups and Undo.
 
-Other songs continue. A `cue_sheet_hold` keeps the current path but permits in-place tags. Full Auto
-never changes the cue sheet.
+If a companion or destination changes during processing, review the paths in `companion_review` and
+confirm a fresh preview for `companion_review_paths`. Other songs continue. A `cue_sheet_hold` keeps
+the current path but permits in-place tags.
 
-The last track carries an album's shared images after verifying every preceding audio move. Its
-Activity receipt marks that track for Undo after the earlier tracks. Tracks whose paths may change
-are held for Review when a local playlist refers to them or could not be checked
-(`playlist_review_required`).
+Full Auto never changes the cue sheet. The last track carries an album's shared images after
+verifying every preceding audio move. Its Activity receipt marks that track for Undo after the
+earlier tracks.
+
+Tracks whose paths may change are held for Review when a local playlist refers to them or could not
+be checked (`playlist_review_required`).
 
 **Source safety:** known unreadable sources are quarantined before provider research (with bounded
 exact-backup evidence) and are never guessed or restored without a separate explicit operation;

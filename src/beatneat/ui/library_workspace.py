@@ -179,6 +179,8 @@ class LibraryCallbacks:
     open_audio_leveling: Callable[[], None] = lambda: None
     open_tempo_key: Callable[[], None] = lambda: None
     open_lyrics: Callable[[], None] = lambda: None
+    open_release_fill: Callable[[], None] = lambda: None
+    open_local_lyrics: Callable[[], None] = lambda: None
     open_tag_editor: Callable[[], None] = lambda: None
     # 0.8.x (unreleased; part C): Files named as another format (Tools' five steps).
     open_content_mismatch: Callable[[], None] = lambda: None
@@ -2368,12 +2370,26 @@ class LibraryWorkspace(QWidget):
             words.LIBRARY_BPM_TIP(),
             callbacks.open_tempo_key,
         )
+        self.release_fill_button = button(
+            words.FILL_TITLE(),
+            "fillReleaseFieldsButton",
+            words.FILL_TITLE(),
+            words.FILL_INTRO(),
+            callbacks.open_release_fill,
+        )
         self.lyrics_button = button(
             words.LIBRARY_LYRICS(),
             "libraryLyricsButton",
             words.LIBRARY_LYRICS_NAME(),
             words.LIBRARY_LYRICS_TIP(),
             callbacks.open_lyrics,
+        )
+        self.local_lyrics_button = button(
+            words.LOCAL_LYRICS_TITLE(),
+            "libraryLocalLyricsButton",
+            words.LOCAL_LYRICS_TITLE(),
+            words.LOCAL_LYRICS_TIP(),
+            callbacks.open_local_lyrics,
         )
         # 0.7.71 (part C): a reviewed cover for the selected track, no Review candidate needed.
         self.cover_only_button = button(
@@ -2529,6 +2545,7 @@ class LibraryWorkspace(QWidget):
                 self.audio_leveling_button,
                 self.tempo_key_button,
                 self.lyrics_button,
+                self.local_lyrics_button,
                 self.content_mismatch_button,
                 self.cover_only_button,
                 self.integrity_help_button,
@@ -2548,6 +2565,7 @@ class LibraryWorkspace(QWidget):
         bar.add_group(
             words.LIBRARY_TAGS_GROUP(),
             (
+                self.release_fill_button,
                 self.artist_names_button,
                 self.release_ids_button,
                 self.credits_button,

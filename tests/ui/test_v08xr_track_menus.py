@@ -501,7 +501,9 @@ def test_review_menu_offers_every_action_of_the_decision_row_approve_and_more(
                 controls.extend(a for a in submenu.actions() if not a.isSeparator())
                 continue
             controls.append(action)
-        controls.extend(page.approve_menu_button.menu().actions())
+        controls.extend(
+            action for action in page.approve_menu_button.menu().actions() if action.isVisible()
+        )
         row = page.approve_button.parentWidget()
         assert row is not None
         controls.extend(

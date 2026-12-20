@@ -334,6 +334,9 @@ workspaces show the button in their title row (see [Needs you and notices](#need
   - Each job shows its name, where it runs, "Changes files" when it writes, a bar, the
     percentage, the count in its own unit, the time left and the local finish time. A paged run
     gets a tick per page. The current file shows in a small monospace line.
+  - When you fill missing disc titles and sort names, Home shows the check and the write
+    separately. Both count songs. Home also names a tag edit you undo and a repair of
+    garbled letters. **Done today** lists completed runs.
   - Each job has its own **Pause**, **Continue** and **Cancel…**. Pause and Cancel wait for the
     next safe point; Cancel asks first and discards the job's progress. A button that can't act
     now is dimmed, and its tooltip says why.

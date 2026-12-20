@@ -4,9 +4,9 @@ BeatNeat hilft Ihnen, Ihre Musiksammlung zu ordnen. Bitte vergleichen Sie die de
 
 Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor den Varianten zeigen, welche Form bei welcher Anzahl erscheint.
 
-## 1. Warnungen und Bestätigungen (1651)
+## 1. Warnungen und Bestätigungen (1817)
 
-### Zuerst prüfen · mögliche Datenverluste (414)
+### Zuerst prüfen · mögliche Datenverluste (447)
 
 #### Start
 
@@ -40,6 +40,15 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 21 | opens one confirmation listing every change before anything is written. Activity offers one Undo for the batch while its backups are kept (the default). | Vor dem Schreiben sehen Sie alle Änderungen zusammen und bestätigen sie einmal. Unter „Aktivität“ können Sie den ganzen Stapel rückgängig machen, solange die Sicherungen erhalten bleiben (Standardeinstellung). |
 | 22 | Only the album frames change: the original-date frames follow the album date, and the compilation flag and a Various Artists album-artist sort are cleared | Nur die Albumfelder ändern sich. Die Felder für das Originaldatum übernehmen das Albumdatum. Die Kennzeichnung als Zusammenstellung und die Sortierung nach „Various Artists“ als Albuminterpret werden entfernt |
 | 1579 | 1 · Skip the selected proposals that need a decision (S). {n} is approved: Skip leaves it in the next Apply; use Undo the decision (U) to take it out.<br>2 · Skip the selected proposals that need a decision (S). {n} are approved: Skip leaves them in the next Apply; use Undo the decision (U) to take them out. | 1 · Die ausgewählten offenen Vorschläge überspringen (S). {n} ist freigegeben und bleibt für das nächste Anwenden vorgemerkt. Mit „Entscheidung zurücknehmen“ (U) entfernen Sie ihn.<br>2 · Die ausgewählten offenen Vorschläge überspringen (S). {n} sind freigegeben und bleiben für das nächste Anwenden vorgemerkt. Mit „Entscheidung zurücknehmen“ (U) entfernen Sie sie. |
+| 1801 | With your backup setting, these changes cannot be undone. Change it in Settings &gt; Backups and recovery. | Mit Ihrer Sicherungseinstellung können Sie diese Änderungen nicht rückgängig machen. Ändern Sie die Einstellung unter Einstellungen &gt; Sicherungen und Wiederherstellung. |
+| 1813 | The previous disc title is cleared. No new title is confirmed. | Der bisherige CD-Titel wird entfernt. Ein neuer Titel ist nicht bestätigt. |
+| 1955 | Undo is possible. The original is kept (about {size} on {drive}). | Rückgängig machen ist möglich. Das Original bleibt erhalten (ca. {size} auf {drive}). |
+| 1957 | Saving originals and writing the letters… | Originale werden gesichert und Zeichen werden geschrieben… |
+| 1958 | Only the checked fields will change. | Nur die markierten Felder ändern sich. |
+| 1963 | Needs the repaired album title. | Erfordert den korrigierten Albumtitel. |
+| 1965 | One Undo restores all originals (about {size} on {drive}). | Einmal Rückgängig stellt alle Originale wieder her (ca. {size} auf {drive}). |
+| 1967 | {song} changed. Check the refreshed list and confirm again. | {song} hat sich geändert. Prüfen Sie die aktualisierte Liste und bestätigen Sie erneut. |
+| 1977 | Older ID3v1 tags stay as they are. Some players may still show the garbled name. | Ältere ID3v1-Tags bleiben unverändert. Manche Player zeigen den Namen eventuell weiterhin mit Zeichenfehlern an. |
 
 #### Bibliothek
 
@@ -51,6 +60,25 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 26 | Replace this file from a known-good source (the original CD, a purchase, a download of the audio itself or a backup), then scan and audit it again. BeatNeat will not write a damaged source automatically: Full Auto refuses it, and Approve All and multi-row approvals skip it. | Ersetzen Sie die Datei aus einer zuverlässigen Quelle, etwa der Original-CD, einem Kauf, einem Audiodownload oder einer Sicherung. Scannen und prüfen Sie sie erneut. BeatNeat schreibt beschädigte Quellen nie automatisch. Die Vollautomatik lehnt sie ab. Sammelfreigaben überspringen sie. |
 | 27 | A forgotten padding block between the tags and the audio is joined to the tags (nothing re-encoded); anything else is encoded again with the same sample rate, bit depth and channels. The preview says how many samples, if any, the decoder already drops. Never automatic; Undo is in Activity. | Einen verwaisten Füllblock vor dem Ton den Tags zuordnen, ohne neu zu kodieren. In anderen Fällen mit gleicher Abtastrate, Bittiefe und Kanalzahl neu kodieren. Die Vorschau zeigt, wie viele Samples der Dekoder bereits auslässt. Nie automatisch. Rückgängig unter Aktivität. |
 | 28 | Trim the incomplete last MP3 frame (at most &#126;26 ms that cannot be decoded) of the selected files whose integrity audit reports it. Every complete frame and the tags stay byte-for-byte; Undo follows the Safety backup setting. | Bei gemeldetem Fehler nur den unvollständigen letzten MP3-Frame der ausgewählten Dateien entfernen (höchstens etwa 26 ms unlesbarer Ton). Vollständige Frames und Tags bleiben exakt erhalten. Rückgängig gemäß der Sicherungseinstellung unter Sicherheit. |
+| 1901 | Use saved research to fill empty fields. Existing values stay as they are. | Leere Felder anhand der gespeicherten Recherche ergänzen. Vorhandene Werte bleiben erhalten. |
+| 1906 | Fill empty fields | Leere Felder ergänzen |
+| 1907 | Songs checked {checked} · To fill {changes} · Need research first {research} | Geprüfte Titel {checked} · Zu ergänzen {changes} · Recherche nötig {research} |
+| 1914 | Songs changed {changes} · Left out while writing {skipped} | Geänderte Titel {changes} · Beim Schreiben ausgelassen {skipped} |
+| 1915 | The table shows the first {n} songs in the preview. | Die Tabelle zeigt die ersten {n} Titel der Vorschau. |
+| 1916 | Check each song again and leave out any that have changed since the preview. | Jeden Titel erneut prüfen und seit der Vorschau geänderte Titel auslassen. |
+| 1920 | These songs changed after the fill. Undo left them as they are. | Diese Titel wurden nach dem Ergänzen geändert. Sie bleiben beim Rückgängigmachen unverändert. |
+| 1978 | For each song it restores, Undo also clears any Review approvals you gave after Fill. | Für jeden wiederhergestellten Titel entfernt das Rückgängigmachen auch die Freigaben, die Sie nach dem Ergänzen in der Prüfung erteilt haben. |
+| 2001 | Copy lyrics between a song and a file beside it | Liedtexte zwischen einem Titel und einer Datei im selben Ordner kopieren |
+| 2004 | Use the lyrics in the song or choose its .lrc or .txt file. Later changes stay separate. | Verwenden Sie den Liedtext im Titel oder wählen Sie die zugehörige .lrc- oder .txt-Datei. Spätere Änderungen bleiben getrennt. |
+| 2020 | Fill empty lyrics tag | Leeres Liedtextfeld ausfüllen |
+| 2021 | Create a UTF-8 file beside this song. The song stays as it is. | Eine UTF-8-Datei im selben Ordner erstellen. Der Titel bleibt unverändert. |
+| 2022 | Copy the words from this file into the song. The lyrics file stays as it is. | Den Text der ausgewählten Datei in den Titel kopieren. Die Liedtextdatei bleibt unverändert. |
+| 2023 | BeatNeat verifies a backup before saving. Undo restores the original song. | BeatNeat prüft vor dem Speichern eine Sicherung. Rückgängig stellt den ursprünglichen Titel wieder her. |
+| 2024 | BeatNeat verifies a backup before saving. Undo removes only the unchanged file it created. | BeatNeat prüft vor dem Speichern eine Sicherung. Rückgängig entfernt nur die unveränderte Datei, die BeatNeat erstellt hat. |
+| 2025 | Later edits to one copy leave the other alone. | Spätere Änderungen an einer Kopie wirken sich nicht auf die andere aus. |
+| 2029 | Remove the exported lyrics file | Exportierte Liedtextdatei entfernen |
+| 2030 | Restore the original song | Ursprünglichen Titel wiederherstellen |
+| 2031 | BeatNeat checks the file and its backup first. A file that changed stays in place. | BeatNeat prüft zuerst die Datei und ihre Sicherung. Eine geänderte Datei bleibt erhalten. |
 
 #### Duplikate
 
@@ -231,6 +259,10 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 187 | Refuse restoration if the original path is occupied. | Wiederherstellung ablehnen, wenn der ursprüngliche Pfad belegt ist. |
 | 188 | Stage and atomically restore the exact backup. | Die exakte Sicherung vorbereiten und in einem einzigen Schritt wiederherstellen. |
 | 189 | Restore the exact verified backup and original path. | Die geprüfte Sicherung unverändert am ursprünglichen Pfad wiederherstellen. |
+| 2034 | BeatNeat could not verify an interrupted lyrics copy. | BeatNeat konnte eine unterbrochene Liedtextkopie nicht prüfen. |
+| 2035 | Keep this file and close the entry | Diese Datei behalten und den Eintrag schließen |
+| 2036 | Leave the song, lyrics file and any backup as they are. Close only this entry. | Titel, Liedtextdatei und Sicherung bleiben unverändert. Nur dieser Eintrag wird geschlossen. |
+| 2037 | You cannot reopen this entry or undo this copy. | Sie können diesen Eintrag nicht erneut öffnen und die Kopie nicht rückgängig machen. |
 
 #### Werkzeuge
 
@@ -466,8 +498,9 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 395 | Files already written stay written. Check Activity for available Undo actions. | Gespeicherte Änderungen bleiben erhalten. Unter „Aktivität“ sehen Sie, welche Änderungen Sie rückgängig machen können. |
 | 396 | No more files are written. The files already written stay written. Check Activity for available Undo actions. | Es werden keine weiteren Dateien geschrieben. Gespeicherte Änderungen bleiben erhalten. Unter „Aktivität“ sehen Sie, welche Änderungen Sie rückgängig machen können. |
 | 397 | If the sound differs or cannot be compared after an outside edit, listen to the song and approve it again if the proposal fits. | Wenn der Titel nach einer externen Änderung anders klingt oder sich der Ton nicht vergleichen lässt, hören Sie ihn an. Geben Sie ihn erneut frei, wenn der Vorschlag passt. |
+| 2102 | This library was last used by a newer BeatNeat. Open it with that version, or go back with the backup from before the update. | Diese Bibliothek wurde zuletzt mit einer neueren Version von BeatNeat verwendet. Öffnen Sie die Bibliothek mit dieser Version oder nutzen Sie für die Rückkehr die Sicherung, die Sie vor dem Update erstellt haben. |
 
-### Weitere Warnungen und Bestätigungen (1237)
+### Weitere Warnungen und Bestätigungen (1370)
 
 #### Start
 
@@ -491,6 +524,15 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 413 | Every file's backup and result were verified before it counted. | Vor dem Zählen jeder Datei wurden Sicherung und Ergebnis geprüft. |
 | 1580 | BeatNeat checks unfinished{since} · {checks}. Restart BeatNeat to try again. | BeatNeat-Prüfungen nicht abgeschlossen{since} · {checks}. Starten Sie BeatNeat neu, um es erneut zu versuchen. |
 | 1581 | Server checks unfinished{since} · {checks}. Restart the server to try again. | Serverprüfungen nicht abgeschlossen{since} · {checks}. Starten Sie den Server neu, um es erneut zu versuchen. |
+| 2110 | Undoing a tag edit | Eine Tag-Änderung wird rückgängig gemacht |
+| 2111 | Tag edit undone | Tag-Änderung rückgängig gemacht |
+| 2112 | Repairing garbled letters | Fehlerhafte Zeichen werden korrigiert |
+| 2113 | Garbled letters repaired | Fehlerhafte Zeichen korrigiert |
+| 2114 | Checking disc titles and sort names | CD-Titel und Sortiernamen werden geprüft |
+| 2115 | Disc titles and sort names preview | Vorschau der CD-Titel und Sortiernamen |
+| 2116 | Filling disc titles and sort names | CD-Titel und Sortiernamen werden ergänzt |
+| 2117 | Disc titles and sort names filled | CD-Titel und Sortiernamen ergänzt |
+| 2118 | Songs | Titel |
 
 #### Prüfen
 
@@ -701,6 +743,65 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1624 | Reconcile every track with an open decision (at most 500)? | Entscheidungen für alle Titel mit einer offenen Entscheidung abgleichen (höchstens 500)? |
 | 1625 | Reconcile the {tracks} of the selected decisions? | Entscheidungen für {tracks} abgleichen? |
 | 1626 | A decision is recorded as stale if the audio or kept tags changed, research no longer offers the chosen release or the written values are gone. A candidate or values decision that still fits becomes the track's manual Review approval on its current research. No file is written. | Wenn sich das Audio oder die beibehaltenen Tags geändert haben, die gewählte Veröffentlichung in der Suche fehlt oder die geschriebenen Werte fehlen, wird die Entscheidung als veraltet vermerkt. Ein passender Vorschlag oder passende Werte gelten als manuelle Freigabe für die aktuelle Suche. Keine Datei wird geschrieben. |
+| 1682 | The edition is longer than 40 characters, so it is left out. | Die Ausgabe ist länger als 40 Zeichen und entfällt daher. |
+| 1684 | Two versions of this album share one folder. Give them different album titles to keep them apart. | Zwei Versionen dieses Albums teilen sich einen Ordner. Geben Sie ihnen unterschiedliche Albumtitel, um sie getrennt abzulegen. |
+| 1687 | Another album is called "{album}", so the edition is left out. | Ein anderes Album heißt „{album}“. Daher entfällt die Ausgabe. |
+| 1688 | Another album is called "{album}", so the release type is left out. | Ein anderes Album heißt „{album}“. Daher entfällt die Veröffentlichungsart. |
+| 1689 | Some details are left out because another album is called "{album}". | Einige Angaben entfallen, da ein anderes Album „{album}“ heißt. |
+| 1704 | The release labels would make the path too long. | Mit den Angaben zur Veröffentlichung wäre der Pfad zu lang. |
+| 1800 | Undo is possible. The originals are kept (about {size} on {drive}). | Die Änderung kann rückgängig gemacht werden. Die Originale bleiben erhalten (etwa {size} auf {drive}). |
+| 1802 | Disc title from approved MusicBrainz release {release}. | CD-Titel aus der bestätigten MusicBrainz-Ausgabe {release}. |
+| 1803 | 1 · Add {n} disc title from an approved MusicBrainz release.<br>2 · Add {n} disc titles from approved MusicBrainz releases. | 1 · {n} CD-Titel aus einer bestätigten MusicBrainz-Ausgabe ergänzen.<br>2 · {n} CD-Titel aus bestätigten MusicBrainz-Ausgaben ergänzen. |
+| 1804 | 1 · The disc title stays as it is in {n} file. See How this is done.<br>2 · Disc titles stay as they are in {n} files. See How this is done. | 1 · Der CD-Titel bleibt in {n} Datei unverändert. Siehe „So funktioniert es“.<br>2 · Die CD-Titel bleiben in {n} Dateien unverändert. Siehe „So funktioniert es“. |
+| 1805 | The file may already have a disc title. BeatNeat leaves it alone. | Die Datei enthält möglicherweise schon einen CD-Titel. BeatNeat lässt ihn unverändert. |
+| 1806 | The saved track list is incomplete. Research the song again to get the disc title. | Die gespeicherte Titelliste ist unvollständig. Suchen Sie erneut nach Informationen zu diesem Lied, um den CD-Titel zu erhalten. |
+| 1807 | Disc titles are not supported for this file format or tag version. | Dieses Dateiformat oder diese Tag-Version unterstützt keine CD-Titel. |
+| 1808 | The title of disc {disc} isn't known, so it stays empty. | Der Titel von CD {disc} ist unbekannt. Das Feld bleibt leer. |
+| 1810 | No disc title added. The song or its position could not be matched to the approved release. | Kein CD-Titel ergänzt. Der Titel oder seine Position ließ sich der bestätigten Ausgabe nicht zuordnen. |
+| 1811 | Full Auto can fill missing disc titles from approved MusicBrainz releases only when writing other tag changes. When the album or disc changes, the old disc title is cleared even if no new title is known. | Full Auto kann fehlende CD-Titel aus bestätigten MusicBrainz-Ausgaben ergänzen, wenn es auch andere Tags ändert. Bei einem Wechsel des Albums oder der CD entfällt der alte CD-Titel, auch wenn kein neuer bekannt ist. |
+| 1812 | An older tag or several possible disc titles are kept. | Ein älterer Tag oder mehrere mögliche CD-Titel bleiben erhalten. |
+| 1853 | Artist sort | Sortiername des Interpreten |
+| 1854 | Album artist sort | Sortiername des Albuminterpreten |
+| 1855 | Sort names come from the approved MusicBrainz release. | Die Sortiernamen stammen von der bestätigten MusicBrainz-Veröffentlichung. |
+| 1856 | No sort names added. {reason} | Keine Sortiernamen ergänzt. {reason} |
+| 1857 | Both names are already filled. | Beide Namen sind bereits eingetragen. |
+| 1858 | Sort names are not supported for this file. | Diese Datei unterstützt keine Sortiernamen. |
+| 1859 | Research this song first. | Recherchieren Sie diesen Titel zuerst. |
+| 1860 | The saved credits do not match a single artist for this song. | Die gespeicherten Angaben passen zu keinem eindeutigen Interpreten für diesen Titel. |
+| 1861 | Songs with a skipped sort name · {count}. See the steps for details. | Titel mit mindestens einem übersprungenen Sortiernamen · {count}. Einzelheiten finden Sie unter den Schritten. |
+| 1862 | Full Auto fills empty artist and album artist sort names from the approved MusicBrainz release only when the artist ID matches. If an artist changes, the old sort name is cleared even if no new one is known. | Die Vollautomatik ergänzt fehlende Sortiernamen für Interpret und Albuminterpret aus der bestätigten MusicBrainz-Veröffentlichung nur bei passender Interpreten-ID. Bei einem Wechsel des Interpreten entfällt der alte Sortiername, auch wenn kein neuer bekannt ist. |
+| 1863 | No release was approved. | Es wurde keine Veröffentlichung bestätigt. |
+| 1864 | Already filled. | Bereits eingetragen. |
+| 1865 | A joint credit has no single sort name. | Für mehrere zusammen genannte Interpreten gibt es keinen gemeinsamen Sortiernamen. |
+| 1866 | The name differs from the saved artist credit. | Der Name weicht von der gespeicherten Interpretenangabe ab. |
+| 1867 | This artist is credited under another name. | Dieser Interpret ist unter einem anderen Namen angegeben. |
+| 1868 | The artist IDs do not match one artist. | Die Interpreten-IDs gehören nicht zu einem einzigen Interpreten. |
+| 1869 | Needs research first. No saved artist ID. | Zuerst recherchieren. Es ist keine Interpreten-ID gespeichert. |
+| 1870 | Needs research first. No matching artist ID. | Zuerst recherchieren. Keine passende Interpreten-ID gefunden. |
+| 1871 | Needs research first. No saved main name. | Zuerst recherchieren. Der Hauptname ist nicht gespeichert. |
+| 1872 | Needs research first. No usable sort name. | Zuerst recherchieren. Kein brauchbarer Sortiername gefunden. |
+| 1873 | The old Various Artists sort name is cleared. | Der bisherige Sortiername „Various Artists“ wird entfernt. |
+| 1874 | MusicBrainz couldn't be reached. | MusicBrainz war nicht erreichbar. |
+| 1875 | An older tag or several possible sort names are kept. | Ein älterer Tag oder mehrere mögliche Sortiernamen bleiben erhalten. |
+| 1950 | Find and fix garbled letters in Review | Zeichenfehler in der Prüfung finden und korrigieren |
+| 1951 | Fix garbled letters… | Zeichenfehler korrigieren… |
+| 1952 | Check up to 256 songs against saved research. Untick any change you want to leave out. | Bis zu 256 Titel mit gespeicherten Rechercheergebnissen vergleichen. Wählen Sie unerwünschte Änderungen ab. |
+| 1953 | Fix garbled letters | Zeichenfehler korrigieren |
+| 1954 | The saved research for this song writes the name this way. | In den gespeicherten Rechercheergebnissen zu diesem Titel steht der Name so. |
+| 1956 | Checking saved research… | Gespeicherte Rechercheergebnisse werden geprüft… |
+| 1959 | Letters fixed. You can undo this change in History. | Zeichen korrigiert. Im Verlauf können Sie die Änderung rückgängig machen. |
+| 1960 | No letters changed. | Keine Zeichen geändert. |
+| 1961 | Choose 1 to 256 current proposals and check the letters again. | Wählen Sie 1 bis 256 aktuelle Vorschläge und prüfen Sie die Zeichen erneut. |
+| 1962 | The saved research proves no change to the letters in the unlocked fields. | Die Recherche belegt keine Zeichenfehler in den freigegebenen Feldern. |
+| 1964 | The saved research for each song spells the names this way. | Die gespeicherten Rechercheergebnisse zu jedem Titel bestätigen diese Schreibweisen. |
+| 1966 | Tick at least one change. | Markieren Sie mindestens eine Änderung. |
+| 1970 | Garbled letters | Zeichenfehler |
+| 1971 | Saved research proves how to repair the letters in at least one unlocked field. | Die gespeicherte Recherche belegt die richtige Schreibweise für mindestens ein nicht gesperrtes Feld. |
+| 1972 | Checking saved research for garbled letters… | Gespeicherte Recherche wird auf Zeichenfehler geprüft… |
+| 1973 | Could not check for garbled letters. Reload Review to try again. | Zeichenfehler konnten nicht geprüft werden. Laden Sie die Prüfliste erneut. |
+| 1974 | Garbled letters repaired | Zeichenfehler korrigiert |
+| 1975 | Garbled letter repair undone | Zeichenkorrektur rückgängig gemacht |
+| 1976 | Wait for Fix garbled letters to finish. | Warten Sie, bis die Zeichenkorrektur abgeschlossen ist. |
 
 #### Bibliothek
 
@@ -782,6 +883,64 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 672 | Wait for the conflicting active task to finish. | Warten Sie, bis die laufende Aufgabe abgeschlossen ist. |
 | 673 | 1 · A cover chosen in Review could not be fetched when {n} track was written, so it keeps the previous cover.<br>2 · A cover chosen in Review could not be fetched when {n} tracks were written, so they keep the previous cover. | 1 · Beim Schreiben von {n} Titel konnte das unter „Prüfen“ gewählte Cover nicht abgerufen werden. Der Titel behält sein bisheriges Cover.<br>2 · Beim Schreiben von {n} Titeln konnte das unter „Prüfen“ gewählte Cover nicht abgerufen werden. Die Titel behalten ihr bisheriges Cover. |
 | 674 | Review and write front covers for selected tracks without a Review candidate: an image file, an image URL with its SHA-256, a reviewed-cover store pin or a discovered image. Preview, confirm, write; Undo is available. | Frontcover für Titel ohne Vorschlag in der Prüfung prüfen und schreiben. Wählen Sie eine Bilddatei, eine Bildadresse mit SHA-256, ein vorgemerktes geprüftes Cover oder ein gefundenes Bild. Vorschau, Bestätigung und Schreiben. Rückgängig verfügbar. |
+| 1900 | Fill missing disc titles and sort names | Fehlende CD-Titel und Sortiernamen ergänzen |
+| 1902 | In Settings, turn on Fill missing disc titles or Fill missing sort names first. | Aktivieren Sie in den Einstellungen zuerst das Ergänzen fehlender CD-Titel oder Sortiernamen. |
+| 1903 | Selected songs ({n}) | Ausgewählte Titel ({n}) |
+| 1904 | Whole library | Gesamte Mediathek |
+| 1905 | Songs to check | Zu prüfende Titel |
+| 1908 | Changes ({n}) | Änderungen ({n}) |
+| 1909 | Left out ({n}) | Ausgelassen ({n}) |
+| 1910 | Unchanged ({n}) | Unverändert ({n}) |
+| 1911 | Results | Ergebnisse |
+| 1912 | Notes | Hinweise |
+| 1913 | Reason | Grund |
+| 1917 | Elapsed {time} | Verstrichen {time} |
+| 1918 | Stopped. Choose Continue to pick up where you left off. | Angehalten. Mit „Fortsetzen“ geht es an dieser Stelle weiter. |
+| 1919 | Stopping after this portion… | Wird nach diesem Abschnitt angehalten… |
+| 1921 | Filled missing release fields ({n}) | Fehlende Veröffentlichungsfelder ergänzt ({n}) |
+| 1922 | Needs research first. | Zuerst ist eine Recherche nötig. |
+| 1923 | Not supported for this file format. | Für dieses Dateiformat nicht unterstützt. |
+| 1924 | Checking saved research… | Gespeicherte Recherche wird geprüft… |
+| 1925 | Filling empty fields… | Leere Felder werden ergänzt… |
+| 1926 | New preview for these songs | Neue Vorschau für diese Titel |
+| 1927 | Fill did not finish. Choose Preview to see which fields are still empty. | Das Ergänzen ist nicht abgeschlossen. Wählen Sie Vorschau, um die noch leeren Felder zu sehen. |
+| 1928 | Recovery limits | Sicherungsgrenzen |
+| 1929 | New preview for the rest | Neue Vorschau für den Rest |
+| 1930 | The recovery folder has room for {n} more originals. These songs can be filled now. | Im Sicherungsordner ist Platz für {n} weitere Originale. Diese Titel können jetzt ergänzt werden. |
+| 1931 | The recovery folder has room for one more original. This song can be filled now. | Im Sicherungsordner ist Platz für ein weiteres Original. Dieser Titel kann jetzt ergänzt werden. |
+| 1932 | {n} songs of your selection are left for later. | {n} ausgewählte Titel bleiben für später. |
+| 1933 | One song of your selection is left for later. | Ein ausgewählter Titel bleibt für später. |
+| 1934 | The album has changed since approval. | Das Album wurde seit der Freigabe geändert. |
+| 1935 | The disc number has changed since approval. | Die CD-Nummer wurde seit der Freigabe geändert. |
+| 1936 | The track number has changed since approval. | Die Titelnummer wurde seit der Freigabe geändert. |
+| 1937 | Continue checking the original selection of {n} songs. | Die Prüfung der ursprünglichen Auswahl von {n} Titeln fortsetzen. |
+| 1938 | Continue filling the songs you already confirmed. | Die bereits bestätigten Titel weiter ergänzen. |
+| 2000 | Local lyrics | Lokale Liedtexte |
+| 2002 | Compare lyrics in a song and a file without going online. | Liedtexte im Titel und in einer Datei offline vergleichen. |
+| 2003 | Select one song to compare lyrics. | Wählen Sie einen Titel zum Vergleich der Liedtexte aus. |
+| 2005 | Turn on Local lyrics in Settings to copy lyrics. You can still undo an export. | Aktivieren Sie „Lokale Liedtexte“ in den Einstellungen zum Kopieren. Einen Export können Sie weiterhin rückgängig machen. |
+| 2006 | From the song to a file | Vom Titel in eine Datei |
+| 2007 | From a file into the song… | Aus einer Datei in den Titel… |
+| 2008 | Choose a version to copy | Version zum Kopieren auswählen |
+| 2009 | Lyrics files (&#42;.lrc &#42;.txt) | Liedtexte (&#42;.lrc &#42;.txt) |
+| 2010 | Lyrics in the song | Liedtext im Titel |
+| 2011 | Lyrics file | Liedtextdatei |
+| 2012 | The lyrics tag is empty. | Das Liedtextfeld ist leer. |
+| 2013 | A new file will contain the words shown here. | Eine neue Datei enthält dann den hier angezeigten Text. |
+| 2014 | The existing file stays as it is. | Die vorhandene Datei bleibt unverändert. |
+| 2015 | Checking the song and file… | Titel und Datei werden geprüft… |
+| 2016 | Verifying the backup and the copy… | Sicherung und Kopie werden geprüft… |
+| 2017 | Check the words and the file name before you copy. | Prüfen Sie vor dem Kopieren den Text und den Dateinamen. |
+| 2018 | Copy lyrics… | Liedtext kopieren… |
+| 2019 | Create lyrics file | Liedtextdatei erstellen |
+| 2026 | Lyrics copied and verified. | Liedtext kopiert und geprüft. |
+| 2027 | Undo copy… | Kopieren rückgängig machen… |
+| 2028 | Copy to undo | Kopie zum Rückgängigmachen |
+| 2032 | Copy undone. | Kopie rückgängig gemacht. |
+| 2033 | Could not verify this copy. Check the song and try again. | Die Kopie konnte nicht geprüft werden. Prüfen Sie den Titel und versuchen Sie es erneut. |
+| 2038 | Lyrics of {title} | Liedtext von {title} |
+| 2039 | Earlier lyrics file: {path} | Frühere Liedtextdatei: {path} |
+| 2040 | Turn this on to save the lyrics in a song as an .lrc or .txt file, or to fill an empty lyrics tag from such a file. | Aktivieren Sie diese Option, um den Liedtext eines Titels als .lrc- oder .txt-Datei zu speichern oder ein leeres Liedtextfeld aus einer solchen Datei zu füllen. |
 
 #### Duplikate
 
@@ -1705,6 +1864,8 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1706 | A check is running. Pause or cancel it first. | Eine Prüfung läuft. Pausieren Sie sie zuerst oder brechen Sie sie ab. |
 | 1707 | Continue or cancel the earlier check first. | Setzen Sie zuerst die frühere Prüfung fort oder brechen Sie sie ab. |
 | 1708 | The page is still reading the saved results. | Die Seite liest noch die gespeicherten Ergebnisse. |
+| 2100 | Add your music folder first. | Fügen Sie zuerst Ihren Musikordner hinzu. |
+| 2101 | Connect Plex first to use this page. | Verbinden Sie zuerst Plex, um diese Seite zu nutzen. |
 
 #### Einstellungen
 
@@ -1726,6 +1887,11 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1631 | Another BeatNeat window is making changes. Close the other window or work there. | Ein anderes BeatNeat-Fenster nimmt Änderungen vor. Schließen Sie das andere Fenster oder arbeiten Sie dort weiter. |
 | 1632 | This window is read-only while the automation server writes. You can keep reading here or stop the server where it runs. | Solange der Automatisierungsserver schreibt, ist dieses Fenster schreibgeschützt. Sie können hier weiterlesen oder den Server dort anhalten, wo er läuft. |
 | 1633 | This window is read-only while another BeatNeat process writes. You can keep reading here. Try again when the other process finishes. | Solange ein anderer BeatNeat-Prozess schreibt, ist dieses Fenster schreibgeschützt. Sie können hier weiterlesen. Versuchen Sie es erneut, wenn der andere Prozess beendet ist. |
+| 1681 | {part} belongs in a folder, before the last {slash}. | {part} gehört in einen Ordnernamen, vor das letzte {slash}. |
+| 1850 | Fill missing sort names | Fehlende Sortiernamen ergänzen |
+| 1851 | Add missing sort names for the artist and album artist in Apply and Full Auto. | Beim Anwenden und in der Vollautomatik fehlende Sortiernamen für Interpret und Albuminterpret ergänzen. |
+| 1852 | A player can list The Alders under A. Only empty fields with a matching MusicBrainz artist ID are filled. | Ein Player kann The Alders unter A einordnen. Nur leere Felder mit passender MusicBrainz-Interpreten-ID werden ergänzt. |
+| 1968 | Garbled letters | Zeichenfehler |
 
 #### Einrichtung
 
@@ -1751,17 +1917,17 @@ Platzhalter wie `{count}` ersetzt BeatNeat später durch Werte. Die Zahlen vor d
 | 1701 | Close | Schließen |
 | 1702 | Show all {count} notes | Alle {count} Hinweise anzeigen |
 
-## 2. Übrige Texte nach Seite (8822)
+## 2. Übrige Texte nach Seite (8834)
 
 | Seite | Anzahl |
 | --- | ---: |
 | [Start](../de.po) | 657 |
-| [Prüfen](../de.po) | 1067 |
+| [Prüfen](../de.po) | 1069 |
 | [Bibliothek](../de.po) | 911 |
 | [Duplikate](../de.po) | 851 |
 | [Aktivität](../de.po) | 684 |
-| [Werkzeuge](../de.po) | 2754 |
+| [Werkzeuge](../de.po) | 2755 |
 | [Analysen](../de.po) | 1246 |
-| [Einstellungen](../de.po) | 172 |
+| [Einstellungen](../de.po) | 180 |
 | [Einrichtung](../de.po) | 314 |
-| [Menüs, Dialoge und Hilfe](../de.po) | 166 |
+| [Menüs, Dialoge und Hilfe](../de.po) | 167 |

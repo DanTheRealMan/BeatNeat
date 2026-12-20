@@ -40,6 +40,17 @@ from beatneat.domain.credential_test import (
     CredentialTestRequest,
     CredentialTestResult,
 )
+from beatneat.domain.garbled_letters import (
+    LetterBatchRequest,
+    LetterExecuteRequest,
+)
+from beatneat.domain.local_lyrics import (
+    ConfirmLyricsRequest,
+    CopyLyricsRequest,
+    KeepLyricsRequest,
+    LocalLyricsTrack,
+    UndoLyricsRequest,
+)
 from beatneat.domain.mood_review import MoodReviewConfirmation, MoodReviewList, MoodReviewTrack
 from beatneat.domain.plex_playlist_recipe import PlaylistRecipeInput
 from beatneat.domain.representative_cover import RepresentativeKind
@@ -66,6 +77,8 @@ from .lyrics_batch import (
 )
 from .musicbrainz_recheck_runs import RECHECK_START, RECHECK_STATUS, RecheckScope
 from .plugin_runs import PLUGIN_RESULTS, PLUGIN_RUN, PluginRunScope
+from .release_fill import PREVIEW as RELEASE_FILL_PREVIEW
+from .release_fill import ReleasePreviewRequest
 from .saved_views_operations import (
     DeleteSavedViewRequest,
     ExportSavedViewRequest,
@@ -80,6 +93,7 @@ from .tag_editor import (
     TAG_INSPECT,
     TAG_NAMES_PREVIEW,
     TAG_PREVIEW,
+    LetterRepairChanged,
     TagApplyRequest,
     TagBatchRequest,
     TagInspectRequest,
@@ -3531,6 +3545,8 @@ def _refusals_as_400[T](call: Callable[[], T]) -> T:
 
     try:
         return call()
+    except LetterRepairChanged as exc:
+        raise HTTPException(status_code=409, detail=exc.document()) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -4201,6 +4217,8 @@ def create_api_app(
             response.headers["Cache-Control"] = "no-store"
         try:
             return service.invoke(operation, request.arguments)
+        except LetterRepairChanged as exc:
+            raise HTTPException(status_code=409, detail=exc.document()) from exc
         except BackupRetentionError as exc:
             # 0.8.x (unreleased; part H): a refused backup cleanup plan is a structured 400.
             raise HTTPException(status_code=400, detail=exc.document()) from exc
@@ -4466,6 +4484,46 @@ def create_api_app(
             lambda: service.invoke(TAG_IMPORT_PREVIEW, _operation_arguments(request))
         )
 
+    @app.post("/v1/library/lyrics/local/interrupted", tags=["library"], dependencies=[secured])
+    def library_lyrics_local_interrupted() -> dict[str, Any]:
+        """List interrupted exports that need a decision."""
+        return _refusals_as_400(lambda: service.invoke("library.lyrics.local.interrupted", {}))
+
+    @app.post("/v1/library/lyrics/local/keep", tags=["library"], dependencies=[secured])
+    def library_lyrics_local_keep(request: KeepLyricsRequest) -> dict[str, Any]:
+        """Keep the file and close the indicated journal entry."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.lyrics.local.keep", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/lyrics/local/exports", tags=["library"], dependencies=[secured])
+    def library_lyrics_local_exports(request: LocalLyricsTrack) -> dict[str, Any]:
+        """Find the operation IDs for Undo of this song's exported lyrics."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.lyrics.local.exports", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/lyrics/local/preview", tags=["library"], dependencies=[secured])
+    def library_lyrics_local_preview(request: CopyLyricsRequest) -> dict[str, Any]:
+        """Compare one song and its local lyrics file without a lookup."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.lyrics.local.preview", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/lyrics/local/execute", tags=["library"], dependencies=[secured])
+    def library_lyrics_local_execute(request: ConfirmLyricsRequest) -> dict[str, Any]:
+        """Copy the reviewed lyrics with the exact confirmation from the preview."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.lyrics.local.execute", _operation_arguments(request))
+        )
+
+    @app.post("/v1/library/lyrics/local/undo", tags=["library"], dependencies=[secured])
+    def library_lyrics_local_undo(request: UndoLyricsRequest) -> dict[str, Any]:
+        """Undo an unchanged lyrics export at its last confirmed location."""
+        return _refusals_as_400(
+            lambda: service.invoke("library.lyrics.local.undo", _operation_arguments(request))
+        )
+
     @app.post("/v1/library/lyrics/batch/lookup", tags=["library"], dependencies=[secured])
     def lyrics_batch_lookup(request: LyricsBatchLookupRequest) -> dict[str, Any]:
         """Start a resumable lookup for missing lyrics in an album or the Library."""
@@ -4529,6 +4587,13 @@ def create_api_app(
         """Match a name pattern or prepare the exact tag preview."""
         return _refusals_as_400(
             lambda: service.invoke(TAG_NAMES_PREVIEW, request.model_dump(mode="json"))
+        )
+
+    @app.post("/v1/library/tags/release/preview", tags=["library"], dependencies=[secured])
+    def library_tags_release_preview(request: ReleasePreviewRequest) -> dict[str, Any]:
+        """Preview missing disc titles and sort names from saved research on finished songs."""
+        return _refusals_as_400(
+            lambda: service.invoke(RELEASE_FILL_PREVIEW, request.model_dump(mode="json"))
         )
 
     @app.post("/v1/library/tags/batch/preview", tags=["library"], dependencies=[secured])
@@ -5672,6 +5737,13 @@ def create_api_app(
             navidrome_unread=request.navidrome_unread or "leave",
         )
 
+    @app.post(
+        "/v1/library/rename/undo/{operation_id}/preview", tags=["library"], dependencies=[secured]
+    )
+    def preview_filename_undo(operation_id: str) -> dict[str, Any]:
+        """Show the earlier names and lyrics that cannot follow."""
+        return service.invoke("library.rename.undo.preview", {"operation_id": operation_id})
+
     @app.post("/v1/library/rename/undo/{operation_id}", tags=["library"], dependencies=[secured])
     def undo_filename_rename(operation_id: str) -> dict[str, Any]:
         """Restore original audio and companion paths from a committed rename."""
@@ -6106,6 +6178,22 @@ def create_api_app(
     def review_approvals_batch_record(request: ApprovalBatchRecord) -> dict[str, Any]:
         """Record the confirmed Review values together. A separate Apply writes files."""
         return service.record_review_approval_batch(request)
+
+    @app.post("/v1/review/letters/preview", tags=["review"], dependencies=[secured])
+    def review_letters_preview(
+        request: LetterBatchRequest,
+    ) -> dict[str, Any]:
+        """Check one song for reversible spelling changes backed by its saved research."""
+        return _refusals_as_400(
+            lambda: service.invoke("review.letters.preview", _operation_arguments(request))
+        )
+
+    @app.post("/v1/review/letters/execute", tags=["review"], dependencies=[secured])
+    def review_letters_execute(request: LetterExecuteRequest) -> dict[str, Any]:
+        """Write only the proven repairs after confirmation, retaining the original for Undo."""
+        return _refusals_as_400(
+            lambda: service.invoke("review.letters.execute", _operation_arguments(request))
+        )
 
     @app.post("/v1/review/approve-values", tags=["review"], dependencies=[secured])
     def review_approve_values(request: ReviewApproveValuesRequest) -> dict[str, Any]:

@@ -620,6 +620,10 @@ returns:
   "Estimating…" in place of the time left at first), and `progress.estimating` is true while the
   time left is not known yet.
 
+  Fill previews and writes, tag Undo and garbled letter repairs use `songs` for
+  `progress.unit_name`. The Fill writer shares `library.tags.batch.apply` with ordinary
+  tag edits. Only a verified Fill preview supplies the display flag for its run name.
+
   `progress.unit` says what `done` counts (`position`, the operation's own count, or `items`), and
   each segment record carries `active_seconds`, `run_active_seconds` (every segment's so far) and
   `progress` (`done`, `total`, `unit` when it ended).

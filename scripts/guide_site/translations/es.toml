@@ -734,14 +734,26 @@ Comprueba allí la biblioteca antes de volver a intentarlo desde la otra aplicac
 '''
 
 [sections."upgrade.going-back"]
-source_sha256 = "cd0b76031f5dcd32275d58f0ba5f163f2baf2c34d5cf748254c10948a2669713"
+source_sha256 = "32c8e3f4d8315395f306a2f55fcec0ebbbd2e20556ab2e5c8b2ef96af2e08e07"
 approved = false
 text = '''
 ## Volver a la versión anterior
 
 Una actualización puede cambiar la versión de la base de datos de la biblioteca.
-Después, es posible que una versión anterior de BeatNeat no pueda abrirla. Para volver
-atrás necesitas la copia de seguridad verificada de la base de datos que hiciste
+Después, es posible que una versión anterior de BeatNeat no pueda abrirla. Si ves este
+mensaje, lo más sencillo para conservar tus cambios es abrir la última versión que usaste.
+
+> La última vez que se usó esta biblioteca fue con una versión más reciente de BeatNeat.
+> Ábrela con esa versión o vuelve a la versión anterior con la copia de seguridad que hiciste
+> antes de actualizar.
+
+El botón **Volver a la versión anterior** del mensaje de la aplicación de escritorio abre
+esta sección. La línea de comandos y el servidor dan el mismo consejo. El servidor se
+detiene antes de que pueda abrirse una página en el navegador. Durante los 15 minutos
+siguientes, el icono de estado y el comando para abrir Revisión en el navegador también
+pueden explicar por qué no se inició el servidor.
+
+Para volver atrás necesitas la copia de seguridad verificada de la base de datos que hiciste
 **antes de actualizar**. Al restaurarla perderás los cambios posteriores en la biblioteca.
 Antes de restaurar nada, guarda por separado una copia de seguridad de la biblioteca actual.
 
@@ -1552,6 +1564,52 @@ Al principio, los siguientes servicios están desactivados o no tienen direcció
 Al abrir la aplicación de escritorio también puedes conectarte al servidor de la API de BeatNeat del mismo equipo. La página opcional de Revisión en el navegador usa una conexión local. Al leer una carpeta compartida en red se contacta con el servidor de archivos que la contiene. Durante la configuración, **Buscar en esta red** solo envía una solicitud de detección local de Plex cuando eliges esa opción.
 '''
 
+[sections."review.fix-garbled-letters"]
+source_sha256 = "4bfeab1b2d1416eaab3dc2e151b3288caf1fcb64fbbe70ed75bd836f8d246791"
+approved = false
+text = '''
+## Corregir caracteres ilegibles
+
+Un nombre como **Café** puede aparecer como **CafÃ©** si otro programa lee texto UTF-8
+con el alfabeto incorrecto. BeatNeat solo comprueba este tipo de error. Se admiten MP3,
+MP2, M4A, MP4, FLAC, Ogg Vorbis y Opus. Activa **Ajustes > Etiquetas y nombres > Valores que
+introduces > Avanzado > Caracteres ilegibles**. La opción está desactivada al principio.
+El editor de etiquetas puede seguir desactivado.
+
+1. Elige **Revisión > Problemas > Caracteres ilegibles**. El número indica cuántas
+   canciones tienen una corrección que los resultados guardados pueden confirmar.
+   Los demás filtros acotan esta selección. Las canciones sin una corrección confirmada
+   quedan fuera aunque coincidan con otro problema.
+2. Selecciona hasta 256 canciones. Usa **Aprobar ▾ > Corregir caracteres ilegibles…**,
+   **Más** o el menú contextual de Revisión.
+   Compara cada grafía y desmarca los cambios que quieras omitir. Si el
+   artista del álbum necesita el título del álbum corregido, al desmarcar el álbum se
+   desmarca también su artista.
+3. Comprueba el espacio y la unidad para los originales. **Corregir caracteres ilegibles**
+   solo escribe los campos marcados. Los nombres de archivo y las demás propuestas se
+   conservan. Si una canción o sus resultados han cambiado, revisa la lista actualizada
+   y vuelve a confirmar.
+4. **Historial > Deshacer** restaura todos los originales a la vez. BeatNeat conserva
+   una copia verificada de cada canción incluso con **Solo historial de la base de datos**.
+
+BeatNeat comprueba el título, el artista, el álbum y el artista del álbum. El error debe
+poder invertirse exactamente y el resultado debe coincidir con los datos de MusicBrainz
+guardados para esa canción y la propuesta elegida. El título y el álbum usan el mismo ajuste
+de puntuación que Aplicar. Si faltan letras, hay varias lecturas posibles o el campo está
+protegido, se conserva el valor. La comprobación funciona sin conexión. El modo automático
+y las aprobaciones en grupo nunca ejecutan esta corrección.
+
+La canción sigue en Revisión. Puedes volver a los campos que desmarcaste. Si un archivo
+MP3 o MP2 también tiene una etiqueta antigua ID3v1, la vista previa te avisa. Esa etiqueta
+se conserva sin cambios y algunos reproductores pueden seguir mostrando el nombre incorrecto.
+
+En el terminal, la API HTTP y MCP, filtra `review.queue.page` por `issue:letters` con
+`include_counts`. Envía las `songs` elegidas a `review.letters.preview`. Para
+`review.letters.execute`, usa la `confirmation_id` de un solo uso e indica los números
+de cambio en `selected_rows`, desde uno para todo el grupo. Omite la lista para aceptar
+todas las filas.
+'''
+
 [sections."review.approve-values-your-own-values"]
 source_sha256 = "4dd675ec739bd8f298dd76b8352bf63d4d980aa8a04d48185e31a9ff99689bf1"
 approved = false
@@ -1687,7 +1745,7 @@ otra. Una pista retenida puede recibir su carátula revisada como se explicó an
 '''
 
 [sections."review.what-apply-writes"]
-source_sha256 = "e367f040ea450a47a82c6a45a9558a68487ec0ebceed2ae7821e6d07395548d5"
+source_sha256 = "6278ebd791e3d6532440e6fa39ceabb1d508fe83247efd4a399c975fa70aaf6c"
 approved = false
 parts = 2
 continued_list = false
@@ -1843,6 +1901,58 @@ En **Buscar una imagen representativa**, indica como álbum la fecha completa y 
 **Vista previa** fija la imagen y la opción de copia de seguridad para la escritura. Si para incrustar el cartel hay que convertirlo, elige otro o usa un archivo de imagen propio o una dirección HTTPS autorizada.
 
 La escritura se bloquea en modo seguro o cuando una tarea en segundo plano está procesando uno de los archivos. Si no hay una carpeta de copias de seguridad (Ajustes > Copias de seguridad y recuperación), se rechaza la vista previa. Para automatizar la operación, usa `artwork.cover_only.preview`, `artwork.cover_only.execute` y `artwork.cover_only_batch.execute` (consulta [automation.md](../automation.md)). La vista previa enumera en `skipped_covers` los archivos omitidos y los motivos. Solo las pistas de `cohort_paths` pueden recibir la portada. El archivo que usaste para seleccionar el álbum debe seguir disponible para la verificación.
+'''
+
+[sections."review.copy-local-lyrics"]
+source_sha256 = "bc2280018c50ed10ecd0f63fb6e5764563db19a79b509c04415a717179371b66"
+approved = false
+text = '''
+## Copiar letras locales
+
+Activa **Letras locales** en Ajustes, en Identificación e investigación → Investigación → Avanzado.
+Selecciona una canción en la **Biblioteca** y abre **Más → Archivos → Letras locales**
+o usa el menú contextual de la canción. Funciona sin
+conexión aunque la búsqueda de letras y el editor de etiquetas estén desactivados. Elige primero una carpeta de recuperación.
+
+- **De la canción a un archivo** muestra la letra de la etiqueta. Si hay varias versiones, elige una.
+  BeatNeat crea un archivo `.lrc` para líneas con marcas de tiempo o `.txt` para texto sin marcas, en UTF-8.
+  Antes de ofrecer la copia, BeatNeat comprueba que las unidades proporcionen identificadores de archivo estables.
+- **De un archivo a la canción…** abre el archivo seleccionado. Para `Winter.mp3`, elige `Winter.lrc`
+  o `Winter.txt` en la misma carpeta. Usa UTF-8 con o sin marca de orden de bytes.
+  Solo se puede rellenar una etiqueta de letra vacía. Un campo ilegible cuenta como ocupado.
+
+Los archivos con tiempos pueden llevar encabezados como `[ar:Artist]` y `[offset:0]`, comentarios
+como `[#: Chorus]`, líneas en blanco y varios tiempos para el mismo texto. BeatNeat los conserva
+en la etiqueta. Si una marca de tiempo tiene un error, el mensaje indica la línea.
+
+Comprueba la letra y los dos nombres. Elige **Copiar letra…** y confirma. BeatNeat verifica primero una
+copia de seguridad. Conserva las letras y los archivos existentes. Puedes copiar hasta 20 000 caracteres
+en MP3, MP2, FLAC, Ogg Vorbis y M4A/MP4. El archivo MP4 debe tener un gestor de metadatos.
+No se puede copiar una trama binaria de letra sincronizada.
+
+**Al mover la canción**
+
+Los cambios posteriores quedan separados. Aunque desactives la copia, al cambiar de nombre una canción
+en la misma carpeta de música, una exportación intacta la acompaña. La vista previa indica qué archivos
+se quedan y por qué. Si editas o eliminas el archivo después, al deshacer se indica su nombre y se
+restaura la canción sin tocar el archivo de letra.
+Lo mismo ocurre si se interrumpe **Deshacer copia…**, aunque hayas cerrado la entrada en Actividad.
+
+Al aplicar cambios, la canción puede cambiar de carpeta. Los archivos con tiempos siguen las reglas
+habituales. El de texto se queda a menos que muevas también los demás archivos del álbum. Comprueba el
+nombre en la vista previa. **Letras locales** muestra el archivo anterior si BeatNeat puede verificarlo.
+
+**Deshacer y copias interrumpidas**
+
+Usa **Deshacer copia…** para restaurar la canción o retirar una exportación intacta. Al volver a abrir la aplicación,
+busca la importación en el historial. Para una exportación, selecciona de nuevo la canción y abre **Letras locales**,
+incluso después de cambiar el nombre o con la copia desactivada. Un archivo que hayas movido, editado o sustituido se conserva.
+
+La recuperación espera a que estén disponibles las unidades y la carpeta de la canción. Vuelve a conectar
+la unidad o devuelve la carpeta a su ubicación original y abre BeatNeat de nuevo.
+Si no se puede verificar una copia interrumpida, revisa el nombre en **Actividad**.
+Elige **Conservar este archivo y cerrar la entrada**
+para dejar todos los archivos intactos. No podrás volver a abrir esta entrada ni deshacer esta copia.
 '''
 
 [sections."review.look-up-lyrics"]
@@ -4317,7 +4427,7 @@ predefinidos, una plantilla personalizada y **Conservar la ruta y el nombre del 
 '''
 
 [sections."review.your-own-pattern"]
-source_sha256 = "3dbeec5ffa080d4f17c2345c79b0315cd8a034af25567c62d4fb985a7d988ef2"
+source_sha256 = "987c4f86cfcdddd3b041ac1386858ff9936e6f22707ee098049ad60863b59645"
 approved = false
 text = '''
 ### Tu propio patrón
@@ -4337,12 +4447,18 @@ en el punto del patrón mostrado donde tengas el cursor.
 | `{disc}` | Solo el número de disco, únicamente en el nombre del archivo |
 | `{genre}` | El género encontrado en la investigación. Si no se encontró ninguno, las canciones con género deben coincidir. |
 | `{first_letter}` | La inicial del artista del álbum, sin «The». Para números y signos se usa `0-9`. Una carpeta solo incluye esa inicial si todas las pistas del álbum dan el mismo resultado. |
+| `{edition}` | La edición del lanzamiento que aprobaste en Revisión. Puede ser distinta del disco del que proceden tus archivos. Solo para nombres de carpetas. |
+| `{release_type}` | Una palabra en inglés que indica el tipo de lanzamiento, como Album, Single o Live. Solo para nombres de carpetas. |
 
 - **Se omite el texto entre `<` y `>` si alguna de sus partes no tiene valor.** `{album}< ({year})>` da
   `Coastlines (1987)` o, si el álbum no tiene año, `Coastlines`. Las partes `{year}`, `{genre}`,
-  `{track}` y `{disc}` pueden faltar, así que debes ponerlas entre esos dos signos.
+  `{edition}`, `{release_type}`, `{track}` y `{disc}` pueden faltar, así que debes ponerlas entre esos dos signos.
 - **El patrón parte de la carpeta de la biblioteca** y termina en `.mp3`, que representa la extensión
   de cada archivo. Si el patrón no funciona, no podrás guardarlo y un mensaje te indicará qué cambiar.
+
+Con `{album}< ({edition})>< [{release_type}]>/{title}.mp3`, la carpeta puede llamarse `North Pier (2012 remaster) [Live]`. Ambas partes dan nombre a la carpeta del álbum entero. Las etiquetas se mantienen intactas. Para separar dos versiones, dales títulos de álbum diferentes.
+
+Si quitas `{edition}` o `{release_type}` del patrón y cambias el nombre de todo el álbum, busca los folletos y demás archivos en la carpeta anterior. Pueden quedarse allí. Si quitas `{year}`, esos archivos se mueven con las canciones si la carpeta pertenece al álbum.
 '''
 
 [sections."review.scans-logs-and-playlists"]

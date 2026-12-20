@@ -178,6 +178,15 @@ ROWS: Final[tuple[ScalarSettingRow, ...]] = (
         terms=("MusicBrainz", "work", "composer", "lyricist"),
     ),
     ScalarSettingRow(
+        "fill_missing_disc_titles",
+        "Disc titles",
+        "fillMissingDiscTitlesCheckBox",
+        "Fill an empty disc title from the approved release in Apply and Full Auto",
+        "switch",
+        text="Fill missing disc titles",
+        terms=("Fill missing disc titles", "disc subtitle", "box set", "MusicBrainz", "Full Auto"),
+    ),
+    ScalarSettingRow(
         "classical_work_tags",
         "Classical work tags",
         "classicalWorkTagsCheckBox",

@@ -427,6 +427,18 @@ APPLY_REMOVE_DISC = Message(
     "Disc number and total",
     "Removing a disc position also removes its total.",
 )
+APPLY_BACKUP_ESTIMATE = Message(
+    "apply.backup_estimate",
+    "Undo is possible. The originals are kept (about {size} on {drive}).",
+    "Apply with retained backups. The estimate includes units. Keep the drive name literal.",
+    fields={"size": "text", "drive": "text"},
+)
+APPLY_BACKUP_NO_UNDO = Message(
+    "apply.backup_no_undo",
+    "With your backup setting, these changes cannot be undone. "
+    "Change it in Settings > Backups and recovery.",
+    "Apply when the user's setting releases every original. The person can still cancel.",
+)
 APPLY_RETAINED_ONE = Message(
     "apply.retained_one",
     "Each file is backed up and verified first, and Activity can undo the change.",
@@ -504,6 +516,141 @@ FIELD_TITLE = Message(
     "apply.field_title",
     "Title",
     "Tag label for the song title.",
+)
+FILL_SORT_NAMES_FIELD = Message(
+    "settings.field.fill_missing_sort_names",
+    "Fill missing sort names",
+    "Settings field label for names a music player uses for alphabetizing.",
+)
+FILL_SORT_NAMES_SWITCH = Message(
+    "settings.fill_sort_names_switch",
+    "Add missing sort names for the artist and album artist in Apply and Full Auto.",
+    "Switch. Apply and Full Auto are the names of the two commands.",
+)
+FILL_SORT_NAMES_EXAMPLE = Message(
+    "settings.fill_sort_names_example",
+    "A player can list The Alders under A. Only empty fields with a matching MusicBrainz "
+    "artist ID are filled.",
+    "The Alders is a fictional band. The switch uses its sort name from the approved release.",
+)
+FIELD_ARTIST_SORT = Message(
+    "apply.field_artist_sort",
+    "Artist sort",
+    "A player's alphabetical filing name for the artist of the song.",
+)
+FIELD_ALBUM_ARTIST_SORT = Message(
+    "apply.field_album_artist_sort",
+    "Album artist sort",
+    "A player's alphabetical filing name for the album artist.",
+)
+SORT_NAMES_SOURCE = Message(
+    "apply.sort_names_source",
+    "Sort names come from the approved MusicBrainz release.",
+    "Only the sort names in the change table are being added.",
+)
+SORT_NAMES_SKIP = Message(
+    "apply.sort_names_skip",
+    "No sort names added. {reason}",
+    "An Apply can still write other approved changes to the song.",
+    fields={"reason": "text"},
+)
+SORT_NAMES_PRESENT = Message(
+    "apply.sort_names_present",
+    "Both names are already filled.",
+    "The song already has sort names for the artist and album artist.",
+)
+SORT_NAMES_UNSUPPORTED = Message(
+    "apply.sort_names_unsupported",
+    "Sort names are not supported for this file.",
+    "This file cannot safely receive a sort name.",
+)
+SORT_NAMES_NEED_RESEARCH = Message(
+    "apply.sort_names_need_research",
+    "Research this song first.",
+    "The saved research lacks a matching artist ID or sort name.",
+)
+SORT_NAMES_MISMATCH = Message(
+    "apply.sort_names_mismatch",
+    "The saved credits do not match a single artist for this song.",
+    "The saved artist information cannot be trusted for this file.",
+)
+SORT_NAMES_SKIPPED_COUNT = Message(
+    "apply.sort_names_skipped_count",
+    "Songs with a skipped sort name · {count}. See the steps for details.",
+    "Apply summary. The change table lists only the additions.",
+    fields={"count": "number"},
+)
+FULL_AUTO_SORT_NAMES = Message(
+    "apply.full_auto_sort_names",
+    "Full Auto fills empty artist and album artist sort names from the approved MusicBrainz "
+    "release only when the artist ID matches. If an artist changes, the old sort name is "
+    "cleared even if no new one is known.",
+    "Full Auto is the name of the command. Sort names are used in alphabetical lists.",
+)
+SORT_ROLE_ABSENT = Message(
+    "apply.sort_role_absent",
+    "No release was approved.",
+    "Reason shown for an artist or album artist sort name in Apply.",
+)
+SORT_ROLE_EXISTING = Message(
+    "apply.sort_role_existing",
+    "Already filled.",
+    "Reason shown for an artist or album artist sort name in Apply.",
+)
+SORT_ROLE_JOINT = Message(
+    "apply.sort_role_joint",
+    "A joint credit has no single sort name.",
+    "Reason shown for an artist or album artist sort name in Apply.",
+)
+SORT_ROLE_CREDIT = Message(
+    "apply.sort_role_credit",
+    "The name differs from the saved artist credit.",
+    "Reason shown for an artist or album artist sort name in Apply.",
+)
+SORT_ROLE_ALIAS = Message(
+    "apply.sort_role_alias",
+    "This artist is credited under another name.",
+    "Reason shown for an artist or album artist sort name in Apply.",
+)
+SORT_ROLE_IDS = Message(
+    "apply.sort_role_ids",
+    "The artist IDs do not match one artist.",
+    "Reason shown for an artist or album artist sort name in Apply.",
+)
+SORT_ROLE_NO_ID = Message(
+    "apply.sort_role_no_id",
+    "Needs research first. No saved artist ID.",
+    "Reason shown for an artist or album artist sort name in Apply.",
+)
+SORT_ROLE_MISSING_ID = Message(
+    "apply.sort_role_missing_id",
+    "Needs research first. No matching artist ID.",
+    "Reason shown for an artist or album artist sort name in Apply.",
+)
+SORT_ROLE_MAIN = Message(
+    "apply.sort_role_main",
+    "Needs research first. No saved main name.",
+    "Reason shown for an artist or album artist sort name in Apply.",
+)
+SORT_ROLE_OFFLINE = Message(
+    "apply.sort_role_offline",
+    "MusicBrainz couldn't be reached.",
+    "Reason shown for an artist or album artist sort name in Apply.",
+)
+SORT_ROLE_UNUSABLE = Message(
+    "apply.sort_role_unusable",
+    "Needs research first. No usable sort name.",
+    "Reason shown for an artist or album artist sort name in Apply.",
+)
+SORT_ROLE_PROTECTED = Message(
+    "apply.sort_role_protected",
+    "An older tag or several possible sort names are kept.",
+    "The song has a legacy sort field or more than one possible value for this artist role.",
+)
+SORT_ROLE_CLEAR = Message(
+    "apply.sort_role_clear",
+    "The old Various Artists sort name is cleared.",
+    "Reason shown for an artist or album artist sort name in Apply.",
 )
 FIELD_ARTIST = Message(
     "apply.field_artist",
@@ -752,6 +899,95 @@ FIELD_DISC = Message(
     "decision.field_disc",
     "Disc",
     "Disc number field.",
+)
+SETTINGS_DISC_TITLES = Message(
+    "settings.field.fill_missing_disc_titles",
+    "Disc titles",
+    "Settings field label. The stored setting key and search terms stay in English.",
+)
+SETTINGS_FILL_DISC_TITLES = Message(
+    "settings.switch.fill_missing_disc_titles",
+    "Fill missing disc titles",
+    "Opt-in switch for the name of an individual disc in a box set.",
+)
+SETTINGS_DISC_TITLES_ACCESS = Message(
+    "settings.access.fill_missing_disc_titles",
+    "Fill an empty disc title from the approved release in Apply and Full Auto",
+    "Accessible name. This does not rename the album or renumber tracks.",
+)
+FIELD_WRITTEN_DISC_TITLE = Message(
+    "decision.field_written_disc_title",
+    "Disc title",
+    "Activity field name for the title of an individual disc.",
+)
+FIELD_DISC_TITLE = Message(
+    "decision.field_disc_title",
+    "Disc {disc} title",
+    "The title of this individual disc. The album title is a separate field.",
+    fields={"disc": "number"},
+)
+DISC_TITLE_SOURCE = Message(
+    "apply.disc_title_source",
+    "Disc title from approved MusicBrainz release {release}.",
+    "The exact source of a new disc title. Keep the identifier unchanged.",
+    fields={"release": "text"},
+)
+DISC_TITLE_SUMMARY = Message(
+    "apply.disc_title_summary",
+    "Add {n} disc title from an approved MusicBrainz release.",
+    "A preview adds titles only to empty disc fields.",
+    plural="Add {n} disc titles from approved MusicBrainz releases.",
+    fields={"n": "number"},
+)
+DISC_TITLE_SKIPS = Message(
+    "apply.disc_title_skips",
+    "The disc title stays as it is in {n} file. See How this is done.",
+    "See the per-file reasons under the confirmation steps.",
+    plural="Disc titles stay as they are in {n} files. See How this is done.",
+    fields={"n": "number"},
+)
+DISC_TITLE_PROTECTED = Message(
+    "apply.disc_title_protected",
+    "An older tag or several possible disc titles are kept.",
+    "The song has a legacy disc title field or more than one possible value.",
+)
+DISC_TITLE_CLEARED = Message(
+    "apply.disc_title_cleared",
+    "The previous disc title is cleared. No new title is confirmed.",
+    "The album or disc changed and the old title belonged to the previous disc.",
+)
+DISC_TITLE_PRESENT = Message(
+    "apply.disc_title_present",
+    "The file may already have a disc title. BeatNeat leaves it alone.",
+    "An existing title, another spelling or an unreadable field blocks this addition.",
+)
+DISC_TITLE_UNSUPPORTED = Message(
+    "apply.disc_title_unsupported",
+    "Disc titles are not supported for this file format or tag version.",
+    "This Apply can continue with other changes.",
+)
+DISC_TITLE_MISMATCH = Message(
+    "apply.disc_title_mismatch",
+    "No disc title added. The song or its position could not be matched to the approved release.",
+    "The approved album and the exact recording, disc and track must agree.",
+)
+DISC_TITLE_NEEDS_RESEARCH = Message(
+    "apply.disc_title_needs_research",
+    "The saved track list is incomplete. Research the song again to get the disc title.",
+    "The person can repeat research separately. Apply makes no request.",
+)
+DISC_TITLE_UNTITLED = Message(
+    "apply.disc_title_untitled",
+    "The title of disc {disc} isn't known, so it stays empty.",
+    "Only displayed for a release with several discs.",
+    fields={"disc": "number"},
+)
+FULL_AUTO_DISC_TITLES = Message(
+    "apply.full_auto_disc_titles",
+    "Full Auto can fill missing disc titles from approved MusicBrainz releases "
+    "only when writing other tag changes. When the album or disc changes, the old disc title "
+    "is cleared even if no new title is known.",
+    "Full Auto checks this after approval and uses saved research only.",
 )
 FIELD_COMPOSER = Message(
     "decision.field_composer",
@@ -1080,6 +1316,124 @@ APPROVE_NOW_TIP = Message(
     "review.approve_now_tip",
     "Approve the selected proposals and open the confirmation to write them now.",
     "The menu action opens a separate confirmation.",
+)
+LETTERS_FIELD = Message(
+    "settings.field.review_garbled_letters",
+    "Garbled letters",
+    "Settings row for the optional Review filter and repair.",
+)
+LETTERS_SETTING = Message(
+    "review.letters_setting",
+    "Find and fix garbled letters in Review",
+    "Option for spelling repairs.",
+)
+LETTERS_MENU = Message(
+    "review.letters_menu",
+    "Fix garbled letters…",
+    "Open a preview for the selected song only.",
+)
+LETTERS_TIP = Message(
+    "review.letters_tip",
+    "Check up to 256 songs against saved research. Untick any change you want to leave out.",
+    "Explain the manual letter check.",
+)
+LETTERS_TITLE = Message(
+    "review.letters_title",
+    "Fix garbled letters",
+    "Title and button for the single-song repair.",
+)
+LETTERS_PROOF = Message(
+    "review.letters_proof",
+    "The saved research for this song writes the name this way.",
+    "Explain why the spelling is offered.",
+)
+LETTERS_BACKUP = Message(
+    "review.letters_backup",
+    "Undo is possible. The original is kept (about {size} on {drive}).",
+    "Size and drive of the verified backup.",
+    fields={"size": "text", "drive": "text"},
+)
+LETTERS_CHECK = Message(
+    "review.letters_check",
+    "Checking saved research…",
+    "Wait for the local check.",
+)
+LETTERS_WRITE = Message(
+    "review.letters_write",
+    "Saving originals and writing the letters…",
+    "Wait for the verified write.",
+)
+LETTERS_STEP = Message(
+    "review.letters_step",
+    "Only the checked fields will change.",
+    "Confirmation excludes all other fields.",
+)
+LETTERS_DONE = Message(
+    "review.letters_done",
+    "Letters fixed. You can undo this change in History.",
+    "A successful repair.",
+)
+LETTERS_REPAIRED = Message(
+    "review.letters_repaired",
+    "Garbled letters repaired",
+    "Name of a completed spelling repair in History and Activity.",
+)
+LETTERS_UNDONE = Message(
+    "review.letters_undone",
+    "Garbled letter repair undone",
+    "Name of a restored spelling repair in History and Activity.",
+)
+LETTERS_WAIT = Message(
+    "review.letters_wait",
+    "Wait for Fix garbled letters to finish.",
+    "A spelling check or repair is already running.",
+)
+LETTERS_LEGACY = Message(
+    "review.letters_legacy",
+    "Older ID3v1 tags stay as they are. Some players may still show the garbled name.",
+    "Shown before a spelling repair when a file also has an older ID3v1 tag.",
+)
+LETTERS_CANCEL = Message(
+    "review.letters_cancel",
+    "No letters changed.",
+    "Confirmation closed.",
+)
+LETTERS_STALE = Message(
+    "review.letters_stale",
+    "Choose 1 to 256 current proposals and check the letters again.",
+    "The selection or Keep choices changed.",
+)
+LETTERS_EMPTY = Message(
+    "review.letters_empty",
+    "The saved research proves no change to the letters in the unlocked fields.",
+    "No spelling meets the conditions.",
+)
+LETTERS_NEEDS = Message(
+    "review.letters_needs",
+    "Needs the repaired album title.",
+    "Explain a dependent album artist.",
+)
+LETTERS_MANY = Message(
+    "review.letters_many",
+    "The saved research for each song spells the names this way.",
+    "Proof for a group of songs.",
+)
+LETTERS_SUM = Message(
+    "review.letters_sum",
+    "One Undo restores all originals (about {size} on {drive}).",
+    "Space to restore a group together.",
+    fields={"size": "text", "drive": "text"},
+)
+LETTERS_NOTHING = Message(
+    "review.letters_nothing",
+    "Tick at least one change.",
+    "All changes unchecked.",
+)
+LETTERS_AGAIN = Message(
+    "review.letters_again",
+    "{song} changed. Check the refreshed list and confirm again.",
+    "A stale song blocked the group before writing.",
+    fields={"song": "text"},
 )
 EDIT_VALUES_MENU = Message(
     "review.edit_values_menu",
@@ -2232,6 +2586,18 @@ SETUP_PROCESS_WRITING = Message(
 )
 
 # Shared confirmation controls
+# Help extracts literal English here. The startup tests also check the command-line wording.
+DIALOG_NEWER_LIBRARY = Message(
+    "dialog.newer_library",
+    "This library was last used by a newer BeatNeat. Open it with that version, or go back "
+    "with the backup from before the update.",
+    "Startup cannot open a newer library. Only the backup made before updating can be used.",
+)
+DIALOG_GOING_BACK = Message(
+    "dialog.going_back",
+    "Going back",
+    "Button opening the guide to returning to an earlier BeatNeat version.",
+)
 DIALOG_SHOW_LIST = Message(
     "dialog.show_list",
     "Show the list",
@@ -2996,6 +3362,51 @@ HOME_READING_FIGURES = Message(
     "home.reading_figures",
     "Reading library figures…",
     "Home library figures.",
+)
+HOME_TAG_RUN_UNDO_TAGS = Message(
+    "home.tag_run_undo_tags",
+    "Undoing a tag edit",
+    "Home, Running and next. Action name, finished title or song count.",
+)
+HOME_TAG_RUN_TAGS_UNDONE = Message(
+    "home.tag_run_tags_undone",
+    "Tag edit undone",
+    "Home, Running and next. Action name, finished title or song count.",
+)
+HOME_TAG_RUN_REPAIR_LETTERS = Message(
+    "home.tag_run_repair_letters",
+    "Repairing garbled letters",
+    "Home, Running and next. Action name, finished title or song count.",
+)
+HOME_TAG_RUN_LETTERS_REPAIRED = Message(
+    "home.tag_run_letters_repaired",
+    "Garbled letters repaired",
+    "Home, Running and next. Action name, finished title or song count.",
+)
+HOME_TAG_RUN_CHECK_FILL = Message(
+    "home.tag_run_check_fill",
+    "Checking disc titles and sort names",
+    "Home, Running and next. Action name, finished title or song count.",
+)
+HOME_TAG_RUN_FILL_PREVIEW = Message(
+    "home.tag_run_fill_preview",
+    "Disc titles and sort names preview",
+    "Home, Running and next. Action name, finished title or song count.",
+)
+HOME_TAG_RUN_FILL_TAGS = Message(
+    "home.tag_run_fill_tags",
+    "Filling disc titles and sort names",
+    "Home, Running and next. Action name, finished title or song count.",
+)
+HOME_TAG_RUN_TAGS_FILLED = Message(
+    "home.tag_run_tags_filled",
+    "Disc titles and sort names filled",
+    "Home, Running and next. Action name, finished title or song count.",
+)
+HOME_TAG_RUN_SONGS = Message(
+    "home.tag_run_songs",
+    "Songs",
+    "Home, Running and next. Action name, finished title or song count.",
 )
 HOME_TRACKS = Message(
     "home.tracks",
@@ -11043,6 +11454,26 @@ ACTIVITY_UNDO_RETURNED_FILES = Message(
 
 
 # Confirm embedding the remaining covers. Backup retention determines whether Undo is possible.
+ACTIVITY_LYRICS_INTERRUPTED = Message(
+    "activity.lyrics.interrupted",
+    "BeatNeat could not verify an interrupted lyrics copy.",
+    "Activity, followed by the exact lyrics file name.",
+)
+ACTIVITY_LYRICS_KEEP = Message(
+    "activity.lyrics.keep",
+    "Keep this file and close the entry",
+    "Activity action on one unverified local lyrics export.",
+)
+ACTIVITY_LYRICS_CLOSE = Message(
+    "activity.lyrics.close",
+    "Leave the song, lyrics file and any backup as they are. Close only this entry.",
+    "Confirmation of the Activity action for one lyrics file.",
+)
+ACTIVITY_LYRICS_NO_UNDO = Message(
+    "activity.lyrics.no_undo",
+    "You cannot reopen this entry or undo this copy.",
+    "Closing the interrupted export never changes a file.",
+)
 ACTIVITY_COVERS_CONFIRM_TITLE = Message(
     "activity.covers.confirm_title",
     "Write the confirmed covers",
@@ -23203,6 +23634,11 @@ TOOL_RUN_RECIPE = Message(
     "Review recipe",
     "Tools step or spoken write warning. The original step key determines file changes.",
 )
+TOOL_RUN_CHOOSE_FILE = Message(
+    "tools.run.choose_file",
+    "Choose a file",
+    "Second step in Plex playlists when the source is an M3U or M3U8 file.",
+)
 TOOL_RUN_NOW = Message(
     "tools.run.now",
     "just now",
@@ -24985,6 +25421,11 @@ RECIPE_EDITOR_UNAVAILABLE = Message(
     "recipe.editor.unavailable",
     "Plex targets are unavailable. You can choose a playlist file.",
     "Playlist recipe editor text in Tools. Keep music and server names intact.",
+)
+RECIPE_EDITOR_CONNECT = Message(
+    "recipe.editor.connect",
+    "Connect Plex first to use this page.",
+    "Setup prompt above the playlist editor when Plex is off.",
 )
 RECIPE_EDITOR_TITLE = Message(
     "recipe.editor.title",
@@ -48708,6 +49149,11 @@ CHANGED_READING = Message(
     "Files that changed by themselves. A record describes earlier bytes. This check "
     "never changes music.",
 )
+CHANGED_ADD_FOLDER = Message(
+    "changed_files.add_folder",
+    "Add your music folder first.",
+    "First step in Files that changed by themselves for an empty library.",
+)
 CHANGED_EMPTY = Message(
     "changed_files.empty",
     "No results for this selection.",
@@ -55856,6 +56302,71 @@ NAMING_ABOUT_GENRE = Message(
     "The genre found by research. If none was found, songs with a genre must agree.",
     "Visible and spoken explanation for the genre button.",
 )
+NAMING_PART_EDITION = Message(
+    "naming.part.edition",
+    "Edition",
+    "Settings, file and folder names. Keep the English release type examples.",
+)
+NAMING_ABOUT_EDITION = Message(
+    "naming.about.edition",
+    "The edition, such as 2012 remaster, of the release approved in Review. Your disc may differ.",
+    "Settings, file and folder names. Keep the English release type examples.",
+)
+NAMING_PART_RELEASE_TYPE = Message(
+    "naming.part.release_type",
+    "Release type",
+    "Settings, file and folder names. Keep the English release type examples.",
+)
+NAMING_ABOUT_RELEASE_TYPE = Message(
+    "naming.about.release_type",
+    "The type in English, such as Live, EP or Album. Three quarters of known types must agree.",
+    "Settings, file and folder names. Keep the English release type examples.",
+)
+NAMING_WITHOUT_RELEASE = Message(
+    "naming.without_release",
+    "Without release details",
+    "Settings, file and folder names. Keep the English release type examples.",
+)
+NAMEERROR_FOLDER_ONLY = Message(
+    "nameerror.folder_only",
+    "{part} belongs in a folder, before the last {slash}.",
+    "Folder names in the Rename or Apply preview.",
+    fields={"part": "text", "slash": "text"},
+)
+JOINALBUM_LONG_EDITION = Message(
+    "joinalbum.long_edition",
+    "The edition is longer than 40 characters, so it is left out.",
+    "Folder names in the Rename or Apply preview.",
+)
+JOINALBUM_PATH_LIMIT = Message(
+    "joinalbum.path_limit",
+    "The release labels would make the path too long.",
+    "Folder names in the Rename or Apply preview.",
+)
+JOINALBUM_DISPUTED = Message(
+    "joinalbum.disputed",
+    "Two versions of this album share one folder. "
+    "Give them different album titles to keep them apart.",
+    "Folder names in the Rename or Apply preview.",
+)
+JOINALBUM_OMIT_EDITION = Message(
+    "joinalbum.omit_edition",
+    'Another album is called "{album}", so the edition is left out.',
+    "Folder names in the Rename or Apply preview.",
+    fields={"album": "text"},
+)
+JOINALBUM_OMIT_TYPE = Message(
+    "joinalbum.omit_type",
+    'Another album is called "{album}", so the release type is left out.',
+    "Folder names in the Rename or Apply preview.",
+    fields={"album": "text"},
+)
+JOINALBUM_OMIT_DETAILS = Message(
+    "joinalbum.omit_details",
+    'Some details are left out because another album is called "{album}".',
+    "Folder names in the Rename or Apply preview.",
+    fields={"album": "text"},
+)
 NAMING_PART_FIRST_LETTER = Message(
     "naming.part.first_letter",
     "First letter",
@@ -59010,6 +59521,26 @@ QUEUE_ALBUM_REASON_SAME = Message(
     "No proposed tag changes",
     "Album Review dialog, state badges, reasons and fields. Never translate song values.",
 )
+LETTERS_FILTER = Message(
+    "review.letters_filter",
+    "Garbled letters",
+    "Review Issues filter for proven repairs from saved research.",
+)
+LETTERS_FILTER_TIP = Message(
+    "review.letters_filter_tip",
+    "Saved research proves how to repair the letters in at least one unlocked field.",
+    "Review Issues filter. Filtering makes no changes.",
+)
+LETTERS_FILTER_PENDING = Message(
+    "review.letters_filter_pending",
+    "Checking saved research for garbled letters…",
+    "Review Issues filter is waiting for its count.",
+)
+LETTERS_FILTER_ERROR = Message(
+    "review.letters_filter_error",
+    "Could not check for garbled letters. Reload Review to try again.",
+    "Review Issues filter failed to get its count.",
+)
 
 M3U_FROM = Message(
     "m3u.from",
@@ -59406,4 +59937,406 @@ M3U_SAME_NAME = Message(
     "Undo removes only the new one.",
     "Plex playlists in Tools. Keep M3U and Plex as names. The source file is never edited.",
     fields={"name": "text"},
+)
+
+FILL_TITLE = Message(
+    "release_fill.title",
+    "Fill missing disc titles and sort names",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_INTRO = Message(
+    "release_fill.intro",
+    "Use saved research to fill empty fields. Existing values stay as they are.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_OFF = Message(
+    "release_fill.off",
+    "In Settings, turn on Fill missing disc titles or Fill missing sort names first.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_SELECTION = Message(
+    "release_fill.selection",
+    "Selected songs ({n})",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"n": "number"},
+)
+FILL_WHOLE = Message(
+    "release_fill.whole",
+    "Whole library",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_SCOPE = Message(
+    "release_fill.scope",
+    "Songs to check",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_WRITE = Message(
+    "release_fill.write",
+    "Fill empty fields",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_SUMMARY = Message(
+    "release_fill.summary",
+    "Songs checked {checked} · To fill {changes} · Need research first {research}",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"checked": "number", "changes": "number", "research": "number"},
+)
+FILL_CHANGES = Message(
+    "release_fill.changes",
+    "Changes ({n})",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"n": "number"},
+)
+FILL_LEFT_OUT = Message(
+    "release_fill.left_out",
+    "Left out ({n})",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"n": "number"},
+)
+FILL_UNCHANGED = Message(
+    "release_fill.unchanged",
+    "Unchanged ({n})",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"n": "number"},
+)
+FILL_RESULTS = Message(
+    "release_fill.results",
+    "Results",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_NOTES = Message(
+    "release_fill.notes",
+    "Notes",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_REASON = Message(
+    "release_fill.reason",
+    "Reason",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_FINISHED = Message(
+    "release_fill.finished",
+    "Songs changed {changes} · Left out while writing {skipped}",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"changes": "number", "skipped": "number"},
+)
+FILL_SAMPLE = Message(
+    "release_fill.sample",
+    "The table shows the first {n} songs in the preview.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"n": "number"},
+)
+FILL_STEPS = Message(
+    "release_fill.steps",
+    "Check each song again and leave out any that have changed since the preview.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_ELAPSED = Message(
+    "release_fill.elapsed",
+    "Elapsed {time}",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"time": "text"},
+)
+FILL_PAUSED = Message(
+    "release_fill.paused",
+    "Stopped. Choose Continue to pick up where you left off.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_STOPPING = Message(
+    "release_fill.stopping",
+    "Stopping after this portion…",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_UNDO_APPROVALS = Message(
+    "release_fill.undo_approvals",
+    "For each song it restores, Undo also clears any Review approvals you gave after Fill.",
+    "History, confirmation before undoing Fill missing disc titles and sort names.",
+)
+FILL_UNDO_SKIPPED = Message(
+    "release_fill.undo_skipped",
+    "These songs changed after the fill. Undo left them as they are.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_HISTORY = Message(
+    "release_fill.history",
+    "Filled missing release fields ({n})",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"n": "number"},
+)
+FILL_RESEARCH = Message(
+    "release_fill.research",
+    "Needs research first.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_UNSUPPORTED = Message(
+    "release_fill.unsupported",
+    "Not supported for this file format.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_CHECKING = Message(
+    "release_fill.checking",
+    "Checking saved research…",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_WRITING = Message(
+    "release_fill.writing",
+    "Filling empty fields…",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_RETRY = Message(
+    "release_fill.retry",
+    "New preview for these songs",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_INCOMPLETE = Message(
+    "release_fill.incomplete",
+    "Fill did not finish. Choose Preview to see which fields are still empty.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_LIMITS = Message(
+    "release_fill.limits",
+    "Recovery limits",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_REST = Message(
+    "release_fill.rest",
+    "New preview for the rest",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_ROOM = Message(
+    "release_fill.room",
+    "The recovery folder has room for {n} more originals. These songs can be filled now.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"n": "number"},
+)
+FILL_ROOM_ONE = Message(
+    "release_fill.room_one",
+    "The recovery folder has room for one more original. This song can be filled now.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_LATER = Message(
+    "release_fill.later",
+    "{n} songs of your selection are left for later.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"n": "number"},
+)
+FILL_LATER_ONE = Message(
+    "release_fill.later_one",
+    "One song of your selection is left for later.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_ALBUM_CHANGED = Message(
+    "release_fill.album_changed",
+    "The album has changed since approval.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_DISC_CHANGED = Message(
+    "release_fill.disc_changed",
+    "The disc number has changed since approval.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_TRACK_CHANGED = Message(
+    "release_fill.track_changed",
+    "The track number has changed since approval.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+FILL_RESUME_PREVIEW = Message(
+    "release_fill.resume_preview",
+    "Continue checking the original selection of {n} songs.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    fields={"n": "number"},
+)
+FILL_RESUME_WRITE = Message(
+    "release_fill.resume_write",
+    "Continue filling the songs you already confirmed.",
+    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+)
+
+LOCAL_LYRICS_TITLE = Message(
+    "local_lyrics.title",
+    "Local lyrics",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_HEADING = Message(
+    "local_lyrics.heading",
+    "Lyrics of {title}",
+    "Local lyrics window. The title is the selected song's file name without the extension.",
+    fields={"title": "text"},
+)
+LOCAL_LYRICS_FORMER_FILE = Message(
+    "local_lyrics.former_file",
+    "Earlier lyrics file: {path}",
+    "Local lyrics. Full location of a text file after Apply moved its song.",
+    fields={"path": "text"},
+)
+LOCAL_LYRICS_DECIDES = Message(
+    "local_lyrics.decides",
+    "Turn this on to save the lyrics in a song as an .lrc or .txt file, or to fill "
+    "an empty lyrics tag from such a file.",
+    "Settings, local lyrics explanation. Keep .lrc and .txt unchanged.",
+)
+LOCAL_LYRICS_SETTING = Message(
+    "local_lyrics.setting",
+    "Copy lyrics between a song and a file beside it",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_TIP = Message(
+    "local_lyrics.tip",
+    "Compare lyrics in a song and a file without going online.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_PICK = Message(
+    "local_lyrics.pick",
+    "Select one song to compare lyrics.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_INTRO = Message(
+    "local_lyrics.intro",
+    "Use the lyrics in the song or choose its .lrc or .txt file. Later changes stay separate.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_OFF = Message(
+    "local_lyrics.off",
+    "Turn on Local lyrics in Settings to copy lyrics. You can still undo an export.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_FROM_SONG = Message(
+    "local_lyrics.from_song",
+    "From the song to a file",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_FROM_FILE = Message(
+    "local_lyrics.from_file",
+    "From a file into the song…",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_CHOOSE = Message(
+    "local_lyrics.choose",
+    "Choose a version to copy",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_FILE_TYPE = Message(
+    "local_lyrics.file_type",
+    "Lyrics files (*.lrc *.txt)",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_TAG = Message(
+    "local_lyrics.tag",
+    "Lyrics in the song",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_FILE = Message(
+    "local_lyrics.file",
+    "Lyrics file",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_EMPTY = Message(
+    "local_lyrics.empty",
+    "The lyrics tag is empty.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_NEW = Message(
+    "local_lyrics.new",
+    "A new file will contain the words shown here.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_EXISTING = Message(
+    "local_lyrics.existing",
+    "The existing file stays as it is.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_CHECKING = Message(
+    "local_lyrics.checking",
+    "Checking the song and file…",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_WAIT = Message(
+    "local_lyrics.wait",
+    "Verifying the backup and the copy…",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_READY = Message(
+    "local_lyrics.ready",
+    "Check the words and the file name before you copy.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_COPY = Message(
+    "local_lyrics.copy",
+    "Copy lyrics…",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_SAVE = Message(
+    "local_lyrics.save",
+    "Create lyrics file",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_WRITE = Message(
+    "local_lyrics.write",
+    "Fill empty lyrics tag",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_EXPORT = Message(
+    "local_lyrics.export",
+    "Create a UTF-8 file beside this song. The song stays as it is.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_IMPORT = Message(
+    "local_lyrics.import",
+    "Copy the words from this file into the song. The lyrics file stays as it is.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_BACKUP = Message(
+    "local_lyrics.backup",
+    "BeatNeat verifies a backup before saving. Undo restores the original song.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_VERIFY = Message(
+    "local_lyrics.verify",
+    "BeatNeat verifies a backup before saving. Undo removes only the unchanged file it created.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_SEPARATE = Message(
+    "local_lyrics.separate",
+    "Later edits to one copy leave the other alone.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_SAVED = Message(
+    "local_lyrics.saved",
+    "Lyrics copied and verified.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_UNDO = Message(
+    "local_lyrics.undo",
+    "Undo copy…",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_RECEIPT = Message(
+    "local_lyrics.receipt",
+    "Copy to undo",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_REMOVE = Message(
+    "local_lyrics.remove",
+    "Remove the exported lyrics file",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_RESTORE = Message(
+    "local_lyrics.restore",
+    "Restore the original song",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_UNDO_NOTE = Message(
+    "local_lyrics.undo_note",
+    "BeatNeat checks the file and its backup first. A file that changed stays in place.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_UNDONE = Message(
+    "local_lyrics.undone",
+    "Copy undone.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
+)
+LOCAL_LYRICS_FAILED = Message(
+    "local_lyrics.failed",
+    "Could not verify this copy. Check the song and try again.",
+    "Library, copy lyrics between song and file. Keep .lrc, .txt and UTF-8 unchanged.",
 )

@@ -248,8 +248,8 @@ def accessible(
     return all(_answers(root, deadline, again) for root in dict.fromkeys([*roots, *folders]))
 
 
-def drives_answer(*documents: object, again: bool = False) -> bool:
-    """Whether every drive that a journal entry names answers.
+def drives_answer(*documents: object, folders: Iterable[Path] = (), again: bool = False) -> bool:
+    """Whether every drive a journal entry names and each required folder answer.
 
     For the changes without a waiting list of their own (removals, conversions, companion files,
     NFO files and artist images). Their recovery leaves an entry open while a drive is away.
@@ -273,7 +273,7 @@ def drives_answer(*documents: object, again: bool = False) -> bool:
                 found.setdefault(value, Path(value))
 
     walk(documents)
-    return accessible(found.values(), again=again)
+    return accessible(found.values(), folders=folders, again=again)
 
 
 def defer(

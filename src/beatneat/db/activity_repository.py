@@ -116,6 +116,7 @@ class FileWriteFacts:
     title: str | None
     artist: str | None
     album: str | None
+    letter_repair: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -689,11 +690,12 @@ def _fact_columns(model: Any, manifest: Any) -> tuple[Any, ...]:
         func.json_extract(manifest, "$.managed_values.title"),
         func.json_extract(manifest, "$.managed_values.artist"),
         func.json_extract(manifest, "$.managed_values.album"),
+        func.json_extract(manifest, "$.managed_values.letter_run_id"),
     )
 
 
 def _fact(row: Any) -> FileWriteFacts:
-    operation_id, source, target, decision, title, artist, album = row
+    operation_id, source, target, decision, title, artist, album, letter_run = row
     return FileWriteFacts(
         operation_id=str(operation_id),
         source=_text(source),
@@ -702,6 +704,7 @@ def _fact(row: Any) -> FileWriteFacts:
         title=_text(title),
         artist=_text(artist),
         album=_text(album),
+        letter_repair=bool(letter_run),
     )
 
 
@@ -788,6 +791,7 @@ def _fact_from_payload(operation_id: str, document: Any) -> FileWriteFacts | Non
             title=_text(written.get("title")),
             artist=_text(written.get("artist")),
             album=_text(written.get("album")),
+            letter_repair=bool(written.get("letter_run_id")),
         )
     except ValueError:
         return _parsed_fact(operation_id, document)
@@ -813,6 +817,7 @@ def _parsed_fact(operation_id: str, document: Any) -> FileWriteFacts | None:
         title=_text(written.get("title")),
         artist=_text(written.get("artist")),
         album=_text(written.get("album")),
+        letter_repair=bool(written.get("letter_run_id")),
     )
 
 

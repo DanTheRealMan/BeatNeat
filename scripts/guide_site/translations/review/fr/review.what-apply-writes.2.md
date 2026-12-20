@@ -15,6 +15,39 @@
   aperçu indique le changement de pochette. La transaction vérifiée pour l’illustration suit
   automatiquement celle des métadonnées.
 
+**Titres des disques.** Le disque 2 d’un coffret peut s’appeler *Night takes*. Pour enregistrer
+ce nom, ouvrez **Paramètres > Albums and releases (Albums et éditions) > Editions and dates
+(Éditions et dates) > Advanced (Avancé) > Titres des disques**. Activez **Compléter les titres
+de disque manquants**. Cette option est désactivée par défaut.
+
+La commande Appliquer complète un titre de disque vide uniquement pour une édition comportant
+plusieurs disques. L’album, l’enregistrement, le disque et la piste doivent correspondre à
+la liste complète des pistes MusicBrainz enregistrée pour l’édition approuvée. Si vous
+renommez l’album pour créer votre propre compilation, le titre du disque reste vide. Le nouveau titre
+s’affiche avant l’écriture. Si vous appliquez les modifications immédiatement, un titre de
+disque ignoré ne déclenche aucune question supplémentaire. Activité montre le titre ajouté
+si les valeurs d’origine des balises ont été enregistrées.
+
+Si la liste est incomplète, le champ reste vide. Relancez la recherche sur le morceau. Si la
+page enregistrée pour le premier choix date d’avant la prise en charge des titres de disque,
+BeatNeat peut redemander cette seule page quand vous lancez la recherche sur un ou plusieurs
+morceaux. Si la réponse ne contient plus cette édition, BeatNeat conserve la liste des
+pistes enregistrée. La recherche automatique et Full Auto ignorent cette étape.
+Appliquer utilise les données enregistrées.
+Full Auto peut ajouter ce titre lors de l’écriture d’autres balises. Si seul le titre de
+disque manque, Full Auto n’écrit rien et ne déplace pas le fichier.
+
+Avec cette option, changer d’album ou de disque peut effacer le titre du disque précédent,
+même si vous l’avez saisi. La vérification affiche le nouveau titre ou **Supprimé** si aucun
+titre n’est confirmé. Conservez l’album et le disque pour garder le titre. Il est aussi
+conservé si seule l’orthographe change ou pour le même disque de la même édition. Les titres
+contradictoires et les anciennes balises, dont les balises APEv2 des MP3, restent intacts.
+
+Cette option fonctionne avec MP3 et MP2 (ID3v2.3 ou
+ID3v2.4), FLAC, Ogg Vorbis, Opus, Monkey's Audio, M4A et MP4. Si le MP3 n’a pas de balise
+ID3v2, Appliquer peut en créer une comme d’habitude. L’aperçu indique si votre réglage de
+sauvegarde permet d’annuler les changements.
+
 **Après l’application des modifications.** Vérification conserve la position de défilement et
 sélectionne la prochaine ligne restante selon l’ordre qui précédait l’application. L’approbation,
 l’actualisation des lignes triées et des détails puis le passage à la suite s’affichent en une
@@ -92,3 +125,43 @@ champ, BeatNeat la conserve. Ces règles valent aussi pour la ligne de commande,
   la décision et le manifeste reste tout aussi stricte.
 - Pour les lignes qui indiquent encore **Récupération requise**, consultez
   [Activité, annulation et récupération](activity-undo-and-recovery.md).
+
+**Compléter les noms de tri manquants.** Un lecteur peut classer The Alders à la lettre A
+tout en affichant The Alders. Activez **Paramètres > Tags et noms > Noms des artistes >
+Avancé > Compléter les noms de tri manquants** pour l’application des changements, même
+par lots, et pour le traitement automatique complet. Cette option est désactivée au départ.
+La vérification distingue le **Nom de tri de l’artiste** du **Nom de tri de l’artiste de
+l’album**. Chacun peut par exemple devenir « Alders, The ».
+Le motif de chaque omission apparaît aussi en mode album.
+
+Avec cette option, un changement d’artiste peut effacer son ancien nom de tri, même si
+vous l’avez saisi. La vérification affiche le nouveau nom ou **Supprimé** sans remplacement
+confirmé. Conservez l’artiste pour garder ce nom de tri. Il est aussi conservé si seule
+l’orthographe change, si l’identifiant reste le même ou si le nom de tri contient déjà
+les mots du nouveau nom. Si seul un invité est ajouté ou retiré, le nom de tri reste le
+même. Si le champ de l’artiste était vide, seul un nom de tri confirmé peut remplacer
+l’ancien. Les anciennes balises et les noms contradictoires restent intacts.
+Le nettoyage de l’album peut effacer l’ancien nom de tri « Various Artists ». Le traitement
+automatique complet ne modifie ces noms qu’en écrivant d’autres tags. La
+[commande de remplissage](scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+figure aussi dans le menu contextuel de votre sélection dans la Bibliothèque. Elle
+complète uniquement les champs vides. Vous pouvez mettre l’écriture en pause et la reprendre.
+
+Si vous supprimez ou remplacez un nom de tri ou un titre de disque avec Appliquer, vous
+pouvez annuler ce changement. BeatNeat garde l’original même avec **Historique de la base de
+données uniquement**. Vos réglages de sauvegarde habituels s’appliquent aux champs vides.
+
+Pour chaque champ vide, un seul identifiant d’artiste, un seul crédit et un seul nom de tri
+doivent correspondre dans les recherches enregistrées pour la parution MusicBrainz approuvée.
+Le champ reste vide si plusieurs artistes sont crédités ou si le nom diffère du nom
+principal de l’artiste. Les différences de casse, de ponctuation et d’accent sont admises.
+Pour actualiser les anciens résultats, lancez l’identification ou la recherche approfondie
+sur un ou plusieurs morceaux. Seul l’enregistrement de la première proposition est consulté
+à nouveau pour compléter les informations sur l’artiste. Si MusicBrainz est indisponible,
+BeatNeat utilise la page enregistrée et explique pourquoi le nom de tri manque.
+Le traitement automatique, le traitement automatique complet et l’application des changements
+ne lancent pas cette requête supplémentaire. MP3, MP2, M4A,
+MP4, FLAC, Ogg Vorbis et Opus acceptent ces champs. Les autres formats ne sont pas pris en
+charge. La vérification demande confirmation même si l’application immédiate est activée.
+Gardez les sauvegardes complètes pour pouvoir annuler. L’historique de la base de données
+ne suffit pas à rétablir un morceau.

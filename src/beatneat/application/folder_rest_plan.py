@@ -518,6 +518,33 @@ class LastSong:
     staying_files: tuple[StayingFiles, ...] = ()
 
 
+def exported_text_staying(
+    manifests: Sequence[MutationManifest],
+    factory: SessionFactory,
+    *,
+    moving: Sequence[FolderRest] = (),
+    staying: Sequence[StayingFiles] = (),
+) -> tuple[StayingFiles, ...]:
+    """Only describe the file. The reviewed Apply and album document plan stay unchanged."""
+    from beatneat.db.lyric_exports import LyricExportStore
+
+    paths = [
+        song.source.path.with_suffix(".txt")
+        for song in manifests
+        if song.source.path.with_suffix(".txt") != song.target_path.with_suffix(".txt")
+    ]
+    store = LyricExportStore(factory)
+    if not paths or not store.any_active():
+        return ()
+    covered = {folder.source / file.name for folder in moving for file in folder.files}
+    covered.update(folder.folder / name for folder in staying for name in folder.names)
+    return tuple(
+        StayingFiles(path.parent, (path.name,), "Apply leaves the exported lyrics here.")
+        for path in paths
+        if path not in covered and store.named(path) and path.is_file()
+    )
+
+
 def bind_last_song(
     manifest: MutationManifest,
     factory: SessionFactory,
@@ -533,7 +560,7 @@ def bind_last_song(
     empty folder needs no list."""
 
     if not settings.move_folder_rest or manifest.source.path.parent == manifest.target_path.parent:
-        return LastSong(manifest)
+        return LastSong(manifest, staying_files=exported_text_staying((manifest,), factory))
     songs = (*earlier, manifest)
     rests = plan_folder_rests(
         songs,
@@ -547,8 +574,10 @@ def bind_last_song(
     if plan is None or (
         confirmed is not None and plan.ref.file_count and plan.ref not in confirmed
     ):
-        return LastSong(manifest, staying_files=rests.staying)
-    return LastSong(bind_folder_rest(manifest, plan.ref), plan.folders, rests.staying)
+        notes = exported_text_staying(songs, factory, staying=rests.staying)
+        return LastSong(manifest, staying_files=(*rests.staying, *notes))
+    notes = exported_text_staying(songs, factory, moving=plan.folders, staying=rests.staying)
+    return LastSong(bind_folder_rest(manifest, plan.ref), plan.folders, (*rests.staying, *notes))
 
 
 def songs_of_whole_folders(songs: Sequence[Path]) -> frozenset[Path]:
@@ -818,6 +847,7 @@ __all__ = [
     "bind_last_song",
     "confirmed_rests",
     "cue_sheet_notes",
+    "exported_text_staying",
     "is_system_name",
     "listed",
     "path_key",

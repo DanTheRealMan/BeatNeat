@@ -27,6 +27,7 @@ from beatneat.application.settings_profile import (
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
     V0910_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
+    V0940_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -43,7 +44,7 @@ _CHANGED = {
 
 
 def test_v103_joins_every_topic_and_exports_them() -> None:
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v110"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v111"
     assert {
         "library_recent_changes_days",
         "library_recent_changes_include_outside",
@@ -119,6 +120,7 @@ def _v102_document(settings: UserSettings) -> dict[str, object]:
         | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
         | V0910_PROFILE_FIELDS
         | V0920_PROFILE_FIELDS
+        | V0940_PROFILE_FIELDS
     ):
         values.pop(field)
     return document

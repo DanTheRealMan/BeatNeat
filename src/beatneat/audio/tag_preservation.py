@@ -71,6 +71,7 @@ from beatneat.audio.classical_tags import COMMENT_FIELDS as CLASSICAL_COMMENT_FI
 from beatneat.audio.classical_tags import ID3_FIELDS as CLASSICAL_ID3_FIELDS
 from beatneat.audio.classical_tags import MP4_FIELDS as CLASSICAL_MP4_FIELDS
 from beatneat.audio.credit_values import PRODUCER_ROLE, is_role
+from beatneat.audio.disc_titles import DISC_TITLE_FIELDS, disc_title_field
 from beatneat.audio.id3_writer import ExactValueError, ID3WriteError
 from beatneat.domain import album_frames, user_frames
 from beatneat.domain.lyrics import ID3_LYRICS_KEY, MP4_LYRICS_KEY, VORBIS_LYRICS_KEY
@@ -174,6 +175,8 @@ class WriteScope:
     def manages(self, item: TagItem, *, tag_system: str = "") -> bool:
         if f"key:{item.key}" in self.fields:
             return True  # one frame a repair writes back exactly (0.7.54)
+        if self.fields >= DISC_TITLE_FIELDS and disc_title_field(item.key) in DISC_TITLE_FIELDS:
+            return True  # Only a planned disc-title write can also manage a lowercase comment.
         if item.field is None:
             if self.kind != "tag_editor":
                 return False
@@ -302,8 +305,36 @@ def metadata_scope(
     if getattr(values, "lyrics", None) is not None:
         return WriteScope(frozenset({LYRICS}), LYRICS)
     fields = set(CORE_FIELDS)
+    if (disc_title := getattr(values, "disc_title", None)) is not None and disc_title.changes:
+        from beatneat.domain.album_title import album_title_key
+
+        if disc_title.previous is not None and (
+            current is None
+            or (
+                current.disc_number == values.disc_number
+                and album_title_key(current.album) == album_title_key(values.album)
+            )
+        ):
+            raise ID3WriteError("A disc title cannot be removed from an unchanged disc.")
+        fields.update(DISC_TITLE_FIELDS)
     if getattr(values, "classical_tags", None) is not None:
         fields.update(CLASSICAL_COMMENT_FIELDS.values())
+    if (sorts := getattr(values, "planned_sorts", None)) is not None:
+        fields.update(sorts.fields())
+    if (plan := getattr(values, "sort_names", None)) is not None and plan.previous:
+        from beatneat.domain.sort_names import sort_belongs_to_old_artist
+
+        for role, old, new in (
+            ("artist_sort", "; ".join(current.artists) if current else None, values.artist),
+            ("album_artist_sort", current.album_artist if current else None, values.album_artist),
+        ):
+            previous = getattr(plan.previous, role)
+            if current is not None and not old and new and getattr(plan.values, role, None):
+                # A sort without a credit can only give way to a proven replacement.
+                continue
+            if previous and not sort_belongs_to_old_artist(old, new, previous, (), ()):
+                raise ID3WriteError("A sort name cannot be removed from an unchanged artist.")
+        fields.update(plan.previous.fields())
     for name in ("composer", "producer", "publisher"):
         wanted = getattr(values, name, None)
         if wanted is not None and (current is None or getattr(current, name, None) != wanted):
@@ -355,6 +386,10 @@ def cover_scope() -> WriteScope:
     return WriteScope(frozenset({COVER}), "cover")
 
 
+class LyricsPresentError(ID3WriteError):
+    """An existing lyric field, including an unreadable one, rules out a copy."""
+
+
 def require_empty_lyrics(snapshot: TagSnapshot) -> None:
     """Refuse occupied lyric slots, including alternate and unreadable lyrics tags."""
 
@@ -364,7 +399,7 @@ def require_empty_lyrics(snapshot: TagSnapshot) -> None:
         _is_lyrics_item(item) and _has_lyrics_content(json.loads(item.value))
         for item in snapshot.items
     ) or any(_is_lyrics_item(item) for item in snapshot.unreadable):
-        raise ID3WriteError("The file's tags already contain lyrics.")
+        raise LyricsPresentError("The file's tags already contain lyrics.")
 
 
 def _is_lyrics_item(item: TagItem) -> bool:
@@ -692,6 +727,7 @@ _ID3_FIELDS: Final[dict[str, str]] = {
     "TCOM": "composer",
     "TPUB": "publisher",
     **CLASSICAL_ID3_FIELDS,
+    "TSOP": "artist_sort",
 }
 _APIC_MIME_ALIASES: Final = {"PNG": "image/png", "JPG": "image/jpeg"}
 _ID3_FRAME_ID = re.compile(rb"[A-Z0-9]{4}")
@@ -1088,6 +1124,7 @@ _VORBIS_FIELDS: Final[dict[str, str]] = {
     "COVERART": COVER,
     "COVERARTMIME": COVER,
     **CLASSICAL_COMMENT_FIELDS,
+    "ARTISTSORT": "artist_sort",
 }
 
 
@@ -1234,6 +1271,7 @@ _MP4_FIELDS: Final[dict[str, str]] = {
     "----:com.apple.iTunes:PUBLISHER": "publisher",
     "covr": COVER,
     **CLASSICAL_MP4_FIELDS,
+    "soar": "artist_sort",
 }
 
 
@@ -1619,6 +1657,10 @@ class PreservationCheck:
     def __post_init__(self) -> None:
         if self.scope.kind == LYRICS:
             require_empty_lyrics(self.before)
+        elif self.scope.kind == "release_fill":
+            from beatneat.audio.release_fill import require_empty_fill_fields
+
+            require_empty_fill_fields(self.suffix, self.scope, self.before)
 
     @classmethod
     def start(

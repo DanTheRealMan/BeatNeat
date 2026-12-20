@@ -28,12 +28,19 @@ def _large(path: Path, megabytes: int) -> tuple[str, int, int]:
     return str(path), facts.st_size, facts.st_mtime_ns
 
 
-def _seconds_to_stop(items: list[tuple[str, int, int]], processes: int, after: float) -> float:
+def _seconds_to_stop(
+    items: list[tuple[str, int, int]],
+    processes: int,
+    after: float = 0,
+    *,
+    reading: threading.Event | None = None,
+) -> float:
     cancel = threading.Event()
     asked: list[float] = []
 
     def press() -> None:
-        asked.append(time.monotonic())
+        if reading is None or reading.wait(timeout=10):
+            asked.append(time.monotonic())
         cancel.set()
 
     timer = threading.Timer(after, press)
@@ -43,7 +50,11 @@ def _seconds_to_stop(items: list[tuple[str, int, int]], processes: int, after: f
     )
     ended = time.monotonic()
     timer.cancel()
-    assert asked, f"the walk ended before Cancel was pressed: {len(outcomes)} files"
+    assert asked, (
+        "the first read did not start within ten seconds"
+        if reading is not None
+        else f"the walk ended before Cancel was pressed: {len(outcomes)} files"
+    )
     assert len(outcomes) < len(items)
     return ended - asked[0]
 
@@ -67,15 +78,18 @@ def test_a_slow_share_is_seen_at_once_and_continue_waits_responsively(
     items = [_large(tmp_path / f"{number}.mp3", 2) for number in range(2)]
     real = decode_verify_runs.check_stream_detached
     running: list[str] = []
+    reading = threading.Event()
 
     def slow(path: str, size: int, mtime: int) -> object:
         running.append(path)
+        reading.set()
         time.sleep(4)  # one read of a share that answers after four seconds
         return real(path, size, mtime)
 
     monkeypatch.setattr(decode_verify_runs, "check_stream_detached", slow)
-    first = _seconds_to_stop(items, 1, after=0.3)
-    again = _seconds_to_stop(items, 1, after=0.3)  # Continue, then Cancel while the first holds
+    first = _seconds_to_stop(items, 1, reading=reading)
+    # Continue must wait for the first read, so there is no second read to signal.
+    again = _seconds_to_stop(items, 1, after=0.3)
     print(f"stopped after {first:.2f} s, and after {again:.2f} s beside the held walk")
     assert first < 1 and again < 1
     assert len(running) == 1

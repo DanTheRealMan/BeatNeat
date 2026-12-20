@@ -465,7 +465,8 @@ _RULES: Final = Template(
         font-family: $family_mono;
         font-size: $font_mono;
     }
-    QFrame#writeConfirmationPanel QLabel#writeConfirmationProblems {
+    QFrame#writeConfirmationPanel QLabel#writeConfirmationProblems,
+    QLabel#releaseFillWarning {
         color: $text;
         background: $danger_bg;
         border: 1px solid $danger;
@@ -625,13 +626,13 @@ _RULES: Final = Template(
         border-bottom: 1px solid $line;
         padding: 4px 6px;
     }
-    QToolButton#writeConfirmationStepsToggle {
+    QToolButton#writeConfirmationStepsToggle, QToolButton#writeConfirmationMoreToggle {
         color: $accent;
         background: transparent;
         border: 0;
         padding: 2px 0;
     }
-    QToolButton#writeConfirmationStepsToggle:focus {
+    QToolButton#writeConfirmationStepsToggle:focus, QToolButton#writeConfirmationMoreToggle:focus {
         border: 2px solid $focus;
         padding: 0 0;
     }

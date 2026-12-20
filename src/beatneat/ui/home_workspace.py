@@ -77,6 +77,7 @@ from beatneat.ui.home_running import (
     RunningPanel,
     local_view,
     other_view,
+    run_label,
     server_view,
 )
 from beatneat.ui.layout_items import layout_entries, measured
@@ -1600,7 +1601,7 @@ class HomeWorkspace(QWidget):
 
                 if confirm_cancel(
                     self.window(),
-                    card.name or "The job",
+                    run_label(card.name or "The job"),
                     done=card.done or 0,
                     total=card.total,
                     unit=card.unit or "items",

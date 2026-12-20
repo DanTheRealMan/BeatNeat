@@ -135,6 +135,49 @@ operation runs with one confirmation and one Undo:
 The confirmation lasts as long as `operation_run_retention_days` keeps the preview run.
 
 <a id="artist-names-0746"></a>
+## Fill missing disc titles and sort names
+
+For finished songs, enable `fill_missing_disc_titles`, `fill_missing_sort_names` or both.
+Each starts off. The Tag editor setting and its selection limit are independent.
+
+Use `library.tags.release.preview` with `{"whole_library":true}` or send `tracks` with the
+exact Library IDs and paths as in a large tag edit. The dedicated HTTP route is
+`POST /v1/library/tags/release/preview` and the MCP tool is `library_tags_release_preview`.
+From the terminal, save the chosen scope in `scope.json` and run
+`uv run beatneat automation call library.tags.release.preview --input-file scope.json`.
+
+Follow the run with `operations.runs.get`. The preview uses saved research from the last
+applied approval for the album. It only proposes additions to empty fields. Check
+`needs_research_count`, `fields_changed` and `backup_note`. Use `library.tags.batch.items`
+to inspect each page of changes, songs left out and unchanged songs. Use the `preview_id` as
+the paging ID if there are no changes. Rows include the song path, reasons and any field notes.
+
+Show the backup choice and obtain confirmation before sending the preview's `confirmation_id`
+to `library.tags.batch.apply`. Both runs support Stop and Continue. After an interruption,
+follow the new run returned by `operations.runs.resume`. It keeps the original selection
+and confirmation. For an interrupted Fill, `operations.runs.list` and `operations.runs.get`
+include committed songs even if the last progress update was earlier. This count grants
+no permission to repeat a write. A later change to a song or its approval leaves that song out.
+To read all such songs, page through
+`library.tags.batch.items` using the result's `report_id` as `confirmation_id` and
+`"kind":"left_out"`. With full backups, one `library.tags.undo` call using the
+returned `operation_id` restores available originals. Before Undo, explain that restoring a
+song clears any Review approvals given after Fill. A changed or held song or an unavailable backup
+appears in `left_out`. Submit the Undo through `operations.runs.submit` to follow progress and
+cancel between transactions. A later Undo skips `already_undone` receipts. Each Tag editor
+transaction stays atomic even when one missing original prevents its entire group from returning.
+
+If a file or byte limit ends a preview early, show `limit_note` and link to `limit_setting`.
+Only the proposed songs are covered by the confirmation. After Apply, page through the
+`deferred_count` remaining songs with `deferred_id` as the paging ID and `"kind":"left_out"`.
+Use their inventory IDs and paths for a fresh preview. A deferred list grants no write.
+Database history only reserves space for the largest temporary original and offers no Undo.
+A storage pause includes `written` and `message`. Resolve the issue before resuming the same run.
+A space refusal before the first claim keeps the confirmation available. Continue checks the
+remaining space and tries a small temporary write in the recovery folder before spending the
+next approval. A read-only, open or newly saved song goes into `left_out` once its transaction
+has safely stopped. An unsettled transaction pauses the run for recovery.
+
 ## Artist names
 
 Many artists are listed several times with different spellings, and the library should name each
