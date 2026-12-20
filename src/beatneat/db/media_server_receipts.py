@@ -961,7 +961,8 @@ def _duplicate_recovery_changes(
         return ((source, "deleted"),) if _removal_destination(events, source) else ()
 
     details = head.payload.get("details")
-    if started.payload.get("details") is not None or not isinstance(details, dict):
+    # Since 0.9.2 the first entry names the same removal, so that a stop can be settled.
+    if started.payload.get("details") not in (None, details) or not isinstance(details, dict):
         return ()
     parent = details.get("parent_operation_id")
     if (

@@ -11,6 +11,11 @@ from uuid import uuid4
 from beatneat.application import recovery_availability as availability
 from beatneat.application.batch_settlement import settle_stopped_batch
 from beatneat.application.bulk_metadata_mutation import BulkMetadataMutationExecutor
+from beatneat.application.bulk_undo_recovery import (
+    require_restored,
+    resume_file,
+    returning_album,
+)
 from beatneat.application.companion_creation import CompanionCreationService
 from beatneat.application.file_recovery import (
     _recheck_required,
@@ -28,6 +33,7 @@ from beatneat.application.mutation_plan import deserialize_mutation_manifest
 from beatneat.db.bulk_file_transaction_repository import (
     BulkFileTransactionEvent,
     BulkFileTransactionEventStore,
+    restored_members,
 )
 from beatneat.db.file_transaction_repository import (
     FileTransactionEvent,
@@ -38,6 +44,7 @@ from beatneat.db.pending_file_recovery import pending_recoveries
 from beatneat.db.recovery_resolution_fields import is_closed
 
 _COMMITTED = frozenset({"COMMITTED", "RECOVERED_COMMITTED"})
+_PROJECTING = frozenset({"FILESYSTEM_COMMITTED", "PROJECTION_INTENT", "PROJECTION_UPDATED"})
 _NOT_PROMOTED = frozenset({"ABORTED", "ROLLED_BACK", "RECOVERED_NOT_PROMOTED"})
 settling_group: ContextVar[str | None] = ContextVar("settling_group", default=None)
 
@@ -96,6 +103,10 @@ def _restores(head: BulkFileTransactionEvent) -> tuple[str, ...]:
     return ()
 
 
+class _InvalidUndoPlan(ValueError):
+    """The journal proves the group cannot authorize this restore."""
+
+
 def _current_restore(
     files: FileTransactionEventStore, recorded: str, member: str
 ) -> tuple[str, tuple[FileTransactionEvent, ...]]:
@@ -110,7 +121,7 @@ def _current_restore(
     if events and (
         events[-1].transaction_kind != "file_undo" or events[-1].parent_operation_id != member
     ):
-        raise ValueError("A group restore belongs to a different file.")
+        raise _InvalidUndoPlan("A group restore belongs to a different file.")
     if events and events[-1].event_type not in _NOT_PROMOTED:
         return recorded, events
     later = next(
@@ -148,7 +159,10 @@ def _member_paths(
 
 
 def bulk_paths(
-    head: BulkFileTransactionEvent, files: FileTransactionEventStore
+    head: BulkFileTransactionEvent,
+    files: FileTransactionEventStore,
+    *,
+    unfinished_only: bool = False,
 ) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     """Rebuild the protected names without touching any file or starting a group."""
     members = _operation_ids(head.payload, "member_operation_ids")
@@ -162,7 +176,20 @@ def bulk_paths(
         raise ValueError("Invalid group membership.")
     names: list[Path] = []
     folders: list[Path] = []
+    done = set()
+    if unfinished_only and head.transaction_kind == "bulk_file_undo":
+        done = {
+            row.payload.get("undo_operation_id")
+            for row in BulkFileTransactionEventStore(files.session_factory).load_transaction(
+                head.operation_id
+            )
+            if row.event_type == "MEMBER_UNDONE"
+        }
     for index, member in enumerate(members):
+        if done and index < len(restores):
+            operation, events = _current_restore(files, restores[index], member)
+            if operation in done and events and events[-1].event_type in _COMMITTED:
+                continue
         found = _member_paths(files, member, manifests[index])
         if found is None:
             continue
@@ -206,7 +233,7 @@ def settle_open_bulk(
     try:
         keys = ("manifest_ids", "member_operation_ids", "undo_operation_ids")
         if any(history[0].payload.get(key) != head.payload.get(key) for key in keys):
-            raise ValueError("Group members changed after the intent.")
+            raise _InvalidUndoPlan("Group members changed after the intent.")
         restores = _restores(head)
         if head.event_type in {"COMPENSATION_INTENT", "MEMBER_ROLLED_BACK"}:
             plan = next(row for row in history if row.event_type == "COMPENSATION_INTENT")
@@ -217,14 +244,14 @@ def settle_open_bulk(
                 raise ValueError("Group compensation changed after the intent.")
         if head.transaction_kind == "bulk_file_undo":
             if not head.parent_operation_id:
-                raise ValueError("Missing Bulk Apply parent.")
+                raise _InvalidUndoPlan("Missing Bulk Apply parent.")
             parent = groups.load_transaction(head.parent_operation_id)
             if not parent or any(
                 row.payload.get(key) != head.payload.get(key)
                 for row in (parent[0], parent[-1])
                 for key in ("plan_id", "manifest_ids", "member_operation_ids")
             ):
-                raise ValueError("The Bulk Undo members do not match their parent.")
+                raise _InvalidUndoPlan("The Bulk Undo members do not match their parent.")
         paths, folders = bulk_paths(head, files)
         if not availability.accessible(paths, folders=folders):
             raise availability.RecoveryUnavailable
@@ -237,12 +264,17 @@ def settle_open_bulk(
             ),
         }
         for item in pending_recoveries(files.session_factory):
+            if head.transaction_kind == "bulk_file_undo" and item.operation_id not in applied:
+                # An earlier start may already have deferred a member. Its Undo
+                # is now resumed by the group under the original plan.
+                continue
             if item.family == "file" and item.operation_id in members:
                 from beatneat.application.pending_file_recovery import _settle
 
                 if not retry or _settle(files.session_factory, item, None) == "waiting":
                     raise availability.RecoveryUnavailable
-        for op in members:
+        # The Undo loop checks each file before updating the Library.
+        for op in members if head.transaction_kind == "bulk_file_apply" else ():
             show = retry
             events = files.load_transaction(op)
             if (
@@ -268,7 +300,13 @@ def settle_open_bulk(
         try:
             if head.transaction_kind == "bulk_file_apply":
                 return _recover_apply(head, groups, files, project)
-            return _recover_undo(head, groups, files, project)
+            result = _recover_undo(head, groups, files, project)
+            if result == "recovery_required":
+                current = groups.load_transaction(head.operation_id)[-1]
+                availability.defer(
+                    groups.session_factory, "bulk", head.operation_id, current.sequence, paths
+                )
+            return result
         finally:
             settling_group.reset(token)
     except Exception as error:
@@ -281,6 +319,10 @@ def settle_open_bulk(
                 groups.session_factory, "bulk", head.operation_id, current.sequence, paths
             )
             return "waiting"
+        # A read can fail even before we know which paths to check. Only a
+        # contradictory journal justifies permanently stopping the whole Undo.
+        if head.transaction_kind == "bulk_file_undo" and not isinstance(error, _InvalidUndoPlan):
+            return "recovery_required"
         _mark_required(head, groups)
         return "recovery_required"
 
@@ -306,8 +348,9 @@ def _settle_stopped_batches(
             continue
         try:
             if head.transaction_kind == "bulk_file_undo":
-                # Closed failures never authorize new restores. Both the repository and
-                # SQLite require all original Undo ids committed against their own parents.
+                # Closed failures never authorize new restores. The repository and
+                # SQLite check the committed restores against their Apply parents.
+                _verify_restores(head, file_event_store)
                 event_store.append(
                     operation_id=head.operation_id,
                     transaction_kind=head.transaction_kind,
@@ -505,6 +548,13 @@ def _compensate_recovered_apply(
     )
 
 
+def _verify_restores(group: BulkFileTransactionEvent, files: FileTransactionEventStore) -> None:
+    """A committed Undo proves its own restore, even if its owner later moved the song."""
+    with files.session_factory() as session:
+        if restored_members(session, group) != group.payload["member_count"]:
+            raise ValueError("A song still needs its Undo.")
+
+
 def _recover_undo(
     latest: BulkFileTransactionEvent,
     event_store: BulkFileTransactionEventStore,
@@ -533,21 +583,63 @@ def _recover_undo(
     }
     file_executor = MetadataMutationExecutor(event_store=file_event_store)
     companions = CompanionCreationService(file_event_store.session_factory)
+    blocked = busy = False
     for index in range(len(parent.member_receipts) - 1, -1, -1):
         availability.stop_if_asked()
         member = parent.member_receipts[index]
         undo_id, undo_events = _current_restore(
             file_event_store, undo_ids[index], member.operation_id
         )
-        if undo_events:
-            if undo_events[-1].event_type not in _COMMITTED:
-                raise ValueError("A Bulk Undo member requires recovery.")
-        else:
-            undo_receipt = file_executor.undo(member, operation_id=undo_id, grouped=True)
-            project(undo_receipt.operation_id)
-        if member.manifest.managed_values.lyrics is not None:
-            companions.recover_parent(member.operation_id)
-            companions.require_parent_undone(member.operation_id)
+        # Only a verified owner in this same plan can have returned a shared image
+        # before the preceding song. An unrelated picture must still block the move.
+        owners = tuple(
+            other.manifest
+            for other in parent.member_receipts
+            if any(dep.source == member.before for dep in other.manifest.folder_departures)
+        )
+        token = returning_album.set(owners)
+        try:
+            if undo_events and undo_events[-1].event_type not in _COMMITTED | _PROJECTING:
+                with availability.checking_files():
+                    resume_file(undo_events, file_event_store, member)
+                undo_id, undo_events = _current_restore(
+                    file_event_store, undo_ids[index], member.operation_id
+                )
+            if not undo_events:
+                file_executor.undo(member, operation_id=undo_id, grouped=True)
+                undo_events = file_event_store.load_transaction(undo_id)
+            event = undo_events[-1]
+            if event.event_type not in _COMMITTED | _PROJECTING:
+                raise ValueError("Check the interrupted Undo.")
+            if undo_id in recorded and event.event_type in _COMMITTED:
+                continue
+            # Projection verifies the original and records PROJECTION_UPDATED with
+            # the Library change. From then on the song is the listener's again.
+            if event.event_type in {"FILESYSTEM_COMMITTED", "PROJECTION_INTENT"}:
+                require_restored(member, event, file_event_store)
+                if member.manifest.playlist_edits:
+                    from beatneat.application.file_recovery import _clear_playlist_stages
+
+                    _clear_playlist_stages(event, file_event_store)
+            if event.event_type in _PROJECTING:
+                project(undo_id)
+            if member.manifest.managed_values.lyrics is not None:
+                companions.recover_parent(member.operation_id)
+                companions.require_parent_undone(member.operation_id)
+        except Exception as error:
+            # One missing or locked song must not strand another. Leave the
+            # original group intent open, including the ids of any unstarted songs.
+            if not availability.accessible(
+                [member.source_path, member.target_path, member.backup_path],
+                folders=[member.manifest.library_root],
+                again=True,
+            ):
+                raise availability.RecoveryUnavailable from error
+            busy |= availability.unavailable(error)
+            blocked = True
+            continue
+        finally:
+            returning_album.reset(token)
         if undo_id in recorded:
             continue
         current = event_store.load_transaction(latest.operation_id)[-1]
@@ -559,10 +651,15 @@ def _recover_undo(
             payload={
                 **current.payload,
                 "member_index": index,
-                "member_operation_id": parent.member_receipts[index].operation_id,
+                "member_operation_id": member.operation_id,
                 "undo_operation_id": undo_id,
             },
         )
+    if busy:
+        raise availability.RecoveryUnavailable
+    if blocked:
+        return "recovery_required"
+    _verify_restores(latest, file_event_store)
     current = event_store.load_transaction(latest.operation_id)[-1]
     event_store.append(
         operation_id=latest.operation_id,

@@ -67,7 +67,9 @@ def test_a_failed_write_is_put_back_on_a_share_that_renumbers_files(tmp_path, ne
     before = _identity(source)
     backup.write_bytes(source.read_bytes())
     source.write_bytes(b"the written file")
-    assert mutation._restore_from_backup(source=source, backup=backup, before=before)
+    assert mutation._restore_from_backup(
+        source=source, backup=backup, before=before, current=_identity(source)
+    )
     assert source.read_bytes() == b"the original"
 
 
@@ -79,7 +81,9 @@ def test_an_exact_leftover_rollback_copy_does_not_stop_a_later_put_back(tmp_path
     backup.write_bytes(source.read_bytes())
     rollback_copy_path(source).write_bytes(source.read_bytes())
     source.write_bytes(b"the written file")
-    assert mutation._restore_from_backup(source=source, backup=backup, before=before)
+    assert mutation._restore_from_backup(
+        source=source, backup=backup, before=before, current=_identity(source)
+    )
     assert source.read_bytes() == b"the original"
 
 

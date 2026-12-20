@@ -41,6 +41,23 @@ def test_commands_bypass_desktop_and_database_bootstrap(monkeypatch, capsys):
     assert calls == ["start", {"port": 19091, "start_server": True}]
 
 
+def test_the_start_command_says_what_the_person_has_to_do_first(monkeypatch, capsys):
+    from beatneat import tray_runtime
+    from beatneat.application.service_control import StartWaitsError
+    from beatneat.installer.native_backup import OPEN_DESKTOP
+
+    class Control:
+        def refresh(self):
+            return View("stopped")
+
+        def perform(self, _command, _view):
+            raise StartWaitsError(OPEN_DESKTOP)
+
+    monkeypatch.setattr(tray_runtime, "control_for", lambda *_: Control())
+    assert tray_runtime.run(["start"], SimpleNamespace()) == 1
+    assert capsys.readouterr().err.strip() == OPEN_DESKTOP
+
+
 def test_local_exceptions_do_not_turn_an_ai_command_into_a_process_launcher():
     from beatneat.automation.interface_map import TRANSPORT_EXCEPTIONS
     from beatneat.cli import build_parser

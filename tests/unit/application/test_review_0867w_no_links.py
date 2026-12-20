@@ -56,7 +56,9 @@ def test_a_failed_write_is_put_back_on_a_drive_without_hard_links(tmp_path, no_h
     before = _identity(source)
     backup.write_bytes(source.read_bytes())
     source.write_bytes(b"the written file")
-    assert mutation._restore_from_backup(source=source, backup=backup, before=before)
+    assert mutation._restore_from_backup(
+        source=source, backup=backup, before=before, current=_identity(source)
+    )
     assert source.read_bytes() == b"the original"
 
 

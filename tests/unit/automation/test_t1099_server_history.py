@@ -230,7 +230,12 @@ def test_warning_adds_no_sql_even_when_both_server_mappings_match(tmp_path, oper
     source = seed.source_path
     with closing(AutomationService.open(seed.app_paths)) as service:
         service.update_settings(
-            {"backup_directory": str(seed.backup_directory), "path_update_mode": "standardized"}
+            {
+                "backup_directory": str(seed.backup_directory),
+                "path_update_mode": "standardized",
+                # Only a song that doesn't wait for a server asks what moves along with it.
+                "move_folder_rest": False,
+            }
         )
         service.approve(source, seed.candidate_id)
         _enable_full_auto(service)

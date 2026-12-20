@@ -70,15 +70,15 @@ def test_a_persistent_flush_denial_commits_the_exact_cover_instead_of_rolling_ba
     executor, provenance, authorization, store = _authorized_executor(tmp_path, source)
     _deny_flush_after_promotion(monkeypatch, source)
     restores: list[Path] = []
-    real_replace = module.os.replace
+    real_replace = module.exact_files.replace
 
-    def replace(src: str | Path, dst: str | Path) -> None:
+    def replace(src: str | Path, dst: str | Path, **proof) -> None:
         if Path(src).name.endswith(".rollback"):
             restores.append(Path(src))
             raise PermissionError(13, "The process cannot access the file", str(dst))
-        real_replace(src, dst)
+        real_replace(src, dst, **proof)
 
-    monkeypatch.setattr(module.os, "replace", replace)
+    monkeypatch.setattr(module.exact_files, "replace", replace)
 
     receipt = _apply(executor, source, provenance, authorization, tmp_path)
 

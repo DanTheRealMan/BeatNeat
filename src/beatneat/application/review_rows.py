@@ -76,7 +76,7 @@ def _position_text(number: int | None, total: int | None) -> str:
 
 
 def review_field_pairs(item: ReviewQueueItem) -> tuple[tuple[str, str | None, str | None], ...]:
-    """The effective managed tags shown by Review, with omitted values carried forward."""
+    """Carry omitted values forward. An explicit removal has no proposed value."""
     track = normalize_position(item.current_track_number, item.current_track_total)
     disc = normalize_position(item.current_disc_number, item.current_disc_total)
     positions = item.proposed_positions
@@ -108,7 +108,7 @@ def review_field_pairs(item: ReviewQueueItem) -> tuple[tuple[str, str | None, st
         ),
     )
     return tuple(
-        (name, before, before if after is None and name not in item.cleared_fields else after)
+        (name, before, None if name in item.cleared_fields else before if after is None else after)
         for name, before, after in pairs
     )
 

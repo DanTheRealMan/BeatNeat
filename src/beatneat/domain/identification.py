@@ -300,6 +300,9 @@ class ReviewQueueItem:
     evidence_confidence_json: str | None = field(
         default=None, repr=False, metadata={"serialize": False}
     )
+    # Read-time warning only. Album Review hashes serialized proposals for Apply, and
+    # a successful recording check may clear this warning between preview and execution.
+    recording_check_pending: bool = field(default=False, metadata={"serialize": False})
 
 
 @dataclass(frozen=True, slots=True)

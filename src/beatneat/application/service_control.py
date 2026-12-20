@@ -241,6 +241,10 @@ class LocalServer(Protocol):
         ...
 
 
+class StartWaitsError(OSError):
+    """The server can't start until the person has done something. The text says what."""
+
+
 class ServiceControl:
     """Used from one worker at a time. Never retry an action on an unknown outcome."""
 

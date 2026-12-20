@@ -60,49 +60,58 @@ from beatneat.db.reviewer_decision_repository import (
     normalized_musicbrainz_id,
 )
 from beatneat.domain.identification import CandidateRecord
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import set_action_blocker, waits_for
 from beatneat.ui.approve_values_dialog import ApproveValuesDialog
 from beatneat.ui.cover_only_dialog import CoverOnlyTrack, CoverPrefill, CoverSourcePicker
 from beatneat.ui.job_controls import tool_job, track_progress
+from beatneat.ui.join_status import display_status
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_widgets import PersistentTableBehavior, attach_empty_state
 from beatneat.ui.window_jobs import JobControls
+from beatneat.ui.wrapping_row import WrappingRowLayout
 
 MAXIMUM_TRACKS: Final = MAX_STANDING_BATCH
 _NOTE_LIMIT: Final = 500
 _PAGE: Final = 100
 _PATH_ROLE: Final = int(Qt.ItemDataRole.UserRole)
 
-KIND_LABELS: Final[Mapping[str, str]] = {
-    "keep": "Keep current tags",
-    "hold": "Hold",
-    "values": "My values",
-    "candidate": "Chosen release",
-    "reject": "Rejected release",
-    "cover": "Cover",
+_KIND_LABELS = {
+    "keep": words.STANDING_KEEP_TITLE,
+    "hold": words.STANDING_HOLD_TITLE,
+    "values": words.STANDING_OWN_TITLE,
+    "candidate": words.STANDING_CHOOSE_TITLE,
+    "reject": words.STANDING_REJECT_TITLE,
+    "cover": words.STANDING_COVER_TITLE,
 }
-STATUS_LABELS: Final[Mapping[str, str]] = {
-    "active": "Active",
-    "stale": "Stale",
-    "superseded": "Superseded",
-    "revoked": "Revoked",
+_STATUS_LABELS = {
+    "active": words.STANDING_ACTIVE,
+    "stale": words.STANDING_STALE,
+    "superseded": words.STANDING_SUPERSEDED,
+    "revoked": words.STANDING_REVOKED,
 }
-FIT_LABELS: Final[Mapping[str, str]] = {
-    "fits": "Fits",
-    "pending": "Pending: research is incomplete",
-    "written": "Written: the file carries it",
-    "stale": "No longer fits",
-    "inactive": "Inactive",
+_FIT_LABELS = {
+    "fits": words.STANDING_FITS,
+    "pending": words.STANDING_PENDING,
+    "written": words.STANDING_WRITTEN,
+    "stale": words.STANDING_NO_FIT,
+    "inactive": words.STANDING_INACTIVE,
 }
-STALE_REASONS: Final[Mapping[str, str]] = {
-    "audio_changed": "the audio changed: another recording or another file",
-    "tags_changed": "the tags the reviewer kept changed",
-    "written_values_changed": "the written values are gone (an Undo or a later write)",
-    "release_not_in_evidence": "research no longer offers the chosen release",
-    "research_pending": "the track's research has not finished",
-    "provider_retry_pending": "a provider retry is pending",
+_STALE_REASONS = {
+    "audio_changed": words.STANDING_AUDIO,
+    "tags_changed": words.STANDING_TAGS,
+    "written_values_changed": words.STANDING_GONE,
+    "release_not_in_evidence": words.STANDING_ABSENT,
+    "research_pending": words.STANDING_UNFINISHED,
+    "provider_retry_pending": words.STANDING_RETRY,
 }
+# Dialogs and filters also use the English source vocabulary.
+KIND_LABELS: Final[Mapping[str, str]] = {key: msg.text for key, msg in _KIND_LABELS.items()}
+STATUS_LABELS: Final[Mapping[str, str]] = {key: msg.text for key, msg in _STATUS_LABELS.items()}
+FIT_LABELS: Final[Mapping[str, str]] = {key: msg.text for key, msg in _FIT_LABELS.items()}
+STALE_REASONS: Final[Mapping[str, str]] = {key: msg.text for key, msg in _STALE_REASONS.items()}
 # What recording each kind does, in the confirmation dialog.
 KIND_EFFECTS: Final[Mapping[str, str]] = {
     "keep": (
@@ -249,26 +258,34 @@ def _short(value: object, length: int = 8) -> str:
     return text if len(text) <= length else f"{text[:length]}…"
 
 
+def _stale_reason(reason: str) -> str:
+    return _STALE_REASONS[reason]() if reason in _STALE_REASONS else reason
+
+
 def decision_title(view: Mapping[str, Any]) -> str:
     """What a decision decided, in one line ("Chosen release 87654321…", "Keep current tags")."""
 
     kind = str(view.get("kind") or "")
-    label = KIND_LABELS.get(kind, kind)
+    label = _KIND_LABELS[kind]() if kind in _KIND_LABELS else kind
     if kind in {"candidate", "reject"}:
         return f"{label} {view.get('release_id')}"
     if kind == "values":
         values = view.get("values") if isinstance(view.get("values"), Mapping) else {}
         named = ", ".join(f"{key} {value!r}" for key, value in (values or {}).items())
-        release = f" (release {view.get('release_id')})" if view.get("release_id") else ""
+        release = (
+            f" ({words.STANDING_RELEASE(code=str(view.get('release_id')))})"
+            if view.get("release_id")
+            else ""
+        )
         return f"{label}: {named}{release}" if named else f"{label}{release}"
     if kind == "cover":
         cover = view.get("cover") if isinstance(view.get("cover"), Mapping) else {}
         if not cover:
             return label
         if cover.get("keep_current"):
-            return f"{label}: keep the current cover"
+            return f"{label}: {words.STANDING_KEEP_COVER()}"
         if cover.get("image_path"):
-            return f"{label}: image file {cover.get('image_path')}"
+            return f"{label}: {words.STANDING_IMAGE(path=str(cover.get('image_path')))}"
         return f"{label}: {cover.get('image_url')} (SHA-256 {_short(cover.get('sha256'), 12)})"
     return label
 
@@ -277,19 +294,19 @@ def decision_state(view: Mapping[str, Any]) -> str:
     """Its status in words, color-independent ("Stale: research no longer offers …")."""
 
     status = str(view.get("status") or "")
-    label = STATUS_LABELS.get(status, status)
+    label = _STATUS_LABELS[status]() if status in _STATUS_LABELS else status
     if status == "stale":
         reason = str(view.get("stale_reason") or "")
-        return f"{label}: {STALE_REASONS.get(reason, reason or 'it no longer fits')}"
+        return f"{label}: {_stale_reason(reason) or words.STANDING_MISFIT()}"
     if status == "active":
-        fit = view.get("fit")
+        fit = str(view.get("fit") or "")
         if fit == "stale":
             reason = str(view.get("fit_reason") or "")
-            return f"{label}, no longer fits: {STALE_REASONS.get(reason, reason)} (Reconcile)"
-        text = FIT_LABELS.get(str(fit), "") if fit else ""
+            return words.STANDING_RECONCILE(status=label, reason=_stale_reason(reason))
+        facts = [_FIT_LABELS[fit]()] if fit in _FIT_LABELS else []
         if view.get("approved_now"):
-            text = (text + ", the current approval") if text else "the current approval"
-        return f"{label}" + (f" · {text}" if text else "")
+            facts.append(words.STANDING_APPROVED())
+        return label + (" · " + ", ".join(facts) if facts else "")
     return label
 
 
@@ -613,7 +630,7 @@ class ReviewerDecisionPanel(QFrame):
         self.setObjectName("reviewerDecisionPanel")
         # Every write is confirmed by its own dialog (the tracks, the effect, the note).
         self._record_blocker = record_blocker
-        self.setAccessibleName("Reviewer decision of the selected track")
+        self.setAccessibleName(words.STANDING_PANEL())
         self._service_factory = service_factory
         self._capture_record_service = capture_record_service or (lambda: self._service_factory)
         self._read_service: Any = None
@@ -637,69 +654,63 @@ class ReviewerDecisionPanel(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 2, 0, 4)
         layout.setSpacing(4)
-        row = QHBoxLayout()
+        row = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
         row.setSpacing(8)
-        self.title = QLabel("Reviewer decision")
+        self.title = QLabel(words.STANDING_TITLE())
         self.title.setObjectName("reviewerDecisionTitle")
-        self.title.setAccessibleName("Reviewer decision")
+        self.title.setAccessibleName(words.STANDING_TITLE())
         row.addWidget(self.title)
         if documentation_button is not None:
             row.addWidget(documentation_button())
         self.record_button = QToolButton()
         self.record_button.setObjectName("reviewerDecisionMenuButton")
-        self.record_button.setText("Record Decision")
-        self.record_button.setAccessibleName("Record a reviewer decision for the selected tracks")
-        self.record_button.setToolTip(
-            "Record a durable decision for the selected track or tracks: it survives new "
-            "research and renames and leads Full Auto. Nothing is written to the files."
-        )
+        self.record_button.setText(words.STANDING_RECORD())
+        self.record_button.setAccessibleName(words.STANDING_RECORD_NAME())
+        self.record_button.setToolTip(words.STANDING_RECORD_HINT())
         self.record_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.record_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.record_button.setProperty("menuButton", True)
         self.record_button.setMinimumSize(24, 28)
         self.menu = QMenu(self.record_button)
         self.menu.setObjectName("reviewerDecisionMenu")
-        self.menu.setTitle("Reviewer Decision")
+        self.menu.setTitle(words.STANDING_MENU())
         self.actions_by_kind: dict[str, QAction] = {}
         for kind, text, name, tip in (
             (
                 "keep",
-                "Keep Current Tags…",
+                words.STANDING_KEEP(),
                 "recordKeepDecisionAction",
-                "The current tags are right: close the Review row; Full Auto leaves the track.",
+                words.STANDING_KEEP_HINT(),
             ),
             (
                 "hold",
-                "Hold…",
+                words.STANDING_HOLD(),
                 "recordHoldDecisionAction",
-                "Never write the track automatically.",
+                words.STANDING_HOLD_HINT(),
             ),
             (
                 "reject",
-                "Reject This Release…",
+                words.STANDING_REJECT(),
                 "recordRejectDecisionAction",
-                "Never propose or approve automatically the candidate's MusicBrainz release "
-                "(one row: the chosen candidate; several: each row's proposal).",
+                words.STANDING_REJECT_HINT(),
             ),
             (
                 "candidate",
-                "Choose This Candidate's Release…",
+                words.STANDING_CHOOSE(),
                 "recordCandidateDecisionAction",
-                "This MusicBrainz release is right, also after research runs again (one row: "
-                "the chosen candidate; several: each row's proposal).",
+                words.STANDING_CHOOSE_HINT(),
             ),
             (
                 "values",
-                "My Values…",
+                words.STANDING_VALUES(),
                 "recordValuesDecisionAction",
-                "Your own values for one selected track become its approval, now and later.",
+                words.STANDING_VALUES_HINT(),
             ),
             (
                 "cover",
-                "Cover…",
+                words.STANDING_COVER(),
                 "recordCoverDecisionAction",
-                "The selected tracks' reviewed cover: keep the current one, an image file or an "
-                "image URL with its SHA-256.",
+                words.STANDING_COVER_HINT(),
             ),
         ):
             action = QAction(text, self.menu)
@@ -713,32 +724,26 @@ class ReviewerDecisionPanel(QFrame):
         self.menu.aboutToShow.connect(self._update_actions)
         self.record_button.setMenu(self.menu)
         row.addWidget(self.record_button)
-        self.revoke_button = QPushButton("Revoke…")
+        self.revoke_button = QPushButton(words.STANDING_REVOKE())
         self.revoke_button.setObjectName("revokeReviewerDecisionButton")
-        self.revoke_button.setAccessibleName("Revoke one of the selected track's decisions")
-        self.revoke_button.setToolTip(
-            "Withdraw one of this track's open decisions, with a reason. The Review row and any "
-            "approval it made stay as they are."
-        )
+        self.revoke_button.setAccessibleName(words.STANDING_REVOKE_NAME())
+        self.revoke_button.setToolTip(words.STANDING_REVOKE_HINT())
         self.revoke_button.setMinimumSize(24, 28)
         self.revoke_button.clicked.connect(self.revoke)
         row.addWidget(self.revoke_button)
-        self.show_all_button = QPushButton("All Decisions")
+        self.show_all_button = QPushButton(words.STANDING_ALL())
         self.show_all_button.setObjectName("showAllDecisionsButton")
-        self.show_all_button.setAccessibleName("Show every reviewer decision in the Decisions list")
-        self.show_all_button.setToolTip(
-            "Open Review's Decisions section: every decision, stale first, to revoke, reconcile "
-            "or open its track."
-        )
+        self.show_all_button.setAccessibleName(words.STANDING_ALL_NAME())
+        self.show_all_button.setToolTip(words.STANDING_ALL_HINT())
         self.show_all_button.setMinimumSize(24, 28)
         self.show_all_button.clicked.connect(self.show_all_requested)
         row.addWidget(self.show_all_button)
         # Left-aligned beside the title: the inspector scrolls sideways when it is narrow.
         row.addStretch(1)
         layout.addLayout(row)
-        self.status = QLabel("Select a track to see or record its decision.")
+        self.status = QLabel(words.STANDING_SELECT())
         self.status.setObjectName("reviewerDecisionStatus")
-        self.status.setAccessibleName("The selected track's reviewer decision")
+        self.status.setAccessibleName(words.STANDING_STATUS())
         self.status.setWordWrap(True)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.status)
@@ -811,9 +816,9 @@ class ReviewerDecisionPanel(QFrame):
         self._open = []
         tone: str | None = None
         if not paths:
-            text = "Select a track to see or record its decision."
+            text = words.STANDING_SELECT()
         elif error is not None:
-            text = f"Decisions could not be read: {error}"
+            text = words.STANDING_FAILED(error=error)
             tone = "danger"
         else:
             items = [] if page is None else page.get("items", [])
@@ -856,39 +861,40 @@ class ReviewerDecisionPanel(QFrame):
         tone = "accent" if stale else None
         if len(paths) == 1:
             if not self._open:
-                return "No decision: Review and Full Auto decide as usual.", None
+                return words.STANDING_NONE(), None
             lines = [
                 f"{decision_title(item)} · {decision_state(item)} · “{item.get('note')}”"
                 for item in self._open
             ]
             if stale:
-                lines.append(
-                    "A stale decision no longer decides the track; Full Auto follows Stale "
-                    "decisions (Settings > Automation). Revoke it or record a new one."
-                )
+                lines.append(words.STANDING_OBSOLETE())
             return "\n".join(lines), tone
         tracks = {str(item.get("path")) for item in self._open}
+        if not viewing_draft():
+            return (
+                f"{len(paths)} tracks selected · {len(tracks)} with an open decision"
+                + (f" · {len(stale)} stale" if stale else ""),
+                tone,
+            )
         return (
-            f"{len(paths)} tracks selected · {len(tracks)} with an open decision"
-            + (f" · {len(stale)} stale" if stale else ""),
+            words.STANDING_SELECTION(n=len(paths), open=len(tracks))
+            + (" · " + words.STANDING_OLD(n=len(stale)) if stale else ""),
             tone,
         )
 
     def _update_actions(self) -> None:
         paths = self._paths_provider()
-        reason = waits_for("the current reviewer decision job") if self.busy else ""
+        reason = words.STANDING_WAIT() if self.busy else ""
         count = len(paths)
-        record_reason = reason or ("" if 1 <= count <= MAXIMUM_TRACKS else "Select tracks first.")
+        record_reason = reason or ("" if 1 <= count <= MAXIMUM_TRACKS else words.STANDING_FIRST())
         set_action_blocker(self.record_button, record_reason)
         for kind, action in self.actions_by_kind.items():
             need_one = kind == "values" and count != 1
             set_action_blocker(
                 action,
-                reason or ("Select one track for your own values." if need_one else record_reason),
+                reason or (words.STANDING_ONE() if need_one else record_reason),
             )
-        revoke_reason = reason or (
-            "" if count == 1 and self._open else "Select one track with a standing decision."
-        )
+        revoke_reason = reason or ("" if count == 1 and self._open else words.STANDING_STANDING())
         set_action_blocker(self.revoke_button, revoke_reason)
 
     # -- record --------------------------------------------------------------------------------
@@ -1144,12 +1150,15 @@ class ReviewerDecisionPanel(QFrame):
                 if isinstance(item, dict) and item.get("error")
             ]
             if failures:
-                self.status.setText(
-                    self.status.text()
-                    + "\nNot recorded: "
-                    + "; ".join(
-                        f"{Path(str(item['path'])).name}: {item['error']}" for item in failures[:6]
+                details = "; ".join(
+                    words.JOINSTATUS_NAMED(
+                        name=Path(str(item["path"])).name,
+                        reason=display_status(str(item["error"])),
                     )
+                    for item in failures[:6]
+                )
+                self.status.setText(
+                    self.status.text() + "\n" + words.JOINSTATUS_NOT_RECORDED(details=details)
                 )
 
     @Slot(str, str)

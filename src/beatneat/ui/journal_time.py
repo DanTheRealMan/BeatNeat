@@ -15,9 +15,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from PySide6.QtCore import QDate, QLocale, Qt, QTime
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QStandardItem
 
+from beatneat.messages import display_date, display_time
 from beatneat.ui.window_text import local_stamp
 
 
@@ -26,11 +27,7 @@ def short_time_text(moment: datetime) -> str:
     English, "14:35" where the user chose a 24-hour clock); a naive value is UTC (0.8.59: Home's
     Running and next and Configuration and health, like the rest of Home)."""
 
-    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-    local = aware.astimezone()
-    return QLocale.system().toString(
-        QTime(local.hour, local.minute, local.second), QLocale.FormatType.ShortFormat
-    )
+    return display_time(moment)
 
 
 def journal_time_text(moment: datetime) -> str:
@@ -39,12 +36,7 @@ def journal_time_text(moment: datetime) -> str:
 
     aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
     local = aware.astimezone()
-    locale = QLocale.system()
-    day = locale.toString(QDate(local.year, local.month, local.day), QLocale.FormatType.ShortFormat)
-    time = locale.toString(
-        QTime(local.hour, local.minute, local.second), QLocale.FormatType.ShortFormat
-    )
-    return f"{day} {time}"
+    return f"{display_date(local.date())} {display_time(aware)}"
 
 
 class JournalTimeItem(QStandardItem):

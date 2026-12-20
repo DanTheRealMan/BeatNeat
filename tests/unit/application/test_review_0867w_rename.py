@@ -84,10 +84,10 @@ def test_a_recovery_to_another_drive_waits_for_a_song_in_use(library, monkeypatc
     event = _stop_before_the_old_name_goes(library, monkeypatch, service, plan)
     publish = rename._publish_without_replace
 
-    def across_drives(old, new):
+    def across_drives(old, new, **proof):
         if old.is_relative_to(root) != new.is_relative_to(root):
             raise OSError(18, "Not the same device", str(old), 17, str(new))
-        publish(old, new)
+        publish(old, new, **proof)
 
     monkeypatch.setattr(filename_recovery, "_publish_without_replace", across_drives)
     with member.target_path.open("rb"):
@@ -124,8 +124,8 @@ def test_undoing_the_mark_of_a_waiting_rename_lets_it_be_tried_again(library, mo
         )
         publish = rename._publish_without_replace
 
-        def stop(old, new):
-            publish(old, new)
+        def stop(old, new, **proof):
+            publish(old, new, **proof)
             raise SystemExit("killed")
 
         with monkeypatch.context() as patch:

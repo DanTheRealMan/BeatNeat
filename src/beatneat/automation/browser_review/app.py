@@ -626,7 +626,10 @@ class BrowserReviewRuntime:
         settings = self.settings()
         display = self.model.display()
         rename = review_item_proposed_relative_path(
-            item, settings=settings, available_roots=self.model.roots()
+            item,
+            settings=settings,
+            available_roots=self.model.roots(),
+            session_factory=self.model.reads,
         )
         fields = [
             comparison_field(name, current, proposed or "")

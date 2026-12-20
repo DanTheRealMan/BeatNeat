@@ -48,6 +48,13 @@ changes too** ([what a connected app may do](../ai-and-cli-examples.md#what-a-co
   that write only BeatNeat's own records: scans, measurements, research and stored previews. Every
   other operation is refused, and so is a new one until someone adds it to the list
   (`automation/ai_app_limits.py`).
+- **Review previews.** A connected app can prepare `review.apply.preview`,
+  `review.apply.bulk_preview` and `review.album.apply.preview` with the choice off.
+  The catalogue gives all three `mutates_database=false` and their MCP tools
+  have `read_only_hint=true`. A read-only server can preview. BeatNeat may keep a
+  match in the Library when it holds the writing role. Otherwise Apply checks again.
+  A different or uncertain recording still needs the listener's decision.
+  A confirmation ID cannot give an app permission to apply the change.
 - **Whichever way it asks.** The limit stands before typed tools, `operation_call` and
   `operations.runs.submit`. A refused call answers with `status` 403, `error`
   `ai_apps_look_and_prepare` and one sentence that says where the person changes it.

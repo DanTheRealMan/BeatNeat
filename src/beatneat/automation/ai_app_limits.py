@@ -92,6 +92,11 @@ PREPARES: Final[frozenset[str]] = frozenset(
         "plex.playlists.tags.read",
         "plex.plays.read",
         "review.acoustid_contribution.preview",
+        # A matching recording can refresh Library facts. Only a person can
+        # accept a different recording or one that cannot be compared.
+        "review.album.apply.preview",
+        "review.apply.bulk_preview",
+        "review.apply.preview",
         "review.lyrics.preview",
         "review.original_albums.recheck",
         "review.proposal_quality.recheck",

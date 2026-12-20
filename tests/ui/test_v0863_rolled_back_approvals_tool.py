@@ -195,3 +195,28 @@ def test_the_notice_offers_the_tool_and_goes_with_nothing_to_give_back(
         assert page.adapter is not None and page.adapter.key == "rolled_back_approvals"
     finally:
         window.close()
+
+
+def test_approval_and_undo_only_describe_database_changes(qtbot: Any) -> None:
+    from beatneat.ui.tool_run import ToolRunPage
+
+    service = _Service()
+    specs: list[Any] = []
+    page = ToolRunPage(lambda: service, confirm=lambda _, spec: specs.append(spec) is None)
+    qtbot.addWidget(page)
+    page.open_tool(RolledBackApprovalsTool(), last_audit=None)
+    for button in (page.audit_button, page.preview_button):
+        button.click()
+        qtbot.waitUntil(lambda: not page.busy)
+    page.apply_button.click()
+    progress = page.progress_label.text()
+    qtbot.waitUntil(lambda: not page.busy)
+    page.undo_button.click()
+    undo_progress = page.progress_label.text()
+    qtbot.waitUntil(lambda: not page.busy)
+    assert [name for name, _ in service.calls if name != "preview"] == ["execute", "undo"]
+    assert [(spec.eyebrow, spec.kind) for spec in specs] == [
+        ("Changes BeatNeat's library", "change"),
+        ("Changes BeatNeat's library", "change"),
+    ]
+    assert "approvals" in progress and "approvals" in undo_progress

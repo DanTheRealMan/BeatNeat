@@ -87,8 +87,11 @@ class AccuracyController(WindowController):
     # -- Analytics > Accuracy -------------------------------------------------------------------
 
     def build_panel(self, parent: QWidget | None = None) -> AccuracyReportPanel:
-        from beatneat.application.accuracy_report import describe_schedule
-        from beatneat.ui.accuracy_report_panel import AccuracyReportPanel, read_accuracy
+        from beatneat.ui.accuracy_report_panel import (
+            AccuracyReportPanel,
+            read_accuracy,
+            report_schedule_text,
+        )
 
         window = self._window
         factory = window._session_factory
@@ -96,7 +99,7 @@ class AccuracyController(WindowController):
             lambda: read_accuracy(factory),
             job=self.report_job(),
             open_refit=self.open_refit,
-            schedule_text=lambda: describe_schedule(window._user_settings),
+            schedule_text=lambda: report_schedule_text(window._user_settings),
             background=lambda: bool(getattr(window, "_defer_startup_work", False)),
             parent=parent,
         )

@@ -1646,6 +1646,15 @@ sentinel from a daemon thread so the worker exits if its parent is killed.
 </details>
 
 <details>
+<summary><strong>The extension for the Claude app</strong></summary>
+
+- `ui/claude_extension_settings.py` (Settings' `claudeExtensionActions` row) asks for a file name and
+  saves `BeatNeat.mcpb` through `automation/claude_extension.py`. It holds no setting and reads
+  nothing of the Claude app. 0.9.2.
+
+</details>
+
+<details>
 <summary><strong>Hand writing to the server</strong></summary>
 
 - `ui/writer_handover.py` (Qt-free), `ui/writer_handover_dialog.py` and

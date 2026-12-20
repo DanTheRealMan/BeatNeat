@@ -19,10 +19,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import review_messages as msg
+from beatneat.ui.duplicate_ranking_text import policy_text, step_label, step_value
 from beatneat.ui.duplicates_presenter import copy_heading, file_name
 from beatneat.ui.theme import SPACE
 
-_STATES = {"tie": "Tie", "decides": "Decides", "not_needed": "Not needed"}
+_STATES = {
+    "tie": msg.DUP_RANK_TIE,
+    "decides": msg.DUP_CARD_DECIDES,
+    "not_needed": msg.DUP_RANK_NOT_NEEDED,
+}
+
+
+def _result(state: str) -> str:
+    form = _STATES.get(state)
+    return form() if form else ""
 
 
 class DuplicateRankingView(QWidget):
@@ -32,7 +43,7 @@ class DuplicateRankingView(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(8)
-        self.toggle = QCheckBox("Show ranking steps", self)
+        self.toggle = QCheckBox(msg.DUP_RANK_SHOW(), self)
         self.toggle.setObjectName("duplicateRankingToggle")
         self.toggle.setMinimumHeight(24)
         self.toggle.toggled.connect(self._show_steps)
@@ -76,15 +87,17 @@ class DuplicateRankingView(QWidget):
         if not shown or not self._rounds:
             return
         if self._ladder:
-            caption = self._label("Ranking steps, in your order", "label")
+            caption = self._label(msg.DUP_RANK_ORDER(), "label")
             self._layout.addWidget(caption)
             if self._rules:
-                self._layout.addWidget(self._label("\n".join(self._rules), "body"))
+                self._layout.addWidget(
+                    self._label("\n".join(map(policy_text, self._rules)), "body")
+                )
             for round_data in self._rounds:
                 self._add_ladder_round(round_data)
             return
         if self._rules:
-            policy = QLabel("\n".join(self._rules), self._body)
+            policy = QLabel("\n".join(map(policy_text, self._rules)), self._body)
             policy.setTextFormat(Qt.TextFormat.PlainText)
             policy.setWordWrap(True)
             self._layout.addWidget(policy)
@@ -102,7 +115,7 @@ class DuplicateRankingView(QWidget):
         paths = tuple(str(path) for path in round_data["paths"])
         winner = str(round_data.get("kept") or "")
         if len(self._rounds) > 1 and winner:
-            title = self._label(f"Kept: {file_name(winner)}", "bodyStrong")
+            title = self._label(msg.DUP_RANK_KEPT(file=file_name(winner)), "bodyStrong")
             title.setToolTip(winner)
             self._layout.addWidget(title)
         for step in round_data["steps"]:
@@ -116,10 +129,10 @@ class DuplicateRankingView(QWidget):
             row.setSpacing(SPACE[2])
             detail = QVBoxLayout()
             detail.setSpacing(0)
-            label = self._label(str(step.get("label") or ""), "bodyStrong" if decides else "body")
+            label = self._label(step_label(step), "bodyStrong" if decides else "body")
             detail.addWidget(label)
             values = {
-                path: str(value) if value else "Not measured"
+                path: step_value(step, value)
                 for path, value in zip(paths, step["values"], strict=False)
             }
             evidence = "\n".join(f"{copy_heading(path)}: {value}" for path, value in values.items())
@@ -130,14 +143,14 @@ class DuplicateRankingView(QWidget):
                     value for path, value in values.items() if path != winner
                 )
                 comparison = (
-                    f"{winning_value} against {', '.join(other_values)}"
+                    msg.DUP_RANK_AGAINST(value=winning_value, others=", ".join(other_values))
                     if other_values
                     else winning_value
                 )
                 value_label = self._label(comparison, "caption")
                 detail.addWidget(value_label)
             row.addLayout(detail, 1)
-            result = self._label(_STATES.get(state, ""), "caption")
+            result = self._label(_result(state), "caption")
             if decides:
                 result.setProperty("tone", "accent")
                 result.setProperty("emphasis", "solid")
@@ -148,13 +161,13 @@ class DuplicateRankingView(QWidget):
         paths = tuple(str(path) for path in round_data["paths"])
         table = QTableView(self._body)
         table.setObjectName("duplicateRankingSteps")
-        table.setAccessibleName("Automatic ranking steps for " + ", ".join(map(file_name, paths)))
+        table.setAccessibleName(msg.DUP_RANK_AUTOMATIC(files=", ".join(map(file_name, paths))))
         model = QStandardItemModel(table)
         shown_paths = (
             [path for path in paths if path == self._selected_copy] if self._compact else paths
         )
         model.setHorizontalHeaderLabels(
-            ("Ranking step", *(map(copy_heading, shown_paths)), "Result")
+            (msg.DUP_RANK_STEP(), *(map(copy_heading, shown_paths)), msg.DUP_RANK_RESULT())
         )
         for column, path in enumerate(shown_paths, start=1):
             item = model.horizontalHeaderItem(column)
@@ -167,12 +180,9 @@ class DuplicateRankingView(QWidget):
             state = str(step.get("state"))
             by_path = dict(zip(paths, step["values"], strict=False))
             values = [
-                str(step.get("label") or ""),
-                *(
-                    str(by_path[path]) if by_path.get(path) else "Not measured"
-                    for path in shown_paths
-                ),
-                _STATES.get(state, ""),
+                step_label(step),
+                *(step_value(step, by_path.get(path)) for path in shown_paths),
+                _result(state),
             ]
             cells = [QStandardItem(value) for value in values]
             for cell, value in zip(cells, values, strict=True):

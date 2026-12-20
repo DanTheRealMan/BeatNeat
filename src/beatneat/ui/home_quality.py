@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Final, Literal
 
@@ -47,10 +47,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.design_system import GlyphLabel
 from beatneat.ui.layout_items import layout_widgets
+from beatneat.ui.widget_paint import widget_painter
 
 State = Literal["damaged", "needs", "ok", "unknown", "hidden"]
 NEEDS_STATES: Final = frozenset({"damaged", "needs"})
@@ -83,6 +86,7 @@ class QualityItem:
     title: str = ""
     count: int | None = None
     detail: str = ""
+    checkup_age: str = ""
 
 
 SPECS: Final[dict[str, QualitySpec]] = {
@@ -186,6 +190,57 @@ SPECS: Final[dict[str, QualitySpec]] = {
         ),
     )
 }
+
+
+def _display_spec(spec: QualitySpec) -> QualitySpec:
+    if not viewing_draft():
+        return spec
+    labels = {
+        "checkup": (
+            msg.HOME_CHECKUP,
+            msg.HOME_OPEN_CHECKUP,
+            msg.HOME_CHECKUP_ACTION,
+            msg.HOME_CHECKUP_TIP,
+        ),
+        "albums": (msg.HOME_COVERS, msg.HOME_ALBUMS, msg.HOME_ALBUMS_ACTION, msg.HOME_ALBUMS_TIP),
+        "paths": (msg.HOME_PATHS, msg.HOME_SHORTEN, msg.HOME_SHORTEN_ACTION, msg.HOME_SHORTEN_TIP),
+        "retry": (
+            msg.HOME_FINGERPRINTS,
+            msg.HOME_RETRY_PREVIEW,
+            msg.HOME_RETRY_ACTION,
+            msg.HOME_RETRY_TIP,
+        ),
+        "unreadable": (
+            msg.HOME_READABLE,
+            msg.HOME_SHOW_FILES,
+            msg.HOME_READABLE_ACTION,
+            msg.HOME_READABLE_TIP,
+        ),
+        "decode": (
+            msg.HOME_DECODE,
+            msg.HOME_SHOW_FILES,
+            msg.HOME_DECODE_ACTION,
+            msg.HOME_DECODE_TIP,
+        ),
+        "splits": (
+            msg.HOME_PLEX_ALBUMS,
+            msg.HOME_DUPLICATE_ALBUMS,
+            msg.HOME_SPLIT_ACTION,
+            msg.HOME_SPLIT_TIP,
+        ),
+        "recovery": (
+            msg.HOME_RECOVERY,
+            msg.HOME_OPEN_SETTINGS,
+            msg.HOME_RECOVERY_ACTION,
+            msg.HOME_RECOVERY_TIP,
+        ),
+    }
+    healthy, action, accessible, tooltip = labels[spec.key]
+    return replace(
+        spec, healthy=healthy(), action=action(), accessible=accessible(), tooltip=tooltip()
+    )
+
+
 # Damaged files first, then what needs a look (the board's order).
 NEEDS_ORDER: Final = ("decode", "unreadable", "checkup", "albums", "paths", "retry", "splits")
 GOOD_ORDER: Final = (
@@ -205,10 +260,6 @@ _COUNT = re.compile(r"^(\d[\d,]*)\b")
 _TRAILING_NOTE = re.compile(r"^(.*\S) \((.+)\)$")
 _MEASURED = re.compile(r"^Recovery folder: \d[\d,]* files? · ")
 _RECOVERY_PREFIX = "Recovery folder: "
-
-
-def _plural(count: int, one: str, many: str) -> str:
-    return f"{count:,} {one if count == 1 else many}"
 
 
 def leading_count(text: str) -> int | None:
@@ -239,43 +290,54 @@ def checkup_item(text: str | None) -> QualityItem:
     age = _lower_first(parts[1]) if len(parts) > 1 else ""
     largest = " · ".join(parts[2:])
     if count == 0:
-        detail = "No findings" + (f" · checked {age}" if age else "")
-        return QualityItem("ok", text, "Check-up findings", 0, detail)
+        detail = msg.HOME_NO_FINDINGS() + (" · " + msg.HOME_CHECKED(age=age) if age else "")
+        return QualityItem("ok", text, msg.HOME_FINDINGS(), 0, detail, checkup_age=age)
     if count is None:
         return QualityItem("needs", text, text)
-    words = [f"Checked {age}"] if age else []
+    words = [msg.HOME_CHECKED(age=age).capitalize()] if age else []
     if largest:
         name, _comma, number = largest.rpartition(", ")
-        words.append(f"most in {name} ({number})" if name and number else largest)
-    return QualityItem("needs", text, "Check-up findings", count, " · ".join(words))
+        words.append(msg.HOME_MOST(name=name, amount=number) if name and number else largest)
+    return QualityItem("needs", text, msg.HOME_FINDINGS(), count, " · ".join(words))
 
 
 def albums_item(text: str, counts: tuple[int, int, int] | None = None) -> QualityItem:
     """The albums line ("794 albums have no cover"), with the album index's counts (albums with
     no cover, with some tracks missing one, all) when Home has them."""
 
+    original = text
     if counts is not None:
         no_cover, some, total = counts
+        if viewing_draft():
+            if not total:
+                text = msg.HOME_NO_ALBUMS()
+            elif no_cover:
+                text = msg.HOME_MISSING_ALL(n=no_cover)
+            elif some:
+                text = msg.HOME_MISSING_SOME(n=some)
+            else:
+                text = msg.HOME_COVERED(albums=msg.HOME_ALBUM_COUNT(n=total))
         if total == 0:
             return QualityItem("unknown", text, detail=text)
         if no_cover:
             words = []
             if some:
-                verb = "has" if some == 1 else "have"
-                words.append(f"{some:,} more {verb} tracks without a cover")
-            words.append(_plural(total, "album", "albums"))
-            return QualityItem("needs", text, "Albums with no cover", no_cover, " · ".join(words))
+                words.append(msg.HOME_SOME_MISSING(n=some))
+            words.append(msg.HOME_ALBUM_COUNT(n=total))
+            return QualityItem("needs", text, msg.HOME_NO_COVER(), no_cover, " · ".join(words))
         if some:
-            title = "Albums with tracks without a cover"
-            return QualityItem("needs", text, title, some, _plural(total, "album", "albums"))
+            title = msg.HOME_MISSING_COVER()
+            return QualityItem("needs", text, title, some, msg.HOME_ALBUM_COUNT(n=total))
         return QualityItem("ok", text, detail=text)
-    count = leading_count(text)
+    count = leading_count(original)
     if count is None:
-        state: State = "ok" if text.startswith("Every album") else "unknown"
+        state: State = "ok" if original.startswith("Every album") else "unknown"
+        if original == msg.HOME_READING_ALBUMS.text:
+            text = msg.HOME_READING_ALBUMS()
         return QualityItem(state, text, detail=text)
-    if "tracks without a cover" in text:
-        return QualityItem("needs", text, "Albums with tracks without a cover", count)
-    return QualityItem("needs", text, "Albums with no cover", count)
+    if "tracks without a cover" in original:
+        return QualityItem("needs", text, msg.HOME_MISSING_COVER(), count)
+    return QualityItem("needs", text, msg.HOME_NO_COVER(), count)
 
 
 def paths_item(text: str | None, *, checked: bool = False) -> QualityItem:
@@ -283,10 +345,10 @@ def paths_item(text: str | None, *, checked: bool = False) -> QualityItem:
     (so no line means no such file)."""
 
     if text:
-        detail = "Previews each rename to a shorter standard name first"
-        return QualityItem("needs", text, "Paths too long to write", leading_count(text), detail)
+        detail = msg.HOME_PATH_PREVIEW()
+        return QualityItem("needs", text, msg.HOME_LONG_PATH(), leading_count(text), detail)
     if checked:
-        return QualityItem("ok", detail="No file has a path too long to write")
+        return QualityItem("ok", detail=msg.HOME_NO_LONG())
     return QualityItem()
 
 
@@ -295,11 +357,11 @@ def retry_item(text: str | None, *, checked: bool = False) -> QualityItem:
     BeatNeat"); ``checked`` when they were counted and retries are on."""
 
     if text:
-        title = "Fingerprint failures from an older version"
-        detail = "Today's fingerprint tools may read them; a file that still fails says why"
+        title = msg.HOME_RETRY_TITLE()
+        detail = msg.HOME_RETRY_DETAIL()
         return QualityItem("needs", text, title, leading_count(text), detail)
     if checked:
-        return QualityItem("ok", detail="No files failed to fingerprint on an older version")
+        return QualityItem("ok", detail=msg.HOME_RETRY_CLEAR())
     return QualityItem()
 
 
@@ -309,10 +371,10 @@ def unreadable_item(text: str | None, *, checked: bool = False, detail: str = ""
 
     if text:
         _line, note = _trailing_note(text)
-        title = "Files BeatNeat can't read"
+        title = msg.HOME_UNREADABLE()
         return QualityItem("damaged", text, title, leading_count(text), detail or note)
     if checked:
-        return QualityItem("ok", detail="No unreadable files found")
+        return QualityItem("ok", detail=msg.HOME_NO_UNREADABLE())
     return QualityItem()
 
 
@@ -332,30 +394,29 @@ def decode_item(
 
     glitch_words = ""
     if glitches:
-        glitch_words = f"{glitches:,} {'plays' if glitches == 1 else 'play'} with glitches"
+        glitch_words = msg.HOME_GLITCH_COUNT(n=glitches)
     if text:
         line, note = _trailing_note(text)
         failed = leading_count(line)
         undecodable = leading_count(note) if note else 0
         words = [note] if note else []
+        if viewing_draft() and undecodable and "can't be decoded" in note:
+            words = [msg.HOME_BAD_AUDIO(n=undecodable)]
         if failed is not None and undecodable is not None and failed > undecodable:
             damaged = failed - undecodable
-            verb = "has" if damaged == 1 else "have"
-            words.append(f"{damaged:,} {verb} damage inside the audio")
-        if glitch_words:
+            words.append(msg.HOME_DAMAGED_AUDIO(n=damaged))
+        if glitches:
             words.append(glitch_words)
-        title = "Files that failed the full decode check"
+        title = msg.HOME_FAILED_DECODE()
         return QualityItem("damaged", text, title, failed, " · ".join(words))
     if glitches:
         line = f"{glitches:,} {'file plays' if glitches == 1 else 'files play'} with glitches"
-        detail = (
-            "The music jumps where MPEG frames are missing or damaged · nothing is held or removed"
-        )
-        return QualityItem("needs", line, "Files that play with glitches", glitches, detail)
+        detail = msg.HOME_GLITCHES_DETAIL()
+        return QualityItem("needs", line, msg.HOME_GLITCHES(), glitches, detail)
     if checked:
-        detail = "No files failed the full decode check"
+        detail = msg.HOME_NO_DECODE_FAILED()
         if in_scope:
-            detail += f" · {verified:,} of {in_scope:,} files verified"
+            detail += " · " + msg.HOME_VERIFIED_COUNT(count=verified, total=in_scope)
         return QualityItem("ok", detail=detail)
     return QualityItem()
 
@@ -365,11 +426,11 @@ def splits_item(text: str | None, *, checked: bool = False) -> QualityItem:
     writes"); ``checked`` when Plex is set up and such splits are merged or listed."""
 
     if text:
-        title = "Albums split in Plex after BeatNeat's writes"
-        detail = "Each is merged back into one after you confirm"
+        title = msg.HOME_SPLIT()
+        detail = msg.HOME_SPLIT_DETAIL()
         return QualityItem("needs", text, title, leading_count(text), detail)
     if checked:
-        return QualityItem("ok", detail="No albums are split in Plex after BeatNeat's writes")
+        return QualityItem("ok", detail=msg.HOME_NO_SPLIT())
     return QualityItem()
 
 
@@ -497,15 +558,14 @@ class QualityIcon(QLabel):
             self._fit_timer.start()
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        side = float(self.width())
-        pen = QPen(self.palette().color(self.foregroundRole()), max(1.25, side * 0.09))
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        paint_quality_glyph(painter, self._key, QRectF(0.5, 0.5, side - 1, side - 1))
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            side = float(self.width())
+            pen = QPen(self.palette().color(self.foregroundRole()), max(1.25, side * 0.09))
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            paint_quality_glyph(painter, self._key, QRectF(0.5, 0.5, side - 1, side - 1))
 
 
 class _Title(QLabel):
@@ -635,7 +695,7 @@ class QualityRow(QFrame):
             self.icon.set_key("check" if item.state == "ok" else "circle")
         self.title.setToolTip(item.text if item.text and item.text != self.title.text() else "")
         count = item.count if needs else None
-        self.count.setText("" if count is None else f"{count:,}")
+        self.count.setText("" if count is None else msg.HOME_NUMBER(value=count))
         self.count.setVisible(count is not None)
         self.detail.setText(item.detail)
         self.detail.setVisible(bool(item.detail))
@@ -802,7 +862,7 @@ class QualityLines(QWidget):
         """Build the headings and each check's widgets in separate steps."""
 
         self.needs_heading, needs_layout, self.needs_count = _group_heading(
-            "homeNeedsYouHeading", "NEEDS YOU", "Needs you"
+            "homeNeedsYouHeading", msg.HOME_NEEDS_LABEL().upper(), msg.HOME_NEEDS_LABEL()
         )
         self.snapshot_label = QLabel(self.needs_heading)
         self.snapshot_label.setObjectName("homeQualitySnapshot")
@@ -822,7 +882,7 @@ class QualityLines(QWidget):
         self.empty_icon.setObjectName("homeNeedsYouEmptyIcon")
         self.empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_icon.setFixedSize(28, 28)
-        self.empty_title = QLabel("Nothing below needs you", self.empty)
+        self.empty_title = QLabel(msg.HOME_NONE_BELOW(), self.empty)
         self.empty_title.setObjectName("homeNeedsYouEmptyTitle")
         self.empty_caption = QLabel(self.empty)
         self.empty_caption.setObjectName("homeQualitySnapshot")
@@ -833,7 +893,7 @@ class QualityLines(QWidget):
         empty_layout.setColumnStretch(1, 1)
 
         self.good_heading, good_layout, self.good_count = _group_heading(
-            "homeAllGoodHeading", "ALL GOOD", "All good"
+            "homeAllGoodHeading", msg.HOME_ALL_GOOD().upper(), msg.HOME_ALL_GOOD()
         )
         self.good_count.setProperty("tone", "ok")
         self.toggle = QPushButton(self.good_heading)
@@ -847,7 +907,7 @@ class QualityLines(QWidget):
 
         self.chips_box = QWidget(self)
         self.chips_box.setObjectName("homeAllGoodChips")
-        self.chips_box.setAccessibleName("All good")
+        self.chips_box.setAccessibleName(msg.HOME_ALL_GOOD())
         self._chip_flow = _ChipFlow(self.chips_box)
         self._chip_flow.setContentsMargins(12, 6, 0, 2)
 
@@ -855,12 +915,12 @@ class QualityLines(QWidget):
         self._layout.addStretch(1)
         yield
         for key, spec in SPECS.items():
-            row = QualityRow(spec, self)
+            row = QualityRow(_display_spec(spec), self)
             row.button.clicked.connect(lambda _checked=False, k=key: self.action_requested.emit(k))
             self.rows[key] = row
             yield
         for key in GOOD_ORDER:
-            chip = QualityChip(SPECS[key], self.chips_box)
+            chip = QualityChip(self.rows[key].spec, self.chips_box)
             chip.clicked.connect(lambda k=key: self.action_requested.emit(k))
             self._chip_flow.addWidget(chip)
             self.chips[key] = chip
@@ -972,37 +1032,36 @@ class QualityLines(QWidget):
             QWidget.setTabOrder(before, after)
 
     def _show_headings(self, needs: int, good: tuple[str, ...]) -> None:
-        self.needs_count.setText(f"{needs:,}")
+        self.needs_count.setText(msg.HOME_NUMBER(value=needs))
         _restyle(self.needs_count, "tone", "needs" if needs else "none")
         self.needs_heading.setAccessibleName(
-            f"Needs you: {needs:,}" + (f". {self._snapshot}" if self._snapshot else "")
+            f"{msg.HOME_NEEDS_LABEL()}: {msg.HOME_NUMBER(value=needs)}"
+            + (f". {self._snapshot}" if self._snapshot else "")
         )
         self.snapshot_label.setText(self._snapshot)
         self.snapshot_label.setVisible(bool(needs and self._snapshot))
         checkup = self._items["checkup"]
         age = ""
-        if checkup.state == "ok" and " · checked " in checkup.detail:
-            age = "check-up " + checkup.detail.split(" · checked ", 1)[1]
+        if checkup.state == "ok" and checkup.checkup_age:
+            age = f"{msg.HOME_CHECKUP().lower()} {checkup.checkup_age}"
         caption = " · ".join(part for part in (self._snapshot, age) if part)
         self.empty_caption.setText(caption)
         self.empty_caption.setVisible(bool(caption))
-        self.empty.setAccessibleName(
-            "Nothing below needs you" + (f". {caption}" if caption else "")
-        )
-        self.good_count.setText(f"{len(good):,}")
+        self.empty.setAccessibleName(msg.HOME_NONE_BELOW() + (f". {caption}" if caption else ""))
+        self.good_count.setText(msg.HOME_NUMBER(value=len(good)))
         if self._details_open:
-            self.toggle.setText("Hide details")
-            self.toggle.setAccessibleName("Fold the healthy checks into chips")
+            self.toggle.setText(msg.HOME_HIDE_DETAILS())
+            self.toggle.setAccessibleName(msg.HOME_FOLD_HEALTHY())
         else:
-            self.toggle.setText(f"Show {len(good):,}")
-            self.toggle.setAccessibleName(
-                f"Show the {_plural(len(good), 'healthy check', 'healthy checks')} with details"
-            )
+            self.toggle.setText(msg.HOME_SHOW(count=len(good)))
+            self.toggle.setAccessibleName(msg.HOME_SHOW_HEALTHY(n=len(good)))
         caret = "caret-up" if self._details_open else "caret-down"
         if self.toggle.property("actionIcon") != caret:
             self.toggle.setProperty("actionIcon", caret)
             set_action_icon(self.toggle, caret, size=14)
-        self.good_heading.setAccessibleName(f"All good: {len(good):,}")
+        self.good_heading.setAccessibleName(
+            f"{msg.HOME_ALL_GOOD()}: {msg.HOME_NUMBER(value=len(good))}"
+        )
 
 
 __all__ = [

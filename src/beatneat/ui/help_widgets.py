@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.ui.documentation_rendering import navigation_icon
 from beatneat.ui.setting_details.render import inline_html
+from beatneat.ui.widget_paint import widget_painter
 
 
 def rich(text: str) -> str:
@@ -81,13 +82,14 @@ class ElidedLabel(QLabel):
         return QSize(0, super().minimumSizeHint().height())
 
     def paintEvent(self, _event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        rect = self.contentsRect()
-        painter.setPen(self.palette().color(QPalette.ColorRole.WindowText))
-        painter.setFont(self.font())
-        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, rect.width())
-        painter.drawText(rect, int(self.alignment() | Qt.AlignmentFlag.AlignVCenter), text)
-        painter.end()
+        with widget_painter(self) as painter:
+            rect = self.contentsRect()
+            painter.setPen(self.palette().color(QPalette.ColorRole.WindowText))
+            painter.setFont(self.font())
+            text = self.fontMetrics().elidedText(
+                self.text(), Qt.TextElideMode.ElideRight, rect.width()
+            )
+            painter.drawText(rect, int(self.alignment() | Qt.AlignmentFlag.AlignVCenter), text)
 
 
 class Chevron(QWidget):
@@ -106,18 +108,17 @@ class Chevron(QWidget):
             self.update()
 
     def paintEvent(self, _event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        pen = QPen(self.palette().color(QPalette.ColorRole.WindowText), 1.6)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        if self.direction == "down":
-            points = (QPointF(3, 4.5), QPointF(6, 7.5), QPointF(9, 4.5))
-        else:
-            points = (QPointF(4.5, 3), QPointF(7.5, 6), QPointF(4.5, 9))
-        painter.drawPolyline(points)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            pen = QPen(self.palette().color(QPalette.ColorRole.WindowText), 1.6)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            if self.direction == "down":
+                points = (QPointF(3, 4.5), QPointF(6, 7.5), QPointF(9, 4.5))
+            else:
+                points = (QPointF(4.5, 3), QPointF(7.5, 6), QPointF(4.5, 9))
+            painter.drawPolyline(points)
 
 
 def tile(icon_name: str, size: int) -> QLabel:
@@ -212,18 +213,17 @@ class _OpenInSettings(QWidget):
         self.setFixedSize(16, 16)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        pen = QPen(self.palette().color(QPalette.ColorRole.WindowText), 1.4)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        painter.drawPolyline(
-            (QPointF(6, 4), QPointF(3, 4), QPointF(3, 13), QPointF(12, 13), QPointF(12, 10))
-        )
-        painter.drawPolyline((QPointF(9, 3), QPointF(13, 3), QPointF(13, 7)))
-        painter.drawLine(13, 3, 7, 9)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            pen = QPen(self.palette().color(QPalette.ColorRole.WindowText), 1.4)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.drawPolyline(
+                (QPointF(6, 4), QPointF(3, 4), QPointF(3, 13), QPointF(12, 13), QPointF(12, 10))
+            )
+            painter.drawPolyline((QPointF(9, 3), QPointF(13, 3), QPointF(13, 7)))
+            painter.drawLine(13, 3, 7, 9)
 
 
 class HelpValueRow(LayoutButton):
@@ -441,14 +441,13 @@ class HelpEdge(QWidget):
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
         # A grip of three dots in the middle, in the muted text colour.
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(self.palette().color(QPalette.ColorRole.WindowText))
-        centre = QPoint(self.width() // 2, self.height() // 2)
-        for offset in (-6, 0, 6):
-            painter.drawEllipse(centre + QPoint(0, offset), 1, 1)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(self.palette().color(QPalette.ColorRole.WindowText))
+            centre = QPoint(self.width() // 2, self.height() // 2)
+            for offset in (-6, 0, 6):
+                painter.drawEllipse(centre + QPoint(0, offset), 1, 1)
 
 
 def highlighted(text: str, terms: tuple[str, ...], mark: str) -> str:

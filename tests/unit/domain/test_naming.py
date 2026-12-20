@@ -86,6 +86,9 @@ def test_common_presets_are_closed_ordered_and_custom_templates_remain_custom() 
         "artist-album-disc-track-title",
         "album-title",
         "disc-track-artist-title",
+        "album-year-disc-track-title",
+        "year-album-disc-track-title",
+        "letter-album-year-disc-track-title",
     )
     requested = naming.naming_preset_for_template("{title} - {artist}.mp3")
     assert requested is not None

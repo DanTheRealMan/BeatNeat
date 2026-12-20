@@ -22,12 +22,15 @@ import hashlib
 import os
 import uuid
 from collections.abc import Mapping
+from contextlib import suppress
+from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Final
 
 from PIL import Image
 
+from beatneat.application import exact_files
 from beatneat.automation.reviewed_cover_evidence import cover_fingerprint
 from beatneat.domain.path_limits import bounded_operation_name
 from beatneat.providers.generated_cover import (
@@ -81,7 +84,13 @@ def generated_cover_spec(url: object, spec: object) -> GeneratedCoverSpec:
         raise ValueError(str(exc)) from None
 
 
-def _output_target(value: object, *, replace_existing: bool) -> Path:
+@dataclass(frozen=True, slots=True)
+class _Output:
+    path: Path
+    previous: exact_files.Content | None = None
+
+
+def _output_target(value: object, *, replace_existing: bool) -> _Output:
     """The caller's ``output_path``, validated (see the module)."""
 
     if not isinstance(value, str | Path) or not str(value) or str(value) != str(value).strip():
@@ -106,24 +115,44 @@ def _output_target(value: object, *, replace_existing: bool) -> Path:
             )
         if not target.is_file():
             raise ValueError(f"output_path is not a file: {target}")
-    return target
+        with exact_files.hold(target) as old:
+            return _Output(target, old.data)
+    return _Output(target)
 
 
-def _save(target: Path, data: bytes) -> None:
+def _save(output: _Output, data: bytes) -> None:
+    target = output.path
     temporary = target.with_name(
         bounded_operation_name(
             stem=target.name, token=uuid.uuid4().hex, marker="tmp", parent=target.parent
         )
     )
+    proof = len(data), hashlib.sha256(data).hexdigest()
+    created = None
     try:
         with temporary.open("xb") as handle:
+            created = os.fstat(handle.fileno())
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, target)
-    except OSError:
-        temporary.unlink(missing_ok=True)
-        raise
+        if output.previous is None:
+            exact_files.move(temporary, target, proof, approved=created)
+        else:
+            exact_files.replace(
+                temporary,
+                target,
+                current=output.previous,
+                incoming=proof,
+            )
+        with exact_files.hold(target, proof):
+            pass
+    except OSError as exc:
+        if created is not None:
+            with suppress(OSError):
+                exact_files.retire(temporary, proof, approved=created)
+        raise ValueError(
+            f'Check "{target}" before exporting the cover again. The save could not be verified.'
+        ) from exc
 
 
 def render_generated_cover_document(
@@ -198,7 +227,7 @@ def render_generated_cover_document(
         result["png_base64"] = base64.b64encode(data).decode("ascii")
     if target is not None:
         _save(target, data)
-        result["output_path"] = str(target)
+        result["output_path"] = str(target.path)
     return result
 
 

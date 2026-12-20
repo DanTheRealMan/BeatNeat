@@ -50,9 +50,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
-from PySide6.QtCore import QThread, QTimer, Slot
+from PySide6.QtCore import Qt, QThread, QTimer, Slot
 
 from beatneat.application.album_artwork_cohort import AlbumArtworkCohort
+from beatneat.application.album_name_parts import (
+    AlbumYear,
+    album_namer,
+    album_names_plan,
+    album_year_documents,
+)
 from beatneat.application.apply_failure_text import (
     failure_title,
     file_failure_message,
@@ -62,7 +68,11 @@ from beatneat.application.apply_failure_text import (
 from beatneat.application.artwork_mutation import ArtworkProvenance
 from beatneat.application.artwork_service import ArtworkDiscoveryService
 from beatneat.application.assistant_tools import ApplyPreview
-from beatneat.application.backup_policy import full_backups_are_on, release_committed_backup
+from beatneat.application.backup_policy import (
+    full_backups_are_on,
+    release_after_write,
+    requires_review_backup,
+)
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationError,
     BulkMetadataMutationExecutor,
@@ -79,6 +89,8 @@ from beatneat.application.classical_work_tags import plan_classical_work_tags
 from beatneat.application.companion_creation import CompanionCreationService
 from beatneat.application.field_policies import manifest_refusal
 from beatneat.application.file_projection import FileProjectionService
+from beatneat.application.folder_rest import COMES_BACK, moved_along_line
+from beatneat.application.folder_rest_plan import LastSong, bind_last_song
 from beatneat.application.genre_policy import genre_policy_for, review_written_genre
 from beatneat.application.job_progress import ScopeProgress
 from beatneat.application.library_boundaries import containing_mutation_root
@@ -138,6 +150,11 @@ from beatneat.application.recovery_capacity import (
 from beatneat.application.release_identity import (
     plan_write_release_identity,
 )
+from beatneat.application.restored_file import shown_notices
+from beatneat.application.review_recording import (
+    checked_review_recording,
+    recheck_confirmed_recordings,
+)
 from beatneat.application.review_release_positions import written_positions
 from beatneat.application.saved_cover_writes import cover_written_with
 from beatneat.application.saved_covers import (
@@ -157,10 +174,12 @@ from beatneat.application.stopped_review_apply import (
 )
 from beatneat.application.write_readiness import (
     MEMBER_BUILD_ERRORS,
+    WriteRefusedError,
     apply_write_refusal,
     manifest_path_refusal,
     member_build_reason,
     member_write_refusal,
+    recording_refusal_summary,
 )
 from beatneat.audio.id3_reader import ID3Metadata
 from beatneat.audio.id3_writer import ManagedID3Values
@@ -215,8 +234,11 @@ from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.review_dates import LEGACY_YEAR_REAPPROVAL
 from beatneat.domain.review_release_fields import keep_approved_positions
 from beatneat.filesystem.path_identity import absolute_path_spelling
+from beatneat.messages import display_number, inline_field, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.action_availability import waits_for
+from beatneat.ui.album_notes import year_document_note, year_note
 from beatneat.ui.apply_check_guard import (
     ApplyCheckGuard,
     ApplyCheckWorker,
@@ -230,6 +252,7 @@ from beatneat.ui.background_workers import (
 )
 from beatneat.ui.desktop_writer import WriteRefused, refusing_lease, review_status_words
 from beatneat.ui.home_workspace import plural
+from beatneat.ui.join_status import display_status, left_out
 from beatneat.ui.navidrome_moves import NavidromeMoves
 from beatneat.ui.navidrome_undo import UndoPreflight, confirm_apply_undo, waiting_for_navidrome
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
@@ -252,11 +275,15 @@ from beatneat.ui.review_apply_repairs import (
 )
 from beatneat.ui.review_items import (
     KEEP_CURRENT_PATH_MODE,
+    apply_backup_count,
     apply_change_rows,
     apply_steps,
     apply_summary,
     cover_size_provider,
+    folder_rest_rows,
     managed_field_pairs,
+    mixed_backup_note,
+    other_files_text,
     review_values_differ,
     track_label,
 )
@@ -471,6 +498,23 @@ class PreflightStopped(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class _RecordingBlocked:
+    """A pre-intent refusal belongs only to the workflow that asked for the check."""
+
+    workflow: str | None
+    request: threading.Event
+    message: str
+
+
+class _RecordingRefused(RecoveryRecheckRefused):
+    """Stop the check. Only its own Apply worker can deliver the blocked result."""
+
+    def __init__(self, blocked: _RecordingBlocked) -> None:
+        super().__init__(blocked.message)
+        self.blocked = blocked
+
+
+@dataclass(frozen=True, slots=True)
 class _BulkUndoResult:
     receipt: BulkMetadataUndoReceipt
     cover_ids: tuple[str, ...]
@@ -515,12 +559,11 @@ class ReviewApplyController(JobController):
             label="Writing tags",
             controls=JobControls(
                 pause_note=(
-                    "A write is one recorded change (a batch of up to 256 files has one Undo): "
-                    "it can't hold part-way."
+                    "A write is one recorded change for up to 256 files. It can't hold part-way."
                 ),
                 stop_note=(
-                    "A write is one recorded change (a batch of up to 256 files has one Undo): "
-                    "it can't pause or be cancelled part-way, and Undo reverses it."
+                    "A write is one recorded change for up to 256 files. It can't pause or be "
+                    "cancelled part-way. Undo needs the saved backups."
                 ),
                 writes_files=True,
             ),
@@ -531,6 +574,8 @@ class ReviewApplyController(JobController):
         self._repairs_running: bool = False
         self.repair_job.busy = lambda: self._repairs_running
         self._last_apply_repairs: tuple[DoneRepair, ...] = ()
+        # Why a backup had to stay after the last Apply, and where it is.
+        self._kept_backups: list[str] = []
         # 0.8.64: the Apply that runs now planned a final frame repair (done, or put back).
         self._apply_frame_repairs_planned = False
         self._last_apply_left_out: tuple[tuple[Path, str], ...] = ()
@@ -1009,14 +1054,28 @@ class ReviewApplyController(JobController):
         cancel = threading.Event()
         self._recheck_cancel = cancel
         self._recheck_cancelled = False
+        workflow = self._file_workflow_operation_id
 
         factory = self._window._create_ui_automation_service
-        navidrome = self._window._user_settings.media_server_navidrome
+        settings = self._window._user_settings
+        session_factory = self._window._session_factory
+        navidrome = settings.media_server_navidrome
 
         def recheck() -> None:
             self.steps.emit_step(STEP_RECOVERY_CHECK)
             self.steps.emit_cancellable(True)
             try:
+                try:
+                    recheck_confirmed_recordings(session_factory, settings, manifests)
+                except (MetadataMutationError, OSError, ValueError) as exc:
+                    if (
+                        isinstance(exc, WriteRefusedError)
+                        and exc.refusal.reason == "source_changed"
+                    ) or (isinstance(exc, MetadataMutationError) and exc.kind == "source_changed"):
+                        raise _RecordingRefused(
+                            _RecordingBlocked(workflow, cancel, f"Nothing was written. {exc}")
+                        ) from exc
+                    raise RecoveryRecheckRefused(f"Nothing was written. {exc}") from exc
                 if navidrome.enabled or accepted_moves:
                     service = factory()
                     try:
@@ -1050,6 +1109,8 @@ class ReviewApplyController(JobController):
                 )
             except RecoveryRecheckCancelled:
                 self._recheck_cancelled = True
+                raise
+            except _RecordingRefused:
                 raise
             except (RecoveryRecheckRefused, RecoveryCapacityError) as refused:
                 self._failed_apply_paths = paths
@@ -1392,7 +1453,7 @@ class ReviewApplyController(JobController):
                 if unknown
                 else "Apply refused: the write would fail"
             )
-            page.review_action_status.setToolTip(message)
+            page.review_action_status.setToolTip(display_status(message))
             self._record_apply_activity(bulk=False, event_type="BLOCKED", message=message)
             self._window._show_operation_warning(
                 "Damaged file left as it is"
@@ -1400,7 +1461,7 @@ class ReviewApplyController(JobController):
                 else CHECK_AGAIN_FIRST
                 if unknown
                 else "Apply refused before any write",
-                message,
+                display_status(message),
             )
         elif action == "apply" and isinstance(result, FileApplyPreflight):
             self._present_file_apply_confirmation(result)
@@ -1441,7 +1502,8 @@ class ReviewApplyController(JobController):
         safe_message = safe_status_error(message)
         if safe_message.startswith(_QUEUED_REVIEW_CHANGED):
             self._mark_queued_apply_refusal(tuple(self._job_paths), safe_message)
-        self._window.review_page.review_action_status.setToolTip(safe_message)
+        shown = display_status(safe_message)
+        self._window.review_page.review_action_status.setToolTip(shown)
         self._record_apply_activity(
             bulk=action == "bulk_apply", event_type="FAILED", message=safe_message
         )
@@ -1449,7 +1511,7 @@ class ReviewApplyController(JobController):
         if self._window.isVisible():
             self._window._show_operation_warning(
                 f"{label} unavailable",
-                f"No MP3 was changed.\n\n{safe_message}",
+                f"No MP3 was changed.\n\n{shown}",
             )
 
     def _selected_file_manifest(self) -> tuple[MutationManifest, ReviewDecisionTarget]:
@@ -1567,6 +1629,15 @@ class ReviewApplyController(JobController):
                 "The source must belong to an available saved library root (scan root or "
                 "configured Plex library root) and current inventory."
             )
+        identity = capture_source_identity(source)
+        inventory = checked_review_recording(
+            self._window._session_factory,
+            self._window._user_settings,
+            identity,
+            inventory,
+            approved_decision,
+            preview_gate=lambda: not self._window._safe_mode,
+        )
         if approved_decision.needs_date_reapproval(inventory.date, cleared):
             raise MetadataMutationError(LEGACY_YEAR_REAPPROVAL)
         # A lock keeps the current value as the approval spelled it: an approval that writes
@@ -1623,6 +1694,20 @@ class ReviewApplyController(JobController):
             inventory.album_artist, effective_album_artist, spelling
         )
         written_date = approved_decision.proposed_date or inventory.date
+        # 0.8.62: the automation service's rule (ruling dm: a junk genre is never
+        # carried; the field policy keeps the file's own). "approval or file" wrote a
+        # file's "BadMusic" for an approval without a genre, which the write's durable
+        # Review authority refused (a production Bulk Apply stopped at that file).
+        written_genre = (
+            None
+            if "genre" in cleared
+            else review_written_genre(
+                genre_policy_for(self._window._session_factory, self._window._user_settings),
+                approved_decision.proposed_genre,
+                inventory.genre,
+                field_policy=self._window._user_settings.field_policy_genre,
+            )
+        )
         positions, _verified = written_positions(
             self._window._user_settings.album_change_track_numbers,
             album_changed=not album_locked
@@ -1642,7 +1727,7 @@ class ReviewApplyController(JobController):
         # Never kept under a hidden name (0.7.27), and (0.8.x, unreleased) a kept path too long
         # to write is renamed to fit or refused by over_long_paths, as the automation service
         # renders it (application/over_long_paths.write_target).
-        target_relative = write_target(
+        write_to = write_target(
             source=source,
             library_root=library_root,
             mode=(
@@ -1667,7 +1752,18 @@ class ReviewApplyController(JobController):
             # 0.8.37 (part LA): as the automation service renders it.
             visible_folders=self._window._user_settings.hidden_folders == "make_visible",
             over_long=self._window._user_settings.over_long_paths,
-        ).relative
+            # 0.9.2: the year and the other values all songs of the album share.
+            album_names=album_namer(
+                self._window._session_factory,
+                source=source,
+                template=self._window._user_settings.naming_template,
+                library_root=library_root,
+                limits=filename_limits(self._window._user_settings, library_root),
+                date=None if "date" in cleared else written_date,
+                genre=written_genre,
+            ),
+        )
+        target_relative = write_to.relative
         # 0.7.50: the service's rule for the file's MusicBrainz release identity (an approval
         # that recorded another album than the researched one kept the current album).
         release_identity = plan_write_release_identity(
@@ -1684,7 +1780,7 @@ class ReviewApplyController(JobController):
         )
         collision_safe = build_collision_safe_mutation_manifest(
             decision_id=approved_decision.id,
-            source=capture_source_identity(source),
+            source=identity,
             managed_values=ManagedID3Values(
                 title=effective_title,
                 artist=effective_artist,
@@ -1695,22 +1791,7 @@ class ReviewApplyController(JobController):
                 disc_number=None if "disc" in cleared else disc_number,
                 disc_total=None if "disc" in cleared else disc_total,
                 date=(None if "date" in cleared else written_date),
-                # 0.8.62: the automation service's rule (ruling dm: a junk genre is never
-                # carried; the field policy keeps the file's own). "approval or file" wrote a
-                # file's "BadMusic" for an approval without a genre, which the write's durable
-                # Review authority refused (a production Bulk Apply stopped at that file).
-                genre=(
-                    None
-                    if "genre" in cleared
-                    else review_written_genre(
-                        genre_policy_for(
-                            self._window._session_factory, self._window._user_settings
-                        ),
-                        approved_decision.proposed_genre,
-                        inventory.genre,
-                        field_policy=self._window._user_settings.field_policy_genre,
-                    )
-                ),
+                genre=written_genre,
                 composer=approved_decision.proposed_composer,
                 producer=approved_decision.proposed_producer,
                 publisher=approved_decision.proposed_publisher,
@@ -1745,10 +1826,12 @@ class ReviewApplyController(JobController):
             ),
         )
         # 0.8.67: as the automation service: a song Navidrome knows gets its tags first.
-        return (
-            tags_before_move(collision_safe, self._window._user_settings.media_server_navidrome),
-            ReviewDecisionTarget(path=source, candidate_id=candidate_id),
+        planned = tags_before_move(
+            collision_safe, self._window._user_settings.media_server_navidrome
         )
+        if planned.manifest.requires_source_removal or planned.moves_after_navidrome is not None:
+            planned = replace(planned, album_year=write_to.album_year)
+        return planned, ReviewDecisionTarget(path=source, candidate_id=candidate_id)
 
     def library_names(self, paths: tuple[Path, ...]) -> dict[Path, str]:
         """Each file by its path inside its library root (0.8.62), else its folder and name."""
@@ -1915,7 +1998,7 @@ class ReviewApplyController(JobController):
     def apply_selected_file_changes(self) -> None:
         page = self._window.review_page
         if self._window._safe_mode:
-            page.review_action_status.setText("Media writes are disabled in Safe Mode")
+            page.review_action_status.setText(words.SAFE_MODE())
             return
         if self._window.writer_lease_controller.tool_server_holder() is not None:
             self._apply_on_server()
@@ -2015,9 +2098,7 @@ class ReviewApplyController(JobController):
         item = self._window.review_queue_controller.review_item_at_row(row)
         candidate_id = self._window.review_selection.candidate_id
         if item.review_state != ReviewState.APPROVED.value or candidate_id is None:
-            page.review_action_status.setText(
-                "Apply not started · first approve this proposal or keep it unresolved"
-            )
+            page.review_action_status.setText(words.UNAPPROVED())
             return
         if item.needs_date_reapproval:
             page.review_action_status.setText(LEGACY_YEAR_REAPPROVAL)
@@ -2188,6 +2269,8 @@ class ReviewApplyController(JobController):
         notes: list[PlaylistProblem] = []
 
         moves_after: Path | None = None
+        album_year: AlbumYear | None = None
+        last_song: LastSong | None = None
 
         def build() -> tuple[
             MutationManifest,
@@ -2196,7 +2279,7 @@ class ReviewApplyController(JobController):
             str | None,
             tuple[PlaylistProblem, ...],
         ]:
-            nonlocal moves_after
+            nonlocal moves_after, album_year, last_song
             built, target = self._build_safe_manifest(
                 path=path,
                 candidate_id=candidate_id,
@@ -2205,7 +2288,9 @@ class ReviewApplyController(JobController):
                 lock_artist=lock_artist,
                 lock_album=lock_album,
             )
-            manifest, moves_after = built.manifest, built.moves_after_navidrome
+            last_song = bind_last_song(built.manifest, session_factory, settings)
+            manifest, moves_after = last_song.manifest, built.moves_after_navidrome
+            album_year = built.album_year
             playlist_problems: tuple[PlaylistProblem, ...] = ()
             notes.clear()
             if manifest.requires_source_removal and settings.playlist_files_follow_changes:
@@ -2332,12 +2417,15 @@ class ReviewApplyController(JobController):
                 playlist_problems=playlist_problems,
                 playlist_notes=tuple(notes),
                 write_refusal=write_refusal,
+                moving_along=() if last_song is None else last_song.moving_along,
+                staying_files=() if last_song is None else last_song.staying_files,
                 repairs=repairs,
                 rebuild=rebuild,
                 recovery_reservation=apply_reservation,
                 convert_first=converting,
                 keep_review_selection=keep_review_selection or queued is not None,
                 moves_after=moves_after,
+                album_year=album_year,
                 removed_copies=self._removed_copies(
                     (BulkMutationMember(manifest, target.candidate_id, moves_after),)
                 ),
@@ -2434,12 +2522,15 @@ class ReviewApplyController(JobController):
 
     def _retain_apply_backup(self, preflight: FileApplyPreflight | BulkApplyPreflight) -> bool:
         """Take the choice once, before the question, including a queued Apply."""
-        if preflight.confirmed_backup_retained is not None:
-            return preflight.confirmed_backup_retained
-        plan = preflight.manifest if isinstance(preflight, FileApplyPreflight) else preflight.plan
-        return self._window._user_settings.backup_strategy == "full_file" or bool(
-            plan.companions or plan.playlist_edits
-        )
+        retained = preflight.confirmed_backup_retained
+        if retained is None:
+            retained = self._window._user_settings.backup_strategy == "full_file"
+        if isinstance(preflight, FileApplyPreflight):
+            return retained or requires_review_backup(preflight.manifest)
+        # The batch choice covers all tracks and saved covers. A clearing member
+        # keeps its tag backup independently, even when the batch choice is false.
+        plan = preflight.plan
+        return retained or bool(plan.companions or plan.playlist_edits or plan.moves_files_along)
 
     def _confirm_file_apply(
         self, preflight: FileApplyPreflight, *, retain_backup: bool, queued: bool = False
@@ -2483,6 +2574,7 @@ class ReviewApplyController(JobController):
                 cover_detail=cover_detail,
                 place=preflight.moves_after,
             ),
+            *folder_rest_rows(folder.document() for folder in preflight.moving_along),
         )
         history = review_history(self._window._user_settings, preflight)
         problems = tuple(
@@ -2494,6 +2586,7 @@ class ReviewApplyController(JobController):
                     self._window._user_settings.media_server_navidrome, (manifest,)
                 ),
                 moves_note({} if place is None else {source: place}, preflight.removed_copies),
+                year_note(preflight.album_year) if preflight.album_year is not None else "",
                 (
                     "The file name stays: "
                     f"{preflight.skipped_occupied_destination} already exists and is never "
@@ -2504,6 +2597,7 @@ class ReviewApplyController(JobController):
                 f"{manifest.source.path.name} {preflight.path_change_hold}."
                 if preflight.path_change_hold is not None
                 else "",
+                *(folder.message for folder in preflight.staying_files),
                 (
                     "The cover is not embedded: cover embedding is off in Settings > Covers "
                     "and art."
@@ -2520,21 +2614,20 @@ class ReviewApplyController(JobController):
         )
         unchanged = (
             *(
-                label.lower()
+                inline_field(label)
                 for label, before, after in managed_field_pairs(preflight.current, manifest)
                 if not review_values_differ(before, after)
             ),
-            *(() if artwork_bundle is not None else ("the embedded cover",)),
-            *(("the file name and folder",) if path_change_kind == "none" else ()),
-            *(() if repairs is not None else ("the audio",)),
+            *(() if artwork_bundle is not None else (words.EMBEDDED(),)),
+            *((words.PATH(),) if path_change_kind == "none" else ()),
+            *(() if repairs is not None else (words.AUDIO(),)),
         )
         title = change_count_title(1)
         # 0.8.64: library folders the playlist search could not look in, and the playlist
         # review's plain notes (Kodi's), never open the confirmation on their own; their notice
         # goes to the progress line and History.
         asks = bool(
-            manifest.companions
-            or manifest.playlist_edits
+            requires_review_backup(manifest)
             or problems_needing_choice(preflight.playlist_problems)
             or manifest.managed_values.classical_tags is not None
             or repairs is not None
@@ -2553,15 +2646,19 @@ class ReviewApplyController(JobController):
             WriteConfirmationSpec(
                 title=title,
                 summary=apply_summary(
-                    1,
+                    (manifest,),
                     renames=int(path_change_kind == "rename"),
                     moves=int(path_change_kind == "move"),
                     retain_backup=retain_backup,
-                    covers=int(cover_detail is not None),
+                    cover_paths=(manifest.source.path,) if cover_detail is not None else (),
                 )
                 + repair_sentence((repairs,)),
                 scope=str(manifest.source.path),
                 rows=rows,
+                other_files=other_files_text(
+                    (folder.document() for folder in preflight.moving_along),
+                    (folder.document() for folder in preflight.staying_files),
+                ),
                 **playlist_exception_dialog_fields(
                     (problem.display_document() for problem in preflight.playlist_problems),
                     problems,
@@ -2583,7 +2680,7 @@ class ReviewApplyController(JobController):
                     ),
                 ),
                 reversibility=(
-                    "Undo restores the exact backup and the original path."
+                    words.REVERSIBLE()
                     if retain_backup
                     else "Activity keeps the record, but file Undo is unavailable after the write."
                 ),
@@ -2595,6 +2692,12 @@ class ReviewApplyController(JobController):
         if accepted and asks:
             self.history_notices.confirmed(history)
         return accepted
+
+    def _along(self, *operations: str) -> str:
+        """0.9.2: what became of the other files of the albums these writes or Undos moved."""
+
+        line = moved_along_line(self._window._session_factory, *operations)
+        return f" {line}" if line else ""
 
     def _choose_unread(self, move: bool) -> None:
         self._unread_choice = "move" if move else "leave"
@@ -2793,6 +2896,7 @@ class ReviewApplyController(JobController):
         rehearse = self._window._user_settings.rehearse_tag_writes
         content_mismatch = self._window._user_settings.content_mismatch_files
         self._last_apply_repairs = ()
+        self._kept_backups = []
         self._apply_frame_repairs_planned = repairs is not None and _plans_final_frames(
             repairs.steps
         )
@@ -2814,9 +2918,12 @@ class ReviewApplyController(JobController):
         )
         reassess = self._converted_reassessment(reservation)
 
-        def apply() -> MetadataMutationReceipt:
+        def apply() -> MetadataMutationReceipt | _RecordingBlocked:
             # 0.8.63: the recovery folder once more, before anything changes.
-            recheck()
+            try:
+                recheck()
+            except _RecordingRefused as refusal:
+                return refusal.blocked
             try:
                 receipt = write()
             except BaseException:
@@ -2943,8 +3050,12 @@ class ReviewApplyController(JobController):
             self._last_apply_repairs = done
             steps.emit_step(STEP_UPDATING_LIBRARY)
             FileProjectionService(session_factory=session_factory).project(receipt.operation_id)
-            if not retain_backup and not full_backups_are_on(session_factory):
-                release_committed_backup(receipt.backup_path, written.backup_path.parent.parent)
+            if (
+                not retain_backup
+                and not full_backups_are_on(session_factory)
+                and (notice := release_after_write(receipt, written.backup_path.parent.parent))
+            ):
+                self._kept_backups.append(notice)
             return receipt
 
         self._start_file_mutation(
@@ -2964,7 +3075,7 @@ class ReviewApplyController(JobController):
             self._window.review_queue_controller.clear_review_continuation()
             return
         if self._window._safe_mode:
-            page.review_action_status.setText("Media writes are disabled in Safe Mode")
+            page.review_action_status.setText(words.SAFE_MODE())
             return
         if (
             self._window._cover_art_thread is not None
@@ -3119,6 +3230,7 @@ class ReviewApplyController(JobController):
         # 0.8.64: the playlist review's plain notes, shown with the confirmation.
         bulk_notes: list[PlaylistProblem] = []
 
+        @album_names_plan()
         def assemble(
             paths: tuple[Path, ...],
             excluded: list[tuple[Path, str]],
@@ -3133,6 +3245,7 @@ class ReviewApplyController(JobController):
         ]:
             bulk_notes.clear()
             members: list[BulkMutationMember] = []
+            recordings: list[dict[str, Any]] = []
             currents: list[ID3Metadata] = []
             skipped_destinations: list[Path] = []
             path_holds: list[tuple[Path, str]] = []
@@ -3168,7 +3281,14 @@ class ReviewApplyController(JobController):
                 except MEMBER_BUILD_ERRORS as exc:
                     # 0.8.63: the automation server's words for the same left-out file (each
                     # full path as its name).
-                    excluded.append((path, member_build_reason(exc, path.absolute())))
+                    if (
+                        isinstance(exc, WriteRefusedError)
+                        and exc.refusal.reason == "source_changed"
+                    ):
+                        recordings.append(exc.document())
+                        excluded.append((path, exc.refusal.message))
+                    else:
+                        excluded.append((path, member_build_reason(exc, path.absolute())))
                     continue
                 # 0.8.62: the single Apply's write rehearsal for every member that needs no
                 # repair first (a repaired member is rehearsed after its repair,
@@ -3196,6 +3316,7 @@ class ReviewApplyController(JobController):
                         manifest=manifest,
                         review_candidate_id=target.candidate_id,
                         moves_after_navidrome=built.moves_after_navidrome,
+                        album_year=built.album_year,
                     )
                 )
                 currents.append(current)
@@ -3231,9 +3352,12 @@ class ReviewApplyController(JobController):
             # recovery check after it, as if the last file were stuck).
             self.steps.progress.emit(len(paths), len(paths))
             if len(members) < 2:
+                reason = recording_refusal_summary(recordings) or " ".join(
+                    f"{path.name}: {reason}." for path, reason in excluded
+                )
                 raise MetadataMutationError(
                     "Bulk Apply needs at least two approved files that are still exactly as "
-                    "approved. " + " ".join(f"{path.name}: {reason}." for path, reason in excluded)
+                    "approved. " + reason
                 )
             members, folder_holds = bind_bulk_album_companions(
                 members,
@@ -3449,9 +3573,12 @@ class ReviewApplyController(JobController):
             for member, current in zip(plan.members, preflight.currents, strict=False)
         )
         rows = tuple(row for member_rows in changes_by_member for row in member_rows)
+        along = folder_rest_rows(
+            folder.document() for member in plan.members for folder in member.moving_along
+        )
         # 0.8.61: each repair a member needs first is its own row, before the tag changes.
         repair_plans = preflight.repairs
-        rows = (*repair_rows(repair_plans, named=True), *rows)
+        rows = (*repair_rows(repair_plans, named=True), *rows, *along)
         if len(preflight.currents) != len(plan.members):
             # A preflight without the current tags (older callers): name each file.
             rows = tuple(
@@ -3475,6 +3602,7 @@ class ReviewApplyController(JobController):
                     )
                     for path, detail in cover_details.items()
                 ),
+                *along,
             )
         # 0.8.62: a left-out file by its path inside the library, so two copies with one title
         # are told apart (production: two "Close My Eyes Forever" in different folders).
@@ -3489,10 +3617,15 @@ class ReviewApplyController(JobController):
             *self._move_note(preflight),
             *((navidrome_warning,) if navidrome_warning else ()),
             *((note,) if (note := moves_note(waiting, preflight.removed_copies)) else ()),
+            # 0.9.2: each new folder whose year not all songs of its album carry.
+            *(
+                year_document_note(year)
+                for year in album_year_documents(member.album_year for member in plan.members)
+            ),
             *(
                 # 0.8.62: a reason that is a sentence keeps its own full stop (it read
                 # "...then scan it again.. It stays in Review.").
-                f"Left out: {named[path]}: {reason.rstrip().rstrip('.')}. It stays in Review."
+                left_out(named[path], reason, stays_in_review=True)
                 for path, reason in preflight.left_out
             ),
             *(
@@ -3500,6 +3633,7 @@ class ReviewApplyController(JobController):
                 for path in preflight.skipped_occupied_destinations
             ),
             *(f"{path.name} {reason}." for path, reason in preflight.path_change_holds),
+            *(folder.message for member in plan.members for folder in member.staying_files),
             *(
                 (preflight.recovery_capacity.message,)
                 if preflight.recovery_capacity.low_disk_warning
@@ -3507,6 +3641,8 @@ class ReviewApplyController(JobController):
             ),
         )
         count = len(plan.members)
+        manifests = tuple(member.manifest for member in plan.members)
+        kept = apply_backup_count(manifests, retain_backup)
         title = change_count_title(count)
         # 0.8.5: one confirmation for the whole batch, tags and paths in one table (the
         # filename and folder changes no longer ask a second time).
@@ -3515,7 +3651,9 @@ class ReviewApplyController(JobController):
         # goes to the progress line and History.
         asks = bool(
             plan.companions
+            or plan.moves_files_along
             or plan.playlist_edits
+            or any(member.manifest.managed_values.cleared for member in plan.members)
             or problems_needing_choice(preflight.playlist_problems)
             or any(
                 member.manifest.managed_values.classical_tags is not None for member in plan.members
@@ -3536,14 +3674,26 @@ class ReviewApplyController(JobController):
             WriteConfirmationSpec(
                 title=title,
                 summary=apply_summary(
-                    count,
+                    manifests,
                     renames=len(renames) + renamed,
                     moves=len(moves) + len(waiting) - renamed,
                     retain_backup=retain_backup,
-                    covers=len(cover_details),
+                    cover_paths=cover_details,
                 )
                 + repair_sentence(repair_plans),
                 rows=rows,
+                other_files=other_files_text(
+                    (
+                        folder.document()
+                        for member in plan.members
+                        for folder in member.moving_along
+                    ),
+                    (
+                        folder.document()
+                        for member in plan.members
+                        for folder in member.staying_files
+                    ),
+                ),
                 **playlist_exception_dialog_fields(
                     (problem.display_document() for problem in preflight.playlist_problems),
                     problems,
@@ -3559,8 +3709,9 @@ class ReviewApplyController(JobController):
                     *repair_steps(repair_plans),
                     *apply_steps(
                         plan.members[0].manifest.backup_path.parent.parent,
-                        retain_backup=retain_backup,
+                        retain_backup=kept == count,
                         batch=True,
+                        mixed=0 < kept < count,
                     ),
                     # 0.8.64: when the playlists were last checked.
                     *(
@@ -3570,9 +3721,10 @@ class ReviewApplyController(JobController):
                     ),
                 ),
                 reversibility=(
-                    "Undo restores every file of the batch from its verified backup, in reverse "
-                    "order."
-                    if retain_backup
+                    words.APPLY_BATCH_RESTORE()
+                    if kept == count
+                    else mixed_backup_note(kept, count)
+                    if kept
                     else "Activity keeps the record, but Bulk Undo is unavailable after the write."
                 ),
                 confirm_label=title,
@@ -3658,6 +3810,7 @@ class ReviewApplyController(JobController):
         content_mismatch = self._window._user_settings.content_mismatch_files
         token = ScanCancellationToken() if repair_plans else None
         self._last_apply_repairs = ()
+        self._kept_backups = []
         self._apply_frame_repairs_planned = _plans_final_frames(
             step for item in repair_plans for step in item.steps
         )
@@ -3802,9 +3955,12 @@ class ReviewApplyController(JobController):
 
         def apply(
             progress: Callable[[int, int, str], None] | None = None,
-        ) -> BulkMetadataMutationReceipt:
+        ) -> BulkMetadataMutationReceipt | _RecordingBlocked:
             # 0.8.63: the recovery folder once more, before anything changes.
-            recheck()
+            try:
+                recheck()
+            except _RecordingRefused as refusal:
+                return refusal.blocked
             try:
                 receipt = write(progress)
             except BaseException:
@@ -3813,7 +3969,10 @@ class ReviewApplyController(JobController):
                 raise
             if reservation is not None:
                 # T1005 finding 8, T1006 finding 2: what stays in the folder stays counted.
-                reservation.after_write_succeeded(retained=retain_backup)
+                reservation.after_write_succeeded(
+                    retained=retain_backup,
+                    manifests=tuple(member.manifest for member in receipt.member_receipts),
+                )
             return receipt
 
         def seal_written_covers(receipts: tuple[MetadataMutationReceipt, ...]) -> None:
@@ -3913,7 +4072,7 @@ class ReviewApplyController(JobController):
                         if not retain_backup and not full_backups_are_on(
                             self._window._session_factory
                         ):
-                            release_temporary_kept_backups(
+                            self._kept_backups += release_temporary_kept_backups(
                                 stopped, written.members[0].manifest.backup_path.parent.parent
                             )
                         safe_paths = repair_paths_to_put_back(written, stopped)
@@ -3942,7 +4101,10 @@ class ReviewApplyController(JobController):
             if not retain_backup and not full_backups_are_on(self._window._session_factory):
                 backup_root = written.members[0].manifest.backup_path.parent.parent
                 for member_receipt in receipt.member_receipts:
-                    release_committed_backup(member_receipt.backup_path, backup_root)
+                    if not requires_review_backup(member_receipt.manifest) and (
+                        notice := release_after_write(member_receipt, backup_root)
+                    ):
+                        self._kept_backups.append(notice)
             return receipt
 
         if token is not None:
@@ -4019,6 +4181,7 @@ class ReviewApplyController(JobController):
                 + tuple(
                     f"Restore the playlist at {edit.path}" for edit in receipt.plan.playlist_edits
                 )
+                + ((COMES_BACK,) if receipt.plan.moves_files_along else ())
                 + tuple(f"Recover synced lyrics at {path}" for path in created_lyrics),
                 unchanged=("Other files", "Settings", "Immutable transaction history"),
                 sequence=(
@@ -4029,7 +4192,12 @@ class ReviewApplyController(JobController):
                     "Record the linked Bulk Undo in Activity.",
                 ),
                 reversibility="The original Bulk Apply and this Undo remain durably linked.",
-                confirm_label=f"Restore {len(receipt.member_receipts)} Files",
+                # The existing English caption uses an ungrouped count.
+                confirm_label=(
+                    words.DIALOG_RESTORE_FILES(n=len(receipt.member_receipts))
+                    if viewing_draft()
+                    else f"Restore {len(receipt.member_receipts)} Files"
+                ),
             ),
             tuple(
                 member.target_path
@@ -4146,12 +4314,12 @@ class ReviewApplyController(JobController):
         write_now = confirm_apply_undo(
             self._window,
             WriteDialogSpec(
-                title="Undo managed tag/path change",
-                operation="Restore the exact verified backup and original path.",
+                title=words.UNDO_TITLE(),
+                operation=words.UNDO_SUMMARY(),
                 scope=f"{receipt.target_path} → {receipt.source_path}",
                 changes=(
-                    f"MP3 content: current committed version → {receipt.backup_path}",
-                    f"Path: {receipt.target_path} → {receipt.source_path}",
+                    f"{words.UNDO_MP3()}: {words.UNDO_NOW()} → {receipt.backup_path}",
+                    f"{words.UNDO_PATH()}: {receipt.target_path} → {receipt.source_path}",
                     *(
                         ("Cover: the one written with this Apply → the file's cover before it",)
                         if wrote_cover is not None
@@ -4167,18 +4335,19 @@ class ReviewApplyController(JobController):
                         for move in receipt.manifest.companions
                         if move.copy
                     ),
+                    *((COMES_BACK,) if receipt.manifest.takes_files_along else ()),
                 ),
-                unchanged=("Settings", "Immutable transaction history"),
+                unchanged=(words.SETTINGS(), words.HISTORY()),
                 sequence=(
-                    "Revalidate current target and backup identities.",
+                    words.VERIFY(),
                     *(("Verify and back up the created lyrics file.",) if companions else ()),
-                    "Refuse restoration if the original path is occupied.",
-                    "Stage and atomically restore the exact backup.",
+                    words.OCCUPIED(),
+                    words.RESTORE_STEP(),
                     *(("Remove the verified created lyrics file.",) if companions else ()),
-                    "Record the linked Undo transaction in Activity.",
+                    words.RECORD(),
                 ),
-                reversibility="The apply and Undo remain linked and auditable in Activity.",
-                confirm_label="Restore Backup",
+                reversibility=words.LINKED(),
+                confirm_label=words.RESTORE(),
             ),
             (receipt.target_path,)
             if may_change_song_identity(receipt.manifest.managed_values)
@@ -4261,8 +4430,6 @@ class ReviewApplyController(JobController):
             if reservation is not None:
                 reservation.give_back()  # 0.8.63 (T1005 finding 8): the write never started
             return
-        if reservation is not None:
-            reservation.handed_to_write = True
         self._file_mutation_action = action
         self._undo_preflight = undo_preflight
         self._file_mutation_keeps_review_selection = keep_review_selection
@@ -4299,6 +4466,15 @@ class ReviewApplyController(JobController):
         job.worker.failed.connect(job.thread.quit)
         job.worker.finished.connect(job.worker.deleteLater)
         job.worker.failed.connect(job.worker.deleteLater)
+        if reservation is not None:
+            # A worker can stop at admission, recording or move checks before it
+            # enters write(). Only return this worker's unused preflight space.
+            # Once writing starts its own success/failure handling owns all copies.
+            def return_unused_space() -> None:
+                if not (reservation.ended or reservation.writing or reservation.converting):
+                    reservation.give_back()
+
+            job.thread.finished.connect(return_unused_space, Qt.ConnectionType.DirectConnection)
         job.thread.finished.connect(self._on_file_mutation_thread_finished)
         job.thread.finished.connect(job.thread.deleteLater)
         line = getattr(self._window.review_page, "review_progress", None)
@@ -4320,6 +4496,9 @@ class ReviewApplyController(JobController):
         self._window.review_selection_controller.update_file_write_actions()
         self._window.review_selection_controller.update_review_editing()
         thread_lifetime.start_worker(job.thread, job.worker)
+        if reservation is not None:
+            # If setup raises, the preflight's finally still gives its space back.
+            reservation.handed_to_write = True
 
     @Slot(int, int, str)
     def _on_file_mutation_progress(self, completed: int, total: int, path_text: str) -> None:
@@ -4339,6 +4518,33 @@ class ReviewApplyController(JobController):
     @Slot(object)
     def _on_file_mutation_finished(self, result: object) -> None:
         page = self._window.review_page
+        if isinstance(result, _RecordingBlocked):
+            if (
+                result.workflow != self._file_workflow_operation_id
+                or result.request is not self._recheck_cancel
+                or self._file_mutation_action not in {"apply", "bulk_apply", "queued_apply"}
+            ):
+                return
+            self._recheck_cancel = None
+            self._window.review_queue_controller.clear_review_continuation()
+            self._pending_skipped_apply_destinations = ()
+            self._pending_apply_path_holds = ()
+            self._window._pending_bundled_artwork = None
+            self._window._pending_bundled_artwork_source = None
+            self._failed_apply_paths = ()
+            detail = safe_status_error(result.message, limit=1200)
+            shown = display_status(detail)
+            page.review_action_status.setText(shown)
+            page.review_action_status.setToolTip(shown)
+            self._window.status_label.setText(shown)
+            if result.workflow is not None:
+                self._record_apply_activity(
+                    bulk=self._file_mutation_action == "bulk_apply",
+                    event_type="BLOCKED",
+                    message=detail,
+                )
+            self._window.job_surface_controller.refresh_job_drawer()
+            return
         if isinstance(result, _BulkUndoResult):
             self._forget_undone_covers(result.cover_ids)
             result = result.receipt
@@ -4366,6 +4572,8 @@ class ReviewApplyController(JobController):
             return
         skipped_destinations = self._pending_skipped_apply_destinations
         path_holds = self._pending_apply_path_holds
+        if self._file_mutation_action == "apply" and self._kept_backups:
+            self._mutation_backup_retained = True  # after all: the song had changed again
         if self._file_mutation_action == "apply" and isinstance(result, MetadataMutationReceipt):
             self._window.queue_media_server_refresh((result.operation_id,))
             self._queue_moves(result.operation_id)
@@ -4390,7 +4598,7 @@ class ReviewApplyController(JobController):
                     else ""
                 )
                 backup = (
-                    f"backup: {result.backup_path}"
+                    f"backup: {result.backup_path}. Undo is available."
                     if self._mutation_backup_retained
                     else "database history only"
                 )
@@ -4410,12 +4618,11 @@ class ReviewApplyController(JobController):
             self._publish_apply_rows((result.source_path, result.target_path))
             page.review_action_status.setText(
                 (
-                    f"Changes applied in {elapsed:.1f} s · verified backup: {result.backup_path}"
-                    if self._mutation_backup_retained
-                    else (
-                        f"Changes applied in {elapsed:.1f} s · database history recorded; "
-                        "no file Undo retained"
+                    words.APPLY_RETAINED_STATUS(
+                        elapsed=display_number(elapsed, decimals=1), path=str(result.backup_path)
                     )
+                    if self._mutation_backup_retained
+                    else words.APPLY_HISTORY_STATUS(elapsed=display_number(elapsed, decimals=1))
                 )
                 + done_note(self._last_apply_repairs)
             )
@@ -4447,6 +4654,7 @@ class ReviewApplyController(JobController):
                     if self._window._last_file_receipt is not None
                     else "database history recorded; no file Undo"
                 )
+                + self._along(result.operation_id)
                 + self._immediate_history,
                 view=self._window.shell.view_history("file"),
                 undo=partial(self._undo_file_receipt, result)
@@ -4490,6 +4698,7 @@ class ReviewApplyController(JobController):
                     if covers
                     else "Its tags and path came back from the verified backup."
                 )
+                + self._along(str(parent.get("operation_id") or ""))
                 + note,
                 view=self._window.shell.view_history("file"),
                 job=self.mutation_job.thread,
@@ -4499,9 +4708,17 @@ class ReviewApplyController(JobController):
         ):
             self._window.queue_media_server_refresh((result.operation_id,))
             self._queue_moves(result.operation_id)
-            self._window._last_bulk_file_receipt = (
-                result if self._mutation_backup_retained else None
+            manifests = tuple(receipt.manifest for receipt in result.member_receipts)
+            kept = apply_backup_count(manifests, self._mutation_backup_retained)
+            whole = kept == len(manifests)
+            backup_note = (
+                " " + words.APPLY_BATCH_UNDO()
+                if whole
+                else " " + mixed_backup_note(kept, len(manifests))
+                if kept
+                else ""
             )
+            self._window._last_bulk_file_receipt = result if whole else None
             self._window.plex_sync_controller.queue_automatic_plex_sync(
                 tuple(receipt.target_path for receipt in result.member_receipts),
                 scan_required=any(
@@ -4522,7 +4739,7 @@ class ReviewApplyController(JobController):
                     event_type="COMPLETED",
                     message=(
                         f"Bulk Apply completed and verified for "
-                        f"{len(result.member_receipts)} files."
+                        f"{len(result.member_receipts)} files.{backup_note}"
                     ),
                     refresh_views=False,
                 )
@@ -4534,7 +4751,7 @@ class ReviewApplyController(JobController):
                 )
             )
             page.review_action_status.setText(
-                f"Bulk Apply completed · {len(result.member_receipts)} files verified"
+                words.APPLY_BATCH_STATUS(count=len(result.member_receipts)) + backup_note
             )
             page.review_action_status.setToolTip(
                 f"Approved changes were applied. Rename skipped for {len(skipped_destinations)} "
@@ -4556,6 +4773,8 @@ class ReviewApplyController(JobController):
                     if skipped_destinations
                     else "One reviewed batch; every backup verified."
                 )
+                + self._along(*(item.operation_id for item in result.member_receipts))
+                + backup_note
                 + self._immediate_history,
                 view=self._window.shell.view_history("bulk"),
                 undo=(
@@ -4592,7 +4811,10 @@ class ReviewApplyController(JobController):
             )
             self._window.shell.announce(
                 f"Restored {plural(len(result.member_receipts), 'track')}.",
-                "The batch came back from its verified backups.",
+                "The batch came back from its verified backups."
+                + self._along(
+                    *(item.operation_id for item in result.parent_receipt.member_receipts)
+                ),
                 view=self._window.shell.view_history("bulk"),
                 job=self.mutation_job.thread,
             )
@@ -4637,7 +4859,8 @@ class ReviewApplyController(JobController):
             self._window.shell.announce(
                 "Wrote 1 track.",
                 f"{result.path.name} · "
-                + ("verified backup kept" if retained else "database history recorded"),
+                + ("verified backup kept" if retained else "database history recorded")
+                + self._along(str(result.result.get("operation_id") or "")),
                 view=self._window.shell.view_history("file"),
                 job=self.mutation_job.thread,
             )
@@ -4723,7 +4946,8 @@ class ReviewApplyController(JobController):
             if title
             else "Tag/path transaction failed closed"
         )
-        self._window.review_page.review_action_status.setToolTip(detail)
+        shown = display_status(detail)
+        self._window.review_page.review_action_status.setToolTip(shown)
         if self._file_workflow_operation_id is not None:
             self._record_apply_activity(
                 bulk=self._file_mutation_action == "bulk_apply",
@@ -4752,11 +4976,11 @@ class ReviewApplyController(JobController):
             )
             # T0998: a failure whatever the title's words ("stopped" says nothing "failed"), and
             # the action published with it, so Home's row carries Show in Review at once.
-            self._window._show_operation_failure(title, detail, actions=actions)
+            self._window._show_operation_failure(title, shown, actions=actions)
         else:
             self._window._show_operation_failure(
                 title or "Tag and path transaction failed",
-                f"No MP3 was changed, or a committed write requires recovery.\n\n{detail}",
+                f"No MP3 was changed, or a committed write requires recovery.\n\n{shown}",
             )
         self._window.job_surface_controller.refresh_job_drawer()
 
@@ -4806,6 +5030,11 @@ class ReviewApplyController(JobController):
         if close_after_transaction:
             self._window.close()
             return
+        kept, self._kept_backups = self._kept_backups, []
+        if kept:
+            self._window._show_operation_warning(
+                "Backups were kept", "\n\n".join(shown_notices(kept))
+            )
         planned, self._apply_frame_repairs_planned = self._apply_frame_repairs_planned, False
         if planned or any(repair.kind == "final_frames" for repair in self._last_apply_repairs):
             # 0.8.64: an Apply that repaired a final frame first, or put that repair back when
@@ -4826,7 +5055,7 @@ class ReviewApplyController(JobController):
         # the window's immutable preview and insist on the write dialog for each request.
         page = self._window.review_page
         if self._window._safe_mode:
-            page.review_action_status.setText("Media writes are disabled in Safe Mode")
+            page.review_action_status.setText(words.SAFE_MODE())
             return False
         window = self._window
         if self._refused("Not applied", "apply"):
@@ -5333,8 +5562,9 @@ class ReviewApplyController(JobController):
 
     def _mark_queued_apply_refusal(self, paths: tuple[Path, ...], text: str) -> None:
         status = self._window.review_page.review_action_status
-        status.setText(text)
-        status.setToolTip(text)
+        shown = display_status(text)
+        status.setText(shown)
+        status.setToolTip(shown)
         self._window.review_queue_controller.replace_loaded_rows(
             paths, lambda row: replace(row, reason=f"{text} {row.reason}")
         )
@@ -5570,7 +5800,7 @@ class ReviewApplyController(JobController):
             self._mark_queued_apply_refusal(paths, _QUEUED_REVIEW_CHANGED)
             return
         if window._safe_mode:
-            self._mark_queued_apply_refusal(paths, "Media writes are disabled in Safe Mode")
+            self._mark_queued_apply_refusal(paths, words.SAFE_MODE())
         else:
             self._start_recorded_queued_apply(queued)
 

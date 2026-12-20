@@ -53,7 +53,8 @@ def test_recycle_bin_requires_an_explicit_choice_when_a_playlist_would_change(
                 playlist_removal_choice="leave_playlists",
             )
 
-        recycled = tmp_path / "Recycled.mp3"
+        recycled = tmp_path / "$Recycle.Bin" / "Recycled.mp3"
+        recycled.parent.mkdir()
         monkeypatch.setattr(
             duplicate_recycle, "send2trash", lambda path: Path(path).rename(recycled)
         )

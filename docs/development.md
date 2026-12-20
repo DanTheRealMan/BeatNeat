@@ -144,16 +144,15 @@ hygiene](testing-ci-release.md#generated-references-and-release-hygiene).
 
 ## Fast and full test runs
 
-The suite has more than 7,000 collected test cases, and their recorded durations add up to about an
-hour, so a single-process `uv run pytest` takes an hour or more. Pick the smallest run that proves
-the change:
+The suite has tens of thousands of cases. Pick the smallest run that proves the change,
+then use the full matrix for coverage and timing evidence.
 
-| Goal | Command | Typical time |
+| Goal | Command | Time or scope |
 |---|---|---|
 | One test or file while editing | `uv run pytest -q -p no:cacheprovider tests/unit/domain/test_naming.py` | seconds |
 | Everything except the scale proofs, one process | `uv run pytest -q -p no:cacheprovider -m "not performance"` | most of the full run |
-| Parallel-safe unit and integration lanes | `uv run python scripts/run_test_matrix.py --tier fast --jobs 8` | a few minutes |
-| Every test once, branch coverage, timing baseline | `uv run python scripts/run_test_matrix.py --tier full --jobs 8` | about the slowest shard |
+| Parallel-safe unit and integration lanes | `uv run --extra plugins python scripts/run_test_matrix.py --tier fast --jobs 2` | includes the four unit shards in sequence |
+| Every test once, branch coverage, timing baseline | `uv run --extra plugins python scripts/run_test_matrix.py --tier full --jobs 2` | includes both groups and the scale proofs |
 | Only the scale proofs, on an idle machine | `uv run pytest -q -p no:cacheprovider -m performance` | about a minute |
 
 ### Scale proofs
@@ -166,7 +165,7 @@ The proofs in `tests/performance` carry the `performance` marker registered in `
 - the database-retention cache prune at scale (50,000 lookup jobs, 20,000 expired entries).
 
 They are slow and time-bound; deselect them with `-m "not performance"` for quick local runs. The
-full matrix tier deselects them in its eight concurrent shards and runs them on their own beside
+full matrix tier deselects them in its eleven shards and runs them on their own beside
 the serial tail, so every test still runs exactly once. CI keeps them in the serial stateful lane,
 where each shard has its own runner.
 
@@ -185,10 +184,12 @@ the million paths would peak near 100 MB and still fail it.
 
 ### Parallel workers (pytest-xdist)
 
-`pytest-xdist` is a development dependency. The matrix uses it only for the lanes that
-`scripts/ci_test_plan.py` classifies as parallel-safe: `parallel-unit` with 6 workers and
-`parallel-integration` with 4. Transaction, recovery, migration, persistence, release-artifact and
-Qt tests stay single-process on purpose.
+`pytest-xdist` is a development dependency. The private pool and the default local matrix
+run the four `parallel-unit` shards one at a time. Hosted runners and local runs with
+`--jobs 3` or more can run them together.
+The `unit` part and the two halves of `unit-automation` (`unit-automation-1` and `-2`, cases 1
+and 2 of 2) use 2 workers each, and `unit-rest` uses 3. The `parallel-integration` lane uses 2. Transaction, recovery,
+migration, persistence, release-artifact and Qt tests stay single-process.
 
 > [!WARNING]
 > A bare `pytest tests/unit -n auto` is not reliable. It finishes in minutes on a clean checkout,
@@ -196,11 +197,14 @@ Qt tests stay single-process on purpose.
 > index and write objects into the shared repository, fail with `failed to insert into database`
 > when two workers write the same new object at once.
 
-For your own parallel run, use the lane lists:
+To run the application, audio and example plugin part on its own, select its files before
+pytest starts. All workers in this part collect the same list.
 
 ```powershell
-uv run python scripts/ci_test_plan.py --lane parallel-unit | Set-Content unit-files.txt
-uv run pytest "@unit-files.txt" -n auto -m "not performance" -q -p no:cacheprovider
+$files = @(uv run python scripts/ci_test_plan.py --lane parallel-unit --shard unit)
+if ($LASTEXITCODE -ne 0 -or !$files.Count) { throw "Invalid or empty test file list" }
+[IO.File]::WriteAllLines((Join-Path $PWD "unit-files.txt"), [string[]]$files)
+uv run --extra plugins pytest "@unit-files.txt" -n 2 --dist worksteal --max-worker-restart=0 -m "not performance" -q -p no:cacheprovider
 ```
 
 ### Matrix runner
@@ -209,7 +213,7 @@ The fast matrix runs the parallel-safe unit and integration lanes while you iter
 intentionally not release evidence:
 
 ```bash
-uv run python scripts/run_test_matrix.py --tier fast --jobs 8
+uv run --extra plugins python scripts/run_test_matrix.py --tier fast --jobs 2
 ```
 
 Before release, run the exhaustive matrix. It keeps stateful transaction, recovery and Qt tests
@@ -218,12 +222,15 @@ serial tail, combines branch coverage once, and refreshes the timing evidence th
 shards:
 
 ```bash
-uv run python scripts/run_test_matrix.py --tier full --jobs 8 \
+uv run --extra plugins python scripts/run_test_matrix.py --tier full --jobs 2 \
   --output-dir dist/test-evidence
 ```
 
-`--jobs` takes 1 to 8 (default: the CPU count, at most 8). The runner's behavior, evidence files and
-hang handling are described in [Matrix runner](testing-ci-release.md#matrix-runner).
+`--jobs` accepts 1 to 8 and defaults to the CPU count capped at 2. A larger value lets
+more shards run together. Allow several GiB of memory for each concurrent shard and its
+workers. The full tier also runs the performance proofs in a separate process.
+See [Matrix runner](testing-ci-release.md#matrix-runner) for scheduling, evidence files and
+hang handling.
 
 ### Static gates and coverage
 
@@ -250,8 +257,8 @@ combined shard evidence.
 
 ## Database and migrations
 
-The schema has 156 Alembic revisions in one linear chain under
-`src/beatneat/db/migrations/versions/`. The head is `0188_audio_trim_findings`.
+The schema has 157 Alembic revisions in one linear chain under
+`src/beatneat/db/migrations/versions/`. The head is `0189_folder_rest_events`.
 
 - Test both fresh-head creation and the real downgrade and upgrade paths. Never simulate an old
   database by rewriting `alembic_version` while future tables stay in place.

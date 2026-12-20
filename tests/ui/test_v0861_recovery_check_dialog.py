@@ -199,6 +199,29 @@ def test_the_journal_and_activity_open_check_and_resolve(
         window.close()
 
 
+def test_needs_you_names_the_first_blocked_song_and_remaining_copy() -> None:
+    from datetime import UTC, datetime
+
+    from beatneat.application.recovery_attention import RecoveryAttention, RecoveryAttentionReport
+
+    message = 'Verified copies at "New/Two.mp3". Put the song back at "Old/Two.mp3".'
+    batch = RecoveryAttention(
+        category="batch",
+        operation_id="b" * 32,
+        transaction_kind="bulk_file_undo",
+        event_type="MEMBER_UNDONE",
+        stage="Interrupted transaction",
+        severity="failure",
+        occurred_at=datetime(2026, 9, 6, tzinfo=UTC),
+        path="2 selected files",
+        detail=f'Bulk Undo is waiting. {message}\nRestored at "Old/One.mp3".',
+        affected_paths=("New/One.mp3", "New/Two.mp3"),
+    )
+    text = notice_text(RecoveryAttentionReport(items=(batch,)))
+    assert message in text
+    assert "One.mp3" not in text
+
+
 def test_the_notice_text_counts_and_names_several_entries() -> None:
     from datetime import UTC, datetime
 

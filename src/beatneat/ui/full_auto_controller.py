@@ -6,7 +6,7 @@ it, confirms the run when Settings asks for that, shows each track's events and 
 Full Auto panel, pauses, continues, and stops after the current track, and reports the run. It
 undoes one item's write (key ``full_auto_undo``, the item's Undo through the verified journal).
 Closing the window asks the run to stop after the current track and waits for it. Every write
-keeps its backup, verification, journal and Undo; the live list refreshes stay on the window.
+uses a verified backup and journal. The live list refreshes stay on the window.
 
 0.8.62: a batch this window runs (it holds the writer) keeps the tracks a Pause left on disk
 (``ui/durable_job``), also when closing the window pauses it, so after a restart the Full Auto
@@ -52,6 +52,7 @@ from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.job_choices import confirm_cancel, confirm_job_cancel, guard_start
 from beatneat.ui.repair_cleanup_controller import check_repair_cleanups
+from beatneat.ui.review_items import folder_rest_rows, other_files_text
 from beatneat.ui.server_full_auto import ServerFullAuto
 from beatneat.ui.window_jobs import NOTE_ONE_ITEM, JobController, JobControls, WindowJob
 from beatneat.ui.window_text import folder_art_attention_notice, safe_status_error
@@ -64,6 +65,13 @@ if TYPE_CHECKING:
 
 # 0.8.62 (round 3): a run paused on the automation server, kept on disk for the next start.
 SERVER_JOB_KEY = "full_auto_server"
+
+
+def _moved_along(result: dict[str, Any]) -> str:
+    """0.9.2: one line about the other files of the albums the run moved."""
+
+    along = result.get("moved_along")
+    return str(along.get("message", "")) if isinstance(along, dict) else ""
 
 
 class _FullAutoDelivery(JobDelivery):
@@ -97,7 +105,7 @@ class FullAutoController(JobController):
         # 0.8.22, 0.8.61: Pause ends after the current track (each track's write is
         # complete or not started) and keeps the tracks left for Continue (0.8.62: on disk; a
         # server run keeps them on the server); Cancel asks first, ends there and forgets them
-        # (on the server the paused run is ended). Written tracks stay, with their Undo.
+        # (on the server the paused run is ended). Completed changes stay in place.
         self.job: WindowJob[FullAutoWorker] = WindowJob(
             "full_auto",
             closing_status="Cancelling Full Auto Process before exit...",
@@ -108,14 +116,13 @@ class FullAutoController(JobController):
                 stop=True,
                 continue_after_stop=True,
                 pause_note=(
-                    "Pause after the current track; each track written so far is verified and "
-                    "can be undone (Undo selected works while paused), and Continue processes "
-                    "the rest."
+                    "Pause after the current track. Each write is verified. While paused, "
+                    "you can use Undo selected for changes with saved backups. Continue "
+                    "processes the rest."
                 ),
                 stop_note=(
-                    "End after the current track and forget the tracks not started (they stay "
-                    "unchanged); the tracks written stay written, with their Undo. It asks "
-                    "first."
+                    "End after the current track and forget the remaining tracks, which stay "
+                    "unchanged. BeatNeat asks first."
                 ),
                 writes_files=True,
             ),
@@ -358,7 +365,7 @@ class FullAutoController(JobController):
         summary = (
             f"Full Auto identifies {plural(len(paths), 'selected track')}, chooses the artwork, "
             "approves the best proposals and writes them. Each file is checked, backed up and "
-            "verified first, and every write is in Activity with Undo."
+            "verified first. Activity lists every write."
         )
         if done is not None:
             summary = (
@@ -376,14 +383,17 @@ class FullAutoController(JobController):
                 "Identify and research each track.",
                 "Choose the strongest artwork and approve the best proposal.",
                 "Back up each file, write the approved changes and verify them.",
-                "Record each write so Activity can undo it.",
+                "Record each write in Activity.",
             ),
             problems=(
                 *warning_lines(selection_preview(self._window._user_settings, paths)),
                 "The changes are decided while it runs; a failing file stops alone and the rest "
                 "go on.",
             ),
-            reversibility="Undo each write from Activity or the Auto Processing Studio.",
+            reversibility=(
+                "Check Activity or the Auto Processing Studio for available Undo actions. "
+                "Undo for tags and covers needs the saved backups."
+            ),
             confirm_label=title,
         )
 
@@ -452,7 +462,7 @@ class FullAutoController(JobController):
                 self._window,
                 "End the paused Full Auto run?",
                 "End the paused run before starting Full Auto for the current selection? "
-                "Completed writes and their Undo will stay in Activity.",
+                "Completed writes stay in Activity. Check there for available Undo actions.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -979,6 +989,7 @@ class FullAutoController(JobController):
         companions = preview["companions"] if isinstance(preview, dict) else preview
         playlist_holds = preview.get("playlist_holds", []) if isinstance(preview, dict) else []
         cue_holds = preview.get("cue_sheet_holds", []) if isinstance(preview, dict) else []
+        folder_rests = preview.get("folder_rests", []) if isinstance(preview, dict) else []
         companion_groups = cast(list[dict[str, Any]], companions)
         rows = tuple(
             ChangeRow(Path(track).name, action, source, target)
@@ -1014,6 +1025,7 @@ class FullAutoController(JobController):
             )
             if (source, target) not in album_paths
         )
+        rows += folder_rest_rows(folder_rests)
         confirmed = confirm_write(
             self._window,
             WriteConfirmationSpec(
@@ -1034,6 +1046,10 @@ class FullAutoController(JobController):
                     else "Review the companion moves and copies Full Auto can make in this run."
                 ),
                 rows=rows,
+                other_files=other_files_text(
+                    folder_rests,
+                    preview.get("staying_files", ()) if isinstance(preview, dict) else (),
+                ),
                 problems=(warning_lines(preview) if isinstance(preview, dict) else ())
                 + tuple(
                     f"{Path(group['path']).name}: {group['path_change_hold']}"
@@ -1118,7 +1134,7 @@ class FullAutoController(JobController):
                 "are unchanged"
             )
             self._window.status_label.setToolTip(
-                "Completed verified transactions remain recorded and undoable."
+                "Completed writes stay recorded. Check Activity for available Undo actions."
             )
             return
         if cancelled:
@@ -1138,8 +1154,8 @@ class FullAutoController(JobController):
                 + (f" · {left:,} left · Continue processes them" if left else "")
             )
             self._window.status_label.setToolTip(
-                "Completed verified transactions remain recorded and undoable. Unstarted tracks "
-                "were unchanged."
+                "Completed writes stay recorded. Unstarted tracks are unchanged. "
+                "Check Activity for available Undo actions."
             )
             return
         if self._full_auto_server is None:
@@ -1164,7 +1180,7 @@ class FullAutoController(JobController):
             )
         self._window.status_label.setToolTip(
             f"{count:,} exact tracks were processed. Open Review or Activity for "
-            "per-file details and Undo."
+            "per-file details and available Undo actions."
         )
         # 0.8.4 (part B): the completion message (a run with failures keeps its warning too).
         self._window.shell.announce(
@@ -1173,7 +1189,7 @@ class FullAutoController(JobController):
             if companions
             else f"{failed + held:,} need attention in Review."
             if failed or held
-            else "Every write was verified.",
+            else f"Every write was verified. {_moved_along(result)}".strip(),
             view=self._window.shell.view_history("file"),
             job=self.job.thread,
         )

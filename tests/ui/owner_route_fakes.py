@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+import pytest
 from tests.unit.automation.test_v0745_plex_playlist_carry import Mapper
 from tests.unit.automation.test_v0798a_duplicate_user_data import UserDataPlex
 
@@ -18,7 +19,29 @@ from beatneat.application.metadata_mutation import (
     MetadataMutationExecutor,
 )
 from beatneat.application.plex_integration import PlexClient
+from beatneat.audio.fingerprint import (
+    ChromaprintAdapter,
+    FingerprintAvailability,
+    FingerprintResult,
+    FingerprintToolMissing,
+)
 from beatneat.automation.service import AutomationService
+
+
+def install_recording_check(root: Path, patch: pytest.MonkeyPatch) -> None:
+    """Give the desktop and its child writer the same synthetic sound or missing tool."""
+    payload = (root / "test-fpcalc").read_text(encoding="ascii")
+    ready = FingerprintAvailability(bool(payload), "fpcalc" if payload else None, "test")
+
+    def compare(_self: ChromaprintAdapter, path: Path) -> FingerprintResult:
+        assert path.parent == root / "media"
+        (root / "compared").write_text(path.name, encoding="utf-8")
+        if not payload:
+            raise FingerprintToolMissing("fpcalc missing")
+        return FingerprintResult(payload, 52.0)
+
+    patch.setattr(ChromaprintAdapter, "availability", lambda _self: ready)
+    patch.setattr(ChromaprintAdapter, "fingerprint", compare)
 
 
 class ScenarioPlex(UserDataPlex):

@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from beatneat.automation.media_server_operations import MAX_REFRESH_RECEIPTS
+from beatneat.ui import review_messages as msg
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import plural
 from beatneat.ui.tool_run import ApplyOutcome, AuditOutcome, PreviewOutcome, ToolFilter, ToolRow
@@ -16,25 +17,26 @@ from beatneat.ui.write_confirmation import WriteConfirmationSpec
 
 _RECEIPT_ID = re.compile(r"[0-9a-f]{32}")
 _PREVIEW = "media_servers.refresh.preview"
-_RESULT_TEXT = {
-    "accepted": "Accepted the refresh request",
-    "clear": "Tag writing is off for shared folders",
-    "deferred": "A refresh is already running",
-    "not_configured": "Needs connection settings",
-    "unmapped": "No mapped changes",
-    "credential_missing": "Needs a credential in Settings",
-    "partial": "Accepted some requests",
-    "failed": "Could not finish the request",
-    "ok": "Tag-writing settings checked",
-    "warning": "Check tag-writing settings",
-    "unknown": "Could not confirm the result",
-    "unavailable": "No reply",
-    # 0.8.63: JRiver's changes join the waiting list; Send waiting changes previews them.
-    "waiting": "Waiting: Send waiting changes in Settings shows the exact preview",
-    "already_waiting": "Already waiting to be sent",
-    "refused": "No request sent. Check the selected changes and folder mappings.",
-    "disabled": "Off in Settings",
+_RESULT_LABELS = {
+    "accepted": msg.TOOL_RECEIPT_ACCEPTED,
+    "clear": msg.TOOL_RECEIPT_CLEAR,
+    "deferred": msg.TOOL_RECEIPT_DEFERRED,
+    "not_configured": msg.TOOL_RECEIPT_NOT_CONFIGURED,
+    "unmapped": msg.TOOL_RECEIPT_NONE,
+    "credential_missing": msg.TOOL_RECEIPT_CREDENTIAL_MISSING,
+    "partial": msg.TOOL_RECEIPT_PARTIAL,
+    "failed": msg.TOOL_RECEIPT_FAILED,
+    "ok": msg.TOOL_RECEIPT_OK,
+    "warning": msg.TOOL_RECEIPT_WARNING,
+    "unknown": msg.TOOL_RECEIPT_UNKNOWN,
+    "unavailable": msg.TOOL_RECEIPT_UNAVAILABLE,
+    "waiting": msg.TOOL_RECEIPT_WAITING,
+    "already_waiting": msg.TOOL_RECEIPT_ALREADY_WAITING,
+    "refused": msg.TOOL_RECEIPT_REFUSED,
+    "disabled": msg.TOOL_RECEIPT_OFF,
 }
+# Audit and support history retain the original wording.
+_RESULT_TEXT = {key: label.text for key, label in _RESULT_LABELS.items()}
 _SERVER_NAMES = {"jriver": "JRiver", "kodi": "Kodi"}
 
 
@@ -129,7 +131,11 @@ class MediaServersTool:
         progress(0, count, "Reading verified receipts")
         if not receipts or is_cancelled():
             return AuditOutcome(
-                (), "No recent write receipts", "Choose an exact write from Activity.", 0
+                (),
+                "No recent write receipts",
+                "Choose an exact write from Activity.",
+                0,
+                display_summary=lambda: (msg.TOOL_RECEIPT_NO_RECENT(), msg.TOOL_RECEIPT_CHOOSE()),
             )
         result = service.invoke(_PREVIEW, _arguments(list(receipts), folder))
         progress(count, count, "Read verified receipts and local server mappings")
@@ -141,9 +147,12 @@ class MediaServersTool:
                 0,
                 read=count,
                 total=count,
+                display_summary=lambda: (msg.TOOL_RECEIPT_DISABLED(), msg.TOOL_RECEIPT_ENABLE()),
             )
         rows = tuple(
-            _receipt_row(item, receipts[item["operation_id"]], result["targets"])
+            _receipt_row(
+                item, receipts[item["operation_id"]], result["targets"], chosen=scope == "one"
+            )
             for item in result["items"]
             if scope != "mapped" or item["mapped_change_count"] > 0
         )
@@ -157,7 +166,18 @@ class MediaServersTool:
             f"Checked {plural(count, 'receipt')} and their local server mappings. "
             "Saved replies describe each server's last check."
         )
-        return AuditOutcome(rows, headline, note, eligible, read=count, total=count)
+        return AuditOutcome(
+            rows,
+            headline,
+            note,
+            eligible,
+            read=count,
+            total=count,
+            display_summary=lambda: (
+                msg.TOOL_RECEIPT_READY(n=eligible) if eligible else msg.TOOL_RECEIPT_NO_WRITES(),
+                msg.TOOL_RECEIPT_NOTE(n=count),
+            ),
+        )
 
     @staticmethod
     def _recent_receipts(service: Any) -> dict[str, str]:
@@ -183,7 +203,7 @@ class MediaServersTool:
         result = service.invoke(_PREVIEW, _arguments([row.key for row in rows], folder))
         plan = _RefreshPlan.from_result(result, folder)
         if not plan.receipts or not plan.targets:
-            return PreviewOutcome(None, 0, "No checked receipts match your server mappings.")
+            return PreviewOutcome(None, 0, msg.TOOL_REFRESH_NO_MATCHES())
         notified = [
             item
             for item in plan.targets
@@ -191,31 +211,25 @@ class MediaServersTool:
         ]
         requests = sum(count for _name, count, _changes in notified)
         targets = ", ".join(name for name, _count, _changes in notified)
-        message = (
-            f"Ready to send {plural(requests, 'refresh request')} to {targets}. "
-            if requests
-            else ""
-        )
+        sentences = []
+        if requests:
+            sentences.append(msg.TOOL_REFRESH_READY(n=requests, targets=targets))
         if any(name == "Lidarr" for name, _count, _changes in plan.targets):
-            message += "Ready to check Lidarr for tag writing. "
+            sentences.append(msg.TOOL_REFRESH_LIDARR())
         if any(name == "JRiver" for name, _count, _changes in plan.targets):
-            message += "JRiver's changes join its waiting changes for an exact preview. "
+            sentences.append(msg.TOOL_REFRESH_JRIVER())
         if any(name.startswith("Kodi") for name, _count, _changes in plan.targets):
-            message += "Kodi's changes join its waiting changes for an exact preview. "
+            sentences.append(msg.TOOL_REFRESH_KODI())
         if any(name == "Navidrome" for name, _count, _changes in plan.targets):
-            message += "Navidrome reads the changes with its next scan. "
-        message += (
-            f"{plan.mapped:,} of {plan.changes:,} changes match a server mapping "
-            f"across {plural(plan.folders, 'local folder')} in the selected receipts. "
-            "Music files stay as they are."
+            sentences.append(msg.TOOL_REFRESH_NAVIDROME())
+        sentences.append(
+            msg.TOOL_REFRESH_SCOPE(n=plan.folders, count=plan.mapped, total=plan.changes)
         )
         if plan.mapped < plan.changes:
-            outside = plural(plan.changes - plan.mapped, "change")
-            message += f" Left out {outside} outside the server mappings."
+            sentences.append(msg.TOOL_REFRESH_OUTSIDE(n=plan.changes - plan.mapped))
         if result["left_out"]:
-            message += (
-                f" Left out {plural(result['left_out'], 'receipt')} without verified changes."
-            )
+            sentences.append(msg.TOOL_REFRESH_MISSING(n=result["left_out"]))
+        message = " ".join(sentences)
         lines = tuple(
             f"{name} · {plural(changes, 'mapped change')} · "
             + (
@@ -229,7 +243,14 @@ class MediaServersTool:
             )
             for name, count, changes in plan.targets
         )
-        return PreviewOutcome(None, len(plan.receipts), message, context=plan, lines=lines)
+        return PreviewOutcome(
+            None,
+            len(plan.receipts),
+            message,
+            context=plan,
+            lines=lines,
+            refresh_operation="media_servers.refresh",
+        )
 
     def apply(self, service: Any, preview: PreviewOutcome, progress: Progress) -> ApplyOutcome:
         plan = preview.context
@@ -291,27 +312,53 @@ def _arguments(receipts: list[str], folder: str | None) -> dict[str, Any]:
     return arguments
 
 
-def _receipt_row(item: Mapping[str, Any], label: str, targets: Mapping[str, Any]) -> ToolRow:
+def _receipt_row(
+    item: Mapping[str, Any], label: str, targets: Mapping[str, Any], *, chosen: bool = False
+) -> ToolRow:
     receipt = item["operation_id"]
     mapped = item["mapped_change_count"]
     changes = item["change_count"]
-    folders = plural(item["folder_count"], "local folder")
+    folder_count = item["folder_count"]
+    folders = plural(folder_count, "local folder")
     servers = item["mapped_servers"]
     why = [
         f"Receipt {receipt}",
         f"{mapped:,} of {changes:,} changes match server mappings in {folders}.",
     ]
+    replies: list[tuple[str, str, str]] = []
     for name in servers:
         last = targets[name]["last_reply"]
         if last is None:
             why.append(f"{name} · No saved reply yet.")
+            replies.append((name, "", ""))
         else:
             observed = _RESULT_TEXT.get(last["status"], "Check the server")
             at = datetime.fromisoformat(last["at"]).astimezone()
             why.append(f"{name} · Latest saved server-wide reply: {observed} · {at:%Y-%m-%d %H:%M}")
+            replies.append((name, last["status"], f"{at:%Y-%m-%d %H:%M}"))
+
+    def display_text(row: ToolRow) -> tuple[tuple[str, ...], str, str]:
+        details = [
+            msg.TOOL_RECEIPT_RECEIPT(key=receipt),
+            msg.TOOL_RECEIPT_MATCHED(n=folder_count, count=mapped, total=changes),
+        ]
+        for server, status, when in replies:
+            if when:
+                state = _RESULT_LABELS.get(status, msg.TOOL_RECEIPT_CHECK)()
+                details.append(f"{server} · {msg.TOOL_RECEIPT_LAST(result=state)} · {when}")
+            else:
+                details.append(f"{server} · {msg.TOOL_RECEIPT_NO_REPLY()}")
+        cells = (
+            msg.TOOL_RECEIPT_WRITE() if chosen else row.cells[0],
+            row.cells[1],
+            row.cells[2] if replies else msg.TOOL_RECEIPT_UNMAPPED(),
+        )
+        return cells, "\n".join(details), row.tooltip
+
     return ToolRow(
         receipt,
         (label, f"{changes:,}", ", ".join(servers) or "No matching mapping"),
         "\n".join(why),
         selectable=bool(mapped),
+        display_text=display_text,
     )

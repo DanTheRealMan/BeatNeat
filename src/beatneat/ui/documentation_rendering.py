@@ -86,6 +86,7 @@ from beatneat.ui.documentation_model import (
     SettingsLink,
 )
 from beatneat.ui.theme import THEME_TOKENS
+from beatneat.ui.widget_paint import widget_painter
 from beatneat.ui.window_text import BREAK_MARK, without_break_marks
 
 ASSET_ROOT = Path(__file__).resolve().parents[1] / "assets"
@@ -389,15 +390,14 @@ class DiagramWidget(QWidget):
         return QSize(1, 1)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
-        if self._raster is None:
-            self._renderer(documentation_theme(self)).render(painter, self._target())
-        else:
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-            painter.drawPixmap(self._target(), self._raster, QRectF(self._raster.rect()))
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+            if self._raster is None:
+                self._renderer(documentation_theme(self)).render(painter, self._target())
+            else:
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+                painter.drawPixmap(self._target(), self._raster, QRectF(self._raster.rect()))
 
     def changeEvent(self, event: QEvent) -> None:
         if event.type() in {QEvent.Type.PaletteChange, QEvent.Type.StyleChange}:

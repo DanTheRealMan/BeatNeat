@@ -370,7 +370,7 @@ def _url_host(host: str) -> str:
     return f"[{host}]" if ":" in host and not host.startswith("[") else host
 
 
-def publish_secret_file(path: Path, content: str) -> None:
+def publish_secret_file(path: Path, content: str | bytes) -> None:
     """Write ``content`` to ``path`` so that only the current user can read it, or nothing.
 
     The file is created under a temporary name already carrying the restrictive permission
@@ -386,7 +386,7 @@ def publish_secret_file(path: Path, content: str) -> None:
     except OSError as exc:
         raise TokenPublicationError("its folder could not be created") from exc
     temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
-    data = content.encode("utf-8")
+    data = content.encode("utf-8") if isinstance(content, str) else content
     try:
         if os.name == "nt":
             _windows_write_user_only(temporary, data)

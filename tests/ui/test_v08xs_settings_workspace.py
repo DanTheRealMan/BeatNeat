@@ -1507,7 +1507,7 @@ def test_an_invalid_value_is_named_under_its_row(window: MainWindow) -> None:
     window.settings_change_tracker.refresh()
     error = editor.parentWidget().findChild(QLabel, "settingsInlineValidation")
     assert error is not None and error.isVisible()
-    assert "naming template contains malformed braces" in error.text()
+    assert "BeatNeat has no part named {nope}" in error.text()
     assert editor.property("invalid") is True
     assert "needs attention" in workspace.group_index.currentItem().toolTip()
 

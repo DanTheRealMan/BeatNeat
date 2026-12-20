@@ -52,6 +52,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from beatneat.application import gui_yield, move_warnings
+from beatneat.application.album_name_parts import album_namer
 from beatneat.application.artist_names import (
     ArtistNameModel,
     IdentityAnalysis,
@@ -1040,6 +1041,15 @@ class ArtistNameOperations:
                 include_disc_when_single=settings.include_disc_when_single,
                 limits=filename_limits(settings, library_root),
                 over_long=settings.over_long_paths,
+                album_names=album_namer(
+                    self._service.session_factory,
+                    source=path,
+                    template=template,
+                    library_root=library_root,
+                    limits=filename_limits(settings, library_root),
+                    date=values.date,
+                    genre=values.genre,
+                ),
             )
         except KeptPathRefused as kept_refusal:
             # 0.8.x (unreleased): a kept path too long to write under over_long_paths skip, or

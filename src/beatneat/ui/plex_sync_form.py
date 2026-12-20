@@ -19,11 +19,11 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.db.engine import SessionFactory
+from beatneat.ui import review_messages as msg
 from beatneat.ui.job_controls import JobControlBar
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.table_fit import TableFit, fit_table
 from beatneat.ui.table_widgets import PersistentTableBehavior
-from beatneat.ui.tool_common import plural
 from beatneat.ui.window_jobs import WindowJob
 
 if TYPE_CHECKING:
@@ -62,23 +62,23 @@ class PlexSyncForm(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         scope_row = QHBoxLayout()
-        scope_label = QLabel("What to sync")
+        scope_label = QLabel(msg.TOOL_SYNC_SCOPE())
         scope_row.addWidget(scope_label)
         self.scope = QComboBox()
         self.scope.setObjectName("plexSyncScope")
         scope_label.setBuddy(self.scope)
-        self.scope.setAccessibleName("What to sync to Plex")
-        self.scope.addItem("Selected Library tracks", "tracks")
-        self.scope.addItem("Folders in Scan Scope", "folders")
+        self.scope.setAccessibleName(msg.TOOL_SYNC_SCOPE_NAME())
+        self.scope.addItem(msg.TOOL_SYNC_SELECTED(), "tracks")
+        self.scope.addItem(msg.TOOL_SYNC_SAVED(), "folders")
         self.scope.currentIndexChanged.connect(self._scope_changed)
         scope_row.addWidget(self.scope)
         scope_row.addStretch(1)
-        self.settings_button = QPushButton("Open Plex settings")
+        self.settings_button = QPushButton(msg.TOOL_SYNC_SETTINGS())
         self.settings_button.setProperty("kind", "quiet")
         self.settings_button.clicked.connect(self.settings_requested)
         self.settings_button.hide()
         scope_row.addWidget(self.settings_button)
-        self.compare_button = QPushButton("Compare with Plex")
+        self.compare_button = QPushButton(msg.TOOL_SYNC_COMPARE())
         self.compare_button.setObjectName("plexSyncCompareButton")
         self.compare_button.setProperty("kind", "primary")
         self.compare_button.clicked.connect(self._compare)
@@ -86,18 +86,24 @@ class PlexSyncForm(QWidget):
         layout.addLayout(scope_row)
         self.scope_note = _status_text()
         layout.addWidget(self.scope_note)
-        self.status = _status_text("Compare your selection to see what Plex would update.")
-        self.status.setAccessibleName("Plex synchronization status")
+        self.status = _status_text(msg.TOOL_SYNC_COMPARE_TIP())
+        self.status.setAccessibleName(msg.TOOL_SYNC_STATUS())
         layout.addWidget(self.status)
 
         self.table = QTableView()
         self.table.setObjectName("plexSyncReviewTable")
-        self.table.setAccessibleName("File and Plex metadata differences")
+        self.table.setAccessibleName(msg.TOOL_SYNC_METADATA())
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.verticalHeader().hide()
         self._table_model = QStandardItemModel(0, 4, self.table)
-        self._table_model.setHorizontalHeaderLabels(("File", "Field", "File value", "Plex value"))
+        columns = (
+            msg.TOOL_SERVER_FILE,
+            msg.TOOL_SYNC_FIELD,
+            msg.TOOL_SYNC_FILE_VALUE,
+            msg.TOOL_SYNC_PLEX_VALUE,
+        )
+        self._table_model.setHorizontalHeaderLabels(tuple(column() for column in columns))
         self.table.setModel(self._table_model)
         self.table.setColumnWidth(1, 120)
         self.table.horizontalHeader().setSectionsClickable(True)
@@ -108,6 +114,7 @@ class PlexSyncForm(QWidget):
                 self.table,
                 session_factory,
                 table_id="plex-sync-differences",
+                column_ids=tuple(column.text for column in columns),
                 default_widths=(190, 120, 160, 160),
                 default_sort_column=-1,
                 remember_order=True,
@@ -127,10 +134,10 @@ class PlexSyncForm(QWidget):
 
         bottom = QHBoxLayout()
         self._range = QLabel("")
-        self._range.setAccessibleName("Differences shown")
+        self._range.setAccessibleName(msg.TOOL_SYNC_RANGE())
         bottom.addWidget(self._range)
         bottom.addStretch(1)
-        self.apply_button = QPushButton("Synchronize Plex…")
+        self.apply_button = QPushButton(msg.TOOL_SYNC_SYNCHRONIZE())
         self.apply_button.setObjectName("plexSyncApplyButton")
         self.apply_button.setProperty("kind", "write")
         self.apply_button.setProperty("writeAction", True)
@@ -158,20 +165,16 @@ class PlexSyncForm(QWidget):
         self._controller.clear_tool_preview(self)
         self.settings_button.hide()
         folders = self.scope.currentData() == "folders"
-        noun = "saved folder" if folders else "selected track"
+        scope = msg.TOOL_SYNC_FOLDER_COUNT if folders else msg.TOOL_SYNC_TRACK_COUNT
         count = len(self._roots) if folders else self._paths_count
-        self.scope_note.setText(plural(count, noun))
+        self.scope_note.setText(scope(n=count))
         self.scope_note.setToolTip("\n".join(str(root) for root in self._roots) if folders else "")
         self.compare_button.setEnabled(bool(count) and not self.busy)
         self.apply_button.setEnabled(False)
         self._rows = ()
         self._show_rows(0)
         self.step_changed.emit(0)
-        self.status.setText(
-            "Compare your selection to see what Plex would update."
-            if count
-            else "Choose tracks or saved folders in Library, then reopen Sync to Plex."
-        )
+        self.status.setText(msg.TOOL_SYNC_COMPARE_TIP() if count else msg.TOOL_SYNC_SELECT())
 
     def _compare(self) -> None:
         self._controller.preview_tool_scope(
@@ -198,8 +201,9 @@ class PlexSyncForm(QWidget):
         self.table.setVisible(bool(rows))
         self._range.setVisible(bool(rows))
         self._range.setText(
-            f"{self._offset + 1:,} to {self._offset + len(rows):,} "
-            f"of {len(self._rows):,} differences"
+            msg.TOOL_SYNC_DIFFERENCES(
+                start=self._offset + 1, end=self._offset + len(rows), total=len(self._rows)
+            )
             if rows
             else ""
         )
@@ -218,9 +222,7 @@ class PlexSyncForm(QWidget):
             self._rows = ()
             self._show_rows(0)
         self.status.setText(
-            "Comparing the selected scope with Plex…"
-            if phase == "preview"
-            else "Sending confirmed updates and verifying the result…"
+            msg.TOOL_SYNC_COMPARING() if phase == "preview" else msg.TOOL_SYNC_VERIFYING()
         )
         self.step_changed.emit(1 if phase == "preview" else 3)
         self.job_bar.refresh()
@@ -245,8 +247,13 @@ class PlexSyncForm(QWidget):
         self._set_idle()
         self.apply_button.setEnabled(True)
         self.status.setText(
-            f"{plural(tracks, 'track')} compared · {plural(len(rows), 'difference')} · "
-            f"{plural(scan_folders, 'folder scan')} in this preview."
+            " · ".join(
+                (
+                    msg.TOOL_SYNC_COMPARED(n=tracks),
+                    msg.TOOL_SYNC_DIFFERENCE_COUNT(n=len(rows)),
+                    msg.TOOL_SYNC_FOLDER_PREVIEW(n=scan_folders),
+                )
+            )
         )
         self.step_changed.emit(2)
 

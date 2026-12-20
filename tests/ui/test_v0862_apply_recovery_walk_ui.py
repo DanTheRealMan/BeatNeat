@@ -311,6 +311,10 @@ def test_the_server_apply_confirmation_gives_the_same_reason(
     manifest = SimpleNamespace(
         source=source,
         backup_path=tmp_path / "recovery" / ("a" * 32) / "Afterglow.mp3",
+        managed_values=SimpleNamespace(cleared=()),
+        companions=(),
+        playlist_edits=(),
+        takes_files_along=False,
         artwork=None,
     )
     monkeypatch.setattr(

@@ -11,6 +11,7 @@ Read-only: nothing here writes the database or a file.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -52,6 +53,8 @@ from beatneat.domain.genre_marks import (
     released_text,
 )
 from beatneat.domain.mood_map import MoodAcross, MoodAxis, MoodBox
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.genre_key_wheel import KeyWheelFigure
 from beatneat.ui.genres_extras import (
     NEUTRAL_FAMILIES,
@@ -60,6 +63,7 @@ from beatneat.ui.genres_extras import (
     PlayedByYearFigure,
     PlayedYearRowView,
     PlaysControl,
+    display_play_period,
 )
 from beatneat.ui.genres_fingerprints import (
     ARTISTS_SHOWN,
@@ -76,6 +80,7 @@ from beatneat.ui.genres_release_strip import (
 from beatneat.ui.genres_time_charts import Pick
 from beatneat.ui.genres_time_models import (
     COLOURED_FAMILIES,
+    EN_DASH,
     OTHER_KEY,
     OTHER_TOO_LONG,
     PLACEMENT_OF_SOURCE,
@@ -97,6 +102,7 @@ from beatneat.ui.genres_time_models import (
     counted_text,
     filter_note,
     period_label,
+    program_names,
     short_name,
 )
 from beatneat.ui.genres_time_source import TimelineQuery
@@ -260,18 +266,14 @@ def timeline_from(
             )
         )
     totals = tuple(float(series.period_totals.get(key, 0.0)) for key in series.periods)
-    note = series.note
+    note = _play_summary(series) if series.measure == "plays" else series.note
     if series.level == "genre" and any(
         cell.key == REST_KEY and cell.mark is None for cell in series.cells
     ):
         note = f"{note} {OTHER_TOO_LONG}".strip()
     # Under Played in the plays without a date are the figure's note (not tracks of no year).
     if series.unknown_tracks and series.basis != "played":
-        unknown = counted_text(series.unknown_tracks, "tracks")
-        verb = "is" if series.unknown_tracks == 1 else "are"
-        note = (note + " " if note else "") + (
-            f"{unknown} of an unknown year {verb} not drawn (they are in the Library)."
-        )
+        note = " ".join(filter(None, (note, msg.GTIME_UNKNOWN_YEAR(n=series.unknown_tracks))))
     return GenreTimeline(
         series.measure,
         series.basis,
@@ -301,7 +303,7 @@ def every_from(overview: GenreOverview, measure: str) -> EveryGenre:
         )
         for row in overview.rows
     )
-    note = "" if measure == "tracks" else "Every genre counts tracks (each track once)."
+    note = "" if measure == "tracks" else msg.GTIME_EVERY_COUNTING()
     return EveryGenre(
         "tracks",
         genres,
@@ -364,10 +366,7 @@ def names_from(overview: GenreOverview, families: Sequence[GenreFamily] = ()) ->
     coverage = overview.coverage
     note = ""
     if coverage.without_genre:
-        note = (
-            f"{counted_text(coverage.without_genre, 'tracks')} have no real genre; they are "
-            "left out of these bars."
-        )
+        note = msg.GTIME_NO_REAL(tracks=counted_text(coverage.without_genre, "tracks"))
     return NamesFigure(
         tuple(names),
         tuple(tracks),
@@ -404,36 +403,53 @@ def fact_from(grid: FactGrid) -> FactGridFigure:
         )
         for cell in grid.cells
     )
-    note = (
-        f"{counted_text(grid.unknown, 'tracks')} have no {grid.rows_by} or tempo yet."
-        if grid.unknown
-        else ""
-    )
+    note = ""
     if grid.key_wheel is not None:
         wheel = grid.key_wheel
-        verb = "has" if wheel.no_tempo == 1 else "have"
-        note = (
-            f"{wheel.no_tempo:,} {verb} no tempo, {wheel.no_key:,} no key, "
-            f"{wheel.unreadable_key:,} a key we can't read."
+        note = msg.GTIME_WHEEL_MISSING(
+            n=wheel.no_tempo, count=wheel.no_key, total=wheel.unreadable_key
         )
-    # 0.8.64: a tempo or key measured from the audio (the file has no such tag) says so.
-    measured = [
-        f"the tempo of {counted_text(grid.measured_tempo, 'tracks')}"
-        if grid.measured_tempo
-        else "",
-        f"the key of {counted_text(grid.measured_key, 'tracks')}" if grid.measured_key else "",
-    ]
-    words = " and ".join(part for part in measured if part)
-    if words:
-        line = f"Measured from the audio, without a tag: {words}."
-        note = f"{note} {line}" if note else line
+    elif grid.unknown:
+        factor = {"mood": msg.GTIME_MOOD_FACT, "key": msg.GTIME_KEY_FACT}.get(grid.rows_by)
+        note = msg.GTIME_GRID_MISSING(
+            tracks=counted_text(grid.unknown, "tracks"), kind=factor() if factor else grid.rows_by
+        )
+
+    # Measured and unconfirmed facts keep separate explanations and counts.
+    if grid.measured_tempo or grid.measured_key:
+        tempo = (
+            msg.GTIME_MEASURED_TEMPO(tracks=counted_text(grid.measured_tempo, "tracks"))
+            if grid.measured_tempo
+            else ""
+        )
+        key = (
+            msg.GTIME_MEASURED_KEY(tracks=counted_text(grid.measured_key, "tracks"))
+            if grid.measured_key
+            else ""
+        )
+        words = (
+            msg.GTIME_AND(first=tempo, second=key)
+            if grid.measured_tempo and grid.measured_key
+            else tempo or key
+        )
+        note = f"{note} {msg.GTIME_MEASURED(words=words)}".strip()
     if grid.retained_tempo or grid.retained_key:
-        words = " and ".join(
-            f"{name} on {counted_text(count, 'tracks')}"
-            for name, count in (("tempo", grid.retained_tempo), ("key", grid.retained_key))
-            if count
+        tempo = (
+            msg.GTIME_RETAINED_TEMPO(tracks=counted_text(grid.retained_tempo, "tracks"))
+            if grid.retained_tempo
+            else ""
         )
-        note = f"{note} Unconfirmed earlier {words}.".strip()
+        key = (
+            msg.GTIME_RETAINED_KEY(tracks=counted_text(grid.retained_key, "tracks"))
+            if grid.retained_key
+            else ""
+        )
+        words = (
+            msg.GTIME_AND(first=tempo, second=key)
+            if grid.retained_tempo and grid.retained_key
+            else tempo or key
+        )
+        note = f"{note} {msg.GTIME_RETAINED(words=words)}".strip()
     fields = (
         grid.rows_by,
         grid.columns_by,
@@ -487,7 +503,7 @@ def music_from(found: MusicMatches) -> MusicChoices:
     """A search's answers with what choosing each pins."""
 
     def tracks(count: int) -> str:
-        return f"{count:,} {'track' if count == 1 else 'tracks'}"
+        return msg.GTIME_N_TRACKS(n=count)
 
     return MusicChoices(
         tuple(
@@ -598,19 +614,17 @@ def owned_from(found: OwnedPlayed, families: OwnedPlayed | None = None) -> Owned
             tuple((s.label, s.plays, s.tracks, s.note) for s in found.sources),
             found.combine,
             colour_order(found.families),
-            found.note or unread_note(found.sources),
+            _play_summary(found) if found.note else _unread_note(found.sources),
             unreadable=True,
             unreadable_sources=_unread_labels(found.sources),
         )
     sources = tuple((s.label, s.plays, s.tracks, s.note) for s in found.sources)
     rows = _owned_rows(found)
-    note = found.note or plays_note(found.sources, found.combine)
+    note = _play_summary(found) or plays_note(found.sources, found.combine)
     if found.track_count:
-        note += (
-            f" {found.played_tracks:,} of {found.track_count:,} songs were played at least once."
-        )
+        note += " " + msg.GTIME_SONGS_PLAYED(count=found.played_tracks, total=found.track_count)
     if found.undated_plays:
-        note += f" {found.undated_plays:,} plays in the selected library have no date."
+        note += " " + msg.GTIME_NO_DATES(count=found.undated_plays)
     return OwnedPlayedFigure(
         rows,
         sources,
@@ -625,19 +639,115 @@ def owned_from(found: OwnedPlayed, families: OwnedPlayed | None = None) -> Owned
     )
 
 
+def _play_summary(figure: DataSeries | OwnedPlayed | PlayedByYear) -> str:
+    """Render only complete statements made by the play readers.
+
+    Keep the raw note if any part is unfamiliar, including extra diagnostics. Match the
+    range and the per-program breakdown against the actual figure, never a translated label.
+    """
+    original = figure.note
+    if not viewing_draft() or not original:
+        return original
+
+    remaining = original
+    shown: list[str] = []
+
+    def take(source: str, translated: str) -> None:
+        nonlocal remaining
+        if source and (remaining == source or remaining.startswith(source + " ")):
+            shown.append(translated)
+            remaining = remaining[len(source) :].removeprefix(" ")
+
+    if not isinstance(figure, DataSeries) and figure.period_note:
+        take(figure.period_note, display_play_period(figure.period_note))
+    span = figure.span
+    if span is not None and span.basis == "played":
+        years = str(span.first) if span.first == span.last else f"{span.first}{EN_DASH}{span.last}"
+        only = msg.GNOTES_ONLY if isinstance(figure, DataSeries) else msg.GNOTES_RANGE
+        take(only.text.format(years=span.text()), only(years=years))
+        empty = msg.GNOTES_EMPTY_RANGE
+        take(empty.text.format(years=span.text()), empty(years=years))
+
+    sources = figure.plays_sources if isinstance(figure, DataSeries) else figure.sources
+    if _unreadable(sources):
+        take(unread_note(sources), _unread_note(sources))
+    for reason in (msg.GNOTES_NONE, msg.GNOTES_NO_MATCH, msg.GNOTES_NO_YEAR):
+        take(reason.text, reason())
+
+    if isinstance(figure, PlayedByYear) and figure.undated:
+        labels = {info.source: info.label for info in sources}
+        parts = [
+            (labels.get(key, key), round(count))
+            for key, count in figure.undated_by_source.items()
+            if count
+        ]
+        total = round(figure.undated)
+        breakdown = msg.GNOTES_BREAKDOWN
+        take(
+            breakdown.plural.format(
+                n=f"{total:,}", parts=", ".join(f"{label} {n:,}" for label, n in parts)
+            ),
+            breakdown(
+                n=total, parts=", ".join(f"{label} {display_number(n)}" for label, n in parts)
+            ),
+        )
+
+    # The time series and the recent period give this total only in the English sentence.
+    count = re.match(r"[0-9,]{1,25} ", remaining)
+    if count and count[0][0].isdigit():
+        n = int(count[0].replace(",", ""))
+        if isinstance(figure, DataSeries):
+            take(msg.GNOTES_UNDRAWN.plural.format(n=f"{n:,}"), msg.GNOTES_UNDRAWN(n=n))
+        else:
+            take(msg.GTIME_NO_DATES.text.format(count=f"{n:,}"), msg.GTIME_NO_DATES(count=n))
+    take(msg.GNOTES_DATES_FAILED.text, msg.GNOTES_DATES_FAILED())
+    return original if remaining else " ".join(shown)
+
+
+def _program_note(source: PlaysSourceInfo) -> str:
+    """Account names and replies without a matching template are data."""
+    note = source.note.strip()
+    if viewing_draft():
+        if source.source == "plex":
+            for known in (msg.GCARDS_NOT_YET, msg.GNOTES_EVERYONE, msg.GNOTES_UNKNOWN_ACCOUNT):
+                if note == known.text:
+                    return known()
+        for problem in (msg.GNOTES_DAILY, msg.GNOTES_NOT_CONNECTED):
+            if note == problem.text.format(program=source.label):
+                return problem(program=source.label)
+    return note
+
+
+def _unread_note(sources: Sequence[PlaysSourceInfo]) -> str:
+    source = unread_note(sources)
+    if not viewing_draft() or not source:
+        return source
+    return msg.GTIME_UNREAD_PROGRAM(names=program_names(_unread_labels(sources)))
+
+
 def plays_note(sources: Sequence[PlaysSourceInfo], combine: str) -> str:
     """The plays sources in words: each program's plays and how they combine, then each
     program's own note (0.8.64: whose Plex plays count, or why a program has none)."""
 
     if not sources:
-        return "No program has reported plays yet (Plex, JRiver or Kodi)."
+        return msg.GTIME_NO_PLAYS()
     # 0.8.64 (review T1016h): a program whose plays could not be read has no figure (never
     # "0 plays"); its own sentence says so, and the readable ones keep their plays.
     readable = [source for source in sources if not source.unreadable]
-    parts = [f"{source.label} {source.plays:,} plays" for source in readable]
-    how = {"sum": "added together", "highest": "the highest of them", "per_source": "per program"}
-    words = ("Plays: " + ", ".join(parts) + f" ({how.get(combine, combine)}).") if parts else ""
-    notes = [source.note.strip() for source in readable if source.note.strip()]
+    parts = [
+        msg.GTIME_PROGRAM_PLAYS(source=source.label, count=source.plays) for source in readable
+    ]
+    method = {
+        "sum": msg.GTIME_SUM,
+        "highest": msg.GTIME_HIGHEST,
+        "per_source": msg.GTIME_PER_SOURCE,
+    }.get(combine)
+    words = (
+        msg.GTIME_COMBINED(counts=", ".join(parts), method=method() if method else combine)
+        if readable
+        else ""
+    )
+    notes = [_program_note(source) for source in readable if source.note.strip()]
     return " ".join(part for part in [words, *notes] if part)
 
 
@@ -663,7 +773,7 @@ def years_from(found: PlayedByYear) -> PlayedByYearFigure:
             {},
             0.0,
             colour_order(found.families),
-            found.note or unread_note(found.sources),
+            _play_summary(found) if found.note else _unread_note(found.sources),
             unreadable=True,
             unreadable_sources=_unread_labels(found.sources),
         )
@@ -697,7 +807,7 @@ def years_from(found: PlayedByYear) -> PlayedByYearFigure:
         for cell in found.cells
         if cell.mark is not None
     }
-    note = found.note
+    note = _play_summary(found)
     if found.sources:
         words = plays_note(found.sources, found.combine)
         note = f"{note} {words}".strip() if note else words
@@ -797,7 +907,7 @@ def band_from(evolution: ArtistEvolution) -> BandEvolution:
             BandLaneInfo(lane.value, short_name(lane.label), lane.mark) for lane in evolution.lanes
         ),
         lane_marks=lane_marks,
-        note="" if evolution.albums or evolution.loose_tracks else "No tracks for these filters.",
+        note="" if evolution.albums or evolution.loose_tracks else msg.GTIME_NO_TRACKS(),
     )
 
 
@@ -871,7 +981,7 @@ class GenreHistorySource:
             return replace(
                 timeline,
                 series=(),
-                note=" ".join(part for part in (unread_note(series.plays_sources), words) if part),
+                note=" ".join(part for part in (_unread_note(series.plays_sources), words) if part),
                 unreadable=True,
                 unreadable_sources=_unread_labels(series.plays_sources),
             )

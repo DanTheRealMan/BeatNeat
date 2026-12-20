@@ -28,7 +28,7 @@ from PySide6.QtWidgets import QTabWidget
 
 from beatneat.ui.documentation_workspace import section_title
 from beatneat.ui.navigation_history import Place
-from beatneat.ui.navigation_map import NAV_ENTRIES, Workspace
+from beatneat.ui.navigation_map import NAV_ENTRIES, Workspace, workspace_label
 from beatneat.ui.settings_layout import GROUPS_BY_KEY
 
 if TYPE_CHECKING:
@@ -50,7 +50,7 @@ def _tab_name(text: str) -> str:
 
 
 def _label(workspace: int, detail: str = "") -> str:
-    name = WORKSPACE_NAMES.get(workspace, "")
+    name = workspace_label(Workspace(workspace)) if workspace in WORKSPACE_NAMES else ""
     detail = detail.strip()
     return f"{name} > {detail}" if detail and name else name or detail
 

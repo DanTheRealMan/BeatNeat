@@ -17,6 +17,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import review_messages as words
+
 _ORIGINAL_QUESTION = QMessageBox.question
 
 
@@ -103,7 +105,7 @@ class WriteConfirmationDialog(QDialog):
         outer.addWidget(authorization)
         actions = QHBoxLayout()
         actions.addStretch(1)
-        cancel = QPushButton("Cancel")
+        cancel = QPushButton(words.CANCEL())
         cancel.setObjectName("cancelWriteButton")
         cancel.clicked.connect(self.reject)
         actions.addWidget(cancel)

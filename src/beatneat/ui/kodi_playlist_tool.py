@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from beatneat.application.playlist_catch_up import undo_id
+from beatneat.ui import review_messages as msg
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import plural
 from beatneat.ui.tool_run import ApplyOutcome, AuditOutcome, PreviewOutcome, ToolFilter, ToolRow
@@ -83,6 +84,7 @@ class KodiPlaylistTool:
                     "Kodi device",
                     kind="choice",
                     choices=tuple((name, name) for name in devices),
+                    choices_are_data=True,
                 ),
             )
             self.full_tool_key = "kodi_playlist_activity"
@@ -98,7 +100,16 @@ class KodiPlaylistTool:
     ) -> AuditOutcome:
         device = str((query or {}).get("device") or "").strip()
         if not device:
-            return AuditOutcome((), "Choose a Kodi device", "Enter its saved device name.", 0)
+            return AuditOutcome(
+                (),
+                "Choose a Kodi device",
+                "Enter its saved device name.",
+                0,
+                display_summary=lambda: (
+                    msg.TOOL_SERVERAUDIT_DEVICE(),
+                    msg.TOOL_SERVERAUDIT_DEVICE_NOTE(),
+                ),
+            )
         progress(0, 1, "Checking the saved playlist folder")
         result = service.invoke(PREVIEW, {"device": device})
         entries = [
@@ -120,6 +131,7 @@ class KodiPlaylistTool:
                 (path, str(entry["line"]), entry["before"], entry["after"]),
                 "Inventory history proves one current location.",
                 selectable=isinstance(confirmation, str),
+                display_text=lambda row: (row.cells, msg.TOOL_SERVERAUDIT_LOCATIONS(), row.tooltip),
                 payload=payload,
             )
             for path, entry in entries
@@ -140,14 +152,27 @@ class KodiPlaylistTool:
             f"{mapping['local_root']} → {mapping['server_root']}"
             for mapping in result.get("mappings", ())
         )
-        return AuditOutcome(tuple(rows), headline, note, len(entries), read=1, total=1, lines=lines)
+        count = len(entries)
+        return AuditOutcome(
+            tuple(rows),
+            headline,
+            note,
+            count,
+            read=1,
+            total=1,
+            lines=lines,
+            display_summary=lambda: (
+                msg.TOOL_SERVERAUDIT_REPLACEMENTS(n=count),
+                msg.TOOL_SERVERAUDIT_REPAIR_NOTE(),
+            ),
+        )
 
     def preview(
         self, service: Any, rows: Sequence[ToolRow], *, query: Mapping[str, Any] | None = None
     ) -> PreviewOutcome:
         selected = [row for row in rows if row.selectable]
         if not selected:
-            return PreviewOutcome(None, 0, "No playlist entries to repair.")
+            return PreviewOutcome(None, 0, msg.TOOL_KODI_NO_ENTRIES())
         device, confirmation, total = selected[0].payload
         if (
             len(selected) != total
@@ -155,26 +180,27 @@ class KodiPlaylistTool:
             or any(row.payload != selected[0].payload for row in selected)
             or (query is not None and str(query.get("device") or "").strip() != device)
         ):
-            return PreviewOutcome(None, 0, "Select every proposed replacement in this check.")
-        entries = plural(total, "confirmed playlist entry", "confirmed playlist entries")
-        summary = f"Repair {entries} for {device}."
+            return PreviewOutcome(None, 0, msg.TOOL_KODI_ALL_ENTRIES())
+        summary = msg.TOOL_KODI_REPAIR_COUNT(n=total, device=device)
         note = (
-            (f"See all entries in Results. This shows the first {_CONFIRMATION_ROWS}.",)
+            (msg.TOOL_KODI_LIST_LIMIT(limit=_CONFIRMATION_ROWS),)
             if total > _CONFIRMATION_ROWS
             else ()
         )
         spec = WriteConfirmationSpec(
-            title="Repair Kodi playlists",
+            title=msg.TOOL_KODI_REPAIR(),
             summary=summary,
             rows=tuple(
-                ChangeRow(row.cells[0], f"Line {row.cells[1]}", row.cells[2], row.cells[3])
+                ChangeRow(
+                    row.cells[0], msg.TOOL_KODI_LINE(value=row.cells[1]), row.cells[2], row.cells[3]
+                )
                 for row in selected[:_CONFIRMATION_ROWS]
             ),
-            steps=("Check the exact playlists again, keep verified backups, then replace them.",),
+            steps=(msg.TOOL_KODI_VERIFY(),),
             problems=note,
-            unchanged=("music files", "other playlist entries", "smart playlists"),
-            reversibility="Undo restores the verified original playlist bytes.",
-            confirm_label="Repair playlists",
+            unchanged=(msg.TOOL_KODI_MUSIC(), msg.TOOL_KODI_OTHER_ENTRIES(), msg.TOOL_KODI_SMART()),
+            reversibility=msg.TOOL_KODI_REVERSIBLE(),
+            confirm_label=msg.TOOL_KODI_CONFIRM(),
             kind="write",
         )
         plan = _Repair(device, confirmation, frozenset(row.cells[0] for row in selected))
@@ -207,12 +233,12 @@ class KodiPlaylistTool:
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         return WriteConfirmationSpec(
-            title="Undo Kodi playlist repair",
-            summary="Put back the original bytes of the playlists in this repair.",
+            title=msg.TOOL_KODI_UNDO(),
+            summary=msg.TOOL_KODI_UNDO_SUMMARY(),
             rows=(),
-            steps=("Verify the backups and refuse any playlist changed since the repair.",),
-            reversibility="This restores the original playlist entries from the verified copies.",
-            confirm_label="Undo repair",
+            steps=(msg.TOOL_KODI_UNDO_CHECK(),),
+            reversibility=msg.TOOL_KODI_UNDO_NOTE(),
+            confirm_label=msg.TOOL_KODI_UNDO_CONFIRM(),
             kind="write",
         )
 

@@ -42,15 +42,19 @@ The last check, its result and the failures are kept per release channel in `upd
 
 **Example.** A daily check completes on Tuesday at 3 p.m. The next scheduled check is due Wednesday at 3 p.m. A manual check in between starts a new 24-hour interval.
 
-**Works with other settings.** Releases to check decides which releases a check reports. Network privacy does not govern it: that switch is consent for music-provider lookups (AcoustID, MusicBrainz, Discogs, the artwork sources) and is off by default, so tying the update check to it would mean it never runs by default; the update check contacts only GitHub's API (`api.github.com`) and sends no library data, only the application's version in its User-Agent. The GitHub token is optional: without it a check is anonymous and sees the releases of a public repository; when GitHub answers 404 (a repository it does not show without a token, such as a private one) no release is visible, so a scheduled check reports nothing new until a token is stored.
+**Works with other settings.** Releases to check decides which BeatNeat releases are reported. Network privacy governs music lookups. The BeatNeat version check contacts only GitHub's API (`api.github.com`).
 
-Storing or removing a token makes a scheduled check due at the next decision. Safe Mode (`--safe-mode`) runs no scheduled check. A failed scheduled check is retried after 15 minutes, doubling with every further failure up to six hours, and never before its regular time; one process never starts two scheduled checks within a minute.
+SQLite has a separate check on the same schedule. Neither sends library data. The GitHub token is optional.
+
+Without it a check is anonymous and sees the releases of a public repository. When GitHub answers 404 (a repository it does not show without a token, such as a private one) no release is visible, so a scheduled check reports nothing new until a token is stored. Storing or removing a token makes a scheduled check due at the next decision.
+
+Safe Mode (`--safe-mode`) runs no scheduled check. A failed scheduled check is retried after 15 minutes, doubling with every further failure up to six hours, and never before its regular time; one process never starts two scheduled checks within a minute.
 
 A newer release shows a notice in the activity strip and enables Open Release Page. A refused GitHub token, a rate limit or a token that cannot be read is such a failure: the status line names the cause.
 
 **When to change it.** Choose Only when I check if this computer must not contact GitHub on its own (an offline or tightly controlled machine); At each start or Weekly if you restart often or want fewer checks; keep Daily to hear of releases promptly.
 
-**What never changes.** Whatever the value, nothing is ever downloaded or installed automatically: a check only reports. An installer is offered only for an immutable, final, digest-bound, attested release with the exact asset name, and opening it stays your choice (Open Release Page); a pre-release is announced only. No file, tag, decision or database row of your library changes, no library data is sent, and the API server's scheduler never takes the database writer lease.
+**What never changes.** BeatNeat announces new versions without downloading or installing them. SQLite updates can allow a source installation to update SQLite automatically. A BeatNeat installer is offered only for an immutable, final, digest-bound, attested release with the exact asset name, and opening it stays your choice (Open Release Page); a pre-release is announced only. No file, tag, decision or database row of your library changes, no library data is sent, and the API server's scheduler never takes the database writer lease.
 
 *Settings → Updates and diagnostics → Updates → Update checks · exported and imported with settings profiles.*
 
@@ -60,7 +64,7 @@ A newer release shows a notice in the activity strip and enables Open Release Pa
 <details>
 <summary><b>Releases to check</b> · <code>update_check_releases</code> · default: Pre-releases too</summary>
 
-**What it decides.** Which releases an update check reports, scheduled or explicit (Check for Verified Updates, `beatneat update-check`, whose `--releases` overrides it for one run, and Check for updates). BeatNeat publishes its public versions, from the 0.9.0 beta on, as final GitHub releases, which GitHub's `/releases/latest` names, so both choices find them and can offer a verified installer. A GitHub pre-release is only ever announced, and only by the choice that includes pre-releases. Every interface reads the same saved value; the settings update saves it.
+**What it decides.** Which releases an update check reports, scheduled or explicit (Check for Verified Updates, `beatneat update-check`, whose `--releases` overrides it for one run, and Check for updates). BeatNeat publishes its public versions, from 0.9.0 on, as final GitHub releases, which GitHub's `/releases/latest` names, so both choices find them and can offer a verified installer. A GitHub pre-release is only ever announced, and only by the choice that includes pre-releases. Every interface reads the same saved value; the settings update saves it.
 
 **Choices and their effect**
 
@@ -71,13 +75,15 @@ A newer release shows a notice in the activity strip and enables Open Release Pa
 
 **Example.** A newer release is available only as a pre-release. Pre-releases too offers its release page. Final releases only finds no update to report.
 
-**Works with other settings.** Update checks decides when checks run; this decides what they report. Each choice keeps its own last result in the shared state, so changing it makes a check due for the new choice at the next scheduled decision. Network privacy does not govern it: only GitHub's API is contacted and no library data is sent.
+**Works with other settings.** Update checks decides when checks run; this decides what they report. Each choice keeps its own last result in the shared state, so changing it makes a check due for the new choice at the next scheduled decision. The BeatNeat version check contacts only GitHub's API.
+
+SQLite has a separate check. Neither uses Network privacy or sends library data.
 
 The GitHub token is optional for a public repository; when GitHub does not show the repository without a token (a private repository), either choice needs it: without it GitHub answers 404 on both the release list and `/releases/latest`, and the check reports that no release is visible. When a newer pre-release exists, a final release behind it is not reported here; choose Final releases only to hear of final releases alone.
 
 **When to change it.** Choose Final releases only if you want to hear only of final, installable releases; keep Pre-releases too to hear of test builds as well.
 
-**What never changes.** The installer rule never changes: an installer is offered only for an immutable, final release whose exact Windows installer asset has a SHA-256 digest and a build attestation from this repository, and nothing is downloaded or installed automatically. A release page is linked only when GitHub names this project's exact release page; versions are parsed strictly (x.y.z) and responses are size bounded.
+**What never changes.** The installer rule never changes: an installer is offered only for an immutable, final release whose exact Windows installer asset has a SHA-256 digest and a build attestation from this repository. BeatNeat releases are never downloaded or installed automatically. A release page is linked only when GitHub names this project's exact release page; versions are parsed strictly (x.y.z) and responses are size bounded.
 
 *Settings → Updates and diagnostics → Updates → Advanced → Releases to check · exported and imported with settings profiles.*
 

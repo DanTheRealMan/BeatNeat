@@ -167,6 +167,12 @@ BROWSER_REVIEW_ROUTES: Final = frozenset(
 )
 # The declared transport exceptions of Review in a browser, and why.
 TRANSPORT_EXCEPTIONS: Final[Mapping[str, str]] = {
+    "claude_app.extension": (
+        "BeatNeat.mcpb names a program on this computer and a person installs it in the Claude "
+        "app, so only that person saves it: in the desktop's Settings or with beatneat "
+        "automation claude-extension. Calling clients reach the same playback operations "
+        "directly."
+    ),
     "server.local_control": (
         "The status icon, sign-in and local status, start, stop and restart commands require "
         "the signed-in account and a verified process on this computer. The icon also works "

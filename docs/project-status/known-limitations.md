@@ -14,6 +14,13 @@ An ordinary database backup covers the main database alone.
 
 ## Library and file checks
 
+If someone replaces a song and then adds a cover in BeatNeat, the recording
+check protects a waiting proposal as well as an approval. When the old song
+has no usable fingerprint, BeatNeat cannot compare the two recordings.
+Listen to the current file before approving it individually.
+The check can miss a replacement that preserves size and modification time, or
+two recordings with identical first 120 seconds and matching lengths.
+
 - **Intake folder aliases.** A Windows mapped drive matches its corresponding UNC path. An
   unrelated spelling of the same network share, such as an IP address instead of its host name,
   may need its own entry in Intake folders. Saving a drive, share or library root warns that the
@@ -44,6 +51,9 @@ An ordinary database backup covers the main database alone.
 - **Undo and modification times.** The in-place Undo fast check can trust a file identifier,
   size and modification time already verified in that invocation. A same-size outside edit
   that restores the modification time can escape that check.
+- **Removing a file that was just replaced.** Another program can replace a file right before
+  BeatNeat removes it. If the new file has the same size and modification time, it is removed
+  instead. It goes to managed recovery or the Recycle Bin, so you can restore it.
 - **Full decode check: many unrecorded checks can drop a paused run's credit.** A result names
   at most 16 runs that counted its bytes. If 16 or more checks with no operation-run record (such
   as direct audits) save the same bytes, a paused run's name can give way, and its Continue reads
@@ -919,10 +929,6 @@ move can lose plays.
     late, when the folder was gone). BeatNeat then scans the folder's parent once, inside
     the mapped folder; a folder directly in the mapped folder gets no such scan, and its
     change waits until Kodi lists the file.
-12. **Tools > JRiver playlists** and **Tools > Kodi library** start after the preview without one
-    more question. **Repair…** changes JRiver's playlists and has an Undo. Kodi's **Clean the
-    library** removes songs with their ratings and plays and has none. Read the preview first.
-    Neither changes a music file. A confirmation is planned for the next version.
 
 ## Library audit limits
 
@@ -1025,6 +1031,9 @@ move can lose plays.
     Analytics' Plex repairs have no drill-down (Activity lists Plex artist repairs and merges and
     album merges, not poster, playlist or regroup repairs), and the snapshot charts drill into the
     current tracks, not the tracks of a past day.
+15. The extension for the Claude app does not update itself. After a BeatNeat update it shows the
+    earlier version until you save and install it again. Uninstalling BeatNeat leaves it in the Claude
+    app; remove it there under Settings > Extensions.
 
 ## Database and providers
 

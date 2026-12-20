@@ -24,7 +24,9 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QVBoxLayout, QWidget
 
+from beatneat.ui import review_messages as msg
 from beatneat.ui.genres_time_style import fill_patterned, theme_of, tokens_of
+from beatneat.ui.widget_paint import widget_painter
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +61,7 @@ class RowButton(QAbstractButton):
     def set_facts(self, facts: RowFacts) -> None:
         self._facts = facts
         self.setAccessibleName(facts.spoken)
-        self.setAccessibleDescription("Selected" if facts.selected else "")
+        self.setAccessibleDescription(msg.GCARDS_SELECTED() if facts.selected else "")
         self.setToolTip(facts.spoken)
         self.setCursor(
             Qt.CursorShape.PointingHandCursor
@@ -106,57 +108,56 @@ class RowButton(QAbstractButton):
     def paintEvent(self, event: QPaintEvent) -> None:
         tokens = tokens_of(self)
         facts = self._facts
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        whole = QRectF(self.rect())
-        if facts.chosen is not None and (self.underMouse() or self.isDown()):
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(tokens["raised"]))
-            painter.drawRoundedRect(whole, 4, 4)
-        bar = 6.0 if facts.share is not None else 0.0
-        text = whole.adjusted(4, 0, -4, -bar)
-        if facts.colour is not None:
-            swatch = QPainterPath()
-            swatch.addRoundedRect(QRectF(text.left(), text.center().y() - 6, 12, 12), 2, 2)
-            fill_patterned(painter, swatch, facts.colour, facts.pattern, theme_of(self))
-            text.setLeft(text.left() + 18)
-        metrics = QFontMetricsF(self.font())
-        middle = int(Qt.AlignmentFlag.AlignVCenter)
-        value = metrics.horizontalAdvance(facts.value)
-        painter.setPen(QColor(tokens["muted" if facts.chosen is None else "text"]))
-        painter.drawText(text, int(Qt.AlignmentFlag.AlignRight) | middle, facts.value)
-        room = text.width() - value - 10
-        name = metrics.elidedText(facts.name, Qt.TextElideMode.ElideRight, room)
-        painter.drawText(text, int(Qt.AlignmentFlag.AlignLeft) | middle, name)
-        used = metrics.horizontalAdvance(name) + 8
-        if facts.detail and room - used > 24:
-            painter.setPen(QColor(tokens["muted"]))
-            small = QFont(self.font())
-            small.setPointSizeF(max(6.0, small.pointSizeF() * 0.9))
-            painter.setFont(small)
-            metrics = QFontMetricsF(small)
-            painter.drawText(
-                QRectF(text.left() + used, text.top(), room - used, text.height()),
-                int(Qt.AlignmentFlag.AlignLeft) | middle,
-                metrics.elidedText(facts.detail, Qt.TextElideMode.ElideRight, room - used),
-            )
-        if facts.share is not None:
-            track = QRectF(4, whole.bottom() - 6, whole.width() - 8, 4)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(tokens["sunk"]))
-            painter.drawRoundedRect(track, 2, 2)
-            track.setWidth(max(2.0, track.width() * min(1.0, max(0.0, facts.share))))
-            painter.setBrush(facts.colour or QColor(tokens["chart_seq_3"]))
-            painter.drawRoundedRect(track, 2, 2)
-        if facts.selected:
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(tokens["text"]), 1.5))
-            painter.drawRoundedRect(whole.adjusted(1, 1, -1, -1), 4, 4)
-        if self.hasFocus():
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(tokens["focus"]), 2))
-            painter.drawRoundedRect(whole.adjusted(1, 1, -1, -1), 4, 4)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            whole = QRectF(self.rect())
+            if facts.chosen is not None and (self.underMouse() or self.isDown()):
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(tokens["raised"]))
+                painter.drawRoundedRect(whole, 4, 4)
+            bar = 6.0 if facts.share is not None else 0.0
+            text = whole.adjusted(4, 0, -4, -bar)
+            if facts.colour is not None:
+                swatch = QPainterPath()
+                swatch.addRoundedRect(QRectF(text.left(), text.center().y() - 6, 12, 12), 2, 2)
+                fill_patterned(painter, swatch, facts.colour, facts.pattern, theme_of(self))
+                text.setLeft(text.left() + 18)
+            metrics = QFontMetricsF(self.font())
+            middle = int(Qt.AlignmentFlag.AlignVCenter)
+            value = metrics.horizontalAdvance(facts.value)
+            painter.setPen(QColor(tokens["muted" if facts.chosen is None else "text"]))
+            painter.drawText(text, int(Qt.AlignmentFlag.AlignRight) | middle, facts.value)
+            room = text.width() - value - 10
+            name = metrics.elidedText(facts.name, Qt.TextElideMode.ElideRight, room)
+            painter.drawText(text, int(Qt.AlignmentFlag.AlignLeft) | middle, name)
+            used = metrics.horizontalAdvance(name) + 8
+            if facts.detail and room - used > 24:
+                painter.setPen(QColor(tokens["muted"]))
+                small = QFont(self.font())
+                small.setPointSizeF(max(6.0, small.pointSizeF() * 0.9))
+                painter.setFont(small)
+                metrics = QFontMetricsF(small)
+                painter.drawText(
+                    QRectF(text.left() + used, text.top(), room - used, text.height()),
+                    int(Qt.AlignmentFlag.AlignLeft) | middle,
+                    metrics.elidedText(facts.detail, Qt.TextElideMode.ElideRight, room - used),
+                )
+            if facts.share is not None:
+                track = QRectF(4, whole.bottom() - 6, whole.width() - 8, 4)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(tokens["sunk"]))
+                painter.drawRoundedRect(track, 2, 2)
+                track.setWidth(max(2.0, track.width() * min(1.0, max(0.0, facts.share))))
+                painter.setBrush(facts.colour or QColor(tokens["chart_seq_3"]))
+                painter.drawRoundedRect(track, 2, 2)
+            if facts.selected:
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(tokens["text"]), 1.5))
+                painter.drawRoundedRect(whole.adjusted(1, 1, -1, -1), 4, 4)
+            if self.hasFocus():
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(QColor(tokens["focus"]), 2))
+                painter.drawRoundedRect(whole.adjusted(1, 1, -1, -1), 4, 4)
 
 
 class RowList(QWidget):

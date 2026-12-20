@@ -83,6 +83,8 @@ from PySide6.QtWidgets import (
 
 from beatneat.domain.analytics import FIRST_YEAR, LAST_YEAR, MAX_TEXT_LENGTH
 from beatneat.domain.library import LibraryNeed, LibraryTrackView, LibraryTrackViewCounts
+from beatneat.messages import Message, display_number, inline_field, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import (
     ICON_KEY_PROPERTY,
     NO_ACTION_ICON,
@@ -101,6 +103,7 @@ from beatneat.ui.documentation_workspace import DocumentationLinkButton
 from beatneat.ui.full_auto_panel import FullAutoDecisionPanel
 
 # 0.8.36 (part RD): the pipeline ribbon lives in ui/pipeline_ribbon.py; re-exported here.
+from beatneat.ui.library_labels import badge_word, source_label
 from beatneat.ui.pipeline_ribbon import PipelineCounts as PipelineCounts
 from beatneat.ui.pipeline_ribbon import PipelineRibbon as PipelineRibbon
 from beatneat.ui.pipeline_ribbon import PipelineStageCard as PipelineStageCard
@@ -114,6 +117,7 @@ from beatneat.ui.table_widgets import (
     ScopeSelectionCheckBoxTableView,
     SelectionCheckBoxTableView,
 )
+from beatneat.ui.widget_paint import widget_painter
 from beatneat.ui.window_text import breakable_at_separators, without_break_marks
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
@@ -200,19 +204,20 @@ class LibraryCallbacks:
 # Integrity, Fingerprint, Provider, Identification, Confidence, Review, Candidates, Album Art),
 # then the Library's own columns.
 DETAIL_COLUMN_COUNT: Final = 11
-TRACK_COLUMNS: Final = (
-    "Title",
-    "Artist",
-    "Album",
-    "Year",
-    "Length",
-    "Quality",
-    "State",
-    "Folder",
-    "Select",
-    "Cover",
-    "Needs",
+TRACK_COLUMN_MESSAGES: Final = (
+    words.LIBRARY_TITLE,
+    words.LIBRARY_ARTIST,
+    words.LIBRARY_ALBUM,
+    words.LIBRARY_YEAR,
+    words.LIBRARY_LENGTH,
+    words.LIBRARY_QUALITY,
+    words.LIBRARY_STATE,
+    words.LIBRARY_FOLDER,
+    words.LIBRARY_SELECT,
+    words.LIBRARY_COVER,
+    words.LIBRARY_NEEDS,
 )
+TRACK_COLUMNS: Final = tuple(message.text for message in TRACK_COLUMN_MESSAGES)
 INVENTORY_TITLE_COLUMN: Final = 11
 INVENTORY_ARTIST_COLUMN: Final = 12
 INVENTORY_ALBUM_COLUMN: Final = 13
@@ -234,27 +239,27 @@ TRACK_COLUMN_ORDER: Final = (
 DETAIL_COLUMN_WIDTHS: Final = (220, 340, 100, 112, 108, 112, 120, 92, 96, 92, 150)
 TRACK_COLUMN_WIDTHS: Final = (230, 170, 200, 64, 76, 124, 128, 220, 56, 56, 142)
 INVENTORY_COLUMN_WIDTHS: Final = DETAIL_COLUMN_WIDTHS + TRACK_COLUMN_WIDTHS
-LIBRARY_NEED_NAMES: Final[dict[LibraryNeed, str]] = {
-    "no_cover": "No cover",
-    "no_genre": "No genre",
-    "no_title": "No title",
-    "damaged": "Damaged",
-    "similar_audio": "Similar audio",
-    "incomplete_album": "Missing from album",
+LIBRARY_NEED_NAMES: Final[dict[LibraryNeed, Message]] = {
+    "no_cover": words.LIBRARY_NO_COVER,
+    "no_genre": words.LIBRARY_NO_GENRE,
+    "no_title": words.LIBRARY_NO_TITLE,
+    "damaged": words.LIBRARY_DAMAGED,
+    "similar_audio": words.LIBRARY_SIMILAR_AUDIO,
+    "incomplete_album": words.LIBRARY_ALBUM_GAPS,
 }
-LIBRARY_OUTSIDE_CHANGE_LABEL: Final = "Changed outside BeatNeat"
+LIBRARY_OUTSIDE_CHANGE_LABEL: Final = words.LIBRARY_OUTSIDE.text
 LIBRARY_NEEDS_ROLE: Final = int(Qt.ItemDataRole.UserRole) + 197
 _NEEDS_MARGIN: Final = 4
 _NEEDS_GAP: Final = 4
 _NEEDS_CHIP_PADDING: Final = 12
-LIBRARY_NEED_HELP: Final[dict[str, str]] = {
-    "no_cover": "The indexed tags contain no embedded cover.",
-    "no_genre": "The indexed genre is empty or excluded by the genre rules.",
-    "no_title": "The indexed title tag is empty.",
-    "damaged": "A saved integrity check found damage in the current source.",
-    "similar_audio": "Other tracks share the current saved Chromaprint fingerprint.",
-    "incomplete_album": "The album's single-disc track tags agree and some positions are missing.",
-    "outside": "A later scan found file changes without a matching BeatNeat journal entry.",
+LIBRARY_NEED_HELP: Final[dict[str, Message]] = {
+    "no_cover": words.LIBRARY_NO_COVER_TIP,
+    "no_genre": words.LIBRARY_NO_GENRE_TIP,
+    "no_title": words.LIBRARY_NO_TITLE_TIP,
+    "damaged": words.LIBRARY_DAMAGED_TIP,
+    "similar_audio": words.LIBRARY_SIMILAR_AUDIO_TIP,
+    "incomplete_album": words.LIBRARY_ALBUM_GAPS_TIP,
+    "outside": words.LIBRARY_OUTSIDE_TIP,
 }
 
 
@@ -433,7 +438,7 @@ class _RemovableChip(QPushButton):
         self.setProperty("actionIcon", "none")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMinimumHeight(24)
-        self.setAccessibleName(f"Remove {text}")
+        self.setAccessibleName(words.LIBRARY_REMOVE_CHIP(text=text))
         self.setAccessibleDescription(action)
         self.setToolTip(f"{action}.")
 
@@ -564,9 +569,9 @@ class LibraryFacetCombo(QComboBox):
 def _track_facet_combo(name: str, label: str, options: Sequence[tuple[str, str]]) -> QComboBox:
     combo = LibraryFacetCombo(label)
     combo.setObjectName(name)
-    combo.setAccessibleName(f"Filter tracks by {label.lower()}")
+    combo.setAccessibleName(words.LIBRARY_FILTER_BY(label=inline_field(label)))
     combo.setProperty("libraryFacet", True)
-    combo.setMinimumContentsLength(5)
+    combo.setMinimumContentsLength(max(5, len(label)) if viewing_draft() else 5)
     combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     for text, value in options:
         combo.addItem(text, value)
@@ -576,10 +581,12 @@ def _track_facet_combo(name: str, label: str, options: Sequence[tuple[str, str]]
 def _track_text_facet(name: str, label: str, tooltip: str, width: int) -> QLineEdit:
     edit = QLineEdit()
     edit.setObjectName(name)
-    edit.setAccessibleName(f"Filter tracks by {label.lower()}")
+    edit.setAccessibleName(words.LIBRARY_FILTER_BY(label=inline_field(label)))
     edit.setProperty("libraryFacet", True)
     edit.setPlaceholderText(label)
     edit.setToolTip(tooltip)
+    if viewing_draft():
+        width = max(width, edit.fontMetrics().horizontalAdvance(label) + 24)
     edit.setFixedWidth(width)
     return edit
 
@@ -599,11 +606,8 @@ class LibraryTrackTable(SelectionCheckBoxTableView):
         viewport = self.viewport()
         background = viewport.palette().color(viewport.backgroundRole())
         background.setAlpha(255)
-        painter = QPainter(viewport)
-        try:
+        with widget_painter(viewport) as painter:
             painter.fillRect(event.rect(), background)
-        finally:
-            painter.end()
         super().paintEvent(event)
 
     def fit_new_rows(self) -> None:
@@ -632,9 +636,10 @@ class LibraryTrackTable(SelectionCheckBoxTableView):
                     self.visualRect(index), self.font(), index
                 ):
                     if box.contains(event.pos()):
-                        hint = LIBRARY_NEED_HELP.get(key, str(index.data()))
+                        help_text = LIBRARY_NEED_HELP.get(key)
+                        hint = help_text() if help_text else str(index.data())
                         if key != "outside":
-                            hint += " Double-click for the available fixes."
+                            hint += " " + words.LIBRARY_FIX_HINT()
                         QToolTip.showText(event.globalPos(), hint, self.viewport(), box)
                         return True
         return super().viewportEvent(event)
@@ -686,7 +691,7 @@ def _content_width(sample: str) -> Callable[[QFont], int]:
 def state_column_width(font: QFont) -> int:
     """The widest state badge at ``font`` (the State column's content width)."""
 
-    return max(state_badge_width(font, state.word) for state in STATE_VOCABULARY) + 12
+    return max(state_badge_width(font, badge_word(state.key)) for state in STATE_VOCABULARY) + 12
 
 
 def _needs_column_width(font: QFont) -> int:
@@ -695,7 +700,7 @@ def _needs_column_width(font: QFont) -> int:
         metrics.horizontalAdvance(f"+{count}") for count in range(1, len(LIBRARY_NEED_NAMES) + 1)
     )
     return (
-        metrics.horizontalAdvance(LIBRARY_OUTSIDE_CHANGE_LABEL)
+        metrics.horizontalAdvance(words.LIBRARY_OUTSIDE())
         + summary
         + 2 * (_NEEDS_CHIP_PADDING + _NEEDS_MARGIN)
         + _NEEDS_GAP
@@ -720,7 +725,9 @@ TRACK_FIT: Final = TableFit(
         INVENTORY_FORMAT_COLUMN: _content_width("MP3 · 320 kbps"),
         INVENTORY_STATE_COLUMN: state_column_width,
         INVENTORY_NEEDS_COLUMN: _needs_column_width,
-        INVENTORY_COVER_COLUMN: lambda font: QFontMetrics(font).horizontalAdvance("Cover") + 14,
+        INVENTORY_COVER_COLUMN: lambda font: (
+            QFontMetrics(font).horizontalAdvance(words.LIBRARY_COVER()) + 14
+        ),
     },
 )
 
@@ -735,58 +742,61 @@ def fitted_column_widths(font: QFont) -> tuple[int, ...]:
 
 
 # The State filter: its words and the Library pipeline filter each one applies.
-STATE_FILTERS: Final = (
-    ("Any state", "all"),
-    ("Waiting in Review", "review_required"),
-    ("Not fingerprinted", "not_fingerprinted"),
-    ("Fingerprinted", "fingerprinted"),
-    ("Ready to identify", "ready_to_identify"),
-    ("Identified", "identified"),
-    ("Unresolved", "unresolved"),
-    ("Failed", "failures"),
-    ("Integrity attention", "integrity_attention"),
-    ("Integrity failed", "integrity_fail"),
+_STATE_FILTERS: Final = (
+    (words.LIBRARY_STATE_ALL, "all"),
+    (words.LIBRARY_STATE_REVIEW, "review_required"),
+    (words.LIBRARY_STATE_NO_PRINT, "not_fingerprinted"),
+    (words.LIBRARY_STATE_PRINT, "fingerprinted"),
+    (words.LIBRARY_STATE_READY, "ready_to_identify"),
+    (words.LIBRARY_STATE_FOUND, "identified"),
+    (words.LIBRARY_STATE_UNRESOLVED, "unresolved"),
+    (words.LIBRARY_STATE_FAILED, "failures"),
+    (words.LIBRARY_STATE_INTEGRITY, "integrity_attention"),
+    (words.LIBRARY_STATE_BAD, "integrity_fail"),
     # 0.7.40: failed audits split into damaged sources and repairable final frames;
     # 0.8.x (part D): wrong duration headers are repairable too.
-    ("Damaged sources (manual review)", "damaged_source"),
-    ("Repairable (final frame or header)", "integrity_repairable"),
+    (words.LIBRARY_STATE_DAMAGE, "damaged_source"),
+    (words.LIBRARY_STATE_REPAIR, "integrity_repairable"),
     # 0.8.63: saved verdicts from an older audit version, counted apart from current damage.
-    ("Checked by an older version", "integrity_outdated"),
+    (words.LIBRARY_STATE_OLD, "integrity_outdated"),
     # 0.8.64: the Full decode check found that the music jumps (information, never damage).
-    ("Plays with glitches", "decode_glitches"),
+    (words.LIBRARY_STATE_GLITCHES, "decode_glitches"),
     # 0.8.61: the files Duplicates leaves out (Files with a video track in Duplicates).
-    ("With a video track", "video_track"),
+    (words.LIBRARY_STATE_VIDEO, "video_track"),
 )
+# Existing consumers of the English names keep the original stable key pairs.
+STATE_FILTERS: Final = tuple((label.text, key) for label, key in _STATE_FILTERS)
+
 # The Format filter: its words and the file extensions it keeps.
-FORMAT_FILTERS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
-    ("Any format", ()),
+FORMAT_FILTERS: Final[tuple[tuple[str | Message, tuple[str, ...]], ...]] = (
+    (words.LIBRARY_FORMAT_ALL, ()),
     ("MP3", ("mp3",)),
     ("FLAC", ("flac",)),
-    ("M4A and MP4", ("m4a", "mp4")),
+    (words.LIBRARY_FORMAT_MP4, ("m4a", "mp4")),
     ("Ogg Vorbis", ("ogg",)),
     ("APE", ("ape",)),
     ("WMA", ("wma",)),
     ("MP2", ("mp2",)),
 )
-# The pipeline counts, in order: key, the words after the number, the tooltip.
+# The pipeline counts, in order: key, count with label, tooltip.
 PIPELINE_COUNTS: Final = (
-    ("scanned", "scanned", "Show every scanned track."),
-    ("fingerprinted", "fingerprinted", "Show the tracks with a fingerprint."),
-    ("identified", "identified", "Show the identified tracks."),
-    ("to_review", "to review", "Open Review: these proposals wait for your decision."),
+    ("scanned", words.LIBRARY_SCAN_COUNT, words.LIBRARY_SCANNED_TIP),
+    ("fingerprinted", words.LIBRARY_PRINT_COUNT, words.LIBRARY_FINGERPRINTED_TIP),
+    ("identified", words.LIBRARY_FOUND_COUNT, words.LIBRARY_IDENTIFIED_TIP),
+    ("to_review", words.LIBRARY_REVIEW_COUNT, words.LIBRARY_REVIEW_TIP),
 )
 
 
 # The arrow between two counts (U+203A, a single right-pointing angle quotation mark).
 COUNT_SEPARATOR: Final = chr(0x203A)
 
-TRACK_VIEW_LABELS: Final[tuple[tuple[LibraryTrackView, str], ...]] = (
-    ("all", "All tracks"),
-    ("needs_attention", "Needs attention"),
-    ("ready_to_review", "Ready to review"),
-    ("recently_changed", "Recently changed"),
-    ("no_cover", "No cover"),
-    ("lossless", "Lossless"),
+TRACK_VIEW_LABELS: Final[tuple[tuple[LibraryTrackView, Message], ...]] = (
+    ("all", words.LIBRARY_ALL),
+    ("needs_attention", words.LIBRARY_ATTENTION),
+    ("ready_to_review", words.LIBRARY_READY),
+    ("recently_changed", words.LIBRARY_RECENT),
+    ("no_cover", words.LIBRARY_NO_COVER),
+    ("lossless", words.LIBRARY_LOSSLESS),
 )
 
 
@@ -804,6 +814,8 @@ class LibraryTrackViewButton(QPushButton):
         row.setContentsMargins(8, 3, 8, 3)
         row.setSpacing(4)
         label = QLabel(title)
+        if viewing_draft():
+            label.setWordWrap(True)
         label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         row.addWidget(label, 1)
         self.count = QLabel()
@@ -813,12 +825,11 @@ class LibraryTrackViewButton(QPushButton):
         self.set_count(None)
 
     def set_count(self, count: int | None) -> None:
-        text = "…" if count is None else f"{count:,}"
+        text = "…" if count is None else display_number(count)
         if self.count.text() == text:
             return
         self.count.setText(text)
-        units = "track" if count == 1 else "tracks"
-        name = self.title if count is None else f"{self.title}, {count:,} {units}"
+        name = self.title if count is None else words.LIBRARY_VIEW_COUNT(title=self.title, n=count)
         self.setAccessibleName(name)
         self.setToolTip(name)
 
@@ -831,7 +842,7 @@ class PipelineCountsLine(QFrame):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("libraryPipelineCounts")
-        self.setAccessibleName("Library pipeline counts")
+        self.setAccessibleName(words.LIBRARY_PIPELINE())
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
@@ -840,14 +851,14 @@ class PipelineCountsLine(QFrame):
             if index:
                 separator = QLabel(COUNT_SEPARATOR)
                 separator.setObjectName("libraryCountSeparator")
-                separator.setAccessibleName("then")
+                separator.setAccessibleName(words.LIBRARY_THEN())
                 layout.addWidget(separator)
             button = QPushButton()
             button.setObjectName("libraryCount" + "".join(part.title() for part in key.split("_")))
             button.setProperty("libraryCount", True)
             button.setProperty("actionIcon", NO_ACTION_ICON)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setToolTip(tooltip)
+            button.setToolTip(tooltip())
             # 0.8.36 (part RD, V-04): a count is never cut ("27 fingerprinted" read
             # "' fingerprint" at 1366 px); the folder button beside it elides its path instead.
             button.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
@@ -872,11 +883,11 @@ class PipelineCountsLine(QFrame):
             "to_review": counts.awaiting_review,
         }
         self.counts = values
-        for key, words, tooltip in PIPELINE_COUNTS:
+        for key, caption, tooltip in PIPELINE_COUNTS:
             button = self.buttons[key]
-            text = f"{values[key]:,} {words}"
+            text = caption(n=values[key])
             button.setText(text)
-            button.setAccessibleName(f"{text}. {tooltip}")
+            button.setAccessibleName(f"{text}. {tooltip()}")
 
 
 class LibraryFolderButton(QToolButton):
@@ -888,7 +899,7 @@ class LibraryFolderButton(QToolButton):
         self.setProperty("actionIcon", NO_ACTION_ICON)
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.setToolTip("The folders the Library scans. Choose one to add folders or files.")
+        self.setToolTip(words.LIBRARY_FOLDERS_TIP())
         # 0.8.36 (part RD, V-04): a long path gives way (elided, whole in the accessible name)
         # instead of squeezing the pipeline counts beside it.
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
@@ -905,17 +916,19 @@ class LibraryFolderButton(QToolButton):
         self.roots = tuple(roots)
         self.files = files
         if not self.roots and not files:
-            text = "Choose a library folder"
+            text = words.LIBRARY_CHOOSE()
         elif not self.roots:
-            text = f"{files:,} selected file{'' if files == 1 else 's'}"
+            text = words.LIBRARY_SELECTED_FILES(n=files)
         else:
             text = str(self.roots[0])
             more = len(self.roots) - 1 + (1 if files else 0)
             if more:
-                text += f", {more} more"
+                text = words.LIBRARY_FOLDERS_MORE(
+                    path=text, additional=display_number(more) if viewing_draft() else str(more)
+                )
         self.setText(text)
         listed = "; ".join(str(root) for root in self.roots)
-        self.setAccessibleName(f"Library folders: {listed or text}")
+        self.setAccessibleName(words.LIBRARY_FOLDERS_NAME(list=listed or text))
 
 
 class SelectionActionBar(ActionOverflowBar):
@@ -936,9 +949,9 @@ class SelectionActionBar(ActionOverflowBar):
         self._holder = QWidget(self)
         self._holder.setObjectName(f"{object_name}Holder")
         self._holder.hide()
-        self.more_button.setText("More")
-        self.more_button.setAccessibleName("More actions")
-        self.more_button.setToolTip("Every other action for the selected tracks and the library.")
+        self.more_button.setText(words.LIBRARY_MORE())
+        self.more_button.setAccessibleName(words.LIBRARY_MORE_NAME())
+        self.more_button.setToolTip(words.LIBRARY_MORE_TIP())
         self.more_button.show()
 
     def add_group(self, title: str, buttons: Sequence[QAbstractButton]) -> None:
@@ -1060,14 +1073,14 @@ class TrackDetailValue(QLabel):
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         menu = QMenu(self)
         menu.setObjectName("libraryTrackDetailsValueMenu")
-        copy = menu.addAction("Copy")
+        copy = menu.addAction(words.LIBRARY_COPY())
         copy.setEnabled(self.hasSelectedText())
         copy.triggered.connect(self.copy_selection)
-        whole = menu.addAction("Copy the whole value")
+        whole = menu.addAction(words.LIBRARY_COPY_VALUE())
         whole.setEnabled(bool(self.value))
         whole.triggered.connect(self.copy_value)
         menu.addSeparator()
-        select = menu.addAction("Select all")
+        select = menu.addAction(words.LIBRARY_SELECT_ALL())
         select.triggered.connect(lambda: self.setSelection(0, len(self.text())))
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         menu.popup(event.globalPos())
@@ -1087,15 +1100,17 @@ class TrackDetailsPanel(QFrame):
     def __init__(self, callbacks: LibraryCallbacks | None = None) -> None:
         super().__init__()
         self.setObjectName("libraryTrackDetails")
-        self.setAccessibleName("Track details")
+        self.setAccessibleName(words.LIBRARY_TRACK_DETAILS())
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMinimumWidth(240)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(8)
-        heading = QLabel("Track details")
+        heading = QLabel(words.LIBRARY_TRACK_DETAILS())
         heading.setObjectName("libraryTrackDetailsTitle")
         heading.setProperty("typeStyle", "heading")
+        if viewing_draft():
+            heading.setWordWrap(True)
         layout.addWidget(heading)
 
         self.identity = QWidget()
@@ -1103,7 +1118,7 @@ class TrackDetailsPanel(QFrame):
         identity_layout.setContentsMargins(0, 0, 0, 0)
         self.cover = QLabel()
         self.cover.setObjectName("libraryTrackDetailsCover")
-        self.cover.setAccessibleName("Track cover")
+        self.cover.setAccessibleName(words.LIBRARY_TRACK_COVER())
         self.cover.setFixedSize(48, 48)
         self.cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
         identity_layout.addWidget(self.cover, alignment=Qt.AlignmentFlag.AlignTop)
@@ -1126,46 +1141,61 @@ class TrackDetailsPanel(QFrame):
         self.identity.hide()
 
         self.play_button = self._action(
-            "Play", "libraryDetailsPlay", None if callbacks is None else callbacks.play_selected
+            words.LIBRARY_PLAY(),
+            "libraryDetailsPlay",
+            None if callbacks is None else callbacks.play_selected,
         )
         self.review_button = self._action(
-            "Show in Review",
+            words.LIBRARY_SHOW_REVIEW(),
             "libraryDetailsReview",
             None if callbacks is None else callbacks.show_in_review,
         )
         self.edit_button = self._action(
-            "Edit tags…",
+            words.LIBRARY_EDIT_TAGS(),
             "libraryDetailsEdit",
             None if callbacks is None else callbacks.open_tag_editor,
         )
         self.research_button = self._action(
-            "Research album",
+            words.LIBRARY_RESEARCH(),
             "libraryDetailsResearch",
             None if callbacks is None else callbacks.research_selected,
         )
-        self.fix_button = QPushButton("Fix…")
+        self.fix_button = QPushButton(words.LIBRARY_FIX())
         self.fix_button.setObjectName("libraryDetailsFix")
-        self.fix_button.setAccessibleName("Fix an indexed need for this track")
+        self.fix_button.setAccessibleName(words.LIBRARY_FIX_NAME())
         self.fix_button.hide()
         actions = QGridLayout()
         actions.setSpacing(4)
-        actions.addWidget(self.play_button, 0, 0)
-        actions.addWidget(self.review_button, 0, 1)
-        actions.addWidget(self.edit_button, 1, 0, 1, 2)
-        actions.addWidget(self.research_button, 2, 0, 1, 2)
-        actions.addWidget(self.fix_button, 3, 0, 1, 2)
+        if viewing_draft():
+            # Full captions such as “Show in Review” need the inspector's whole width.
+            for row, control in enumerate(
+                (
+                    self.play_button,
+                    self.review_button,
+                    self.edit_button,
+                    self.research_button,
+                    self.fix_button,
+                )
+            ):
+                actions.addWidget(control, row, 0)
+        else:
+            actions.addWidget(self.play_button, 0, 0)
+            actions.addWidget(self.review_button, 0, 1)
+            actions.addWidget(self.edit_button, 1, 0, 1, 2)
+            actions.addWidget(self.research_button, 2, 0, 1, 2)
+            actions.addWidget(self.fix_button, 3, 0, 1, 2)
         layout.addLayout(actions)
         self._undo: Callable[[], object] | None = None
-        self.undo_button = self._action("Undo last change…", "libraryDetailsUndo", self._run_undo)
+        self.undo_button = self._action(words.LIBRARY_UNDO(), "libraryDetailsUndo", self._run_undo)
         self.undo_button.setProperty("kind", "write")
         layout.addWidget(self.undo_button)
         self._activity: Callable[[], object] | None = None
         self.activity_button = self._action(
-            "Show in Activity", "libraryDetailsActivity", self._run_activity
+            words.LIBRARY_ACTIVITY(), "libraryDetailsActivity", self._run_activity
         )
         layout.addWidget(self.activity_button)
 
-        self.empty_label = QLabel("Select a track to see its details.")
+        self.empty_label = QLabel(words.LIBRARY_CHOOSE_TRACK())
         self.empty_label.setObjectName("libraryTrackDetailsEmpty")
         self.empty_label.setWordWrap(True)
         layout.addWidget(self.empty_label)
@@ -1227,8 +1257,8 @@ class TrackDetailsPanel(QFrame):
 
     def show_selection(self, count: int, one_album: bool = False) -> None:
         self.identity.setVisible(count > 0)
-        self.track_heading.setText(f"{count:,} tracks selected" if count else "")
-        self.track_subtitle.setText("Looks like one album" if one_album else "")
+        self.track_heading.setText(words.LIBRARY_SELECTED_TRACKS(n=count) if count else "")
+        self.track_subtitle.setText(words.LIBRARY_ONE_ALBUM() if one_album else "")
         self.track_state.hide()
         self.cover.hide()
         self.fix_button.hide()
@@ -1295,14 +1325,21 @@ class TrackDetailsPanel(QFrame):
             name.setObjectName("libraryTrackDetailsLabel")
             name.setProperty("typeStyle", "label")
             text = TrackDetailValue("")
-            self._grid.addWidget(name, row, 0, Qt.AlignmentFlag.AlignTop)
-            self._grid.addWidget(text, row, 1, Qt.AlignmentFlag.AlignTop)
+            if viewing_draft():
+                name.setWordWrap(True)
+                self._grid.addWidget(name, 2 * row, 0, 1, 2)
+                self._grid.addWidget(text, 2 * row + 1, 0, 1, 2)
+            else:
+                self._grid.addWidget(name, row, 0, Qt.AlignmentFlag.AlignTop)
+                self._grid.addWidget(text, row, 1, Qt.AlignmentFlag.AlignTop)
             self._rows.append((name, text))
         for (name, text), (label, value, tooltip) in zip(self._rows, fields, strict=False):
             name.setText(label)
             text.set_value(value)
             text.setToolTip(tooltip or value)
-            text.setAccessibleName(f"{label}: {value or 'none'}")
+            text.setAccessibleName(
+                words.LIBRARY_DETAIL_FIELD(label=label, value=value or words.LIBRARY_NONE())
+            )
             name.show()
             text.show()
         for name, text in self._rows[len(fields) :]:
@@ -1358,7 +1395,7 @@ class LibraryWorkspace(QWidget):
     ) -> None:
         super().__init__()
         self.setObjectName("libraryPage")
-        self.setAccessibleName("Library workspace")
+        self.setAccessibleName(words.LIBRARY_WORKSPACE())
         self._callbacks = callbacks
 
         content = QVBoxLayout(self)
@@ -1366,24 +1403,23 @@ class LibraryWorkspace(QWidget):
         content.setSpacing(12)
 
         # The header: title, folders, the pipeline counts, Help and Scan now.
-        header = QHBoxLayout()
+        header = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
         header.setSpacing(12)
-        title = QLabel("Library")
+        title = QLabel(words.NAV_LIBRARY())
         title.setObjectName("libraryTitle")
-        title.setAccessibleName("Library workspace")
+        title.setAccessibleName(words.LIBRARY_WORKSPACE())
         header.addWidget(title)
         header.addWidget(self._build_view_switch())
         self.folder_button = LibraryFolderButton()
         self.pipeline_counts = PipelineCountsLine()
         self.pipeline_counts.count_requested.connect(self.pipeline_count_requested.emit)
-        header.addWidget(self.pipeline_counts)
+        if not viewing_draft():
+            header.addWidget(self.pipeline_counts)
         header.addStretch(1)
-        self.saved_views_button = QPushButton("Saved views…")
+        self.saved_views_button = QPushButton(words.LIBRARY_SAVED())
         self.saved_views_button.setObjectName("librarySavedViewsButton")
-        self.saved_views_button.setAccessibleName("Saved Library views")
-        self.saved_views_button.setToolTip(
-            "Save this filter or open, order and export a saved view."
-        )
+        self.saved_views_button.setAccessibleName(words.LIBRARY_SAVED_NAME())
+        self.saved_views_button.setToolTip(words.LIBRARY_SAVED_TIP())
         self.saved_views_button.clicked.connect(callbacks.open_saved_views)
         header.addWidget(self.saved_views_button)
         header.addWidget(
@@ -1391,26 +1427,25 @@ class LibraryWorkspace(QWidget):
                 "library", lambda section: self.documentation_requested.emit(section)
             )
         )
-        self.cancel_button = QPushButton("Cancel scan")
+        self.cancel_button = QPushButton(words.LIBRARY_CANCEL_SCAN())
         self.cancel_button.setObjectName("cancelScanButton")
-        self.cancel_button.setAccessibleName("Cancel active scan")
-        self.cancel_button.setToolTip("End the active read-only scan after the current file.")
+        self.cancel_button.setAccessibleName(words.LIBRARY_CANCEL_NAME())
+        self.cancel_button.setToolTip(words.LIBRARY_CANCEL_TIP())
         self.cancel_button.setEnabled(False)
         self.cancel_button.clicked.connect(callbacks.cancel_active_job)
         # Shown only while there is a scan to cancel.
         self.cancel_button.setVisible(False)
         self.cancel_button.installEventFilter(self)
         header.addWidget(self.cancel_button)
-        self.scan_button = QPushButton("Scan now")
+        self.scan_button = QPushButton(words.LIBRARY_SCAN())
         self.scan_button.setObjectName("scanButton")
-        self.scan_button.setAccessibleName("Scan now")
-        self.scan_button.setToolTip(
-            "Read the library folders again: new, changed and missing files. Scanning never "
-            "changes a file."
-        )
+        self.scan_button.setAccessibleName(words.LIBRARY_SCAN())
+        self.scan_button.setToolTip(words.LIBRARY_SCAN_TIP())
         self.scan_button.clicked.connect(callbacks.start_scan)
         header.addWidget(self.scan_button)
         content.addLayout(header)
+        if viewing_draft():
+            content.addWidget(self.pipeline_counts, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.workspace_splitter = QSplitter(Qt.Orientation.Horizontal)
         self.workspace_splitter.setObjectName("libraryWorkspaceSplitter")
@@ -1451,28 +1486,28 @@ class LibraryWorkspace(QWidget):
 
         switch = QWidget(self)
         switch.setObjectName("libraryViewSwitch")
-        switch.setAccessibleName("Show tracks or albums")
+        switch.setAccessibleName(words.LIBRARY_VIEW_CHOICE())
         layout = QHBoxLayout(switch)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.view_switch_group = QButtonGroup(switch)
         self.view_switch_group.setExclusive(True)
-        self.tracks_view_button = QPushButton("Tracks", switch)
-        self.albums_view_button = QPushButton("Albums", switch)
+        self.tracks_view_button = QPushButton(words.LIBRARY_TRACKS(), switch)
+        self.albums_view_button = QPushButton(words.LIBRARY_ALBUMS(), switch)
         for button, name, position, key, tooltip in (
             (
                 self.tracks_view_button,
                 "libraryTracksViewButton",
                 "first",
                 "tracks",
-                "Show the library's tracks, with their filters and actions.",
+                words.LIBRARY_TRACKS_TIP(),
             ),
             (
                 self.albums_view_button,
                 "libraryAlbumsViewButton",
                 "last",
                 "albums",
-                "Show the library's albums as covers, to find the covers that need attention.",
+                words.LIBRARY_ALBUMS_TIP(),
             ),
         ):
             button.setObjectName(name)
@@ -1481,7 +1516,9 @@ class LibraryWorkspace(QWidget):
             button.setProperty("actionIcon", NO_ACTION_ICON)
             button.setCheckable(True)
             button.setToolTip(tooltip)
-            button.setAccessibleName(f"Show {key}")
+            button.setAccessibleName(
+                words.LIBRARY_SHOW_TRACKS() if key == "tracks" else words.LIBRARY_SHOW_ALBUMS()
+            )
             button.setCursor(Qt.CursorShape.PointingHandCursor)
             keep_room_for_checked_words(button, 28)  # bold when checked (padding 14 px a side)
             button.clicked.connect(lambda _checked=False, value=key: self._choose_view(value))
@@ -1489,7 +1526,7 @@ class LibraryWorkspace(QWidget):
             layout.addWidget(button)
         self.tracks_view_button.setChecked(True)
         self.albums_view_button.setEnabled(False)
-        self.albums_view_button.setToolTip("The Albums view is not available here.")
+        self.albums_view_button.setToolTip(words.LIBRARY_ALBUMS_UNAVAILABLE())
         self.view_switch = switch
         return switch
 
@@ -1499,9 +1536,7 @@ class LibraryWorkspace(QWidget):
         self.albums_view = view
         self.library_view_stack.addWidget(view)
         self.albums_view_button.setEnabled(True)
-        self.albums_view_button.setToolTip(
-            "Show the library's albums as covers, to find the covers that need attention."
-        )
+        self.albums_view_button.setToolTip(words.LIBRARY_ALBUMS_TIP())
 
     @property
     def library_view(self) -> str:
@@ -1542,31 +1577,31 @@ class LibraryWorkspace(QWidget):
         menu = self.folder_button.folder_menu
         menu.clear()
         if self.folder_button.roots:
-            menu.addSection("Folders in the library")
+            menu.addSection(words.LIBRARY_FOLDERS_MENU())
             for root in self.folder_button.roots:
                 entry = menu.addAction(str(root))
                 entry.setEnabled(False)
-        add_folder = menu.addAction("Add a folder…")
+        add_folder = menu.addAction(words.LIBRARY_ADD_FOLDER())
         add_folder.setObjectName("libraryAddFolderAction")
-        add_folder.setToolTip("Add a folder to the library; it is read when you scan.")
+        add_folder.setToolTip(words.LIBRARY_ADD_FOLDER_TIP())
         add_folder.triggered.connect(self.add_button.click)
-        add_files = menu.addAction("Add files…")
+        add_files = menu.addAction(words.LIBRARY_ADD_FILES())
         add_files.setObjectName("libraryAddFilesAction")
-        add_files.setToolTip("Add single files to this session's library list.")
+        add_files.setToolTip(words.LIBRARY_ADD_FILES_TIP())
         add_files.triggered.connect(self.add_files_button.click)
-        recursive = menu.addAction("Include subfolders of new folders")
+        recursive = menu.addAction(words.LIBRARY_SUBFOLDERS_NEW())
         recursive.setObjectName("libraryIncludeSubfoldersAction")
         recursive.setCheckable(True)
         recursive.setChecked(self.recursive_checkbox.isChecked())
         recursive.toggled.connect(self.recursive_checkbox.setChecked)
         menu.addSeparator()
         folders = menu.addAction(
-            "Show the folder list" if self.folder_panel.isHidden() else "Hide the folder list"
+            words.LIBRARY_FOLDERS_SHOW()
+            if self.folder_panel.isHidden()
+            else words.LIBRARY_FOLDERS_HIDE()
         )
         folders.setObjectName("libraryFolderListAction")
-        folders.setToolTip(
-            "Every folder and file of the library, with Remove and the subfolder choice."
-        )
+        folders.setToolTip(words.LIBRARY_FOLDERS_WHAT())
         folders.triggered.connect(self.scope_toggle_button.click)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
@@ -1605,7 +1640,7 @@ class LibraryWorkspace(QWidget):
     def _toggle_scope_panel(self) -> None:
         shown = self.folder_panel.isHidden()
         self.folder_panel.setVisible(shown)
-        self.scope_toggle_button.setText("Hide" if shown else "Show")
+        self.scope_toggle_button.setText(words.LIBRARY_HIDE() if shown else words.LIBRARY_SHOW())
 
     def set_track_view(self, view: LibraryTrackView) -> None:
         self.current_track_view = view
@@ -1628,18 +1663,18 @@ class LibraryWorkspace(QWidget):
     ) -> QFrame:
         rail = QFrame()
         rail.setObjectName("libraryViewsRail")
-        rail.setAccessibleName("Library views and folders")
-        rail.setMinimumWidth(168)
+        rail.setAccessibleName(words.LIBRARY_RAIL())
+        rail.setMinimumWidth(212 if viewing_draft() else 168)
         rail_layout = QVBoxLayout(rail)
         rail_layout.setContentsMargins(8, 8, 8, 8)
         rail_layout.setSpacing(4)
-        views = QLabel("Views")
+        views = QLabel(words.LIBRARY_VIEWS())
         views.setObjectName("libraryPanelTitle")
         rail_layout.addWidget(views)
         group = QButtonGroup(rail)
         self.track_view_buttons: dict[LibraryTrackView, LibraryTrackViewButton] = {}
         for key, title in TRACK_VIEW_LABELS:
-            button = LibraryTrackViewButton(title, key)
+            button = LibraryTrackViewButton(title(), key)
             button.clicked.connect(lambda _checked=False, view=key: self._choose_track_view(view))
             group.addButton(button)
             self.track_view_buttons[key] = button
@@ -1647,8 +1682,11 @@ class LibraryWorkspace(QWidget):
         self.set_track_view("all")
         self.inventory_needs_filter = _track_facet_combo(
             "inventoryNeedsFilter",
-            "Needs",
-            (("Needs", ""), *((label, need) for need, label in LIBRARY_NEED_NAMES.items())),
+            words.LIBRARY_NEEDS(),
+            (
+                (words.LIBRARY_NEEDS(), ""),
+                *((label(), need) for need, label in LIBRARY_NEED_NAMES.items()),
+            ),
         )
         rail_layout.addWidget(self.inventory_needs_filter)
         rail_layout.addSpacing(8)
@@ -1662,60 +1700,59 @@ class LibraryWorkspace(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
-        heading_row = QHBoxLayout()
-        heading = QLabel("Folders")
+        heading_row = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
+        heading = QLabel(words.LIBRARY_FOLDERS())
         heading.setObjectName("libraryPanelTitle")
-        heading_row.addWidget(heading, 1)
-        self.scope_toggle_button = QPushButton("Hide")
+        if isinstance(heading_row, WrappingRowLayout):
+            heading_row.addWidget(heading)
+            heading_row.addStretch()
+        else:
+            heading_row.addWidget(heading, 1)
+        self.scope_toggle_button = QPushButton(words.LIBRARY_HIDE())
         self.scope_toggle_button.setObjectName("toggleScanScopeButton")
-        self.scope_toggle_button.setAccessibleName("Show or hide the folder list")
+        self.scope_toggle_button.setAccessibleName(words.LIBRARY_FOLDERS_TOGGLE())
         self.scope_toggle_button.setProperty("kind", "quiet")
         heading_row.addWidget(self.scope_toggle_button)
         layout.addLayout(heading_row)
-        self.scope_card = QLabel("0 folders selected")
+        self.scope_card = QLabel(words.LIBRARY_SCOPE_NONE())
         self.scope_card.setObjectName("libraryScopeSummary")
         self.scope_card.setWordWrap(True)
         layout.addWidget(self.scope_card)
 
-        self.recursive_checkbox = QCheckBox("Include subfolders")
+        self.recursive_checkbox = QCheckBox(words.LIBRARY_SUBFOLDERS())
         self.recursive_checkbox.setObjectName("recursiveCheckBox")
-        self.recursive_checkbox.setAccessibleName("Include subfolders")
+        self.recursive_checkbox.setAccessibleName(words.LIBRARY_SUBFOLDERS())
         self.recursive_checkbox.setChecked(default_recursive)
-        self.recursive_checkbox.setToolTip("Include the files in subfolders of new folders.")
+        self.recursive_checkbox.setToolTip(words.LIBRARY_SUBFOLDERS_TIP())
         layout.addWidget(self.recursive_checkbox)
 
         add_row = QVBoxLayout()
         add_row.setSpacing(4)
-        self.add_button = QPushButton("Add a folder…")
+        self.add_button = QPushButton(words.LIBRARY_ADD_FOLDER())
         self.add_button.setObjectName("addFolderButton")
-        self.add_button.setAccessibleName("Add folder")
-        self.add_button.setToolTip("Add a folder to the library; it is read when you scan.")
+        self.add_button.setAccessibleName(words.LIBRARY_ADD_FOLDER_NAME())
+        self.add_button.setToolTip(words.LIBRARY_ADD_FOLDER_TIP())
         self.add_button.clicked.connect(callbacks.choose_folder)
         add_row.addWidget(self.add_button)
 
-        self.add_files_button = QPushButton("Add files…")
+        self.add_files_button = QPushButton(words.LIBRARY_ADD_FILES())
         self.add_files_button.setObjectName("addFilesButton")
-        self.add_files_button.setAccessibleName("Add MP3 files")
-        self.add_files_button.setToolTip(
-            "Add single files to this session's library list. Large selections are paged in "
-            "the table."
-        )
+        self.add_files_button.setAccessibleName(words.LIBRARY_ADD_FILES_NAME())
+        self.add_files_button.setToolTip(words.LIBRARY_ADD_FILES_LONG())
         self.add_files_button.clicked.connect(callbacks.choose_files)
         add_row.addWidget(self.add_files_button)
         layout.addLayout(add_row)
 
-        self.remove_button = QPushButton("Remove")
+        self.remove_button = QPushButton(words.LIBRARY_REMOVE())
         self.remove_button.setObjectName("removeRootButton")
-        self.remove_button.setAccessibleName("Remove selected scope item")
-        self.remove_button.setToolTip(
-            "Take the selected folder or file off this list. No file is changed or moved."
-        )
+        self.remove_button.setAccessibleName(words.LIBRARY_REMOVE_NAME())
+        self.remove_button.setToolTip(words.LIBRARY_REMOVE_TIP())
         self.remove_button.clicked.connect(callbacks.remove_scope_item)
         layout.addWidget(self.remove_button)
 
         self.scope_view = ScopeSelectionCheckBoxTableView()
         self.scope_view.setObjectName("scopeRootsTable")
-        self.scope_view.setAccessibleName("Scan scope folders and selected files")
+        self.scope_view.setAccessibleName(words.LIBRARY_SCOPE_NAME())
         self.scope_view.setModel(scope_model)
         self.scope_view.setAlternatingRowColors(True)
         self.scope_view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -1728,20 +1765,16 @@ class LibraryWorkspace(QWidget):
         self.scope_view.horizontalScrollBar().setSingleStep(12)
         self.scope_header = ScopeCheckableHeaderView(self.scope_view)
         self.scope_header.setObjectName("scopeRootsTableHeader")
-        self.scope_header.setToolTip(
-            "Use the checkbox to include all folders; click a title to sort."
-        )
+        self.scope_header.setToolTip(words.LIBRARY_SCOPE_HEADER())
         self.scope_view.setHorizontalHeader(self.scope_header)
         self.scope_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.scope_header.setStretchLastSection(False)
         for column, width in enumerate((150, 100)):
             self.scope_view.setColumnWidth(column, width)
-        self.scope_view.setToolTip(
-            "Each folder keeps its subfolder choice; selected files count for this session only."
-        )
+        self.scope_view.setToolTip(words.LIBRARY_SCOPE_TIP())
         layout.addWidget(self.scope_view, 1)
 
-        scope_note = QLabel("The list is read when a scan starts.")
+        scope_note = QLabel(words.LIBRARY_SCOPE_NOTE())
         scope_note.setObjectName("scopeSnapshotNote")
         scope_note.setWordWrap(True)
         layout.addWidget(scope_note)
@@ -1764,56 +1797,50 @@ class LibraryWorkspace(QWidget):
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(8)
 
-        filter_bar = QHBoxLayout()
+        filter_bar = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
         filter_bar.setSpacing(4)
         self.inventory_search_box = QLineEdit()
         self.inventory_search_box.setObjectName("inventorySearchBox")
-        self.inventory_search_box.setAccessibleName("Filter tracks")
-        self.inventory_search_box.setPlaceholderText("Search tracks")
+        self.inventory_search_box.setAccessibleName(words.LIBRARY_FILTER_TRACKS())
+        self.inventory_search_box.setPlaceholderText(words.LIBRARY_SEARCH())
         self.inventory_search_box.setMinimumWidth(120)
         self.inventory_search_box.setClearButtonEnabled(True)
-        self.inventory_search_box.setToolTip(
-            "Search tracks by title, artist, album or folder. Press / to focus it."
-        )
+        self.inventory_search_box.setToolTip(words.LIBRARY_SEARCH_TIP())
         search_key = QShortcut(QKeySequence("/"), self)
         search_key.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         search_key.activated.connect(self.inventory_search_box.setFocus)
         self.library_view_changed.connect(lambda view: search_key.setEnabled(view == "tracks"))
-        filter_bar.addWidget(self.inventory_search_box, 1)
+        if isinstance(filter_bar, WrappingRowLayout):
+            filter_bar.addWidget(self.inventory_search_box)
+        else:
+            filter_bar.addWidget(self.inventory_search_box, 1)
 
         self.inventory_pipeline_filter = _track_facet_combo(
-            "inventoryPipelineFilter", "State", STATE_FILTERS
+            "inventoryPipelineFilter",
+            words.LIBRARY_STATE(),
+            [(label(), key) for label, key in _STATE_FILTERS],
         )
-        self.inventory_pipeline_filter.setToolTip("Show only the tracks in one state.")
+        self.inventory_pipeline_filter.setToolTip(words.LIBRARY_FILTER_STATE())
         for value, tooltip in (
             (
                 "damaged_source",
-                "Failed audits with damage a tag write cannot fix (a truncated MP4, no MPEG "
-                "audio header, unreadable bit rate or length). Never written automatically.",
+                words.LIBRARY_FILTER_DAMAGE(),
             ),
             (
                 "integrity_repairable",
-                "Failed audits whose only failure is a truncated final MP3 frame, which Repair "
-                "frames trims.",
+                words.LIBRARY_FILTER_REPAIR(),
             ),
             (
                 "video_track",
-                "Files with a video track (a music video saved as an MP4, M4A or WMA file). "
-                "Duplicates leaves them out: they are never grouped, kept or removed as copies "
-                "of a song.",
+                words.LIBRARY_FILTER_VIDEO(),
             ),
             (
                 "integrity_outdated",
-                "Files an older version of the integrity audit checked. Today's audit judges "
-                "some files differently, so their saved verdict is not trusted: check them again "
-                "(Home > Check again, or Tools > Audio files > Check files again).",
+                words.LIBRARY_FILTER_OLD(),
             ),
             (
                 "decode_glitches",
-                "MP3 files whose music jumps where frames are missing or damaged, as the Full "
-                "decode check found (Tools > Audio files > Full decode check). Information only: "
-                "nothing is held or removed for it. A good copy in the backup folders can replace "
-                "one.",
+                words.LIBRARY_FILTER_GLITCH(),
             ),
         ):
             self.inventory_pipeline_filter.setItemData(
@@ -1825,28 +1852,31 @@ class LibraryWorkspace(QWidget):
 
         self.inventory_format_filter = _track_facet_combo(
             "inventoryFormatFilter",
-            "Format",
-            [(label, ",".join(formats)) for label, formats in FORMAT_FILTERS],
+            words.LIBRARY_FORMAT(),
+            [
+                (label() if isinstance(label, Message) else label, ",".join(formats))
+                for label, formats in FORMAT_FILTERS
+            ],
         )
-        self.inventory_format_filter.setToolTip("Show only the tracks of one file format.")
+        self.inventory_format_filter.setToolTip(words.LIBRARY_FORMAT_TIP())
         filter_bar.addWidget(self.inventory_format_filter)
         self.inventory_quality_filter = _track_facet_combo(
             "inventoryQualityFilter",
-            "Quality",
+            words.LIBRARY_QUALITY(),
             (
-                ("Quality", "any"),
-                ("Lossless", "lossless"),
-                ("Lossy", "lossy"),
-                ("Unknown quality", "unknown"),
+                (words.LIBRARY_QUALITY(), "any"),
+                (words.LIBRARY_LOSSLESS(), "lossless"),
+                (words.LIBRARY_LOSSY(), "lossy"),
+                (words.LIBRARY_UNKNOWN_QUALITY(), "unknown"),
             ),
         )
-        self.inventory_quality_filter.setToolTip("Filter by indexed audio quality.")
+        self.inventory_quality_filter.setToolTip(words.LIBRARY_QUALITY_TIP())
         self.inventory_genre_filter = _track_text_facet(
-            "inventoryGenreFilter", "Genre", "Enter one exact genre. Case does not matter.", 76
+            "inventoryGenreFilter", words.LIBRARY_GENRE(), words.LIBRARY_GENRE_TIP(), 76
         )
         self.inventory_genre_filter.setMaxLength(MAX_TEXT_LENGTH)
         self.inventory_year_filter = _track_text_facet(
-            "inventoryYearFilter", "Year", "Enter one year, for example 1996.", 63
+            "inventoryYearFilter", words.LIBRARY_YEAR(), words.LIBRARY_YEAR_TIP(), 63
         )
         self.inventory_year_filter.setValidator(
             QIntValidator(FIRST_YEAR, LAST_YEAR, self.inventory_year_filter)
@@ -1857,15 +1887,12 @@ class LibraryWorkspace(QWidget):
             "Plex",
             (
                 ("Plex", "any"),
-                ("Plex match", "matched"),
-                ("Rated in Plex", "rated"),
-                ("Played in Plex", "played"),
+                (words.LIBRARY_PLEX_MATCH(), "matched"),
+                (words.LIBRARY_PLEX_RATING(), "rated"),
+                (words.LIBRARY_PLEX_PLAY(), "played"),
             ),
         )
-        self.inventory_plex_filter.setToolTip(
-            "Filter by BeatNeat's daily read of your Plex library: the files Plex lists, the "
-            "tracks you rated, or the tracks anyone in your Plex Home played."
-        )
+        self.inventory_plex_filter.setToolTip(words.LIBRARY_PLEX_TIP())
         for facet in (
             self.inventory_quality_filter,
             self.inventory_genre_filter,
@@ -1887,18 +1914,18 @@ class LibraryWorkspace(QWidget):
         self.analytics_filter_label.setObjectName("libraryAnalyticsFilterLabel")
         self.analytics_filter_label.setWordWrap(True)
         chip_layout.addWidget(self.analytics_filter_label, 1)
-        self.analytics_filter_clear = QPushButton("Clear")
+        self.analytics_filter_clear = QPushButton(words.LIBRARY_CLEAR())
         self.analytics_filter_clear.setObjectName("libraryAnalyticsFilterClear")
         self.analytics_filter_clear.setProperty("kind", "quiet")
-        self.analytics_filter_clear.setAccessibleName("Clear the Analytics filter")
-        self.analytics_filter_clear.setToolTip("Show every track again.")
+        self.analytics_filter_clear.setAccessibleName(words.LIBRARY_CLEAR_SOURCE())
+        self.analytics_filter_clear.setToolTip(words.LIBRARY_CLEAR_TIP())
         self.analytics_filter_clear.clicked.connect(self.analytics_filter_cleared)
         chip_layout.addWidget(self.analytics_filter_clear)
         # 0.8.61: each mark and filter of a drill-down in a chip of its own, removed one by one
         # (shown for two or more; Clear removes them all).
         self.analytics_chip_row = QWidget()
         self.analytics_chip_row.setObjectName("libraryAnalyticsChips")
-        self.analytics_chip_row.setAccessibleName("Parts of the Analytics filter")
+        self.analytics_chip_row.setAccessibleName(words.LIBRARY_SOURCE_PARTS())
         self._analytics_chip_layout = WrappingRowLayout(self.analytics_chip_row)
         self._analytics_chip_layout.setContentsMargins(0, 0, 0, 0)
         self._analytics_chip_layout.setSpacing(8)
@@ -1909,37 +1936,33 @@ class LibraryWorkspace(QWidget):
 
         self.inventory_filter_count = QLabel()
         self.inventory_filter_count.setObjectName("inventoryFilterCount")
-        self.inventory_filter_count.setAccessibleName("Filtered Library track count")
+        self.inventory_filter_count.setAccessibleName(words.LIBRARY_COUNT())
         filter_bar.addWidget(self.inventory_filter_count)
 
-        self.background_queue_status = QLabel("No background tasks")
+        self.background_queue_status = QLabel(words.LIBRARY_QUEUE_IDLE())
         self.background_queue_status.setObjectName("backgroundTaskQueueStatus")
-        self.background_queue_status.setAccessibleName("Background task queue status")
-        self.background_queue_status.setToolTip(
-            "Shows the active and queued Process to approval and Full Auto Process batches."
-        )
+        self.background_queue_status.setAccessibleName(words.LIBRARY_QUEUE())
+        self.background_queue_status.setToolTip(words.LIBRARY_QUEUE_TIP())
         self.background_queue_status.hide()
         filter_bar.addWidget(self.background_queue_status)
 
-        self.clear_inventory_filters_button = QPushButton("Clear")
+        self.clear_inventory_filters_button = QPushButton(words.LIBRARY_CLEAR())
         self.clear_inventory_filters_button.setObjectName("clearInventoryFiltersButton")
-        self.clear_inventory_filters_button.setAccessibleName("Clear Library filters")
+        self.clear_inventory_filters_button.setAccessibleName(words.LIBRARY_CLEAR_NAME())
         self.clear_inventory_filters_button.setProperty("kind", "quiet")
         self.clear_inventory_filters_button.setProperty(ICON_KEY_PROPERTY, NO_ACTION_ICON)
         filter_bar.addWidget(self.clear_inventory_filters_button)
 
-        self.track_details_toggle = QPushButton("Details")
+        self.track_details_toggle = QPushButton(words.LIBRARY_DETAILS())
         self.track_details_toggle.setObjectName("libraryDetailsToggle")
         self.track_details_toggle.setCheckable(True)
-        self.track_details_toggle.setAccessibleName("Show the track details")
-        self.track_details_toggle.setToolTip(
-            "Show the selected track's full path, technical facts and every stage it went through."
-        )
+        self.track_details_toggle.setAccessibleName(words.LIBRARY_SHOW_DETAILS())
+        self.track_details_toggle.setToolTip(words.LIBRARY_DETAILS_TIP())
         self.track_details_toggle.toggled.connect(self._show_track_details)
         filter_bar.addWidget(self.track_details_toggle)
-        columns_button = QPushButton("Columns")
+        columns_button = QPushButton(words.LIBRARY_COLUMNS())
         columns_button.setObjectName("libraryColumnsButton")
-        columns_button.setAccessibleName("Choose Library track columns")
+        columns_button.setAccessibleName(words.LIBRARY_COLUMNS_NAME())
         columns_button.clicked.connect(
             lambda: self.column_menu().exec(
                 columns_button.mapToGlobal(QPoint(0, columns_button.height()))
@@ -1954,7 +1977,7 @@ class LibraryWorkspace(QWidget):
 
         self.inventory_table = inventory_table_factory()
         self.inventory_table.setObjectName("inventoryTable")
-        self.inventory_table.setAccessibleName("Library tracks")
+        self.inventory_table.setAccessibleName(words.LIBRARY_TABLE())
         self.inventory_table.setIconSize(QSize(28, 28))
         self.inventory_table.setModel(inventory_model)
         self.inventory_table.setSortingEnabled(True)
@@ -1968,10 +1991,7 @@ class LibraryWorkspace(QWidget):
         self.inventory_table.verticalHeader().setVisible(False)
         self.inventory_header = inventory_header_factory(self.inventory_table)
         self.inventory_header.setObjectName("inventoryTableHeader")
-        self.inventory_header.setToolTip(
-            "Click a column title to sort; drag a boundary to resize. Right-click to choose "
-            "the columns."
-        )
+        self.inventory_header.setToolTip(words.LIBRARY_HEADER_TIP())
         self.inventory_table.setHorizontalHeader(self.inventory_header)
         self.inventory_header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.inventory_header.setStretchLastSection(False)
@@ -1994,10 +2014,7 @@ class LibraryWorkspace(QWidget):
         )
         # The table's shortcuts reuse the existing Play and Edit tags actions.
         self.inventory_table.installEventFilter(self)
-        self.inventory_table.setToolTip(
-            "Click a track to select it. Shift-click another track to select the range. "
-            "Space plays, Enter opens details, and F2 opens Edit tags."
-        )
+        self.inventory_table.setToolTip(words.LIBRARY_TABLE_TIP())
         self.full_auto_panel = FullAutoDecisionPanel(panel)
         layout.addWidget(self.full_auto_panel)
 
@@ -2012,7 +2029,7 @@ class LibraryWorkspace(QWidget):
         self.table_splitter.setStretchFactor(1, 0)
         layout.addWidget(self.table_splitter, 1)
         layout.addWidget(selection_bar)
-        shortcuts = QLabel("/ Search  ·  Space Play  ·  Enter Details  ·  F2 Edit tags")
+        shortcuts = QLabel(words.LIBRARY_SHORTCUTS())
         shortcuts.setObjectName("libraryTrackShortcuts")
         shortcuts.setWordWrap(True)
         footer = QHBoxLayout()
@@ -2022,24 +2039,22 @@ class LibraryWorkspace(QWidget):
         footer.addWidget(self.inventory_paging_hint)
         layout.addLayout(footer)
 
-        self.integrity_status = QLabel(
-            "Integrity audit · select up to 256 files for bounded read-only checks.", panel
-        )
+        self.integrity_status = QLabel(words.LIBRARY_INTEGRITY_NOTE(), panel)
         self.integrity_status.setObjectName("audioIntegrityStatus")
-        self.integrity_status.setAccessibleName("Audio integrity audit status")
+        self.integrity_status.setAccessibleName(words.LIBRARY_INTEGRITY_STATUS())
         self.integrity_status.setWordWrap(True)
         self.integrity_status.hide()
         layout.addWidget(self.integrity_status)
 
         self.identification_activity_bar = QFrame()
         self.identification_activity_bar.setObjectName("identificationActivityBar")
-        self.identification_activity_bar.setAccessibleName("Identification activity controls")
+        self.identification_activity_bar.setAccessibleName(words.LIBRARY_IDENTIFY_CONTROLS())
         activity_layout = QHBoxLayout(self.identification_activity_bar)
         activity_layout.setContentsMargins(12, 8, 12, 8)
         activity_layout.setSpacing(8)
-        self.identification_activity_status = QLabel("Identification is idle.")
+        self.identification_activity_status = QLabel(words.LIBRARY_IDENTIFY_IDLE())
         self.identification_activity_status.setObjectName("identificationActivityStatus")
-        self.identification_activity_status.setAccessibleName("Identification activity status")
+        self.identification_activity_status.setAccessibleName(words.LIBRARY_IDENTIFY_STATUS())
         self.identification_activity_status.setMinimumWidth(0)
         activity_layout.addWidget(self.identification_activity_status, 1)
         activity_layout.addWidget(
@@ -2048,37 +2063,27 @@ class LibraryWorkspace(QWidget):
             )
         )
 
-        self.pause_identification_button = QPushButton("Pause")
+        self.pause_identification_button = QPushButton(words.LIBRARY_PAUSE())
         self.pause_identification_button.setObjectName("pauseIdentificationButton")
-        self.pause_identification_button.setAccessibleName("Pause identification")
-        self.pause_identification_button.setToolTip(
-            "Pause after the current file: completed results stay saved and Continue does the "
-            "rest. An active provider request finishes first."
-        )
+        self.pause_identification_button.setAccessibleName(words.LIBRARY_PAUSE_NAME())
+        self.pause_identification_button.setToolTip(words.LIBRARY_PAUSE_TIP())
         self.pause_identification_button.clicked.connect(callbacks.toggle_identification_pause)
         activity_layout.addWidget(self.pause_identification_button)
 
-        self.resume_identification_button = QPushButton("Continue")
+        self.resume_identification_button = QPushButton(words.LIBRARY_RESUME())
         self.resume_identification_button.setObjectName("resumeIdentificationButton")
-        self.resume_identification_button.setAccessibleName(
-            "Continue with the files that did not finish"
-        )
-        self.resume_identification_button.setToolTip(
-            "Continue only the files that did not finish in the prior identification activity."
-        )
+        self.resume_identification_button.setAccessibleName(words.LIBRARY_RESUME_NAME())
+        self.resume_identification_button.setToolTip(words.LIBRARY_RESUME_TIP())
         self.resume_identification_button.clicked.connect(callbacks.resume_identification)
         activity_layout.addWidget(self.resume_identification_button)
 
         # 0.8.61: Cancel (it asks first) ends after the current file and forgets the files
         # left, so the next research starts over; completed results stay saved. It replaces
         # Stop (now Pause's) and "Cancel now".
-        self.cancel_identification_button = QPushButton("Cancel…")
+        self.cancel_identification_button = QPushButton(words.LIBRARY_CANCEL())
         self.cancel_identification_button.setObjectName("cancelIdentificationButton")
-        self.cancel_identification_button.setAccessibleName("Cancel: research")
-        self.cancel_identification_button.setToolTip(
-            "End after the current file and forget the files left, so the next research starts "
-            "over. Results already completed stay saved. It asks first."
-        )
+        self.cancel_identification_button.setAccessibleName(words.LIBRARY_CANCEL_RESEARCH())
+        self.cancel_identification_button.setToolTip(words.LIBRARY_CANCEL_RESEARCH_TIP())
         self.cancel_identification_button.clicked.connect(callbacks.cancel_identification)
         activity_layout.addWidget(self.cancel_identification_button)
         self.identification_activity_bar.hide()
@@ -2087,7 +2092,7 @@ class LibraryWorkspace(QWidget):
         # Parented (hidden, in no layout): deleted with the panel, never by Python's collector.
         self.export_status = QLabel("", panel)
         self.export_status.setObjectName("libraryExportStatus")
-        self.export_status.setAccessibleName("Library export status")
+        self.export_status.setAccessibleName(words.LIBRARY_EXPORT_STATUS())
         self.export_status.hide()
         return panel
 
@@ -2096,13 +2101,22 @@ class LibraryWorkspace(QWidget):
 
         bar = QFrame()
         bar.setObjectName("librarySelectionBar")
-        bar.setAccessibleName("Actions for the selected tracks")
+        bar.setAccessibleName(words.LIBRARY_ACTIONS())
         bar.setProperty("hasSelection", False)
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(12, 8, 8, 8)
+        # Give the overflow bar a separate line when translated controls may crowd
+        # out the selection count or the removal and clear buttons.
+        draft_rows = QVBoxLayout(bar) if viewing_draft() else None
+        if draft_rows is not None:
+            draft_rows.setContentsMargins(12, 8, 8, 8)
+            draft_rows.setSpacing(8)
+            row: QHBoxLayout | WrappingRowLayout = WrappingRowLayout()
+            draft_rows.addLayout(row)
+        else:
+            row = QHBoxLayout(bar)
+            row.setContentsMargins(12, 8, 8, 8)
         row.setSpacing(8)
         self.selection_bar = bar
-        self.selection_count_label = QLabel("No tracks selected")
+        self.selection_count_label = QLabel(words.LIBRARY_NO_SELECTION())
         self.selection_count_label.setObjectName("librarySelectionCount")
         self.selection_count_label.setMinimumWidth(0)
         row.addWidget(self.selection_count_label)
@@ -2118,65 +2132,62 @@ class LibraryWorkspace(QWidget):
             return created
 
         self.identify_button = button(
-            "Identify",
+            words.LIBRARY_IDENTIFY(),
             "identifySelectedButton",
-            "Identify selected files",
-            "Unavailable until fingerprints exist and an online provider is enabled and "
-            "configured.",
+            words.LIBRARY_IDENTIFY_NAME(),
+            words.LIBRARY_IDENTIFY_TIP(),
             callbacks.identify_selected,
         )
         self.identify_button.setProperty("kind", "primary")
         self.identify_button.setEnabled(False)
         # Research is an action of the Library: the existing research flow for the selection.
         self.research_button = button(
-            "Research album",
+            words.LIBRARY_RESEARCH(),
             "researchSelectedButton",
-            "Research the album of the selected tracks",
-            "Research the selected tracks and their album; the ranked album and cover "
-            "evidence waits in Review. Nothing is written.",
+            words.LIBRARY_RESEARCH_NAME(),
+            words.LIBRARY_RESEARCH_TIP(),
             callbacks.research_selected,
         )
         self.research_button.setEnabled(False)
         self.tag_editor_button = button(
-            "Edit tags…",
+            words.LIBRARY_EDIT_TAGS(),
             "editLibraryTagsButton",
-            "Edit tags of selected tracks",
-            "Preview exact tag changes on one or several selected tracks.",
+            words.LIBRARY_EDIT_NAME(),
+            words.LIBRARY_EDIT_TIP(),
             callbacks.open_tag_editor,
         )
         self.tag_editor_button.setEnabled(False)
         # 0.7.47: the built-in player (one track at a time; library.play uses the same engine).
         self.play_button = button(
-            "Play",
+            words.LIBRARY_PLAY(),
             "playSelectedTrackButton",
-            "Play the selected track",
-            "Play the one selected track in BeatNeat's built-in player. Double-click a row "
-            "to open it in the registered Windows player instead.",
+            words.LIBRARY_PLAY_NAME(),
+            words.LIBRARY_PLAY_TIP(),
             callbacks.play_selected,
         )
         self.play_button.setEnabled(False)
         self.stop_playback_button = button(
-            "Stop",
+            words.LIBRARY_STOP(),
             "stopPlaybackButton",
-            "Stop playback",
-            "Stop the built-in player.",
+            words.LIBRARY_STOP_NAME(),
+            words.LIBRARY_STOP_TIP(),
             callbacks.stop_playback,
         )
         self.stop_playback_button.setEnabled(False)
         self.stop_playback_button.setVisible(False)
         self.stop_playback_button.installEventFilter(self)
         self.show_in_review_button = button(
-            "Show in Review",
+            words.LIBRARY_SHOW_REVIEW(),
             "showInReviewButton",
-            "Show the selected tracks in Review",
-            "Open Review with the selected tracks' proposals selected.",
+            words.LIBRARY_SHOW_REVIEW_NAME(),
+            words.LIBRARY_SHOW_REVIEW_TIP(),
             callbacks.show_in_review,
         )
         self.show_in_review_button.setEnabled(False)
 
         self.selection_actions = SelectionActionBar(
             object_name="librarySelectionActions",
-            accessible_name="Actions for the selected tracks",
+            accessible_name=words.LIBRARY_ACTIONS(),
         )
         for widget in (
             self.identify_button,
@@ -2188,23 +2199,27 @@ class LibraryWorkspace(QWidget):
         ):
             self.selection_actions.addWidget(widget)
         self._build_more_actions(callbacks)
-        row.addWidget(self.selection_actions, 1)
+        if draft_rows is not None:
+            row.addStretch()
+            draft_rows.addWidget(self.selection_actions)
+        elif isinstance(row, QHBoxLayout):
+            row.addWidget(self.selection_actions, 1)
 
         self.delete_button = button(
-            "Remove from Library…",
+            words.LIBRARY_REMOVE_LIBRARY(),
             "deleteLibraryFilesButton",
-            "Preview a recoverable removal of the selected files",
-            "Preview the selected files and their recovery destinations before confirming.",
+            words.LIBRARY_REMOVE_LIBRARY_NAME(),
+            words.LIBRARY_REMOVE_LIBRARY_TIP(),
             callbacks.delete_selected,
         )
         self.delete_button.setProperty("kind", "remove")
         self.delete_button.setEnabled(False)
         row.addWidget(self.delete_button)
         self.clear_selection_button = button(
-            "Clear",
+            words.LIBRARY_CLEAR_ROWS(),
             "librarySelectionClear",
-            "Clear the selection",
-            "Clear the track selection.",
+            words.LIBRARY_CLEAR_ROWS_NAME(),
+            words.LIBRARY_CLEAR_ROWS_TIP(),
             self._clear_selection,
         )
         self.clear_selection_button.setProperty("kind", "quiet")
@@ -2226,19 +2241,18 @@ class LibraryWorkspace(QWidget):
             return created
 
         self.fingerprint_button = button(
-            "Fingerprint",
+            words.LIBRARY_FINGERPRINT(),
             "fingerprintSelectedButton",
-            "Fingerprint selected files",
-            "Compute the fingerprints of the selected tracks on this PC.",
+            words.LIBRARY_FINGERPRINT_NAME(),
+            words.LIBRARY_FINGERPRINT_TIP(),
             callbacks.fingerprint_selected,
         )
         self.fingerprint_button.setEnabled(False)
         self.deep_research_button = button(
-            "Deep research",
+            words.LIBRARY_DEEP(),
             "deepResearchSelectedButton",
-            "Deep research selected unresolved files",
-            "Use filenames, current tags, MusicBrainz recording search, known-version labels, "
-            "and duration matching for the selected unresolved tracks. Nothing is written.",
+            words.LIBRARY_DEEP_NAME(),
+            words.LIBRARY_DEEP_TIP(),
             callbacks.deep_research_selected,
         )
         self.deep_research_button.setEnabled(False)
@@ -2248,99 +2262,83 @@ class LibraryWorkspace(QWidget):
         # and Qt deletes it with the window, never Python's collector.
         self.deep_research_button.hide()
         self.process_all_button = button(
-            "Process to approval",
+            words.LIBRARY_PROCESS(),
             "processLibraryButton",
-            "Process selected tracks to Review approval",
-            "Audit, fingerprint, identify, research, and conditionally deepen research for the "
-            "exact selected tracks. MP3 files are not changed.",
+            words.LIBRARY_PROCESS_NAME(),
+            words.LIBRARY_PROCESS_TIP(),
             callbacks.process_all,
         )
         self.full_auto_button = button(
-            "Full Auto Process",
+            words.LIBRARY_AUTO(),
             "fullAutoProcessButton",
-            "Fully process selected tracks and change files",
-            "Disabled by default. Enable Full Auto Process in Settings > Automation > Full Auto "
-            "to let BeatNeat select artwork, approve proposals, and apply verified file "
-            "changes.",
+            words.LIBRARY_AUTO_NAME(),
+            words.LIBRARY_AUTO_TIP(),
             callbacks.full_auto,
         )
         self.full_auto_button.setProperty("writeAction", True)
         self.full_auto_button.setEnabled(False)
         self.approve_all_button = button(
-            "Approve All Proposals",
+            words.LIBRARY_APPROVE(),
             "approveAllProposalsButton",
-            "Approve every current Review proposal",
-            "Record approval for every current proposal. This does not write MP3 files.",
+            words.LIBRARY_APPROVE_NAME(),
+            words.LIBRARY_APPROVE_TIP(),
             callbacks.approve_all,
         )
         self.approve_all_button.setEnabled(False)
         self.approve_all_button.hide()
 
         self.audit_button = button(
-            "Check audio integrity",
+            words.LIBRARY_AUDIT(),
             "auditSelectedButton",
-            "Audit selected audio integrity",
-            "Read bounded file regions and parser facts for up to 256 selected files; media "
-            "bytes are never changed or uploaded.",
+            words.LIBRARY_AUDIT_NAME(),
+            words.LIBRARY_AUDIT_TIP(),
             callbacks.audit_selected,
         )
         self.audit_button.setEnabled(False)
         # 0.7.11: trim a truncated final MPEG frame (integrity "fail") on the selected files.
         self.repair_frames_button = button(
-            "Repair truncated frames…",
+            words.LIBRARY_FRAMES(),
             "repairTruncatedFramesButton",
-            "Repair truncated final MP3 frames",
-            "Trim the incomplete last MP3 frame (at most ~26 ms that cannot be decoded) of the "
-            "selected files whose integrity audit reports it. Every complete frame and the tags "
-            "stay byte-for-byte; Undo follows the Safety backup setting.",
+            words.LIBRARY_FRAMES_NAME(),
+            words.LIBRARY_FRAMES_TIP(),
             callbacks.repair_truncated_frames,
         )
         self.repair_frames_button.setProperty("writeAction", True)
         self.repair_frames_button.setEnabled(False)
         # 0.8.x (part D): the lossless audio repairs of the selected files.
         self.repair_duration_header_button = button(
-            "Repair duration header…",
+            words.LIBRARY_DURATION(),
             "repairDurationHeaderButton",
-            "Repair the length header of the selected MP3 files",
-            "Give each selected MP3 whose header shows players a wrong playing time a correct "
-            "header. Every audio frame stays byte for byte and the decoded audio is checked to "
-            "be identical; the original goes to managed recovery and Undo is in Activity.",
+            words.LIBRARY_DURATION_NAME(),
+            words.LIBRARY_DURATION_TIP(),
             callbacks.repair_duration_headers,
         )
         self.repair_duration_header_button.setProperty("writeAction", True)
         self.repair_duration_header_button.setEnabled(False)
         self.repair_flac_button = button(
-            "Repair FLAC…",
+            words.LIBRARY_FLAC(),
             "repairFlacButton",
-            "Repair the selected FLAC files whose frames don't verify",
-            "A forgotten padding block between the tags and the audio is joined to the tags "
-            "(nothing re-encoded); anything else is encoded again with the same sample rate, bit "
-            "depth and channels. The preview says how many samples, if any, the decoder already "
-            "drops. Never automatic; Undo is in Activity.",
+            words.LIBRARY_FLAC_NAME(),
+            words.LIBRARY_FLAC_TIP(),
             callbacks.repair_flacs,
         )
         self.repair_flac_button.setProperty("writeAction", True)
         self.repair_flac_button.setEnabled(False)
         # 0.8.64: the MP4 container repair, on its Tools page (the one Tools > Audio files opens).
         self.repair_mp4_container_button = button(
-            "Repair MP4 containers…",
+            words.LIBRARY_MP4(),
             "repairMp4ContainersButton",
-            "Repair the container size of the selected M4A and MP4 files",
-            "Open Repair MP4 containers in Tools for the selected files: an M4A whose container "
-            "size still counts a video track a downloader removed gets the right size. Every "
-            "audio sample, tag and cover stays; preview first, Undo in Activity.",
+            words.LIBRARY_MP4_NAME(),
+            words.LIBRARY_MP4_TIP(),
             callbacks.open_mp4_container_repair,
         )
         self.repair_mp4_container_button.setProperty("writeAction", True)
         self.repair_mp4_container_button.setEnabled(False)
         self.replace_from_backup_button = button(
-            "Take audio from a backup copy…",
+            words.LIBRARY_BACKUP(),
             "replaceFromBackupButton",
-            "Take the selected files' audio from cleaner mirror copies",
-            "Look for each selected file in the mirror folders (Settings > Tags and names > "
-            "Genres > Genre repair: mirror folders); when a copy is the same recording and "
-            "decodes with fewer errors, the file gets that copy's audio and keeps its own tags "
-            "and cover. Never automatic; Undo is in Activity.",
+            words.LIBRARY_BACKUP_NAME(),
+            words.LIBRARY_BACKUP_TIP(),
             callbacks.replace_from_backup,
         )
         # The generic repair icon, not the "back" arrow its words would pick.
@@ -2349,189 +2347,168 @@ class LibraryWorkspace(QWidget):
         self.replace_from_backup_button.setEnabled(False)
         # Format conversion also accepts a folder or filtered Library scope.
         self.convert_lossless_button = button(
-            "Format conversion…",
+            words.LIBRARY_CONVERT(),
             "convertLosslessButton",
-            "Choose an audio format and preview a verified conversion",
-            "Convert the selected tracks, a folder or the filtered Library to another audio "
-            "format, with a preview first (WAV and SHN to FLAC is one of its presets). A FLAC "
-            "from a lossless source is kept only after its decoded audio is proven identical to "
-            "the original's; originals move to the recovery folder when Settings > Audio and "
-            "formats > Formats and conversion > Converted originals says so. Pause, Continue and "
-            "Cancel work as for every long job, and Undo is available.",
+            words.LIBRARY_CONVERT_NAME(),
+            words.LIBRARY_CONVERT_TIP(),
             callbacks.convert_lossless,
         )
         self.convert_lossless_button.setProperty("writeAction", True)
         self.audio_leveling_button = button(
-            "Audio leveling…",
+            words.LIBRARY_LEVEL(),
             "audioLevelingButton",
-            "Open Audio leveling for the selected tracks",
-            "Measure playback loudness, then preview the leveling changes.",
+            words.LIBRARY_LEVEL_NAME(),
+            words.LIBRARY_LEVEL_TIP(),
             callbacks.open_audio_leveling,
         )
         self.tempo_key_button = button(
-            "BPM and key…",
+            words.LIBRARY_BPM(),
             "tempoKeyButton",
-            "Open BPM and key for the selected tracks",
-            "Measure tempo and opening key, then preview suggested tags.",
+            words.LIBRARY_BPM_NAME(),
+            words.LIBRARY_BPM_TIP(),
             callbacks.open_tempo_key,
         )
         self.lyrics_button = button(
-            "Lyrics…",
+            words.LIBRARY_LYRICS(),
             "libraryLyricsButton",
-            "Look up missing lyrics for an album or the Library",
-            "Review lyrics in batches before writing empty tags or creating synced lyrics files.",
+            words.LIBRARY_LYRICS_NAME(),
+            words.LIBRARY_LYRICS_TIP(),
             callbacks.open_lyrics,
         )
         # 0.7.71 (part C): a reviewed cover for the selected track, no Review candidate needed.
         self.cover_only_button = button(
-            "Write a cover…",
+            words.LIBRARY_WRITE_COVER(),
             "coverOnlyButton",
-            "Write a reviewed cover to the selected track without changing its tags",
-            "Review and write front covers for selected tracks without "
-            "a Review candidate: an image file, an image URL with its SHA-256, a reviewed-cover "
-            "store pin or a discovered image. Preview, confirm, write; Undo is available.",
+            words.LIBRARY_WRITE_COVER_NAME(),
+            words.LIBRARY_WRITE_COVER_TIP(),
             callbacks.open_cover_only,
         )
         self.cover_only_button.setProperty("writeAction", True)
         self.cover_only_button.setEnabled(False)
 
         self.sync_plex_button = button(
-            "Sync with Plex",
+            words.LIBRARY_SYNC(),
             "syncPlexButton",
-            "Synchronize selected tracks with Plex",
-            "Compare and directly synchronize the exact selected tracks without relying on "
-            "Plex Prefer local metadata.",
+            words.LIBRARY_SYNC_NAME(),
+            words.LIBRARY_SYNC_TIP(),
             callbacks.sync_plex,
         )
         self.sync_plex_button.setEnabled(False)
         self.sync_plex_folder_button = button(
-            "Sync Plex folder",
+            words.LIBRARY_SYNC_FOLDER(),
             "syncPlexFolderButton",
-            "Synchronize selected saved library folders with Plex",
-            "Synchronize every current track under the selected library folder. Plex scans "
-            "each root once, updates path-stable tracks in parallel, and verifies the result.",
+            words.LIBRARY_SYNC_FOLDER_NAME(),
+            words.LIBRARY_SYNC_FOLDER_TIP(),
             callbacks.sync_plex_folder,
         )
         self.sync_plex_folder_button.setEnabled(False)
         self.plex_setup_button = button(
-            "Plex setup",
+            words.LIBRARY_PLEX_SETUP(),
             "openPlexSetupButton",
-            "Open Plex integration setup",
-            "Complete and test Plex setup before synchronization is enabled.",
+            words.LIBRARY_PLEX_SETUP_NAME(),
+            words.LIBRARY_PLEX_SETUP_TIP(),
             callbacks.open_plex_setup,
         )
         self.plex_setup_button.setProperty("tone", "accent")
         self.plex_setup_button.hide()
         # 0.7.62: Plex artist items whose title or tracks disagree with the tags.
         self.plex_artists_button = button(
-            "Plex artist items…",
+            words.LIBRARY_PLEX_ARTISTS(),
             "plexArtistsButton",
-            "Audit and repair Plex artist items that disagree with their tracks' tags",
-            "Find Plex artist items whose title is another spelling of their artist, that hold "
-            "another act's tracks or several acts, and preview and confirm the repair in Plex. "
-            "Undo puts titles and matches back.",
+            words.LIBRARY_PLEX_ARTISTS_NAME(),
+            words.LIBRARY_PLEX_ARTISTS_TIP(),
             callbacks.open_plex_artists,
         )
         # 0.7.44: Plex albums listed more than once under one artist.
         self.album_duplicates_button = button(
-            "Duplicate albums in Plex…",
+            words.LIBRARY_PLEX_ALBUMS(),
             "duplicateAlbumsButton",
-            "Audit and merge duplicate Plex albums",
-            "Find Plex artists that list the same album more than once, review each group's "
-            "cause and proposal, and preview and confirm merging the duplicates into one album "
-            "in Plex.",
+            words.LIBRARY_PLEX_ALBUMS_NAME(),
+            words.LIBRARY_PLEX_ALBUMS_TIP(),
             callbacks.open_album_duplicates,
         )
         # 0.7.43: folder images Plex shows as the poster of every album in a mixed folder.
         self.folder_art_button = button(
-            "Folder artwork",
+            words.LIBRARY_FOLDER_ART(),
             "folderArtworkButton",
-            "Audit and quarantine folder artwork",
-            "Find Folder.jpg and Windows Media Player AlbumArt images that Plex shows as the "
-            "poster of every album in a mixed-album folder; preview their quarantine (Undo "
-            "available) and repair the Plex posters.",
+            words.LIBRARY_FOLDER_ART_NAME(),
+            words.LIBRARY_FOLDER_ART_TIP(),
             callbacks.open_folder_art,
         )
 
         # 0.7.46: one exact spelling per artist; run it before Duplicate albums.
         self.artist_names_button = button(
-            "Artist name spellings…",
+            words.LIBRARY_NAMES(),
             "artistNamesButton",
-            "Audit and unify artist spellings",
-            "Find artists spelled more than one way, choose each one's canonical spelling, and "
-            "preview and confirm writing it to the tags, renaming the files and syncing Plex.",
+            words.LIBRARY_NAMES_NAME(),
+            words.LIBRARY_NAMES_TIP(),
             callbacks.open_artist_names,
         )
         # 0.7.50: the MusicBrainz release identifiers of the files the tool wrote.
         self.release_ids_button = button(
-            "Release IDs…",
+            words.LIBRARY_RELEASES(),
             "releaseIdsButton",
-            "Audit and repair MusicBrainz release ids",
-            "Find files BeatNeat wrote whose MusicBrainz release identifiers still name "
-            "another album, and preview and confirm writing the chosen release's identifiers.",
+            words.LIBRARY_RELEASES_NAME(),
+            words.LIBRARY_RELEASES_TIP(),
             callbacks.open_release_ids,
         )
         # 0.7.55: credits earlier writes of the tool dropped or joined.
         self.credits_button = button(
-            "Credits…",
+            words.LIBRARY_CREDITS(),
             "creditsButton",
-            "Audit and repair credits earlier writes changed",
-            "Find files BeatNeat wrote whose credits an earlier write dropped or joined, and "
-            "preview and confirm writing them back exactly.",
+            words.LIBRARY_CREDITS_NAME(),
+            words.LIBRARY_CREDITS_TIP(),
             callbacks.open_credits,
         )
         # 0.7.57: ID3v1 comments earlier writes of the tool copied into the ID3v2 tag.
         self.comment_frames_button = button(
-            "Comment frames…",
+            words.LIBRARY_COMMENTS(),
             "commentFramesButton",
-            "Audit and remove ID3v1 comments earlier writes copied into the tag",
-            "Find files BeatNeat wrote that hold a copied ID3v1 comment, and preview and "
-            "confirm removing exactly those frames.",
+            words.LIBRARY_COMMENTS_NAME(),
+            words.LIBRARY_COMMENTS_TIP(),
             callbacks.open_comment_frames,
         )
         self.duplicate_copies_button = button(
-            "Open Duplicates",
+            words.LIBRARY_DUPLICATES(),
             "duplicateCopiesButton",
-            "Audit duplicate copies of one recording and remove the other copies",
-            "Open Duplicates to compare copies, preview a removal pattern or review past removals.",
+            words.LIBRARY_DUPLICATES_NAME(),
+            words.LIBRARY_DUPLICATES_TIP(),
             callbacks.open_duplicate_copies,
         )
 
         self.export_button = button(
-            "Export…",
+            words.LIBRARY_EXPORT(),
             "exportLibraryButton",
-            "Export Library report or playlist",
-            "Export a CSV/JSON report or M3U8 playlist with an explicit path-privacy choice.",
+            words.LIBRARY_EXPORT_NAME(),
+            words.LIBRARY_EXPORT_TIP(),
             callbacks.export_library,
         )
         self.import_tags_button = button(
-            "Import tags from CSV…",
+            words.LIBRARY_IMPORT(),
             "libraryImportTagsButton",
-            "Import tags from a spreadsheet",
-            "Match exact Library paths or track IDs and review the tag changes before writing.",
+            words.LIBRARY_IMPORT_NAME(),
+            words.LIBRARY_IMPORT_TIP(),
             callbacks.import_tags,
         )
         # 0.8.x (unreleased; part C): AAC and other audio under an .mp3 name, renamed.
         self.content_mismatch_button = button(
-            "Files named as another format…",
+            words.LIBRARY_MISMATCH(),
             "contentMismatchButton",
-            "Rename AAC and other audio stored under an .mp3 name",
-            "Find files whose content is another format than their extension, and preview and "
-            "confirm renaming each to its content's extension in the same folder (Undo "
-            "available).",
+            words.LIBRARY_MISMATCH_NAME(),
+            words.LIBRARY_MISMATCH_TIP(),
             callbacks.open_content_mismatch,
         )
         self.integrity_help_button = button(
-            "About integrity checks",
+            words.LIBRARY_INTEGRITY_HELP(),
             "libraryIntegrityHelpButton",
-            "Open the integrity check guide",
-            "Why scanning and the integrity check are separate.",
+            words.LIBRARY_INTEGRITY_HELP_NAME(),
+            words.LIBRARY_INTEGRITY_HELP_TIP(),
             lambda: self.documentation_requested.emit("audio-integrity"),
         )
 
         bar = self.selection_actions
         bar.add_group(
-            "Find and identify",
+            words.LIBRARY_FIND_GROUP(),
             (
                 self.fingerprint_button,
                 self.process_all_button,
@@ -2540,7 +2517,7 @@ class LibraryWorkspace(QWidget):
             ),
         )
         bar.add_group(
-            "Check and repair files",
+            words.LIBRARY_FILES_GROUP(),
             (
                 self.audit_button,
                 self.repair_frames_button,
@@ -2569,7 +2546,7 @@ class LibraryWorkspace(QWidget):
             ),
         )
         bar.add_group(
-            "Tags and names",
+            words.LIBRARY_TAGS_GROUP(),
             (
                 self.artist_names_button,
                 self.release_ids_button,
@@ -2578,7 +2555,7 @@ class LibraryWorkspace(QWidget):
                 self.duplicate_copies_button,
             ),
         )
-        bar.add_group("Library", (self.export_button, self.import_tags_button))
+        bar.add_group(words.NAV_LIBRARY(), (self.export_button, self.import_tags_button))
 
     # -- the table's columns ----------------------------------------------------------------------
 
@@ -2602,7 +2579,7 @@ class LibraryWorkspace(QWidget):
         menu.setObjectName("libraryColumnMenu")
         for position, logical in enumerate((*TRACK_COLUMN_ORDER, *range(DETAIL_COLUMN_COUNT))):
             if position == len(TRACK_COLUMNS):
-                menu.addSection("Details")
+                menu.addSection(words.LIBRARY_DETAILS())
             title = model.headerData(logical, Qt.Orientation.Horizontal) if model else None
             action = menu.addAction(str(title or logical))
             action.setObjectName(f"libraryColumnAction{logical}")
@@ -2615,7 +2592,7 @@ class LibraryWorkspace(QWidget):
         # 0.8.15: give every column the user resized back to the fit (ui/table_fit.py).
         menu.addSeparator()
         add_fit_action(menu, self.inventory_table)
-        action = menu.addAction("Index custom tags", self._callbacks.index_custom_tags)
+        action = menu.addAction(words.LIBRARY_INDEX(), self._callbacks.index_custom_tags)
         action.setObjectName("indexCustomTagsAction")
         return menu
 
@@ -2630,7 +2607,7 @@ class LibraryWorkspace(QWidget):
 
     def set_selection_count(self, count: int) -> None:
         self.selection_count_label.setText(
-            "No tracks selected" if count == 0 else f"{count:,} selected"
+            words.LIBRARY_NO_SELECTION() if count == 0 else words.LIBRARY_SELECTED(n=count)
         )
         self.selection_bar.setProperty("hasSelection", count > 0)
         self.clear_selection_button.setEnabled(count > 0)
@@ -2642,7 +2619,7 @@ class LibraryWorkspace(QWidget):
     def _show_track_details(self, shown: bool) -> None:
         self.track_details.setVisible(shown)
         self.track_details_toggle.setAccessibleName(
-            "Hide the track details" if shown else "Show the track details"
+            words.LIBRARY_HIDE_DETAILS() if shown else words.LIBRARY_SHOW_DETAILS()
         )
         if shown:
             width = max(self.table_splitter.width(), 900)
@@ -2665,7 +2642,7 @@ class LibraryWorkspace(QWidget):
             self.analytics_filter_chip.hide()
             self.analytics_filter_label.clear()
             return
-        text = f"From {source}: {label}"
+        text = words.LIBRARY_SOURCE(source=source_label(source), label=label)
         self.analytics_filter_label.setText(text)
         self.analytics_filter_label.setToolTip(text)
         self.analytics_filter_chip.setAccessibleName(text)
@@ -2713,9 +2690,11 @@ class LibraryWorkspace(QWidget):
         self.identification_activity_status.setText(status)
         self.identification_activity_bar.setVisible(active or resumable)
         self.pause_identification_button.setEnabled(active)
-        self.pause_identification_button.setText("Continue" if paused else "Pause")
+        self.pause_identification_button.setText(
+            words.LIBRARY_RESUME() if paused else words.LIBRARY_PAUSE()
+        )
         self.pause_identification_button.setAccessibleName(
-            "Continue identification" if paused else "Pause identification"
+            words.LIBRARY_RESUME_IDENTIFY() if paused else words.LIBRARY_PAUSE_NAME()
         )
         self.cancel_identification_button.setEnabled(active or resumable)
         self.resume_identification_button.setEnabled(resumable and not active)

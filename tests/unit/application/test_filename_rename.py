@@ -237,10 +237,10 @@ def test_companion_was_replaced_during_publication_preserves_the_new_name_and_ro
     sidecar_target = target.with_suffix(".lrc")
     original_publish = filename_rename._publish_without_replace
 
-    def late_companion(stage: Path, destination: Path) -> None:
+    def late_companion(stage: Path, destination: Path, **proof) -> None:
         if destination == sidecar_target:
             destination.write_bytes(b"arrived during publication")
-        original_publish(stage, destination)
+        original_publish(stage, destination, **proof)
 
     monkeypatch.setattr(filename_rename, "_publish_without_replace", late_companion)
     with pytest.raises(FilenameRenameError) as exc:

@@ -3,7 +3,7 @@
 import os
 import socket
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NoReturn
@@ -53,6 +53,42 @@ def pytest_configure(config: pytest.Config) -> None:
         config.pluginmanager.register(WallClockWatch(), "wall-clock-watch")
 
 
+_PAINT_ERRORS = pytest.StashKey[set[str]]()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, bool, bool]:
+    """Watch the whole test, including events Qt delivers during setup and teardown."""
+    from beatneat.ui import widget_paint
+
+    errors = item.stash[_PAINT_ERRORS] = set[str]()
+    previous = widget_paint._on_paint_error
+    widget_paint._on_paint_error = errors.add
+    try:
+        return (yield)
+    finally:
+        widget_paint._on_paint_error = previous
+        del item.stash[_PAINT_ERRORS]
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(
+    item: pytest.Item,
+) -> Generator[None, pytest.TestReport, pytest.TestReport]:
+    """Fail the phase that painted, without ever raising inside a Qt callback."""
+    report = yield
+    errors = item.stash.get(_PAINT_ERRORS, None)
+    if errors:
+        detail = "\n".join(sorted(errors))
+        errors.clear()
+        if report.failed:
+            report.sections.append(("Widget paint failures", detail))
+        else:
+            report.outcome = "failed"
+            report.longrepr = detail
+    return report
+
+
 @pytest.fixture(scope="session", autouse=True)
 def isolated_app_data() -> Path:
     """A private platform root set before collection and kept through Qt teardown."""
@@ -80,6 +116,7 @@ _REAL_MIGRATION_MODULES = frozenset(
     {
         "test_accuracy_report_migration.py",
         "test_genre_history_index_migration.py",
+        "test_folder_rest_migration.py",
         "test_approval_restore_migration.py",
         "test_custom_tag_value_migration.py",
         "test_saved_view_indexes_migration.py",

@@ -8,9 +8,27 @@ a real MP3 or renames to ``.mp2`` (ruling dj); the scope is the file's path as i
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Final
 
-from beatneat.db.plex_repair_journal import JournalSpec
+from sqlalchemy import text
+from sqlalchemy.orm import Session, sessionmaker
+
+from beatneat.db.plex_repair_journal import JournalEntry, JournalSpec, RepairJournal
+
+
+def last_audio_repair(factory: sessionmaker[Session], path: Path) -> JournalEntry | None:
+    """The latest repair activity at this path, including an Undo or failed attempt."""
+    with factory() as session:
+        identifier = session.scalar(
+            text(
+                "SELECT repair_id FROM audio_repair_events "
+                "WHERE source_path = :path ORDER BY sequence DESC LIMIT 1"
+            ),
+            {"path": str(path)},
+        )
+    return RepairJournal(factory, AUDIO_REPAIR_SPEC).entry(identifier) if identifier else None
+
 
 # 0.8.64 (migration ``0165_repair_receipt_pending``): an original kept in recovery after a
 # promotion collision (the new file could not take the name and the original could not go back)

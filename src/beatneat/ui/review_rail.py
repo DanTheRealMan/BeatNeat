@@ -35,16 +35,22 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.review_pace import BulkReviewPace
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.review_facets import GROUPS, Facet
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
 # The state segment, in order: (key, label, what it shows).
-STATE_SEGMENTS: Final[tuple[tuple[str, str, str], ...]] = (
-    ("decide", "To decide", "Proposals that wait for your decision."),
-    ("approved", "Approved", "Approved proposals not written yet: Apply writes them."),
-    ("applied", "Applied", "Proposals already written; Activity can undo them."),
-    ("kept", "Kept", "Tracks you kept as they are: their proposals left Review."),
-    ("skipped", "Skipped", "Proposals you skipped in this session; they still wait."),
+_STATE_MESSAGES: Final = (
+    ("decide", words.STATE_DECIDE, words.TIP_DECIDE),
+    ("approved", words.STATE_APPROVED, words.TIP_APPROVED),
+    ("applied", words.STATE_APPLIED, words.TIP_APPLIED),
+    ("kept", words.STATE_KEPT, words.TIP_KEPT),
+    ("skipped", words.STATE_SKIPPED, words.TIP_SKIPPED),
+)
+# Saved-view definitions and the default search index use the stable English source.
+STATE_SEGMENTS: Final[tuple[tuple[str, str, str], ...]] = tuple(
+    (key, title.text, hint.text) for key, title, hint in _STATE_MESSAGES
 )
 # The width of the filters rail (the design's 220 px).
 RAIL_WIDTH: Final = 220
@@ -86,16 +92,16 @@ class ReviewStateSegment(QWidget):
         self.setObjectName("reviewStateSegment")
         self.setAccessibleName("Show proposals by state")
         self.setToolTip("Choose a state; choose it again to show every proposal.")
-        layout = QHBoxLayout(self)
+        layout = WrappingRowLayout(self) if viewing_draft() else QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self._group = QButtonGroup(self)
         self._group.setExclusive(False)
         self.buttons: dict[str, QPushButton] = {}
-        self._labels = {key: label for key, label, _tip in STATE_SEGMENTS}
+        self._labels = {key: label() for key, label, _tip in _STATE_MESSAGES}
         last = len(STATE_SEGMENTS) - 1
-        for position, (key, label, tooltip) in enumerate(STATE_SEGMENTS):
-            button = QPushButton(label)
+        for position, (key, _title, tooltip) in enumerate(_STATE_MESSAGES):
+            button = QPushButton(self._labels[key])
             button.setObjectName(f"reviewSegment_{key}")
             button.setProperty("reviewSegment", True)
             button.setProperty(
@@ -105,7 +111,7 @@ class ReviewStateSegment(QWidget):
             button.setProperty("actionIcon", "none")
             button.setCheckable(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setToolTip(f"{tooltip} Choose it again to show every proposal.")
+            button.setToolTip(words.TIP_RESET(tip=tooltip()))
             self._group.addButton(button)
             layout.addWidget(button)
             self.buttons[key] = button
@@ -123,8 +129,8 @@ class ReviewStateSegment(QWidget):
         for key, button in self.buttons.items():
             raw = counts.get(f"state:{key}", counts.get(key, 0))
             count = max(0, int(raw or 0))
-            button.setText(f"{self._labels[key]} {count:,}")
-            button.setAccessibleName(f"{self._labels[key]}: {count:,}")
+            button.setText(words.STATE_NUMBER(word=self._labels[key], count=count))
+            button.setAccessibleName(words.STATE_A11Y(word=self._labels[key], count=count))
 
     def set_current(self, key: str) -> None:
         """Choose ``key`` (``all``: none)."""
@@ -199,7 +205,7 @@ class ReviewDecidedProgress(QWidget):
 
         decided = max(0, min(int(decided), int(total)))
         total = max(0, int(total))
-        self.decided_label.setText(f"{decided:,} of {total:,} decided")
+        self.decided_label.setText(words.DECIDED(count=decided, total=total))
         self.bar.setRange(0, max(1, total))
         self.bar.setValue(decided)
         left = total - decided

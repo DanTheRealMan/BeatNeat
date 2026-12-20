@@ -16,10 +16,13 @@ import pytest
 from PySide6.QtCore import QItemSelectionModel
 
 from beatneat.application.apply_failure_text import bulk_failure_message, file_failure_message
+from beatneat.application.write_readiness import WriteRefusal, WriteRefusedError
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 from beatneat.ui.main_window import MainWindow
+from beatneat.ui.recovery_recheck import RecoveryRecheckRefused
+from beatneat.ui.review_apply_controller import _RecordingRefused
 
 NAME = "Library\\Some Artist and Another\\Some Album 1989\\03 A Song.mp3"
 
@@ -114,6 +117,48 @@ def test_an_unexplained_failure_keeps_the_careful_wording(qtbot: object, tmp_pat
     assert banner.text() == (
         "No MP3 was changed, or a committed write requires recovery.\n\ndatabase is locked"
     )
+
+
+@pytest.mark.parametrize("unrelated", [False, True])
+def test_a_stale_recording_recheck_cannot_hide_another_failure(
+    qtbot: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unrelated: bool
+) -> None:
+    window = _window(qtbot, tmp_path)
+    _start(window, files=2)
+    controller = window.review_apply_controller
+
+    def refuse(*_args: object) -> None:
+        if unrelated:
+            raise OSError("unrelated disk error")
+        raise WriteRefusedError(tmp_path / "Song.mp3", WriteRefusal("source_changed", "Changed."))
+
+    monkeypatch.setattr("beatneat.ui.review_apply_controller.recheck_confirmed_recordings", refuse)
+    check = controller._recovery_recheck(
+        tmp_path,
+        planned_file_count=2,
+        planned_bytes=100,
+        confirmed=None,
+        reservation=None,
+        paths=(),
+        manifests=(),
+    )
+    if unrelated:
+        with pytest.raises(RecoveryRecheckRefused) as failed:
+            check()
+        message = str(failed.value)
+    else:
+        with pytest.raises(_RecordingRefused, match=r"Song\.mp3") as refusal:
+            check()
+        _start(window, files=2)
+        current = controller._file_workflow_operation_id
+        controller._on_file_mutation_finished(refusal.value.blocked)
+        assert current and controller._file_workflow_operation_id == current
+        message = "unrelated disk error"
+    controller._on_file_mutation_failed(message)
+    banner = window.banners.banner("problem:Bulk Apply stopped")
+    assert banner is not None and "unrelated disk error" in banner.text()
+    latest = WorkflowActivityEventStore(window._session_factory).list_recent(limit=1)[0]
+    assert latest.event_type == "FAILED"
 
 
 class _Failure(OSError):

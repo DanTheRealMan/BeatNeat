@@ -8,7 +8,7 @@ The 6 operations of this area, generated from the code like the rest of the [ope
 
 | Operation | Effect | Network | Confirmation | Summary |
 |---|---|---|---|---|
-| [`library.play`](#op-library-play) | plays audio (no data change) | yes | — | Play one library track on this PC, by its path or its Plex rating key. |
+| [`library.play`](#op-library-play) | plays audio (no data change) | yes | — | Play one library track on this PC by path, BeatNeat track number or Plex rating key. |
 | [`library.play.stop`](#op-library-play-stop) | plays audio (no data change) |  | — | Stop the built-in player. |
 | [`library.play.pause`](#op-library-play-pause) | plays audio (no data change) |  | — | Pause the built-in player. |
 | [`library.play.resume`](#op-library-play-resume) | plays audio (no data change) |  | — | Resume the paused built-in player. |
@@ -17,20 +17,24 @@ The 6 operations of this area, generated from the code like the rest of the [ope
 
 <a id="op-library-play"></a>
 <details>
-<summary><code>library.play</code>: Play one library track on this PC, by its path or its Plex rating key.</summary>
+<summary><code>library.play</code>: Play one library track on this PC by path, BeatNeat track number or Plex rating key.</summary>
 
-The path must be inside the saved library roots and be a current regular supported audio file (no
-links); a Plex `rating_key` is resolved through the Windows-to-Plex path mapping and the inventory.
+The file must be a current regular supported audio file inside the saved library roots (no links).
 
-- **Arguments:** *`path`*, *`player`*, *`preview_seconds`*, *`rating_key`*, *`start_seconds`*.
-  `path` or `rating_key`; `player` `builtin` (default: the process's one-track Qt Multimedia player)
-  or `default_app` (the Windows registered player); with `builtin`, optional `start_seconds` and
-  `preview_seconds` (1-600, played from about one third in).
-- **Result:** what is playing (path, rating key, title, player).
-- **Safety:** plays audio; changes no media file, database row or Plex item; Plex is only read to
-  resolve a `rating_key`.
-- **Limits:** one track at a time; APE is decoded by ffmpeg to a temporary WAV for the built-in
-  player.
+- **Arguments:** *`follow_renames`*, *`path`*, *`player`*, *`preview_seconds`*, *`rating_key`*,
+  *`start_seconds`*, *`track_id`*. Give exactly one of `path`, `track_id` (a positive integer) or
+  Plex `rating_key`. By default a path plays the file there now. If it is missing, a refusal can
+  name the verified current path after a rename. With a path only, set `follow_renames` to true to
+  play a unique verified match. If another song uses the old path, this option refuses playback. Use
+  `track_id` instead. Choose `player` `builtin` (the Qt Multimedia player, default on the full
+  server) or `default_app` (the registered Windows player, default on the playback-only server).
+  With `builtin`, optionally give `start_seconds` and `preview_seconds` (1-600, played from about
+  one third in).
+- **Result:** What is playing (path, rating key, title, player). A verified match reports
+  `track_id`, `played_path` and `renamed`.
+- **Safety:** Plays audio without changing media, the database or Plex. Only resolving a
+  `rating_key` reads Plex through the saved path mapping and inventory.
+- **Limits:** One track at a time. The built-in player decodes APE to a temporary WAV with ffmpeg.
 - **Effect:** plays audio (no data change); uses the network.
 - **Interfaces:** MCP `library_play` · HTTP `POST /v1/library/play` · terminal `automation call
   library.play`.

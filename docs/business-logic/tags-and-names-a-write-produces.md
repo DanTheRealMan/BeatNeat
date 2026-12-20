@@ -436,6 +436,9 @@ Every write renames the file from the saved template (`naming_template`, `path_u
   its own extension (`.mp3`, `.m4a`, `.flac`, `.ogg`, `.ape`, `.mp2`, `.wma`), and a case-only
   rename is applied after the in-place write.
 - Fields the template does not use never matter.
+- Text between `<` and `>` is left out when a part in it has no value, such as the year. All songs of
+  an album get the same year and genre, and one first letter in the folder, so the album stays together
+  ([the rule](../metadata-policy.md#naming-policy)).
 - A field too long for a Windows path is shortened in the path only; the tags keep the full value.
   The used fields share one cap, cut at a word break, so that:
   - the relative path stays ≤ 240 characters (UTF-16 units; less beside a deep library root when

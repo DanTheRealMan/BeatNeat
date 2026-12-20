@@ -36,6 +36,7 @@ import csv
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -70,17 +71,16 @@ from beatneat.application.library_analytics import (
     MetricResult,
     SharedReads,
 )
-from beatneat.domain.analytics import FIRST_YEAR, LAST_YEAR, NO_GENRE_LABEL, AnalyticsFilters
-from beatneat.ui.accuracy_report_panel import (
-    ACCURACY_DESCRIPTION,
-    ACCURACY_TAB,
-    ACCURACY_TITLE,
-)
-from beatneat.ui.accuracy_report_panel import SCOPE_NOTE as ACCURACY_SCOPE_NOTE
+from beatneat.domain.analytics import FIRST_YEAR, LAST_YEAR, AnalyticsFilters
+from beatneat.messages import display_number, display_time, viewing_draft
+from beatneat.ui import review_messages as words
+from beatneat.ui.accuracy_report_panel import ACCURACY_TAB
 from beatneat.ui.analytics_filter_text import year_range_text
+from beatneat.ui.analytics_labels import tab_labels
 from beatneat.ui.charts import SELECT_MODIFIER, ChartCard, StatRow, csv_rows
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.wrapping_row import WrappingRowLayout
 
 type Drill = dict[str, Any]
 type ReadTab = Callable[[str, AnalyticsFilters], AnalyticsResult]
@@ -91,10 +91,7 @@ CARD_MIN_WIDTH: Final = 330
 # How long after Analytics first opens its sections are warmed (its first tab's reads go first).
 WARM_SECTIONS_MS: Final = 1500
 MAX_COLUMNS: Final = 3
-FILTER_SCOPE_NOTE: Final = (
-    "The filters apply to the Library's tracks; this tab's over-time, change, Plex and provider "
-    "figures cover the whole library."
-)
+FILTER_SCOPE_NOTE: Final = words.ANALYTICS_SCOPE.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,14 +353,14 @@ class _TabPage(QScrollArea):
 class _ChoiceList(QWidget):
     """A filter menu's body: a search box, checkable choices and Clear."""
 
-    def __init__(self, title: str, parent: QWidget | None = None) -> None:
+    def __init__(self, title: str, search: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(6)
         self.search = QLineEdit()
-        self.search.setPlaceholderText(f"Find {title.lower()}")
-        self.search.setAccessibleName(f"Find {title.lower()}")
+        self.search.setPlaceholderText(search)
+        self.search.setAccessibleName(search)
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter)
         layout.addWidget(self.search)
@@ -378,7 +375,7 @@ class _ChoiceList(QWidget):
 
         self.list.clear()
         for value, label, tracks in choices:
-            item = QListWidgetItem(f"{label}  ({tracks:,})")
+            item = QListWidgetItem(f"{label}  ({display_number(tracks)})")
             item.setData(Qt.ItemDataRole.UserRole, value)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(
@@ -425,7 +422,7 @@ class AnalyticsWorkspace(QWidget):
         self.setObjectName("analyticsWorkspace")
         # 0.8.61: what the reads share until the next write (cleared with the figures).
         self.shared = shared
-        self.setAccessibleName("Analytics workspace")
+        self.setAccessibleName(words.ANALYTICS_WORKSPACE())
         self._read_tab = read_tab
         self._read_options = read_options
         self._background = background
@@ -448,35 +445,33 @@ class AnalyticsWorkspace(QWidget):
         outer.setSpacing(10)
         title_row = QHBoxLayout()
         title_row.setSpacing(16)
-        title = QLabel("Analytics")
+        title = QLabel(words.NAV_ANALYTICS())
         title.setObjectName("analyticsTitle")
         title_row.addWidget(title, 0, Qt.AlignmentFlag.AlignBaseline)
-        caption = QLabel(
-            f"Every chart opens its tracks in Library; {SELECT_MODIFIER}+click selects several "
-            "marks to open together. Nothing here changes files."
-        )
+        caption = QLabel(words.ANALYTICS_CAPTION(modifier=SELECT_MODIFIER))
         caption.setObjectName("analyticsCaption")
         caption.setWordWrap(True)
         title_row.addWidget(caption, 1, Qt.AlignmentFlag.AlignBaseline)
         outer.addLayout(title_row)
 
-        filters = QHBoxLayout()
+        filters = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
         filters.setSpacing(8)
-        self.folders_button = self._menu_button("analyticsFoldersButton", "Folders: all")
-        self.folders_button.setToolTip("Show only the tracks below the folders you choose.")
-        self.genres_button = self._menu_button("analyticsGenresButton", "Genres: all")
-        self.genres_button.setToolTip("Show only the tracks of the genres you choose.")
-        self.years_button = self._menu_button("analyticsYearsButton", "Years: all")
-        self.years_button.setToolTip(
-            "Show only the tracks released in a range of years (tracks without a year are "
-            "left out while a range is set)."
+        self.folders_button = self._menu_button(
+            "analyticsFoldersButton", words.ANALYTICS_FOLDERS_ALL()
         )
+        self.folders_button.setToolTip(words.ANALYTICS_FOLDER_TIP())
+        self.genres_button = self._menu_button(
+            "analyticsGenresButton", words.ANALYTICS_GENRES_ALL()
+        )
+        self.genres_button.setToolTip(words.ANALYTICS_GENRE_TIP())
+        self.years_button = self._menu_button("analyticsYearsButton", words.ANALYTICS_YEARS_ALL())
+        self.years_button.setToolTip(words.ANALYTICS_YEAR_TIP())
         for button in (self.folders_button, self.genres_button, self.years_button):
             filters.addWidget(button)
-        self.clear_filters_button = QPushButton("Clear filters")
+        self.clear_filters_button = QPushButton(words.ANALYTICS_CLEAR_FILTERS())
         self.clear_filters_button.setObjectName("analyticsClearFiltersButton")
         self.clear_filters_button.setProperty("kind", "quiet")
-        self.clear_filters_button.setToolTip("Show every track of the Library again.")
+        self.clear_filters_button.setToolTip(words.ANALYTICS_CLEAR_FILTERS_TIP())
         self.clear_filters_button.clicked.connect(
             lambda: self.set_filters(AnalyticsFilters(year_by=self._filters.year_by))
         )
@@ -486,27 +481,25 @@ class AnalyticsWorkspace(QWidget):
         self.status_label = QLabel("")
         self.status_label.setObjectName("analyticsStatus")
         filters.addWidget(self.status_label)
-        self.audio_origin_button = QPushButton("Audio origin audit…")
+        self.audio_origin_button = QPushButton(words.ANALYTICS_ORIGIN())
         self.audio_origin_button.setObjectName("analyticsAudioOriginButton")
-        self.audio_origin_button.setAccessibleName("Open the audio origin audit")
+        self.audio_origin_button.setAccessibleName(words.ANALYTICS_ORIGIN_ACCESS())
         self.audio_origin_button.setMinimumHeight(24)
         self.audio_origin_button.clicked.connect(self.audio_origin_requested)
         self.audio_origin_button.hide()
         filters.addWidget(self.audio_origin_button)
         self.export_button = QToolButton()
         self.export_button.setObjectName("analyticsExportButton")
-        self.export_button.setText("Export")
+        self.export_button.setText(words.ANALYTICS_EXPORT())
         self.export_button.setProperty("menuButton", True)
         self.export_button.setProperty("actionIcon", "export")
         self.export_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.export_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.export_button.setAccessibleName("Export this tab")
-        self.export_button.setToolTip(
-            "Save this tab's figures as one CSV file, or its charts as PNG images."
-        )
+        self.export_button.setAccessibleName(words.ANALYTICS_EXPORT_TAB())
+        self.export_button.setToolTip(words.ANALYTICS_EXPORT_TIP())
         export_menu = QMenu(self.export_button)
-        export_menu.addAction("Save this tab as CSV…", lambda: self.export_tab_csv())
-        export_menu.addAction("Save this tab's charts as PNG…", lambda: self.export_tab_png())
+        export_menu.addAction(words.ANALYTICS_EXPORT_CSV(), lambda: self.export_tab_csv())
+        export_menu.addAction(words.ANALYTICS_EXPORT_PNG(), lambda: self.export_tab_png())
         self.export_button.setMenu(export_menu)
         filters.addWidget(self.export_button)
         outer.addLayout(filters)
@@ -514,7 +507,7 @@ class AnalyticsWorkspace(QWidget):
 
         self.tab_bar = QTabBar()
         self.tab_bar.setObjectName("analyticsTabBar")
-        self.tab_bar.setAccessibleName("Analytics sections")
+        self.tab_bar.setAccessibleName(words.ANALYTICS_SECTIONS())
         self.tab_bar.setExpanding(False)
         self.tab_bar.setUsesScrollButtons(True)
         self.tab_bar.setDrawBase(True)
@@ -524,8 +517,9 @@ class AnalyticsWorkspace(QWidget):
         known = {item.tab for item in TABS}
         for item in TABS:
             # "&&": a lone ampersand would underline the next letter as a mnemonic.
-            index = self.tab_bar.addTab(item.title.replace("&", "&&"))
-            self.tab_bar.setTabToolTip(index, item.description)
+            name, description = tab_labels(item)
+            index = self.tab_bar.addTab(name.replace("&", "&&"))
+            self.tab_bar.setTabToolTip(index, description)
             self.tab_bar.setTabData(index, item.tab)
             for section in sections:
                 if section.after == item.tab:
@@ -536,11 +530,11 @@ class AnalyticsWorkspace(QWidget):
         # 0.8.58: the accuracy report, after the Library's tabs.
         self.accuracy_panel = accuracy_panel
         if accuracy_panel is not None:
-            index = self.tab_bar.addTab(ACCURACY_TITLE)
-            self.tab_bar.setTabToolTip(index, ACCURACY_DESCRIPTION)
+            index = self.tab_bar.addTab(words.ANALYTICS_ACCURACY_TAB())
+            self.tab_bar.setTabToolTip(index, words.ANALYTICS_ACCURACY_DESCRIPTION())
             self.tab_bar.setTabData(index, ACCURACY_TAB)
         outer.addWidget(self.tab_bar)
-        self.scope_note = QLabel(FILTER_SCOPE_NOTE)
+        self.scope_note = QLabel(words.ANALYTICS_SCOPE())
         self.scope_note.setObjectName("analyticsScopeNote")
         self.scope_note.setWordWrap(True)
         self.scope_note.hide()
@@ -548,14 +542,15 @@ class AnalyticsWorkspace(QWidget):
 
         self.error_banner = QFrame()
         self.error_banner.setObjectName("analyticsErrorBanner")
-        self.error_banner.setAccessibleName("Analytics error")
+        self.error_banner.setAccessibleName(words.ANALYTICS_ERROR())
         banner_layout = QHBoxLayout(self.error_banner)
         banner_layout.setContentsMargins(14, 10, 14, 10)
         self.error_label = QLabel()
         self.error_label.setObjectName("analyticsErrorText")
+        self.error_label.setTextFormat(Qt.TextFormat.PlainText)
         self.error_label.setWordWrap(True)
         banner_layout.addWidget(self.error_label, 1)
-        self.retry_button = QPushButton("Try again")
+        self.retry_button = QPushButton(words.ANALYTICS_RETRY())
         self.retry_button.setObjectName("analyticsRetryButton")
         self.retry_button.clicked.connect(self.refresh)
         banner_layout.addWidget(self.retry_button)
@@ -623,8 +618,8 @@ class AnalyticsWorkspace(QWidget):
         return button
 
     def _build_filter_menus(self) -> None:
-        self.folders_choice = _ChoiceList("Folders")
-        self.genres_choice = _ChoiceList("Genres")
+        self.folders_choice = _ChoiceList(words.ANALYTICS_FOLDERS(), words.ANALYTICS_FIND_FOLDERS())
+        self.genres_choice = _ChoiceList(words.ANALYTICS_GENRES(), words.ANALYTICS_FIND_GENRES())
         for button, choice, apply in (
             (self.folders_button, self.folders_choice, self._apply_folders),
             (self.genres_button, self.genres_choice, self._apply_genres),
@@ -637,9 +632,9 @@ class AnalyticsWorkspace(QWidget):
             holder_layout.addWidget(choice)
             buttons = QHBoxLayout()
             buttons.setContentsMargins(8, 0, 8, 8)
-            clear = QPushButton("Clear")
+            clear = QPushButton(words.ANALYTICS_CLEAR())
             clear.setProperty("kind", "quiet")
-            show = QPushButton("Show")
+            show = QPushButton(words.ANALYTICS_SHOW())
             show.setProperty("kind", "primary")
             buttons.addWidget(clear)
             buttons.addStretch(1)
@@ -664,19 +659,19 @@ class AnalyticsWorkspace(QWidget):
         years_layout.setContentsMargins(10, 10, 10, 10)
         self.year_from = QSpinBox()
         self.year_from.setObjectName("analyticsYearFrom")
-        self.year_from.setAccessibleName("First year")
+        self.year_from.setAccessibleName(words.ANALYTICS_FIRST_YEAR())
         self.year_to = QSpinBox()
         self.year_to.setObjectName("analyticsYearTo")
-        self.year_to.setAccessibleName("Last year")
+        self.year_to.setAccessibleName(words.ANALYTICS_LAST_YEAR())
         for box in (self.year_from, self.year_to):
             box.setRange(FIRST_YEAR, LAST_YEAR)
-        years_layout.addWidget(QLabel("From"), 0, 0)
+        years_layout.addWidget(QLabel(words.ANALYTICS_FROM()), 0, 0)
         years_layout.addWidget(self.year_from, 0, 1)
-        years_layout.addWidget(QLabel("to"), 0, 2)
+        years_layout.addWidget(QLabel(words.ANALYTICS_TO()), 0, 2)
         years_layout.addWidget(self.year_to, 0, 3)
-        all_years = QPushButton("All years")
+        all_years = QPushButton(words.ANALYTICS_ALL_YEARS())
         all_years.setProperty("kind", "quiet")
-        show_years = QPushButton("Show")
+        show_years = QPushButton(words.ANALYTICS_SHOW())
         show_years.setProperty("kind", "primary")
         years_layout.addWidget(all_years, 1, 0, 1, 2)
         years_layout.addWidget(show_years, 1, 2, 1, 2)
@@ -704,7 +699,7 @@ class AnalyticsWorkspace(QWidget):
         )
         self.genres_choice.set_choices(
             [(genre, genre, count) for genre, count in options.genres]
-            + [("", NO_GENRE_LABEL, options.no_genre)],
+            + [("", words.LIBRARY_NO_GENRE(), options.no_genre)],
             set(self._filters.genres),
         )
 
@@ -759,17 +754,22 @@ class AnalyticsWorkspace(QWidget):
         self._filters = filters
         folders = len(filters.folders)
         self.folders_button.setText(
-            "Folders: all" if not folders else f"Folders: {folders:,} chosen"
+            words.ANALYTICS_FOLDERS_ALL()
+            if not folders
+            else words.ANALYTICS_FOLDERS_SELECTED(n=folders)
         )
         genres = filters.genres
         self.genres_button.setText(
-            "Genres: all"
+            words.ANALYTICS_GENRES_ALL()
             if not genres
-            else f"Genres: {genres[0] or NO_GENRE_LABEL}"
+            else words.ANALYTICS_GENRES_SINGLE(genre=genres[0] or words.LIBRARY_NO_GENRE())
             if len(genres) == 1
-            else f"Genres: {len(genres):,} chosen"
+            else words.ANALYTICS_GENRES_SELECTED(n=len(genres))
         )
-        self.years_button.setText(f"Years: {year_range_text(filters) or 'all'}")
+        years = year_range_text(filters)
+        self.years_button.setText(
+            words.ANALYTICS_YEARS_SELECTED(years=years) if years else words.ANALYTICS_YEARS_ALL()
+        )
         for button in (self.folders_button, self.genres_button, self.years_button):
             button.setAccessibleName(button.text())
         self.clear_filters_button.setVisible(filters.active)
@@ -786,10 +786,10 @@ class AnalyticsWorkspace(QWidget):
             self.scope_note.hide()
             return
         if self._accuracy_shown():
-            self.scope_note.setText(ACCURACY_SCOPE_NOTE)
+            self.scope_note.setText(words.ANALYTICS_ACCURACY_SCOPE())
             self.scope_note.setVisible(self._filters.active)
             return
-        self.scope_note.setText(FILTER_SCOPE_NOTE)
+        self.scope_note.setText(words.ANALYTICS_SCOPE())
         metrics = self._current_tab_metrics()
         unfiltered = any(not METRICS[metric].filtered for metric in metrics)
         self.scope_note.setVisible(self._filters.active and unfiltered)
@@ -916,7 +916,7 @@ class AnalyticsWorkspace(QWidget):
             self._render(cached)
             return
         page.set_loading(True)
-        self.status_label.setText("Reading the library…")
+        self.status_label.setText(words.ANALYTICS_READING())
         if not self._background():
             try:
                 read = self._read(tab_id, filters, self._tab_generation)
@@ -995,18 +995,21 @@ class AnalyticsWorkspace(QWidget):
         page = self._pages[read.tab]
         page.show_result(read.result)
         page.set_loading(False)
-        when = time.strftime("%H:%M", time.localtime())
-        self.status_label.setText(f"Read at {when} in {read.seconds:.1f} s")
+        when = (
+            display_time(datetime.now(UTC))
+            if viewing_draft()
+            else time.strftime("%H:%M", time.localtime())
+        )
+        self.status_label.setText(
+            words.ANALYTICS_READ(when=when, elapsed=display_number(read.seconds, decimals=1))
+        )
 
     def _show_error(self, message: str) -> None:
         page = self._pages.get(self.current_tab())
         if page is not None:
             page.set_loading(False)
         self.status_label.setText("")
-        self.error_label.setText(
-            f"Analytics could not read the library: {message[:300]}. Try again, or open the "
-            "Library to check it."
-        )
+        self.error_label.setText(words.ANALYTICS_FAILED(error=message[:300]))
         self.error_banner.show()
 
     def _drill(self, drill: Drill, chart: str) -> None:
@@ -1014,7 +1017,9 @@ class AnalyticsWorkspace(QWidget):
 
     # -- export ----------------------------------------------------------------------------
     def _ask_save_path(self, suggested: str, file_filter: str) -> Path | None:
-        name, _selected = QFileDialog.getSaveFileName(self, "Export", suggested, file_filter)
+        name, _selected = QFileDialog.getSaveFileName(
+            self, words.ANALYTICS_EXPORT(), suggested, file_filter
+        )
         return Path(name) if name else None
 
     def current_results(self) -> list[MetricResult]:
@@ -1031,7 +1036,9 @@ class AnalyticsWorkspace(QWidget):
         results = self.current_results()
         if not results:
             return None
-        target = path or self._save_path(f"analytics-{self.current_tab()}.csv", "CSV files (*.csv)")
+        target = path or self._save_path(
+            f"analytics-{self.current_tab()}.csv", words.ANALYTICS_FILTER_CSV()
+        )
         if target is None:
             return None
         with target.open("w", encoding="utf-8-sig", newline="") as handle:
@@ -1054,13 +1061,13 @@ class AnalyticsWorkspace(QWidget):
         if page is None:
             return None
         target = path or self._save_path(
-            f"analytics-{self.current_tab()}.png", "PNG images (*.png)"
+            f"analytics-{self.current_tab()}.png", words.ANALYTICS_FILTER_PNG()
         )
         if target is None:
             return None
         content = page.widget()
         if content is None or not content.grab().save(str(target), "PNG"):
-            raise OSError(f"The charts could not be saved as {target}.")
+            raise OSError(words.ANALYTICS_PNG_ERROR(path=str(target)))
         return target
 
     # -- the window closes -------------------------------------------------------------------

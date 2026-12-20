@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import review_messages as words
 from beatneat.ui.apply_summary import (
     KIND_LABELS,
     ApplySummary,
@@ -55,7 +56,7 @@ EMPTY_VALUE: Final = "—"
 PAGE_SIZE: Final = 50
 CHART_FOLD_FILES: Final = 500
 # What the summary and the write button say while a large batch's changes are counted.
-COUNTING_CHANGES: Final = "Counting the changes…"
+COUNTING_CHANGES: Final = words.DIALOG_COUNTING.text
 # How long the search waits after the last key before it filters.
 SEARCH_DELAY_MS: Final = 150
 # A list of up to this many changes is searched, filtered and sorted in place; a longer one off
@@ -177,12 +178,21 @@ class CareList(QWidget):
         return [title.text() for title, _detail in self.lines]
 
 
+# Display labels can collide. The hidden track column also changes the visible indexes.
+_COLUMNS: Final = (
+    ("track", words.TRACK),
+    ("field", words.FIELD),
+    ("before", words.NOW),
+    ("after", words.AFTER),
+)
+
+
 def fill_change_table(
     table: QTableWidget, rows: Sequence[ChangeDetail], *, show_track: bool
 ) -> None:
     """Show ``rows`` (one page) in ``table``: track, field, now (struck through), after."""
 
-    headers = (["Track"] if show_track else []) + ["Field", "Now", "After"]
+    headers = [label() for _, label in (_COLUMNS if show_track else _COLUMNS[1:])]
     table.setUpdatesEnabled(False)
     try:
         table.clearContents()
@@ -270,10 +280,10 @@ def project_changes(
 
 
 _SORT_KEYS: Final[dict[str, Callable[[ChangeDetail], str]]] = {
-    "Track": lambda row: f"{row.track}\x1f{row.place}".casefold(),
-    "Field": lambda row: row.field.casefold(),
-    "Now": lambda row: (row.before or "").casefold(),
-    "After": lambda row: (row.after or "").casefold(),
+    "track": lambda row: f"{row.track}\x1f{row.place}".casefold(),
+    "field": lambda row: row.field.casefold(),
+    "before": lambda row: (row.before or "").casefold(),
+    "after": lambda row: (row.after or "").casefold(),
 }
 
 
@@ -422,8 +432,8 @@ class ChangeList(QWidget):
         else:
             self._sort_column = column
             self._sort_order = Qt.SortOrder.AscendingOrder
-        header = self.table.horizontalHeaderItem(column)
-        self._sort_name = header.text() if header is not None else ""
+        columns = _COLUMNS if self._show_track else _COLUMNS[1:]
+        self._sort_name = columns[column][0] if 0 <= column < len(columns) else ""
         self._project()
 
     def _project(self) -> None:
@@ -521,7 +531,7 @@ class ApplySummaryView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
-        self.counting_label = _label(COUNTING_CHANGES, "applySummaryCounting")
+        self.counting_label = _label(words.DIALOG_COUNTING(), "applySummaryCounting")
         layout.addWidget(self.counting_label)
         # The two ranked charts.
         self.charts = QWidget()

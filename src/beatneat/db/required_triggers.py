@@ -75,6 +75,13 @@ _GUARD_TRIGGERS: Final[Mapping[str, frozenset[str]]] = {
             "artist_image_events_update_guard",
         }
     ),
+    "folder_rest_events": frozenset(
+        {
+            "folder_rest_events_insert_guard",
+            "folder_rest_events_update_guard",
+            "folder_rest_events_delete_guard",
+        }
+    ),
     "playlist_file_events": frozenset(
         {
             "playlist_file_events_delete_guard",

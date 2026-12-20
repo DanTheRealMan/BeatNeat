@@ -39,14 +39,17 @@ from beatneat.application.removal_playlists import (
     parse_playlist_removal_choice,
 )
 from beatneat.automation.duplicate_copy_operations import MAX_REMOVE_GROUPS
+from beatneat.ui import review_messages as msg
 from beatneat.ui.audit_controls import AuditInterrupted
 from beatneat.ui.credit_details import code_text, in_folder
 from beatneat.ui.duplicate_details import (
     ALBUM_STATUS_LABELS,
     GROUP_STATUS_LABELS,
     PROOF_SHORT,
+    album_status,
     by_album_cluster,
     group_details_text,
+    kept_kind,
     megabytes,
     why_text,
 )
@@ -179,7 +182,7 @@ class DuplicateCopiesTool:
             "copies. It reads the playlists first and asks before Plex changes; media files "
             "never change.",
             progress_text="Reading the Plex playlists for entries of removed copies…",
-            writes="write",
+            writes="change",
         ),
     )
 
@@ -564,28 +567,33 @@ def removal_lines(result: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(lines)
 
 
-def broken_albums_outcome(result: Mapping[str, Any]) -> ActionOutcome:
+def broken_albums_outcome(
+    result: Mapping[str, Any], *, listed_below: bool = False
+) -> ActionOutcome:
     """0.7.66: the whole albums past removals broke, as the Results tab's lines."""
 
     summary = mapping(result.get("summary"))
     kinds = mapping(summary.get("by_kept_kind"))
     broken = int(summary.get("albums_broken") or 0)
+    title = msg.DUP_ALBUMS_BROKEN_BY(
+        n=broken,
+        removals=msg.DUP_ALBUMS_REMOVALS(n=int(summary.get("removals_breaking") or 0)),
+        loose=int(kinds.get("loose") or 0),
+        same=int(kinds.get("album_same") or 0),
+    )
     message = (
-        f"{plural(broken, 'whole album')} broken by "
-        f"{plural(int(summary.get('removals_breaking') or 0), 'past removal')} "
-        f"({int(kinds.get('loose') or 0):,} for a loose copy, "
-        f"{int(kinds.get('album_same') or 0):,} for another whole copy of the album) · "
-        f"{int(summary.get('albums_whole_again') or 0):,} whole again, "
-        f"{int(summary.get('albums_still_broken') or 0):,} still broken · "
-        f"{int(summary.get('albums_removed_whole') or 0):,} removed whole as intended (not broken)"
+        title
+        + " · "
+        + msg.DUP_ALBUMS_COUNTS(
+            again=int(summary.get("albums_whole_again") or 0),
+            broken=int(summary.get("albums_still_broken") or 0),
+            removed=int(summary.get("albums_removed_whole") or 0),
+        )
     )
     superseded = int(summary.get("removals_superseded") or 0)
     if superseded:
         # 0.7.68: a position is judged by its latest removal.
-        message += (
-            f" · {plural(superseded, 'earlier removal')} superseded by a later removal of the "
-            "same file (not counted)"
-        )
+        message += " · " + msg.DUP_ALBUMS_SUPERSEDED(n=superseded)
     lines = [message]
     order = tuple(ALBUM_STATUS_LABELS)
     listed = sorted(
@@ -597,8 +605,13 @@ def broken_albums_outcome(result: Mapping[str, Any]) -> ActionOutcome:
     for album in listed:
         status = str(album.get("status") or "")
         lines.append(
-            f"  {ALBUM_STATUS_LABELS.get(status, status)}: {album.get('album')} "
-            f"({album.get('album_artist')}) in {album.get('folder')}"
+            "  "
+            + msg.DUP_ALBUMS_ALBUM(
+                status=album_status(status),
+                album=str(album.get("album")),
+                artist=str(album.get("album_artist")),
+                folder=str(album.get("folder")),
+            )
         )
         removals = entries(album.get("removals"))
         if status == "removed_whole":
@@ -608,36 +621,39 @@ def broken_albums_outcome(result: Mapping[str, Any]) -> ActionOutcome:
                 - {""}
             )
             earlier = len(removals) - len(latest)
-            lines.append(
-                f"    {plural(len(latest), 'track')} removed for the kept whole album in "
-                f"{', '.join(kept) or 'another folder'} (each restorable by its "
-                "duplicates.restore operation)"
-                + (
-                    f"; {plural(earlier, 'earlier removal')} of these tracks superseded"
-                    if earlier
-                    else ""
-                )
+            tracks = msg.DUP_ALBUMS_TRACKS(
+                n=len(latest), folder=", ".join(kept) or msg.DUP_ALBUMS_OTHER_FOLDER()
             )
+            if earlier:
+                tracks += "; " + msg.DUP_ALBUMS_EARLIER(n=earlier)
+            lines.append("    " + tracks)
             continue
         for entry in removals:
             position = mapping(entry.get("position"))
             state = (
-                "superseded by a later removal"
+                msg.DUP_ALBUMS_THEN()
                 if entry.get("superseded")
-                else "restored"
+                else msg.DUP_PAST_RESTORED()
                 if entry.get("restored")
-                else "present"
+                else msg.DUP_ALBUMS_PRESENT()
                 if entry.get("present_now")
-                else "restorable"
+                else msg.DUP_ALBUMS_RESTORABLE()
                 if entry.get("restorable")
-                else "out"
+                else msg.DUP_ALBUMS_OUT()
             )
             lines.append(
-                f"    track {position.get('track')}: {entry.get('path')} ({state}; "
-                f"duplicates.restore {entry.get('operation_id')}) for {entry.get('kept_path')} "
-                f"({entry.get('kept_kind_label')})"
+                "    "
+                + msg.DUP_ALBUMS_TRACK(
+                    track=str(position.get("track")),
+                    path=str(entry.get("path")),
+                    state=state,
+                    operation=str(entry.get("operation_id")),
+                    kept=str(entry.get("kept_path")),
+                    kind=kept_kind(entry),
+                )
             )
-    return ActionOutcome(f"{message.split(' · ')[0]} · listed in Results.", tuple(lines))
+    listing = msg.DUP_ALBUMS_BELOW if listed_below else msg.DUP_ALBUMS_LISTED
+    return ActionOutcome(listing(summary=title), tuple(lines))
 
 
 def playlist_repair_preview(preview: Mapping[str, Any]) -> PreviewOutcome:
@@ -646,34 +662,56 @@ def playlist_repair_preview(preview: Mapping[str, Any]) -> PreviewOutcome:
     counts = mapping(preview.get("counts"))
     changes = entries(preview.get("items"))
     stale = int(counts.get("stale_entries") or 0)
-    message = (
-        f"{plural(stale, 'playlist entry', 'playlist entries')} point to removed copies in "
-        f"{plural(int(counts.get('playlists') or 0), 'playlist')}: "
-        f"{int(counts.get('replace') or 0):,} to point at the retained copy, "
-        f"{int(counts.get('remove_stale') or 0):,} stale where the playlist holds it already, "
-        f"{int(counts.get('target_not_in_plex') or 0):,} retained copies not in Plex yet, "
-        f"{int(counts.get('no_retained_copy') or 0):,} without a retained copy"
+    message = msg.DUP_PLAYLIST_SUMMARY(
+        n=stale,
+        lists=msg.DUP_PLAYLIST_PLAYLISTS(n=int(counts.get("playlists") or 0)),
+        replace=int(counts.get("replace") or 0),
+        stale=int(counts.get("remove_stale") or 0),
+        missing=int(counts.get("target_not_in_plex") or 0),
+        none=int(counts.get("no_retained_copy") or 0),
     )
-    lines = [f"Playlist repair preview ({preview.get('policy_label')}): {message}"]
+    policy = str(preview.get("policy_label"))
+    label = {
+        "lossless": msg.DUP_PLAYLIST_LOSSLESS,
+        "lossy": msg.DUP_PLAYLIST_LOSSY,
+        "same_class": msg.DUP_PLAYLIST_SAME,
+    }.get(str(preview.get("policy")))
+    if label is not None and policy == label.text:
+        policy = label()
+    lines = [msg.DUP_PLAYLIST_PREVIEW(policy=policy, summary=message)]
+    actions = {
+        "replace": msg.DUP_PLAYLIST_REPLACE,
+        "remove_stale": msg.DUP_PLAYLIST_STALE,
+        "target_not_in_plex": msg.DUP_PLAYLIST_MISSING,
+        "no_retained_copy": msg.DUP_PLAYLIST_NONE,
+    }
     for change in changes:
+        action = actions.get(str(change.get("action")))
         lines.append(
-            f"  {change.get('playlist_title')} #{change.get('position')}: "
-            f"{change.get('removed_path')} → {change.get('target_path')} "
-            f"({code_text(change.get('action'))})"
+            "  "
+            + msg.DUP_PLAYLIST_CHANGE(
+                title=str(change.get("playlist_title")),
+                position=str(change.get("position")),
+                source=str(change.get("removed_path")),
+                target=str(change.get("target_path")),
+                action=action() if action else code_text(change.get("action")),
+            )
         )
     if not changes or not preview.get("confirmation_id"):
-        return PreviewOutcome(
-            None, 0, f"No playlist entry to repair · {message}.", lines=tuple(lines)
-        )
-    title = f"Repair {plural(len(changes), 'playlist entry', 'playlist entries')}"
+        return PreviewOutcome(None, 0, msg.DUP_PLAYLIST_EMPTY(summary=message), lines=tuple(lines))
+    title = msg.DUP_PLAYLIST_TITLE(n=len(changes))
+    effects = str(preview.get("effects") or "")
+    if effects == msg.DUP_PLAYLIST_EFFECTS.text:
+        effects = msg.DUP_PLAYLIST_EFFECTS()
     spec = WriteConfirmationSpec(
         title=title,
-        eyebrow="Changes Plex",
-        summary=f"{message}. {preview.get('effects') or ''}".strip(),
+        kind="change",
+        eyebrow=msg.DUP_MAINT_PLEX(),
+        summary=f"{message}. {effects}".strip(),
         rows=tuple(
             ChangeRow(
-                str(change.get("playlist_title") or "Playlist"),
-                f"Entry {change.get('position')}",
+                str(change.get("playlist_title") or msg.DUP_PLAYLIST_DEFAULT()),
+                msg.DUP_PLAYLIST_ENTRY(position=str(change.get("position"))),
                 PureWindowsPath(str(change.get("removed_path") or "")).name or None,
                 PureWindowsPath(str(change.get("target_path") or "")).name or None,
                 tooltip=f"{change.get('removed_path')} → {change.get('target_path')}",
@@ -681,23 +719,20 @@ def playlist_repair_preview(preview: Mapping[str, Any]) -> PreviewOutcome:
             for change in changes[:PLAYLIST_ROWS]
         ),
         steps=(
-            "Read each playlist again and check the entry is still where the preview found it.",
-            "Point the entry at the retained copy, or remove it where the playlist holds that "
-            "copy already.",
-            "Record the repair in the journal, so it can be undone.",
+            msg.DUP_PLAYLIST_CHECK(),
+            msg.DUP_PLAYLIST_POINT(),
+            msg.DUP_PLAYLIST_RECORD(),
         ),
         problems=(
-            (f"The confirmation lists the first {PLAYLIST_ROWS}; Results lists them all.",)
-            if len(changes) > PLAYLIST_ROWS
-            else ()
+            (msg.DUP_PLAYLIST_ROWS(count=PLAYLIST_ROWS),) if len(changes) > PLAYLIST_ROWS else ()
         ),
-        unchanged=("media files", "every other playlist entry"),
+        unchanged=(msg.DUP_PLAYLIST_MEDIA(), msg.DUP_PLAYLIST_OTHER()),
         confirm_label=title,
     )
     return PreviewOutcome(
         spec,
         len(changes),
-        f"Playlist repair planned: {message}.",
+        msg.DUP_PLAYLIST_PLANNED(summary=message),
         context={"confirmation_id": str(preview.get("confirmation_id"))},
         lines=tuple(lines),
     )

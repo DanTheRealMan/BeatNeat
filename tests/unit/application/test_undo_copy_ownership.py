@@ -89,7 +89,9 @@ def test_rollback_keeps_occupied_names(tmp_path: Path, monkeypatch, mode: str, r
     path = destinations[mode]
     _occupy(monkeypatch, path, race=race, copy_from=safety)
     if mode == "apply":
-        restored = mutation._restore_from_backup(source=source, backup=safety, before=before)
+        restored = mutation._restore_from_backup(
+            source=source, backup=safety, before=before, current=after
+        )
     else:
         restored = mutation._rollback_undo(
             source=source,
@@ -222,7 +224,7 @@ def test_a_put_back_says_that_another_file_has_its_name(tmp_path: Path) -> None:
     rollback_copy_path(source).write_bytes(OTHER)
     notes: list[str] = []
     assert not mutation._restore_from_backup(
-        source=source, backup=backup, before=before, notes=notes
+        source=source, backup=backup, before=before, current=_identity(source), notes=notes
     )
     assert notes == [mutation.COPY_NAME_TAKEN]
     assert rollback_copy_path(source).read_bytes() == OTHER

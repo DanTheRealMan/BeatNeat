@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Albums and releases, continued](albums-compilations.md) · Next: [Covers and art](covers.md)
 
-What can change in tags, file and folder names, credits and genres. This page explains the 76 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+What can change in tags, file and folder names, credits and genres. This page explains the 77 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 76 Tags and names settings at a glance</summary>
+<summary>The 77 Tags and names settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -17,9 +17,10 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `field_policy_date` | [Tags and names → Field write policies → Field policy: Date](#setting-field-policy-date) | Propose changes | `propose` · `fill_if_empty` · `strong_evidence_only` · `never_change` | Choose when a proposal may write the release date. | yes |
 | `field_policy_genre` | [Tags and names → Field write policies → Field policy: Genre](#setting-field-policy-genre) | Propose changes | `propose` · `fill_if_empty` · `strong_evidence_only` · `never_change` | Choose when a proposal may write the genre. | yes |
 | `path_update_mode` | [Tags and names → File and folder names → Advanced mode](#setting-path-update-mode) | Standardized | `standardized` · `keep_current` | Standardized renames from the template; Keep current path writes tags only. | yes |
-| `naming_template` | [Tags and names → File and folder names → Path template](#setting-naming-template) | Album Artist/Album/Disc-Track - Title | A preset template · A custom template · A flat template (file name only) · A folder template | Choose the pattern for file names and, optionally, their folders. | yes |
+| `naming_template` | [Tags and names → File and folder names → Path template](#setting-naming-template) | Album Artist/Album/Disc-Track - Title | A preset template · A custom template · Text between \< and \> · The year, the genre and the first letter · An album that has a folder already · Another template later · A flat template (file name only) · A folder template | Choose the pattern for file names and, optionally, their folders. | yes |
 | `include_disc_when_single` | [Tags and names → File and folder names → Single-disc numbering](#setting-include-disc-when-single) | On | On · Off | Render 01-03 instead of 03 on single-disc releases. | yes |
 | `copy_shared_album_images` | [Tags and names → File and folder names → Copy shared album images](#setting-copy-shared-album-images) | On | On · Off | Copy recognized album images when some tracks move to one folder for the same album. | yes |
+| `move_folder_rest` | [Tags and names → File and folder names → Move an album's other files](#setting-move-folder-rest) | On | On · Off | Move scans, logs and playlists along when a whole album gets a new folder. | yes |
 | `playlist_files_follow_changes` | [Tags and names → File and folder names → Update playlist files when BeatNeat moves or removes files](#setting-playlist-files-follow-changes) | On | On · Off | Include matching local playlist entries in the reviewed path change and Undo. | yes |
 | `artist_name_canonical_source` | [Tags and names → Artist names → Artist name spelling](#setting-artist-name-canonical-source) | Plex, then MusicBrainz | `plex` · `musicbrainz` | Choose whether Plex or MusicBrainz has first say in the artist's spelling. | yes |
 | `approved_credit_spelling` | [Tags and names → Artist names → Approved credit spelling](#setting-approved-credit-spelling) | The Library's spelling | `library` · `as_researched` | Choose whether approved credits use the Library's spelling or the researched spelling. | yes |
@@ -239,7 +240,7 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 <details>
 <summary><b>Advanced mode</b> · <code>path_update_mode</code> · default: Standardized</summary>
 
-**What it decides.** Whether a write may also rename and move the file. Settings \> Tags and names sets it through the Advanced mode list (and the Seven safe presets list beside it): Keep current path and filename stores `keep_current`; each of the six naming presets and Custom template stores `standardized` and puts its template into Path template. Every write that can rename reads it: Review Apply (single and bulk), Full Auto Process, the standalone Rename (rename preview and confirmation) and the artist-name unification. The desktop, CLI, HTTP API and MCP read the same saved setting; a Full Auto request may override it.
+**What it decides.** Whether a write may also rename and move the file. Settings \> Tags and names sets it through the Advanced mode list (and the Ready-made patterns list beside it): Keep current path and filename stores `keep_current`; each ready-made pattern and Custom template stores `standardized` and puts its pattern into Path template. Every write that can rename reads it: Review Apply (single and bulk), Full Auto Process, the standalone Rename (rename preview and confirmation) and the artist-name unification. The desktop, CLI, HTTP API and MCP read the same saved setting; a Full Auto request may override it.
 
 **Choices and their effect**
 
@@ -268,10 +269,14 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 
 **Choices and their effect**
 
-- **A preset template**: Each of the six presets fills the field with its template and makes it read-only: `{album_artist}/{album}/{disc_track} - {title}.mp3` (the default), `{title} - {artist}.mp3`, `{artist} - {title}.mp3`, `{artist}/{album}/{disc_track} - {title}.mp3`, `{album_artist}/{album}/{title}.mp3` and `{disc_track} - {artist} - {title}.mp3`.
-- **A custom template**: Custom template makes the field editable and keeps your text while you compare presets. Only the closed fields `{album_artist}`, `{album}`, `{artist}`, `{disc_track}` and `{title}` are accepted, with no format specification or conversion; the template must be relative, without empty, "." or ".." parts, and end in `.mp3` (each file keeps its own extension). The desktop refuses to save a template that does not render; an operation refuses one saved through changing Settings before anything is written.
+- **A preset template**: Each of the nine ready-made patterns fills the field and makes it read-only: `{album_artist}/{album}/{disc_track} - {title}.mp3` (the default), `{title} - {artist}.mp3`, `{artist} - {title}.mp3`, `{artist}/{album}/{disc_track} - {title}.mp3`, `{album_artist}/{album}/{title}.mp3`, `{disc_track} - {artist} - {title}.mp3`, and three with the year: `{album_artist}/{album}< ({year})>/{disc_track} - {title}.mp3`, `{album_artist}/<{year} - >{album}/{disc_track} - {title}.mp3` and `{first_letter}/{album_artist}/{album}< ({year})>/{disc_track} - {title}.mp3`.
+- **A custom template**: Custom template makes the field editable and keeps your text while you compare patterns. It takes these parts: `{album_artist}`, `{album}`, `{year}`, `{artist}`, `{title}`, `{disc_track}`, `{track}`, `{disc}`, `{genre}` and `{first_letter}`. The buttons under Parts of a pattern add them. The pattern starts in the Library folder, has no empty, "." or ".." folder, and ends in `.mp3`, which stands for each file's own extension. Desktop, terminal, HTTP API and MCP refuse to save a pattern that does not work and say what is wrong.
+- **Text between \< and \>**: It is left out when a part in it has no value. `{album}< ({year})>` gives `Coastlines (1987)`, and `Coastlines` without a year. `{year}`, `{genre}`, `{track}` and `{disc}` can be missing, so they must stand between the two signs. `{track}` and `{disc}` belong in the file name: in a folder they would split an album.
+- **The year, the genre and the first letter**: All songs of an album get the same one in a folder, so they share it. The year is the one research found for the album, or the one at least three quarters of its dated songs carry; the preview says so when they differ. Otherwise the album gets no year. The genre must be the same for all songs. The first letter is the album artist's, without "The"; numbers and signs give 0-9. A folder has one only when all songs of the album give the same; in a file name each song has its own. A part that does not fit beside a long album name, or that would give the album the folder of another one, is left out of the folder too.
+- **An album that has a folder already**: When the template gives that folder, with a year or without one, the album keeps it, also when its year changes later, and new songs join it. To give the album its year, select all its songs in the Library, right-click and choose Rename. Rename moves up to 256 songs at once, so a larger album keeps its folder. Disc folders such as CD1 stay. A template without the parts that 0.9.2 added names each song by itself, as before.
+- **Another template later**: Choosing one moves nothing by itself. The next Apply files its song by the new template, even when the rest of the album is still in a folder of the old one. One Rename of the whole album brings all its songs over in one go.
 - **A flat template (file name only)**: A template without a folder separator, such as `{artist} - {title}.mp3`, renames each file inside its current folder and never moves it; in a deep folder the name is shortened so the path fits.
-- **A folder template**: A template with folders, such as the default, reorganizes each file below its library root into the rendered folders, creating them as needed. The Sanitized example below the field says Keep current folder or Reorganize from library root before you save.
+- **A folder template**: A template with folders, such as the default, reorganizes each file below its library root into the rendered folders, creating them as needed. The Example below the field says Keep current folder or Reorganize from library root before you save.
 
 **Default.** `{album_artist}/{album}/{disc_track} - {title}.mp3`: one folder per album artist and album, with the disc and track number keeping the album's order inside it.
 
@@ -279,9 +284,9 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 
 **Works with other settings.** Used only while Advanced mode is `standardized`; it stays saved under Keep current path. `{disc_track}` follows Single-disc numbering; the file name is bounded by Longest file name and Longest file name (bytes), the whole path by Full path limit. The template is bound into the Full Auto preview, so changing it invalidates a pending confirmation ID.
 
-**When to change it.** Pick the preset that matches how you browse: a flat preset such as `Artist - Title` keeps your folder layout, a folder preset files tracks by album. Use Custom template only for a combination the presets lack, and check the Sanitized example before saving.
+**When to change it.** Pick the preset that matches how you browse: a flat preset such as `Artist - Title` keeps your folder layout, a folder preset files tracks by album. Use Custom template only for a combination the ready-made patterns lack, and check the Example before saving.
 
-**What never changes.** The template shapes names only, never tag values. Each value is cleaned for Windows in the path only: characters Windows forbids become "\_", a reserved name such as CON gets a leading "\_", a leading "." is written as a one-dot leader, a missing value renders as Unknown Artist, Unknown Album, Untitled or Unknown Track, and a value too long for the path is shortened at a word break while the tag keeps it whole. Every rename still needs the exact preview, a verified backup and Undo.
+**What never changes.** The template shapes names only, never tag values. Each value is cleaned for Windows in the path only: characters Windows forbids become "\_", a reserved name such as CON gets a leading "\_", a leading "." is written as a one-dot leader, a missing value renders as Unknown Artist, Unknown Album, Untitled or Unknown Track outside \< and \>, and a value too long for the path is shortened at a word break while the tag keeps it whole. Changing the pattern moves no file by itself. Every rename still needs the exact preview, a verified backup and Undo.
 
 *Settings → Tags and names → File and folder names → Path template · exported and imported with settings profiles.*
 
@@ -302,7 +307,7 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 
 **Example.** For track 3 on a one-disc album, the same template uses 01-03 with this on and 03 with it off.
 
-**Works with other settings.** Read only with a Path template that uses `{disc_track}` and with Advanced mode standardized; it is saved even while Keep current path is selected, and the Sanitized example shows its effect. It is bound into the Full Auto preview, so changing it invalidates a pending confirmation ID. Either way, a track without a disc number renders the track number alone and one without a track number renders `Unknown Track`.
+**Works with other settings.** Read only with a Path template that uses `{disc_track}` and with Advanced mode standardized; it is saved even while Keep current path is selected, and the Example shows its effect. It is bound into the Full Auto preview, so changing it invalidates a pending confirmation ID. Either way, a track without a disc number renders the track number alone and one without a track number renders `Unknown Track`.
 
 **When to change it.** Turn it off if you prefer `03 - Title.mp3` for ordinary albums; leave it on for uniform names across single- and multi-disc albums.
 
@@ -334,6 +339,35 @@ The automatic rewrites (the genre repair, the artist-name unification, the credi
 **What never changes.** Preview lists the copies. An occupied image destination is refused. Undo sends a verified copy to recovery and keeps the source image in place.
 
 *Settings → Tags and names → File and folder names → Copy shared album images · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-move-folder-rest"></a>
+<details>
+<summary><b>Move an album's other files</b> · <code>move_folder_rest</code> · default: On</summary>
+
+**What it decides.** What happens to the files that came with an album, such as scans, logs, cue sheets and playlists, when all its songs get one new folder, and to the empty folder.
+
+**Choices and their effect**
+
+- **On**: They move along after the songs, folders such as Scans included. The empty old folder goes. In a folder that isn't clearly the album's own they stay.
+- **Off**: They stay in the old folder, and the folder stays too. Rename names them.
+
+**Default.** On. A whole album keeps what came with it.
+
+**Example.** Coastlines becomes Coastlines (1969). Its rip.log and the Scans folder are in Coastlines (1969) afterwards, and the folder Coastlines is gone.
+
+**Works with other settings.** Used by Rename, Apply, Bulk Apply and Full Auto. The preview of a Rename can choose otherwise for that one time. A folder is the album's own when its name is the album's title, with the artist in the name or as the folder above.
+
+Library and Intake folders, folders with everyday names such as Documents or Wedding, and folders with other songs never are. Files of any other kind, such as letters and videos, always stay. Songs that wait for Navidrome move without them.
+
+A playlist in the folder gets entries that fit the new place. A cue sheet or log is never changed.
+
+**When to change it.** Turn it off if you sort these files yourself.
+
+**What never changes.** The files move on the same drive and never replace another file. Links, files in use and names that are taken stay and are named. Undo makes the folder again and brings the files back. More than 1,000 files stay, and the preview says so.
+
+*Settings → Tags and names → File and folder names → Move an album's other files · exported and imported with settings profiles.*
 
 </details>
 

@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
@@ -67,6 +67,8 @@ from beatneat.application.job_progress import (
 )
 from beatneat.application.run_names import run_kind
 from beatneat.db.operation_run_repository import RunCard
+from beatneat.messages import inline_field, viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, action_icon, icon_key, set_action_icon
 from beatneat.ui.deferred_layout import (
     DeferredSteps,
@@ -76,6 +78,7 @@ from beatneat.ui.deferred_layout import (
 )
 from beatneat.ui.journal_time import short_time_text
 from beatneat.ui.theme import THEME_TOKENS
+from beatneat.ui.widget_paint import widget_painter
 
 # The lanes sit side by side from this card width, and each item is one dense row below the
 # second (the canvas's 850 px and 600 px).
@@ -94,15 +97,15 @@ NOW_STATES: Final = frozenset(
 ACTIVE_STATES: Final = frozenset({"running", "pausing", "stopping", "cancelling"})
 # 0.8.61: "stopping" and "stopped" are a Pause that ends the work and keeps it (no Stop).
 _STATE_WORDS: Final = {
-    "running": "Running",
-    "pausing": "Pausing",
-    "stopping": "Pausing",
-    "cancelling": "Cancelling",
-    "paused": "Paused",
-    "stopped": "Paused",
-    "interrupted": "Paused",
-    "failed": "Failed",
-    "queued": "Queued",
+    "running": msg.HOME_RUNNING,
+    "pausing": msg.HOME_PAUSING,
+    "stopping": msg.HOME_PAUSING,
+    "cancelling": msg.HOME_CANCELLING,
+    "paused": msg.HOME_PAUSED,
+    "stopped": msg.HOME_PAUSED,
+    "interrupted": msg.HOME_PAUSED,
+    "failed": msg.HOME_FAILED,
+    "queued": msg.HOME_QUEUED,
 }
 _STATE_TONES: Final = {
     "running": "accent",
@@ -127,20 +130,11 @@ _STATE_ICONS: Final = {
     "queued": "layers",
 }
 
-PAUSE_NOTE: Final = "Pause at the next safe point; what is done is kept for Continue."
-CANCEL_NOTE: Final = (
-    "End it at the next safe point and discard its progress, so the next Start begins fresh. "
-    "It asks first."
-)
-CONTINUE_NOTE: Final = "Go on from where it paused."
-SAFE_POINT_NOTE: Final = "Pause and Cancel wait for the next safe point; what is done stays done."
-DISMISS_NOTE: Final = (
-    "Hide this paused run from Home. The run is kept as it is: Activity still lists it, with "
-    "Continue."
-)
-
-
-# -- the facts each item shows ----------------------------------------------------------------
+PAUSE_NOTE: Final = msg.HOME_PAUSE_NOTE.text
+CANCEL_NOTE: Final = msg.HOME_CANCEL_NOTE.text
+CONTINUE_NOTE: Final = msg.HOME_CONTINUE_NOTE.text
+SAFE_POINT_NOTE: Final = msg.HOME_SAFE_NOTE.text
+DISMISS_NOTE: Final = msg.HOME_DISMISS_NOTE.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,9 +158,9 @@ class JobView:
     can_pause: bool = False
     can_cancel: bool = False
     can_continue: bool = False
-    pause_tip: str = PAUSE_NOTE
-    cancel_tip: str = CANCEL_NOTE
-    continue_tip: str = CONTINUE_NOTE
+    pause_tip: str = field(default_factory=msg.HOME_PAUSE_NOTE)
+    cancel_tip: str = field(default_factory=msg.HOME_CANCEL_NOTE)
+    continue_tip: str = field(default_factory=msg.HOME_CONTINUE_NOTE)
     # Continue… opens the job's own page (a window job); else Continue acts at once.
     continue_opens: bool = False
     # A server run waiting while the automation server is not running.
@@ -202,11 +196,13 @@ def day_words(at: datetime, now: datetime | None = None) -> str:
     today = (now or datetime.now(UTC)).astimezone()
     days = (local.date() - today.date()).days
     if days <= 0:
-        return "Tonight" if local.hour >= 18 else "Today"
+        return msg.HOME_TONIGHT() if local.hour >= 18 else msg.HOME_TODAY().capitalize()
     if days == 1 and local.hour < 6:
-        return "Tonight"
+        return msg.HOME_TONIGHT()
     if days == 1:
-        return "Tomorrow"
+        return msg.HOME_TOMORROW()
+    if viewing_draft():
+        return msg.HOME_DATE(date=local.date())
     if days < 7:
         return local.strftime("%A")
     return f"{local.strftime('%a')} {local.day} {local.strftime('%b')}"
@@ -217,14 +213,18 @@ def countdown(at: datetime, now: datetime | None = None) -> str:
 
     seconds = (at - (now or datetime.now(UTC))).total_seconds()
     if seconds < 60:
-        return "now"
+        return msg.HOME_LANE_NOW().lower()
     minutes = int(seconds // 60)
     if minutes < 60:
-        return f"in {minutes} min"
+        return msg.HOME_IN_MINUTES(minutes=minutes)
     hours, minutes = divmod(minutes, 60)
     if hours < 48:
-        return f"in {hours} h {minutes} min" if minutes else f"in {hours} h"
-    return f"in {hours // 24} days"
+        return (
+            msg.HOME_IN_HOURS_MINUTES(hours=hours, minutes=minutes)
+            if minutes
+            else msg.HOME_IN_HOURS(hours=hours)
+        )
+    return msg.HOME_IN_DAYS(days=hours // 24)
 
 
 def ago(at: datetime, now: datetime | None = None) -> str:
@@ -232,13 +232,15 @@ def ago(at: datetime, now: datetime | None = None) -> str:
 
     seconds = max(0, int(((now or datetime.now(UTC)) - at).total_seconds()))
     if seconds < 60:
-        return f"{seconds} s ago"
+        return msg.HOME_SECONDS_AGO(seconds=seconds)
     if seconds < 3600:
-        return f"{seconds // 60} min ago"
+        return msg.HOME_MINUTES_AGO(count=seconds // 60)
     if seconds < 86400:
-        return f"{seconds // 3600} h ago"
+        return msg.HOME_HOURS_AGO(count=seconds // 3600)
     days = seconds // 86400
-    return f"{days} day{'s' if days != 1 else ''} ago"
+    if not viewing_draft():
+        return f"{days} day{'s' if days != 1 else ''} ago"
+    return msg.HOME_DAYS_AGO(n=days)
 
 
 def _stamp(value: str | None) -> datetime | None:
@@ -259,9 +261,45 @@ def eta_words(seconds: float | None, now: datetime | None = None) -> str:
     current = (now or datetime.now(UTC)).astimezone()
     finish = current + timedelta(seconds=max(0.0, seconds))
     when = clock_text(finish)
+    if viewing_draft():
+        if finish.date() != current.date():
+            when = f"{msg.HOME_DATE(date=finish.date())} {when}"
+        hours, minutes = divmod(round(seconds / 60), 60)
+        if seconds < 60:
+            duration = msg.HOME_MINUTE_LEFT()
+        elif not hours:
+            duration = msg.HOME_MINUTES_LEFT(minutes=minutes)
+        elif not minutes:
+            duration = msg.HOME_HOURS_LEFT(hours=hours)
+        else:
+            duration = msg.HOME_BOTH_LEFT(hours=hours, minutes=minutes)
+        return msg.HOME_FINISH(duration=duration, when=when)
     if finish.date() != current.date():
         when = f"{finish.strftime('%a')} {when}"
     return f"{duration_left_text(seconds)} · done around {when}"
+
+
+def _unit(unit: str) -> str:
+    names = {
+        "files": msg.HOME_FILES,
+        "items": msg.HOME_ITEMS,
+        "tracks": msg.HOME_TRACKS,
+        "changes": msg.HOME_CHANGES,
+    }
+    return inline_field(names[unit]()) if viewing_draft() and unit in names else unit
+
+
+def _progress(done: int, total: int | None, unit: str) -> str:
+    if not viewing_draft():
+        return progress_text(done, total, unit)
+    if total is None:
+        return msg.HOME_COUNTING(done=max(0, done), unit=_unit(unit))
+    return msg.HOME_PROGRESS(
+        done=max(0, done),
+        total=max(0, total),
+        unit=_unit(unit),
+        percent=percent_of(done, total) or 0,
+    )
 
 
 def count_line(view: JobView, now: datetime | None = None) -> str:
@@ -272,17 +310,20 @@ def count_line(view: JobView, now: datetime | None = None) -> str:
 
     parts: list[str] = []
     if view.state == "queued" and not view.done and view.total is not None:
-        parts.append(f"{view.total:,} {view.unit}")
+        parts.append(f"{msg.HOME_NUMBER(value=view.total)} {_unit(view.unit)}")
     elif view.done is not None and view.total is not None:
-        parts.append(progress_text(view.done, view.total, view.unit))
+        parts.append(_progress(view.done, view.total, view.unit))
         if view.state not in ACTIVE_STATES and view.state != "queued":
-            parts.append(f"{max(0, view.total - view.done):,} left")
+            parts.append(msg.HOME_REMAINING(left=max(0, view.total - view.done)))
     elif view.done is not None and view.state in ACTIVE_STATES:
-        parts.append(progress_text(view.done, None, view.unit))
+        parts.append(_progress(view.done, None, view.unit))
     elif view.total is not None and view.state == "queued":
-        parts.append(f"{view.total:,} {view.unit}")
+        parts.append(f"{msg.HOME_NUMBER(value=view.total)} {_unit(view.unit)}")
     if view.state == "running" and view.total is not None and (view.done or 0) < view.total:
-        parts.append(eta_words(view.eta_seconds, now) or ESTIMATING_TEXT)
+        parts.append(
+            eta_words(view.eta_seconds, now)
+            or (msg.HOME_ESTIMATING() if viewing_draft() else ESTIMATING_TEXT)
+        )
     return " · ".join(parts)
 
 
@@ -293,14 +334,20 @@ def step_line(view: JobView) -> str:
     if view.steps is not None:
         done, total = view.steps
         page = min(total, done + 1) if view.state in ACTIVE_STATES else min(total, max(1, done))
-        parts.append(f"page {page} of {total}")
+        parts.append(msg.HOME_PAGE(number=page, total=total))
     return " · ".join(parts)
 
 
 def _lower_day(words: str) -> str:
     """ "today", "tonight", "tomorrow" inside a sentence; a weekday or date keeps its capital."""
 
-    return words.lower() if words in {"Today", "Tonight", "Tomorrow"} else words
+    return (
+        words
+        if viewing_draft()
+        else words.lower()
+        if words in {"Today", "Tonight", "Tomorrow"}
+        else words
+    )
 
 
 def _looks_like_path(text: str) -> bool:
@@ -332,34 +379,29 @@ def server_view(
         # waits ("Paused by you; Continue to let the nightly window carry on").
         detail = card.note
     waits = on_server and not server_up and status in {"queued", "running"}
-    pause_tip = PAUSE_NOTE
+    pause_tip = msg.HOME_PAUSE_NOTE()
     if state in {"paused", "stopped", "interrupted"}:
-        pause_tip = "Already paused."
+        pause_tip = msg.HOME_ALREADY_PAUSED()
     elif state in {"pausing", "stopping"}:
-        pause_tip = "Waiting for the next safe point."
+        pause_tip = msg.HOME_WAITING_SAFE()
     elif not card.can_pause:
-        pause_tip = "This job can't hold part-way: it runs to its end."
-    cancel_tip = (
-        "Take it out of the queue; nothing has run yet." if status == "queued" else CANCEL_NOTE
-    )
+        pause_tip = msg.HOME_CANNOT_PAUSE()
+    cancel_tip = msg.HOME_REMOVE_QUEUE() if status == "queued" else msg.HOME_CANCEL_NOTE()
     if status == "interrupted":
-        cancel_tip = (
-            "It paused when the program running it closed. Cancel discards its progress, so the "
-            "next Start begins fresh."
-        )
+        cancel_tip = msg.HOME_CANCEL_INTERRUPTED()
     elif state == "cancelling":
-        cancel_tip = "Cancelling at the next safe point."
+        cancel_tip = msg.HOME_CANCEL_SAFE()
     elif not card.can_cancel and status == "running":
-        cancel_tip = "This job can't be cancelled part-way: it runs to its end."
+        cancel_tip = msg.HOME_CANNOT_CANCEL()
     if card.writes or kind.writes:
-        cancel_tip += " Files already written stay written, with their Undo."
-    continue_tip = CONTINUE_NOTE
+        cancel_tip += " " + msg.HOME_WRITTEN_STAY()
+    continue_tip = msg.HOME_CONTINUE_NOTE()
     if card.continue_needs_preview:
-        continue_tip = "Continue needs a new confirmation of what is left: open it in Activity."
+        continue_tip = msg.HOME_CONTINUE_CONFIRM()
     elif status == "queued":
-        continue_tip = "It hasn't started."
+        continue_tip = msg.HOME_NOT_STARTED()
     elif state in ACTIVE_STATES:
-        continue_tip = "Goes on after a Pause."
+        continue_tip = msg.HOME_RESUME_AFTER()
     return JobView(
         key=f"run:{card.run_id}",
         name=card.name or kind.name,
@@ -469,7 +511,7 @@ def local_view(job: Any, *, operation: str = "", now: datetime | None = None) ->
         can_pause=job.can_pause(),
         can_cancel=job.can_cancel(),
         can_continue=job.can_continue(),
-        pause_tip="Already paused." if state == "paused" else controls.pause_tooltip(),
+        pause_tip=msg.HOME_ALREADY_PAUSED() if state == "paused" else controls.pause_tooltip(),
         cancel_tip=controls.cancel_tooltip(),
         continue_tip=continue_tip,
         continue_opens=True,
@@ -490,9 +532,9 @@ def other_view(key: str, label: str, detail: str, done: int | None, total: int |
         total=total if total else None,
         detail=words,
         current=current,
-        pause_tip="Pause this job on its own page.",
-        cancel_tip="Cancel this job on its own page.",
-        continue_tip="Goes on after a Pause.",
+        pause_tip=msg.HOME_PAUSE_OWN(),
+        cancel_tip=msg.HOME_CANCEL_OWN(),
+        continue_tip=msg.HOME_RESUME_AFTER(),
     )
 
 
@@ -788,9 +830,8 @@ class IconLabel(QLabel):
             side,
             side,
         )
-        painter = QPainter(self)
-        paint_icon(painter, self._icon, box, self.palette().color(self.foregroundRole()))
-        painter.end()
+        with widget_painter(self) as painter:
+            paint_icon(painter, self._icon, box, self.palette().color(self.foregroundRole()))
 
 
 class Tile(QLabel):
@@ -818,9 +859,8 @@ class Tile(QLabel):
         super().paintEvent(event)
         side = self.width() * 0.56
         box = QRectF((self.width() - side) / 2, (self.height() - side) / 2, side, side)
-        painter = QPainter(self)
-        paint_icon(painter, self._icon, box, self.palette().color(self.foregroundRole()))
-        painter.end()
+        with widget_painter(self) as painter:
+            paint_icon(painter, self._icon, box, self.palette().color(self.foregroundRole()))
 
 
 class RunBar(QProgressBar):
@@ -852,32 +892,33 @@ class RunBar(QProgressBar):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         tokens = _tokens(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        rect = QRectF(self.rect())
-        radius = rect.height() / 2
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(tokens["sunk"]))
-        painter.drawRoundedRect(rect, radius, radius)
-        busy = self.maximum() == 0
-        fraction = 0.35 if busy else (self.value() - self.minimum()) / 1000
-        filled = QRectF(rect.left(), rect.top(), rect.width() * max(0.0, fraction), rect.height())
-        if filled.width() > 0:
-            if self._paused:
-                brush = QBrush(QColor(tokens["line_strong"]), Qt.BrushStyle.BDiagPattern)
-                painter.setBrush(QColor(tokens["line"]))
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            rect = QRectF(self.rect())
+            radius = rect.height() / 2
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(tokens["sunk"]))
+            painter.drawRoundedRect(rect, radius, radius)
+            busy = self.maximum() == 0
+            fraction = 0.35 if busy else (self.value() - self.minimum()) / 1000
+            filled = QRectF(
+                rect.left(), rect.top(), rect.width() * max(0.0, fraction), rect.height()
+            )
+            if filled.width() > 0:
+                if self._paused:
+                    brush = QBrush(QColor(tokens["line_strong"]), Qt.BrushStyle.BDiagPattern)
+                    painter.setBrush(QColor(tokens["line"]))
+                    painter.drawRoundedRect(filled, radius, radius)
+                    painter.setBrush(brush)
+                else:
+                    painter.setBrush(QColor(tokens["accent"]))
                 painter.drawRoundedRect(filled, radius, radius)
-                painter.setBrush(brush)
-            else:
-                painter.setBrush(QColor(tokens["accent"]))
-            painter.drawRoundedRect(filled, radius, radius)
-        if 1 < self._steps <= 60:
-            painter.setBrush(QColor(tokens["surface"]))
-            gap = 2.0
-            for index in range(1, self._steps):
-                x = rect.left() + rect.width() * index / self._steps
-                painter.drawRect(QRectF(x - gap / 2, rect.top(), gap, rect.height()))
-        painter.end()
+            if 1 < self._steps <= 60:
+                painter.setBrush(QColor(tokens["surface"]))
+                gap = 2.0
+                for index in range(1, self._steps):
+                    x = rect.left() + rect.width() * index / self._steps
+                    painter.drawRect(QRectF(x - gap / 2, rect.top(), gap, rect.height()))
 
 
 class IconButton(QPushButton):
@@ -906,12 +947,11 @@ class IconButton(QPushButton):
     def paintEvent(self, event: QPaintEvent) -> None:
         text = self.text()
         super().paintEvent(event)
-        painter = QPainter(self)
-        colour = self.palette().color(self.foregroundRole())
-        left = 6 if text else (self.width() - self._side) / 2
-        box = QRectF(left, (self.height() - self._side) / 2, self._side, self._side)
-        paint_icon(painter, self._icon, box, colour)
-        painter.end()
+        with widget_painter(self) as painter:
+            colour = self.palette().color(self.foregroundRole())
+            left = 6 if text else (self.width() - self._side) / 2
+            box = QRectF(left, (self.height() - self._side) / 2, self._side, self._side)
+            paint_icon(painter, self._icon, box, colour)
 
 
 def _control_button(
@@ -983,7 +1023,7 @@ class JobCard(QFrame):
         chips.setSpacing(6)
         self.where_chip = IconLabel("", "server", name="homeRunChip", tone="where", shrinks=True)
         self.writes_chip = IconLabel(
-            "Changes files", "edit", name="homeRunChip", tone="write", shrinks=True
+            msg.HOME_CHANGES_FILES(), "edit", name="homeRunChip", tone="write", shrinks=True
         )
         chips.addWidget(self.where_chip)
         chips.addWidget(self.writes_chip)
@@ -993,8 +1033,8 @@ class JobCard(QFrame):
         chips.setContentsMargins(0, 0, 0, 0)
         words.addWidget(self.chips)
         top.addLayout(words, 1)
-        self.open_link = _link("Open in Activity", "homeRunOpenButton", self._open)
-        self.open_link.setToolTip("Open Activity at this run: its items and its journal.")
+        self.open_link = _link(msg.HOME_RUN_ACTIVITY(), "homeRunOpenButton", self._open)
+        self.open_link.setToolTip(msg.HOME_RUN_TIP())
         top.addWidget(self.open_link, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(top)
 
@@ -1021,14 +1061,14 @@ class JobCard(QFrame):
         controls.setSpacing(0)
         prefix = f"homeJob{_object_key(view.key)}"
         self.pause_button = _control_button(
-            "Pause",
+            msg.HOME_PAUSE(),
             "pause",
             "first",
             lambda: self.action.emit(self.view.key, "pause"),
             f"{prefix}PauseButton",
         )
         self.continue_button = _control_button(
-            "Continue",
+            msg.HOME_CONTINUE(),
             "play",
             "middle",
             lambda: self.action.emit(self.view.key, "continue"),
@@ -1036,7 +1076,7 @@ class JobCard(QFrame):
         )
         # 0.8.61: Cancel (it asks first) instead of Stop; Stop's keep-the-work is Pause's now.
         self.cancel_button = _control_button(
-            "Cancel…",
+            msg.HOME_CANCEL(),
             "stop",
             "last",
             lambda: self.action.emit(self.view.key, "cancel"),
@@ -1046,9 +1086,11 @@ class JobCard(QFrame):
             controls.addWidget(button)
         # 0.8.59: a paused run that can't be cancelled can leave Home (the run is kept).
         self.dismiss_button = _link(
-            "Dismiss", f"{prefix}DismissButton", lambda: self.action.emit(self.view.key, "dismiss")
+            msg.HOME_DISMISS(),
+            f"{prefix}DismissButton",
+            lambda: self.action.emit(self.view.key, "dismiss"),
         )
-        self.dismiss_button.setToolTip(DISMISS_NOTE)
+        self.dismiss_button.setToolTip(msg.HOME_DISMISS_NOTE())
         controls.addSpacing(8)
         controls.addWidget(self.dismiss_button)
         controls.addSpacing(10)
@@ -1056,8 +1098,8 @@ class JobCard(QFrame):
         self.note_label = ElidedLabel("homeRunNote", style="caption")
         self.note_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         controls.addWidget(self.note_label)
-        self.row_link = _link("Open in Activity", "homeRunRowOpenButton", self._open)
-        self.row_link.setToolTip("Open Activity at this run: its items and its journal.")
+        self.row_link = _link(msg.HOME_RUN_ACTIVITY(), "homeRunRowOpenButton", self._open)
+        self.row_link.setToolTip(msg.HOME_RUN_TIP())
         controls.addWidget(self.row_link)
         body.addLayout(controls)
         self.error_label = _label("", "homeRunError", style="caption")
@@ -1101,19 +1143,19 @@ class JobCard(QFrame):
         self.tile.setFixedSize(*(28, 28) if lane == "next" or dense else (32, 32))
         self.name_label.set_full_text(view.name)
         self.state_badge.set_word(
-            _STATE_WORDS.get(view.state, view.state.title()),
+            _STATE_WORDS[view.state]() if view.state in _STATE_WORDS else view.state.title(),
             _STATE_ICONS.get(view.state, "sync"),
             _STATE_TONES.get(view.state, "neutral"),
         )
         self.state_badge.set_compact(False)
         where = (
-            "Waits for the server"
+            msg.HOME_WAIT_SERVER()
             if view.waits_for_server
-            else "Running on the automation server"
+            else msg.HOME_RUNNING_SERVER()
             if view.where == "server" and view.state in ACTIVE_STATES
-            else "Automation server"
+            else msg.HOME_AUTOMATION_SERVER()
             if view.where == "server"
-            else "This computer"
+            else msg.HOME_COMPUTER()
         )
         self.where_chip.set_word(where, "server" if view.where == "server" else "computer", "where")
         self.where_chip.set_compact(dense)
@@ -1133,31 +1175,35 @@ class JobCard(QFrame):
             paused=view.state not in ACTIVE_STATES,
             steps=0 if view.steps is None else view.steps[1],
         )
-        self.bar.setAccessibleName(f"{view.name} progress")
+        self.bar.setAccessibleName(msg.HOME_FILE_PROGRESS(name=view.name))
         self.bar.setAccessibleDescription(
-            f"{percent} percent" if percent is not None else "Counting the scope"
+            msg.HOME_PERCENT_SPOKEN(percent=percent)
+            if percent is not None
+            else msg.HOME_COUNTING_SCOPE()
         )
-        self.percent_label.setText("" if percent is None else f"{percent}%")
+        self.percent_label.setText("" if percent is None else msg.HOME_PERCENT(value=percent))
         self.percent_label.setVisible(show_bar and percent is not None)
         count = count_line(view, now)
         if lane == "next":
             pieces = [count] if count else []
             if view.state == "queued" and view.after:
-                pieces.append(f"starts after {view.after}")
+                pieces.append(msg.HOME_STARTS_AFTER(job=view.after))
             pieces.append("server" if view.where == "server" else "this computer")
             if view.waits_for_server:
                 pieces.append("waits for the server")
             count = " · ".join(pieces)
         elif view.state == "interrupted":
-            count = " · ".join(p for p in (count, "paused when its program closed") if p)
+            count = " · ".join(p for p in (count, msg.HOME_PAUSED_CLOSED()) if p)
         elif view.state in {"paused", "stopped"} and view.since is not None:
-            count = " · ".join(p for p in (count, f"paused {clock_text(view.since)}") if p)
+            count = " · ".join(
+                p for p in (count, msg.HOME_PAUSED_AT(when=clock_text(view.since))) if p
+            )
         self.count_label.set_full_text(count)
         self.count_label.setVisible(bool(count))
         self.current_label.set_full_text(view.current)
         self.current_label.setVisible(bool(view.current) and not dense and lane == "now")
         self.current_label.setAccessibleName(
-            f"Current file: {view.current}" if view.current else ""
+            msg.HOME_CURRENT_FILE(file=view.current) if view.current else ""
         )
         self._update_controls(view, dense=dense, lane=lane)
         self.setAccessibleName(
@@ -1165,10 +1211,10 @@ class JobCard(QFrame):
                 part
                 for part in (
                     view.name,
-                    _STATE_WORDS.get(view.state, view.state),
+                    _STATE_WORDS[view.state]() if view.state in _STATE_WORDS else view.state,
                     where,
-                    "changes files" if view.writes else "",
-                    f"{percent} percent" if percent is not None else "",
+                    msg.HOME_CHANGES_FILES().lower() if view.writes else "",
+                    msg.HOME_PERCENT_SPOKEN(percent=percent) if percent is not None else "",
                     count,
                 )
                 if part
@@ -1177,11 +1223,11 @@ class JobCard(QFrame):
 
     def _update_controls(self, view: JobView, *, dense: bool, lane: str) -> None:
         small = dense or lane == "next"
-        continue_word = "Continue…" if view.continue_opens else "Continue"
+        continue_word = msg.HOME_CONTINUE_OPEN() if view.continue_opens else msg.HOME_CONTINUE()
         for button, word, enabled, tip in (
-            (self.pause_button, "Pause", view.can_pause, view.pause_tip),
+            (self.pause_button, msg.HOME_PAUSE(), view.can_pause, view.pause_tip),
             (self.continue_button, continue_word, view.can_continue, view.continue_tip),
-            (self.cancel_button, "Cancel…", view.can_cancel, view.cancel_tip),
+            (self.cancel_button, msg.HOME_CANCEL(), view.can_cancel, view.cancel_tip),
         ):
             # Icon-only where space is short or the control can't act now; the word stays in
             # the tooltip and the accessible name.
@@ -1199,16 +1245,14 @@ class JobCard(QFrame):
             self.continue_button.style().unpolish(self.continue_button)
             self.continue_button.style().polish(self.continue_button)
         note = ""
-        if lane == "now" and not dense:
-            if view.state in ACTIVE_STATES and (view.can_pause or view.can_cancel):
-                note = "Waits for a safe point"
-            elif view.state in ACTIVE_STATES and not (view.can_pause or view.can_cancel):
-                note = "Runs to its end"
+        show_note = lane == "now" and not dense and view.state in ACTIVE_STATES
+        if show_note:
+            note = msg.HOME_SAFE_POINT() if view.can_pause or view.can_cancel else msg.HOME_TO_END()
         self.note_label.set_full_text(note)
-        self.note_label.setToolTip(SAFE_POINT_NOTE if note else "")
-        self.note_label.setVisible(bool(note))
+        self.note_label.setToolTip(msg.HOME_SAFE_NOTE() if show_note else "")
+        self.note_label.setVisible(show_note)
         self.dismiss_button.setVisible(view.can_dismiss)
-        self.dismiss_button.setAccessibleName(f"Dismiss from Home: {view.name}")
+        self.dismiss_button.setAccessibleName(msg.HOME_DISMISS_NAME(name=view.name))
 
 
 # -- the lanes ----------------------------------------------------------------------------------
@@ -1249,8 +1293,8 @@ class Lane(QFrame):
         layout.addLayout(self.foot)
 
     def set_count(self, count: int) -> None:
-        self.count.setText(f"{count:,}")
-        self.count.setAccessibleName(f"{count:,} in {self.accessibleName()}")
+        self.count.setText(msg.HOME_NUMBER(value=count))
+        self.count.setAccessibleName(msg.HOME_LANE_COUNT(count=count, name=self.accessibleName()))
 
     def set_divider(self, divider: str) -> None:
         if self.property("divider") != divider:
@@ -1272,6 +1316,42 @@ def _clear(layout: QVBoxLayout, keep: Sequence[QWidget] = ()) -> None:
             widget.deleteLater()
         elif widget is not None:
             widget.hide()
+
+
+_SCHEDULE_LABELS = {
+    item.text: item
+    for item in (
+        msg.HOME_MANIFEST,
+        msg.HOME_INTAKE_CHECK,
+        msg.HOME_APPLICATION_CHECK,
+        msg.HOME_SQLITE_CHECK,
+        msg.HOME_DEEP_CHECK,
+        msg.HOME_ACCURACY_CHECK,
+        msg.HOME_MOOD_KEY,
+        msg.HOME_TEMPO_KEY,
+        msg.HOME_MOOD,
+        msg.HOME_DAILY,
+        msg.HOME_WEEKLY_CADENCE,
+        msg.HOME_HOURLY,
+        msg.HOME_HASHES,
+        msg.HOME_READS_ONLY,
+    )
+}
+
+
+def _schedule_text(source: str) -> str:
+    item = _SCHEDULE_LABELS.get(source)
+    return item() if item is not None else source
+
+
+def _where_label(where: str) -> str:
+    if not viewing_draft():
+        return where
+    return {
+        "server": msg.HOME_SERVER,
+        "this computer": msg.HOME_COMPUTER,
+        "waits for the server": msg.HOME_WAIT_SERVER,
+    }[where]()
 
 
 class ScheduleRow(QFrame):
@@ -1309,10 +1389,21 @@ class ScheduleRow(QFrame):
         words = QVBoxLayout()
         words.setSpacing(1)
         name = ElidedLabel("homeScheduleName")
-        name.set_full_text(check.label)
+        label = _schedule_text(check.label)
+        name.set_full_text(label)
         words.addWidget(name)
         detail = ElidedLabel("homeScheduleDetail", style="caption")
-        detail.set_full_text(" · ".join(p for p in (check.cadence, check.note, where) if p))
+        detail.set_full_text(
+            " · ".join(
+                p
+                for p in (
+                    _schedule_text(check.cadence),
+                    _schedule_text(check.note),
+                    _where_label(where),
+                )
+                if p
+            )
+        )
         words.addWidget(detail)
         layout.addLayout(words, 1)
         when = QVBoxLayout()
@@ -1325,13 +1416,17 @@ class ScheduleRow(QFrame):
         when.addWidget(self.day_label)
         layout.addLayout(when)
         settings = IconButton("sliders", name="homeScheduleSettingsButton")
-        settings.setToolTip(f"Schedule settings for {check.label}")
-        settings.setAccessibleName(f"Schedule settings for {check.label}")
+        settings.setToolTip(msg.HOME_SCHEDULE_FOR(name=label))
+        settings.setAccessibleName(msg.HOME_SCHEDULE_FOR(name=label))
         settings.clicked.connect(lambda _checked=False: on_settings(check.destination))
         layout.addWidget(settings)
         self.setAccessibleName(
-            f"{check.label}, {day_words(check.at, now)} at {clock_text(check.at)}. "
-            f"{detail.full_text()}"
+            msg.HOME_SCHEDULE_NAME(
+                name=label,
+                day=day_words(check.at, now),
+                time=clock_text(check.at),
+                detail=detail.full_text(),
+            )
         )
 
 
@@ -1351,7 +1446,7 @@ class RunningPanel(QFrame):
         self._job_frames = DeferredSteps(self)
         self._runtime_frames = DeferredSteps(self)
         self.setObjectName("homeRunningJobs")
-        self.setAccessibleName("Running and next")
+        self.setAccessibleName(msg.HOME_JOBS())
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -1360,7 +1455,7 @@ class RunningPanel(QFrame):
         head = QHBoxLayout(self.header)
         head.setContentsMargins(20, 14, 16, 12)
         head.setSpacing(8)
-        heading = QLabel("Running and next")
+        heading = QLabel(msg.HOME_JOBS())
         heading.setObjectName("homePanelHeading")
         head.addWidget(heading)
         self.badges: dict[str, IconLabel] = {}
@@ -1378,13 +1473,13 @@ class RunningPanel(QFrame):
         self.server_label = ElidedLabel("homeRunServer", style="caption")
         self.server_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         head.addWidget(self.server_label, 2)
-        self.activity_button = QPushButton("Activity")
+        self.activity_button = QPushButton(msg.HOME_ACTIVITY())
         self.activity_button.setObjectName("homeRunActivityButton")
         self.activity_button.setProperty("kind", "quiet")
         self.activity_button.setProperty("actionIcon", "history")
         set_action_icon(self.activity_button, "history", size=16)
-        self.activity_button.setToolTip("Open Activity's recent jobs: every run, with its items.")
-        self.activity_button.setAccessibleName("Open Activity: recent jobs")
+        self.activity_button.setToolTip(msg.HOME_OPEN_JOBS())
+        self.activity_button.setAccessibleName(msg.HOME_RECENT_JOBS())
         self.activity_button.clicked.connect(lambda: self.destination_requested.emit("server_runs"))
         head.addWidget(self.activity_button)
         outer.addWidget(self.header)
@@ -1396,13 +1491,15 @@ class RunningPanel(QFrame):
         self.grid = QGridLayout(self.lanes_box)
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setSpacing(0)
-        self.now_lane = Lane("now", "Now", "sync")
-        self.next_lane = Lane("next", "Next", "arrow")
-        self.later_lane = Lane("later", "Later", "clock")
-        self.schedules_link = IconButton("sliders", "Schedules", name="homeRunSchedulesButton")
+        self.now_lane = Lane("now", msg.HOME_LANE_NOW(), "sync")
+        self.next_lane = Lane("next", msg.HOME_LANE_NEXT(), "arrow")
+        self.later_lane = Lane("later", msg.HOME_LATER(), "clock")
+        self.schedules_link = IconButton(
+            "sliders", msg.HOME_SCHEDULES(), name="homeRunSchedulesButton"
+        )
         self.schedules_link.clicked.connect(self._schedules)
-        self.schedules_link.setToolTip("Open the schedule settings.")
-        self.schedules_link.setAccessibleName("Open the schedule settings")
+        self.schedules_link.setToolTip(msg.HOME_SCHEDULES_OPEN() + ".")
+        self.schedules_link.setAccessibleName(msg.HOME_SCHEDULES_OPEN())
         self.later_lane.head.addWidget(self.schedules_link)
         outer.addWidget(self.lanes_box)
 
@@ -1414,12 +1511,12 @@ class RunningPanel(QFrame):
         calm.addWidget(Tile("done", side=40, tone="ok"))
         calm_words = QVBoxLayout()
         calm_words.setSpacing(2)
-        self.calm_title = _label("Nothing is running", "homeRunCalmTitle")
+        self.calm_title = _label(msg.HOME_NO_JOBS(), "homeRunCalmTitle")
         calm_words.addWidget(self.calm_title)
         self.calm_detail = ElidedLabel("homeRunCalmDetail", style="caption")
         calm_words.addWidget(self.calm_detail)
         calm.addLayout(calm_words, 1)
-        self.calm.setAccessibleName("Nothing is running")
+        self.calm.setAccessibleName(msg.HOME_NO_JOBS())
         self.soon = _plain(QWidget(), "homeRunSoon")
         soon = QHBoxLayout(self.soon)
         soon.setContentsMargins(14, 0, 2, 0)
@@ -1439,7 +1536,7 @@ class RunningPanel(QFrame):
         step = QVBoxLayout(self.step_card)
         step.setContentsMargins(14, 12, 14, 12)
         step.setSpacing(6)
-        self.step_caption = _label("NEXT BEST STEP", "homeRunStepCaption", style="label")
+        self.step_caption = _label(msg.HOME_STEP_CAPTION(), "homeRunStepCaption", style="label")
         step.addWidget(self.step_caption)
         step_row = QHBoxLayout()
         step_row.setSpacing(10)
@@ -1451,7 +1548,7 @@ class RunningPanel(QFrame):
         title_row.setSpacing(6)
         self.step_title = ElidedLabel("homeRunStepTitle")
         title_row.addWidget(self.step_title)
-        self.step_badge = IconLabel("Ready", "arrow", tone="accent")
+        self.step_badge = IconLabel(msg.HOME_WRITE_READY(), "arrow", tone="accent")
         title_row.addWidget(self.step_badge)
         title_row.addStretch(1)
         step_words.addLayout(title_row)
@@ -1476,9 +1573,9 @@ class RunningPanel(QFrame):
         )
         empty_words = QVBoxLayout()
         empty_words.setSpacing(1)
-        empty_words.addWidget(_label("Nothing queued", "homeRunEmptyTitle"))
+        empty_words.addWidget(_label(msg.HOME_EMPTY_QUEUE(), "homeRunEmptyTitle"))
         empty_note = _label(
-            "Work the assistant or a schedule queues on the automation server lines up here.",
+            msg.HOME_EMPTY_QUEUE_NOTE(),
             "homeRunEmptyDetail",
             style="caption",
         )
@@ -1492,7 +1589,7 @@ class RunningPanel(QFrame):
         done_head.setContentsMargins(0, 0, 0, 0)
         done_head.setSpacing(6)
         done_head.addWidget(IconLabel("", "check", name="homeRunLaneIcon"))
-        done_head.addWidget(_label("DONE TODAY", "homeRunLaneTitle", style="label"))
+        done_head.addWidget(_label(msg.HOME_DONE_TODAY(), "homeRunLaneTitle", style="label"))
         self.done_count = _label("0", "homeRunLaneCount")
         done_head.addWidget(self.done_count)
         done_head.addStretch(1)
@@ -1670,36 +1767,40 @@ class RunningPanel(QFrame):
             "paused": sum(view.state in {"paused", "stopped", "interrupted"} for view in views),
             "queued": sum(view.state == "queued" for view in views),
         }
-        words = {"running": "running", "paused": "paused", "queued": "queued"}
+        words = {key: _STATE_WORDS[key]().lower() for key in counts}
         for key, count in counts.items():
             badge = self.badges[key]
-            badge.compact_text = f"{count:,}"
-            badge.set_word(f"{count:,} {words[key]}", badge._icon, badge.property("tone") or "")
+            badge.compact_text = msg.HOME_NUMBER(value=count)
+            badge.set_word(
+                f"{msg.HOME_NUMBER(value=count)} {words[key]}",
+                badge._icon,
+                badge.property("tone") or "",
+            )
             badge.setVisible(count > 0)
         idle = self.badges["idle"]
-        idle.set_word("Nothing running", "check", "ok")
+        idle.set_word(msg.HOME_NOTHING_RUNNING(), "check", "ok")
         idle.setVisible(not any(counts.values()) and self._runtime_read)
         runtime = self._runtime
         if runtime is None:
-            text = "Reading the automation server…"
+            text = msg.HOME_READING_SERVER()
         else:
-            checked = f"checked {ago(runtime.checked_at, now)}"
+            checked = msg.HOME_CHECKED(age=ago(runtime.checked_at, now))
             if runtime.writer == API_SERVER:
-                parts = ["Automation server connected"]
+                parts = [msg.HOME_CONNECTED()]
                 if runtime.server_version:
                     parts.append(f"v{runtime.server_version}")
                 if not runtime.runs:
-                    parts.append("idle")
+                    parts.append(msg.HOME_IDLE())
                 parts.append(checked)
             else:
-                parts = ["Automation server not running", checked]
+                parts = [msg.HOME_SERVER_INACTIVE(), checked]
             text = " · ".join(parts)
         self.server_label.set_full_text(text)
         self.server_label.setVisible(not self._dense or runtime is None)
         if self._dense:
             self.activity_button.setText("")
-        elif self.activity_button.text() != "Activity":
-            self.activity_button.setText("Activity")
+        else:
+            self.activity_button.setText(msg.HOME_ACTIVITY())
 
     def _render_runtime(self, now: datetime | None = None) -> None:
         steps = self._runtime_steps(now)
@@ -1738,11 +1839,11 @@ class RunningPanel(QFrame):
                 _clear(self.later_lane.foot, keep=(self.later_more,))
                 if runtime is None:
                     placeholder = _label(
-                        "Reading the schedules…", "homeRunReading", style="caption"
+                        msg.HOME_READING_SCHEDULE(), "homeRunReading", style="caption"
                     )
                     self.later_lane.items.addWidget(placeholder)
                 elif not scheduled:
-                    none = _label("No checks are scheduled.", "homeRunReading", style="caption")
+                    none = _label(msg.HOME_NONE_SCHEDULED(), "homeRunReading", style="caption")
                     none.setWordWrap(True)
                     self.later_lane.items.addWidget(none)
                 if shown:
@@ -1758,13 +1859,17 @@ class RunningPanel(QFrame):
         if rest and not self._later_open:
             first = rest[0]
             self.later_more.setText(
-                f"{len(rest)} more: {first.label} {_lower_day(day_words(first.at, moment))} "
-                f"{clock_text(first.at)} ▾"
+                msg.HOME_MORE_JOBS(
+                    n=len(rest),
+                    name=_schedule_text(first.label),
+                    day=_lower_day(day_words(first.at, moment)),
+                    time=clock_text(first.at),
+                )
             )
-            self.later_more.setAccessibleName(f"Show {len(rest)} more scheduled checks")
+            self.later_more.setAccessibleName(msg.HOME_MORE_SCHEDULED(n=len(rest)))
         elif self._later_open and len(scheduled) > rows:
-            self.later_more.setText("Show fewer ▴")
-            self.later_more.setAccessibleName("Show fewer scheduled checks")
+            self.later_more.setText(msg.HOME_FEWER() + " ▴")
+            self.later_more.setAccessibleName(msg.HOME_FEWER_SCHEDULED())
         if len(scheduled) > rows:
             self.later_lane.foot.addWidget(self.later_more)
             self.later_more.show()
@@ -1788,7 +1893,7 @@ class RunningPanel(QFrame):
         if not done:
             self.done_title.hide()
             return
-        self.done_count.setText(f"{len(done):,}")
+        self.done_count.setText(msg.HOME_NUMBER(value=len(done)))
         foot.addWidget(self.done_title)
         self.done_title.show()
         for card in done:
@@ -1801,12 +1906,20 @@ class RunningPanel(QFrame):
             layout.addWidget(_label(clock_text(finished), "homeRunDoneTime", style="caption"))
             name = card.name or run_kind(card.operation).done_title
             layout.addWidget(_label(name, "homeRunDoneName"))
-            where = "server" if card.transport in SERVER_TRANSPORTS else "this computer"
-            amount = f"{card.total:,} {card.unit}" if card.total is not None and card.unit else ""
+            where = _where_label(
+                "server" if card.transport in SERVER_TRANSPORTS else "this computer"
+            )
+            amount = (
+                f"{msg.HOME_NUMBER(value=card.total)} {_unit(card.unit)}"
+                if card.total is not None and card.unit
+                else ""
+            )
             detail = ElidedLabel("homeRunDoneDetail", style="caption")
             detail.set_full_text("· " + " · ".join(p for p in (amount, where) if p))
             layout.addWidget(detail, 1)
-            row.setAccessibleName(f"Done at {clock_text(finished)}: {name}. {amount} {where}")
+            row.setAccessibleName(
+                msg.HOME_DONE_AT(time=clock_text(finished), name=name, amount=amount, where=where)
+            )
             foot.addWidget(row)
             row.show()
             yield
@@ -1976,27 +2089,30 @@ class RunningPanel(QFrame):
         if not now_views:
             if not self._runtime_read:
                 # This window's jobs are known at once; the server's after the first read.
-                self.calm_detail.set_full_text("Not here · reading the automation server…")
+                self.calm_detail.set_full_text(msg.HOME_CHECKING_SERVER())
             else:
-                server = (
-                    "and not on the automation server"
-                    if self._server_up()
-                    else "· the automation server is not running"
+                quiet = msg.HOME_EMPTY_SERVER() if self._server_up() else msg.HOME_EMPTY_DOWN()
+                checked = (
+                    ""
+                    if runtime is None
+                    else " · " + msg.HOME_CHECKED(age=ago(runtime.checked_at, now))
                 )
-                checked = "" if runtime is None else f" · checked {ago(runtime.checked_at, now)}"
-                self.calm_detail.set_full_text(f"Not here {server}{checked}")
+                self.calm_detail.set_full_text(quiet + checked)
         if first is not None:
             where = self._where_words(first, self._server_up())
             self.soon_title.set_full_text(
-                f"Next scheduled: {first.label} {_lower_day(day_words(first.at, now))} "
-                f"at {clock_text(first.at)}"
+                msg.HOME_NEXT_SCHEDULED(
+                    name=_schedule_text(first.label),
+                    day=_lower_day(day_words(first.at, now)),
+                    time=clock_text(first.at),
+                )
             )
             on = (
-                "on the automation server"
+                msg.HOME_ON_SERVER()
                 if where == "server"
-                else "on this computer"
+                else msg.HOME_ON_COMPUTER()
                 if where == "this computer"
-                else "waits for the automation server"
+                else msg.HOME_WAITS_AUTOMATION()
             )
             self.soon_detail.set_full_text(
                 " · ".join(p for p in (countdown(first.at, now), on, first.note) if p)
@@ -2008,13 +2124,13 @@ class RunningPanel(QFrame):
         icon = next_step_icon(step)
         self.step_title.set_full_text(step.title)
         self.step_detail.set_full_text(
-            step.detail if highlighted else f"Next best step · {step.detail}"
+            step.detail if highlighted else msg.HOME_NEXT_BEST(detail=step.detail)
         )
         self.step_tile.set_icon(icon, "accent")
         self.step_button.setText(step.button)
         self.step_button.setProperty("actionIcon", icon)
         set_action_icon(self.step_button, icon, size=16)
-        self.step_button.setAccessibleName(f"Next step: {step.button}")
+        self.step_button.setAccessibleName(msg.HOME_STEP_NAME(button=step.button))
         self.step_button.setToolTip(step.detail)
         self.step_caption.setVisible(highlighted)
         kind = "primary" if highlighted else ""

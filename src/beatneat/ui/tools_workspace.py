@@ -51,12 +51,14 @@ from beatneat.application.tool_states import ToolState, read_tool_states
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory, database_path_of
 from beatneat.db.ui_state_repository import ToolAuditRecord, ToolAuditRepository
+from beatneat.ui import review_messages as m
 from beatneat.ui.design_system import StateBadge
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.tool_adapters_folder_art import FolderArtworkTool
 from beatneat.ui.tool_catalog import ADAPTERS, TOOL_GROUPS, TOOLS_BY_KEY, ToolEntry
 from beatneat.ui.tool_form_page import ToolFormPage
 from beatneat.ui.tool_run import ToolAdapter, ToolRunPage
+from beatneat.ui.tool_words import badge_words, tool_description, tool_name
 from beatneat.ui.tools_checkup import LibraryCheckup
 from beatneat.ui.write_confirmation import WriteConfirmationSpec, confirm_write
 
@@ -114,9 +116,10 @@ def tool_badge(state: ToolState) -> StateBadge:
 
     badge = StateBadge(state.state if state.state else "not_started")
     badge.setObjectName("toolStateBadge")
-    badge.setText(state.text)
-    badge.setAccessibleName(state.text)
-    badge.setToolTip(state.tooltip or state.text)
+    text, tip = badge_words(state)
+    badge.setText(text)
+    badge.setAccessibleName(text)
+    badge.setToolTip(tip)
     badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
     return badge
 
@@ -159,11 +162,13 @@ class ToolListRow(QFrame):
         layout.setSpacing(12)
         words = QVBoxLayout()
         words.setSpacing(4)
-        name = QLabel(entry.name)
+        self._name = tool_name(entry.key, entry.name)
+        self._what = tool_description(entry.key, entry.what)
+        name = QLabel(self._name)
         name.setObjectName("toolRowName")
         name.setProperty("typeStyle", "bodyStrong")
         words.addWidget(name)
-        what = QLabel(entry.what)
+        what = QLabel(self._what)
         what.setObjectName("toolRowWhat")
         what.setProperty("typeStyle", "caption")
         what.setWordWrap(True)
@@ -173,22 +178,20 @@ class ToolListRow(QFrame):
         self.badge_box.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(self.badge_box)
         self.badge: StateBadge | None = None
-        self.open_button = QPushButton("Open")
+        self.open_button = QPushButton(m.TOOLS_HUB_OPEN())
         self.open_button.setObjectName(f"toolOpen_{entry.key}")
         self.open_button.setProperty("actionIcon", "none")
-        self.open_button.setAccessibleName(f"Open {entry.name}")
+        self.open_button.setAccessibleName(m.TOOLS_HUB_OPEN_TOOL(name=self._name))
         # 0.8.58: a tool that writes nothing opens in three steps (``ToolEntry.writes``).
-        steps = "the tool's five steps" if entry.writes else "the tool's three read-only steps"
-        self.open_button.setToolTip(
-            {
-                "run": f"Open {steps}.",
-                "page": f"Open {steps}.",
-                "settings": "Open connection settings for other media servers.",
-            }.get(entry.opens, "Open this tool's window.")
-        )
+        steps = m.TOOLS_HUB_STEPS if entry.writes else m.TOOLS_HUB_STEPS_READ
+        tip = {
+            "run": steps,
+            "page": steps,
+            "settings": m.TOOLS_HUB_OPEN_CONNECTIONS,
+        }.get(entry.opens, m.TOOLS_HUB_OPEN_WINDOW)
+        self.open_button.setToolTip(tip())
         self.open_button.clicked.connect(lambda: open_tool(entry.key))
         layout.addWidget(self.open_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.setAccessibleName(f"{entry.name}: {entry.what}")
         self.set_state(READING_STATE)
 
     def set_state(self, state: ToolState) -> None:
@@ -198,7 +201,7 @@ class ToolListRow(QFrame):
             self.badge.deleteLater()
         self.badge = tool_badge(state)
         self.badge_box.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.setAccessibleName(f"{self.entry.name}: {self.entry.what}. {state.text}")
+        self.setAccessibleName(f"{self._name}: {self._what}. {self.badge.text()}")
 
 
 class ToolsWorkspace(QWidget):
@@ -280,15 +283,15 @@ class ToolsWorkspace(QWidget):
         list_layout.setSpacing(12)
         title_row = QHBoxLayout()
         title_row.setSpacing(16)
-        title = QLabel("Tools")
+        title = QLabel(m.NAV_TOOLS())
         title.setObjectName("toolsTitle")
-        title.setAccessibleName("Tools workspace")
+        title.setAccessibleName(m.TOOLS_HUB_WORKSPACE())
         title_row.addWidget(title)
         title_row.addStretch(1)
         self._finder = QLineEdit()
         self._finder.setObjectName("toolsFinder")
-        self._finder.setAccessibleName("Find a tool")
-        self._finder.setPlaceholderText("Find a tool…  Ctrl+K")
+        self._finder.setAccessibleName(m.TOOLS_HUB_FIND())
+        self._finder.setPlaceholderText(m.TOOLS_HUB_PLACEHOLDER())
         self._finder.setClearButtonEnabled(True)
         self._finder.setMinimumWidth(200)
         self._finder.setMaximumWidth(360)
@@ -335,12 +338,13 @@ class ToolsWorkspace(QWidget):
         self._no_matches: QLabel | None = None
         self.list_widget = QWidget()
         self.list_widget.setObjectName("toolsList")
-        self.list_widget.setAccessibleName("Tools, in groups")
+        self.list_widget.setAccessibleName(m.TOOLS_HUB_LIST())
         groups_layout = QVBoxLayout(self.list_widget)
         groups_layout.setContentsMargins(0, 0, 0, 0)
         groups_layout.setSpacing(16)
         self._groups_layout = groups_layout
         self._rows: dict[str, ToolListRow] = {}
+        self._search_actions: dict[str, str] = {}
         self._groups: dict[str, QFrame] = {}
         self._group_notes: dict[str, QLabel] = {}
         # The groups still to build, in order (0.8.34).
@@ -355,7 +359,7 @@ class ToolsWorkspace(QWidget):
         note_layout = QHBoxLayout(self.plex_note)
         self._plex_note_layout = note_layout
         note_layout.setContentsMargins(16, 12, 16, 12)
-        setup = QPushButton("Set up Plex")
+        setup = QPushButton(m.TOOLS_HUB_SET_UP())
         setup.setObjectName("toolsPlexSetupButton")
         setup.setProperty("actionIcon", "none")
         setup.clicked.connect(callbacks.open_plex_setup)
@@ -367,10 +371,10 @@ class ToolsWorkspace(QWidget):
         duplicates_layout = QHBoxLayout(self.duplicates_note)
         self._duplicates_note_layout = duplicates_layout
         duplicates_layout.setContentsMargins(16, 12, 16, 12)
-        self.duplicates_button = QPushButton("Open Duplicates")
+        self.duplicates_button = QPushButton(m.TOOLS_HUB_DUPLICATES())
         self.duplicates_button.setObjectName("toolsDuplicatesButton")
         self.duplicates_button.setProperty("actionIcon", "none")
-        self.duplicates_button.setToolTip("Open the Duplicates workspace.")
+        self.duplicates_button.setToolTip(m.TOOLS_HUB_DUPLICATES_TIP())
         open_duplicates = callbacks.open_duplicates
         if open_duplicates is not None:
             self.duplicates_button.clicked.connect(self._open_duplicate_checkup)
@@ -422,31 +426,45 @@ class ToolsWorkspace(QWidget):
             self._group_timer.start()
 
     def _update_tool_visibility(self) -> None:
-        terms = self._finder.text().casefold().split()
+        query = self._finder.text().strip().casefold()
+        terms = query.split()
         enabled = bool(self._plex_enabled())
-        matches = {
-            key
-            for key, entry in TOOLS_BY_KEY.items()
-            if (enabled or not entry.requires_plex)
-            and all(
-                term in " ".join((entry.name, entry.what, *entry.search_aliases)).casefold()
-                for term in terms
-            )
-        }
+        matches: set[str] = set()
+        self._search_actions.clear()
+        for key, entry in TOOLS_BY_KEY.items():
+            if entry.requires_plex and not enabled:
+                continue
+            aliases = entry.search_aliases
+            if shortcut := entry.shortcut:
+                phrases = (shortcut.phrase.text, shortcut.phrase())
+                aliases = (*aliases, *phrases)
+                if query in (phrase.casefold() for phrase in phrases):
+                    self._search_actions[key] = shortcut.action
+            index = " ".join(
+                (
+                    entry.name,
+                    entry.what,
+                    tool_name(key, entry.name),
+                    tool_description(key, entry.what),
+                    *aliases,
+                )
+            ).casefold()
+            if all(term in index for term in terms):
+                matches.add(key)
         self._checkup.setVisible(not terms)
         catalog_open = self._all_tools.isChecked()
         self._all_tools.setVisible(not terms)
-        self._all_tools.setText(f"All tools ({len(matches):,})")
+        self._all_tools.setText(m.TOOLS_HUB_ALL(count=len(matches)))
         self._all_tools.setArrowType(
             Qt.ArrowType.DownArrow if catalog_open else Qt.ArrowType.RightArrow
         )
         self._all_tools.setAccessibleDescription(
-            "Hide tool list" if catalog_open else "Show tool list"
+            m.TOOLS_HUB_HIDE() if catalog_open else m.TOOLS_HUB_SHOW()
         )
         self.list_widget.setVisible(catalog_open or bool(terms))
         no_matches = bool(terms) and not matches
         if no_matches and self._no_matches is None:
-            self._no_matches = QLabel("No tools match your search.")
+            self._no_matches = QLabel(m.TOOLS_HUB_NO_MATCH())
             self._no_matches.setObjectName("toolsCheckupDetail")
             position = self._content_layout.indexOf(self.list_widget)
             self._content_layout.insertWidget(position, self._no_matches)
@@ -471,15 +489,13 @@ class ToolsWorkspace(QWidget):
     def show_duplicate_checkup_counts(self, groups: int, past_removals: int) -> None:
         self._duplicate_counts = groups, past_removals
         if groups:
-            text = f"Review {groups:,} {'group' if groups == 1 else 'groups'}"
+            text = m.TOOLS_HUB_GROUPS(n=groups)
         elif past_removals:
-            text = (
-                f"Review {past_removals:,} past {'removal' if past_removals == 1 else 'removals'}"
-            )
+            text = m.TOOLS_HUB_REMOVALS(n=past_removals)
         else:
-            text = "Open Duplicates"
+            text = m.TOOLS_HUB_DUPLICATES()
         self.duplicates_button.setText(text)
-        self.duplicates_button.setAccessibleName(f"{text} in Duplicates")
+        self.duplicates_button.setAccessibleName(m.TOOLS_HUB_IN_DUPLICATES(action=text))
 
     def _open_duplicate_checkup(self) -> None:
         groups, past_removals = self._duplicate_counts
@@ -769,16 +785,11 @@ class ToolsWorkspace(QWidget):
             self._group_timer.start()
 
     def _build_hub_notes(self) -> None:
-        plex_text = QLabel(
-            "Plex sync, artist items and duplicate albums appear here once Plex is set up."
-        )
+        plex_text = QLabel(m.TOOLS_HUB_PLEX_NOTE())
         plex_text.setWordWrap(True)
         self._plex_note_layout.insertWidget(0, plex_text, 1)
         if self._callbacks.open_duplicates is not None:
-            duplicates_text = QLabel(
-                "Compare copies and preview removal batches in Duplicates. "
-                "Find Broken albums and Repair playlists under Duplicates > More."
-            )
+            duplicates_text = QLabel(m.TOOLS_HUB_DUPLICATES_NOTE())
             duplicates_text.setObjectName("toolsDuplicatesText")
             duplicates_text.setWordWrap(True)
             self._duplicates_note_layout.insertWidget(0, duplicates_text, 1)
@@ -789,11 +800,12 @@ class ToolsWorkspace(QWidget):
         frame = QFrame()
         frame.setObjectName(f"toolsGroup_{group.key}")
         frame.setProperty("toolsGroup", True)
-        frame.setAccessibleName(f"{group.name} tools")
+        name = tool_name(group.key, group.name)
+        frame.setAccessibleName(m.TOOLS_HUB_GROUP(group=name))
         group_layout = QVBoxLayout(frame)
         group_layout.setContentsMargins(0, 0, 0, 0)
         group_layout.setSpacing(0)
-        heading = QLabel(f"{group.name}")
+        heading = QLabel(name)
         heading.setObjectName("toolsGroupHeading")
         heading_row = QHBoxLayout()
         heading_row.setContentsMargins(16, 12, 16, 8)
@@ -824,7 +836,8 @@ class ToolsWorkspace(QWidget):
     def _group_note_text(self, key: str) -> str:
         group = next(group for group in TOOL_GROUPS if group.key == key)
         sync = self._states.get("plex_sync") if key == "plex" else None
-        return group.note if sync is None else f"{group.note} · last sync: {sync.text}"
+        note = tool_description(group.key, group.note)
+        return note if sync is None else m.TOOLS_HUB_SYNC(note=note, status=badge_words(sync)[0])
 
     # The list --------------------------------------------------------------------------------
 
@@ -926,8 +939,8 @@ class ToolsWorkspace(QWidget):
             )
 
     def _open_catalog_tool(self, key: str) -> None:
-        if key == "audio_leveling" and self._finder.text().strip().casefold() == "loudness tags":
-            self._callbacks.open_dialog("audio_leveling_tags")
+        if action := self._search_actions.get(key):
+            self._callbacks.open_dialog(action)
         else:
             self.open_tool(key)
 

@@ -245,7 +245,8 @@ For a rename or move, automatic sync asks Plex to scan the affected folders firs
 the new tracks using Plex's recent items or exact file paths. An update without a rename can
 also look up the title and verify that Plex returned the same file. If Plex still cannot find
 a file, the desktop keeps it for the overnight check and offers **Check now** to look through the
-Plex music library immediately. Activity shows progress and offers **Cancel**.
+Plex music library immediately. This retries synchronization and can update Plex for those
+files. Activity shows progress and offers **Cancel**.
 
 The update uses the Library's path for a file written through a mapped drive or its network
 share. If a queued path is absent from the Library or outside the Plex mapping, the update
@@ -349,7 +350,7 @@ exact path; the confirmation button then says **Scan And Synchronize**.
 - Unresolved small selections keep a title-assisted fallback, then use the complete paged
   physical-path scan. The fallback continues until the wanted path or the end of the response,
   even when Plex omits its optional total-size field, so a file beyond the first page is not
-  reported missing. The catalog fallback pages in 2,000-track windows.
+  reported missing. The catalog fallback pages in 1,000-track windows.
 
 </details>
 
@@ -671,9 +672,10 @@ agree, which each group's tag disagreements prepare. Media files are never chang
 
 When Plex Sync corrects a track's album artist or album, Plex moves the track into a **new** album
 of its own, even if that album already exists, so an album synchronized track by track could end
-up as one album per track. Every sync, including Full Auto's and the one Artist Names runs,
-therefore merges the albums it split this way right after its changes: into the album the folder
-already had, or into one of them.
+up as one album per track. With merging enabled, sync
+merges the albums it split this way right after its changes into the album the folder
+already had, or into one of them. The confirmation also warns that
+sync can merge empty album entries left when tracks move to a Various Artists album.
 
 - It merges only albums it created itself, never an album Plex matched online and never two
   releases the Duplicate Albums rules keep apart.

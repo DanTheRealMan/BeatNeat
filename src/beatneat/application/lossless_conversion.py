@@ -47,10 +47,11 @@ from uuid import uuid4
 from mutagen import MutagenError
 
 from beatneat import platform_paths
-from beatneat.application import navidrome_moves
+from beatneat.application import exact_files, navidrome_moves
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import CompanionFileError
 from beatneat.application.duplicate_recycle import (
+    ReplacedMeanwhileError,
     _copy_verified,
     _move_to_managed_recovery,
     _stable_identity,
@@ -78,6 +79,7 @@ from beatneat.application.playlist_file_updates import (
     require_playlist_roots,
     review_library_playlist_review,
 )
+from beatneat.application.restored_file import kept_copy_notice, release_recovery_copy
 from beatneat.audio.flac_media import flac_audio_payload_digest, stage_flac_metadata_copy
 from beatneat.audio.format_conversion_tags import (
     ConversionTags,
@@ -853,7 +855,7 @@ class LosslessConversionService:
         flac_sha256 = str(verification["flac_sha256"])
         flac_size = int(verification["flac_size_bytes"])
         try:
-            _promote_without_replace(staging, target)
+            _promote_without_replace(staging, target, (flac_size, flac_sha256))
         except FileExistsError:
             collision = _collision_report(source, target)
             message = _collision_message(target, collision)
@@ -866,15 +868,17 @@ class LosslessConversionService:
                 message=message,
                 details={"filename_collision": collision},
                 extra={"filename_collision": collision},
+                staged_content=(flac_size, flac_sha256),
             )
-        except OSError as exc:
+        except OSError:
             return self._fail(
                 operation_id,
                 source,
                 staging,
                 result,
                 outcome="failed",
-                message=f"The FLAC could not be promoted ({exc}); the original is unchanged.",
+                message=f'Check "{target}" and "{staging}". The FLAC could not be published.',
+                staged_content=(flac_size, flac_sha256),
             )
         try:
             promoted = _stable_identity(target)
@@ -1135,10 +1139,13 @@ class LosslessConversionService:
                     "The original and its playlist need recovery."
                 ) from exc
             discard_prepared_playlist_swaps(prepared, operation_id)
+            kept = "The original was kept next to the FLAC: moving it to recovery failed"
             return (
                 False,
                 None,
-                f"The original was kept next to the FLAC: moving it to recovery failed ({exc}).",
+                f"The original is no longer next to the FLAC. {exc}"
+                if isinstance(exc, ReplacedMeanwhileError)
+                else f"{kept} ({exc}).",
             )
         self._store.append(
             operation_id=operation_id,
@@ -1186,8 +1193,9 @@ class LosslessConversionService:
         message: str,
         details: dict[str, Any] | None = None,
         extra: dict[str, Any] | None = None,
+        staged_content: exact_files.Content | None = None,
     ) -> dict[str, Any]:
-        removed = _remove_staging(staging)
+        removed = _remove_staging(staging, staged_content)
         self._store.append(
             operation_id=operation_id,
             event_type="FAILED",
@@ -1310,7 +1318,10 @@ class LosslessConversionService:
                         "The conversion recovery folder changed. Restore it before Undo."
                     )
                 if restored_before and not _same_sha256(source, str(original["recovery_sha256"])):
-                    raise ValueError("The restored original changed before conversion Undo.")
+                    raise ValueError(
+                        "The restored original changed before conversion Undo. "
+                        + (_copy_notice(source, original, recovery_path) or "")
+                    )
                 edits = tuple(swap.edit for swap in forward)
                 try:
                     require_playlist_roots(
@@ -1352,7 +1363,7 @@ class LosslessConversionService:
         flac_recovery: Path | None = None
         try:
             if needs_restore and recovery_path is not None:
-                restored_size, restored_mtime, _digest = _restore_from_recovery(
+                restored_size, restored_mtime = _restore_from_recovery(
                     recovery_path,
                     source,
                     expected_size=int(original["size_bytes"]),
@@ -1415,11 +1426,19 @@ class LosslessConversionService:
             raise ValueError(f"Undo stopped safely: {exc}") from exc
         if swaps and not settle_review_playlist_swaps(swaps, operation_id, commit=True):
             raise ValueError("The conversion playlist needs recovery before Undo can finish.")
+        # The original's recovery copy goes last, and only in the Undo that put the original back.
+        # A later try says where the copy is: that the original was back says nothing by then.
+        if restored and recovery_path is not None:
+            notice = release_recovery_copy(source, _original_content(original), recovery_path)
+            with suppress(OSError):
+                recovery_path.parent.rmdir()
+        else:
+            notice = _copy_notice(source, original, recovery_path)
         self._store.append(
             operation_id=operation_id,
             event_type="UNDONE",
             source_path=source,
-            message="The conversion was undone: the original is back and the FLAC is in recovery.",
+            message=f"The conversion was undone, and the FLAC is in recovery. {notice or _BACK}",
         )
         discard_prepared_playlist_swaps(swaps, operation_id)
         return {
@@ -1429,6 +1448,7 @@ class LosslessConversionService:
             "outcome": "undone",
             "original_restored": restored or restored_before or not original,
             "flac_recovery_path": None if flac_recovery is None else str(flac_recovery),
+            **({} if notice is None else {"notice": notice}),
         }
 
     # ------------------------------------------------------------------ history and recovery
@@ -1570,7 +1590,21 @@ class _InterruptedConversionRecovery:
             removed = False
             for leftover in (staging, encoded):
                 if leftover.name.startswith(".") and leftover.parent == target.parent:
-                    removed = _remove_staging(leftover) or removed
+                    if leftover == staging and head.event_type == "VERIFIED":
+                        if not isinstance(verified, dict):
+                            return "recovery_required"
+                        staged_size, digest = (
+                            verified.get("flac_size_bytes"),
+                            verified.get("flac_sha256"),
+                        )
+                        if _exists(staging):
+                            if type(staged_size) is not int or not isinstance(digest, str):
+                                return "recovery_required"
+                            removed = _remove_staging(staging, (staged_size, digest))
+                            if not removed:
+                                return "recovery_required"
+                    else:
+                        removed = _remove_staging(leftover) or removed
             self._store.append(
                 operation_id=operation_id,
                 event_type="FAILED",
@@ -1675,7 +1709,8 @@ class _InterruptedConversionRecovery:
                 operation_id=operation_id,
                 event_type="UNDONE",
                 source_path=source,
-                message="The conversion was undone (recorded at startup recovery).",
+                message="The conversion was undone (recorded at startup recovery). "
+                + (_recorded_copy_notice(source, events) or _BACK),
             )
             return "undone"
         return "recovery_required"
@@ -1781,7 +1816,15 @@ class _InterruptedConversionRecovery:
             operation_id=operation_id,
             event_type="UNDONE",
             source_path=source,
-            message="Conversion recovery restored the original audio and playlist.",
+            message=" ".join(
+                filter(
+                    None,
+                    (
+                        "Conversion recovery restored the original audio and playlist.",
+                        _recorded_copy_notice(source, events),
+                    ),
+                )
+            ),
         )
         discard_prepared_playlist_swaps(swaps, operation_id)
         return "undone"
@@ -2064,56 +2107,74 @@ def _collision_message(target: Path, collision: Mapping[str, Any]) -> str:
     )
 
 
-def _promote_without_replace(staging: Path, target: Path) -> None:
-    """Publish the staged FLAC atomically under its final name, never over an existing file."""
-
-    if os.name == "nt":
-        for attempt in range(_REPLACE_ATTEMPTS):
-            try:
-                os.rename(staging, target)  # MoveFileExW without REPLACE_EXISTING
-                return
-            except FileExistsError:
+def _promote_without_replace(staging: Path, target: Path, expected: exact_files.Content) -> None:
+    """Publish a verified FLAC or restore copy only at a free name."""
+    for attempt in range(_REPLACE_ATTEMPTS):
+        try:
+            exact_files.move(staging, target, expected)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == _REPLACE_ATTEMPTS - 1:
                 raise
-            except PermissionError:
-                if attempt == _REPLACE_ATTEMPTS - 1:
-                    raise
-                time.sleep(0.25 * (attempt + 1))
-        return  # pragma: no cover - the loop returns or raises
-    os.link(staging, target)  # raises FileExistsError when the name is taken
-    with suppress(OSError):
-        staging.unlink()
+            time.sleep(0.25 * (attempt + 1))
 
 
 def _restore_from_recovery(
     recovery_path: Path, original: Path, *, expected_size: int, expected_sha256: str
-) -> tuple[int, int, str]:
-    """Copy a verified recovery file back to its free original path, then release the copy."""
+) -> tuple[int, int]:
+    """Copy a verified recovery file back to its free original path. Returns its size and time."""
 
     staged = original.with_name(
         bounded_operation_name(
             stem=original.name, token=uuid4().hex, marker="restore", parent=original.parent
         )
     )
+    expected = (expected_size, expected_sha256)
+    _copy_verified(recovery_path, staged)
     try:
-        _copy_verified(recovery_path, staged)
-        _promote_without_replace(staged, original)
+        _promote_without_replace(staged, original, expected)
         restored = _stable_identity(original)
         if restored[0] != expected_size or restored[2] != expected_sha256:
             raise LosslessConversionError("The restored original failed exact verification.")
-    finally:
+    except Exception:
         with suppress(OSError):
-            staged.unlink(missing_ok=True)
-    with suppress(OSError):
-        recovery_path.unlink()
-        recovery_path.parent.rmdir()
-    return restored
+            exact_files.retire(staged, expected)
+        raise
+    return restored[0], restored[1]
 
 
-def _remove_staging(staging: Path) -> bool:
+_BACK = "The original is back."
+
+
+def _original_content(recovered: Mapping[str, Any]) -> exact_files.Content:
+    return int(recovered["size_bytes"]), str(recovered["recovery_sha256"])
+
+
+def _copy_notice(
+    source: Path, recovered: Mapping[str, Any], recovery_path: Path | None
+) -> str | None:
+    """Where the original's recovery copy is, if there is one."""
+    if recovery_path is None or not _exists(recovery_path):
+        return None
+    return kept_copy_notice(source, _original_content(recovered), recovery_path)
+
+
+def _recorded_copy_notice(source: Path, events: tuple[LosslessConversionEvent, ...]) -> str | None:
+    recovered = _details(events, "ORIGINAL_RECOVERED")
+    if not recovered:
+        return None
+    copy = platform_paths.managed_path(Path(str(recovered["recovery_path"])))
+    return _copy_notice(source, recovered, copy)
+
+
+def _remove_staging(staging: Path, expected: exact_files.Content | None = None) -> bool:
     """Remove this operation's own hidden staging copy; True when one was removed."""
 
     try:
-        staging.unlink()
+        if expected is None:
+            staging.unlink()
+        else:
+            exact_files.retire(staging, expected)
     except FileNotFoundError:
         return False
     except OSError:

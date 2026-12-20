@@ -352,7 +352,7 @@ DETAILS: dict[str, SettingDetails] = {
         decides=(
             "How Plex artists agent mismatch preview and confirmation fix an artist whose "
             "agent match names another act: matched to the right agent entry, unmatched, or "
-            "only reported. Every fix needs the preview's confirmation and can be undone."
+            "only reported. Every fix needs the preview's confirmation."
         ),
         options=(
             choice(
@@ -372,13 +372,14 @@ DETAILS: dict[str, SettingDetails] = {
             "MusicBrainz id is matched. A reviewer can pick another listed entry with guids."
         ),
         interactions=(
-            "Each fix is journaled (Plex artists agent mismatch journal); Plex artists agent "
-            "mismatch undo matches the guid the artist had again."
+            "The Plex artists agent mismatch journal records each fix. Undo asks Plex to restore "
+            "the previous match if the journal has the artist's previous identifier and title."
         ),
         when_to_change="Choose Unmatch to keep only the tags' identity in Plex.",
         safety=(
-            "Only the artist's Plex match changes (journaled with the guid it had, read back, "
-            "undoable); media files are never touched."
+            "Only the artist's Plex match changes. BeatNeat checks the result in Plex. Undo "
+            "can fail if Plex refuses the old match or reports a different one. Media files "
+            "are never touched."
         ),
     ),
     "plex_agent_mismatch_min_files": SettingDetails(

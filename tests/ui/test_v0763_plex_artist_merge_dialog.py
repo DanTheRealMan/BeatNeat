@@ -161,7 +161,7 @@ def test_the_page_previews_and_confirms_merging_duplicate_items(qtbot: Any) -> N
     service = FakeMergeService()
     page, specs = open_page(qtbot, service, PlexArtistsTool())
     merge = next(a for a in page.more_menu.actions() if a.objectName() == "toolRunAction_merge")
-    assert merge.toolTip() and merge.property(WRITE_ACTION_PROPERTY) is True
+    assert merge.toolTip() and merge.property(WRITE_ACTION_PROPERTY) is None
     page._refresh_more_menu()
     assert not merge.isEnabled()  # nothing listed yet
     audit(qtbot, page, 3)
@@ -181,7 +181,7 @@ def test_the_page_previews_and_confirms_merging_duplicate_items(qtbot: Any) -> N
     assert execute == {"rating_keys": ["249728", "310614"], "confirmation_id": "m" * 64}
     [spec] = specs
     assert spec.title == "Merge the duplicate items of 1 artist"
-    assert spec.eyebrow == "Changes Plex" and spec.kind == "write"
+    assert spec.eyebrow == "Changes Plex" and spec.kind == "change"
     assert spec.rows[0].before == f"{ALAN} (310614)" and spec.rows[0].after == f"{ALAN} (249728)"
     assert "not undone by the tool" in spec.reversibility
     assert "not undone by the tool" in log(page) or "no automatic Undo" in log(page)

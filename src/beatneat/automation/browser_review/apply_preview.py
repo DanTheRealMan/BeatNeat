@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
 
+from beatneat.application.home_overview import plural
 from beatneat.application.library_boundaries import available_mutation_roots
 from beatneat.application.metadata_mutation import capture_source_identity
 from beatneat.application.mutation_plan import (
@@ -252,17 +253,40 @@ class BrowserApplyPreview:
             Path(path): Path(place)
             for path, place in (preview.get("moves_after_navidrome") or {}).items()
         }
+        # 0.9.2: what else is in an album's folder follows its last song.
+        moving = preview.get("moving_along") or ()
+        rests = iter(moving)
         projection = {
             "count": len(manifests),
             "rows": [
                 {
-                    **_project(manifest, paths, ref, places.get(manifest.source.path)),
+                    **_project(
+                        manifest,
+                        paths,
+                        ref,
+                        places.get(manifest.source.path),
+                        next(rests) if manifest.folder_rest is not None else None,
+                    ),
                     "cover": _cover_line(covers.get(manifest.source.path)),
                     "repairs": repairs.get(normalize_path(manifest.source.path), []),
                 }
                 for ref, manifest in zip(refs, manifests, strict=True)
             ],
+            # 0.9.2: every one of these files, and every one that stays.
+            "other_files": [
+                *(
+                    _file_list(folder, paths, f"Move to {paths.name(Path(str(folder['target'])))}")
+                    for folder in moving
+                    if folder["count"]
+                ),
+                *(
+                    _file_list(folder, paths, " ".join(("Stay.", str(folder["reason"]))).strip())
+                    for folder in preview.get("staying_files") or ()
+                ),
+            ],
             "covers_note": str(preview.get("saved_covers_note") or ""),
+            # 0.9.2: each new folder whose year not all songs of its album carry.
+            "album_years": [str(album["message"]) for album in preview.get("album_years") or ()],
             **(
                 {
                     "media_server_warning": preview["media_server_warning"],
@@ -284,6 +308,24 @@ class BrowserApplyPreview:
         }
         self.recheck(plan)
         return plan, projection
+
+
+def _moves_along(rest: dict[str, Any], paths: PreviewPaths) -> dict[str, str]:
+    count = int(rest["count"])
+    return {
+        "source": paths.name(Path(str(rest["folder"]))),
+        "target": paths.name(Path(str(rest["target"]))) if count else "Nowhere: it is empty",
+        "action": f"Move {plural(count, 'other file')} from" if count else "Remove the old folder",
+    }
+
+
+def _file_list(folder: dict[str, Any], paths: PreviewPaths, what: str) -> dict[str, object]:
+    return {
+        "folder": paths.name(Path(str(folder["folder"]))),
+        "what": what,
+        "names": [str(name) for name in folder["names"]],
+        "count": int(folder["count"]),
+    }
 
 
 def _cover_line(cover: dict[str, Any] | None) -> str:
@@ -421,9 +463,14 @@ def _changes(manifest: MutationManifest) -> list[dict[str, Any]]:
 
 
 def _project(
-    manifest: MutationManifest, paths: PreviewPaths, ref: str, place: Path | None = None
+    manifest: MutationManifest,
+    paths: PreviewPaths,
+    ref: str,
+    place: Path | None = None,
+    rest: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """``place`` (0.8.67): where the file goes once Navidrome has read its new tags."""
+    """``place`` (0.8.67): where the file goes once Navidrome has read its new tags. ``rest``
+    (0.9.2): the album folder it leaves last, whose other files move along."""
 
     before, after = manifest.source.path, place or manifest.target_path
     source, target = paths.name(before), paths.name(after)
@@ -448,7 +495,8 @@ def _project(
                 "action": "Copy" if move.copy else "Move",
             }
             for move in manifest.companions
-        ],
+        ]
+        + ([] if rest is None else [_moves_along(rest, paths)]),
         "keep_album_images": manifest.retains_album_companions,
         "playlists": [
             {

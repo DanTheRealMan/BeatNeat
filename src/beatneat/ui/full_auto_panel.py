@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.ui.action_icons import set_action_icon
+from beatneat.ui.join_status import display_status, recording_progress
 from beatneat.ui.window_text import folder_art_attention_notice
 
 _FIELDS = (
@@ -580,8 +581,9 @@ class FullAutoDecisionPanel(QFrame):
             self.progress.setFormat(f"{completed:,} / {total:,}{eta_suffix}")
         message_value = event.get("message")
         if isinstance(message_value, str) and message_value:
-            self.summary_label.setText(message_value)
-            self._append_activity(message_value)
+            shown = recording_progress(kind, completed, total, message_value)
+            self.summary_label.setText(shown)
+            self._append_activity(shown)
 
     def mark_undoing(self, path: str) -> None:
         row = self._rows_by_path.get(path)
@@ -679,7 +681,7 @@ class FullAutoDecisionPanel(QFrame):
             style.unpolish(self._chosen_labels[key])
             style.polish(self._chosen_labels[key])
         provider = str(state.get("provider", ""))
-        reason = str(state.get("reason", ""))
+        reason = display_status(str(state.get("reason", "")))
         review = state.get("release_position_review")
         warning = str(review.get("message", "")) if isinstance(review, dict) else ""
         positions = review.get("positions") if isinstance(review, dict) else None

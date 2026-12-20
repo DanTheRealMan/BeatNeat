@@ -72,8 +72,11 @@ checks that the bytes it opens match the ones you confirmed.
 - A file written again or replaced after the repair keeps both copies, and its cleanup waits.
 - The last full copy of the original goes only while the copy it relies on is proven and held:
   on Windows, no other program can change it until that copy is gone.
+- That needs a lasting file number. Without one, the backup always stays, also with *Database
+  history only*. The result and Activity name its place. The copy beside the song goes once the
+  backup is verified. Undo makes that backup first if there is none.
 - On other systems a file can't be held, so no full copy goes: the backup stays in the recovery
-  folder (its retention limit tidies it later), and the original stays in the hidden folder
+  folder until you delete it, and the original stays in the hidden folder
   beside the file. That costs disk space, on purpose.
 - A cleanup that waits is shown: a notice in Needs you says the repaired file could not be
   checked (it could not be read, or it changed after the repair) and that both copies are kept.
@@ -87,14 +90,17 @@ checks that the bytes it opens match the ones you confirmed.
 - The notice is read again after the start, a repair, its Undo, a Full Auto run, and an Apply
   that repaired a final frame (or put that repair back), so it goes once nothing waits.
 - On a NAS share, a Windows hold binds the other SMB clients, but it may not stop a program
-  running on the NAS itself.
+  running on the NAS itself. With lasting file numbers, only a save in the instant of the removal
+  goes unnoticed.
 - A stop before any of these steps is made up for at the next start, and so is a step that failed
   for a moment (a busy file, a share that did not answer).
-- Undo: the receipt keeps the backup path only with the *Full file backup* strategy, and
-  `audio.repair.undo` then restores the original after checking that the current bytes equal the
-  repair result and the backup equals the original. With *Database history only* the backup is
-  released and the repair cannot be undone. The backup is kept with full-file backups and released
-  with database-history backups. The file is re-audited after the repair and after an Undo.
+- Undo works with both backup settings. The receipt keeps the few bytes that the repair cut off.
+  `audio.repair.undo` puts them back and checks that the result is exactly the original. First it
+  checks that the file is still the repaired one. A repair from before 0.8.37 kept no such bytes and
+  needs its full backup.
+- The backup stays with *Full file backup*. With *Database history only* it goes after the check,
+  if the drive gives lasting file numbers. Otherwise it stays, and the result says where.
+- The file is audited again after the repair and after an Undo.
 
 In Full Auto the repair is part of the write, not of the preflight:
 
@@ -108,8 +114,7 @@ In Full Auto the repair is part of the write, not of the preflight:
   is rebuilt.
 - If the trim fails, the file is unchanged and the track stops as Source Recovery Required without a
   write. If the write fails after a successful trim, the trim stays committed with its receipt,
-  exactly like a **Repair Frames** repair: undo it with `audio.repair.undo` under *Full file
-  backup*; under *Database history only* it is permanent.
+  exactly like a **Repair Frames** repair. You can undo it with `audio.repair.undo`.
 - After a committed write, the Full Auto item Undo restores the repaired file, and
   `audio.repair.undo` then restores the original bytes.
 - A saved finding from an older version of the integrity audit is never enough to trim. Full
@@ -293,6 +298,12 @@ trim, the MPEG Layer II conversion and the RIFF remux.
 
 Each step is in the journal before the next one depends on it: `STARTED`, `STAGED`,
 `ORIGINAL_RECOVERED`, then `REPAIRED` or `CONVERTED`. `STAGED` names every file and its SHA-256.
+
+**Before the song leaves its place**, both repair and Undo check how to give it back. Windows
+can rename a file without replacing another one, even while a writer allows renames. On Linux
+and macOS BeatNeat tries a hard link beside the staged file first. If that fails the song stays
+where it is. Recovery uses the same method to put a file in the free place. Its check of the
+bytes also works on drives that change file IDs or give files no ID.
 
 **Right before step 3** the program looks once more. The journal entry must still be its own, it must
 still have the writing role, and the backup copy must be there with the right size. A computer that

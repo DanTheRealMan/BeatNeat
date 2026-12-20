@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import sys
 from contextlib import closing
@@ -61,10 +62,137 @@ def test_no_backup_for_current_revision_or_new_database(tmp_path: Path) -> None:
     assert not fresh.data_dir.exists()
 
 
+def test_an_ordinary_update_offers_the_backup_too(tmp_path: Path) -> None:
+    """0.9.0 to 0.9.1: setup had replaced no MP3 Cleaner, so the library was upgraded unasked."""
+
+    root = tmp_path / "programs" / "BeatNeat"
+    root.mkdir(parents=True)
+    paths = _library(tmp_path, "0188_audio_trim_findings")
+    # The server, the status icon or an AI app never upgrades it on its own.
+    for options in (["automation", "api"], ["automation", "mcp"], ["scan"]):
+        with pytest.raises(DataFolderStartupError, match="Open BeatNeat first"):
+            native_backup.prepare_backup(root, paths, options, ask=pytest.fail)
+    asked: list[Path] = []
+    assert not native_backup.prepare_backup(
+        root, paths, [], ask=lambda path: asked.append(path) or "cancel"
+    )
+    assert asked and asked[0].parent == paths.data_dir
+    assert native_backup.prepare_backup(root, paths, [], ask=lambda _: "skip")
+    assert not list(paths.data_dir.glob("inventory-before-upgrade-*"))
+    assert native_backup.prepare_backup(root, paths, [], ask=lambda _: "backup")
+    (backup,) = paths.data_dir.glob("inventory-before-upgrade-*.sqlite3")
+    with closing(sqlite3.connect(backup)) as saved:
+        assert saved.execute("SELECT * FROM alembic_version").fetchall() == [
+            ("0188_audio_trim_findings",)
+        ]
+
+
+def test_a_start_without_an_upgrade_stays_quick_and_asks_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bundled SQLite's own test takes two seconds; only a due upgrade may wait for it."""
+
+    from beatneat.application import diagnostics
+
+    root = tmp_path / "programs" / "BeatNeat"
+    root.mkdir(parents=True)
+    paths = _library(tmp_path, native_backup.packaged_revision())
+    with monkeypatch.context() as quick:
+        quick.setattr(diagnostics, "read_schema_revision", pytest.fail)
+        for options in ([], ["automation", "api"]):
+            assert native_backup.prepare_backup(root, paths, options, ask=pytest.fail)
+        paths.database_path.write_bytes(b"not a database")
+        assert native_backup.prepare_backup(root, paths, [], ask=pytest.fail)
+    # A library of a newer BeatNeat: the normal start refuses it and says why.
+    paths.database_path.unlink()
+    with closing(sqlite3.connect(paths.database_path)) as db:
+        db.execute("CREATE TABLE alembic_version(version_num TEXT)")
+        db.execute("INSERT INTO alembic_version VALUES ('9999_from_a_newer_version')")
+        db.commit()
+    assert native_backup.prepare_backup(root, paths, [], ask=pytest.fail)
+
+
+def test_a_library_another_program_has_locked_is_not_let_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lock may end a moment later, and the start would then upgrade it unasked."""
+
+    root = tmp_path / "programs" / "BeatNeat"
+    root.mkdir(parents=True)
+    paths = _library(tmp_path, "0188_audio_trim_findings")
+    connect = sqlite3.connect
+    monkeypatch.setattr(
+        sqlite3, "connect", lambda *args, **more: connect(*args, **more | {"timeout": 0})
+    )
+    with closing(connect(paths.database_path, isolation_level=None)) as other:
+        other.execute("BEGIN EXCLUSIVE")
+        for options in ([], ["automation", "api"]):
+            with pytest.raises(
+                DataFolderStartupError, match="Another program is using the library"
+            ):
+                native_backup.prepare_backup(root, paths, options, ask=pytest.fail)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="The Windows setup's programs only.")
+def test_the_icon_and_the_server_at_sign_in_say_that_the_upgrade_waits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import ctypes
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from beatneat import tray_runtime
+
+    paths = _library(tmp_path, "0188_audio_trim_findings")
+    root = tmp_path / "programs" / "BeatNeat"
+    root.mkdir(parents=True)
+    monkeypatch.setattr(native_backup.AppPaths, "from_platform", lambda: paths)
+    assert not native_backup.upgrade_waits()  # A source installation makes its own backup.
+    windowed = SimpleNamespace(
+        platform="win32", frozen=True, executable=str(root / "BeatNeat Desktop.exe"), stderr=None
+    )
+    monkeypatch.setattr(native_backup, "sys", windowed)
+    assert native_backup.upgrade_waits()
+
+    program = tray_runtime.LocalProgram("b" * 64, 19841, SimpleNamespace(check_entrypoint=Mock()))
+    monkeypatch.setattr(program, "read", lambda: None)
+    monkeypatch.setattr(program, "port_free", lambda: True)
+    monkeypatch.setattr(program, "open", pytest.fail)
+    with pytest.raises(OSError, match="Open BeatNeat first"):
+        program.launch()
+
+    box = Mock(return_value=1)
+    monkeypatch.setattr(ctypes, "windll", SimpleNamespace(user32=SimpleNamespace(MessageBoxW=box)))
+    with pytest.raises(DataFolderStartupError, match="Open BeatNeat first"):
+        native_backup.prepare_native_backup(["automation", "api", "--port", "8765"])
+    assert "Open BeatNeat first" in box.call_args.args[1]
+    # With a console the error is printed there, and nothing waits for a click.
+    box.reset_mock()
+    windowed.stderr = sys.stderr
+    with pytest.raises(DataFolderStartupError, match="Open BeatNeat first"):
+        native_backup.prepare_native_backup(["automation", "mcp"])
+    box.assert_not_called()
+
+
+def test_setup_leaves_no_database_steps_of_another_version() -> None:
+    """The 0.9.1 setup kept the steps of 0.9.2, and 0.9.1 then opened a library it didn't know."""
+
+    root = Path(__file__).parents[3]
+    script = (root / "packaging/windows/beatneat.iss").read_text(encoding="utf-8")
+    (section,) = re.findall(r"(?ms)^\[InstallDelete\]\n(.*?)^\[", script)
+    (entry,) = [line for line in section.splitlines() if line and not line.startswith(";")]
+    assert entry == (r'Type: files; Name: "{app}\_internal\beatneat\db\migrations\versions\*.py"')
+    assert script.index("[InstallDelete]") < script.index("[Files]")
+    # Cancelled between the two, an update would leave a program that can't start.
+    assert re.search(r"(?m)^AllowCancelDuringInstall=no$", script[: script.index("[Files]")])
+    # The packaged steps are plain files there, and Alembic counts whatever it finds.
+    assert (root / "src/beatneat/db/migrations/versions/0189_folder_rest_events.py").is_file()
+
+
 def test_pending_upgrade_offers_a_verified_backup_before_changing_schema(tmp_path: Path) -> None:
     root = _installed(tmp_path)
     paths = _library(tmp_path, "0175_unreadable_outcome_index")
-    with pytest.raises(DataFolderStartupError, match="desktop"):
+    with pytest.raises(DataFolderStartupError, match="Open BeatNeat first"):
         native_backup.prepare_backup(root, paths, ["automation", "api"], ask=pytest.fail)
     for args in (["doctor"], ["database-backup"], ["plugin", "sandbox", "remove", "--uninstall"]):
         assert native_backup.prepare_backup(root, paths, args, ask=pytest.fail)

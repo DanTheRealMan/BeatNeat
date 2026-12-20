@@ -24,7 +24,8 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.library_analytics import HomeHealth
-from beatneat.ui.charts import format_percent
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.home_health import trend_text
 
@@ -99,13 +100,15 @@ def ordered_needs(rows: tuple[StatusRow, ...]) -> tuple[StatusRow, ...]:
 def freshness(checked_at: datetime, *, now: datetime | None = None) -> str:
     elapsed = max(0, int(((now or datetime.now(UTC)) - checked_at).total_seconds()))
     if elapsed < 60:
-        return "Just now"
+        return msg.HOME_NOW()
     if elapsed < 3600:
-        return f"{elapsed // 60} min ago"
+        return msg.HOME_MINUTES_AGO(count=elapsed // 60)
     if elapsed < 86400:
-        return f"{elapsed // 3600} h ago"
+        return msg.HOME_HOURS_AGO(count=elapsed // 3600)
     days = elapsed // 86400
-    return f"{days} day{'s' if days != 1 else ''} ago"
+    if not viewing_draft():
+        return f"{days} day{'s' if days != 1 else ''} ago"
+    return msg.HOME_DAYS_AGO(n=days)
 
 
 class FigureCard(QPushButton):
@@ -119,6 +122,7 @@ class FigureCard(QPushButton):
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(4)
         self.name = QLabel(title)
+        self.name.setWordWrap(viewing_draft())
         self.name.setObjectName(f"homeFigureName{key.title()}")
         layout.addWidget(self.name)
         self.figure = QLabel("—")
@@ -130,9 +134,9 @@ class FigureCard(QPushButton):
         self.bar.setRange(0, 1000)
         self.bar.setTextVisible(False)
         self.bar.setVisible(has_share)
-        self.bar.setAccessibleName(f"{title} share")
+        self.bar.setAccessibleName(msg.HOME_SHARE(name=title))
         layout.addWidget(self.bar)
-        self.detail = QLabel("Reading…")
+        self.detail = QLabel(msg.HOME_READING())
         self.detail.setObjectName("homeFigureDetail")
         self.detail.setWordWrap(True)
         self.detail.setTextFormat(Qt.TextFormat.PlainText)
@@ -152,7 +156,7 @@ class LibraryFigures(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("homeLibraryFigures")
-        self.setAccessibleName("Library figures")
+        self.setAccessibleName(msg.HOME_FIGURES())
         self._grid = QGridLayout(self)
         self._grid.setContentsMargins(0, 0, 0, 0)
         self._grid.setSpacing(8)
@@ -165,7 +169,7 @@ class LibraryFigures(QWidget):
         # 0.8.60: the cards a hidden Home deferred are built after the show event (a layout
         # change inside it can re-enter the parent layout).
         self._render_timer = deferred_layout_timer(self, self._render_pending)
-        self._loading = QLabel("Reading library figures…")
+        self._loading = QLabel(msg.HOME_READING_FIGURES())
         self._loading.setObjectName("homeFigureDetail")
         self._grid.addWidget(self._loading, 0, 0)
         self.arrange(3)
@@ -176,12 +180,12 @@ class LibraryFigures(QWidget):
         self._grid.removeWidget(self._loading)
         self._loading.hide()
         for key, label, share in (
-            ("library", "Tracks", False),
-            ("identified", "Identified", True),
-            ("with_cover", "With a cover", True),
-            ("fingerprinted", "Fingerprinted", True),
-            ("lossless", "Lossless", True),
-            ("changes", "Changes written", False),
+            ("library", msg.HOME_TRACKS(), False),
+            ("identified", msg.HOME_IDENTIFIED(), True),
+            ("with_cover", msg.HOME_COVER(), True),
+            ("fingerprinted", msg.HOME_FINGERPRINTED(), True),
+            ("lossless", msg.HOME_LOSSLESS(), True),
+            ("changes", msg.HOME_CHANGES_WRITTEN(), False),
         ):
             card = FigureCard(key, label, has_share=share)
             card.clicked.connect(lambda _checked=False, k=key: self.activated.emit(k))
@@ -229,18 +233,20 @@ class LibraryFigures(QWidget):
             return
         self._ensure_cards()
         count, intake = self._tracks
-        detail = f"{intake:,} in intake" if intake else "Indexed tracks"
+        detail = msg.HOME_INTAKE(count=intake) if intake else msg.HOME_INDEXED()
         health = self._health
         if health is not None and health.baseline_tracks is not None:
             change = health.tracks - health.baseline_tracks
             if change:
                 span = (
-                    f"in {health.trend_days} days"
+                    msg.HOME_SPAN_DAYS(days=health.trend_days)
                     if health.baseline_complete
-                    else "since the oldest snapshot"
+                    else msg.HOME_OLD_SNAPSHOT()
                 )
-                detail = f"{change:+,} {span}" + (f" · {intake:,} in intake" if intake else "")
-        self._cards["library"].set_figure(f"{count:,}", detail)
+                detail = f"{'+' if change > 0 else ''}{msg.HOME_NUMBER(value=change)} {span}" + (
+                    " · " + msg.HOME_INTAKE(count=intake) if intake else ""
+                )
+        self._cards["library"].set_figure(msg.HOME_NUMBER(value=count), detail)
 
     def set_health(self, health: HomeHealth | None) -> None:
         self._health = health
@@ -254,29 +260,32 @@ class LibraryFigures(QWidget):
         self._render_tracks()
         if health is None or not health.has_snapshot:
             for key in ("identified", "with_cover", "fingerprinted", "lossless"):
-                self._cards[key].set_figure("—", "Waiting for a snapshot")
+                self._cards[key].set_figure("—", msg.HOME_WAITING_SNAPSHOT())
         if health is None:
-            self._cards["changes"].set_figure("—", "Could not read the journals")
+            self._cards["changes"].set_figure("—", msg.HOME_JOURNAL_ERROR())
             return
         for share in health.shares:
             percent = share.percent
             self._cards[share.key].set_figure(
-                "—" if percent is None else format_percent(percent),
-                trend_text(share, health) or "Snapshot",
+                "—" if percent is None else msg.HOME_PERCENT(value=round(percent, 1)),
+                trend_text(share, health) or msg.HOME_SNAPSHOT(),
                 percent=percent,
             )
         if health.has_snapshot:
             lossless = health.lossless_share
             percent = None if lossless is None else lossless.percent
             self._cards["lossless"].set_figure(
-                "—" if percent is None else format_percent(percent),
-                trend_text(lossless, health) if lossless is not None else "Snapshot unavailable",
+                "—" if percent is None else msg.HOME_PERCENT(value=round(percent, 1)),
+                trend_text(lossless, health)
+                if lossless is not None
+                else msg.HOME_SNAPSHOT_MISSING(),
                 percent=percent,
             )
         if health.recent_changes is not None:
             self._cards["changes"].set_figure(
-                f"{health.recent_changes:,}", f"In the last {health.trend_days} days"
+                msg.HOME_NUMBER(value=health.recent_changes),
+                msg.HOME_LAST_PERIOD(days=health.trend_days),
             )
         else:
             count = health.weekly_changes[-1][1] if health.weekly_changes else 0
-            self._cards["changes"].set_figure(f"{count:,}", "This week")
+            self._cards["changes"].set_figure(msg.HOME_NUMBER(value=count), msg.HOME_THIS_WEEK())

@@ -35,6 +35,9 @@ def test_self_hosted_jobs_isolate_both_pytest_invocations() -> None:
         for step in (fallback, lane, cleanup):
             assert step["env"]["TEST_TEMP"] == "${{ steps.test_temp.outputs.dir }}"
         assert 'if [ -n "$TEST_TEMP" ]' in fallback["run"]
+        assert fallback["if"] == "matrix.shard == 'unit'"
+        assert "if" not in lane
+        assert '--shard "${{ matrix.shard }}"' in lane["run"]
         assert '--basetemp="$TEST_TEMP/sqlite"' in fallback["run"]
         assert '"${base[@]}"' in fallback["run"]
         assert "if ($env:TEST_TEMP)" in lane["run"]

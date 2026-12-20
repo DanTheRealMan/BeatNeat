@@ -26,6 +26,8 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.db.engine import SessionFactory
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.table_fit import TableFit, install_fit_menu
@@ -87,6 +89,12 @@ RECENT_JOBS_FIT: Final = TableFit(
 )
 
 
+def _undo_explanation(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setWordWrap(viewing_draft())
+    return label
+
+
 class HistoryWorkspace(QWidget):
     """Tabbed immutable decision and write-transaction history."""
 
@@ -107,9 +115,9 @@ class HistoryWorkspace(QWidget):
         layout.setSpacing(12)
 
         title_row = QHBoxLayout()
-        title = QLabel("All journal entries")
+        title = QLabel(msg.ACTIVITY_FEED_JOURNAL())
         title.setObjectName("historyTitle")
-        title.setAccessibleName("All journal entries: decisions, transactions and recovery")
+        title.setAccessibleName(msg.ACTIVITY_JOURNAL_NAME())
         title_row.addWidget(title)
         title_row.addStretch(1)
         title_row.addWidget(
@@ -117,18 +125,15 @@ class HistoryWorkspace(QWidget):
                 "history", lambda section: self.documentation_requested.emit(section)
             )
         )
-        refresh = QPushButton("Refresh")
+        refresh = QPushButton(msg.ACTIVITY_JOURNAL_REFRESH())
         refresh.setObjectName("refreshReviewHistoryButton")
-        refresh.setAccessibleName("Refresh the journal")
-        refresh.setToolTip("Read the decisions, transaction events and recovery items again.")
+        refresh.setAccessibleName(msg.ACTIVITY_JOURNAL_REFRESH_NAME())
+        refresh.setToolTip(msg.ACTIVITY_JOURNAL_REFRESH_TIP())
         refresh.clicked.connect(callbacks.refresh)
         title_row.addWidget(refresh)
         layout.addLayout(title_row)
 
-        self.review_history_safety = QLabel(
-            "Immutable decisions and transaction steps, times local · the journal is evidence: "
-            "nothing here authorizes a write."
-        )
+        self.review_history_safety = QLabel(msg.ACTIVITY_JOURNAL_SAFETY())
         self.review_history_safety.setObjectName("reviewHistorySafety")
         self.review_history_safety.setWordWrap(True)
         layout.addWidget(self.review_history_safety)
@@ -137,24 +142,22 @@ class HistoryWorkspace(QWidget):
         self.recovery_attention_banner.setObjectName("recoveryAttentionBanner")
         recovery_banner_layout = QHBoxLayout(self.recovery_attention_banner)
         recovery_banner_layout.setContentsMargins(0, 0, 0, 0)
-        self.recovery_attention_banner_text = QLabel("No transaction recovery attention required.")
+        self.recovery_attention_banner_text = QLabel(msg.ACTIVITY_RESOLVE_EMPTY())
         self.recovery_attention_banner_text.setObjectName("recoveryAttentionBannerText")
         self.recovery_attention_banner_text.setWordWrap(True)
         self.recovery_attention_banner_text.setProperty("tone", "danger")
         recovery_banner_layout.addWidget(self.recovery_attention_banner_text, 1)
-        self.open_recovery_attention_button = QPushButton("View Recovery Items")
+        self.open_recovery_attention_button = QPushButton(msg.ACTIVITY_RESOLVE_OPEN())
         self.open_recovery_attention_button.setObjectName("openRecoveryAttentionButton")
-        self.open_recovery_attention_button.setAccessibleName("Open transaction recovery attention")
-        self.open_recovery_attention_button.setToolTip(
-            "Show the exact current operations behind the startup recovery warning."
-        )
+        self.open_recovery_attention_button.setAccessibleName(msg.ACTIVITY_RESOLVE_OPEN_NAME())
+        self.open_recovery_attention_button.setToolTip(msg.ACTIVITY_RESOLVE_OPEN_TIP())
         recovery_banner_layout.addWidget(self.open_recovery_attention_button)
         self.recovery_attention_banner.hide()
         layout.addWidget(self.recovery_attention_banner)
 
         self.history_tabs = QTabWidget()
         self.history_tabs.setObjectName("historyTabs")
-        self.history_tabs.setAccessibleName("Journal categories")
+        self.history_tabs.setAccessibleName(msg.ACTIVITY_JOURNAL_TABS())
         decisions_tab, decisions_layout = self._tab("decisionHistoryTab")
         operations_tab, operations_layout = self._tab("operationHistoryTab")
         file_tab, file_layout = self._tab("fileTransactionHistoryTab")
@@ -162,52 +165,41 @@ class HistoryWorkspace(QWidget):
         bulk_file_tab, bulk_file_layout = self._tab("bulkFileTransactionHistoryTab")
         artwork_tab, artwork_layout = self._tab("artworkTransactionHistoryTab")
         recovery_tab, recovery_layout = self._tab("recoveryAttentionHistoryTab")
-        self.history_tabs.addTab(decisions_tab, "Decisions")
-        self.history_tabs.addTab(operations_tab, "Operations")
-        self.history_tabs.addTab(file_tab, "File transactions")
-        self.history_tabs.addTab(filename_tab, "Filename transactions")
-        self.history_tabs.addTab(bulk_file_tab, "Batch transactions")
-        self.history_tabs.addTab(artwork_tab, "Artwork transactions")
-        self.history_tabs.addTab(recovery_tab, "Recovery attention")
+        self.history_tabs.addTab(decisions_tab, msg.ACTIVITY_FILTER_DECISIONS())
+        self.history_tabs.addTab(operations_tab, msg.ACTIVITY_JOURNAL_OPERATIONS())
+        self.history_tabs.addTab(file_tab, msg.ACTIVITY_JOURNAL_FILES())
+        self.history_tabs.addTab(filename_tab, msg.ACTIVITY_JOURNAL_FILENAMES())
+        self.history_tabs.addTab(bulk_file_tab, msg.ACTIVITY_JOURNAL_BATCH())
+        self.history_tabs.addTab(artwork_tab, msg.ACTIVITY_JOURNAL_ARTWORK())
+        self.history_tabs.addTab(recovery_tab, msg.ACTIVITY_JOURNAL_RECOVERY())
         self.recovery_attention_tab = recovery_tab
         self.open_recovery_attention_button.clicked.connect(
             lambda: self.history_tabs.setCurrentWidget(self.recovery_attention_tab)
         )
         layout.addWidget(self.history_tabs, 1)
 
-        self.recovery_attention_status = QLabel("Checking current transaction state…")
+        self.recovery_attention_status = QLabel(msg.ACTIVITY_RESOLVE_CHECKING())
         self.recovery_attention_status.setObjectName("recoveryAttentionHistoryStatus")
         self.recovery_attention_status.setWordWrap(True)
         recovery_layout.addWidget(self.recovery_attention_status)
-        recovery_explanation = QLabel(
-            "These are current transaction heads, not every historical warning. Projection "
-            "items mean a verified file write may already be durable while Library or Review "
-            "still needs reconciliation. Activity never authorizes another file write."
-        )
+        recovery_explanation = QLabel(msg.ACTIVITY_RESOLVE_EXPLANATION())
         recovery_explanation.setObjectName("recoveryAttentionExplanation")
         recovery_explanation.setWordWrap(True)
         recovery_layout.addWidget(recovery_explanation)
         recovery_actions = QHBoxLayout()
-        self.recovery_resolution_guidance = QLabel(
-            "Select one or more rows to see the safe resolution available for each item."
-        )
+        self.recovery_resolution_guidance = QLabel(msg.ACTIVITY_RESOLVE_SELECT())
         self.recovery_resolution_guidance.setObjectName("recoveryResolutionGuidance")
         self.recovery_resolution_guidance.setWordWrap(True)
         recovery_actions.addWidget(self.recovery_resolution_guidance, 1)
-        self.open_recovery_items_in_review_button = QPushButton("Open in Review")
+        self.open_recovery_items_in_review_button = QPushButton(msg.ACTIVITY_BANNER_REVIEW())
         self.open_recovery_items_in_review_button.setObjectName("openRecoveryItemsInReviewButton")
-        self.open_recovery_items_in_review_button.setToolTip(
-            "Open affected files in Review. Activity never authorizes a media write."
-        )
+        self.open_recovery_items_in_review_button.setToolTip(msg.ACTIVITY_RESOLVE_REVIEW_TIP())
         self.open_recovery_items_in_review_button.setEnabled(False)
         self.open_recovery_items_in_review_button.clicked.connect(callbacks.open_recovery_in_review)
         recovery_actions.addWidget(self.open_recovery_items_in_review_button)
-        self.reconcile_recovery_inventory_button = QPushButton("Reconcile inventory")
+        self.reconcile_recovery_inventory_button = QPushButton(msg.ACTIVITY_RESOLVE_INVENTORY())
         self.reconcile_recovery_inventory_button.setObjectName("reconcileRecoveryInventoryButton")
-        self.reconcile_recovery_inventory_button.setToolTip(
-            "Revalidate an already-durable file and finish only its Library/Review projection. "
-            "This does not write media."
-        )
+        self.reconcile_recovery_inventory_button.setToolTip(msg.ACTIVITY_RESOLVE_INVENTORY_TIP())
         self.reconcile_recovery_inventory_button.setEnabled(False)
         self.reconcile_recovery_inventory_button.clicked.connect(
             callbacks.reconcile_recovery_inventory
@@ -216,13 +208,10 @@ class HistoryWorkspace(QWidget):
         # 0.8.61: per entry (the selected rows; Enter or a double-click on a row too): each
         # affected file as it is now and the user's own resolution. It changes no file, so it
         # has the normal style.
-        self.check_recovery_entries_button = QPushButton("Check and resolve…")
+        self.check_recovery_entries_button = QPushButton(msg.ACTIVITY_RESOLVE_CHECK())
         self.check_recovery_entries_button.setObjectName("checkRecoveryEntriesButton")
-        self.check_recovery_entries_button.setAccessibleName("Check and resolve")
-        self.check_recovery_entries_button.setToolTip(
-            "See each affected file of the selected entries as it is now, and mark what "
-            "BeatNeat can't prove as resolved. No file is changed."
-        )
+        self.check_recovery_entries_button.setAccessibleName(msg.ACTIVITY_BANNER_RESOLVE())
+        self.check_recovery_entries_button.setToolTip(msg.ACTIVITY_RESOLVE_CHECK_TIP())
         self.check_recovery_entries_button.setEnabled(False)
         self.check_recovery_entries_button.clicked.connect(callbacks.check_recovery_entries)
         recovery_actions.addWidget(self.check_recovery_entries_button)
@@ -230,64 +219,61 @@ class HistoryWorkspace(QWidget):
         self.recovery_attention_model = QStandardItemModel(0, 7, self)
         self.recovery_attention_model.setHorizontalHeaderLabels(
             [
-                "Area / Operation",
-                "Stage",
-                "Occurred",
-                "Path / Scope",
-                "Operation ID",
-                "Event",
-                "What It Means",
+                msg.ACTIVITY_COLUMN_AREA(),
+                msg.ACTIVITY_COLUMN_STAGE(),
+                msg.ACTIVITY_COLUMN_OCCURRED(),
+                msg.ACTIVITY_COLUMN_SCOPE_PATH(),
+                msg.ACTIVITY_COLUMN_ID(),
+                msg.ACTIVITY_COLUMN_EVENT(),
+                msg.ACTIVITY_COLUMN_EXPLAIN(),
             ]
         )
         self.recovery_attention_table = self._table(
             "recoveryAttentionHistoryTable",
-            "Current transactions requiring recovery attention",
+            msg.ACTIVITY_JOURNAL_RECOVERY_NAME(),
             self.recovery_attention_model,
             (145, 190, 145, 340, 105, 170, 520),
         )
         recovery_layout.addWidget(self.recovery_attention_table, 1)
-        earlier = QPushButton("Check earlier failures…")
+        earlier = QPushButton(msg.ACTIVITY_RESOLVE_EARLIER())
         earlier.setObjectName("checkEarlierFailuresButton")
-        earlier.setAccessibleName("Check earlier failures")
-        earlier.setToolTip(
-            "Check the files from older conversions, companion file changes and removals "
-            "that stopped. Nothing is retried or changed."
-        )
+        earlier.setAccessibleName(msg.ACTIVITY_RESOLVE_EARLIER_NAME())
+        earlier.setToolTip(msg.ACTIVITY_RESOLVE_EARLIER_TIP())
         earlier.setMinimumHeight(24)
         earlier.clicked.connect(callbacks.check_earlier_failures)
         recovery_layout.addWidget(earlier, 0, Qt.AlignmentFlag.AlignLeft)
 
-        self.operation_history_status = QLabel("No operational activity loaded.")
+        self.operation_history_status = QLabel(msg.ACTIVITY_HISTORY_INITIAL_OPERATIONS())
         self.operation_history_status.setObjectName("operationHistoryStatus")
         operations_layout.addWidget(self.operation_history_status)
         self.operation_history_model = QStandardItemModel(0, 5, self)
         self.operation_history_model.setHorizontalHeaderLabels(
-            ["Operation", "State", "Occurred", "Path", "Details"]
+            [
+                msg.ACTIVITY_COLUMN_OPERATION(),
+                msg.ACTIVITY_COLUMN_STATE(),
+                msg.ACTIVITY_COLUMN_OCCURRED(),
+                msg.ACTIVITY_COLUMN_PATH(),
+                msg.ACTIVITY_BANNER_DETAILS(),
+            ]
         )
         self.operation_history_table = self._table(
             "operationHistoryTable",
-            "Recoverable removal and workflow outcome history",
+            msg.ACTIVITY_JOURNAL_OPERATIONS_NAME(),
             self.operation_history_model,
             (170, 105, 150, 340, 500),
         )
         operations_layout.addWidget(self.operation_history_table, 1)
 
-        self.artwork_transaction_status = QLabel("No artwork transaction events loaded.")
+        self.artwork_transaction_status = QLabel(msg.ACTIVITY_HISTORY_INITIAL_ART())
         self.artwork_transaction_status.setObjectName("artworkTransactionHistoryStatus")
         artwork_layout.addWidget(self.artwork_transaction_status)
         artwork_actions = QHBoxLayout()
-        artwork_actions.addWidget(
-            QLabel("Restore the newest eligible artwork transaction from its verified backup.")
-        )
+        artwork_actions.addWidget(_undo_explanation(msg.ACTIVITY_HISTORY_ART()))
         artwork_actions.addStretch(1)
-        self.undo_artwork_transaction_button = QPushButton("Undo latest artwork change…")
+        self.undo_artwork_transaction_button = QPushButton(msg.ACTIVITY_HISTORY_UNDO_ART())
         self.undo_artwork_transaction_button.setObjectName("undoLatestArtworkTransactionButton")
-        self.undo_artwork_transaction_button.setAccessibleName(
-            "Undo the latest eligible artwork transaction"
-        )
-        self.undo_artwork_transaction_button.setToolTip(
-            "Restores the exact verified pre-artwork backup after confirmation."
-        )
+        self.undo_artwork_transaction_button.setAccessibleName(msg.ACTIVITY_HISTORY_UNDO_ART_NAME())
+        self.undo_artwork_transaction_button.setToolTip(msg.ACTIVITY_HISTORY_UNDO_ART_TIP())
         self.undo_artwork_transaction_button.setProperty(
             "kind", "write"
         )  # 0.8.36 (V-01): Undo writes files
@@ -297,32 +283,32 @@ class HistoryWorkspace(QWidget):
         artwork_layout.addLayout(artwork_actions)
         self.artwork_transaction_model = QStandardItemModel(0, 5, self)
         self.artwork_transaction_model.setHorizontalHeaderLabels(
-            ["Event", "Occurred", "Path", "Operation", "Parent"]
+            [
+                msg.ACTIVITY_COLUMN_EVENT(),
+                msg.ACTIVITY_COLUMN_OCCURRED(),
+                msg.ACTIVITY_COLUMN_PATH(),
+                msg.ACTIVITY_COLUMN_OPERATION(),
+                msg.ACTIVITY_COLUMN_PARENT(),
+            ]
         )
         self.artwork_transaction_table = self._table(
             "artworkTransactionHistoryTable",
-            "Artwork transaction event history",
+            msg.ACTIVITY_JOURNAL_ARTWORK_NAME(),
             self.artwork_transaction_model,
             (180, 145, 360, 105, 105),
         )
         artwork_layout.addWidget(self.artwork_transaction_table, 1)
 
-        self.file_transaction_status = QLabel("No file transaction events loaded.")
+        self.file_transaction_status = QLabel(msg.ACTIVITY_HISTORY_INITIAL_FILE())
         self.file_transaction_status.setObjectName("fileTransactionHistoryStatus")
         file_layout.addWidget(self.file_transaction_status)
         file_actions = QHBoxLayout()
-        file_actions.addWidget(
-            QLabel("Restore the newest eligible tag or path transaction from its verified backup.")
-        )
+        file_actions.addWidget(_undo_explanation(msg.ACTIVITY_HISTORY_FILES()))
         file_actions.addStretch(1)
-        self.undo_file_transaction_button = QPushButton("Undo latest tag/path change…")
+        self.undo_file_transaction_button = QPushButton(msg.ACTIVITY_HISTORY_UNDO_FILES())
         self.undo_file_transaction_button.setObjectName("undoLatestFileTransactionButton")
-        self.undo_file_transaction_button.setAccessibleName(
-            "Undo the latest eligible tag or path transaction"
-        )
-        self.undo_file_transaction_button.setToolTip(
-            "Restores the exact verified pre-Apply backup and original path after confirmation."
-        )
+        self.undo_file_transaction_button.setAccessibleName(msg.ACTIVITY_HISTORY_UNDO_FILES_NAME())
+        self.undo_file_transaction_button.setToolTip(msg.ACTIVITY_HISTORY_UNDO_FILES_TIP())
         self.undo_file_transaction_button.setProperty(
             "kind", "write"
         )  # 0.8.36 (V-01): Undo writes files
@@ -332,32 +318,36 @@ class HistoryWorkspace(QWidget):
         file_layout.addLayout(file_actions)
         self.file_transaction_model = QStandardItemModel(0, 7, self)
         self.file_transaction_model.setHorizontalHeaderLabels(
-            ["Event", "Occurred", "Source", "Target", "Kind", "Operation", "Parent"]
+            [
+                msg.ACTIVITY_COLUMN_EVENT(),
+                msg.ACTIVITY_COLUMN_OCCURRED(),
+                msg.ACTIVITY_COLUMN_SOURCE(),
+                msg.ACTIVITY_COLUMN_TARGET(),
+                msg.ACTIVITY_COLUMN_KIND(),
+                msg.ACTIVITY_COLUMN_OPERATION(),
+                msg.ACTIVITY_COLUMN_PARENT(),
+            ]
         )
         self.file_transaction_table = self._table(
             "fileTransactionHistoryTable",
-            "Managed tag and path transaction history",
+            msg.ACTIVITY_JOURNAL_FILES_NAME(),
             self.file_transaction_model,
             (180, 145, 300, 300, 100, 105, 105),
         )
         file_layout.addWidget(self.file_transaction_table, 1)
 
-        self.filename_transaction_status = QLabel("No filename transaction events loaded.")
+        self.filename_transaction_status = QLabel(msg.ACTIVITY_HISTORY_INITIAL_NAME())
         self.filename_transaction_status.setObjectName("filenameTransactionHistoryStatus")
         filename_layout.addWidget(self.filename_transaction_status)
         filename_actions = QHBoxLayout()
-        filename_actions.addWidget(
-            QLabel("Restore every original path in the newest eligible rename transaction.")
-        )
+        filename_actions.addWidget(_undo_explanation(msg.ACTIVITY_HISTORY_NAMES()))
         filename_actions.addStretch(1)
-        self.undo_filename_transaction_button = QPushButton("Undo latest rename…")
+        self.undo_filename_transaction_button = QPushButton(msg.ACTIVITY_HISTORY_UNDO_NAMES())
         self.undo_filename_transaction_button.setObjectName("undoLatestFilenameTransactionButton")
         self.undo_filename_transaction_button.setAccessibleName(
-            "Undo the latest eligible filename-only transaction"
+            msg.ACTIVITY_HISTORY_UNDO_NAMES_NAME()
         )
-        self.undo_filename_transaction_button.setToolTip(
-            "Restores every original path after exact target and backup verification."
-        )
+        self.undo_filename_transaction_button.setToolTip(msg.ACTIVITY_HISTORY_UNDO_NAMES_TIP())
         self.undo_filename_transaction_button.setProperty(
             "kind", "write"
         )  # 0.8.36 (V-01): Undo writes files
@@ -367,32 +357,36 @@ class HistoryWorkspace(QWidget):
         filename_layout.addLayout(filename_actions)
         self.filename_transaction_model = QStandardItemModel(0, 7, self)
         self.filename_transaction_model.setHorizontalHeaderLabels(
-            ["Event", "Occurred", "Files", "First source", "First target", "Operation", "Parent"]
+            [
+                msg.ACTIVITY_COLUMN_EVENT(),
+                msg.ACTIVITY_COLUMN_OCCURRED(),
+                msg.ACTIVITY_COLUMN_FILES(),
+                msg.ACTIVITY_COLUMN_FIRST_SOURCE(),
+                msg.ACTIVITY_COLUMN_FIRST_TARGET(),
+                msg.ACTIVITY_COLUMN_OPERATION(),
+                msg.ACTIVITY_COLUMN_PARENT(),
+            ]
         )
         self.filename_transaction_table = self._table(
             "filenameTransactionHistoryTable",
-            "Filename-only transaction event history",
+            msg.ACTIVITY_JOURNAL_FILENAMES_NAME(),
             self.filename_transaction_model,
             (170, 145, 70, 300, 300, 105, 105),
         )
         filename_layout.addWidget(self.filename_transaction_table, 1)
 
-        self.bulk_file_transaction_status = QLabel("No batch transaction events loaded.")
+        self.bulk_file_transaction_status = QLabel(msg.ACTIVITY_HISTORY_INITIAL_BATCH())
         self.bulk_file_transaction_status.setObjectName("bulkFileTransactionHistoryStatus")
         bulk_file_layout.addWidget(self.bulk_file_transaction_status)
         bulk_file_actions = QHBoxLayout()
-        bulk_file_actions.addWidget(
-            QLabel("Restore every file in the newest eligible batch from verified backups.")
-        )
+        bulk_file_actions.addWidget(_undo_explanation(msg.ACTIVITY_HISTORY_BATCH()))
         bulk_file_actions.addStretch(1)
-        self.undo_bulk_file_transaction_button = QPushButton("Undo latest batch…")
+        self.undo_bulk_file_transaction_button = QPushButton(msg.ACTIVITY_HISTORY_UNDO_BATCH())
         self.undo_bulk_file_transaction_button.setObjectName("undoLatestBulkFileTransactionButton")
         self.undo_bulk_file_transaction_button.setAccessibleName(
-            "Undo the latest eligible batch transaction"
+            msg.ACTIVITY_HISTORY_UNDO_BATCH_NAME()
         )
-        self.undo_bulk_file_transaction_button.setToolTip(
-            "Restores every file in the latest committed batch after confirmation."
-        )
+        self.undo_bulk_file_transaction_button.setToolTip(msg.ACTIVITY_HISTORY_UNDO_BATCH_TIP())
         self.undo_bulk_file_transaction_button.setProperty(
             "kind", "write"
         )  # 0.8.36 (V-01): Undo writes files
@@ -402,34 +396,42 @@ class HistoryWorkspace(QWidget):
         bulk_file_layout.addLayout(bulk_file_actions)
         self.bulk_file_transaction_model = QStandardItemModel(0, 7, self)
         self.bulk_file_transaction_model.setHorizontalHeaderLabels(
-            ["Event", "Occurred", "Kind", "Files", "Operation", "Parent", "Backup cleanup"]
+            [
+                msg.ACTIVITY_COLUMN_EVENT(),
+                msg.ACTIVITY_COLUMN_OCCURRED(),
+                msg.ACTIVITY_COLUMN_KIND(),
+                msg.ACTIVITY_COLUMN_FILES(),
+                msg.ACTIVITY_COLUMN_OPERATION(),
+                msg.ACTIVITY_COLUMN_PARENT(),
+                msg.ACTIVITY_COLUMN_CLEANUP(),
+            ]
         )
         self.bulk_file_transaction_table = self._table(
             "bulkFileTransactionHistoryTable",
-            "Bulk Apply and Undo transaction history",
+            msg.ACTIVITY_JOURNAL_BATCH_NAME(),
             self.bulk_file_transaction_model,
             (190, 145, 120, 80, 110, 110, 140),
         )
         bulk_file_layout.addWidget(self.bulk_file_transaction_table, 1)
 
-        self.review_history_status = QLabel("Open this workspace to load Review history.")
+        self.review_history_status = QLabel(msg.ACTIVITY_HISTORY_INITIAL_DECISIONS())
         self.review_history_status.setObjectName("reviewHistoryStatus")
         decisions_layout.addWidget(self.review_history_status)
         self.review_history_model = QStandardItemModel(0, 7, self)
         self.review_history_model.setHorizontalHeaderLabels(
             [
-                "Decision",
-                "Decided",
-                "Path",
-                "Proposed metadata",
-                "Provider",
-                "Confidence",
-                "Batch",
+                msg.ACTIVITY_COLUMN_DECISION(),
+                msg.ACTIVITY_COLUMN_DECIDED(),
+                msg.ACTIVITY_COLUMN_PATH(),
+                msg.ACTIVITY_COLUMN_PROPOSED(),
+                msg.ACTIVITY_COLUMN_PROVIDER(),
+                msg.ACTIVITY_COLUMN_CONFIDENCE(),
+                msg.ACTIVITY_COLUMN_BATCH(),
             ]
         )
         self.review_history_table = self._table(
             "reviewHistoryTable",
-            "Immutable Review decision history",
+            msg.ACTIVITY_JOURNAL_DECISIONS_NAME(),
             self.review_history_model,
             (110, 140, 320, 320, 100, 90, 90),
         )
@@ -443,7 +445,7 @@ class HistoryWorkspace(QWidget):
         """The former transaction drawer's table of recent jobs, as the last tab (0.8.9)."""
 
         self.recent_jobs_tab = tab
-        self.history_tabs.addTab(tab, "Recent jobs")
+        self.history_tabs.addTab(tab, msg.ACTIVITY_JOURNAL_RECENT())
         # 0.8.15: its header offers Fit columns to the window too (its fit: RECENT_JOBS_FIT).
         for table in tab.findChildren(QTableView):
             install_fit_menu(table)
@@ -571,5 +573,5 @@ class HistoryWorkspace(QWidget):
         for column, width in enumerate(widths):
             table.setColumnWidth(column, width)
         # 0.8.36: an empty journal says so.
-        attach_empty_state(table, "Nothing recorded here yet.")
+        attach_empty_state(table, msg.ACTIVITY_JOURNAL_EMPTY())
         return table

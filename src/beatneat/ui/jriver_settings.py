@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.media_server_settings import TrustedCertificate
+from beatneat.ui import review_messages as msg
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import remember_table_layout
 
@@ -313,6 +314,9 @@ class _LinesDialog(QDialog):
             "Each entry is read again just before its change and backed up; Undo restores it. "
             "Files are not changed."
         )
+        if paused:
+            # A paused send retains the original confirmation, which can cover both programs.
+            note.setText(f"{note.text()} {msg.SCOPE_PAUSED()}")
         note.setWordWrap(True)
         layout.addWidget(note)
         buttons = QDialogButtonBox()
@@ -667,7 +671,7 @@ class JRiverControls(QObject):
     def _start_preview(self) -> None:
         service = self._ready()
         if service is not None and self._runner.start(
-            "preview", lambda _p: service.preview_media_servers_waiting()
+            "preview", lambda _p: service.preview_media_servers_waiting(server="jriver")
         ):
             _show(self.status, "Reading JRiver for the exact preview…")
 

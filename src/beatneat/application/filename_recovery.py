@@ -11,6 +11,7 @@ from typing import Final
 
 from sqlalchemy.exc import OperationalError
 
+from beatneat.application import exact_files
 from beatneat.application import recovery_availability as availability
 from beatneat.application.filename_rename import (
     FilenameRenameError,
@@ -33,6 +34,7 @@ from beatneat.application.metadata_mutation import (
     capture_file_identity,
 )
 from beatneat.application.mutation_plan import CompanionMove, PathIdentity
+from beatneat.audio.media import inspect_media
 from beatneat.db.engine import SessionFactory
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.filename_rename_repository import (
@@ -100,7 +102,7 @@ def record_filename_preflight(
     event: FilenameRenameEvent,
     store: FilenameRenameEventStore,
     factory: SessionFactory,
-) -> None:
+) -> list[Evidence]:
     """Record absence before the first copy, including each companion and staging name."""
     items: list[Evidence] = []
     with factory() as session:
@@ -132,6 +134,21 @@ def record_filename_preflight(
         # A library from before 0181 has no place for it. Its Renames work as they did then.
         if keeps_recovery_records(factory):
             raise
+    return items
+
+
+def incoming_snapshot(
+    preflight: list[Evidence], index: int, expected: PathIdentity
+) -> tuple[int, int]:
+    """Undo reuses the original Rename plan, but it observes its own incoming file time."""
+    if preflight:
+        if index >= len(preflight) or preflight[index].get("index") != index:
+            raise FilenameRenameError("The record of the original files is incomplete.")
+        stamp = preflight[index].get("mtime")
+        if isinstance(stamp, int):
+            return expected.size_bytes, stamp
+    # Older journal entries have only the original plan.
+    return expected.size_bytes, expected.modified_time_ns
 
 
 def _verified(path: Path, expected: PathIdentity) -> PathIdentity:
@@ -320,15 +337,17 @@ def _return_file(move: _Move, action: str, operation_id: str) -> None:
         _remove_verified_source(unfinished, partial, unfinished.lstat(), operation_id=operation_id)
     if not move.case_only and _at(target) is not None:
         # The copy had finished. Only the file it came from is left.
-        _verified(target, move.expected)
-        _remove_verified_source(source, current, source.lstat(), operation_id=operation_id)
+        with exact_files.hold(target, move.expected) as published:
+            _remove_verified_source(
+                source, current, source.lstat(), operation_id=operation_id, keep=published
+            )
     elif move.case_only and action == "moved":
         FilenameRenameService._move_member(
             CompanionMove(current, target), operation_id=operation_id
         )
     else:
         try:
-            _publish_without_replace(source, target)
+            _publish_without_replace(source, target, expected=current)
         except OSError as exc:
             if exc.errno != errno.EXDEV and getattr(exc, "winerror", None) != 17:
                 raise
@@ -387,12 +406,14 @@ def _reconcile(
             ):
                 continue
             inventory.recover_filename_location(
+                inspect_changed=inspect_media,
                 source_path=other,
                 target_path=wanted,
                 original_id=original_id,
                 original_status=status,
                 size_bytes=current.size_bytes,
                 modified_time_ns=current.modified_time_ns,
+                previous=incoming_snapshot(preflight, index, move.expected),
             )
         if commit:
             for index in range(completed, len(plan.members)):

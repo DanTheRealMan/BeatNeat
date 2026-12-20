@@ -105,6 +105,8 @@ from beatneat.application.removal_playlists import (
     PlaylistRemovalPreviewRequired,
     require_playlist_restore_order,
 )
+from beatneat.application.restored_file import restore_notice
+from beatneat.application.review_recording import FPCALC_MISSING, RECORDING_INCONCLUSIVE
 from beatneat.application.video_tracks import VideoTrackIndex
 from beatneat.application.volume_reachability import volume_answers_cached, volume_root
 from beatneat.automation.duplicate_receipts import (
@@ -117,6 +119,7 @@ from beatneat.automation.plex_batch_memory import DEFERRED_PLEX_RECHECKS
 from beatneat.automation.serialization import jsonable
 from beatneat.db.duplicate_recovery_repository import payload_path
 from beatneat.db.models import DuplicateRecoveryEventModel
+from beatneat.db.recording_notice import FullAutoRecordingNotice
 from beatneat.db.repositories import normalize_path
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain import duplicate_albums as albums
@@ -649,6 +652,14 @@ class BatchedOperations:
         or a source whose only failure is an earlier unreadable moment (a scan's network error,
         an integrity audit that could not read the file)."""
 
+        # A tool can return, or a comparison can finish, without the song's
+        # identity changing. Standing refusal memory must not skip the retry.
+        refusal = item.get("write_refusal")
+        if isinstance(refusal, Mapping) and refusal.get("cause") in (
+            FPCALC_MISSING,
+            RECORDING_INCONCLUSIVE,
+        ):
+            return True
         classification = item.get("recovery_classification")
         detail = classification.get("detail") if isinstance(classification, Mapping) else None
         words = " ".join(
@@ -1824,6 +1835,9 @@ class BatchedOperations:
         batch_run_id = uuid4().hex
         outcomes = _Outcomes()
         total = sum(len(batch.paths) for batch in bound)
+        recording_notice = FullAutoRecordingNotice(
+            self._service.session_factory, (path for batch in bound for path in batch.paths)
+        )
         items: list[dict[str, Any]] = []
         review_servers: set[str] = set()
         counts: dict[str, int] = {}
@@ -1852,6 +1866,7 @@ class BatchedOperations:
             def run() -> dict[str, Any]:
                 return self._service.execute_full_auto(
                     [Path(path) for path in batch.paths],
+                    _recording_notice=recording_notice,
                     confirmation_id=batch.confirmation_id,
                     naming_template=naming_template,
                     path_update_mode=cast(Any, path_update_mode),
@@ -2043,6 +2058,8 @@ class BatchedOperations:
             self.memory.record(
                 FULL_AUTO, refusals, cleared=cleared, max_age_days=self._memory_days()
             )
+        if outcomes.status() == "completed":
+            recording_notice.finish()
         written = [
             str(item.get("target_path") or item.get("path"))
             for item in items
@@ -2519,6 +2536,7 @@ class BatchedOperations:
                             "operation_id": operation_id,
                             "path": entry["path"],
                             "restore_operation_id": result.get("operation_id"),
+                            **restore_notice(result),
                             **(
                                 {"restored_playlist_paths": result["restored_playlist_paths"]}
                                 if result.get("restored_playlist_paths")

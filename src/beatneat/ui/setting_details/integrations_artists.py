@@ -566,7 +566,8 @@ DETAILS: dict[str, SettingDetails] = {
             "playback-only bearer token beside the full-access one and publishes it to its own "
             "user-only file. Only that process reads the setting, at start, so a change takes "
             "effect at its next start. The playback bridge (`beatneat automation mcp --client`, "
-            "or the installed `beatneat_playback_bridge.py`) calls the server with this token."
+            "the installed `beatneat_playback_bridge.py` or BeatNeat's extension in the Claude "
+            "app) calls the server with this token."
         ),
         options=(
             on(

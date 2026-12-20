@@ -32,7 +32,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.application.service_control import Command, PanelFacts, ServiceControl, State, View
+from beatneat.application.service_control import (
+    Command,
+    PanelFacts,
+    ServiceControl,
+    StartWaitsError,
+    State,
+    View,
+)
 from beatneat.ui.thread_lifetime import release_worker, start_worker
 from beatneat.ui.tray_icon import badge as badge
 from beatneat.ui.tray_icon import icon_state, taskbar_dark
@@ -456,6 +463,7 @@ class PowerMessages(QAbstractNativeEventFilter):
 
 class _Request(QObject):
     done = Signal(object, bool)
+    waits = Signal(str)
 
     def __init__(self, work: Callable[[], View]) -> None:
         super().__init__()
@@ -465,6 +473,9 @@ class _Request(QObject):
     def run(self) -> None:
         try:
             result = self._work()
+        except StartWaitsError as exc:
+            self.waits.emit(str(exc))
+            self.done.emit(View("stopped"), False)
         except Exception:
             # A refusal, error or lost reply never justifies retrying the command.
             self.done.emit(View("unreachable"), True)
@@ -753,7 +764,14 @@ class Presenter(QObject):
         if not polling and self.panel is not None and self.panel.isVisible():
             self.panel.set_pending(True)
         request.done.connect(self._result, Qt.ConnectionType.QueuedConnection)
+        request.waits.connect(self._start_waits, Qt.ConnectionType.QueuedConnection)
         start_worker(thread, request)
+
+    @Slot(str)
+    def _start_waits(self, message: str) -> None:
+        """An update still has to ask about a backup. Quiet mode doesn't hide the only reason."""
+        if not self._closed and self.tray is not None:
+            self.tray.showMessage("BeatNeat", message)
 
     @Slot(object, bool)
     def _result(self, view: View, failed: bool) -> None:

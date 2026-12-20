@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 from pathlib import Path
@@ -28,9 +29,16 @@ from scripts.run_test_matrix import (
 
 
 def test_local_test_tiers_preserve_full_matrix_and_label_fast_feedback() -> None:
-    assert [shard.name for shard in shards_for("fast")] == ["unit", "integration"]
+    assert [(s.name, s.workers) for s in shards_for("fast")] == [
+        ("unit", 2),
+        ("unit-automation-1", 2),
+        ("unit-automation-2", 2),
+        ("unit-rest", 3),
+        ("integration", 2),
+    ]
     assert shards_for("full") == TEST_SHARDS
-    assert len(TEST_SHARDS) == 8
+    assert len(TEST_SHARDS) == 11
+    assert len({s.name for s in TEST_SHARDS}) == len(TEST_SHARDS)
     assert {shard.lane for shard in TEST_SHARDS} == {
         "parallel-unit",
         "parallel-integration",
@@ -44,31 +52,171 @@ def test_local_test_tiers_preserve_full_matrix_and_label_fast_feedback() -> None
 
 
 @pytest.mark.parametrize("unit_exit", [0, 1])
-def test_only_stateful_shards_wait_for_unit_in_the_full_tier(unit_exit: int) -> None:
+def test_stateful_follows_every_unit_part_even_on_failure(unit_exit: int) -> None:
     waiting = list(shards_for("full"))
-    initial = run_test_matrix.take_ready_shards(waiting, {}, tier="full")
-    assert [shard.name for shard in initial] == [
-        "unit",
-        "integration",
-        "qt-1",
-        "qt-2",
-        "qt-3",
-        "qt-4",
-    ]
-    assert not run_test_matrix.take_ready_shards(waiting, {"qt-2": 0}, tier="full")
-    # A failure still releases both groups without waiting for integration or Qt.
-    ready = run_test_matrix.take_ready_shards(waiting, {"unit": unit_exit}, tier="full")
-    assert [shard.name for shard in ready] == ["stateful-1", "stateful-2"]
+    finished: dict[str, int] = {}
+
+    def release(**results: int) -> list[str]:
+        finished.update(results)
+        return [s.name for s in run_test_matrix.take_ready_shards(waiting, finished, tier="full")]
+
+    assert release() == ["unit", "integration"]
+    assert not release()
+    assert release(unit=unit_exit) == ["unit-automation-1"]
+    assert release(**{"unit-automation-1": unit_exit}) == ["unit-automation-2"]
+    assert release(**{"unit-automation-2": unit_exit}) == ["unit-rest"]
+    assert release(integration=0) == ["qt-1"]
+    assert release(**{"unit-rest": unit_exit}) == ["stateful-1"]
+    assert release(**{"stateful-1": 1}) == ["stateful-2"]
+    for index in range(1, 4):
+        assert release(**{f"qt-{index}": 0}) == [f"qt-{index + 1}"]
     assert not waiting
-    assert not run_test_matrix.take_ready_shards(waiting, {"unit": unit_exit}, tier="full")
-    fast = list(shards_for("fast"))
-    assert run_test_matrix.take_ready_shards(fast, {}, tier="fast") == list(shards_for("fast"))
-    assert not fast
+    assert not release()
+
+
+@pytest.mark.parametrize("tier", ["fast", "full"])
+@pytest.mark.parametrize("jobs", range(1, 9))
+def test_local_jobs_limit_releases_every_shard_once(tier: str, jobs: int) -> None:
+    waiting = list(shards_for(tier))
+    finished: dict[str, int] = {}
+    while waiting:
+        ready = run_test_matrix.take_ready_shards(waiting, finished, tier=tier, jobs=jobs)
+        assert 1 <= len(ready) <= jobs
+        if not finished:
+            eligible = [s for s in shards_for(tier) if s.lane != "serial-stateful"]
+            assert len(ready) == min(jobs, len(eligible))
+        assert not run_test_matrix.take_ready_shards(waiting, finished, tier=tier, jobs=jobs)
+        assert all(shard.name not in finished for shard in ready)
+        finished.update({shard.name: 0 for shard in ready})
+    assert set(finished) == {shard.name for shard in shards_for(tier)}
+
+
+@pytest.mark.parametrize("unit_exit", [0, 1])
+def test_extra_local_slots_wait_for_the_last_unit_part_even_on_failure(unit_exit: int) -> None:
+    waiting = list(shards_for("full"))
+    finished: dict[str, int] = {}
+
+    def release(**results: int) -> set[str]:
+        finished.update(results)
+        return {
+            s.name
+            for s in run_test_matrix.take_ready_shards(waiting, finished, tier="full", jobs=8)
+        }
+
+    # Nine shards may start; eight slots take all but the last Qt shard.
+    assert release() == {s.name for s in TEST_SHARDS if s.lane != "serial-stateful"} - {"qt-4"}
+    assert release(unit=unit_exit, integration=0) == {"qt-4"}
+    assert not release(**{"unit-rest": unit_exit, "unit-automation-1": unit_exit})
+    assert release(**{"unit-automation-2": unit_exit}) == {"stateful-1", "stateful-2"}
+    assert not waiting
+
+
+@pytest.mark.parametrize("jobs", [None, 1, 2, 3, 8])
+def test_local_fast_runner_submits_only_the_files_for_each_part(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    jobs: int | None,
+) -> None:
+    from scripts import ci_test_plan
+
+    submitted: dict[str, list[str]] = {}
+    limit = jobs if jobs is not None else 2
+    first_started = threading.Event()
+    first_batch = threading.Barrier(
+        min(limit, len(shards_for("fast"))), action=first_started.set, timeout=10
+    )
+
+    def record(root, evidence, shard, files, *, coverage):
+        assert shard.name not in submitted and not coverage
+        submitted[shard.name] = files
+        if not first_started.is_set():
+            # Require the requested parallelism without sleeping or launching pytest.
+            first_batch.wait()
+        return shard.name, 0, evidence / "unused.log"
+
+    monkeypatch.setattr(run_test_matrix, "_run_shard", record)
+    monkeypatch.setattr(os, "cpu_count", lambda: 16)
+    argv = ["matrix", "--tier", "fast", "--output-dir", str(tmp_path)]
+    if jobs is not None:
+        argv.extend(["--jobs", str(jobs)])
+    monkeypatch.setattr(sys, "argv", argv)
+    assert run_test_matrix.main() == 0
+    assert first_started.is_set()
+    lines = capsys.readouterr().out.splitlines()
+    assert f"concurrency {limit}" in lines[0]
+    notices = [line for line in lines if "--jobs" in line and "memory" in line.lower()]
+    assert len(notices) == int(jobs is not None)
+    if jobs is not None:
+        assert f"--jobs {jobs}" in notices[0]
+    paths = ci_test_plan.files_by_shard(ci_test_plan.plan(Path(__file__).resolve().parents[2]))
+    assert submitted == {shard.name: paths[shard.name] for shard in shards_for("fast")}
 
 
 def test_failure_log_text_is_safe_for_a_legacy_windows_console() -> None:
     assert _console_safe_text("failure \ufffd detail", encoding="cp1252") == "failure ? detail"
     assert _console_safe_text("failure \ufffd detail", encoding=None) == "failure \ufffd detail"
+
+
+@pytest.mark.parametrize("fault", ["none", "stale", "missing", "empty", "failure"])
+def test_full_runner_requires_fresh_pairs_for_every_part_and_performance(
+    fault: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Exercise the real scheduler and aggregation without starting any child processes.
+    started: list[str] = []
+    checked: list[list[str]] = []
+    eight_started = threading.Barrier(8, timeout=10)
+    for name in ("junit-retired.xml", ".coverage.retired", ".coverage.unit-rest"):
+        (tmp_path / name).write_bytes(b"old")
+
+    def record(root, evidence, shard, files, *, coverage, marker=CONCURRENT_MARKER):
+        assert coverage
+        assert shard.name not in started
+        started.append(shard.name)
+        if fault == "none" and len(started) <= eight_started.parties:
+            eight_started.wait()
+        assert marker == (PERFORMANCE_MARKER if shard == PERFORMANCE_SHARD else CONCURRENT_MARKER)
+        log = evidence / "unused.log"
+        if shard.name == "unit-automation-1" and fault == "failure":
+            log.write_text("failed", encoding="utf-8")
+            return shard.name, 1, log
+        if shard.name != "unit-rest" or fault != "stale":
+            (evidence / f".coverage.{shard.name}").write_bytes(b"new coverage")
+        if shard.name != "unit-automation-2" or fault != "missing":
+            junit = evidence / f"junit-{shard.name}.xml"
+            junit.write_bytes(b"" if fault == "empty" and shard == PERFORMANCE_SHARD else b"new")
+        return shard.name, 0, log
+
+    monkeypatch.setattr(run_test_matrix, "_run_shard", record)
+    monkeypatch.setattr(
+        run_test_matrix, "_run_checked", lambda command, **kw: checked.append(command)
+    )
+    argv = ["matrix", "--tier", "full", "--output-dir", str(tmp_path)]
+    if fault == "none":
+        argv.extend(["--jobs", "8"])
+    monkeypatch.setattr(sys, "argv", argv)
+    if fault in {"stale", "missing", "empty"}:
+        with pytest.raises(SystemExit, match="evidence"):
+            run_test_matrix.main()
+        assert not checked
+        return
+
+    assert run_test_matrix.main() == int(fault == "failure")
+    expected = {shard.name for shard in TEST_SHARDS}
+    if fault == "failure":
+        assert set(started) == expected
+        assert not checked
+        return
+    expected.add(PERFORMANCE_SHARD.name)
+    assert set(started) == expected
+    combine = next(c for c in checked if "combine" in c)
+    assert set(combine[combine.index("--keep") + 1 :]) == {
+        str(tmp_path / f".coverage.{name}") for name in expected
+    }
+    timings = next(c for c in checked if "scripts/ci_test_timings.py" in c)
+    assert set(timings[2 : timings.index("--previous")]) == {
+        str(tmp_path / f"junit-{name}.xml") for name in expected
+    }
 
 
 def test_concurrent_shards_defer_performance_proofs_to_a_solo_run(tmp_path: Path) -> None:
@@ -113,7 +261,7 @@ def test_a_killed_shard_names_the_tests_it_was_running(tmp_path: Path) -> None:
 
     junit = tmp_path / "junit-qt-2.xml"
     command = pytest_command(
-        TEST_SHARDS[6],
+        next(s for s in TEST_SHARDS if s.name == "qt-2"),
         argument_file=tmp_path / "files.txt",
         junit=junit,
         coverage=False,
@@ -261,6 +409,12 @@ def test_only_qt_shards_keep_timeout_exceptions_out_of_gui_callbacks(tmp_path: P
         )
         assert "--timeout=180" in command
         assert ("--timeout-method=thread" in command) == (shard.lane == "serial-qt")
+        if shard.workers:
+            assert command[command.index("-n") + 1] == str(shard.workers)
+            assert command[command.index("--dist") + 1] == "worksteal"
+            assert "--max-worker-restart=0" in command
+        assert f"--ci-shard-index={shard.shard_index}" in command
+        assert f"--ci-shard-count={shard.shard_count}" in command
 
 
 def test_a_test_blocked_with_the_gil_held_still_leaves_its_stack() -> None:
@@ -374,13 +528,13 @@ def test_the_performance_proofs_start_beside_the_serial_tail_once_the_parallel_s
     assert not run_test_matrix.performance_may_start(full, {}, tier="full")
     assert not run_test_matrix.performance_may_start(full, {"unit": 0}, tier="full")
     assert not run_test_matrix.performance_may_start(full, serial_done, tier="full")
-    assert run_test_matrix.performance_may_start(full, {"unit": 0, "integration": 0}, tier="full")
-    assert not run_test_matrix.performance_may_start(
-        full, {"unit": 0, "integration": 0, "qt-2": 1}, tier="full"
-    )
-    assert not run_test_matrix.performance_may_start(
-        shards_for("fast"), {"unit": 0, "integration": 0}, tier="fast"
-    )
+    parallel = {shard.name: 0 for shard in full if shard.workers}
+    for missing in parallel:
+        subset = {name: code for name, code in parallel.items() if name != missing}
+        assert not run_test_matrix.performance_may_start(full, subset, tier="full")
+    assert run_test_matrix.performance_may_start(full, parallel, tier="full")
+    assert not run_test_matrix.performance_may_start(full, {**parallel, "qt-2": 1}, tier="full")
+    assert not run_test_matrix.performance_may_start(shards_for("fast"), parallel, tier="fast")
 
 
 def test_shards_balance_only_the_tests_their_lane_runs(tmp_path: Path) -> None:
@@ -435,3 +589,99 @@ def test_shards_balance_only_the_tests_their_lane_runs(tmp_path: Path) -> None:
         )
         assert completed.returncode == 0, completed.stdout + completed.stderr
         assert "3 passed" in completed.stdout, completed.stdout
+
+
+def test_the_shard_plugin_counts_collected_tests_without_a_result_by_file() -> None:
+    collected = [
+        "tests/a.py::test_1",
+        "tests/a.py::test_2",
+        "tests/b.py::test_1",
+        "tests/c.py::test_1",
+        "tests/c.py::test_2",
+    ]
+    assert ci_shard_plugin.not_run(collected, set(collected)) == ("", [])
+    summary, never = ci_shard_plugin.not_run(
+        collected, {"tests/a.py::test_1", "tests/c.py::test_1"}
+    )
+    assert summary == (
+        "Never ran: 1 files, and 2 more in part (3 of 5 collected tests have no result)"
+    )
+    assert never == ["tests/b.py"]
+
+
+@pytest.mark.parametrize("ends", [False, True])
+def test_a_worker_that_ends_leaves_the_files_it_never_ran_in_the_summary(
+    tmp_path: Path, ends: bool
+) -> None:
+    """0.9.2: workers are not replaced (--max-worker-restart=0). On Linux an automation worker
+    killed for memory stopped the run, and 27 files that never ran hid behind "8,197 passed"."""
+
+    root = Path(__file__).resolve().parents[2]
+    (tmp_path / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    end = "os._exit(1)" if ends else "pass"
+    (tmp_path / "test_a.py").write_text(
+        f"import os\n\n\ndef test_1():\n    pass\n\n\ndef test_2():\n    {end}\n\n\n"
+        "def test_3():\n    pass\n",
+        encoding="utf-8",
+    )
+    for name in ("b", "c"):
+        (tmp_path / f"test_{name}.py").write_text("def test_1():\n    pass\n", encoding="utf-8")
+    environment = {**os.environ, "PYTHONPATH": str(root)}
+    environment.pop("PYTEST_ADDOPTS", None)
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "test_a.py",
+            "test_b.py",
+            "test_c.py",
+            "-p",
+            "scripts.ci_shard_plugin",
+            "-n",
+            "1",
+            "--max-worker-restart=0",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+        ],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    output = completed.stdout + completed.stderr
+    log = tmp_path / "pytest.log"
+    log.write_text(output, encoding="utf-8")
+    if not ends:
+        assert completed.returncode == 0, output
+        assert run_test_matrix.never_ran(log) == ""
+        return
+    assert completed.returncode == 1, output
+    assert run_test_matrix.never_ran(log) == (
+        "Never ran: 2 files, and 1 more in part (3 of 5 collected tests have no result); "
+        "worker gw0 ended and was not replaced"
+    )
+    assert "  not started: test_b.py" in output and "  not started: test_c.py" in output
+
+
+def test_the_runner_fails_and_names_a_shard_whose_tests_never_ran(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lost = "Never ran: 27 files, and 1 more in part (1,111 of 9,405 collected tests have no result)"
+
+    def record(root, evidence, shard, files, *, coverage):
+        log = evidence / f"pytest-{shard.name}.log"
+        # An exit code of 0 must not hide tests that never ran.
+        log.write_text(f"8,197 passed\n{lost}\n" if shard.name == "unit-automation-2" else "")
+        return shard.name, 0, log
+
+    monkeypatch.setattr(run_test_matrix, "_run_shard", record)
+    monkeypatch.setattr(sys, "argv", ["matrix", "--tier", "fast", "--output-dir", str(tmp_path)])
+    assert run_test_matrix.main() == 1
+    out = capsys.readouterr().out
+    assert f"unit-automation-2: failed (1) - {lost} - " in out
+    assert "unit-automation-1: passed - " in out
+    assert run_test_matrix.never_ran(tmp_path / "missing.log") == ""

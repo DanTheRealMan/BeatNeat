@@ -34,6 +34,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from beatneat.ui import review_messages as words
 from beatneat.ui.genre_palette import family_slots
 from beatneat.ui.genre_relations.base import (
     LayoutKey,
@@ -104,8 +105,8 @@ class GenreNetworkView(RelationView):
     """See the module. ``set_data`` takes the ``GenreGraph``."""
 
     VIEW = VIEW
-    TITLE = "Genre network"
-    EMPTY_TEXT = "No linked genres to show yet."
+    TITLE = words.GRELATIONS_TITLE_NETWORK
+    EMPTY_TEXT = words.GRELATIONS_EMPTY_NETWORK
 
     def __init__(self, parent: QWidget | None = None, *, max_nodes: int = MAX_NODES) -> None:
         super().__init__(parent)
@@ -372,11 +373,15 @@ class GenreNetworkView(RelationView):
             counted(node.tracks, "tracks"),
         ]
         if node.subgenre.top_artists:
-            lines.append("Top artists: " + html.escape(", ".join(node.subgenre.top_artists[:4])))
+            lines.append(
+                words.GRELATIONS_TOP_ARTISTS(
+                    names=html.escape(", ".join(node.subgenre.top_artists[:4]))
+                )
+            )
         if partners:
             names = ", ".join(other.label for other in partners[:5])
             lines.append(
-                f"Linked with {len(partners):,}: {html.escape(names)}"
+                words.GRELATIONS_LINKED(n=len(partners), names=html.escape(names))
                 + (" …" if len(partners) > 5 else "")
             )
         return "<br>".join(lines)
@@ -386,9 +391,8 @@ class GenreNetworkView(RelationView):
         if plan is None:
             return ""
         families = len({node.family for node in plan.nodes})
-        return (
-            f"Genre network: {len(plan.nodes):,} subgenres in {families} families, "
-            f"{len(plan.edges):,} links."
+        return words.GRELATIONS_NETWORK_SPOKEN(
+            count=len(plan.nodes), number=families, total=len(plan.edges)
         )
 
     def note(self) -> str:
@@ -398,11 +402,10 @@ class GenreNetworkView(RelationView):
         parts = []
         if plan.hidden_nodes:
             parts.append(
-                f"the largest {len(plan.nodes):,} subgenres are drawn "
-                f"({plan.hidden_nodes:,} smaller ones are in the table)"
+                words.GRELATIONS_NETWORK_HIDDEN(count=len(plan.nodes), n=plan.hidden_nodes)
             )
         if plan.hidden_edges:
-            parts.append(f"{plan.hidden_edges:,} weaker links are left out")
+            parts.append(words.GRELATIONS_NETWORK_WEAK(n=plan.hidden_edges))
         if not parts:
             return ""
         text = "; ".join(parts) + "."
@@ -435,6 +438,10 @@ class GenreNetworkView(RelationView):
         return headers, rows, keys
 
     # ---- painting -------------------------------------------------------------------------------
+    def _has_endpoint(self, key: str) -> bool:
+        """A link may still name a genre after its node or screen position has gone."""
+        return key in self._nodes and key in self._screen
+
     def _paint(self, painter: QPainter, theme: str) -> None:
         plan = self.network_plan()
         if plan is None:
@@ -456,8 +463,11 @@ class GenreNetworkView(RelationView):
             self._stroke_edge(painter, theme, a, b, STYLE.network_edge_hover_opacity, width + 0.5)
         surface = colour(theme, "surface")
         for key in sorted(self._nodes, key=lambda k: self._nodes[k].tracks):
+            position = self._screen.get(key)
+            if position is None:
+                continue
             node = self._nodes[key]
-            x, y, radius = self._screen[key]
+            x, y, radius = position
             if not visible.contains(QPointF(x, y)):
                 continue
             faded = self.faded(key, emphasis)
@@ -475,7 +485,7 @@ class GenreNetworkView(RelationView):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawEllipse(QPointF(x, y), radius, radius)
         self._paint_labels(painter, theme, emphasis)
-        if self._selected in self._screen:
+        if self._selected in self._screen and self._selected in self._nodes:
             x, y, radius = self._screen[self._selected]
             ring = QPainterPath()
             ring.addEllipse(QPointF(x, y), radius + 2, radius + 2)
@@ -499,6 +509,8 @@ class GenreNetworkView(RelationView):
         grouped: dict[tuple[int, int], list[tuple[float, float, float, float]]] = defaultdict(list)
         for edge in plan.edges:
             a, b = keys[edge.source], keys[edge.target]
+            if not self._has_endpoint(a) or not self._has_endpoint(b):
+                continue
             ax, ay, _ra = self._screen[a]
             bx, by, _rb = self._screen[b]
             if not (visible.contains(QPointF(ax, ay)) or visible.contains(QPointF(bx, by))):
@@ -548,6 +560,8 @@ class GenreNetworkView(RelationView):
     def _stroke_edge(
         self, painter: QPainter, theme: str, a: str, b: str, alpha: float, width: float
     ) -> None:
+        if not self._has_endpoint(a) or not self._has_endpoint(b):
+            return
         ax, ay, _ra = self._screen[a]
         bx, by, _rb = self._screen[b]
         gradient = QLinearGradient(ax, ay, bx, by)
@@ -576,7 +590,7 @@ class GenreNetworkView(RelationView):
         focal = self.focal_key()
         for key, rect in shown.items():
             node = self._nodes.get(key)
-            if node is None:
+            if node is None or key not in self._screen:
                 continue
             faded = self.faded(key, emphasis)
             if emphasis is not None and not faded:
@@ -590,7 +604,7 @@ class GenreNetworkView(RelationView):
 
     def _paint_focus(self, painter: QPainter, theme: str, key: str) -> None:
         position = self._screen.get(key)
-        if position is None:
+        if position is None or key not in self._nodes:
             return
         x, y, radius = position
         painter.save()

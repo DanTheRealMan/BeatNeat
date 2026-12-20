@@ -32,6 +32,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from beatneat.ui import review_messages as words
 from beatneat.ui.genre_relations.base import (
     LayoutKey,
     LayoutWork,
@@ -132,12 +133,17 @@ def annular_sector(
     return path
 
 
+def spoke_name(spoke: Spoke) -> str:
+    """Only a generated grouping has a localized label."""
+    return words.GRELATIONS_MORE(n=len(spoke.members)) if spoke.more else spoke.label
+
+
 class GenreWheelView(RelationView):
     """See the module. ``set_data`` takes the ``GenreGraph``."""
 
     VIEW = VIEW
-    TITLE = "Genre wheel"
-    EMPTY_TEXT = "No genres to show yet."
+    TITLE = words.GRELATIONS_TITLE_WHEEL
+    EMPTY_TEXT = words.GRELATIONS_EMPTY_GENRES
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -314,6 +320,9 @@ class GenreWheelView(RelationView):
                     spoke.tracks,
                     spoke.query,
                     approximate=True,
+                    display_label=words.GRELATIONS_SMALLER(
+                        family=spoke.family, n=len(spoke.members)
+                    ),
                 )
             return RelationSelection(VIEW, key, "subgenre", spoke.label, spoke.tracks, spoke.query)
         arc = self._arcs.get(key)
@@ -325,7 +334,7 @@ class GenreWheelView(RelationView):
         spoke = self._spokes.get(key)
         if spoke is not None:
             lines = [
-                f"<b>{html.escape(spoke.label)}</b> · {html.escape(spoke.family)}",
+                f"<b>{html.escape(spoke_name(spoke))}</b> · {html.escape(spoke.family)}",
                 counted(spoke.tracks, "tracks"),
             ]
             if spoke.more:
@@ -334,16 +343,19 @@ class GenreWheelView(RelationView):
                     + (" …" if len(spoke.members) > 8 else "")
                 )
             if spoke.top_artists:
-                lines.append("Top artists: " + html.escape(", ".join(spoke.top_artists[:4])))
+                lines.append(
+                    words.GRELATIONS_TOP_ARTISTS(
+                        names=html.escape(", ".join(spoke.top_artists[:4]))
+                    )
+                )
             partners = self._partners.get(key, set())
             if partners:
                 names = sorted(
-                    (self._spokes[p].label for p in partners if p in self._spokes),
+                    (spoke_name(self._spokes[p]) for p in partners if p in self._spokes),
                     key=str.casefold,
                 )
                 lines.append(
-                    f"Linked with {len(names):,}: "
-                    + html.escape(", ".join(names[:5]))
+                    words.GRELATIONS_LINKED(n=len(names), names=html.escape(", ".join(names[:5])))
                     + (" …" if len(names) > 5 else "")
                 )
             return "<br>".join(lines)
@@ -359,12 +371,11 @@ class GenreWheelView(RelationView):
         plan = self.wheel_plan()
         if plan is None:
             return ""
-        text = (
-            f"Genre wheel: {len(plan.families)} families, {len(plan.spokes)} subgenre spokes, "
-            f"{len(plan.links):,} links."
+        text = words.GRELATIONS_WHEEL_SPOKEN(
+            number=len(plan.families), count=len(plan.spokes), total=len(plan.links)
         )
         if plan.folded_subgenres:
-            text += f" {plan.folded_subgenres:,} smaller subgenres are folded into “more” spokes."
+            text += " " + words.GRELATIONS_WHEEL_FOLDED(n=plan.folded_subgenres)
         return text
 
     def note(self) -> str:
@@ -373,14 +384,12 @@ class GenreWheelView(RelationView):
             return ""
         parts = []
         if plan.folded_subgenres:
-            parts.append(
-                f"{plan.folded_subgenres:,} smaller subgenres share their family's “more” spoke"
-            )
+            parts.append(words.GRELATIONS_WHEEL_GROUPED(n=plan.folded_subgenres))
         if plan.hidden_links:
-            parts.append(f"the {plan.hidden_links:,} weakest links are left out")
+            parts.append(words.GRELATIONS_WHEEL_HIDDEN(n=plan.hidden_links))
         if not parts:
             return ""
-        text = "; ".join(parts) + ". The table lists every subgenre."
+        text = "; ".join(parts) + ". " + words.GRELATIONS_WHEEL_ALL()
         return text[0].upper() + text[1:]
 
     def table(self) -> tuple[list[str], list[list[object]], list[str]]:
@@ -425,7 +434,7 @@ class GenreWheelView(RelationView):
         metrics = QFontMetricsF(caption_font(self.font()))
         rects: dict[str, QPainterPath] = {}
         for spoke in plan.spokes:
-            width = min(metrics.horizontalAdvance(spoke.label), self._label_room - 10)
+            width = min(metrics.horizontalAdvance(spoke_name(spoke)), self._label_room - 10)
             height = metrics.ascent() + metrics.descent()
             path = QPainterPath()
             start = self._r_node + 8
@@ -660,7 +669,7 @@ class GenreWheelView(RelationView):
             font = bold if focal else caption
             font_metrics = bold_metrics if focal else metrics
             label = font_metrics.elidedText(
-                spoke.label, Qt.TextElideMode.ElideRight, self._label_room - 10
+                spoke_name(spoke), Qt.TextElideMode.ElideRight, self._label_room - 10
             )
             width = font_metrics.horizontalAdvance(label)
             painter.save()
@@ -714,4 +723,4 @@ class GenreWheelView(RelationView):
         painter.restore()
 
 
-__all__ = ["GenreWheelView", "annular_sector", "family_key"]
+__all__ = ["GenreWheelView", "annular_sector", "family_key", "spoke_name"]

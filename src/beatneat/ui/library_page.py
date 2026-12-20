@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
+from contextvars import copy_context
 from dataclasses import dataclass, replace
 from html import escape
 from pathlib import Path
@@ -56,7 +57,6 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.duplicate_service import DuplicateCandidateMember
 from beatneat.application.library_export import (
-    PLEX_PLAYS_UNREAD,
     LibraryExportError,
     LibraryExportFormat,
     LibraryExportPlexUnreadable,
@@ -71,7 +71,7 @@ from beatneat.application.mka_names import (
 from beatneat.application.worker_reads import inventory_rows_estimate, read_in_worker
 from beatneat.audio.formats import SUPPORTED_MEDIA_LABEL
 from beatneat.automation.duplicate_plex_refresh import library_plex_source
-from beatneat.db.custom_tag_values import TOO_LONG_CUSTOM_TAG, read_custom_tag_snapshots
+from beatneat.db.custom_tag_values import read_custom_tag_snapshots
 from beatneat.db.engine import SessionFactory
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.plex_plays import PlexPlaysUnreadable
@@ -106,13 +106,23 @@ from beatneat.domain.saved_views import (
     ViewLayout,
 )
 from beatneat.domain.scope import ScanRoot
-from beatneat.ui.action_availability import set_action_blocker, waits_for
+from beatneat.messages import (
+    Message,
+    display_date,
+    display_number,
+    display_time,
+    inline_field,
+    viewing_draft,
+)
+from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import set_action_blocker
 from beatneat.ui.albums_controller import AlbumsController, AlbumsHost, AlbumThumbnails
 from beatneat.ui.albums_view import AlbumsView
 from beatneat.ui.analytics_filter_text import year_range_text
 from beatneat.ui.full_auto_panel import FullAutoDecisionPanel
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.inventory_table_model import unreadable_audio_text
+from beatneat.ui.library_labels import source_label
 from beatneat.ui.library_track_evidence import (
     DetailField,
     TrackEvidence,
@@ -131,7 +141,6 @@ from beatneat.ui.library_workspace import (
     INVENTORY_TITLE_COLUMN,
     INVENTORY_YEAR_COLUMN,
     LIBRARY_NEED_NAMES,
-    LIBRARY_OUTSIDE_CHANGE_LABEL,
     TRACK_FIT,
     LibraryCallbacks,
     LibraryTrackTable,
@@ -171,11 +180,9 @@ _LEVEL_NOUNS: dict[str, tuple[str, str]] = {
     "albums": ("album", "albums"),
     "artists": ("artist", "artists"),
 }
-_LEVEL_NOTES: dict[str, str] = {
-    "albums": "This chart counts albums: the Library lists their tracks, and the count says "
-    "how many albums they are.",
-    "artists": "This chart counts artists: the Library lists their tracks, and the count says "
-    "how many artists they are.",
+_LEVEL_NOTES: dict[str, Message] = {
+    "albums": words.LIBRARY_LEVEL_ALBUMS,
+    "artists": words.LIBRARY_LEVEL_ARTISTS,
 }
 
 
@@ -221,25 +228,52 @@ def describe_analytics_slice(analytics: AnalyticsSlice) -> str:
     return " · ".join([head, *_filter_parts(analytics.filters)])
 
 
+def _year_chip(filters: AnalyticsFilters) -> str:
+    first, last = filters.year_from, filters.year_to
+    if first is None:
+        years = words.LIBRARY_THROUGH_YEAR(year=str(last))
+    elif last is None:
+        years = words.LIBRARY_FROM_YEAR(year=str(first))
+    else:
+        years = str(first) if first == last else f"{first}\u2013{last}"
+    label = {
+        "original": words.LIBRARY_ORIGINAL_YEAR,
+        "release": words.LIBRARY_RELEASED_YEAR,
+        "played": words.LIBRARY_PLAYED_YEAR,
+        "added": words.LIBRARY_ADDED_YEAR,
+    }[filters.year_by]
+    return f"{years}, {label()}"
+
+
 def analytics_slice_chips(analytics: AnalyticsSlice) -> list[tuple[str, str, str]]:
     """0.8.61: the parts of a drill-down the Library can remove one by one, as
     ``(key, chip text, what removing it does)``: each mark (``facet:<n>``), then each filter of
     the Analytics filter row (``folder:<n>``, ``genre:<n>``, ``years``)."""
 
     chips = [
-        (f"facet:{index}", name, f"Stop including {name}")
+        (f"facet:{index}", name, words.LIBRARY_EXCLUDE_FACET(name=name))
         for index, name in enumerate(analytics.facet_labels)
     ]
     filters = analytics.filters
     chips += [
-        (f"folder:{index}", f"Folder: {folder}", f"Stop limiting to {folder}")
+        (
+            f"folder:{index}",
+            words.LIBRARY_FILTER_FOLDER(name=folder),
+            words.LIBRARY_EXCLUDE_FILTER(name=folder),
+        )
         for index, folder in enumerate(filters.folders)
     ]
     for index, genre in enumerate(filters.genres):
-        name = genre or "No genre"
-        chips.append((f"genre:{index}", f"Genre: {name}", f"Stop limiting to {name}"))
+        name = genre or words.LIBRARY_NO_GENRE()
+        chips.append(
+            (
+                f"genre:{index}",
+                words.LIBRARY_FILTER_GENRE(name=name),
+                words.LIBRARY_EXCLUDE_FILTER(name=name),
+            )
+        )
     if filters.has_range:
-        chips.append(("years", year_range_text(filters), "Stop limiting the years"))
+        chips.append(("years", _year_chip(filters), words.LIBRARY_YEARS_CLEAR()))
     return chips
 
 
@@ -289,9 +323,34 @@ def level_count_text(level: int | str | None, singular: str, many: str) -> str:
 
     if level is None:
         return " · …"
+    if many == "albums":
+        text = (
+            words.LIBRARY_LEVEL_UNKNOWN_ALBUMS()
+            if isinstance(level, str)
+            else words.HOME_ALBUM_COUNT(n=level)
+        )
+        return f" · {text}"
+    if many == "artists":
+        text = (
+            words.LIBRARY_LEVEL_UNKNOWN_ARTISTS()
+            if isinstance(level, str)
+            else words.LIBRARY_LEVEL_ARTISTS_COUNT(n=level)
+        )
+        return f" · {text}"
     if isinstance(level, str):
         return f" · {many} {LEVEL_UNCOUNTED}"
     return f" · {plural(level, singular, many)}"
+
+
+@dataclass(frozen=True, slots=True)
+class _ExportPrivacy:
+    """An ID selects the privacy policy. Its caption only guards against a stale display."""
+
+    key: PathPrivacy
+    caption: str
+
+    def matches(self, key: object, caption: str) -> bool:
+        return self.key == key and self.caption == caption
 
 
 def export_failed_text(error: BaseException) -> str:
@@ -299,8 +358,8 @@ def export_failed_text(error: BaseException) -> str:
     couldn't be read (review T1011g; the details stay in the tooltip)."""
 
     if isinstance(error, LibraryExportPlexUnreadable):
-        return f"Export failed: {PLEX_PLAYS_UNREAD}"
-    return "Export failed"
+        return words.LIBRARY_EXPORT_PLEX_FAILED()
+    return words.LIBRARY_EXPORT_FAILED()
 
 
 @dataclass(frozen=True, slots=True)
@@ -378,6 +437,9 @@ class LibraryPage(WindowController):
         self._recognition_evidence_key: tuple[Path, int, int] | None = None
 
     def build_page(self) -> QWidget:
+        self._window.scope_model.setHorizontalHeaderLabels(
+            [words.LIBRARY_FOLDER(), words.LIBRARY_RECURSION()]
+        )
         workspace = LibraryWorkspace(
             scope_model=self._window.scope_model,
             inventory_model=self._window.inventory_model,
@@ -537,6 +599,7 @@ class LibraryPage(WindowController):
             self.scope_view,
             self._window._session_factory,
             table_id="library-scan-scope",
+            column_ids=(words.LIBRARY_FOLDER.text, words.LIBRARY_RECURSION.text),
             remember_order=True,
             default_widths=(360, 140),
             default_sort_column=0,
@@ -569,6 +632,7 @@ class LibraryPage(WindowController):
             self.inventory_table,
             self._window._session_factory,
             table_id="library-tracks",
+            column_ids=self._window.inventory_model.headers,
             remember_order=True,
             default_widths=fitted_column_widths(self.inventory_table.font()),
             previous_column_count=INVENTORY_SELECT_COLUMN,
@@ -786,13 +850,13 @@ class LibraryPage(WindowController):
             read_cover_facts=self._window.open_cover_facts_dialog,
             show_artwork=lambda pixmap, title: (
                 self._window.artwork_lookup_controller.show_artwork_pixmap_dialog(
-                    pixmap, title=title or "Album cover", status_text="The album's embedded cover."
+                    pixmap,
+                    title=title or words.LIBRARY_ALBUM_COVER_TITLE(),
+                    status_text=words.LIBRARY_ALBUM_EMBEDDED_TIP(),
                 )
             ),
             scan=self._window.scan_controller.start_scan,
-            media_blocker=lambda: (
-                "Safe Mode does not permit media-file changes." if self._window._safe_mode else None
-            ),
+            media_blocker=lambda: words.LIBRARY_LIBRARY_SAFE() if self._window._safe_mode else None,
             text_factor=lambda: text_size_factor(self._window._user_settings.font_size),
             main_covers=mixed_covers_host(self._window),
             # 0.8.35 (part QA): its choices saved off the GUI thread in the desktop application.
@@ -878,7 +942,9 @@ class LibraryPage(WindowController):
     def _albums_sync_plex(self, paths: tuple[Path, ...]) -> None:
         setup_blocker = self._window.plex_sync_controller.plex_setup_blocker()
         if setup_blocker is not None:
-            self._window.status_label.setText(f"Plex Sync unavailable - {setup_blocker}")
+            self._window.status_label.setText(
+                words.LIBRARY_ALBUM_SYNC_UNAVAILABLE(reason=str(setup_blocker))
+            )
             self._window.navigation_controller.setup_open_settings("plex_enabled")
             return
         if paths:
@@ -916,12 +982,12 @@ class LibraryPage(WindowController):
             runner.failed.connect(self._on_add_release_failed)
             self._add_release_runner = runner
         if runner.busy:
-            self._window.status_label.setText(waits_for("the Add to MusicBrainz page preparation"))
+            self._window.status_label.setText(words.LIBRARY_MB_WAIT())
             return
         factory = self._window._session_factory
         cache = self._window._cache_dir or AppPaths.from_platform().cache_dir
         folder = cache / "musicbrainz-add-release"
-        self._window.status_label.setText("Preparing the Add to MusicBrainz page…")
+        self._window.status_label.setText(words.LIBRARY_MB_PREPARING())
         runner.start(
             "add_to_musicbrainz",
             lambda _progress: prepare_add_release(factory, album_key, folder),
@@ -934,14 +1000,12 @@ class LibraryPage(WindowController):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(result["page_path"])))
         # The local page opened, not the website's form: that opens on Continue to MusicBrainz.
         self._window.status_label.setText(
-            f"Opened the Add to MusicBrainz page for {result.get('title') or 'the album'} in "
-            "your browser. Check the values and press Continue to MusicBrainz; nothing is sent "
-            "until you do."
+            words.LIBRARY_MB_OPENED(album=str(result.get("title") or words.LIBRARY_MB_THE_ALBUM()))
         )
 
     @Slot(str, str)
     def _on_add_release_failed(self, _phase: str, message: str) -> None:
-        self._window.status_label.setText(f"Add to MusicBrainz unavailable - {message}")
+        self._window.status_label.setText(words.LIBRARY_MB_ERROR(reason=message))
 
     def _offer_tag_editor(self) -> bool:
         window = self._window
@@ -966,10 +1030,10 @@ class LibraryPage(WindowController):
             window.status_label.setText(reason)
             return False
         if generation != window.inventory_model.generation or selection.selection() != before:
-            window.status_label.setText("The Library selection changed. Select the tracks again.")
+            window.status_label.setText(words.LIBRARY_TRACK_SELECTION_CHANGED())
             return False
         if not window.settings_form.enable_tag_editor():
-            window.status_label.setText("Could not turn on the tag editor. Check Settings.")
+            window.status_label.setText(words.LIBRARY_EDITOR_OFF())
             return False
         return True
 
@@ -986,14 +1050,11 @@ class LibraryPage(WindowController):
         actions = window.library_actions_controller
         count = actions.inventory_selection_count()
         if count == 0:
-            window.status_label.setText("Select the tracks whose tags you want to edit.")
+            window.status_label.setText(words.LIBRARY_EDITOR_PICK())
             return
         limit = settings.tag_editor_batch_size
         if limit is not None and count > limit:
-            window.status_label.setText(
-                f"Narrow the selection to {plural(limit, 'track')} or fewer, or raise "
-                "Maximum tracks per tag edit in Settings."
-            )
+            window.status_label.setText(words.LIBRARY_EDITOR_LIMIT(n=limit))
             return
         if not settings.tag_editor_enabled:
             if self._offer_tag_editor():
@@ -1006,9 +1067,7 @@ class LibraryPage(WindowController):
         if count <= MAX_TAG_BATCH:
             tracks = source()
             if len(tracks) != count:
-                window.status_label.setText(
-                    "The Library selection changed. Select the tracks again."
-                )
+                window.status_label.setText(words.LIBRARY_TRACK_SELECTION_CHANGED())
                 return
         dialog = TagEditorDialog(
             tracks if tracks is not None else (),
@@ -1107,17 +1166,11 @@ class LibraryPage(WindowController):
                 self._window.review_page.review_table.setFocus()
             elif stage == 5:
                 self._window.review_workspace.reveal_apply_destination()
-                self._window.review_page.review_action_status.setText(
-                    "Apply stage · select an approved proposal to apply metadata and selected "
-                    "artwork; select proposal rows to rename them; or open Activity & Undo"
-                )
+                self._window.review_page.review_action_status.setText(words.LIBRARY_APPLY_STAGE())
                 self._window.library_actions_controller.update_library_actions()
                 self._window.review_page.apply_file_changes_button.setFocus()
             else:
-                self._window.review_page.review_action_status.setText(
-                    "Applied stage · completed files are grouped at the top; Activity has Undo "
-                    "available for durable transactions"
-                )
+                self._window.review_page.review_action_status.setText(words.LIBRARY_APPLIED_STAGE())
                 QTimer.singleShot(0, self.show_applied_review_rows)
 
     @Slot()
@@ -1383,22 +1436,22 @@ class LibraryPage(WindowController):
         """Keep a lightweight loading frame until the first page is ready."""
 
         if self._window.inventory_model.reloading:
-            return "Loading tracks…"
+            return words.LIBRARY_LOADING()
         # 0.8.64 (review T1011f): the Plex filter's plays can't be read (not "no match").
         problem = str(getattr(self._window.inventory_model, "read_problem", "") or "")
         if problem:
             return problem
-        words = self.inventory_search_box.text().strip()
-        if words:
-            return f"No tracks match '{words}'."
+        query = self.inventory_search_box.text().strip()
+        if query:
+            return words.LIBRARY_EMPTY_QUERY(query=query)
         if self._inventory_filtered():
-            return "No tracks match these filters."
-        return "No tracks yet. Choose a library folder, then Scan now."
+            return words.LIBRARY_EMPTY_FILTER()
+        return words.LIBRARY_EMPTY()
 
     def _inventory_empty_action(self) -> str:
         if self._window.inventory_model.reloading:
             return ""
-        return "Clear filters" if self._inventory_filtered() else ""
+        return words.LIBRARY_CLEAR_FILTERS() if self._inventory_filtered() else ""
 
     @Slot()
     def clear_inventory_filters(self) -> None:
@@ -1551,19 +1604,23 @@ class LibraryPage(WindowController):
         )
         model = self._window.inventory_model
         if model.reloading and model.rowCount() == 0:
-            self.inventory_filter_count.setText("Loading tracks…")
+            self.inventory_filter_count.setText(words.LIBRARY_LOADING())
             self._window.library_workspace.inventory_paging_hint.clear()
             return
         counted = self._complete_total(unfiltered_scope)
         self._window.library_workspace.set_track_view_counts(counted)
-        complete_total = "… tracks" if counted is None else plural(counted.all, "track")
-        filtered_count = f"{model.total_rows:,} of {complete_total}"
+        complete_total = (
+            words.LIBRARY_TOTAL_UNKNOWN()
+            if counted is None
+            else words.LIBRARY_MENU_PATHS(n=counted.all)
+        )
+        filtered_count = words.LIBRARY_FILTERED(shown=model.total_rows, total=complete_total)
         active = self._inventory_filtered()
         if self._window._assistant_library_paths and self._albums_library_label:
             source = getattr(self, "_albums_library_source", "Albums")
-            text = f"{filtered_count} · from {source} (Clear filters shows every track)"
+            text = words.LIBRARY_FROM_TRACKS(count=filtered_count, source=source_label(source))
         elif self._window._assistant_library_paths:
-            text = f"{filtered_count} · from the Assistant (Clear filters shows every track)"
+            text = words.LIBRARY_FROM_ASSISTANT(count=filtered_count)
         elif active:
             text = filtered_count
             # 0.8.61: an album or artist chart's drill-down also says how many albums or
@@ -1577,23 +1634,20 @@ class LibraryPage(WindowController):
             if counted is None:
                 shown_total = model.total_for_shown_filter(unfiltered_scope)
                 if shown_total is not None:
-                    complete_total = plural(shown_total, "track")
+                    complete_total = words.LIBRARY_MENU_PATHS(n=shown_total)
             text = complete_total
         paging = ""
         if model.canFetchMore() or model.fetching:
             # 0.8.34: the table lists a page at a time; Ctrl+End and the scroll bar's end reach
             # the last row loaded, and the count says how many that is.
-            paging = f"The first {model.rowCount():,} listed · " + (
-                "loading more…" if model.fetching else "scroll down for more"
-            )
+            hint = words.LIBRARY_FIRST_LOADING if model.fetching else words.LIBRARY_FIRST_MORE
+            paging = hint(shown=model.rowCount())
         problem = str(getattr(model, "read_problem", "") or "")
         if problem and not model.reloading:
             # 0.8.64 (review T1011f): why nothing is listed, not "0 of N tracks".
             text, paging = problem, ""
-        if self.inventory_filter_count.text() != text:
-            self.inventory_filter_count.setText(text)
-        if self.inventory_filter_count.accessibleDescription() != text:
-            self.inventory_filter_count.setAccessibleDescription(text)
+        self.inventory_filter_count.setText(text)
+        self.inventory_filter_count.setAccessibleDescription(text)
         self._window.library_workspace.inventory_paging_hint.setText(paging)
 
     # 0.8.6: drill-downs from Home's health charts and Analytics ---------------------
@@ -1656,9 +1710,8 @@ class LibraryPage(WindowController):
         # 0.8.61: each mark and filter of a drill-down in a chip of its own (two or more).
         chips = [] if analytics is None else analytics_slice_chips(analytics)
         workspace.set_analytics_chips(chips if len(chips) > 1 else [])
-        workspace.set_analytics_level_note(
-            None if analytics is None else _LEVEL_NOTES.get(analytics.level)
-        )
+        note = None if analytics is None else _LEVEL_NOTES.get(analytics.level)
+        workspace.set_analytics_level_note(None if note is None else note())
         if apply:
             self.apply_inventory_filters()
 
@@ -1849,10 +1902,9 @@ class LibraryPage(WindowController):
         if not wanted or not self._window.review_queue_controller.select_review_paths(wanted):
             missing = len(paths) - len(wanted)
             self._window.review_page.review_action_status.setText(
-                "None of the selected tracks waits in Review."
+                words.LIBRARY_REVIEW_NONE()
                 if not wanted
-                else f"{plural(missing, 'selected track has', 'selected tracks have')} no "
-                "proposal in Review."
+                else words.LIBRARY_REVIEW_MISSING(n=missing)
             )
         self._window.review_page.review_table.setFocus()
 
@@ -1905,7 +1957,7 @@ class LibraryPage(WindowController):
             reason = (
                 ""
                 if research.isEnabled()
-                else (research.toolTip() or "Select tracks that can be researched.")
+                else (research.toolTip() or words.LIBRARY_CHOOSE_RESEARCH())
             )
             set_action_blocker(pane.research_button, reason)
             return
@@ -1938,7 +1990,9 @@ class LibraryPage(WindowController):
             pane.set_undo(None)
         else:
             pane.set_undo(undo.trigger, enabled=undo.enabled, tooltip=undo.tooltip)
-        fields: list[tuple[str, str, str]] = [("Full path", str(record.path), str(record.path))]
+        fields: list[tuple[str, str, str]] = [
+            (words.LIBRARY_FULL_PATH(), str(record.path), str(record.path))
+        ]
         for column in (
             INVENTORY_TITLE_COLUMN,
             INVENTORY_ARTIST_COLUMN,
@@ -1962,13 +2016,21 @@ class LibraryPage(WindowController):
         # the State row.
         unreadable = unreadable_audio_text(record)
         if unreadable:
-            fields.insert(min(8, len(fields)), ("Unreadable audio", unreadable, unreadable))
-        fields.append(("Size", format_bytes(record.size_bytes), ""))
+            fields.insert(min(8, len(fields)), (words.LIBRARY_UNREADABLE(), unreadable, unreadable))
+        fields.append((words.LIBRARY_SIZE(), format_bytes(record.size_bytes), ""))
         if record.sample_rate:
-            fields.append(("Sample rate", f"{record.sample_rate / 1000:g} kHz", ""))
+            fields.append(
+                (
+                    words.LIBRARY_SAMPLE_RATE(),
+                    f"{display_number(record.sample_rate / 1000)} kHz"
+                    if viewing_draft()
+                    else f"{record.sample_rate / 1000:g} kHz",
+                    "",
+                )
+            )
         if custom := self._indexed_custom_details(record):
             tooltip = "<p>" + escape(custom).replace("\n", "<br>") + "</p>"
-            fields.append(("Custom fields", custom, tooltip))
+            fields.append((words.LIBRARY_CUSTOM(), custom, tooltip))
         self._track_base_fields = tuple(fields)
         self._request_track_evidence(record)
         self._show_track_evidence()
@@ -1993,7 +2055,9 @@ class LibraryPage(WindowController):
         menu.setObjectName("libraryNeedFixMenu")
         menu.aboutToHide.connect(menu.deleteLater)
         for need in record.needs:
-            action = menu.addAction(f"Fix {LIBRARY_NEED_NAMES[need].lower()}…")
+            action = menu.addAction(
+                words.LIBRARY_FIX_NEED(need=inline_field(LIBRARY_NEED_NAMES[need]()))
+            )
             action.triggered.connect(
                 lambda _checked=False, choice=need: self._run_need_fix(row, record, choice)
             )
@@ -2026,7 +2090,7 @@ class LibraryPage(WindowController):
             or current.modified_time_ns != original.modified_time_ns
             or need not in current.needs
         ):
-            window.status_label.setText("The track changed. Open Needs again.")
+            window.status_label.setText(words.LIBRARY_NEED_CHANGED())
             return
         if need == "damaged":
             window.navigation.setCurrentRow(Workspace.REVIEW)
@@ -2076,10 +2140,14 @@ class LibraryPage(WindowController):
         self._track_evidence = None
         factory = self._window._session_factory
         runner = self._track_evidence_runner
+        # The read returns display rows. Carry the window's catalog into this one worker
+        # call, never setting the thread's locale or touching a widget there.
+        context = copy_context()
 
         def start() -> None:
             runner.start(
-                "track_details", lambda _progress: (request, read_track_evidence(factory, request))
+                "track_details",
+                lambda _progress: (request, context.run(read_track_evidence, factory, request)),
             )
 
         runner.replace_when_idle(start)
@@ -2097,10 +2165,15 @@ class LibraryPage(WindowController):
         record = self._track_details_record
         recent: tuple[DetailField, ...] = ()
         if record is not None and record.recent_change == "outside":
-            recent = (("Last change", LIBRARY_OUTSIDE_CHANGE_LABEL, ""),)
+            recent = ((words.LIBRARY_LAST(), words.LIBRARY_OUTSIDE(), ""),)
         elif evidence.last_change is not None:
-            when = evidence.last_change.astimezone().strftime("%Y-%m-%d %H:%M")
-            recent = (("Last verified change", when, ""),)
+            local = evidence.last_change.astimezone()
+            when = (
+                f"{display_date(local.date())} {display_time(local)}"
+                if viewing_draft()
+                else local.strftime("%Y-%m-%d %H:%M")
+            )
+            recent = ((words.LIBRARY_LAST_VERIFIED(), when, ""),)
         activity = (
             self._window.track_menu_controller.show_in_activity_item((record.path,)).trigger
             if evidence.last_change is not None and record is not None
@@ -2168,9 +2241,11 @@ class LibraryPage(WindowController):
         if not self._custom_details_runner.busy:
             self._custom_details_pending = key
             factory = self._window._session_factory
+            context = copy_context()
+            read_details = self._read_custom_details
             self._custom_details_runner.start(
                 "track_custom_details",
-                lambda _progress: self._read_custom_details(factory, key),
+                lambda _progress: context.run(read_details, factory, key),
             )
         return ""
 
@@ -2186,14 +2261,13 @@ class LibraryPage(WindowController):
         ) != (path, size, modified):
             return _CustomDetailsRead(
                 key,
-                "Custom tags have not been indexed for this track. "
-                "Choose Index custom tags from the Tracks column menu.",
+                words.LIBRARY_CUSTOM_UNINDEXED(),
             )
-        lines = [f"{name}: {TOO_LONG_CUSTOM_TAG}" for name in snapshot.too_long]
+        lines = [f"{name}: {words.LIBRARY_CUSTOM_TOO_LONG()}" for name in snapshot.too_long]
         lines.extend(f"{name}: {' · '.join(values)}" for name, values in snapshot.values.items())
         details = "\n".join(lines)
         if len(details) > 2_048:
-            details = details[:2_048].rstrip() + "… Open Inspect more tags to see the rest."
+            details = details[:2_048].rstrip() + words.LIBRARY_CUSTOM_MORE()
         return _CustomDetailsRead(key, details)
 
     @Slot(str, object)
@@ -2218,7 +2292,7 @@ class LibraryPage(WindowController):
 
         window = self._window
         if window._safe_mode:
-            window.status_label.setText("Custom tag indexing needs the database writer.")
+            window.status_label.setText(words.LIBRARY_CUSTOM_WRITER())
             return
         job = self._custom_tag_job
         if job is None:
@@ -2238,9 +2312,7 @@ class LibraryPage(WindowController):
         if job.can_continue:
             job.resume()
         elif job.start():
-            window.status_label.setText(
-                "Indexing custom tags. Follow progress in the activity strip."
-            )
+            window.status_label.setText(words.LIBRARY_CUSTOM_INDEXING())
 
     @Slot()
     def _custom_tag_index_changed(self) -> None:
@@ -2256,7 +2328,7 @@ class LibraryPage(WindowController):
             indexed = result.get("indexed", 0)
             unavailable = result.get("unavailable", 0)
             self._window.status_label.setText(
-                f"Custom tags indexed for {plural(indexed, 'track')}. {unavailable:,} unavailable."
+                words.LIBRARY_CUSTOM_RESULTS(n=indexed, unavailable=unavailable)
             )
 
     @Slot()
@@ -2289,9 +2361,7 @@ class LibraryPage(WindowController):
                 or window._assistant_library_paths
                 or bool(getattr(self, "_albums_library_label", ""))
             ):
-                window.status_label.setText(
-                    "Clear the temporary file scope before saving a Library view."
-                )
+                window.status_label.setText(words.LIBRARY_SAVED_CLEAR())
                 return
             sort_column, descending = window.inventory_model.sql_sort
             layout = TrackViewLayout(
@@ -2354,55 +2424,90 @@ class LibraryPage(WindowController):
                 Qt.SortOrder.DescendingOrder if layout.descending else Qt.SortOrder.AscendingOrder,
             )
 
+    def _export_stopped(self, message: str, *, detail: str = "") -> None:
+        for label in (self.library_export_status, self._window.status_label):
+            label.setText(message)
+            label.setToolTip(detail or message)
+
+    def _choose_export_privacy(self) -> PathPrivacy | None:
+        """The stored ID selects privacy. Require a unique matching caption as well."""
+
+        choices = (
+            _ExportPrivacy("filename", words.LIBRARY_EXPORT_FILENAME()),
+            _ExportPrivacy("relative", words.LIBRARY_EXPORT_RELATIVE()),
+            _ExportPrivacy("absolute", words.LIBRARY_EXPORT_ABSOLUTE()),
+        )
+        labels = [choice.caption for choice in choices]
+        if len(set(labels)) != len(labels) or not all(label.strip() for label in labels):
+            self._export_stopped(words.LIBRARY_EXPORT_PRIVACY_INVALID())
+            return None
+
+        dialog = QInputDialog(self._window)
+        try:
+            dialog.setWindowTitle(words.LIBRARY_EXPORT_PRIVACY())
+            dialog.setLabelText(words.LIBRARY_EXPORT_DETAIL())
+            dialog.setComboBoxItems(labels)
+            dialog.setComboBoxEditable(False)
+            picker = dialog.findChild(QComboBox)
+            if picker is None:
+                self._export_stopped(words.LIBRARY_EXPORT_PRIVACY_INVALID())
+                return None
+            for index, choice in enumerate(choices):
+                picker.setItemData(index, choice.key)
+            picker.setCurrentIndex(0)
+            if dialog.exec() != QInputDialog.DialogCode.Accepted:
+                return None
+            index = picker.currentIndex()
+            if 0 <= index < len(choices):
+                selected = choices[index]
+                if selected.matches(picker.currentData(), picker.currentText()):
+                    return selected.key
+            self._export_stopped(words.LIBRARY_EXPORT_PRIVACY_INVALID())
+            return None
+        finally:
+            dialog.deleteLater()
+
     @Slot()
     def export_library(self) -> None:
-        privacy_label, accepted = QInputDialog.getItem(
-            self._window,
-            "Export path privacy",
-            "Path detail",
-            (
-                "Filenames only · Recommended",
-                "Paths relative to a selected library root",
-                "Absolute paths (least private)",
-            ),
-            0,
-            False,
-        )
-        if not accepted:
+        path_privacy = self._choose_export_privacy()
+        if path_privacy is None:
             return
-        privacy_by_label: dict[str, PathPrivacy] = {
-            "Filenames only · Recommended": "filename",
-            "Paths relative to a selected library root": "relative",
-            "Absolute paths (least private)": "absolute",
-        }
-        path_privacy = privacy_by_label[str(privacy_label)]
         relative_root = None
         if path_privacy == "relative":
             relative_value = QFileDialog.getExistingDirectory(
                 self._window,
-                "Choose the root paths should be relative to",
+                words.LIBRARY_EXPORT_ROOT(),
                 self._window._user_settings.default_library_location or "",
             )
             if not relative_value:
                 return
             relative_root = Path(relative_value)
+        # Qt returns a filter string. Map only this dialog's offered filters. The
+        # extensions are part of the format contract, outside the translated titles.
+        formats: tuple[tuple[LibraryExportFormat, str], ...] = (
+            ("csv", words.LIBRARY_EXPORT_CSV()),
+            ("json", words.LIBRARY_EXPORT_JSON()),
+            ("m3u8", words.LIBRARY_EXPORT_M3U8()),
+        )
+        offered = {f"{title} (*.{key})": key for key, title in formats}
         destination_value, selected_filter = QFileDialog.getSaveFileName(
             self._window,
-            "Export Library",
+            words.LIBRARY_EXPORT_TITLE(),
             "beatneat-library.csv",
-            "CSV report (*.csv);;JSON report (*.json);;M3U8 playlist (*.m3u8)",
+            ";;".join(offered),
         )
         if not destination_value:
             return
-        format_by_filter: dict[str, tuple[LibraryExportFormat, str]] = {
-            "CSV report (*.csv)": ("csv", ".csv"),
-            "JSON report (*.json)": ("json", ".json"),
-            "M3U8 playlist (*.m3u8)": ("m3u8", ".m3u8"),
-        }
-        export_format, suffix = format_by_filter.get(selected_filter, ("csv", ".csv"))
         destination = Path(destination_value)
+        export_format = offered.get(selected_filter)
+        if export_format is None:
+            suffix = destination.suffix.casefold()
+            export_format = next((key for key, _ in formats if suffix == f".{key}"), None)
+        if export_format is None:
+            self._export_stopped(words.LIBRARY_EXPORT_FORMAT_INVALID())
+            return
         if not destination.suffix:
-            destination = destination.with_suffix(suffix)
+            destination = destination.with_suffix(f".{export_format}")
         try:
             result = LibraryExportService(self._window._session_factory).export(
                 target=destination,
@@ -2414,17 +2519,20 @@ class LibraryPage(WindowController):
                 replace_existing=destination.exists(),
             )
         except (LibraryExportError, OSError, ValueError) as exc:
-            failed = export_failed_text(exc)
-            self.library_export_status.setText(failed)
-            self.library_export_status.setToolTip(safe_status_error(str(exc)))
-            self._window.status_label.setText(failed)
-            self._window.status_label.setToolTip(safe_status_error(str(exc)))
+            self._export_stopped(export_failed_text(exc), detail=safe_status_error(str(exc)))
             return
         self.library_export_status.setText(
-            f"Exported {plural(result.record_count, 'track')} · {format_bytes(result.byte_count)}"
+            words.LIBRARY_EXPORT_SUCCESS(
+                n=result.record_count, size=format_bytes(result.byte_count)
+            )
         )
+        paths = {
+            "filename": words.LIBRARY_EXPORT_FILENAME_PATHS,
+            "relative": words.LIBRARY_EXPORT_RELATIVE_PATHS,
+            "absolute": words.LIBRARY_EXPORT_ABSOLUTE_PATHS,
+        }
         self.library_export_status.setToolTip(
-            f"{result.export_format.upper()} · {result.path_privacy} paths · {result.target}"
+            f"{result.export_format.upper()} · {paths[result.path_privacy]()} · {result.target}"
         )
         self._window.status_label.setText(self.library_export_status.text())
         self._window.status_label.setToolTip(self.library_export_status.toolTip())
@@ -2617,20 +2725,22 @@ class LibraryPage(WindowController):
             scope_roots, scope_files
         )
         self.library_pipeline_counts.buttons["scanned"].setToolTip(
-            f"{plural(total, 'current file')} of the supported formats ({SUPPORTED_MEDIA_LABEL}) "
-            "in the library folders. Explorer counts unsupported audio, images and other files "
-            "too. Click to show every scanned track."
+            words.LIBRARY_CURRENT_FILES(n=total, formats=SUPPORTED_MEDIA_LABEL)
         )
         files = self._window.scan_controller._selected_scope_files
         self.scope_card.setText(
-            f"{plural(read.root_count, 'folder')} · {plural(len(files), 'file')} selected"
+            words.LIBRARY_SCOPE_COUNT(
+                folders=words.LIBRARY_FOLDERS_COUNT(n=read.root_count), n=len(files)
+            )
         )
         self.show_matroska_names_note(read.matroska_names)
         self.approve_all_proposals_button.setEnabled(
             awaiting_review > 0 and not self._window._has_active_job()
         )
         self.approve_all_proposals_button.setText(
-            f"Approve All ({awaiting_review:,})" if awaiting_review else "Approve All Proposals"
+            words.LIBRARY_APPROVE_COUNT(n=awaiting_review)
+            if awaiting_review
+            else words.LIBRARY_APPROVE()
         )
         counts = PipelineCounts(
             indexed=total,

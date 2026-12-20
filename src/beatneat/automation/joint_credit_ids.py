@@ -908,6 +908,7 @@ class JointCreditIdsOperations:
                 replaced=replaced,
                 roots=roots,
                 settings=settings,
+                session_factory=self._service.session_factory,
             ),
             source,
         )

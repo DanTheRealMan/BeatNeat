@@ -286,13 +286,6 @@ pattern = 'mp3Cleaner(?:KeyControl|KeysLocked|StartedAt)|mp3-cleaner: keyed them
 
 [[allow]]
 category = "Media and provider identities"
-reason = "The Plex product and client identity are a pair. Do not generate a second client on upgrade."
-review_by = "kept"
-paths = ["src/beatneat/application/plex_integration.py", "tests/*"]
-pattern = '"X-Plex-Product": "MP3 Cleaner"'
-
-[[allow]]
-category = "Media and provider identities"
 reason = "Existing artwork payloads and writer negotiation headers must compare byte for byte."
 review_by = "kept"
 paths = ["src/*", "tests/*"]

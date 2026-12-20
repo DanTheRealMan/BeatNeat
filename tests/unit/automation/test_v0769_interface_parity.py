@@ -102,11 +102,13 @@ def test_the_catalog_names_exactly_the_dispatched_operations() -> None:
     assert DISPATCH["review.apply.execute"].required == ("candidate_id", "confirmation_id", "path")
     assert "member_limit" in DISPATCH["duplicates.groups.list"].optional
     assert set(DISPATCH["library.play"].all) == {
+        "follow_renames",
         "path",
         "player",
         "preview_seconds",
         "rating_key",
         "start_seconds",
+        "track_id",
     }
     assert DISPATCH["review.apply.bulk_execute"].all == (
         "confirmation_id",

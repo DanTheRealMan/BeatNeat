@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Final
 from PySide6.QtCore import QTimer, Slot
 from PySide6.QtWidgets import QWidget
 
-from beatneat.application.home_overview import plural
+from beatneat.ui import review_messages as msg
 from beatneat.ui.checkup_job import CheckupJob
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.plugin_run_dialog import PluginRunWiring
@@ -190,12 +190,7 @@ class ToolsWiring(WindowController):
         item = window.navigation.item(Workspace.DUPLICATES)
         if counts is not None and item is not None:
             groups, past = counts
-            window.navigation_rail.set_count(Workspace.DUPLICATES, groups + past)
-            entry = window.navigation_rail.entry(Workspace.DUPLICATES)
-            item.setToolTip(
-                f"{entry.tooltip}\n{plural(groups, 'group of copies', 'groups of copies')} "
-                f"and {plural(past, 'past removal')} waiting."
-            )
+            window.navigation_rail.set_duplicate_counts(groups, past)
             if window.lazy_pages.is_built(Workspace.DUPLICATES):
                 window.duplicates_workspace.set_tab_count(0, groups)
                 window.duplicates_workspace.set_tab_count(1, past)
@@ -923,9 +918,7 @@ class ToolsWiring(WindowController):
                 self.open_plex_sidecars_for_track(paths[0])
                 return
         window.navigation.setCurrentRow(Workspace.LIBRARY)
-        window.status_label.setText(
-            "Select one scanned track in Library, then open Plex music sidecars again."
-        )
+        window.status_label.setText(msg.RECOVER_SIDECAR())
 
     def open_plex_sidecars_for_track(self, path: Path, *, origin: Workspace | None = None) -> None:
         """Audit a scanned track's sidecar on its shared Tools page."""

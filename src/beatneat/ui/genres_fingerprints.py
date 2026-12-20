@@ -48,10 +48,11 @@ from beatneat.domain.genre_fingerprints import (
     FingerprintSort,
     FingerprintSpoke,
     GenreShape,
-    likeness_note,
     likeness_pct,
     wheel_name,
 )
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.documentation_rendering import FlowLayout
 from beatneat.ui.genres_music_search import MusicSearch
 from beatneat.ui.genres_rows import RowFacts, RowList
@@ -65,6 +66,7 @@ from beatneat.ui.genres_time_charts import (
 )
 from beatneat.ui.genres_time_models import share_text
 from beatneat.ui.genres_time_style import FamilyColours, faded, theme_of, tokens_of
+from beatneat.ui.widget_paint import widget_painter
 
 type Drill = dict[str, Any]
 # The smallest card, and how many artists each Show more adds.
@@ -112,7 +114,7 @@ class FingerprintView:
         return (self.kind if self.kind == "artist" else PINNED_ALBUM, self.key)
 
     def coverage(self) -> str:
-        return f"{self.outside_share * 100:.0f} % of these songs have other or no genres"
+        return msg.GCARDS_OUTSIDE(percent=f"{self.outside_share * 100:.0f}")
 
     def pick(self) -> Pick | None:
         if not self.tracks or (self.mark is None and self.drill is None):
@@ -123,7 +125,7 @@ class FingerprintView:
             self.tracks,
             self.drill,
             marks=() if self.mark is None else (self.mark,),
-            detail=f"album by {self.by}" if self.kind == "album" and self.by else "",
+            detail=msg.GCARDS_BY(artist=self.by) if self.kind == "album" and self.by else "",
         )
 
 
@@ -219,7 +221,10 @@ def _circle(centre: QPointF, radius: float) -> QRectF:
 
 
 def _arc(painter: QPainter, centre: QPointF, radius: float, first: float, sweep: float) -> None:
-    start, turn = round((90 - math.degrees(first)) * 16), round(-math.degrees(sweep) * 16)
+    start, turn = (
+        round((90 - math.degrees(first)) * 16),
+        round(-math.degrees(sweep) * 16),
+    )
     painter.drawArc(_circle(centre, radius), start, turn)
 
 
@@ -296,7 +301,13 @@ def paint_wheel(
         painter.drawEllipse(centre, _RING * unit, _RING * unit)
         if artist.outside_share > 0:
             painter.setPen(QPen(ring, max(1.5, 2.2 * unit), solid, cap))
-            _arc(painter, centre, _RING * unit, 0.0, math.tau * min(1.0, artist.outside_share))
+            _arc(
+                painter,
+                centre,
+                _RING * unit,
+                0.0,
+                math.tau * min(1.0, artist.outside_share),
+            )
     painter.restore()
 
 
@@ -312,10 +323,14 @@ class FingerprintKey(QWidget):
     def set_figure(self, figure: FingerprintsFigure | None) -> None:
         self._figure = figure
         names = self.names()
-        self.setAccessibleName("Key to the fingerprints")
+        if figure is not None and viewing_draft():
+            # The rim uses short names, but the spoken and hover keys have room for all of it.
+            names = [figure.family_label(family) for family in figure.wheel]
+        self.setAccessibleName(msg.GCARDS_KEY())
         self.setAccessibleDescription(
-            f"{names[0]} at the top, then clockwise {', '.join(names[1:])}." if names else ""
+            msg.GCARDS_CLOCKWISE(first=names[0], rest=", ".join(names[1:])) if names else ""
         )
+        self.setToolTip(self.accessibleDescription())
         self.updateGeometry()
         self.update()
 
@@ -367,22 +382,25 @@ class FingerprintKey(QWidget):
         if figure is None or not figure.wheel:
             return
         tokens = tokens_of(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        paint_wheel(
-            painter,
-            tokens,
-            FamilyColours(figure.families, theme_of(self)),
-            wheel_shape(figure.spokes, figure.wheel),
-            figure,
-            QRectF(self.rect()).center(),
-            self._radius() / _UNIT,
-        )
-        painter.setFont(self._font())
-        painter.setPen(QColor(tokens["text"]))
-        for name, box in self.labels():
-            painter.drawText(box, int(Qt.AlignmentFlag.AlignCenter), name)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            paint_wheel(
+                painter,
+                tokens,
+                FamilyColours(figure.families, theme_of(self)),
+                wheel_shape(figure.spokes, figure.wheel),
+                figure,
+                QRectF(self.rect()).center(),
+                self._radius() / _UNIT,
+            )
+            painter.setFont(self._font())
+            painter.setPen(QColor(tokens["text"]))
+            for name, box in self.labels():
+                bounds = box.intersected(QRectF(self.rect()))
+                label = QFontMetricsF(self._font()).elidedText(
+                    name, Qt.TextElideMode.ElideRight, bounds.width()
+                )
+                painter.drawText(bounds, int(Qt.AlignmentFlag.AlignCenter), label)
 
 
 # ---- the board ----------------------------------------------------------------------------
@@ -397,6 +415,7 @@ class FingerprintsChart(GenreChart):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._figure: FingerprintsFigure | None = None
+        self.title = msg.GCARDS_TITLE()
         self._shape = WheelShape((), ())
         self._diameter = 0.0
         self._every: tuple[FingerprintView, ...] = ()
@@ -460,7 +479,8 @@ class FingerprintsChart(GenreChart):
             self._figure_changed()
             if focus is not None:
                 self._focus = next(
-                    (i for i, item in enumerate(self._artists) if item.pick_key == focus), 0
+                    (i for i, item in enumerate(self._artists) if item.pick_key == focus),
+                    0,
                 )
         else:
             self.update()
@@ -521,19 +541,16 @@ class FingerprintsChart(GenreChart):
         if figure is None or len(figure.spokes) < 3:
             return ""
         if anchor is None:
-            return "Select one artist to see who is most like them."
+            return msg.GCARDS_SELECT()
         if not anchor.shape.comparable:
-            return (
-                f"Only {share_text(anchor.shape.on_wheel)} of these songs are on the wheel, less "
-                f"than {share_text(LEAST_ON_WHEEL)}: too few to compare."
+            return msg.GCARDS_TOO_FEW(
+                share=share_text(anchor.shape.on_wheel),
+                minimum=share_text(LEAST_ON_WHEEL),
             )
         if not self._scores:
-            return "No other artist here has enough songs on the wheel to compare."
+            return msg.GCARDS_NO_OTHER()
         if anchor.shape.styled < _FEW_STYLES:
-            return (
-                f"Only {share_text(anchor.shape.styled)} of these songs have a style beyond their "
-                "family's name, so this compares mostly families."
-            )
+            return msg.GCARDS_MOSTLY(share=share_text(anchor.shape.styled))
         return ""
 
     @property
@@ -611,10 +628,9 @@ class FingerprintsChart(GenreChart):
             artist = pinned[index]
             rect = self._targets[index].rect
             button.setProperty("fingerprint", artist.pick_key)
-            words = f"Remove {artist.name}"
-            if button.accessibleName() != words:
-                button.setAccessibleName(words)
-                button.setToolTip(f"{words} (Delete)")
+            words = msg.GCARDS_REMOVE(artist=artist.name)
+            button.setAccessibleName(words)
+            button.setToolTip(msg.GCARDS_DELETE(words=words))
             button.setGeometry(round(rect.right()) - side - 2, round(rect.top()) + 2, side, side)
 
     def _remove(self, button: QToolButton) -> None:
@@ -632,11 +648,11 @@ class FingerprintsChart(GenreChart):
     # -- drawing ----------------------------------------------------------------------------------
     def _third_line(self, artist: FingerprintView) -> str:
         if not artist.tracks:
-            return "None in these years or filters"
+            return msg.GCARDS_NO_SONGS()
         if artist.song:
-            return f"Marked: {artist.song}"
+            return msg.GCARDS_MARKED(song=artist.song)
         if artist.kind == "album":
-            return f"Album by {artist.by}" if artist.by else "Album"
+            return msg.GCARDS_ALBUM_BY(artist=artist.by) if artist.by else msg.GCARDS_ALBUM()
         return ""
 
     def _paint(self, painter: QPainter, tokens: dict[str, str]) -> None:
@@ -680,7 +696,7 @@ class FingerprintsChart(GenreChart):
             painter.drawText(box, centred, name)
             painter.setFont(small)
             painter.setPen(QColor(tokens["muted"]))
-            words = [f"{artist.tracks:,} {'track' if artist.tracks == 1 else 'tracks'}"]
+            words = [msg.GCARDS_TRACKS(n=artist.tracks)]
             if not any(artist.spoke_shares) and not any(artist.family_shares):
                 words = [self._empty_caption()] if artist.tracks else words
             words.append(self._third_line(artist))
@@ -696,8 +712,8 @@ class FingerprintsChart(GenreChart):
     def _empty_caption(self) -> str:
         count = len(self._figure.spokes) if self._figure else 0
         if count == 0:
-            return "No styles to compare"
-        return f"None of these {count} styles" if count != 1 else "No songs in this style"
+            return msg.GCARDS_NO_STYLES()
+        return msg.GCARDS_NONE(n=count) if count != 1 else msg.GCARDS_SINGLE_STYLE()
 
     def _paint_bars(
         self,
@@ -738,13 +754,13 @@ class FingerprintsChart(GenreChart):
         artist = self._artists[target.column]
         angle = math.atan2(offset.x(), -offset.y()) % math.tau
         if radius < _INNER - 1:
-            found = f"Other or no genres {share_text(artist.outside_share)}"
+            found = msg.GCARDS_OTHERS(share=share_text(artist.outside_share))
         elif radius > _RIM + 0.5:
             place = self._shape.family_at(angle)
             if place is None or place >= len(artist.family_shares):
                 return self.tooltip_html(index)
             label = figure.family_label(figure.wheel[place])
-            found = f"{label}, all styles {share_text(artist.family_shares[place])}"
+            found = msg.GCARDS_FAMILY(name=label, share=share_text(artist.family_shares[place]))
         else:
             spoke = self._shape.spoke_at(angle)
             if spoke is None:
@@ -752,7 +768,7 @@ class FingerprintsChart(GenreChart):
             share = artist.spoke_shares[spoke] if spoke < len(artist.spoke_shares) else 0.0
             found = f"{figure.spokes[spoke].label} {share_text(share)}"
             if spoke in artist.song_spokes:
-                found += f" · the style of {artist.song}"
+                found += msg.GCARDS_SONG_STYLE(song=artist.song)
         return f"<b>{html.escape(found)}</b><br>{html.escape(artist.name)}"
 
     def tooltip_html(self, index: int) -> str:
@@ -760,12 +776,16 @@ class FingerprintsChart(GenreChart):
         if figure is None or not 0 <= index < len(self._targets):
             return ""
         artist = self._artists[self._targets[index].column]
-        name = artist.name if artist.kind == "artist" else f"{artist.name}, album by {artist.by}"
-        lines = [f"<b>{artist.tracks:,} tracks</b>", html.escape(name)]
+        name = (
+            artist.name
+            if artist.kind == "artist"
+            else msg.GCARDS_ALBUM_NAME(album=artist.name, artist=artist.by)
+        )
+        lines = [f"<b>{msg.GCARDS_TRACK_TOTAL(n=artist.tracks)}</b>", html.escape(name)]
         if artist.pick_key in self._scores:
-            lines.append(f"Likeness {self._scores[artist.pick_key]:.0f}%")
+            lines.append(msg.GCARDS_LIKENESS(score=f"{self._scores[artist.pick_key]:.0f}"))
         if artist.song:
-            lines.append(html.escape(f"Marked: the genres of {artist.song}"))
+            lines.append(html.escape(msg.GCARDS_MARKED_GENRE(song=artist.song)))
         lines.extend(html.escape(line) for line in self._spoke_labels(artist))
         lines.append(artist.coverage())
         lines.extend(
@@ -773,7 +793,9 @@ class FingerprintsChart(GenreChart):
         )
         if artist.genres:
             lines.append(
-                html.escape("Genres: " + ", ".join(label for label, _s in artist.genres[:5]))
+                html.escape(
+                    msg.GCARDS_GENRES(names=", ".join(label for label, _s in artist.genres[:5]))
+                )
             )
         lines.extend(html.escape(text) for text in self._actions_text(self._targets[index].pick))
         return "<br>".join(lines)
@@ -820,12 +842,13 @@ class FingerprintsChart(GenreChart):
             mix_text = ", ".join(
                 f"{label} {share_text(share)}" for _f, label, share in artist.families
             )
-            name = artist.name if artist.kind == "artist" else f"{artist.name} (album)"
+            name = artist.name if artist.kind == "artist" else msg.GBOARDS_ALBUM(name=artist.name)
+            source = artist.name if artist.kind == "artist" else f"{artist.name} (album)"
             score = self._scores.get(artist.pick_key)
             rows.append(
                 (
-                    (name, name.casefold()),
-                    (f"{artist.tracks:,}", float(artist.tracks)),
+                    (name, source.casefold()),
+                    (display_number(artist.tracks), float(artist.tracks)),
                     (mix_text, mix_text),
                     (", ".join(label for label, _s in artist.genres[:5]), ""),
                     (", ".join(self._spoke_labels(artist)), ""),
@@ -868,10 +891,10 @@ class FingerprintsView(QWidget):
         head = FlowLayout(self._head, fit_width=True)
         self.sort = Segmented(
             "genreFingerprintSort",
-            "Sort artist fingerprints",
-            (("tracks", "Most tracks"), ("similarity", "Most like the selected")),
+            msg.GCARDS_SORT(),
+            (("tracks", msg.GCARDS_MOST()), ("similarity", msg.GCARDS_SIMILAR())),
         )
-        self.search = MusicSearch("Find an artist, album or song")
+        self.search = MusicSearch(msg.GCARDS_FIND())
         head.addWidget(self.sort)
         head.addWidget(self.search)
         layout.addWidget(self._head)
@@ -895,7 +918,7 @@ class FingerprintsView(QWidget):
         self._cards = QBoxLayout(QBoxLayout.Direction.TopToBottom, self.side)
         self._cards.setContentsMargins(0, 0, 0, 0)
         self._cards.setSpacing(20)
-        self.how = self._card("How to read a fingerprint")
+        self.how = self._card(msg.GCARDS_READ())
         self.key_wheel = FingerprintKey()
         self.how_text = self._words("genresFingerprintHow")
         how = self.how.layout()
@@ -908,7 +931,12 @@ class FingerprintsView(QWidget):
         self.closest = RowList(self.chart.choose, "genreFingerprintClosest")
         self.closest_note = self._words("genresFingerprintNote")
         self.explanation = self._words("genresFingerprintExplanation")
-        for widget in (self.closest_title, self.closest, self.closest_note, self.explanation):
+        for widget in (
+            self.closest_title,
+            self.closest,
+            self.closest_note,
+            self.explanation,
+        ):
             column.addWidget(widget)
         column.addStretch(1)
         if isinstance(how, QVBoxLayout):
@@ -956,15 +984,7 @@ class FingerprintsView(QWidget):
         names = self.key_wheel.names()
         text = ""
         if names:
-            text = (
-                f"Each family has up to three neighbouring spokes, its most common styles: "
-                f"{names[0]} at the top and the rest clockwise. Long spokes in one sector: a "
-                "one-genre artist. Spokes all round: a restless one.\n"
-                "The pale sector behind them is the whole family, also songs known only by its "
-                "name. Lengths follow the square root of the share, on one scale for everyone: "
-                "100 % reaches the rim, 25 % more than halfway. The arc outside fills with the "
-                "family's share, the ring in the middle with other or no genres."
-            )
+            text = msg.GCARDS_GUIDE(first=names[0]) + "\n" + msg.GCARDS_SCALE()
         self.how_text.setText(text)
         self.how.setVisible(bool(names) and figure is not None and len(figure.spokes) >= 3)
 
@@ -992,8 +1012,8 @@ class FingerprintsView(QWidget):
         closest = self.chart.closest(3)
         if not closest or self._columns.direction() == QBoxLayout.Direction.LeftToRight:
             return ""
-        return "Most like: " + ", ".join(
-            f"{artist.name} {score:.0f} %" for artist, score in closest
+        return msg.GCARDS_CLOSEST(
+            names=", ".join(f"{artist.name} {score:.0f} %" for artist, score in closest)
         )
 
     def _arrange(self) -> None:
@@ -1002,7 +1022,10 @@ class FingerprintsView(QWidget):
         scale = max(1.0, QFontMetricsF(self.font()).height() / 16)
         side = round(_SIDE * scale)
         beside = self.width() >= side + 20 + 3 * (CARD_SIDE * scale + 8)
-        across, down = QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.TopToBottom
+        across, down = (
+            QBoxLayout.Direction.LeftToRight,
+            QBoxLayout.Direction.TopToBottom,
+        )
         if self._columns.direction() != (across if beside else down):
             self._columns.setDirection(across if beside else down)
             self.arranged.emit()
@@ -1020,22 +1043,22 @@ class FingerprintsView(QWidget):
         count = len(figure.spokes) if figure is not None else 0
         more = chart.more_artists()
         self.more.setVisible(more > 0)
-        self.more.setText(f"Show {more:,} more artists" if more != 1 else "Show 1 more artist")
+        self.more.setText(msg.GCARDS_MORE(n=more))
         button = self.sort.button("similarity")
         if button is not None:
             button.setEnabled(count >= 3)
-            button.setToolTip("" if count >= 3 else likeness_note(count))
+            button.setToolTip("" if count >= 3 else msg.GCARDS_FEW(n=count))
         anchor = chart.anchor
-        title = f"Most like {anchor.name}" if anchor is not None else "Most like the selected"
+        title = msg.GCARDS_LIKE(artist=anchor.name) if anchor is not None else msg.GCARDS_SIMILAR()
         self.closest_title.setText(title)
         self.closest_title.setAccessibleName(title)
         self.closest.set_rows(
             [
                 RowFacts(
                     artist.name,
-                    "Album" if artist.kind == "album" else "",
+                    msg.GCARDS_ALBUM() if artist.kind == "album" else "",
                     f"{score:.0f} %",
-                    f"{artist.name}, {score:.0f} % alike",
+                    msg.GCARDS_ALIKE(name=artist.name, score=f"{score:.0f}"),
                     share=score / 100,
                     chosen=artist.pick_key,
                 )
@@ -1046,7 +1069,7 @@ class FingerprintsView(QWidget):
         problem = chart.likeness_problem()
         self.closest_note.setText(problem)
         self.closest_note.setVisible(bool(problem))
-        self.explanation.setText(likeness_note(count))
+        self.explanation.setText(msg.GBOARDS_LIKENESS() if count >= 3 else msg.GCARDS_FEW(n=count))
 
 
 __all__ = [

@@ -15,7 +15,7 @@ permissions:
 # PC's WSL VM and every job of both was abandoned. The group is the pool the jobs' runs-on
 # choose, so a run waits for the one before it on that pool and never cancels it. GitHub keeps
 # one waiting run per group: a newer run replaces a run still waiting there, from any branch.
-# A job-level group would serialize the eight shards of one run, so the group is the
+# A job-level group would serialize every shard of one run, so the group is the
 # workflow's. In a public repository (GitHub-hosted runners) a newer run of the same branch or
 # pull request still cancels the superseded one.
 concurrency:
@@ -129,13 +129,17 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      # Integration and Qt start with unit. The two jobs below reuse these exact steps.
-      max-parallel: 8
+      # The private pool shares a memory budget. Hosted jobs each have their own runner.
+      max-parallel: &ci-matrix-limit >-
+        ${{ github.event.repository.visibility == 'private' &&
+        contains(fromJSON('["docker","docker-laptop","both"]'), vars.CI_RUNNER_POOL) &&
+        toJSON(github.event.repository.fork) == 'false' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 1 || 8 }}
       matrix:
         include:
           - shard: integration
             lane: parallel-integration
-            workers: 4
+            workers: 2
             shard_index: 0
             shard_count: 1
           - shard: qt-1
@@ -171,7 +175,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
       - name: Set up Python
@@ -283,7 +287,9 @@ jobs:
             $env:LD_PRELOAD = $eatmydata.FullName
             Write-Host "fsync skipped in the test processes: LD_PRELOAD=$env:LD_PRELOAD"
           }
-          uv run python scripts/ci_test_plan.py --lane "${{ matrix.lane }}" | Set-Content test-files.txt
+          $files = @(uv run python scripts/ci_test_plan.py --lane "${{ matrix.lane }}" --shard "${{ matrix.shard }}")
+          if ($LASTEXITCODE -ne 0 -or !$files.Count) { throw "Invalid or empty test file list" }
+          $files | Set-Content test-files.txt
           $common = @(
             "@test-files.txt",
             "--timeout=180",
@@ -307,7 +313,7 @@ jobs:
           }
           if ($env:TEST_TEMP) { $common += "--basetemp=$env:TEST_TEMP/lane" }
           if ([int]"${{ matrix.workers }}" -gt 0) {
-            uv run pytest @common -n "${{ matrix.workers }}" --dist worksteal
+            uv run pytest @common -n "${{ matrix.workers }}" --dist worksteal --max-worker-restart=0
           } else {
             uv run pytest @common
             $result = $LASTEXITCODE
@@ -380,11 +386,30 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      # Give all workers in a part the same file list before pytest collects cases. The
+      # automation part's cases are split again, by index and count with the recorded times,
+      # like the serial lanes (0.9.2): as one shard its two workers held 3.4 GiB of a 5 GiB slot.
+      max-parallel: *ci-matrix-limit
       matrix:
         include:
           - shard: unit
             lane: parallel-unit
-            workers: 6
+            workers: 2
+            shard_index: 0
+            shard_count: 1
+          - shard: unit-automation-1
+            lane: parallel-unit
+            workers: 2
+            shard_index: 0
+            shard_count: 2
+          - shard: unit-automation-2
+            lane: parallel-unit
+            workers: 2
+            shard_index: 1
+            shard_count: 2
+          - shard: unit-rest
+            lane: parallel-unit
+            workers: 3
             shard_index: 0
             shard_count: 1
     env: *shard-env
@@ -392,14 +417,15 @@ jobs:
 
   test-stateful:
     name: Tests (${{ matrix.shard }})
-    # Keep timing tests clear of unit's six workers. The shared !cancelled() condition
-    # lets them start after a failed unit run while retaining the tested-commit check.
+    # Keep timing tests clear of all unit workers. The shared !cancelled() condition
+    # lets them start after a failed unit part while retaining the tested-commit check.
     needs: [already-tested, test-unit]
     if: *run-shard
     runs-on: *ci-runner
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      max-parallel: *ci-matrix-limit
       matrix:
         include:
           - shard: stateful-1
@@ -446,7 +472,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
           enable-cache: false
@@ -497,7 +523,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.12.1"
       - name: Set up Python
@@ -547,12 +573,19 @@ jobs:
           $testEvidence = Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence"
           $lanes = @(Select-String -Path .github/workflows/ci.yml -Pattern '^\s+- shard: (\S+)\s*$' |
             ForEach-Object { $_.Matches[0].Groups[1].Value })
+          uv run python scripts/ci_test_plan.py --check-shards @lanes
+          if ($LASTEXITCODE -ne 0) { throw "Invalid shard list" }
           $absent = @(foreach ($lane in $lanes) {
             foreach ($file in @("junit-$lane.xml", ".coverage.$lane")) {
-              if (-not (Test-Path (Join-Path $testEvidence $file))) { $file }
+              $path = Join-Path $testEvidence $file
+              if (!(Test-Path $path -PathType Leaf) -or !(Get-Item -Force $path).Length) { $file }
             }
           })
           if ($absent) { throw "Missing shard evidence: $($absent -join ', ')" }
+          # The next steps read the directory. A stale shard could change both aggregates.
+          $pairs = @(Get-ChildItem -LiteralPath $testEvidence -Force -File |
+            Where-Object { $_.Name -like 'junit-*.xml' -or $_.Name -like '.coverage.*' })
+          if ($pairs.Count -ne 2 * $lanes.Count) { throw "Unexpected shard evidence" }
           Write-Host "All $($lanes.Count) lanes' JUnit and coverage files are here."
       - name: Combine and enforce coverage
         shell: pwsh
@@ -560,8 +593,11 @@ jobs:
           $env:COVERAGE_FILE = ".coverage"
           $testEvidence = Join-Path $env:RUNNER_TEMP "mp3-cleaner-test-evidence"
           uv run coverage combine --keep $testEvidence
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv run coverage report --show-missing
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv run coverage json -o coverage.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv run python scripts/verify_coverage.py coverage.json
       - name: Produce the next timing-balanced shard baseline
         shell: pwsh

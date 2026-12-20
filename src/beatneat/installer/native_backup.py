@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Sequence
+from contextlib import closing
 from functools import cache
 from pathlib import Path
 from uuid import uuid4
@@ -15,7 +16,7 @@ from beatneat.platform_paths import AppPaths, DataFolderStartupError
 @cache
 def packaged_revision() -> str:
     """Keep normal launches cheap. The installer tests compare this with Alembic."""
-    return "0188_audio_trim_findings"
+    return "0189_folder_rest_events"
 
 
 def _prompt(destination: Path) -> str:
@@ -25,11 +26,66 @@ def _prompt(destination: Path) -> str:
         None,
         "BeatNeat needs to update your database. The previous program may need a backup "
         "to open it again.\n\nMake and verify a backup first?\n\n"
-        f"{destination}\n\nYes makes the backup. No continues without one. Cancel closes BeatNeat.",
+        f"{destination}\n\nYes makes the backup. With a large library that takes some minutes, and "
+        "BeatNeat opens afterwards. No continues without one. Cancel closes BeatNeat.",
         "Before the database upgrade",
         0x23,  # Yes / No / Cancel
     )
     return {6: "backup", 7: "skip"}.get(answer, "cancel")
+
+
+OPEN_DESKTOP = (
+    "BeatNeat was updated and has to upgrade your library. Open BeatNeat first: it offers a "
+    "backup before the upgrade. After that the server can start again."
+)
+_BUSY = frozenset({5, 6})  # SQLITE_BUSY and SQLITE_LOCKED
+
+
+def _stored_revision(database: Path) -> str | None:
+    """The library's schema, read at every start with Python's own SQLite in a few milliseconds.
+
+    The bundled SQLite tests itself for about two seconds before its first use. The desktop does
+    that while it loads, so a start without an upgrade must not wait for it here. ``None`` means
+    that the file holds no readable schema: the normal start says what is wrong with it. A library
+    that another program has locked is not let through, or it could be upgraded unasked.
+    """
+
+    import sqlite3
+
+    from beatneat.db.sqlite_uri import sqlite_file_uri
+
+    try:
+        uri = sqlite_file_uri(database.absolute(), mode="ro")
+        with closing(sqlite3.connect(uri, uri=True, timeout=5.0)) as connection:
+            connection.execute("PRAGMA query_only = ON")
+            rows = connection.execute("SELECT version_num FROM alembic_version").fetchall()
+    except sqlite3.Error as exc:
+        if (getattr(exc, "sqlite_errorcode", 0) or 0) & 0xFF in _BUSY:
+            raise DataFolderStartupError(
+                f"Another program is using the library at {database}. Close it, then open "
+                "BeatNeat again."
+            ) from exc
+        return None
+    except (OSError, ValueError):
+        return None
+    return rows[0][0] if len(rows) == 1 and isinstance(rows[0][0], str) else None
+
+
+def _older(revision: str | None) -> bool:
+    """An unknown revision belongs to a newer BeatNeat, which the normal start refuses."""
+    if revision in (None, packaged_revision()):
+        return False
+    from beatneat.application.diagnostics import _SUPPORTED_SCHEMA_REVISIONS
+
+    return revision in _SUPPORTED_SCHEMA_REVISIONS
+
+
+def upgrade_waits() -> bool:
+    """Whether the installed Windows program still has to ask before it upgrades the library."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return False
+    database = AppPaths.from_platform().database_path
+    return database.is_file() and _older(_stored_revision(database))
 
 
 def prepare_backup(
@@ -40,7 +96,12 @@ def prepare_backup(
         or (tuple(options[:3]) == ("plugin", "sandbox", "remove") and "--uninstall" in options)
     ):
         return True
-    if not (root / ".beatneat-previous.json").exists() or not paths.database_path.is_file():
+    if not paths.database_path.is_file():
+        return True
+    # Setup leaves this record only when it replaced MP3 Cleaner. Until 0.9.2 BeatNeat asked only
+    # then, so an update from 0.9.0 to 0.9.1 upgraded the library without offering a backup.
+    replaced = (root / ".beatneat-previous.json").exists()
+    if not replaced and not _older(_stored_revision(paths.database_path)):
         return True
 
     from beatneat.application.diagnostics import read_schema_revision
@@ -52,12 +113,10 @@ def prepare_backup(
         )
     if revision == packaged_revision():
         return True
-    if NativeReceipt.read(root) is None:
+    if replaced and NativeReceipt.read(root) is None:
         raise DataFolderStartupError("The native upgrade receipt disappeared. Reopen setup.")
     if options:
-        raise DataFolderStartupError(
-            "Open the BeatNeat desktop first to review the database upgrade."
-        )
+        raise DataFolderStartupError(OPEN_DESKTOP)
 
     from beatneat.application.database_maintenance import (
         DatabaseMaintenanceError,
@@ -91,10 +150,14 @@ def prepare_native_backup(options: Sequence[str]) -> bool:
             Path(sys.executable).parent, AppPaths.from_platform(), options, ask=_prompt
         )
     except (DataFolderStartupError, OSError, ValueError) as exc:
-        if options:
-            raise DataFolderStartupError(str(exc)) from exc
         from ctypes import windll
 
+        if options:
+            if sys.stderr is None:
+                # The server at sign-in runs in the program without a console: nobody would see why
+                # it does not start.
+                windll.user32.MessageBoxW(None, str(exc), "BeatNeat server", 0x40)
+            raise DataFolderStartupError(str(exc)) from exc
         windll.user32.MessageBoxW(None, str(exc), "Database upgrade stopped", 0x10)
         return False
 

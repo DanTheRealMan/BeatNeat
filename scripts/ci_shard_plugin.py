@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Generator
+from collections import Counter
+from collections.abc import Collection, Generator, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
-from scripts.ci_test_plan import shard_for, timing_balanced_shards
+from scripts.ci_test_plan import NOT_RUN_PREFIX, shard_for, timing_balanced_shards
 from scripts.ci_test_timings import load_durations
 
 _QT_FILES = pytest.StashKey[tuple[str, ...]]()
@@ -107,6 +108,71 @@ def pytest_handlecrashitem(crashitem: str, report: Any, sched: Any) -> None:
             "pytest-timeout ends a worker that way, and its stack dump does not reach this output"
         )
     report.longrepr = f"{report.longrepr}{hint}"
+
+
+def not_run(collected: Sequence[str], reported: Collection[str]) -> tuple[str, list[str]]:
+    """The collected tests without any result, by file: a summary line ("" when every test
+    reported) and the files none of whose tests reported.
+
+    A shard's workers run with ``--max-worker-restart=0``: once one ends (killed for memory,
+    or past ``--timeout``), xdist stops the run and the tests still queued never start. The
+    0.9.2 Linux trial hid 27 automation files that way behind "8,197 passed".
+    """
+
+    total = Counter(nodeid.partition("::")[0] for nodeid in collected)
+    ran = Counter(nodeid.partition("::")[0] for nodeid in collected if nodeid in reported)
+    missing = sum(total.values()) - sum(ran.values())
+    if not missing:
+        return "", []
+    never = [path for path in total if not ran[path]]
+    partly = sum(1 for path in total if 0 < ran[path] < total[path])
+    summary = (
+        f"{NOT_RUN_PREFIX}{len(never)} files, and {partly} more in part "
+        f"({missing:,} of {sum(total.values()):,} collected tests have no result)"
+    )
+    return summary, never
+
+
+class _NotRun:
+    """In the process that reports (the xdist controller, or the only process)."""
+
+    def __init__(self) -> None:
+        self.collected: list[str] = []
+        self.reported: set[str] = set()
+        self.ended: list[str] = []
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_xdist_node_collection_finished(self, node: Any, ids: Sequence[str]) -> None:
+        if not self.collected:
+            self.collected = list(ids)
+
+    def pytest_collection_finish(self, session: pytest.Session) -> None:
+        if not self.collected:
+            self.collected = [item.nodeid for item in session.items]
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        self.reported.add(report.nodeid)
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_testnodedown(self, node: Any, error: object | None) -> None:
+        if error is not None:
+            self.ended.append(str(getattr(getattr(node, "gateway", None), "id", "a worker")))
+
+    def pytest_terminal_summary(self, terminalreporter: Any) -> None:
+        summary, never = not_run(self.collected, self.reported)
+        if not summary:
+            return
+        if self.ended:
+            summary += f"; worker {', '.join(self.ended)} ended and was not replaced"
+        terminalreporter.write_sep("=", "tests that never ran")
+        terminalreporter.write_line(summary)
+        for path in never:
+            terminalreporter.write_line(f"  not started: {path}")
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if not hasattr(config, "workerinput"):
+        config.pluginmanager.register(_NotRun(), "ci-shard-not-run")
 
 
 @pytest.hookimpl(trylast=True)

@@ -84,6 +84,7 @@ from beatneat.ui.desktop_writer import WriteRefused, lease_refusal, review_statu
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.review_progress import STEP_APPROVING, STEP_COVER_ALBUM
 from beatneat.ui.review_records import ArtworkSelectionSnapshot, QueuedReviewApproval
+from beatneat.ui.review_removals import proposal_clears
 from beatneat.ui.table_widgets import selected_rows as selected_table_rows
 from beatneat.ui.window_jobs import (
     NOTE_ONE_ITEM,
@@ -1005,6 +1006,8 @@ class ReviewApprovalsController(JobController):
                     batch = pending_targets[start : start + 500]
                     with self._window._session_factory.begin() as session:
                         decisions = IdentificationReviewRepository(session)
+                        if single:
+                            decisions.accept_recording(batch[0].path)
                         decisions.approve_candidates(batch, values_by_candidate=values)
                         captured_list.extend(queued_witnesses(session, decisions, batch, sources))
                         save_cover(session)
@@ -1013,6 +1016,8 @@ class ReviewApprovalsController(JobController):
                     renewed = approved_targets[start : start + 500]
                     with self._window._session_factory.begin() as session:
                         decisions = IdentificationReviewRepository(session)
+                        if single:
+                            decisions.accept_recording(renewed[0].path)
                         decisions.renew_approved_candidates(
                             renewed, values_by_candidate=values, replace_choices=True
                         )
@@ -1870,6 +1875,7 @@ class ReviewApprovalsController(JobController):
                 "disc": position(disc, disc_total),
             },
             positions_editable=self._window._user_settings.album_change_track_numbers != "keep",
+            cleared_fields=proposal_clears(item, candidate),
             hide=(page.proposed_genre_chips, page.review_genre_choice_note),
         )
 

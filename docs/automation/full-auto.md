@@ -57,6 +57,11 @@ track carries the images after checking those earlier moves against their commit
 the current audio bytes. Each track has its own Undo. Undo the track with the shared images last
 to put them back with the album. Its Activity receipt identifies that track.
 
+With `move_folder_rest` on, `preview.folder_rests` lists what else moves along after an album's last
+track: `path` and `target_path` of that track, `folder`, `target`, `count`, `bytes`, all `names` and a
+`message`. `staying_files` beside `preview` lists what stays and why; it isn't part of what you confirm.
+The result's `moved_along` says how many files `moved` and which `stayed`, with the reasons.
+
 For a confirmed partial move to one destination of the same album, `preview.companion_moves`
 marks the copied front, back and disc images with `copy: true` when `copy_shared_album_images`
 is on. The source images stay in place. A destination collision is listed as a path hold. The

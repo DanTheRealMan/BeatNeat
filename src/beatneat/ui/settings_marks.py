@@ -37,6 +37,7 @@ from beatneat.ui.action_icons import _theme_tokens
 from beatneat.ui.settings_category_rail import category_icon
 from beatneat.ui.settings_row_label import SettingsRowLabel
 from beatneat.ui.settings_row_traits import CHIP_ICONS
+from beatneat.ui.widget_paint import widget_painter
 
 NAMED_PROFILE_CHANGE = "loaded_named_profile"
 _LONGEST_VALUE = 60
@@ -292,12 +293,11 @@ class SettingChip(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         del event
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setFont(self.font())
-        box = QRect(0, 0, self.width(), _chip_metrics(self)[0])
-        _paint_chip(painter, self, box, self._text, self.kind, theme_tokens_for(self))
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setFont(self.font())
+            box = QRect(0, 0, self.width(), _chip_metrics(self)[0])
+            _paint_chip(painter, self, box, self._text, self.kind, theme_tokens_for(self))
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -369,12 +369,11 @@ class ChipRow(QWidget):
     def paintEvent(self, event: QPaintEvent) -> None:
         del event
         tokens = theme_tokens_for(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setFont(self.font())
-        for box, (text, kind) in zip(self._boxes(self.width()), self.chips, strict=True):
-            _paint_chip(painter, self, box, text, kind, tokens)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setFont(self.font())
+            for box, (text, kind) in zip(self._boxes(self.width()), self.chips, strict=True):
+                _paint_chip(painter, self, box, text, kind, tokens)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)

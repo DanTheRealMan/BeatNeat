@@ -24,7 +24,6 @@ from PySide6.QtGui import (
     QDesktopServices,
     QGuiApplication,
     QIcon,
-    QPainter,
     QPaintEvent,
     QScreen,
     QShowEvent,
@@ -68,6 +67,7 @@ from beatneat.ui.theme import (
     resolve_theme,
     text_size_factor,
 )
+from beatneat.ui.widget_paint import widget_painter
 
 SLOW_START_MS = 500
 # The time bar stays short of full while a step still runs (one running over its usual time).
@@ -188,8 +188,7 @@ class StatusLabel(QLabel):
         if shown == self.text():
             super().paintEvent(event)
             return
-        painter = QPainter(self)
-        try:
+        with widget_painter(self) as painter:
             self.drawFrame(painter)
             self.style().drawItemText(
                 painter,
@@ -200,8 +199,6 @@ class StatusLabel(QLabel):
                 shown,
                 self.foregroundRole(),
             )
-        finally:
-            painter.end()
 
 
 @dataclass(frozen=True, slots=True)

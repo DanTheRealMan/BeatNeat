@@ -147,7 +147,7 @@ def test_release_configuration_enforces_byte_stable_archives_and_package_gates()
     assert "windows-latest" not in workflow
     assert "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" in workflow
     pins = {
-        "astral-sh/setup-uv": "c771a70e6277c0a99b617c7a806ffedaca235ff9",
+        "astral-sh/setup-uv": "36300bab3f61b84e19f32b6bd26b7897f3c7e951",
         "actions/setup-python": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
         "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
         "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
@@ -182,8 +182,7 @@ def test_ci_runs_exhaustive_timed_shards_and_combines_coverage() -> None:
     assert re.search(r"(?m)^  quality:\s*$", workflow)
     assert "name: Tests (${{ matrix.shard }})" in workflow
     assert "name: Combined coverage, quality, security, and artifacts" in workflow
-    assert "max-parallel: 8" in workflow
-    assert workflow.count("          - shard:") == 8
+    assert workflow.count("          - shard:") == 11
     assert "lane: parallel-unit" in workflow
     assert "lane: parallel-integration" in workflow
     assert "lane: serial-stateful" in workflow
@@ -198,7 +197,10 @@ def test_ci_runs_exhaustive_timed_shards_and_combines_coverage() -> None:
     assert 'Get-Content -LiteralPath "$qtRecord-main.txt"' in workflow
     assert '"--durations=50"' in workflow
     assert '"--junitxml=junit-${{ matrix.shard }}.xml"' in workflow
-    assert 'uv run pytest @common -n "${{ matrix.workers }}" --dist worksteal' in workflow
+    assert (
+        'uv run pytest @common -n "${{ matrix.workers }}" --dist worksteal --max-worker-restart=0'
+        in workflow
+    )
     # 0.7.95: the test processes skip fsync on the shared runner disk (libeatmydata).
     assert "apt-get install -y -qq --no-install-recommends eatmydata" in workflow
     assert "$env:LD_PRELOAD = $eatmydata.FullName" in workflow
@@ -212,11 +214,19 @@ def test_ci_runs_exhaustive_timed_shards_and_combines_coverage() -> None:
     assert "ci-test-durations-next.json" in workflow
 
 
+def test_only_the_private_runner_pool_serializes_each_matrix() -> None:
+    jobs = yaml.safe_load((PROJECT_ROOT / ".github/workflows/ci.yml").read_text("utf-8"))["jobs"]
+    for name in CI_SHARD_JOBS:
+        # Use the very same opt-in as runs-on. A hosted runner gets its own machine.
+        assert jobs[name]["runs-on"] == CI_RUNS_ON
+        assert jobs[name]["strategy"]["max-parallel"] == "${{ " + CI_PRIVATE + " && 1 || 8 }}"
+
+
 def test_only_unit_delays_the_stateful_shards_and_its_failure_does_not_skip_them() -> None:
     jobs = yaml.safe_load((PROJECT_ROOT / ".github/workflows/ci.yml").read_text("utf-8"))["jobs"]
     groups = {
         "test-shards": ["integration", "qt-1", "qt-2", "qt-3", "qt-4"],
-        "test-unit": ["unit"],
+        "test-unit": ["unit", "unit-automation-1", "unit-automation-2", "unit-rest"],
         "test-stateful": ["stateful-1", "stateful-2"],
     }
     base = jobs["test-shards"]
@@ -238,6 +248,54 @@ def test_only_unit_delays_the_stateful_shards_and_its_failure_does_not_skip_them
         assert jobs[consumer]["needs"] == list(groups)
         for name in groups:
             assert f"needs.{name}.result == 'success'" in jobs[consumer]["if"]
+
+
+def test_ci_passes_the_selected_file_list_to_every_worker_or_stops_before_pytest() -> None:
+    workflow = (PROJECT_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    step = _ci_step(workflow, "Run test lane with timings, timeout, and branch coverage")
+    assert (
+        'scripts/ci_test_plan.py --lane "${{ matrix.lane }}" --shard "${{ matrix.shard }}"' in step
+    )
+    assert (
+        step.index("ci_test_plan.py")
+        < step.index("if ($LASTEXITCODE -ne 0")
+        < step.index("Set-Content test-files.txt")
+    )
+    assert step.index('"@test-files.txt"') < step.index("uv run pytest @common")
+    assert '"--ci-shard-index=${{ matrix.shard_index }}"' in step
+    assert "COVERAGE_FILE: .coverage.${{ matrix.shard }}" in workflow
+    jobs = yaml.safe_load(workflow)["jobs"]
+    parallel = [
+        entry
+        for name in CI_SHARD_JOBS
+        for entry in jobs[name]["strategy"]["matrix"]["include"]
+        if entry["lane"].startswith("parallel-")
+    ]
+    assert {entry["shard"]: entry["workers"] for entry in parallel} == {
+        "unit": 2,
+        "unit-automation-1": 2,
+        "unit-automation-2": 2,
+        "unit-rest": 3,
+        "integration": 2,
+    }
+    # 0.9.2: only the automation part splits its cases again (two halves by recorded times).
+    assert {
+        s["shard"]: (s["shard_index"], s["shard_count"])
+        for s in parallel
+        if (s["shard_index"], s["shard_count"]) != (0, 1)
+    } == {"unit-automation-1": (0, 2), "unit-automation-2": (1, 2)}
+    # Every matrix entry is the plan's shard of that name: lane, workers, case index and count.
+    from scripts.ci_test_plan import TEST_SHARDS
+
+    entries = [
+        entry for name in CI_SHARD_JOBS for entry in jobs[name]["strategy"]["matrix"]["include"]
+    ]
+    assert sorted(
+        (e["shard"], e["lane"], e["workers"], e["shard_index"], e["shard_count"]) for e in entries
+    ) == sorted((s.name, s.lane, s.workers, s.shard_index, s.shard_count) for s in TEST_SHARDS)
+    assert "uv sync --frozen --all-groups --extra plugins" in workflow
+    tools = _ci_step(workflow, "Install MKVToolNix (the Matroska tool checks)")
+    assert "if: matrix.shard == 'unit'" in tools
 
 
 def test_linux_desktop_smoke_runs_only_on_the_existing_private_linux_runners() -> None:
@@ -463,6 +521,12 @@ def test_ci_hands_shard_evidence_through_the_runners_shared_volume() -> None:
     combine = _ci_step(workflow, "Combine and enforce coverage")
     assert "if: steps.evidence.outputs.missing != ''" in download
     assert 'throw "Missing shard evidence' in every_lane
+    assert '@("junit-$lane.xml", ".coverage.$lane")' in every_lane
+    assert "foreach ($lane in $lanes)" in every_lane
+    assert "scripts/ci_test_plan.py --check-shards @lanes" in every_lane
+    assert "$pairs.Count -ne 2 * $lanes.Count" in every_lane
+    assert "Get-Item -Force $path).Length" in every_lane
+    assert combine.count("if ($LASTEXITCODE -ne 0)") == 3
     positions = [workflow.index(step) for step in (collect, download, every_lane, combine)]
     assert positions == sorted(positions)
 
@@ -485,6 +549,9 @@ def test_ci_hands_shard_evidence_through_the_runners_shared_volume() -> None:
         "qt-3",
         "qt-4",
         "unit",
+        "unit-automation-1",
+        "unit-automation-2",
+        "unit-rest",
         "stateful-1",
         "stateful-2",
     ]
@@ -526,7 +593,7 @@ def test_ci_runs_one_test_run_per_self_hosted_pool_at_a_time() -> None:
     )
     assert concurrency["cancel-in-progress"] == "${{ !(" + CI_PRIVATE + ") }}"
     for job in yaml.safe_load(workflow)["jobs"].values():
-        assert "concurrency" not in job  # a job-level group would serialize the eight shards
+        assert "concurrency" not in job  # a job-level group would serialize every shard
     assert "tests-<pool>" in _document("docs/testing-ci-release.md")
 
 
@@ -594,6 +661,20 @@ def test_packaging_uses_the_approved_beatneat_icons() -> None:
         assert "beatneat.ico" in (PROJECT_ROOT / "packaging/windows" / filename).read_text(
             encoding="utf-8"
         )
+
+
+def test_the_windows_program_can_export_the_playback_bridge() -> None:
+    """The export joins source files, which the frozen program holds only when they are named."""
+    from beatneat.automation import bridge_export
+
+    spec = (PROJECT_ROOT / "packaging/windows/beatneat.spec").read_text(encoding="utf-8")
+    modules = (
+        bridge_export.file_locations,
+        bridge_export.loopback_http,
+        bridge_export.playback_bridge,
+    )
+    for module in modules:
+        assert f'"{Path(str(module.__file__)).name}"' in spec
 
 
 def test_windows_licenses_cover_qt_and_only_require_installed_distributions() -> None:

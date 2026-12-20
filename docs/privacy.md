@@ -210,6 +210,7 @@ release at `api.github.com` and fetch its archive from `github.com` and
 | [Assistant](#the-assistant) | No provider chosen by default. You confirm the privacy choice before asking. | Your question, workspace, selected tracks and results of library reads. Names and paths depend on your choices. | Turn off the Assistant or leave **Assistant provider** at **Not chosen**. |
 | [AI evidence](#ai-evidence) | When you select a provider and run a report or cover reading | Track facts and research results, or a scaled cover image. A report can use the provider's web search. | Set **AI report provider** and **Cover reading provider** to off. |
 | Plugins | When you run an enabled plugin with network permission | Requests to hosts the plugin declares and you allow. A request can include library data and identifies the plugin and version. | Leave **Plugins allowed** off or withhold network access. |
+| Claude playback extension | After you install the extension, when Claude or a page in the Claude app calls it | Playback runs on this computer. The caller can receive song details, file paths, playback status and Plex links. | Remove the extension in the Claude app under **Settings > Extensions**. |
 | Local AI discovery | Opening the Assistant step in setup | Requests on this computer for available Ollama and LM Studio models. | Close setup before opening that step. |
 | Connection tests | When you choose **Test** for a service or model | A sign-in check, account or model request, or fixed test question. No library data. | Skip the test. |
 
@@ -217,6 +218,13 @@ AI requests go to the provider you choose. The fixed cloud addresses are `api.an
 (Claude), `api.openai.com` (OpenAI), `api.x.ai` (Grok) and `generativelanguage.googleapis.com`
 (Gemini). See [the Assistant](#the-assistant) for local and custom addresses. A test uses
 the chosen service's address. An AudD balance test goes to `dashboard-api.audd.io`.
+
+**Play from the Claude app** saves [an extension](automation/servers-clients-and-runs.md#the-extension-for-the-claude-app)
+for this computer. It contains the full path to the program it starts and no token.
+Each time it runs a command it reads the playback-only token on this computer.
+It can play a song by its BeatNeat ID, path or Plex track ID. A Plex request
+can look up the item on your server. The extension sends no song audio to Claude and
+cannot change your library. See [Playback and track links](automation/playback-and-track-links.md).
 A plugin that can read audio excerpts also needs **Send what it hears** to use the network.
 
 ### Links you open in a browser
@@ -303,7 +311,8 @@ regular reads from the configured server.
   stop that download.
 - **Changes.** Depending on your settings, BeatNeat can send album covers and artist pictures
   to Plex and carry playlist entries, ratings and plays to a moved track.
-- **Comparison** reads track metadata and server-local media paths for exactly the selected files.
+- **Comparison** looks up track metadata and paths on the server for the files you selected.
+  If BeatNeat needs the catalog to find a track, it reads up to 1,000 tracks at a time.
 - **Execution** requests targeted library-folder scans and optional per-item refreshes. It may
   request one full scan of the configured music section only when Plex rejects the targeted form,
   or the confirmed selection remains unmatched after bounded retries.

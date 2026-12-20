@@ -216,9 +216,55 @@ Review and manual approvals are unchanged by these guards.
 
 Naming is centralized in `domain/naming.py`.
 
-- **Templates** use a closed field set, sanitize Windows reserved names and characters, and reject
-  traversal, absolute paths and unsafe components. You choose **Keep current path and filename** or
-  an explicitly previewed naming template.
+- **Templates** use a closed set of ten parts (`domain/naming_parts.py`), sanitize Windows reserved
+  names and characters, and reject traversal, absolute paths and unsafe components. You choose
+  **Keep current path and filename** or an explicitly previewed naming template.
+- **Text between `<` and `>`** is left out when a part in it has no value. A part that can be missing
+  (`{year}`, `{genre}`, `{track}`, `{disc}`) must stand there, so a name never holds empty brackets.
+- **One album, one folder.** The year, the genre and the first letter are settled once for all songs
+  of an album (`domain/album_name_rule.py`, `application/album_name_parts.py`): the folder the song is
+  in, else the folder the album's other songs are in, else what the same plan decided, else the year
+  research found for this album or at least three quarters of its dated songs carry (one or two must
+  agree) and the genre research found or all songs carry, else none. Only a Rename of every song of an
+  album in one transaction may give it another folder. The renderer refuses a template that needs these
+  values when no caller settled them.
+  - **What is one album.** The template without its new parts decides. Where its folders hold the album,
+    the songs it puts in one folder are one album, whoever their artists are. Elsewhere the album artist
+    and the album title decide.
+  - **Which folder is the album's.** The very one the template gives it, with its new parts or without
+    them, and only with values that can be true: a year from 1860 on, the letter of an album artist, a
+    genre of one of its songs or one BeatNeat knows. The folder 0.9.1 shortened for the song counts as
+    well. A name that only looks alike or begins alike does not, nor does a folder of another template.
+  - **A template without new parts** never comes here. It names every song by itself, path by path as
+    0.9.1 does.
+  - **After another template is chosen** nothing moves by itself. The next write files its song by the
+    new one, and a Rename of the whole album brings all its songs over.
+  - **The letter in a file name** is that of the song's own album artist. A folder has one only when all
+    album artists of the album share it.
+  - **Names.** Two names are the same when the file system says so
+    ("Straße" and "Strasse" are two), and an existing folder is used as it is spelled on disk.
+  - **Two albums and one folder name.** A year or a genre is left out when songs of another album are in
+    the folder it would give, or when an album with that very title has approved or applied songs. A
+    file that only waits in Review changes nothing. A folder the album is in already stays its own,
+    unless more songs of others are in it than of its own.
+  - **Several albums in one folder.** Where a template files them together, each album settles its own
+    year, and the folder gets one only when they are the same.
+  - **One album in several folders.** A Rename of the whole album gives it one. The folders stay apart
+    only when the songs of two of them each agree on a year and these years differ. Then each folder
+    gets its own year, or none when its songs agree on none. Where the template's folders do not name
+    the album, all its songs get one year.
+  - **What a Rename counts.** Only the tags of the songs it renames. It writes no tags and withdraws
+    their approvals, so an approval that is not applied does not decide where an album goes. An Apply
+    uses the approved values of the songs it writes.
+  - **Folder pictures in a Rename.** They move after all songs. Songs of the same Rename may be in the
+    old folder by then; any other audio there refuses the Rename. A picture whose name is taken in the
+    new folder keeps its album where it is, and the other albums move.
+  - **Long names.** The older parts get the room they had in 0.9.1. New parts that do not fit then are
+    left out for the whole album.
+  - **Scans, logs and playlists** go along after the songs when all of them get one new folder
+    (`application/folder_rest_plan.py` decides, `application/folder_rest.py` moves), and the empty folder
+    goes. The list is part of the confirmation. A folder that isn't clearly the album's own keeps its
+    files, and files of any other kind always stay (`domain/album_extras.py`).
 - **Placement.** A template that renders only a file name keeps the source's current folder; a
   template that renders folder components reorganizes relative to the saved library root. Review
   Apply, Bulk Apply, the standalone Rename, MCP, the API and the CLI all use the same placement

@@ -525,7 +525,7 @@ duplicated recording is kept, how other formats are converted, and how Plex foll
 
 ## <img src="../src/beatneat/assets/icons/settings.svg" width="28" alt=""> Settings reference
 
-Settings profiles use schema v109 and carry every portable setting. The rest, including
+Settings profiles use schema v110 and carry every portable setting. The rest, including
 `conversion_workers`, are
 machine-local and stay on the computer (the tables below mark them). Every persisted `UserSettings`
 field (`src/beatneat/config.py`) is listed here by Settings group: a folded table of the
@@ -681,7 +681,7 @@ Generated from `src/beatneat/ui/setting_details` and the settings summaries by `
 | [Library and scanning](business-logic/settings/library.md) | 30 | Your music folders, scanning, disk space and cache. |
 | [Identification and research](business-logic/settings/identification.md) | 116 | How songs are recognised and which online services can help. |
 | [Albums and releases](business-logic/settings/albums.md), [continued](business-logic/settings/albums-compilations.md) | 133 | Which release becomes each song's album. |
-| [Tags and names](business-logic/settings/names.md) | 76 | What can change in tags, file and folder names, credits and genres. |
+| [Tags and names](business-logic/settings/names.md) | 77 | What can change in tags, file and folder names, credits and genres. |
 | [Covers and art](business-logic/settings/covers.md) | 72 | Where covers come from and when they can be written into a file. |
 | [Duplicates](business-logic/settings/duplicates.md) | 65 | How copies are compared, which copy is kept and what moves to it. |
 | [Audio and formats](business-logic/settings/audio.md) | 58 | Conversion, playback loudness, song starts and ends, and damaged or unsupported files. |

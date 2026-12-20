@@ -26,6 +26,7 @@ from beatneat.domain.genre_fingerprints import (
     GenreShape,
 )
 from beatneat.domain.genre_marks import YearSpan
+from beatneat.ui import review_messages as msg
 from beatneat.ui.genre_key_wheel import KeyWheelFigure
 from beatneat.ui.genres_extras import (
     FactCellView,
@@ -795,7 +796,7 @@ class SyntheticGenresSource:
                     FingerprintPin("artist", artist.name, artist.name),
                     artist.name,
                     "",
-                    f"{artist.tracks:,} tracks",
+                    msg.GTIME_TOOLTIP_TRACKS(count=artist.tracks),
                 )
                 for artist in artists
             )
@@ -906,7 +907,7 @@ class SyntheticGenresSource:
             (("Plex", int(all_plays * 0.8), 9000, ""), ("JRiver", int(all_plays * 0.2), 2100, "")),
             "sum",
             timeline.families,
-            "Plays: Plex and JRiver, added together.",
+            msg.GTIME_SAMPLE_SOURCES(),
         )
 
     def played_by_year(
@@ -967,7 +968,7 @@ class SyntheticGenresSource:
             totals,
             float(sum(row.undated for row in rows)),
             owned.families,
-            "" if clipped else "Some plays have no date: they are under No dates.",
+            "" if clipped else msg.GTIME_SAMPLE_DATES(),
             picks,
         )
 
@@ -1000,7 +1001,7 @@ class SyntheticGenresSource:
         self.calls.append(f"band:{artist}:{grouping}")
         found = next((item for item in _ARTISTS if item[0].casefold() == artist.casefold()), None)
         if found is None:
-            return BandEvolution(ArtistChoice(artist, artist), (), (), note="No such artist.")
+            return BandEvolution(ArtistChoice(artist, artist), (), (), note=msg.GTIME_NO_ARTIST())
         name, debut, eras = found
         rng = random.Random(f"{self.seed}:{name}")  # nosec B311 (invented test figures, not security)
         genre_family = {

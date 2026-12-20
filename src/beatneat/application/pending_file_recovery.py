@@ -86,7 +86,7 @@ def _group(factory: SessionFactory, pending: PendingRecovery) -> tuple[str, tupl
     if group.sequence != pending.event_sequence:
         raise ValueError("The interrupted group changed. Refresh Home.")
     label = "Bulk Undo" if group.transaction_kind == "bulk_file_undo" else "Bulk Apply"
-    return label, bulk_paths(group, FileTransactionEventStore(factory))[0]
+    return label, bulk_paths(group, FileTransactionEventStore(factory), unfinished_only=True)[0]
 
 
 type _Head = (
@@ -105,6 +105,7 @@ class WaitingChange:
     songs: int
     volumes: tuple[str, ...]
     can_mark: bool = True
+    reason: str = ""  # why it waits and what to do, if more is known than the drives
 
     @property
     def needs(self) -> str:
@@ -123,6 +124,7 @@ def waiting_entries(factory: SessionFactory) -> list[tuple[str, str, datetime]]:
 
 def waiting_changes(factory: SessionFactory) -> list[WaitingChange]:
     """Read the notices from the journals, never the music drive."""
+    from beatneat.application.interrupted_restores import waiting_restores
     from beatneat.application.kodi_playlist_recovery import pending as pending_playlists
 
     entries = [
@@ -136,6 +138,19 @@ def waiting_changes(factory: SessionFactory) -> list[WaitingChange]:
             can_mark=False,
         )
         for pin in pending_playlists(factory)
+    ]
+    entries += [
+        WaitingChange(
+            restore.operation_id,
+            "restore",
+            restore.occurred_at,
+            restore.target.name,
+            1,
+            (restore.target.anchor,),
+            can_mark=False,
+            reason=restore.reason,
+        )
+        for restore in waiting_restores(factory)
     ]
     for pending in pending_recoveries(factory):
         op = pending.operation_id
@@ -282,19 +297,25 @@ def _settle(factory: SessionFactory, pending: PendingRecovery, deadline: float |
         from beatneat.application.filename_playlist_recovery import (
             recover_interrupted_filename_playlists,
         )
+        from beatneat.application.folder_rest import FolderRestService
 
         recover_interrupted_filename_playlists(
             factory, deferred_only=True, only=op, deadline=deadline
         )
+        FolderRestService(factory).recover()
         result = str(FilenameRenameEventStore(factory).load_transaction(op)[-1].event_type)
     elif pending.family == "file":
+        from beatneat.application.bulk_undo_recovery import in_open_undo
         from beatneat.application.file_projection import FileProjectionService
         from beatneat.application.file_recovery import settle_open_file
+        from beatneat.application.folder_rest import FolderRestService
 
         store = FileTransactionEventStore(factory)
         event = store.load_transaction(op)[-1]
         if event.sequence != pending.event_sequence:
             raise ValueError("The waiting operation changed. Refresh Home.")
+        if in_open_undo(event, store):
+            raise ValueError("This song belongs to a batch. Choose Try again now for the batch.")
         done = event.event_type in _FILES_DONE
         if not done:
             decision = settle_open_file(event, store, deadline=deadline)
@@ -308,6 +329,7 @@ def _settle(factory: SessionFactory, pending: PendingRecovery, deadline: float |
             lambda: store.load_transaction(op)[-1].sequence,
         ):
             return "waiting"
+        FolderRestService(factory).recover()
         result = str(store.load_transaction(op)[-1].event_type)
     elif pending.family in _SIDECARS:
         sidecars = _sidecars(factory, pending.family)
@@ -381,6 +403,10 @@ def retry_file_recovery(factory: SessionFactory, operation_id: str) -> dict[str,
 
             if playlist := recover(factory, operation_id):
                 return playlist
+            from beatneat.application.interrupted_restores import retry_waiting_restore
+
+            if restore := retry_waiting_restore(factory, operation_id):
+                return restore
         if len(choices) != 1:
             raise ValueError("Choose one waiting operation from Home.")
         pending = choices[0]
@@ -512,6 +538,14 @@ def _write_barriers(factory: SessionFactory) -> tuple[PendingRecovery, ...]:
         ):
             work.append(PendingRecovery("file", op, events[-1].sequence, ()))
     return tuple(work)
+
+
+def files_of_waiting_changes(factory: SessionFactory) -> frozenset[str]:
+    """The paths of every interrupted change that isn't settled, for a preview. Settles none."""
+    work = tuple(i for i in _write_barriers(factory) if not availability.is_running(i.operation_id))
+    if not work:
+        return frozenset()
+    return frozenset().union(*(names for _label, names in _protects(factory, work)))
 
 
 def guard_file_paths(

@@ -287,7 +287,7 @@ def test_files_whose_backups_were_released_are_not_called_changed(
             backup = Path(
                 str(file_store.load_transaction(item["member_operation_id"])[-1].payload["backup"])
             )
-            release_committed_backup(backup, backup.parent.parent)
+            release_committed_backup(backup, backup.parent.parent, still=lambda: True)
 
         preview = service.invoke(PREVIEW, {"operation_id": operation_id})
 
@@ -486,7 +486,7 @@ def test_a_bulk_apply_whose_backups_were_released_offers_no_undo_and_says_why(
             backup = Path(
                 str(file_store.load_transaction(item["member_operation_id"])[-1].payload["backup"])
             )
-            release_committed_backup(backup, backup.parent.parent)
+            release_committed_backup(backup, backup.parent.parent, still=lambda: True)
 
         row = next(
             entry

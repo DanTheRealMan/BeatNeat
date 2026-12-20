@@ -68,6 +68,7 @@ from beatneat.application.metadata_comparison import (
     describe_difference,
     difference_runs,
 )
+from beatneat.application.review_rows import REVIEW_FIELD_LABELS, review_field_pairs
 from beatneat.application.why_rules import RULES_BY_ID
 from beatneat.domain.genre_values import split_genre_values
 from beatneat.domain.identification import ReviewQueueItem
@@ -80,6 +81,7 @@ from beatneat.ui.help_topics import KeyHintSpec
 from beatneat.ui.review_comparison_label import highlighted_difference
 from beatneat.ui.review_confidence import review_confidence
 from beatneat.ui.review_items import review_damage_lines, review_values_differ
+from beatneat.ui.review_removals import removal_summary, removed
 from beatneat.ui.review_why_panel import WhyMeterBar, review_why_extras
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.wrapping_row import WrappingRowLayout
@@ -274,7 +276,7 @@ def hover_changes(item: ReviewQueueItem, document: WhyDocument) -> tuple[HoverCh
                         HoverChange(_CHANGE_LABELS[key], song_after, song_before or None)
                     )
             continue
-        if step.field not in values:
+        if step.field not in values or step.field in item.cleared_fields:
             continue
         old, new = values[step.field]
         if new is None and step.changed and step.field != "genre":
@@ -283,6 +285,13 @@ def hover_changes(item: ReviewQueueItem, document: WhyDocument) -> tuple[HoverCh
             changes.append(HoverChange(_CHANGE_LABELS[step.field], new, old or None))
         elif step.field == "album":
             changes.append(HoverChange(_CHANGE_LABELS["album"], step.value, kept=True))
+    # A manual approval can remove fields absent from the recorded explanation.
+    if item.cleared_fields:
+        changes.extend(
+            HoverChange(REVIEW_FIELD_LABELS[name], removed(), before)
+            for name, before, _ in review_field_pairs(item)
+            if name in item.cleared_fields
+        )
     for label, old, new in (
         ("Composer", item.current_composer, item.proposed_composer),
         ("Producer", item.current_producer, item.proposed_producer),
@@ -388,6 +397,8 @@ def hover_short_text(item: ReviewQueueItem, document: WhyDocument | None) -> str
         lines.append(DAMAGE_OPENING)
     if document is not None and document.verdict_text:
         lines.append(document.verdict_text)
+    if item.cleared_fields:
+        lines.append(removal_summary(item.cleared_fields))
     return "\n".join(lines)
 
 

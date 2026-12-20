@@ -182,6 +182,7 @@ def test_a_stereo_copy_of_a_mono_era_original_is_held(
     else:
         assert marker in lead.query_summary
         assert lead.evidence[-1].kind == "stereo_rerecording"
+        assert lead.evidence[-1].source == "BeatNeat audio"
 
 
 def replace_namespace(item: Any, changes: dict[str, Any]) -> Any:

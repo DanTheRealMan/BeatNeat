@@ -27,12 +27,15 @@ from typing import Any, Final
 
 from beatneat.domain.artist_names import artist_spelling_key
 from beatneat.domain.missing_albums import RELEASE_TYPES, TYPE_LABELS, TYPE_PRESETS
+from beatneat.messages import Catalog, current_catalog, load_catalog
+from beatneat.ui import review_messages as words
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_run import (
     ActionOutcome,
     ApplyOutcome,
     AuditOutcome,
     PreviewOutcome,
+    RowText,
     ToolAction,
     ToolFilter,
     ToolOption,
@@ -44,21 +47,29 @@ USE_ARTIST: Final = "use_artist"
 EXPORT_CSV: Final = "export_csv"
 _YEARS: Final = re.compile(r"^\s*(\d{4})?\s*(?:(-|to)\s*(\d{4})?)?\s*$")
 TYPE_FILTERS: Final[tuple[tuple[str, str], ...]] = (
-    ("Release types in Settings", ""),
-    ("Albums and EPs", "albums_and_eps"),
-    ("Albums only", "albums"),
-    ("Albums, EPs, live albums and compilations", "albums_eps_live_compilations"),
-    ("Every release type", "all"),
+    (words.TOOL_META_TYPES_SETTINGS.text, ""),
+    (words.TOOL_META_TYPES_TWO.text, "albums_and_eps"),
+    (words.TOOL_META_TYPES_ALBUM.text, "albums"),
+    (words.TOOL_META_TYPES_FOUR.text, "albums_eps_live_compilations"),
+    (words.TOOL_META_TYPES_ALL.text, "all"),
     *((f"{TYPE_LABELS[kind]} only", kind) for kind in RELEASE_TYPES if kind != "album"),
 )
 RELEASE_FILTERS: Final[tuple[tuple[str, str], ...]] = (
-    ("Releases as in Settings", ""),
-    ("Official releases only", "official"),
-    ("All releases", "all"),
+    (words.TOOL_META_RELEASES_SETTINGS.text, ""),
+    (words.TOOL_META_RELEASES_OFFICIAL.text, "official"),
+    (words.TOOL_META_RELEASES_ALL.text, "all"),
 )
 _MATCHED: Final = {
-    "release_group": "Yes, matched files",
-    "title": "Yes, by title",
+    "release_group": words.TOOL_META_MATCHED,
+    "title": words.TOOL_META_BY_TITLE,
+}
+_RELEASE_LABELS: Final = {
+    "album": words.TOOL_META_GROUP_ALBUM,
+    "ep": words.TOOL_META_GROUP_EP,
+    "single": words.TOOL_META_GROUP_SINGLE,
+    "live": words.TOOL_META_GROUP_LIVE,
+    "compilation": words.TOOL_META_GROUP_COMPILATION,
+    "other": words.TOOL_META_GROUP_OTHER,
 }
 
 
@@ -79,7 +90,7 @@ def parse_years(text: str) -> tuple[int | None, int | None]:
 
     match = _YEARS.match((text or "").replace("\N{EN DASH}", "-"))
     if match is None:
-        raise ValueError('Years: write a year or a range such as "1990-1999".')
+        raise ValueError(words.TOOL_META_YEARS_ERROR.text)
     first, dash, last = match.group(1), match.group(2), match.group(3)
     start = int(first) if first else None
     end = int(last) if last else (start if dash is None else None)
@@ -92,9 +103,7 @@ def report_arguments(query: Mapping[str, Any], chosen: Mapping[str, str]) -> dic
 
     artist = " ".join(str(query.get("artist") or "").split())
     if not artist:
-        raise ValueError(
-            "Type an artist, or open Missing albums from a track or an album in Library."
-        )
+        raise ValueError(words.TOOL_META_ARTIST_ERROR.text)
     year_from, year_to = parse_years(str(query.get("years") or ""))
     arguments: dict[str, Any] = {"artist": artist, "include_owned": bool(query.get("owned"))}
     kinds = str(query.get("types") or "")
@@ -119,6 +128,39 @@ def _is_candidate(row: ToolRow) -> bool:
     return _mapping(row.payload).get("kind") == "candidate"
 
 
+def _release_text(item: Mapping[str, Any], catalog: Catalog) -> RowText:
+    """The audit keeps English rows. Format only their labels for the viewer."""
+    kind = str(item.get("release_type") or "other")
+    label = _RELEASE_LABELS.get(kind)
+    matched_by = str(item.get("matched_by") or "")
+    match = _MATCHED.get(matched_by, words.TOOL_META_YES)
+    albums = ", ".join(str(value) for value in item.get("library_albums") or ())
+    if matched_by == "release_group":
+        why = catalog.render(words.TOOL_META_MATCHED_WHY, albums=albums)
+    elif matched_by == "title":
+        why = catalog.render(words.TOOL_META_TITLE_WHY, albums=albums)
+    elif item.get("same_title_albums"):
+        same = ", ".join(str(value) for value in item["same_title_albums"])
+        why = catalog.render(words.TOOL_META_SAME_WHY, albums=same)
+    else:
+        why = catalog.render(words.TOOL_META_MISSING_WHY)
+    cells = (
+        str(item.get("title") or ""),
+        catalog.render(label) if label else TYPE_LABELS.get(kind, kind),
+        str(item.get("first_release_date") or catalog.render(words.TOOL_META_UNDATED)),
+        catalog.render(match if item.get("in_library") else words.TOOL_META_MISSING),
+    )
+    return cells, why, str(item.get("musicbrainz_url") or "")
+
+
+def _candidate_text(row: ToolRow) -> RowText:
+    return (
+        (row.cells[0], words.FIELD_ARTIST(), *row.cells[2:]),
+        words.TOOL_META_CHOOSE_WHY(),
+        row.tooltip,
+    )
+
+
 def _choose_csv_path(artist: str) -> Path | None:
     """Ask where to save the export (on the GUI thread)."""
 
@@ -127,9 +169,9 @@ def _choose_csv_path(artist: str) -> Path | None:
     safe = re.sub(r'[<>:"/\\|?*]+', " ", artist).strip() or "Artist"
     name, _filter = QFileDialog.getSaveFileName(
         QApplication.activeWindow(),
-        "Export missing albums as CSV",
+        words.TOOL_META_SAVE_TITLE(),
         f"Missing albums - {safe}.csv",
-        "CSV files (*.csv)",
+        words.TOOL_META_SAVE_FILTER(),
     )
     return Path(name) if name else None
 
@@ -153,15 +195,15 @@ class MissingAlbumsTool:
 
     key = "missing_albums"
     name = "Missing albums"
-    description = (
-        "Lists the albums MusicBrainz knows for an artist that your Library lacks, by release "
-        "type: albums, EPs, singles, live albums and compilations. A release group is in your "
-        "Library when your matched files belong to it, or when an unmatched album of the artist "
-        "has its title. Nothing is downloaded and nothing is written; export the list as CSV."
-    )
+    description = words.TOOL_META_ALBUM_INTRO.text
     help_topic = "tool-missing-albums"
-    columns = ("Album", "Release type", "First released", "In your Library")
-    why_column = "Why"
+    columns = (
+        words.FIELD_ALBUM.text,
+        words.TOOL_META_ALBUM_TYPE.text,
+        words.TOOL_META_ALBUM_DATE.text,
+        words.TOOL_META_ALBUM_HELD.text,
+    )
+    why_column = words.TOOL_ADAPTER_WHY.text
     noun = "release group"
     cancellable = True
     resumable = True
@@ -174,54 +216,52 @@ class MissingAlbumsTool:
     filters = (
         ToolFilter(
             "artist",
-            "Artist",
-            placeholder="Artist, as your Library names it",
-            tooltip="The artist whose discography is compared (Enter runs).",
+            words.FIELD_ARTIST.text,
+            placeholder=words.TOOL_META_ARTIST_HINT.text,
+            tooltip=words.TOOL_META_ARTIST_TIP.text,
         ),
         ToolFilter(
             "years",
-            "Years",
-            placeholder="Years, for example 1990-1999",
-            tooltip="First release years: one year, a range, or a range open at one end.",
+            words.TOOL_META_YEARS.text,
+            placeholder=words.TOOL_META_YEARS_HINT.text,
+            tooltip=words.TOOL_META_YEARS_TIP.text,
         ),
         ToolFilter(
             "types",
-            "Release types",
+            words.TOOL_META_TYPES.text,
             kind="choice",
-            tooltip="Which release types are listed (Settings > Identification and research).",
+            tooltip=words.TOOL_META_TYPES_TIP.text,
             choices=TYPE_FILTERS,
         ),
         ToolFilter(
             "releases",
-            "Releases",
+            words.TOOL_META_RELEASES.text,
             kind="choice",
-            tooltip="Official releases only, or bootlegs and promotions too.",
+            tooltip=words.TOOL_META_RELEASES_TIP.text,
             choices=RELEASE_FILTERS,
         ),
     )
     options = (
         ToolOption(
             "owned",
-            "Show the albums you have too",
-            "List the release groups your Library has beside the missing ones, with how each "
-            "was matched.",
+            words.TOOL_META_OWNED.text,
+            words.TOOL_META_OWNED_TIP.text,
         ),
     )
     actions = (
         ToolAction(
             USE_ARTIST,
-            "Use this artist",
-            "Run the report for the MusicBrainz artist selected in the results.",
-            progress_text="Reading the artist's discography…",
+            words.TOOL_META_USE.text,
+            words.TOOL_META_USE_TIP.text,
+            progress_text=words.TOOL_META_USE_PROGRESS.text,
             needs_row=True,
             applies=_is_candidate,
         ),
         ToolAction(
             EXPORT_CSV,
-            "Export as CSV…",
-            "Save the listed report as a CSV file. Only a run that read the whole "
-            "discography is exported.",
-            progress_text="Exporting…",
+            words.TOOL_META_EXPORT.text,
+            words.TOOL_META_EXPORT_TIP.text,
+            progress_text=words.TOOL_META_EXPORT_PROGRESS.text,
         ),
     )
 
@@ -283,6 +323,12 @@ class MissingAlbumsTool:
             total=total,
             lines=self._lines(result, counts),
             stop_reason=str(result.get("stop_reason") or ""),
+            display_summary=lambda: (
+                words.TOOL_META_MISSING_HEAD(n=missing, artist=str(artist.get("name")))
+                if missing
+                else words.TOOL_META_COMPLETE_HEAD(artist=str(artist.get("name"))),
+                words.TOOL_META_READ(read=read, total=total),
+            ),
         )
 
     def _candidates(self, result: Mapping[str, Any]) -> AuditOutcome:
@@ -292,14 +338,12 @@ class MissingAlbumsTool:
                 key=f"artist:{item.get('musicbrainz_id')}",
                 cells=(
                     str(item.get("name") or ""),
-                    "Artist",
+                    words.FIELD_ARTIST.text,
                     str(item.get("disambiguation") or item.get("type") or ""),
                     "",
                 ),
-                why=(
-                    "MusicBrainz has several artists of this name. Select the right one and "
-                    "choose More > Use this artist."
-                ),
+                why=words.TOOL_META_CHOOSE_WHY.text,
+                display_text=_candidate_text,
                 selectable=False,
                 tooltip=str(item.get("musicbrainz_id") or ""),
                 payload={"kind": "candidate", **dict(item)},
@@ -316,42 +360,23 @@ class MissingAlbumsTool:
             read_note="No discography read yet",
             found=0,
             lines=(f"{_plural(len(rows), 'MusicBrainz artist')} found for {artist}.",),
+            display_summary=lambda: (
+                words.TOOL_META_CHOOSE_HEAD(artist=artist)
+                if rows
+                else words.TOOL_META_UNKNOWN_HEAD(artist=artist),
+                words.TOOL_META_UNREAD(),
+            ),
         )
 
     def _row(self, item: Mapping[str, Any]) -> ToolRow:
-        owned = bool(item.get("in_library"))
-        kind = str(item.get("release_type") or "other")
-        matched_by = str(item.get("matched_by") or "")
-        albums = ", ".join(str(value) for value in item.get("library_albums") or ())
-        if matched_by == "release_group":
-            why = f"Your matched files of {albums} belong to this release group."
-        elif matched_by == "title":
-            why = (
-                f"Your album {albums} has the same title; its files are not matched to "
-                "MusicBrainz yet."
-            )
-        elif item.get("same_title_albums"):
-            same = ", ".join(str(value) for value in item["same_title_albums"])
-            why = (
-                f"Your album {same} has this title but counts as another release group of it "
-                "(by its track count and year), so this one is missing."
-            )
-        else:
-            why = (
-                "MusicBrainz lists it for the artist, and no file of yours belongs to it or "
-                "has its title."
-            )
+        cells, why, tooltip = _release_text(item, load_catalog("en"))
         return ToolRow(
             key=str(item.get("release_group_id")),
-            cells=(
-                str(item.get("title") or ""),
-                TYPE_LABELS.get(kind, kind),
-                str(item.get("first_release_date") or "Undated"),
-                _MATCHED.get(matched_by, "Yes") if owned else "Missing",
-            ),
+            cells=cells,
             why=why,
             selectable=False,
-            tooltip=str(item.get("musicbrainz_url") or ""),
+            tooltip=tooltip,
+            display_text=lambda row: _release_text(_mapping(row.payload), current_catalog()),
             payload={"kind": "album", **dict(item)},
         )
 
@@ -420,21 +445,19 @@ class MissingAlbumsTool:
             identity = str(payload.get("musicbrainz_id") or "")
             artist = " ".join(str(query.get("artist") or "").split())
             if not identity or not artist:
-                return ActionOutcome("Select a MusicBrainz artist first.")
+                return ActionOutcome(words.TOOL_META_SELECT_FIRST())
             self._chosen[artist_spelling_key(artist)] = identity
             return ActionOutcome(
-                f"Using the MusicBrainz artist {payload.get('name')} ({identity}).", reaudit=True
+                words.TOOL_META_USING(artist=str(payload.get("name")), identity=identity),
+                reaudit=True,
             )
         del service
         report = self._complete
         target, self._export_to = self._export_to, None
         if report is None:
-            return ActionOutcome(
-                "Not exported: the report did not read the whole discography. Continue it to "
-                "the end first; a stopped report is never exported."
-            )
+            return ActionOutcome(words.TOOL_META_INCOMPLETE())
         if target is None:
-            return ActionOutcome("Not exported: no file was chosen.")
+            return ActionOutcome(words.TOOL_META_NO_FILE())
         from beatneat.application.missing_albums import missing_albums_csv
 
         albums = _entries(report.get("albums"))
@@ -444,7 +467,7 @@ class MissingAlbumsTool:
         if report.get("limited"):
             lines.append("Only the first 5,000 release groups were read; the file lists those.")
         return ActionOutcome(
-            f"Exported {_plural(len(albums), 'release group')} to {target}.", lines=tuple(lines)
+            words.TOOL_META_EXPORTED(n=len(albums), path=str(target)), lines=tuple(lines)
         )
 
     # The steps a read-only tool does not have ---------------------------------------------------

@@ -287,8 +287,8 @@ workspaces show the button in their title row (see [Needs you and notices](#need
   - **Approved**: the changes ready to write. Approving writes nothing. **Apply N…** opens
     Review's Apply confirmation, which lists every change first. It is disabled, with the reason
     in its tooltip, in Safe Mode or while a write runs.
-  - **Written**: the changes written in the comparison period. Each one can be undone in
-    Activity; **View in Activity** opens it.
+  - **Written** counts changes in the comparison period. Choose **View in Activity** to see
+    which changes you can undo.
   - Under the path, the time the proposals take at your pace, one at a time and in bulk.
   - **Also waiting for you** lists duplicate groups (with past removals to review under them),
     damaged files, intake and check-up findings. A queue at 0 drops out. With nothing waiting

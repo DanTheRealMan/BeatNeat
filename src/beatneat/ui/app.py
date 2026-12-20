@@ -125,6 +125,7 @@ def run_startup_recovery(
     *,
     warn_unclosed: Callable[[tuple[str, ...]], None] | None = None,
     warn_checks: Callable[[tuple[str, ...]], None] | None = None,
+    warn_left: Callable[[tuple[str, ...]], None] | None = None,
     report: Callable[[str], None] | None = None,
 ) -> int:
     """The desktop's startup recovery, run only while it holds the writer lease (0.7.80).
@@ -180,6 +181,8 @@ def run_startup_recovery(
     else:
         if summary.file_failures and warn_unclosed is not None:
             warn_unclosed(tuple(dict.fromkeys(failure.name for failure in summary.file_failures)))
+        if summary.album_files_left and warn_left is not None:
+            warn_left(summary.album_files_left)
     # 0.8.59: a saved choice a release retired is saved as its replacement once, with an
     # Activity row; every reader already sees the replacement, so a refusal changes nothing.
     part("settings from older versions")
@@ -666,6 +669,7 @@ def _prepare_desktop(
                         paths,
                         warn_unclosed=writer.warn_unclosed,
                         warn_checks=writer.warn_checks,
+                        warn_left=writer.warn_left,
                         report=writer.report_recovery,
                     )
                     if check_move and writer.recovery_runs == 1:

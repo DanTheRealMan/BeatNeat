@@ -58,7 +58,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.ui.action_availability import waits_for
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.operation_run_job import OperationRunJob, ServerFactory
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.tool_catalog import tool_steps
@@ -73,37 +74,55 @@ WRITE_POLL_MS: Final = 1_000
 # The read as an operation run (``automation/cover_facts_runs.OPERATION``) and its job.
 OPERATION: Final = "library.cover_facts.read"
 JOB_KEY: Final = "cover_facts_read"
-JOB_LABEL: Final = "Reading cover facts"
+JOB_LABEL: Final = words.COVERS_FACTS_JOB.text
 # How long closing the window waits for a read of its own service to pause.
 CLOSE_WAIT_SECONDS: Final = 5.0
 _ACTIVE: Final = frozenset({"queued", "running"})
 _FOLLOWED: Final = frozenset({"queued", "running", "paused", "interrupted"})
-WHAT_IS_READ: Final = (
-    "BeatNeat reads the picture in each track's tags: its size, its type and a fingerprint "
-    "of the image, so Albums can show small and mixed covers. Only the tags are read, never the "
-    "audio, and no file changes. Tracks read before are skipped unless their file changed."
-)
+WHAT_IS_READ: Final = words.COVERS_FACTS_ABOUT.text
 
 
 def coverage_text(coverage: Mapping[str, Any] | None) -> str:
     """'Covers read for 120,345 of 147,907 tracks · last read today 22:10' (local time)."""
 
     if not coverage:
-        return "Reading how many tracks have cover facts…"
+        return words.COVERS_FACTS_COUNTING()
     with_facts = int(coverage.get("tracks_with_facts") or 0)
     total = int(coverage.get("tracks_in_scope") or 0)
-    text = f"Covers read for {with_facts:,} of {total:,} tracks"
+    text = words.COVERS_FACTS_COVERAGE(covered=with_facts, n=total)
     changed = int(coverage.get("tracks_changed_since_read") or 0)
     if changed:
         # 0.8.15: stale facts, counted apart; a read reads them again.
-        text += f" · {changed:,} changed since they were read"
+        text += words.COVERS_FACTS_CHANGED(n=changed)
     last = coverage.get("last_read_at")
     if isinstance(last, str) and last:
         from beatneat.ui.home_workspace import format_when
 
         with suppress(ValueError):
-            text += f" · last read {format_when(datetime.fromisoformat(last))}"
+            text += words.COVERS_FACTS_LAST(when=format_when(datetime.fromisoformat(last)))
     return text
+
+
+def _read_line(job: OperationRunJob) -> str:
+    """Translate only notices that exactly match the progress reported by this read."""
+
+    if not viewing_draft():
+        return job.line()
+    progress = job.run.get("progress") or {}
+    detail = progress.get("message")
+    line = job.job.line() or words.COVERS_FACTS_STARTING()
+    if not detail:
+        return line
+    done, total = progress.get("done"), progress.get("total")
+    display = detail
+    if detail == words.COVERS_FACTS_WRITING.text:
+        display = words.COVERS_FACTS_WRITING()
+    elif type(total) is int and total >= 0:
+        if detail == f"Reading the cover facts of {total:,} {'file' if total == 1 else 'files'}.":
+            display = words.COVERS_FACTS_BEGIN(n=total)
+        elif type(done) is int and detail == f"Read {done:,} of {total:,} files.":
+            display = words.COVERS_FACTS_READ(done=done, total=total)
+    return f"{display} · {line}"
 
 
 class CoverFactsRead(QObject):
@@ -235,7 +254,7 @@ class CoverFactsDialog(QDialog):
         if embedded:
             self.setWindowFlags(Qt.WindowType.Widget)
         self.setObjectName("coverFactsDialog")
-        self.setWindowTitle("Read cover facts")
+        self.setWindowTitle(words.TOOLS_CATALOG_COVER_FACTS_NAME())
         self.setModal(False)
         self._service_factory = service_factory
         self._owns_read = read is None
@@ -251,11 +270,11 @@ class CoverFactsDialog(QDialog):
         self._coverage_runner.succeeded.connect(self._on_coverage)
         self._coverage_runner.failed.connect(self._on_coverage_failed)
 
-        heading = QLabel("Read cover facts")
+        heading = QLabel(words.TOOLS_CATALOG_COVER_FACTS_NAME())
         heading.setProperty("typeStyle", "title")
         self.steps = StepIndicator(names=tool_steps("cover_facts"))
         self.steps.setObjectName("coverFactsSteps")
-        what = QLabel(WHAT_IS_READ)
+        what = QLabel(words.COVERS_FACTS_ABOUT())
         what.setObjectName("coverFactsWhatLabel")
         what.setWordWrap(True)
         self.coverage_label = QLabel(coverage_text(None))
@@ -264,41 +283,32 @@ class CoverFactsDialog(QDialog):
         self.coverage_label.setWordWrap(True)
         self.progress_bar = QProgressBar()
         self.progress_bar.setObjectName("coverFactsProgressBar")
-        self.progress_bar.setAccessibleName("Cover facts read progress")
+        self.progress_bar.setAccessibleName(words.COVERS_FACTS_PROGRESS())
         self.progress_bar.setVisible(False)
         self.status_label = QLabel("")
         self.status_label.setObjectName("coverFactsStatusLabel")
         self.status_label.setProperty("typeStyle", "caption")
         self.status_label.setWordWrap(True)
-        self.status_label.setAccessibleName("Cover facts read status")
+        self.status_label.setAccessibleName(words.COVERS_FACTS_STATUS())
 
-        self.start_button = QPushButton("Read cover facts")
+        self.start_button = QPushButton(words.TOOLS_CATALOG_COVER_FACTS_NAME())
         self.start_button.setObjectName("coverFactsStartButton")
         self.start_button.setProperty("kind", "primary")
-        self.start_button.setToolTip(
-            "Read the cover facts of the Library tracks that have none; nothing is changed. "
-            "While a read is paused it asks: Continue from where it paused, or Start over."
-        )
+        self.start_button.setToolTip(words.COVERS_FACTS_START_TIP())
         self.start_button.clicked.connect(self.start)
-        self.pause_button = QPushButton("Pause")
+        self.pause_button = QPushButton(words.TOOL_RUN_PAUSE())
         self.pause_button.setObjectName("coverFactsPauseButton")
-        self.pause_button.setToolTip(
-            "Pause after the files being read: what was read is stored, the read lets go of its "
-            "workers, and Continue reads the rest, also after a restart."
-        )
+        self.pause_button.setToolTip(words.COVERS_FACTS_PAUSE_TIP())
         self.pause_button.clicked.connect(self.toggle_pause)
-        self.cancel_button = QPushButton("Cancel…")
+        self.cancel_button = QPushButton(words.TOOL_RUN_CANCEL())
         self.cancel_button.setObjectName("coverFactsCancelButton")
-        self.cancel_button.setAccessibleName("Cancel: reading cover facts")
-        self.cancel_button.setToolTip(
-            "End the read and forget its place; it asks first. The facts already read stay "
-            "stored, and a new start reads the rest."
-        )
+        self.cancel_button.setAccessibleName(words.COVERS_FACTS_CANCEL())
+        self.cancel_button.setToolTip(words.COVERS_FACTS_CANCEL_TIP())
         self.cancel_button.clicked.connect(self.cancel)
-        self.close_button = QPushButton("Close")
+        self.close_button = QPushButton(words.CLOSE())
         self.close_button.setObjectName("coverFactsCloseButton")
         self.close_button.setProperty("kind", "quiet")
-        self.close_button.setToolTip("Hide this window; a running read goes on.")
+        self.close_button.setToolTip(words.COVERS_FACTS_CLOSE_TIP())
         self.close_button.clicked.connect(self.close)
 
         buttons = QHBoxLayout()
@@ -357,21 +367,21 @@ class CoverFactsDialog(QDialog):
         pending = self._job.command_pending
         self.start_button.setEnabled(not running and not self._closed)
         if paused:
-            self.pause_button.setText("Continue")
+            self.pause_button.setText(words.TOOL_RUN_CONTINUE())
             self.pause_button.setEnabled(not pending and bool(controls.get("resume")))
         else:
-            self.pause_button.setText("Pause")
+            self.pause_button.setText(words.TOOL_RUN_PAUSE())
             self.pause_button.setEnabled(running and not pending and bool(controls.get("pause")))
         self.cancel_button.setEnabled(not pending and bool(controls.get("cancel")))
         missing = None
         if self._coverage:
             missing = int(self._coverage.get("tracks_without_facts") or 0)
         if running:
-            self.start_button.setText("Reading…")
+            self.start_button.setText(words.COVERS_FACTS_READING())
         elif missing and self._coverage and int(self._coverage.get("tracks_with_facts") or 0):
-            self.start_button.setText(f"Read the remaining {missing:,}")
+            self.start_button.setText(words.COVERS_FACTS_REST(n=missing))
         else:
-            self.start_button.setText("Read cover facts")
+            self.start_button.setText(words.TOOLS_CATALOG_COVER_FACTS_NAME())
 
     # -- coverage ------------------------------------------------------------------------------
 
@@ -400,7 +410,7 @@ class CoverFactsDialog(QDialog):
     @Slot(str, str)
     def _on_coverage_failed(self, _phase: str, message: str) -> None:
         if not self._closed:
-            self.coverage_label.setText(f"The coverage could not be read: {message}")
+            self.coverage_label.setText(words.COVERS_FACTS_ERROR(error=message))
 
     # -- the read ------------------------------------------------------------------------------
 
@@ -411,14 +421,14 @@ class CoverFactsDialog(QDialog):
         if self._closed:
             return False
         if self.running:
-            self.status_label.setText(waits_for("the cover facts read"))
+            self.status_label.setText(words.COVERS_FACTS_WAIT())
             return False
         self._finished = False
         started = self._job.start_or_continue(self, {})
         if started:
             self.progress_bar.setRange(0, 0)
             self.progress_bar.setVisible(True)
-            self.status_label.setText("Choosing the tracks to read…")
+            self.status_label.setText(words.COVERS_FACTS_CHOOSING())
         self._update_buttons()
         return started
 
@@ -429,13 +439,10 @@ class CoverFactsDialog(QDialog):
             return
         if self.paused:
             if self._job.resume():
-                self.status_label.setText("Reading again…")
+                self.status_label.setText(words.COVERS_FACTS_RESUME())
         elif self.running:
             self._job.pause()
-            self.status_label.setText(
-                "Pausing after the files being read; what was read is kept, and Continue reads "
-                "the rest."
-            )
+            self.status_label.setText(words.COVERS_FACTS_PAUSING())
         self._update_buttons()
 
     def cancel(self) -> bool:
@@ -446,10 +453,10 @@ class CoverFactsDialog(QDialog):
             return False
         from beatneat.ui.job_choices import confirm_run_cancel
 
-        if not confirm_run_cancel(self, JOB_LABEL, self._job.run, unit="tracks"):
+        if not confirm_run_cancel(self, words.COVERS_FACTS_JOB(), self._job.run, unit="tracks"):
             return False
         self._job.cancel()
-        self.status_label.setText("Cancelling after the files being read…")
+        self.status_label.setText(words.COVERS_FACTS_STOPPING())
         self._update_buttons()
         return True
 
@@ -470,13 +477,13 @@ class CoverFactsDialog(QDialog):
         if self._job.error:
             self.status_label.setText(self._job.error)
         elif self.running:
-            self.status_label.setText(self._job.line())
+            self.status_label.setText(_read_line(self._job))
         elif self.paused:
             line = self._job.job.line()
             self.status_label.setText(
-                f"{line} · Continue reads the rest, also after a restart; what was read is kept."
+                words.COVERS_FACTS_PAUSED_LINE(progress=line)
                 if line
-                else "Paused. Continue reads the rest; what was read is kept."
+                else words.COVERS_FACTS_PAUSED()
             )
         self._update_buttons()
 
@@ -502,11 +509,12 @@ class CoverFactsDialog(QDialog):
             if status == "cancelled":
                 ended["status"] = "stopped"
                 total = progress.get("total")
-                of = f" of {int(total):,}" if isinstance(total, int) and total > 0 else ""
-                self.status_label.setText(
-                    f"Cancelled after {done:,}{of} tracks; the facts read are kept, and "
-                    "starting again reads the rest. No file changed."
+                of = (
+                    words.COVERS_FACTS_OF(total=total)
+                    if isinstance(total, int) and total > 0
+                    else ""
                 )
+                self.status_label.setText(words.COVERS_FACTS_CANCELLED(n=done, scope=of))
             else:
                 self.status_label.setText(result_text(ended))
             self._finished = True
@@ -560,22 +568,19 @@ def result_text(result: Mapping[str, Any]) -> str:
     )
     left = int(counts.get("unavailable") or 0) + int(counts.get("changed_during_read") or 0)
     if result.get("status") == "stopped":
-        text = (
-            f"Cancelled after {read:,} tracks; the facts read are kept, and starting again "
-            "reads the rest."
-        )
+        text = words.COVERS_FACTS_STOPPED(n=read)
     elif not int(result.get("selected") or 0):
-        text = "Every track already has cover facts."
+        text = words.COVERS_FACTS_ALREADY()
     else:
-        text = f"Read the cover facts of {read:,} tracks."
+        text = words.COVERS_FACTS_FINISHED(n=read)
     if left:
-        text += f" {left:,} could not be read now and wait for the next read."
+        text += words.COVERS_FACTS_LEFT(n=left)
     since_scan = int(counts.get("changed_since_scan") or 0)
     if since_scan:
-        text += f" {since_scan:,} changed since the last scan and are read after the next scan."
+        text += words.COVERS_FACTS_SCAN(n=since_scan)
     if int(result.get("write_waits") or 0):
-        text += " The read waited while a write ran."
-    return text + " No file changed."
+        text += words.COVERS_FACTS_WAITED()
+    return text + words.COVERS_FACTS_UNCHANGED()
 
 
 __all__ = [

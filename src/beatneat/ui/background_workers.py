@@ -778,13 +778,18 @@ class FullAutoWorker(QObject):
                 or group.get("path_change_hold")
             ]
             albums = authority.get("album_undo_groups", [])
+            folder_rests = authority.get("folder_rests", [])
+            staying = preview.get("staying_files", [])
             playlist_holds = authority.get("playlist_review_holds", [])
-            if companions or albums or playlist_holds or cue_holds:
+            files_move_along = any(folder["count"] for folder in folder_rests)
+            if companions or files_move_along or albums or playlist_holds or cue_holds:
                 self.companion_preview.emit(
                     {
                         "companions": companions,
                         "albums": albums,
                         "playlist_holds": playlist_holds,
+                        **({"folder_rests": folder_rests} if folder_rests else {}),
+                        **({"staying_files": staying} if staying else {}),
                         **({"cue_sheet_holds": cue_holds} if cue_holds else {}),
                         **(
                             {"media_server_warning": authority["media_server_warning"]}
@@ -793,6 +798,8 @@ class FullAutoWorker(QObject):
                         ),
                     }
                     if albums
+                    or folder_rests
+                    or staying
                     or playlist_holds
                     or cue_holds
                     or authority.get("media_server_warning")
@@ -888,6 +895,8 @@ class ArtworkMutationResult:
     # under different backup settings, so its completion message needs the count too.
     backup_retained: bool | None = None
     backups_retained_count: int | None = None
+    # Why a backup had to stay after all, and where it is.
+    backup_notices: tuple[str, ...] = ()
     # A bundled cover can finish while the startup read still lists it as waiting.
     bundled_cover: SavedCover | None = None
 

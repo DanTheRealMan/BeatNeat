@@ -20,6 +20,10 @@ def test_mcp_lists_typed_tools_and_calls_status(tmp_path: Path) -> None:
         async with Client(server) as client:
             tools = await client.list_tools()
             names = {tool.name for tool in tools.tools}
+            descriptions = {tool.name: tool.description or "" for tool in tools.tools}
+            for name in ("review_approve", "review_approve_values", "review_decisions_record"):
+                assert "a person must have listened" in descriptions[name].lower()
+                assert "recording_accepted" in descriptions[name]
             assert "system_status" in names
             assert "library_list_inventory" in names
             assert "library_pipeline_summary" in names

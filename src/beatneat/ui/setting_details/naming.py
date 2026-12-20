@@ -8,9 +8,9 @@ DETAILS: dict[str, SettingDetails] = {
     "path_update_mode": SettingDetails(
         decides=(
             "Whether a write may also rename and move the file. Settings > Tags and names "
-            "sets it through the Advanced mode list (and the Seven safe presets list beside "
-            "it): Keep current path and filename stores `keep_current`; each of the six "
-            "naming presets and Custom template stores `standardized` and puts its template "
+            "sets it through the Advanced mode list (and the Ready-made patterns list beside "
+            "it): Keep current path and filename stores `keep_current`; each ready-made "
+            "pattern and Custom template stores `standardized` and puts its pattern "
             "into Path template. Every write that can rename reads it: Review Apply (single "
             "and bulk), Full Auto Process, the standalone Rename (rename preview and "
             "confirmation) and the artist-name unification. The desktop, CLI, HTTP API and "
@@ -81,21 +81,58 @@ DETAILS: dict[str, SettingDetails] = {
         options=(
             level(
                 "A preset template",
-                "Each of the six presets fills the field with its template and makes it read-only: "
+                "Each of the nine ready-made patterns fills the field and makes it read-only: "
                 "`{album_artist}/{album}/{disc_track} - {title}.mp3` (the default), `{title} - "
                 "{artist}.mp3`, `{artist} - {title}.mp3`, `{artist}/{album}/{disc_track} - "
-                "{title}.mp3`, `{album_artist}/{album}/{title}.mp3` and `{disc_track} - {artist} - "
-                "{title}.mp3`.",
+                "{title}.mp3`, `{album_artist}/{album}/{title}.mp3`, `{disc_track} - {artist} - "
+                "{title}.mp3`, and three with the year: "
+                "`{album_artist}/{album}< ({year})>/{disc_track} - {title}.mp3`, "
+                "`{album_artist}/<{year} - >{album}/{disc_track} - {title}.mp3` and "
+                "`{first_letter}/{album_artist}/{album}< ({year})>/{disc_track} - {title}.mp3`.",
             ),
             level(
                 "A custom template",
                 "Custom template makes the field editable and keeps your text while you "
-                "compare presets. Only the closed fields `{album_artist}`, `{album}`, "
-                "`{artist}`, `{disc_track}` and `{title}` are accepted, with no format "
-                "specification or conversion; the template must be relative, without empty, "
-                '"." or ".." parts, and end in `.mp3` (each file keeps its own extension). '
-                "The desktop refuses to save a template that does not render; an operation "
-                "refuses one saved through changing Settings before anything is written.",
+                "compare patterns. It takes these parts: `{album_artist}`, `{album}`, `{year}`, "
+                "`{artist}`, `{title}`, `{disc_track}`, `{track}`, `{disc}`, `{genre}` and "
+                "`{first_letter}`. The buttons under Parts of a pattern add them. The pattern "
+                'starts in the Library folder, has no empty, "." or ".." folder, and ends in '
+                "`.mp3`, which stands for each file's own extension. Desktop, terminal, HTTP API "
+                "and MCP refuse to save a pattern that does not work and say what is wrong.",
+            ),
+            level(
+                "Text between < and >",
+                "It is left out when a part in it has no value. `{album}< ({year})>` gives "
+                "`Coastlines (1987)`, and `Coastlines` without a year. `{year}`, `{genre}`, "
+                "`{track}` and `{disc}` can be missing, so they must stand between the two signs. "
+                "`{track}` and `{disc}` belong in the file name: in a folder they would split an "
+                "album.",
+            ),
+            level(
+                "The year, the genre and the first letter",
+                "All songs of an album get the same one in a folder, so they share it. The year "
+                "is the one research found for the album, or the one at least three quarters of "
+                "its dated songs carry; the preview says so when they differ. Otherwise the album "
+                "gets no year. The genre must be the same for all songs. The first letter "
+                'is the album artist\'s, without "The"; numbers and signs give 0-9. A folder has '
+                "one only when all songs of the album give the same; in a file name each song has "
+                "its own. A part that does not fit beside a long album name, or that would give "
+                "the album the folder of another one, is left out of the folder too.",
+            ),
+            level(
+                "An album that has a folder already",
+                "When the template gives that folder, with a year or without one, the album keeps "
+                "it, also when its year changes later, and new songs join it. To give the album "
+                "its year, select all its songs in the Library, right-click and choose Rename. "
+                "Rename moves up to 256 songs at once, so a larger album keeps its folder. Disc "
+                "folders such as CD1 stay. A template without the parts that 0.9.2 added names "
+                "each song by itself, as before.",
+            ),
+            level(
+                "Another template later",
+                "Choosing one moves nothing by itself. The next Apply files its song by the new "
+                "template, even when the rest of the album is still in a folder of the old one. "
+                "One Rename of the whole album brings all its songs over in one go.",
             ),
             level(
                 "A flat template (file name only)",
@@ -106,8 +143,8 @@ DETAILS: dict[str, SettingDetails] = {
             level(
                 "A folder template",
                 "A template with folders, such as the default, reorganizes each file below its "
-                "library root into the rendered folders, creating them as needed. The Sanitized "
-                "example below the field says Keep current folder or Reorganize from library root "
+                "library root into the rendered folders, creating them as needed. The "
+                "Example below the field says Keep current folder or Reorganize from library root "
                 "before you save.",
             ),
         ),
@@ -125,16 +162,17 @@ DETAILS: dict[str, SettingDetails] = {
         when_to_change=(
             "Pick the preset that matches how you browse: a flat preset such as `Artist - "
             "Title` keeps your folder layout, a folder preset files tracks by album. Use "
-            "Custom template only for a combination the presets lack, and check the Sanitized "
-            "example before saving."
+            "Custom template only for a combination the ready-made patterns lack, and check the "
+            "Example before saving."
         ),
         safety=(
             "The template shapes names only, never tag values. Each value is cleaned for Windows "
             'in the path only: characters Windows forbids become "_", a reserved name such as '
             'CON gets a leading "_", a leading "." is written as a one-dot leader, a missing '
-            "value renders as Unknown Artist, Unknown Album, Untitled or Unknown Track, and a "
-            "value too long for the path is shortened at a word break while the tag keeps it "
-            "whole. Every rename still needs the exact preview, a verified backup and Undo."
+            "value renders as Unknown Artist, Unknown Album, Untitled or Unknown Track outside < "
+            "and >, and a value too long for the path is shortened at a word break while the tag "
+            "keeps it whole. Changing the pattern moves no file by "
+            "itself. Every rename still needs the exact preview, a verified backup and Undo."
         ),
         example=(
             "With the default pattern, track 3 on disc 1 of Coastlines by Alder renders as "
@@ -167,7 +205,7 @@ DETAILS: dict[str, SettingDetails] = {
         interactions=(
             "Read only with a Path template that uses `{disc_track}` and with Advanced mode "
             "standardized; it is saved even while Keep current path is selected, and the "
-            "Sanitized example shows its effect. It is bound into the Full Auto preview, so "
+            "Example shows its effect. It is bound into the Full Auto preview, so "
             "changing it invalidates a pending confirmation ID. Either way, a track without a "
             "disc number renders the track number alone and one without a track number "
             "renders `Unknown Track`."

@@ -31,7 +31,10 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QAbstractSlider, QSizePolicy, QWidget
 
 from beatneat.domain.edge_silence import FRAME_SECONDS
+from beatneat.messages import display_locale, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.documentation_rendering import theme_tokens
+from beatneat.ui.widget_paint import widget_painter
 
 type Side = Literal["start", "end"]
 
@@ -50,7 +53,8 @@ def clock(seconds: float, *, tenths: bool = False) -> str:
     parts = 10 if tenths else 100
     minutes, rest = divmod(max(0, round(seconds * parts)), 60 * parts)
     whole, part = divmod(rest, parts)
-    return f"{minutes}:{whole:02d}.{part if tenths else f'{part:02d}'}"
+    separator = display_locale().decimalPoint() if viewing_draft() else "."
+    return f"{minutes}:{whole:02d}{separator}{part if tenths else f'{part:02d}'}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +84,9 @@ class TrimWaveform(QAbstractSlider):
         self._message = ""
         self._dragging = False
         self.setObjectName(f"trimWaveform{side.capitalize()}")
-        self.setAccessibleName("Cut at the start" if side == "start" else "Cut at the end")
+        self.setAccessibleName(
+            words.AUDIO_WAVE_START() if side == "start" else words.AUDIO_WAVE_END()
+        )
         self.setOrientation(Qt.Orientation.Horizontal)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -131,18 +137,12 @@ class TrimWaveform(QAbstractSlider):
 
     def _describe(self) -> None:
         if self._cut is None or self._part is None:
-            self.setAccessibleDescription(self._message or "Nothing is cut here.")
+            self.setAccessibleDescription(self._message or words.AUDIO_WAVE_NONE())
             self.setToolTip(self._message)
             self.unsetCursor()
             return
-        self.setAccessibleDescription(
-            f"At {clock(self._cut)}. Left and Right move it by a hundredth of a second, with "
-            "Shift by a tenth, Page Up and Page Down by a second."
-        )
-        self.setToolTip(
-            "Drag the line, or use Left and Right (a hundredth of a second), Shift+Left and "
-            "Shift+Right (a tenth)."
-        )
+        self.setAccessibleDescription(words.AUDIO_WAVE_KEYS(position=clock(self._cut)))
+        self.setToolTip(words.AUDIO_WAVE_DRAG())
 
     def _moved(self, value: int) -> None:
         if self._cut is None:
@@ -225,36 +225,38 @@ class TrimWaveform(QAbstractSlider):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         del event
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        tokens = theme_tokens(self)
-        wave = QRectF(
-            _MARGIN, _MARGIN, self.width() - 2 * _MARGIN, self.height() - _LABEL_HEIGHT - _MARGIN
-        )
-        frame = QPainterPath()
-        frame.addRoundedRect(wave, 6, 6)
-        painter.fillPath(frame, QColor(tokens["sunk"]))
-        part = self._part
-        if part is None or not part.levels:
-            painter.setPen(QColor(tokens["text2"]))
-            painter.drawText(
-                wave.adjusted(12, 0, -12, 0),
-                int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
-                self._message,
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            tokens = theme_tokens(self)
+            wave = QRectF(
+                _MARGIN,
+                _MARGIN,
+                self.width() - 2 * _MARGIN,
+                self.height() - _LABEL_HEIGHT - _MARGIN,
             )
-        else:
-            painter.save()
-            painter.setClipPath(frame)
-            self._paint_sound(painter, wave, part, tokens)
-            painter.restore()
-            self._paint_labels(painter, part, tokens)
-        border = tokens["focus"] if self.hasFocus() else tokens["line"]
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(border), 2 if self.hasFocus() else 1))
-        painter.drawPath(frame)
-        if part is not None and self._cut is not None:
-            self._paint_cut(painter, wave, tokens)
-        painter.end()
+            frame = QPainterPath()
+            frame.addRoundedRect(wave, 6, 6)
+            painter.fillPath(frame, QColor(tokens["sunk"]))
+            part = self._part
+            if part is None or not part.levels:
+                painter.setPen(QColor(tokens["text2"]))
+                painter.drawText(
+                    wave.adjusted(12, 0, -12, 0),
+                    int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
+                    self._message,
+                )
+            else:
+                painter.save()
+                painter.setClipPath(frame)
+                self._paint_sound(painter, wave, part, tokens)
+                painter.restore()
+                self._paint_labels(painter, part, tokens)
+            border = tokens["focus"] if self.hasFocus() else tokens["line"]
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor(border), 2 if self.hasFocus() else 1))
+            painter.drawPath(frame)
+            if part is not None and self._cut is not None:
+                self._paint_cut(painter, wave, tokens)
 
     def _removed(self, wave: QRectF) -> QRectF | None:
         if self._cut is None:

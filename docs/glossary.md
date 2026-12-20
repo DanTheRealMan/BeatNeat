@@ -20,8 +20,9 @@ a compilation, the band for its own album. Settings decide how it is chosen. See
 
 ### Apply
 
-The action that writes approved changes to files. Every Apply is a verified, journaled
-transaction with a *backup* and *Undo*. Approving alone writes nothing. See
+Apply writes approved changes to files. It verifies a *backup* first and records the
+change in Activity. **Full file backup** (the default) keeps the original for *Undo*.
+Approving alone writes nothing. See
 [Deciding and applying](user-guide/review-and-apply.md#deciding-and-applying).
 
 ### Approve
@@ -37,9 +38,9 @@ agrees with its header. It reports **Pass**, **Attention** or **Fail** and never
 
 ### Backup
 
-The copy of a file taken before a write. It is verified before the write starts, and *Undo*
-restores it. The backup strategy (**Settings > Backups and recovery**) decides whether it is kept
-after the write.
+A copy BeatNeat verifies before writing. *Undo* can restore the file when the backup
+is kept. Choose the backup strategy in **Settings > Backups and recovery**.
+Some changes, such as removing a field, always keep the backup.
 
 ### Confirmation id
 
@@ -205,8 +206,8 @@ its state kept in the database. It pairs with Full Auto's dry-run plan. See
 
 ### Undo
 
-Reverse a write from **Activity**, restoring the *backup* or the copy in *managed recovery*.
-Undo is itself a verified, journaled transaction.
+Reverse a write from **Activity**. File Undo needs a retained *backup* or a copy in
+*managed recovery*. BeatNeat checks the file and records the reversal.
 
 ### Unresolved
 

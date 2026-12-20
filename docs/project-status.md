@@ -1,6 +1,6 @@
 # Project status
 
-This page describes the features implemented for BeatNeat 0.9.1 beta, their
+This page describes the features implemented for BeatNeat 0.9.2, their
 [known limitations](project-status/known-limitations.md) and the work still planned.
 For installation, see the [quick start](user-guide.md#quick-start). For updates, see
 [Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
@@ -13,6 +13,7 @@ Back to the [documentation index](README.md).
 ## Contents
 
 - [Overview and status at a glance](#overview-and-status-at-a-glance)
+  - [Changes in 0.9.2](#changes-in-092)
   - [Changes in 0.9.1](#changes-in-091)
   - [Changes in 0.9.0](#changes-in-090)
   - [Changes in 0.8.69](#changes-in-0869)
@@ -45,7 +46,6 @@ Back to the [documentation index](README.md).
 - [Roadmap and backlog](#roadmap-and-backlog)
   - [The roadmap at a glance](#the-roadmap-at-a-glance)
   - [Approved and scheduled](#approved-and-scheduled)
-    - [In work: 0.9.2](#in-work-092)
     - [What comes next](#what-comes-next), in five steps
     - [Also approved](#also-approved)
     - [German, French and Spanish](#german-french-and-spanish)
@@ -59,15 +59,15 @@ Back to the [documentation index](README.md).
 
 | Item | Current state |
 |---|---|
-| Latest release | [`v0.9.1`](https://github.com/DanTheRealMan/beatneat/releases/tag/v0.9.1) (beta), 19 December 2026 |
-| Current development version | `0.9.1` (beta) |
-| Previous tag | `v0.9.0` |
+| Latest release | [`v0.9.2`](https://github.com/DanTheRealMan/beatneat/releases/tag/v0.9.2), 19 December 2026 |
+| Current development version | `0.9.2` |
+| Previous tag | `v0.9.1` |
 | Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
 | Windows installer | The per-user build is unsigned. Get Chromaprint during first run or in Settings. |
 | Guided installer | [Review the installation](user-guide.md#install-with-the-guided-installer), choose external programs and AI apps, and manage add-ons, repairs, updates and rollback. |
 | Python | 3.12 or newer. CI uses 3.12.10. |
-| Schema head | `0188_audio_trim_findings` (156 Alembic revisions) |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v109` |
+| Schema head | `0189_folder_rest_events` (157 Alembic revisions) |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v110` |
 | Deep Research resolver | `42-identification-fixes` |
 | Integrity audit version | `media-structural-v9` |
 | Automation operations | 587 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
@@ -114,6 +114,21 @@ flowchart LR
 > original for Undo. **Database history only** can release it after a verified write,
 > leaving a record of the change without a file to restore.
 > See [backup retention and cleanup](user-guide/activity-undo-and-recovery.md#backup-retention-and-cleanup).
+
+### Changes in 0.9.2
+
+- **[More parts for file and folder names](user-guide/review-and-apply.md#one-album-one-folder):** the album's year, the genre, the
+  artist's first letter, and the track or disc number alone. All songs of an album stay in one folder.
+- **[An album's other files move along](user-guide/review-and-apply.md#scans-logs-and-playlists):** scans,
+  logs, cue sheets and playlists follow the album, only from a folder that is clearly its own.
+- **Safer restores and Undo.** On a drive that can't prove which file has a name, BeatNeat keeps the last
+  original and says where it is.
+- **Removing a date, genre, track or disc number** in Review really removes it, always asks first and
+  keeps the original.
+- **Play from the Claude app.** BeatNeat has its own entry there.
+- **Plex** shows BeatNeat under its own name, and BeatNeat stays within the request limit that Plex has
+  announced.
+- **The beta label is gone.** Linux and macOS still have automated checks only.
 
 ### Changes in 0.9.1
 
@@ -266,7 +281,9 @@ implemented properties:
 - Backup, staged and promoted bytes and source and path identities are verified.
 - Promotion never overwrites an occupied path; an occupied standardized target is reported and its
   rename skipped, while the approved metadata stays applicable at the current path.
-- Cleanup preserves unauthorized concurrent pathname replacements.
+- Windows moves and removals check the open file. In-place tag and picture writes check
+  both files, then replace the song in one step. [A competing save](data-safety.md#when-another-program-saves-the-file)
+  can still race the replacement or a Recycle Bin call.
 - Projection and recovery are idempotent and journaled, and ambiguous states fail closed.
 - Older failures can be checked again for tags, covers and groups of tag changes.
   After the server is ready it counts older conversion, companion file and removal
@@ -296,10 +313,9 @@ tests and documentation.
 
 ### The roadmap at a glance
 
-- **Out now: 0.9.1 beta.** It trims silence and leftover radio songs, repairs files more safely and
-  has the finished Genre explorer. [More about 0.9.1](#091-beta)
-- **In work:** 0.9.2. The year and more parts in folder and file names, an album's other files that
-  move along, and safer restores. [What is built and what is still open](#in-work-092)
+- **Out now: 0.9.2.** It has the year and more parts in folder and file names, an album's other files move
+  along with it, restores are safer, and BeatNeat has its own entry in the Claude app.
+  [More about 0.9.2](#092)
 - **Next:** M3U playlists into Plex, a check for files that changed by themselves, the edition in
   folder names, and four additions for tags. [Step one](#step-one-playlists-file-check-and-tags)
 - **Later, in this order:**
@@ -315,37 +331,6 @@ tests and documentation.
   [German, French and Spanish](#german-french-and-spanish).
 
 ### Approved and scheduled
-
-#### In work: 0.9.2
-
-0.9.2 is not released. Nothing in this list is part of 0.9.1.
-
-**Built, and still being tested:**
-
-- **More parts for names.** Folder and file names can hold the album's year, the genre, the artist's
-  first letter, and the track or disc number alone. All songs of an album get the same year and stay
-  in one folder. Patterns you already use give the same names as before.
-- **BeatNeat in the Claude app.** It gets its own entry there and can play your songs. A button in
-  Settings saves the file that sets it up. The entry can't change a song or your library.
-- **Its own name in Plex.** The list of devices in Plex shows BeatNeat, no longer MP3 Cleaner.
-- **Smaller requests to Plex.** Plex has announced that it will refuse requests for more than 1,000
-  entries at once. 0.9.2 stays within that limit. Earlier versions ask for more, and won't be able to
-  read a Plex library once Plex enforces it.
-- **Clearer questions before a change** in Plex, JRiver or Kodi. Tools asks before it repairs JRiver
-  playlists or cleans Kodi's library.
-- **More checks before a write.** When another program saved a song in the meantime, BeatNeat checks
-  that the file still holds the recording you approved.
-
-**Still being built:**
-
-- **The rest of an album's folder.** When all songs of an album get one new folder, its other files
-  move along, such as cue sheets, logs and scans. You can turn this off.
-- **Safer restores, Undo and repairs.** On a drive that can't prove which file has a name, BeatNeat
-  keeps the last original and says where it is. This work is also meant to close the two gaps that the
-  [0.9.1 release page](https://github.com/DanTheRealMan/beatneat/releases/tag/v0.9.1) names. Until
-  then, don't let other programs change your music while BeatNeat writes.
-- **Playing a song after a Rename.** The Claude app and your own pages find a song that BeatNeat has
-  renamed.
 
 #### What comes next
 
@@ -375,8 +360,7 @@ backup and Undo. A new online source starts off, and its terms are read first.
 - **Artist names in your own alphabet,** off at first.
 - **Albums that no database knows.** Paste a track list, or copy album details to other songs.
 - **Rename the whole library** to a changed pattern, with one preview and one confirmation. It then
-  goes album by album, each with its own Undo. Today one Rename takes up to 256 songs. In 0.9.1 it can
-  fail above about 165; then nothing is changed, and smaller batches work. 0.9.2 fixes this.
+  goes album by album, each with its own Undo. Today one Rename takes up to 256 songs.
 
 #### Step three: Jellyfin, Emby, Navidrome and moved folders
 
@@ -420,6 +404,7 @@ Three older ideas stay on the list:
 #### German, French and Spanish
 
 - Drafts exist in all three languages. They can't be switched on, and they are not part of 0.9.2.
+  Developers can try them in the [language trial](developer/language-trial.md).
 - A language comes out when native speakers have checked the program's texts and the important part of
   the Help: setup, first steps, Review, Undo and recovery, privacy, and the glossary. That part has
   about 43,000 words.
@@ -445,6 +430,18 @@ BeatNeat won't do these unless they are designed anew:
 ### Released milestones
 
 The [changelog](../CHANGELOG.md) lists all changes.
+
+#### 0.9.2
+
+Published on 19 December 2026.
+[Download and release notes](https://github.com/DanTheRealMan/beatneat/releases/tag/v0.9.2)
+
+- The year and more parts in folder and file names, with one folder for each album.
+- Scans, logs, cue sheets and playlists that move along with their album.
+- Safer restores, Undo and repairs, and removals of single fields that really happen.
+- The entry in the Claude app.
+
+See the [changes in 0.9.2](#changes-in-092).
 
 #### 0.9.1 beta
 
@@ -516,6 +513,8 @@ These releases include work from the November 2026 [competitor comparison](compe
   and DSF, with verified tag and cover writes for self-contained WavPack and Musepack SV8.
 - **Journaled companion files.** Rename previews matching lyrics and album images and carries
   them with the audio. Reviewed lyrics and cover writes can create optional companion files.
+- **Whole albums.** Scans, logs, cue sheets and playlists follow an album that gets a new folder, and the
+  empty old folder goes (`move_folder_rest`).
 - **Stopped Bulk Apply.** Completed changes keep their individual receipts and reach Plex and the
   other configured media servers. Activity shows whether the problem file still needs recovery.
 - **Companion files in Apply and removal recovery.** Single and Bulk Apply and confirmed
@@ -848,6 +847,9 @@ Work under the surface, for contributors.
 
 #### P0: validation and defect capture
 
+- Native file checks: when Linux runners are available, test atomic exchange on supported Linux and
+  macOS volumes. Compare the displaced file's device, inode, size and times with the held file and
+  rehash on a difference. Include interrupted exchanges and count full reads of a song.
 - Confirm the artwork commit-and-projection recovery on a controlled writable SMB test file: the
   case where the media write commits but the inventory projection fails.
 - Run and record manual confirmation wording, keyboard, focus and screen-reader checks with the
@@ -907,10 +909,14 @@ Work under the surface, for contributors.
 - Run staged local, USB and SMB media pilots.
 - Include interrupted Plex album merges, artist merges and artist-name unifications in startup
   recovery and History > Recovery attention.
-- The edition and the release type as parts for folder names need the Library to keep them per album.
-  Both are research evidence today, not Library values.
-- Today Rename takes up to 256 selected songs. A Rename of the whole library needs Pause and Continue as
-  in Bulk Apply, with a transaction for each album.
+
+- More parts for file and folder names: the release type (album, single, live) and the edition. This
+  needs the Library to keep them per album. Both are research evidence today, not Library values.
+- Rename the whole library to a changed pattern: one preview and one confirmation, then album by
+  album, each with its own transaction and Undo, with Pause and Continue as in Bulk Apply. Today
+  Rename takes up to 256 selected songs.
+- A cue sheet follows the new file names of its songs. Today it moves along with its album unchanged,
+  and the preview says when it names songs that get new file names.
 
 #### P3: optional future architecture
 
@@ -931,7 +937,7 @@ Work under the surface, for contributors.
 ## Version history
 
 The [changelog](../CHANGELOG.md) records additions, fixes and upgrade details by version.
-The latest release is `v0.9.1`. See the
+The latest release is `v0.9.2`. See the
 [release history](https://github.com/DanTheRealMan/beatneat/releases) for available builds.
 
 <details>

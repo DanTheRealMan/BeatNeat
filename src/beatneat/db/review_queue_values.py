@@ -32,6 +32,7 @@ class QueueInventoryValues(NamedTuple):
     fingerprint_decoded_share: float | None
     review_state: str
     candidate_count: int
+    unresolved_reason: str | None
 
 
 class QueueCandidateValues(NamedTuple):

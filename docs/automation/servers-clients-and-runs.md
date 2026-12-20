@@ -168,11 +168,42 @@ $bridge = "$env:LOCALAPPDATA\DanTheRealMan\BeatNeat\bridge\beatneat_playback_bri
 claude mcp add --scope user beatneat-playback -- "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" $bridge
 ```
 
-For the Claude desktop app the same `command` and `args` go into `claude_desktop_config.json`
-(`"command": "<python.exe>", "args": ["<...>\beatneat_playback_bridge.py"]`); a page then calls
-`host:beatneat-playback` as in [the playback-only server](playback-and-track-links.md#playback-only-mcp-server). BeatNeat
-does not edit any Claude configuration. The bridge speaks the MCP `initialize` handshake (protocol
-revisions 2024-11-05 to 2025-11-25); `beatneat automation mcp --client` runs the same bridge.
+The bridge speaks the MCP `initialize` handshake (protocol revisions 2024-11-05 to 2025-11-25);
+`beatneat automation mcp --client` runs the same bridge. BeatNeat reports its own version there.
+
+### The extension for the Claude app
+
+`BeatNeat.mcpb` adds the playback client to the Claude app, which then shows BeatNeat's name, version
+and icon.
+
+1. Save it: **Settings > Automation > Automation access > Play from the Claude app**, or
+   `beatneat automation claude-extension --output <file>`.
+2. Double-click the file and choose **Install** in the Claude app. Or drag it onto the app's
+   **Settings > Extensions** page.
+3. If the Claude app's `claude_desktop_config.json` has an earlier entry for the same bridge, remove
+   the entry and restart the app. Otherwise every tool is there twice.
+
+| Question | Answer |
+|---|---|
+| What does it start? | With a BeatNeat that setup installed: `beatneat.exe automation mcp --client`. Otherwise the standard-library bridge in the package, with the Python that BeatNeat's environment was made from. |
+| Is a token in the file? | No. The bridge reads the playback-only token file at each call. |
+| Can another computer use it? | No. It names the program on this computer by its full path. Save one there. |
+| What after a BeatNeat update? | It keeps working while the program or the Python it starts stays in its place. Save and install it again to show the new version. |
+| Can setup update BeatNeat meanwhile? | Quit the Claude app first, also beside the clock: the extension keeps the installed program open. |
+
+The package follows the [MCPB manifest](https://github.com/modelcontextprotocol/mcpb/blob/main/MANIFEST.md)
+0.3. The same BeatNeat version on the same computer gives the same bytes. Only you can read the file.
+
+**For a page** the server is `host:BeatNeat`. Claude puts the local server's name after `host:`, with
+every character other than a letter, a digit, `_` and `-` replaced by `_`. The manifest has the same
+spelling in `name` and `display_name`. A call without `player` uses BeatNeat's own player;
+send `player: "default_app"` for the Windows player.
+
+**By hand.** The bridge's `command` and `args` also work in `claude_desktop_config.json`
+(`"command": "<python.exe>", "args": ["<...>\beatneat_playback_bridge.py"]`). The Claude app then shows
+the entry's key as its name, and a page calls `host:` plus that key, such as
+`host:beatneat-playback` for [the playback-only server](playback-and-track-links.md#playback-only-mcp-server).
+BeatNeat does not edit any Claude configuration for playback.
 
 ## Terminal calls
 

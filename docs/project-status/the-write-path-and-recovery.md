@@ -298,14 +298,20 @@
     receipt and the Undo closes `RECOVERED_NOT_PROMOTED`, so the cover can be undone again.
   - A failed tag Undo removes its operation-owned `.undo-stage` copy after `RECOVERY_INTENT`
     (retrying a brief sharing violation) and stays `RECOVERED_NOT_PROMOTED`.
+- **Interrupted Bulk Undo.** Startup finishes verified restores and continues with other songs
+  if one is missing or changed. A busy song can wait while the others finish.
+  A listener can keep the files as they are and undo that decision later.
+  Until the Library records the restore, a later name needs the same inventory record
+  and SHA-256. After that, a listener can edit, rename or delete the song without
+  delaying the batch. See [what to check](../user-guide/activity-undo-and-recovery.md#when-a-drive-is-unavailable).
 - **Older Undo receipts.** For a tag or cover Undo already marked `RECOVERY_REQUIRED` after
   preparation, startup can now record an outcome from the exact parent, checkpoint, safety
   copy, backup and current files. This check leaves every file in place. A missing drive,
   changed evidence or uncertain result leaves the entry open for attention. Recovery skips
   superseded receipts before loading any paths, including when reading compressed journals.
-  An older Bulk Undo marked `RECOVERY_REQUIRED` closes only when every recorded Undo has
-  committed against the corresponding Apply. Activity shows the number restored and how many
-  still need checking. Looking again never starts an outstanding restore for that closed entry.
+  An older Bulk Undo marked `RECOVERY_REQUIRED` closes only when each Apply has its own
+  committed Undo. An individual Undo can finish a song that the group never restored.
+  Activity names the songs restored and those to check. Looking again never starts another restore.
 - **Superseded.** An intent-only recovery-required Apply without a staged copy closes as
   `superseded` (`superseded_by_file_operation_id`, `superseded_by_chain`, at most 32 steps) when a
   later committed, not undone metadata write started from its recorded bytes on its path, directly

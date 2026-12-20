@@ -518,16 +518,16 @@ def _deny_flush_after_promotion(
 
 
 def _deny_rollback_rename(monkeypatch: pytest.MonkeyPatch, source: Path) -> list[str]:
-    real_replace = os.replace
+    real_replace = mutation_module.exact_files.replace
     attempts: list[str] = []
 
-    def replace(src: Any, dst: Any) -> None:
+    def replace(src: Any, dst: Any, **proof) -> None:
         if Path(src).name.endswith(".rollback") and Path(dst) == source:
             attempts.append(str(src))
             raise PermissionError(13, "The process cannot access the file", str(dst))
-        real_replace(src, dst)
+        real_replace(src, dst, **proof)
 
-    monkeypatch.setattr(mutation_module.os, "replace", replace)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", replace)
     return attempts
 
 

@@ -14,6 +14,15 @@ scannable.
 
 Back to the [documentation index](README.md).
 
+The [developer language trial](developer/language-trial.md) explains message extraction,
+offline catalogs, checks and the draft safety glossary. It shows how to capture
+setup, Home, Library, Activity, navigation, Review details and shared confirmation
+controls in both themes. It also covers local date and number formatting and the
+column IDs that keep saved layouts usable across languages. Use the same trial to
+check Why statements against stored evidence, the Tools and Duplicates workflows,
+and Analytics charts and filters. Keep operation IDs, selected values and job
+states independent of the translated captions.
+
 ## Display name and library identity
 
 Use `APP_NAME` for display. Use `platform_paths` for the versioned library and its cache.
@@ -153,8 +162,8 @@ Then:
 | Package version | `0.9.0` | `pyproject.toml`, `src/beatneat/__init__.py` |
 | Python | `>=3.12`; CI and releases use 3.12.10 | `pyproject.toml`, `.github/workflows/ci.yml` |
 | Package manager | uv 0.12.1 with the committed `uv.lock` | `.github/workflows/ci.yml` |
-| Schema head | `0188_audio_trim_findings` (156 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v109` | `application/settings_profile.PROFILE_SCHEMA` |
+| Schema head | `0189_folder_rest_events` (157 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v110` | `application/settings_profile.PROFILE_SCHEMA` |
 | Deep Research resolver | `42-identification-fixes` | `application/deep_research_service.DEEP_RESEARCH_RESOLVER_VERSION` |
 | Automation operations | 587 catalog entries | `automation/service._CAPABILITIES` |
 | Minimum SQLite | 3.37.2 | `db/sqlite_library.MINIMUM_SQLITE_VERSION` |
@@ -274,7 +283,7 @@ explicit scope -> discovery -> tag and audio inspection -> Chromaprint fingerpri
 ## Repository map
 
 ```text
-.github/workflows/ci.yml        pinned CI: eight test shards, quality gates, artifact verification
+.github/workflows/ci.yml        pinned CI with eleven test shards, quality gates, artifact verification
 .github/ci-test-durations.json  per-test timings that balance the shards
 AGENTS.md                       entry point for AI coding agents
 CONTRIBUTING.md                 contribution workflow
@@ -385,6 +394,109 @@ source SHA-256, decoder identity and peak mode. A cache miss decodes the selecte
 
 ### A metadata Apply
 
+Review's desktop and automation planners pass the manifest's source identity to
+`application/review_recording.py` before choosing the tags and path. Matching size and
+modification time cost no extra file read unless an outside edit still needs checking.
+For a changed file `fpcalc` measures decoded time in
+chunks and compares the first 120 seconds. A second pass with a different chunk size
+checks for a short final piece at an exact boundary, within the original timeout.
+For MP3s up to 256 MiB a verified trailing APE tag can be left out of a temporary
+local copy so its picture data cannot be mistaken for sound.
+
+An equal fingerprint of fewer than 948 items with a measured length under 120 seconds
+covers the whole song. A longer print must also match a saved length within two seconds.
+The check accepts the approved fingerprint length, Library duration, header estimate or a
+completed decode bound to that observation. A re-encode must meet that length check and
+the strict global comparison with at most one second of alignment offset. An inconclusive
+check returns `source_changed`. A lock conflict asks the listener to close the other program.
+A replacement that preserves both size and time before preview can go undetected.
+Matching a prefix and duration cannot prove that the ending is the same.
+
+Recording refusals display the file name while structured rows retain their paths.
+Bulk Apply summarizes the first changed song and the number of others. A matching
+recording still needs the exact source from the confirmation. A desktop recording
+refusal closes the workflow as blocked before the batch records its intent.
+The preflight returns its reserved recovery space if the worker cannot start.
+If the worker stops at an early check, it returns its own unused space when its
+thread finishes. Once the write starts, the writer handles every retained backup
+and the ordinary journal and recovery rules apply.
+
+Keep the name on a recording-specific reason even if the summary names a
+different track. Missing songs count toward the summary. Full Auto keeps a
+bounded, in-memory list of recent source identities to explain a mismatch.
+These entries never authorize a write. If the earlier sources are unknown,
+the message identifies the current selection without assigning blame.
+
+When refreshing album observations, hold the sources and verify their digests
+before taking the SQLite write lock. Recheck size, modification and change times
+on the descriptor and name separately, plus stable file numbers where available.
+A changing number needs an effective Windows sharing guard or a full comparison
+under the lock. Losing a required check rolls back the whole refresh.
+
+Full Auto checks the recording before a cover or combined write. Covers refresh
+the Library even after an outside edit. Both a waiting proposal and an approval
+keep the earlier fingerprint and record the need to compare in `unresolved_reason`.
+Withdrawing an approval, approving a batch or replaying a standing decision
+preserves this check. Only a Library
+duration preserved exactly through every write can supplement the fingerprint's length.
+The new header and decode describe the current file. A successful comparison clears
+the reason. Full Auto reports a hold once and retains a measured difference.
+When comparison fails, it retries once per song on the next run. A match before
+the first approval refreshes the proposal without granting Apply authority.
+When the only health signal is a failed fingerprint and there is no saved payload,
+that hold explains why the write was refused. Damage, a missing or stale file and
+an outstanding recovery still take priority.
+Full Auto checks Pause and Stop between comparisons. It emits progress events
+separately from completed tracks so Continue keeps unfinished work. A missing
+fpcalc raises one setup notice across batches and runs. `db/recording_notice.py`
+stores only a digest of the sorted, normalized affected paths in the private
+`app_settings` entry `full-auto-fpcalc-notice-v1`. The first delivered refusal
+claims the notice. A changed set or a completed run without the missing tool
+condition rearms it. The notice never skips a comparison or authorizes a write.
+
+An individual approval calls `accept_recording` inside its transaction. It measures
+the file again, using an unavailable fingerprint when necessary. Past research
+keeps its own fingerprint. A new individual standing decision binds to the accepted
+recording in the same transaction as its approval. The automation result includes
+`recording_accepted` and a `message` only when the approval settles the check.
+Execution renewals leave a pending check intact.
+
+Rename reopens Review. Before replacing the Library facts, Rename and Undo
+compare the incoming size and modification time with the row and preserve the
+check just as a cover write does. Recovery uses the same incoming observation.
+The destination must match the transaction's size and SHA-256. The Library has
+no general digest for an edit that predates the preview and preserves both stamps.
+A pending check makes `media_repairs.up_to_date` false.
+The usual rescan after a repair or trim ends the approval. Undo of a header repair
+or trim can restore the earlier approval and its pending check. Ordinary Layer II
+conversion and RIFF remux rescan on Undo and restore no decision. A tag rewrite that
+resets identification cannot carry a settled identification from another snapshot.
+
+For a changed file, `exact_files.hold` verifies the manifest's SHA-256 and keeps the file
+open through fingerprinting and inspection. It checks the open file and path again before
+recording a match. The original fingerprint remains the baseline so a sequence
+of small cuts must still match the approved song.
+
+Single, bulk and album previews never acquire the writing role or write media.
+`try_preview_write` tries a zero-wait SQLite write lock only for an admitted
+writer. It verifies the live owner under the lock. The planner checks the prior
+observation and approval before refreshing the Library's size, time and inspected
+fields. Readers do the same planning with a detached row. If a preview leaves
+the check pending, execution measures again. The queue and single-song reads
+report the stored `recording_check_pending` flag without probing the file.
+An album preview defers any match that would change the reviewed size or
+modification time, including on a writer. Apply measures again and keeps those
+conditional updates in memory until it verifies the exact plan. It reopens only
+the affected sources against their confirmed size, modification time and SHA-256
+before taking the database lock. Within one transaction it verifies the original
+album ID, saves each observation against its exact prior row and decision, and
+checks that the same tracks and selections remain. The final write checks the
+resulting view again. A second reader or a different preview cannot supply a refresh.
+
+Automation rebuilds the plan at execution. The desktop rechecks confirmed
+sources before repairs or staging.
+Any new set of members or change to confirmed bytes requires a fresh confirmation.
+
 ```mermaid
 stateDiagram-v2
   [*] --> INTENT_RECORDED
@@ -467,6 +579,10 @@ into the verified Apply plan. The raw spreadsheet stays outside the operation-ru
 - Background workers never touch widgets directly; stale callbacks are ignored. Start a Qt job with
   `ui.thread_lifetime.start_worker(thread, worker)` and never connect a `QThread`'s signals to its
   worker (see [Desktop UI](developer-reference/desktop-ui.md)).
+- In a widget's `paintEvent`, use `with widget_painter(self) as painter` from `ui.widget_paint`.
+  Use the viewport as the paint device for a table. The guard ends the painter on early returns
+  and drawing errors. It preserves the partial frame and logs only the widget class and exception
+  type once per widget and type. A later repaint tries again. Keep non-drawing work outside it.
 - Schedule responsive changes to widget visibility, layout or size constraints with an owned
   single-shot timer. Apply the new arrangement against the current width after Qt finishes the
   resize pass, and check the wide arrangement's minimum before using it. When the narrow layout
@@ -1324,8 +1440,8 @@ original XML, and accepting the confirmation submits the same single-use preview
 
 ### Migrations
 
-The schema has 156 additive Alembic revisions, `0001_phase_1_foundation` to
-`0188_audio_trim_findings`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
+The schema has 157 additive Alembic revisions, `0001_phase_1_foundation` to
+`0189_folder_rest_events`. Gaps in the numbering include 0123 to 0126, 0128, 0138, 0139,
 0141 to 0149, 0151 to 0159, 0162 to 0164 and 0166 to 0169. The revisions
 reserved as 0123 to 0126 shipped as 0130 to 0133 in 0.8.60. The plugins kept their number
 0140 after 0.8.62's 0136 and 0137. The 0.8.63 media server
@@ -1477,6 +1593,7 @@ of the journals, guards and indexes.
 | `0186_album_cover_groups` | Records album picture selections, exact child receipts and fresh Undo subsets. The file journal accepts two more JPEG destinations. A group or version 2 receipt prevents downgrade. |
 | `0187_usual_tempo` | Puts measured tempos under 75 BPM at double and those from 165 BPM at half, as listeners count them. It measures nothing again. |
 | `0188_audio_trim_findings` | Adds `audio_trim_scans`, what the start and end of each file sound like, and `audio_trim_findings`, the cuts proposed from it. Both are derived; a downgrade drops them. |
+| `0189_folder_rest_events` | Records the other files of an album, such as scans and logs, that move along when all its songs get one new folder, and their Undo. Append-only. Downgrade requires an empty journal. |
 
 JRiver treats a journal head at an entry backup or an entry outcome as an interrupted send.
 Continue reconciles the saved key, mapped file and values with the original backup and intended
@@ -1610,6 +1727,7 @@ Versions 52 to 82 can still carry the old worker count. Import keeps this machin
 | v104 | `V0861_PROFILE_FIELDS`, the union of `V0861_MISSING_ALBUMS_PROFILE_FIELDS` (3), `V0861_AAC_GAIN_PROFILE_FIELDS` (1), `V0861_FORMAT_TAGS_PROFILE_FIELDS` (3), `V0861_MUSICBRAINZ_RECHECK_PROFILE_FIELDS` (1), `V0861_BACK_FORWARD_PROFILE_FIELDS` (1), `V0861_ANALYTICS_FILTERS_PROFILE_FIELDS` (1), `V0861_VIDEO_DUPLICATES_PROFILE_FIELDS` (1), `V0861_REPAIR_ON_APPLY_PROFILE_FIELDS` (1), `V0861_STUCK_APPLY_PROFILE_FIELDS` (1) and `V0861_PLAYLIST_INDEX_PROFILE_FIELDS` (2); no machine-local field or display preference | The Missing albums report: `missing_albums_types`, `missing_albums_official_only`, `missing_albums_title_match`; what the lossless gain method does to AAC files: `audio_leveling_aac_gain`; WAV tags and processing: `wav_riff_info_tags`, `wav_riff_info_text`, `wav_processing`; how old a MusicBrainz match must be before it is checked again: `musicbrainz_recheck_age`; what Back and Forward step through: `navigation_history_scope`; what a click on an Analytics chart does: `analytics_chart_click`; whether files with a video track take part in Duplicates: `duplicate_copies_video_tracks`; what Apply does with a damaged approved file: `approved_damage_handling`; how long a check before an Apply may go without progress: `apply_checks_stall_minutes`; the playlist index: `playlist_index_enabled`, `playlist_index_full_listing_days`. A v103 or older profile imports without them and the receiving computer keeps its own values. |
 | v105 | `V0862_PROFILE_FIELDS`, the union of `V0862_BROWSER_REVIEW_PROFILE_FIELDS` (0), `V0862_JOB_CONTROLS_PROFILE_FIELDS` (1), `V0862_PLUGINS_PROFILE_FIELDS` (4), `V0862_MATROSKA_TAGS_PROFILE_FIELDS` (1) and `V0862_MKA_RENAME_PROFILE_FIELDS` (1); `V0862_MACHINE_LOCAL_FIELDS` (19, machine-local: `V0862_BROWSER_REVIEW_MACHINE_LOCAL_FIELDS` 12 and `V0862_PLUGINS_MACHINE_LOCAL_FIELDS` 7) | What closing the window does to a server job it started or continued: `server_job_on_window_close`; the plugins' proposal limits, removal choice and Deep Research choice: `plugin_proposals_per_run`, `plugin_proposals_per_day`, `plugin_removal_proposals`, `plugin_evidence_in_deep_research`; Matroska and WebM: `matroska_ffmpeg_names`, `matroska_rename_to_mka`. Review in a browser and Apply from browser Review add no portable setting; their twelve settings and whether plugins may run, their folder, developer mode, automation installs and each batch's time, memory and processor share stay on this computer, so a profile never turns the browser or plugins on. A v104 or older profile imports without the 0.8.62 fields and the receiving computer keeps its own values. |
 | v106 | `V0863_PROFILE_FIELDS`, the union of `V0863_MEDIA_SERVERS_PROFILE_FIELDS` (10), `V0863_GENRES_PROFILE_FIELDS` (5) and `V0863_LAYER_II_APPLY_PROFILE_FIELDS` (1); `V0863_MEDIA_SERVER_MACHINE_LOCAL_FIELDS` (3, machine-local) | JRiver Media Center's and Kodi's behaviour choices: `jriver_update_mode`, `jriver_moved_files`, `media_server_history_copy`, `media_server_request_pace`, `kodi_update_mode`, `kodi_scan_old_folders`, `kodi_carry_history`, `kodi_rating_field`, `kodi_clean` and `kodi_refresh_covers`; how the Genre explorer counts: `genres_over_time_year`, `genres_over_time_counting`, `genres_over_time_other`, `genres_over_time_artist_names` and `genres_over_time_plays`; whether Apply converts an approved MPEG Layer II file under .mp3 first: `approved_layer_ii_handling`. The JRiver connection (`media_server_jriver`), the Kodi devices (`media_server_kodi`) and the trusted certificates (`media_server_trusted_certificates`) stay on this computer. A v105 or older profile imports without the 0.8.63 fields and the receiving computer keeps its own values. |
+| v110 | `V0920_PROFILE_FIELDS` (1) | `move_folder_rest`: an album's other files move along. `naming_template` may hold parts that 0.9.1 does not know, such as `{year}`, so 0.9.1 refuses the profile. A v109 profile lacks the setting. |
 | v109 | `V0910_PROFILE_FIELDS`, the union of `V0910_AUDIO_TRIM_PROFILE_FIELDS` (3) | What Trim song starts and ends looks for: `audio_trim_silence_seconds`, `audio_trim_keep_seconds` and `audio_trim_silence_level_db`. A v108 or older profile imports without them and the receiving computer keeps its own values. |
 | v108 | `V0865_PLEX_FOLLOWUP_PROFILE_FIELDS` (1) | `plex_nightly_followup` controls the overnight Plex check. A v107 profile preserves the receiving computer's setting. |
 | v107 | `V0864_PROFILE_FIELDS`, the union of `V0864_OVERNIGHT_MEASURE_PROFILE_FIELDS` (5), `V0864_PLAYLIST_CHECK_PROFILE_FIELDS` (1) `V0864_JRIVER_PROFILE_FIELDS` (3) and `V0864_PLEX_PLAYS_PROFILE_FIELDS` (1); `V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS` (1, machine-local) | Measuring mood, tempo and key overnight: `overnight_measure`, `overnight_measure_start`, `overnight_measure_end`, `overnight_measure_tempo_key` and `overnight_measure_mood`; when the playlist index checks the whole library: `playlist_index_check_mode`; what JRiver gets when Duplicates removes a copy: `jriver_history_to_carry`, `jriver_own_fields` and `jriver_old_entries`; how often Plex's whole play history is read again on its own: `plex_plays_read_all_again`. Whose Plex plays count (`genres_over_time_plays_account`) stays on this computer. A v106 or older profile imports without the 0.8.64 fields and the receiving computer keeps its own values. |

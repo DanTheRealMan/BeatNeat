@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Final
 
+from beatneat.ui import review_messages as words
+
 RECOVERY: Final = "the BeatNeat recovery folder"
 RECYCLE_BIN: Final = "the Windows Recycle Bin"
 
@@ -36,19 +38,16 @@ def removal_places(destination: str) -> str:
 def duplicate_safety_text(destination: str) -> str:
     """The note under the fingerprint look-alikes tool's actions."""
 
-    return (
-        "Verify bytes or play a copy to compare the fingerprint matches. Confirmed moves go "
-        f"{removal_places(destination)}. Open Activity > Duplicates to find each removal batch "
-        "and its restore options."
-    )
+    return words.LOOK_SAFETY_BIN() if uses_recycle_bin(destination) else words.LOOK_SAFETY()
 
 
 def albums_removal_tooltip(destination: str) -> str:
     """The Albums view's Remove files… tooltip."""
 
     return (
-        f"Move the selected albums' files {removal_places(destination)}, after one "
-        "confirmation. Nothing is deleted permanently."
+        words.LIBRARY_ALBUM_FILES_RECYCLE()
+        if uses_recycle_bin(destination)
+        else words.LIBRARY_ALBUM_FILES_MANAGED()
     )
 
 

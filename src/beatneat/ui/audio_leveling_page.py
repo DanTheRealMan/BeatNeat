@@ -24,12 +24,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.application.job_progress import run_line, time_left_text
 from beatneat.automation.audio_leveling_operations import MAX_LEVELING_TRACKS
-from beatneat.automation.desktop_server import SERVER_MODE_LABEL
 from beatneat.automation.format_conversion_operations import MAX_EXPLICIT_SCOPE_TRACKS
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
+from beatneat.messages import current_catalog, display_number, using_catalog, viewing_draft
+from beatneat.ui import review_messages as words
+from beatneat.ui.audio_progress import run_line, time_left_text
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.job_controls import OperationRunJob
 from beatneat.ui.service_task import Progress, TaskRunner
@@ -53,39 +54,40 @@ _ACTIVE: Final = frozenset({"queued", "running", "pausing", "cancelling"})
 # 0.8.61: a cancelled run discarded its progress; only a paused or interrupted one goes on.
 _RESUMABLE: Final = frozenset({"paused", "interrupted"})
 _METHODS: Final = (
-    ("Tags only", "tags"),
-    ("Lossless gain for MP3 and AAC", "mp3"),
-    ("Re-encode audio", "reencode"),
+    (words.AUDIO_LEVEL_TAGS, "tags"),
+    (words.AUDIO_LEVEL_LOSSLESS, "mp3"),
+    (words.AUDIO_LEVEL_REENCODE, "reencode"),
 )
 _METHOD_HELP: Final = {
-    "tags": "Write playback loudness tags and keep the audio unchanged.",
-    "mp3": (
-        "Adjust MP3 and AAC-LC frame gain in 1.5 dB steps without re-encoding. HE-AAC and "
-        "files that can't be checked get playback tags only."
-    ),
-    "reencode": "Apply gain to decoded audio. Re-encoding a lossy file can reduce quality.",
+    "tags": words.AUDIO_LEVEL_TAGS_HELP,
+    "mp3": (words.AUDIO_LEVEL_LOSSLESS_HELP),
+    "reencode": words.AUDIO_LEVEL_REENCODE_HELP,
 }
 # How a lossless gain run levels each file, shown in its preview and result rows.
 _GAIN_METHOD_TEXT: Final = {
-    "mp3_frame_gain": "Lossless MP3 gain",
-    "aac_frame_gain": "Lossless AAC gain",
+    "mp3_frame_gain": words.AUDIO_LEVEL_MP3,
+    "aac_frame_gain": words.AUDIO_LEVEL_AAC,
 }
 _RUN_TEXT: Final = {
-    "queued": "Waiting to start",
-    "pausing": "Pausing",
-    "cancelling": "Cancelling at the next safe point",
-    "paused": "Paused",
-    "cancelled": "Cancelled",
-    "interrupted": "Interrupted",
-    "failed": "Run failed",
-    "refused": "Not started · nothing changed",
+    "queued": words.AUDIO_LEVEL_QUEUED,
+    "pausing": words.AUDIO_LEVEL_PAUSING,
+    "cancelling": words.AUDIO_LEVEL_CANCELLING,
+    "paused": words.AUDIO_LEVEL_PAUSED,
+    "cancelled": words.AUDIO_LEVEL_CANCELLED,
+    "interrupted": words.AUDIO_LEVEL_INTERRUPTED,
+    "failed": words.AUDIO_LEVEL_FAILED,
+    "refused": words.AUDIO_LEVEL_REFUSED,
 }
-_PREVIEW_TEXT: Final = {"ready": "Ready", "blocked": "Blocked", "skipped": "Skipped"}
+_PREVIEW_TEXT: Final = {
+    "ready": words.AUDIO_LEVEL_READY,
+    "blocked": words.AUDIO_LEVEL_BLOCKED,
+    "skipped": words.AUDIO_LEVEL_SKIPPED,
+}
 _RECEIPT_TEXT: Final = {
-    "COMMITTED": "Applied",
-    "FAILED": "Failed",
-    "RECOVERY_REQUIRED": "Recovery needed",
-    "UNDONE": "Undone",
+    "COMMITTED": words.AUDIO_LEVEL_APPLIED,
+    "FAILED": words.AUDIO_LEVEL_FAILURE,
+    "RECOVERY_REQUIRED": words.AUDIO_LEVEL_RECOVERY,
+    "UNDONE": words.AUDIO_LEVEL_UNDONE,
 }
 _SCOPE, _METHOD, _MEASURE, _PREVIEW, _APPLY = range(5)
 
@@ -183,22 +185,47 @@ def _table(name: str, headings: tuple[str, ...]) -> tuple[QTableView, _Rows]:
     return view, rows
 
 
+_NOTICES = {
+    item.text: item
+    for item in (
+        words.AUDIO_LEVEL_LOWER,
+        words.AUDIO_LEVEL_KEPT,
+        words.AUDIO_LEVEL_UNREADABLE,
+        words.AUDIO_LEVEL_NOTICE,
+        words.AUDIO_LEVEL_AAC_NOTICE,
+        words.AUDIO_LEVEL_SHARED,
+        words.AUDIO_LEVEL_HELD,
+        words.AUDIO_LEVEL_REMOVE,
+        words.AUDIO_LEVEL_WRITER,
+    )
+}
+
+
+def _display(value: str) -> str:
+    """Only localize exact built-in notices. Keep any service details intact."""
+    label = _NOTICES.get(value)
+    return label() if label else value
+
+
 def _number(value: object, unit: str, *, signed: bool = False) -> str:
     if isinstance(value, (int, float)):
         value_text = f"{value:+.2f}" if signed else f"{value:.2f}"
+        if viewing_draft():
+            sign = "+" if signed and value_text.startswith("+") else ""
+            value_text = sign + display_number(value, decimals=2)
         return f"{value_text} {unit}"
     return ""
 
 
 def _preview_row(item: _Document) -> _Row:
-    state = _PREVIEW_TEXT.get(item["status"], "Check track")
+    state = _PREVIEW_TEXT.get(item["status"], words.AUDIO_LEVEL_CHECK)()
     target = item.get("target")
     notes = [state]
     if method := _GAIN_METHOD_TEXT.get(str(item.get("gain_method"))):
-        notes.append(method)
+        notes.append(method())
     if target and target != item["source"]:
-        notes.append(f"Output {Path(target).name}")
-    notes.extend(str(text) for text in (item.get("reason"), item.get("warning")) if text)
+        notes.append(words.AUDIO_LEVEL_OUTPUT(name=Path(target).name))
+    notes.extend(_display(str(text)) for text in (item.get("reason"), item.get("warning")) if text)
     return (
         item["source"],
         _number(item.get("track_gain_db"), "dB", signed=True),
@@ -210,15 +237,15 @@ def _preview_row(item: _Document) -> _Row:
 
 
 def _receipt_row(item: _Document) -> _Row:
-    message = item["message"]
+    message = _display(item["message"])
     if method := _GAIN_METHOD_TEXT.get(str(item.get("gain_method"))):
-        message = f"{method} · {message}"
-    return item["scope"], _RECEIPT_TEXT.get(item["state"], "Check leveling"), message
+        message = f"{method()} · {message}"
+    return item["scope"], _RECEIPT_TEXT.get(item["state"], words.AUDIO_LEVEL_CHECK_LEVEL)(), message
 
 
 def _writable(service: ToolService) -> ToolService:
     if not isinstance(service, ToolServerService) and not service.derived_writes_allowed():
-        raise ValueError("The Library writer must be ready to preview or apply audio leveling.")
+        raise ValueError(words.AUDIO_LEVEL_WRITER.text)
     return service
 
 
@@ -244,7 +271,7 @@ class AudioLevelingPage(QWidget):
     ) -> None:
         super().__init__()
         self.setObjectName("audioLevelingPage")
-        self.setAccessibleName("Audio leveling")
+        self.setAccessibleName(words.AUDIO_LEVEL_TITLE())
         self._factory = service_factory
         self._session_factory = session_factory
         self._confirm = confirm
@@ -270,12 +297,12 @@ class AudioLevelingPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 16)
         layout.setSpacing(12)
-        title = QLabel("Audio leveling")
+        title = QLabel(words.AUDIO_LEVEL_TITLE())
         title.setProperty("typeStyle", "heading")
         layout.addWidget(title)
         self.steps = StepIndicator(write_step="Apply")
         layout.addWidget(self.steps)
-        self.status = _label("", "Audio leveling status")
+        self.status = _label("", words.AUDIO_LEVEL_STATUS())
         layout.addWidget(self.status)
         self.pages = QStackedWidget()
         layout.addWidget(self.pages, 1)
@@ -287,18 +314,18 @@ class AudioLevelingPage(QWidget):
         self._build_run_controls(layout)
 
         footer = QHBoxLayout()
-        self.back_button = _button("Back", self._back)
+        self.back_button = _button(words.AUDIO_LEVEL_BACK(), self._back)
         self.back_button.setProperty("kind", "quiet")
-        self.next_button = _button("Choose method", self._next)
+        self.next_button = _button(words.AUDIO_LEVEL_CHOOSE(), self._next)
         self.next_button.setProperty("kind", "primary")
-        self.write_button = _button("Apply leveling…", self._write, writes=True)
+        self.write_button = _button(words.AUDIO_LEVEL_WRITE(), self._write, writes=True)
         footer.addWidget(self.back_button)
         footer.addStretch(1)
         footer.addWidget(self.next_button)
         footer.addWidget(self.write_button)
         footer.addWidget(self.undo_button)
         layout.addLayout(footer)
-        self._show_step(_SCOPE, "Choose tracks, an album, a folder tree or the Library.")
+        self._show_step(_SCOPE, words.AUDIO_LEVEL_CHOOSE_SCOPE())
 
     def _form(self) -> QFormLayout:
         page = QWidget()
@@ -312,31 +339,31 @@ class AudioLevelingPage(QWidget):
     def _build_scope(self) -> None:
         form = self._form()
         self.scope_kind = _combo(
-            "Leveling scope",
+            words.AUDIO_LEVEL_SCOPE_LABEL(),
             (
-                ("Selected tracks", "paths"),
-                ("Album", "album"),
-                ("Folder tree", "folder"),
-                ("Entire Library", "library"),
+                (words.AUDIO_LEVEL_SELECTED_TRACKS(), "paths"),
+                (words.AUDIO_LEVEL_ALBUM(), "album"),
+                (words.AUDIO_LEVEL_TREE(), "folder"),
+                (words.AUDIO_LEVEL_LIBRARY(), "library"),
             ),
         )
-        self.album = _edit("Album title")
-        self.album_artist = _edit("Album artist, optional")
-        self.scope_folder = _edit("Source folder")
+        self.album = _edit(words.AUDIO_LEVEL_ALBUM_TITLE())
+        self.album_artist = _edit(words.AUDIO_LEVEL_ARTIST_OPTIONAL())
+        self.scope_folder = _edit(words.AUDIO_LEVEL_SOURCE())
         self._folder_row = QWidget()
         layout = QHBoxLayout(self._folder_row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self.scope_folder, 1)
-        browse = _button("Browse…", self._browse)
-        browse.setAccessibleName("Browse for the source folder")
+        browse = _button(words.AUDIO_LEVEL_BROWSE(), self._browse)
+        browse.setAccessibleName(words.AUDIO_LEVEL_BROWSE_SOURCE())
         layout.addWidget(browse)
-        self.missing_only = QCheckBox("Only tracks without loudness tags")
-        self.selected_count = _label("", "Selected track count")
-        form.addRow("Scope", self.scope_kind)
+        self.missing_only = QCheckBox(words.AUDIO_LEVEL_MISSING())
+        self.selected_count = _label("", words.AUDIO_LEVEL_SELECTED_COUNT())
+        form.addRow(words.AUDIO_LEVEL_SCOPE(), self.scope_kind)
         form.addRow(self.selected_count)
-        form.addRow("Album title", self.album)
-        form.addRow("Album artist", self.album_artist)
-        form.addRow("Folder", self._folder_row)
+        form.addRow(words.AUDIO_LEVEL_ALBUM_TITLE(), self.album)
+        form.addRow(words.AUDIO_LEVEL_ARTIST(), self.album_artist)
+        form.addRow(words.AUDIO_LEVEL_FOLDER(), self._folder_row)
         form.addRow(self.missing_only)
         self._scope_form = form
         self.scope_kind.currentIndexChanged.connect(self._update_scope)
@@ -344,12 +371,19 @@ class AudioLevelingPage(QWidget):
 
     def _build_method(self) -> None:
         form = self._form()
-        self.method = _combo("Leveling method", _METHODS)
+        self.method = _combo(
+            words.AUDIO_LEVEL_METHOD_LABEL(), tuple((label(), value) for label, value in _METHODS)
+        )
         self.mode = _combo(
-            "Leveling mode", (("Track", "track"), ("Album", "album"), ("Both", "both"))
+            words.AUDIO_LEVEL_MODE_LABEL(),
+            (
+                (words.AUDIO_LEVEL_TRACK(), "track"),
+                (words.AUDIO_LEVEL_ALBUM(), "album"),
+                (words.AUDIO_LEVEL_BOTH(), "both"),
+            ),
         )
         self.target = _combo(
-            "Target loudness",
+            words.AUDIO_LEVEL_TARGET(),
             (
                 ("-18 LUFS (ReplayGain 2.0)", -18),
                 ("-14 LUFS", -14),
@@ -357,14 +391,12 @@ class AudioLevelingPage(QWidget):
                 ("-23 LUFS", -23),
             ),
         )
-        self.method_help = _label("", "Leveling method information")
-        self.allow_lossy_reencode = QCheckBox(
-            "Allow re-encoding lossy files, which can reduce quality"
-        )
-        form.addRow("Method", self.method)
+        self.method_help = _label("", words.AUDIO_LEVEL_METHOD_INFO())
+        self.allow_lossy_reencode = QCheckBox(words.AUDIO_LEVEL_LOSSY())
+        form.addRow(words.AUDIO_LEVEL_METHOD(), self.method)
         form.addRow(self.method_help)
-        form.addRow("Mode", self.mode)
-        form.addRow("Loudness", self.target)
+        form.addRow(words.AUDIO_LEVEL_MODE(), self.mode)
+        form.addRow(words.AUDIO_LEVEL_LOUDNESS(), self.target)
         form.addRow(self.allow_lossy_reencode)
         self._method_form = form
         self.method.currentIndexChanged.connect(self._update_method)
@@ -376,10 +408,8 @@ class AudioLevelingPage(QWidget):
         layout = QVBoxLayout(page)
         layout.addWidget(
             _label(
-                "Measurement reads each track without changing it. Album mode preserves the "
-                "album's dynamics. Peak protection limits true peaks to -1 dBTP. "
-                "Plex sonic analysis is unaffected.",
-                "How audio leveling works",
+                words.AUDIO_LEVEL_EXPLAIN(),
+                words.AUDIO_LEVEL_EXPLAIN_LABEL(),
             )
         )
         layout.addStretch(1)
@@ -389,11 +419,30 @@ class AudioLevelingPage(QWidget):
         page = QWidget()
         layout = QVBoxLayout(page)
         self.preview_table, self._preview_rows = _table(
-            "Audio leveling preview",
-            ("Track", "Track gain", "Album gain", "Applied gain", "Projected true peak", "Status"),
+            words.AUDIO_LEVEL_PREVIEW(),
+            (
+                words.AUDIO_LEVEL_TRACK(),
+                words.AUDIO_GAIN_TRACK_GAIN(),
+                words.AUDIO_GAIN_ALBUM_GAIN(),
+                words.AUDIO_LEVEL_GAIN(),
+                words.AUDIO_LEVEL_PEAK(),
+                words.AUDIO_LEVEL_STATE(),
+            ),
         )
         self.preview_table.setColumnWidth(4, 140)
-        remember_table_layout(self.preview_table, self._session_factory, "audio-leveling-preview")
+        remember_table_layout(
+            self.preview_table,
+            self._session_factory,
+            "audio-leveling-preview",
+            column_ids=(
+                "Track",
+                "Track gain",
+                "Album gain",
+                "Applied gain",
+                "Projected true peak",
+                "Status",
+            ),
+        )
         layout.addWidget(tool_results_with_detail(self.preview_table))
         self.pages.addWidget(page)
 
@@ -401,12 +450,18 @@ class AudioLevelingPage(QWidget):
         page = QWidget()
         layout = QVBoxLayout(page)
         self.receipts, self._receipt_rows = _table(
-            "Audio leveling results", ("Track", "Result", "Details")
+            words.AUDIO_LEVEL_RESULTS(),
+            (words.AUDIO_LEVEL_TRACK(), words.AUDIO_LEVEL_RESULT(), words.AUDIO_LEVEL_DETAILS()),
         )
-        remember_table_layout(self.receipts, self._session_factory, "audio-leveling-receipts")
+        remember_table_layout(
+            self.receipts,
+            self._session_factory,
+            "audio-leveling-receipts",
+            column_ids=("Track", "Result", "Details"),
+        )
         self.receipts.selectionModel().selectionChanged.connect(self._update)
         layout.addWidget(tool_results_with_detail(self.receipts), 1)
-        self.undo_button = _button("Undo selected change…", self._undo, writes=True)
+        self.undo_button = _button(words.AUDIO_LEVEL_UNDO(), self._undo, writes=True)
         self.pages.addWidget(page)
 
     def _build_run_controls(self, parent: QVBoxLayout) -> None:
@@ -414,20 +469,20 @@ class AudioLevelingPage(QWidget):
         layout = QHBoxLayout(self.run_controls)
         layout.setContentsMargins(0, 0, 0, 0)
         self.progress = QProgressBar()
-        self.progress.setAccessibleName("Audio leveling progress")
+        self.progress.setAccessibleName(words.AUDIO_LEVEL_PROGRESS())
         layout.addWidget(self.progress, 1)
-        self.pause_button = _button("Pause", self._pause)
-        self.continue_button = _button("Continue", self._continue)
+        self.pause_button = _button(words.AUDIO_GAIN_PAUSE(), self._pause)
+        self.continue_button = _button(words.AUDIO_GAIN_RESUME(), self._continue)
         # 0.8.61: Cancel (it asks first) instead of Stop; a Pause keeps the work.
-        self.cancel_button = _button("Cancel…", self._cancel)
+        self.cancel_button = _button(words.AUDIO_GAIN_CANCEL(), self._cancel)
         self.cancel_button.setObjectName("audioLevelingCancelButton")
-        self.cancel_button.setAccessibleName("Cancel: Audio leveling")
+        self.cancel_button.setAccessibleName(words.AUDIO_LEVEL_CANCEL_NAME())
         for button in (self.pause_button, self.continue_button, self.cancel_button):
             layout.addWidget(button)
         parent.addWidget(self.run_controls)
         self.job = OperationRunJob(
             "audio_leveling",
-            "Audio leveling",
+            words.AUDIO_LEVEL_TITLE(),
             pause=self.pause_button,
             continue_=self.continue_button,
             cancel=self.cancel_button,
@@ -465,8 +520,7 @@ class AudioLevelingPage(QWidget):
             getattr(settings, "audio_leveling_physical_both", "album_and_tags") == "album_and_tags"
         )
         _choose(self.scope_kind, "paths" if self._selection_count else "folder", "library")
-        noun = "track" if self._selection_count == 1 else "tracks"
-        self.selected_count.setText(f"{self._selection_count:,} {noun} selected in Library.")
+        self.selected_count.setText(words.AUDIO_LEVEL_SELECTED(n=self._selection_count))
         if not self.scope_folder.text() and settings.default_library_location:
             self.scope_folder.setText(settings.default_library_location)
         _choose(self.method, method or getattr(settings, "audio_leveling_method", "tags"), "tags")
@@ -479,14 +533,14 @@ class AudioLevelingPage(QWidget):
         self._update_method()
         self._request = {}
         self._reset_run()
-        self._show_step(_SCOPE, "Choose tracks, an album, a folder tree or the Library.")
+        self._show_step(_SCOPE, words.AUDIO_LEVEL_CHOOSE_SCOPE())
         if paths and audit_on_open and self._selection_count <= MAX_EXPLICIT_SCOPE_TRACKS:
             self._request = {"scope": self._scope()}
             self._count_tracks()
 
     def _browse(self) -> None:
         folder = QFileDialog.getExistingDirectory(
-            self, "Choose a source folder", self.scope_folder.text()
+            self, words.AUDIO_LEVEL_CHOOSE_FOLDER(), self.scope_folder.text()
         )
         if folder:
             self.scope_folder.setText(folder)
@@ -506,21 +560,18 @@ class AudioLevelingPage(QWidget):
         if isinstance(model, QStandardItemModel):
             both = model.item(self.mode.findData("both"))
             both.setEnabled(can_use_both)
-            both.setToolTip("" if can_use_both else "Available for tags only in your settings.")
+            both.setToolTip("" if can_use_both else words.AUDIO_LEVEL_ONLY_TAGS())
         if not can_use_both and self.mode.currentData() == "both":
             _choose(self.mode, "track", "track")
-        text = _METHOD_HELP[method]
+        text = _METHOD_HELP[method]()
         if method != "tags" and self.mode.currentData() == "both":
-            text += " Apply album gain, then measure and write track and album tags."
+            text += words.AUDIO_LEVEL_BOTH_HELP()
         self.method_help.setText(text)
 
     def _scope(self) -> _Document:
         scope = self.scope_kind.currentData()
         if scope == "paths" and self._selection_count > MAX_EXPLICIT_SCOPE_TRACKS:
-            raise ValueError(
-                f"Select up to {MAX_EXPLICIT_SCOPE_TRACKS:,} tracks "
-                "or choose an album or folder tree."
-            )
+            raise ValueError(words.AUDIO_LEVEL_TOO_MANY(n=MAX_EXPLICIT_SCOPE_TRACKS))
         scopes: dict[str, _Document] = {
             "paths": {"paths": self._selected},
             "folder": {"folder": self.scope_folder.text().strip()},
@@ -532,7 +583,7 @@ class AudioLevelingPage(QWidget):
         }
         values = scopes[scope]
         if not values[scope]:
-            raise ValueError("Choose the tracks, album or folder to level.")
+            raise ValueError(words.AUDIO_LEVEL_MISSING_SCOPE())
         return values
 
     def _next(self) -> None:
@@ -545,7 +596,7 @@ class AudioLevelingPage(QWidget):
             except ValueError as error:
                 self.status.setText(str(error))
             else:
-                self._show_step(_METHOD, "Choose how the tracks will be leveled.")
+                self._show_step(_METHOD, words.AUDIO_LEVEL_HOW())
         elif step == _METHOD:
             self._count_tracks()
         elif step == _MEASURE:
@@ -562,7 +613,7 @@ class AudioLevelingPage(QWidget):
         )
         self._reset_run()
         request = dict(self._request)
-        self.status.setText("Counting tracks in the selected scope…")
+        self.status.setText(words.AUDIO_LEVEL_COUNTING())
         self._task(
             "plan",
             lambda service: service.invoke(_PREFIX + "plan", _request_arguments(request)),
@@ -580,18 +631,18 @@ class AudioLevelingPage(QWidget):
             )
         elif state in _RESUMABLE and (self._run.get("controls") or {}).get("resume", True):
             # 0.8.61: Start on a paused measurement asks Continue or Start over.
-            choice = run_start_choice(self, "Measuring loudness", self._run, unit="tracks")
+            choice = run_start_choice(self, words.AUDIO_LEVEL_MEASURING(), self._run, unit="tracks")
             if choice == "continue":
                 self._continue()
             elif choice == "start_over" and isinstance(run_id := self._run.get("run_id"), str):
                 request = dict(self._request)
-                self.status.setText("Starting read-only measurement…")
+                self.status.setText(words.AUDIO_LEVEL_READING())
                 self._task(
                     "run",
                     lambda service: self._cancel_then_submit(service, run_id, request),
                 )
         elif 0 < self._potential <= MAX_LEVELING_TRACKS and state not in _ACTIVE | _RESUMABLE:
-            self.status.setText("Starting read-only measurement…")
+            self.status.setText(words.AUDIO_LEVEL_READING())
             self._submit("measure", dict(self._request))
 
     def _cancel_then_submit(
@@ -613,14 +664,14 @@ class AudioLevelingPage(QWidget):
         if step in {_SCOPE, _APPLY}:
             self.back_requested.emit()
         elif step == _METHOD:
-            self._show_step(_SCOPE, "Choose tracks, an album, a folder tree or the Library.")
+            self._show_step(_SCOPE, words.AUDIO_LEVEL_CHOOSE_SCOPE())
         elif step == _MEASURE:
             self._reset_run()
-            self._show_step(_METHOD, "Choose how the tracks will be leveled.")
+            self._show_step(_METHOD, words.AUDIO_LEVEL_HOW())
         elif step == _PREVIEW:
             self._preview = {}
             self._preview_rows.replace([])
-            self._show_step(_MEASURE, "Measurement finished. Preview the planned changes.")
+            self._show_step(_MEASURE, words.AUDIO_LEVEL_MEASURED())
 
     def _reset_run(self) -> None:
         self._timer.stop()
@@ -644,12 +695,12 @@ class AudioLevelingPage(QWidget):
         if not self._confirm(
             self,
             WriteConfirmationSpec(
-                "Apply previewed audio leveling?",
-                f"Apply the reviewed changes to {ready_count:,} tracks.",
+                words.AUDIO_LEVEL_CONFIRM_TITLE(),
+                words.AUDIO_LEVEL_CONFIRM_COUNT(n=ready_count),
                 rows,
-                ("Keep a verified copy of each original.", "Decode and verify each changed file."),
-                confirm_label="Apply leveling",
-                reversibility="Undo restores the exact original file.",
+                (words.AUDIO_LEVEL_BACKUP(), words.AUDIO_LEVEL_VERIFY()),
+                confirm_label=words.AUDIO_LEVEL_APPLY(),
+                reversibility=words.AUDIO_LEVEL_UNDO_HELP(),
             ),
         ):
             return
@@ -658,7 +709,7 @@ class AudioLevelingPage(QWidget):
         self._reset_run()
         total = preview.get("total")
         self._left_out = max(0, total - ready_count) if isinstance(total, int) else 0
-        self._show_step(_APPLY, "Starting the confirmed leveling run…")
+        self._show_step(_APPLY, words.AUDIO_LEVEL_STARTING())
         self._submit("execute", {"confirmation_id": confirmation})
 
     def _submit(self, operation: str, arguments: dict[str, object]) -> None:
@@ -675,18 +726,21 @@ class AudioLevelingPage(QWidget):
         service, factory = self._service, self._factory
         applying = self.pages.currentIndex() == _APPLY
 
+        catalog = current_catalog()
+
         def work(_progress: Progress) -> tuple[ToolService, _Document, list[_Row]]:
             active = service or factory()
             result = action(active)
             rows: list[_Row] = []
-            if phase == "preview":
-                items = result.get("items", ())
-                rows = [_preview_row(item) for item in items]
-                result = {**result, "confirmation_rows": _confirmation_rows(items)}
-            elif phase == "run" and applying and result.get("status") not in _ACTIVE:
-                rows = [
-                    _receipt_row(item) for item in (result.get("result") or {}).get("items", ())
-                ]
+            with using_catalog(catalog):
+                if phase == "preview":
+                    items = result.get("items", ())
+                    rows = [_preview_row(item) for item in items]
+                    result = {**result, "confirmation_rows": _confirmation_rows(items)}
+                elif phase == "run" and applying and result.get("status") not in _ACTIVE:
+                    rows = [
+                        _receipt_row(item) for item in (result.get("result") or {}).get("items", ())
+                    ]
             return active, result, rows
 
         self._runner.start(phase, work)
@@ -698,21 +752,20 @@ class AudioLevelingPage(QWidget):
         self._service, result, rows = outcome
         if phase == "plan":
             self._potential = result["potential_count"]
-            count = (
-                f"{self._potential:,} of {result['total']:,} tracks are eligible for measurement."
-            )
-            notice = result.get("notice")
+            details = [words.AUDIO_LEVEL_ELIGIBLE(count=self._potential, n=result["total"])]
+            if notice := result.get("notice"):
+                details.append(_display(notice))
             if self._potential > MAX_LEVELING_TRACKS:
-                limit = f"Choose a scope with at most {MAX_LEVELING_TRACKS:,} eligible tracks."
-                notice = f"{notice} {limit}" if notice else limit
-            self._show_step(_MEASURE, f"{count} {notice}" if notice else count)
+                details.append(words.AUDIO_LEVEL_LIMIT(n=MAX_LEVELING_TRACKS))
+            self._show_step(_MEASURE, " ".join(details))
         elif phase == "preview":
             self._preview = result
             self._preview_rows.replace(rows)
             if rows:
                 self.preview_table.selectRow(0)
             self._show_step(
-                _PREVIEW, f"{result['ready_count']:,} ready out of {result['total']:,} tracks."
+                _PREVIEW,
+                words.AUDIO_LEVEL_READY_COUNT(count=result["ready_count"], n=result["total"]),
             )
         elif phase == "undo":
             self.status.setText(result["message"])
@@ -723,7 +776,11 @@ class AudioLevelingPage(QWidget):
                 )
                 self._receipt_rows.replace_row(
                     row,
-                    (self._receipt_rows.text_for_paint(row, 0), "Undone", result["message"]),
+                    (
+                        self._receipt_rows.text_for_paint(row, 0),
+                        words.AUDIO_LEVEL_UNDONE(),
+                        result["message"],
+                    ),
                 )
                 self.wrote.emit()
             self._pending_undo = None
@@ -738,14 +795,11 @@ class AudioLevelingPage(QWidget):
         progress = result.get("progress") or {}
         self.progress.setValue(round(float(progress.get("percent") or 0)))
         text = {
-            "running": "Applying leveling" if applying else "Measuring",
-            "completed": "Leveling finished" if applying else "Measurement finished",
-        }.get(state, _RUN_TEXT.get(state, "Audio leveling"))
+            "running": words.AUDIO_LEVEL_APPLYING() if applying else words.AUDIO_LEVEL_RUNNING(),
+            "completed": words.AUDIO_LEVEL_FINISHED() if applying else words.AUDIO_LEVEL_COMPLETE(),
+        }.get(state, _RUN_TEXT.get(state, words.AUDIO_LEVEL_TITLE)())
         if state == "cancelled" and applying:
-            text = (
-                "Cancelled · nothing more was written; the files already written stay written, "
-                "with their Undo"
-            )
+            text = words.AUDIO_LEVEL_STOPPED()
         # 0.8.61: "X of Y tracks done · N%" and the time left ("Estimating…" at first).
         eta = ""
         if state == "running":
@@ -756,7 +810,7 @@ class AudioLevelingPage(QWidget):
             if not eta and isinstance(seconds, int | float):
                 eta = time_left_text(float(seconds))
         if state in _ACTIVE and isinstance(self._service, ToolServerService):
-            text = f"{SERVER_MODE_LABEL} · {text}"
+            text = f"{words.HOME_RUNNING_SERVER()} · {text}"
         error = (result.get("error") or {}).get("message")
         self.status.setText(error or (f"{text} · {eta}" if eta else text))
         if state in _ACTIVE:
@@ -771,13 +825,14 @@ class AudioLevelingPage(QWidget):
                     left_out = len(rows) - written + self._left_out
                     remaining = max(0, int(output.get("total", len(rows))) - len(rows))
                     self.status.setText(
-                        f"{text} · {written:,} written · {left_out:,} left out"
-                        + (f" · {remaining:,} still to level" if remaining else "")
+                        words.AUDIO_LEVEL_REPORT(state=text, written=written, omitted=left_out)
+                        + (words.AUDIO_LEVEL_REMAINING(n=remaining) if remaining else "")
                     )
             elif state == "completed" and (output := result.get("result")):
                 self.status.setText(
-                    f"{output.get('measured', 0):,} of {output.get('total', 0):,} tracks measured. "
-                    "Preview changes to review their gains."
+                    words.AUDIO_LEVEL_SUMMARY(
+                        measured=output.get("measured", 0), n=output.get("total", 0)
+                    )
                 )
 
     def _show_receipts(self, result: _Document, rows: list[_Row]) -> None:
@@ -795,7 +850,7 @@ class AudioLevelingPage(QWidget):
     def _failed(self, phase: str, error: str) -> None:
         if phase == "undo":
             self._pending_undo = None
-        self.status.setText(error)
+        self.status.setText(_display(error))
         self._update()
 
     def _change_run(self, action: Callable[[ToolService, str], _Document]) -> None:
@@ -813,7 +868,7 @@ class AudioLevelingPage(QWidget):
         """0.8.61: Cancel asks first, then discards the run's progress (written files stay)."""
 
         applying = self.pages.currentIndex() == _APPLY
-        name = "Leveling audio" if applying else "Measuring loudness"
+        name = words.AUDIO_LEVEL_LEVELING() if applying else words.AUDIO_LEVEL_MEASURING()
         if confirm_run_cancel(self, name, self._run, unit="tracks", writes_files=applying):
             self._send_cancel()
 
@@ -840,11 +895,11 @@ class AudioLevelingPage(QWidget):
         confirmed = self._confirm(
             self,
             WriteConfirmationSpec(
-                "Undo this leveling change?",
-                "Restore the selected track from its verified backup.",
+                words.AUDIO_LEVEL_UNDO_TITLE(),
+                words.AUDIO_LEVEL_UNDO_TRACK(),
                 (),
-                ("Check the current file and its backup before restoring.",),
-                confirm_label="Undo leveling",
+                (words.AUDIO_LEVEL_UNDO_GUARD(),),
+                confirm_label=words.AUDIO_LEVEL_UNDO_LEVEL(),
             ),
         )
         if confirmed and not self._closed and not self._runner.busy and self._undo_ids is receipts:
@@ -881,9 +936,15 @@ class AudioLevelingPage(QWidget):
             or (not busy and (screen != _MEASURE or state not in _ACTIVE))
         )
         self.next_button.setVisible(screen in {_SCOPE, _METHOD, _MEASURE})
-        next_text = ("Choose method", "Count tracks", "Measure tracks", "", "")[screen]
+        next_text = (
+            words.AUDIO_LEVEL_CHOOSE(),
+            words.AUDIO_LEVEL_COUNT(),
+            words.AUDIO_LEVEL_MEASURE(),
+            "",
+            "",
+        )[screen]
         if screen == _MEASURE and state == "completed":
-            next_text = "Preview changes"
+            next_text = words.AUDIO_GAIN_PREVIEW()
         self.next_button.setText(next_text)
         self.next_button.setAccessibleName(next_text)
         can_measure = (
@@ -936,15 +997,29 @@ def _confirmation_rows(items: Sequence[_Document]) -> tuple[ChangeRow, ...]:
         source = item["source"]
         target = item.get("target")
         if target and target != source:
-            rows.append(ChangeRow(Path(source).name, "Destination", source, target, tooltip=source))
+            rows.append(
+                ChangeRow(
+                    Path(source).name,
+                    words.AUDIO_LEVEL_DESTINATION(),
+                    source,
+                    target,
+                    tooltip=source,
+                )
+            )
         if warning := item.get("warning"):
             rows.append(
-                ChangeRow(Path(source).name, "Quality warning", None, warning, tooltip=source)
+                ChangeRow(
+                    Path(source).name,
+                    words.AUDIO_LEVEL_QUALITY(),
+                    None,
+                    _display(warning),
+                    tooltip=source,
+                )
             )
         for key, label in (
-            ("track_gain_db", "Track gain"),
-            ("album_gain_db", "Album gain"),
-            ("applied_gain_db", "Applied gain"),
+            ("track_gain_db", words.AUDIO_GAIN_TRACK_GAIN()),
+            ("album_gain_db", words.AUDIO_GAIN_ALBUM_GAIN()),
+            ("applied_gain_db", words.AUDIO_LEVEL_GAIN()),
         ):
             if value := _number(item.get(key), "dB", signed=True):
                 rows.append(

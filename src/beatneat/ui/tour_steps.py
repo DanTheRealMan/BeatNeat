@@ -115,7 +115,7 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "approveProposalButton",
         "Approve what you agree with",
         "Use A to approve, K to keep the file as it is or S to skip. "
-        "Approve saves your choices, and Apply asks before writing.",
+        "Approve saves your choices without changing files.",
     ),
     # 0.8.25 (part W): the proposal's own Why area (it replaced the one-line "Why:").
     TourStep(
@@ -138,23 +138,23 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "reviewBulkBar",
         "Decide several at once",
         "Select two or more proposals and this bar approves, keeps or skips them together. "
-        "Approving still writes nothing; Apply asks first.",
+        "Approving saves your decisions without writing the files.",
         sample="review-bulk-bar",
     ),
     TourStep(
         "review-apply-bar",
         "reviewApplyBar",
         "Amber means this changes files",
-        "The amber bar counts approved files, and Ctrl+Enter opens the confirmation. "
-        "Follow the write beside the bar or in Activity.",
+        "Ctrl+Enter applies approved changes and can write without asking if immediate Apply "
+        "is on. Follow the write here or in Activity.",
         sample="review-apply-bar",
     ),
     TourStep(
         "review-confirmation",
         "reviewConfirmationSample",
-        "One confirmation before any write",
-        "Check any problems and use Show every change to see before and after values in a "
-        "large batch. The amber button confirms the write.",
+        "Check the changes before writing",
+        "Apply asks by default and always asks before removing a field. Choose Show every "
+        "change to compare values.",
         sample="write-confirmation",
     ),
     # 0.8.10: Duplicates compares a group's copies and removes the others.
@@ -177,8 +177,7 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "completion-messages",
         "toastHost",
         "Messages say what happened",
-        "After a change, a message here says what happened and offers Undo. This one is only an "
-        "example.",
+        "Messages say what changed and offer Undo when available. This message is an example.",
         sample_message=True,
     ),
     # 0.8.9 (Activity and Tools): Tools gathers the maintenance tools; Activity replaced
@@ -194,16 +193,16 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "tools-steps",
         "toolRunSteps",
         "Five steps for a change",
-        "Audit the files, review the findings, preview the changes and then Apply, with Undo "
-        "in Activity. For a read-only tool, choose what to check, run it and open its results.",
+        "For tools that write, audit, review the findings, preview and apply. To undo a "
+        "file change, you need its backup.",
         sample="tool-run",
     ),
     TourStep(
         "activity-undo",
         "activityRowSample",
         "Undo from Activity",
-        "Activity shows your latest jobs, including this example. Undo restores verified "
-        "backups, and a stopped Bulk Apply can offer Undo all it wrote.",
+        "By default, Full file backup keeps originals for Undo. A stopped batch can offer Undo "
+        "everything this batch wrote…",
         sample="activity-row",
     ),
     TourStep(

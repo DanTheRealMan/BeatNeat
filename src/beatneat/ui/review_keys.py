@@ -39,6 +39,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.messages import Message
+from beatneat.ui import review_messages as words
+
 
 @dataclass(frozen=True, slots=True)
 class ReviewKey:
@@ -47,10 +50,18 @@ class ReviewKey:
     keys: tuple[str, ...]
     action_id: str
     # Help's line, and the queue hint's short word.
-    action: str
+    action_message: Message
     short: str
     # 0.8.65: the task Help lists it under.
-    group: str = ""
+    group_message: Message
+
+    @property
+    def group(self) -> str:
+        return self.group_message.text
+
+    @property
+    def action(self) -> str:
+        return self.action_message.text
 
     @property
     def sequences(self) -> tuple[str, ...]:
@@ -62,58 +73,57 @@ class ReviewKey:
 
 
 # 0.8.65: the tasks Help groups Review's keys by, in Help's order.
-GROUP_MOVE: Final = "Move through the proposals"
-GROUP_DECIDE: Final = "Decide"
-GROUP_LOOK: Final = "Look closer"
-GROUP_WRITE: Final = "Write the approved changes"
+GROUP_MOVE: Final = words.KEY_MOVE.text
+GROUP_DECIDE: Final = words.KEY_DECIDE.text
+GROUP_LOOK: Final = words.KEY_LOOK.text
+GROUP_WRITE: Final = words.KEY_WRITE.text
 KEY_GROUPS: Final = (GROUP_MOVE, GROUP_DECIDE, GROUP_LOOK, GROUP_WRITE)
 
 REVIEW_KEYS: Final[tuple[ReviewKey, ...]] = (
-    ReviewKey(("J",), "next", "Next proposal", "next", GROUP_MOVE),
-    ReviewKey(("P",), "previous", "Previous proposal", "previous", GROUP_MOVE),
-    ReviewKey(("/",), "search", "Search the proposal list", "search", GROUP_MOVE),
-    ReviewKey(("A",), "approve", "Approve the proposal (writes nothing)", "approve", GROUP_DECIDE),
+    ReviewKey(("J",), "next", words.KEY_NEXT, "next", words.KEY_MOVE),
+    ReviewKey(("P",), "previous", words.KEY_PREVIOUS, "previous", words.KEY_MOVE),
+    ReviewKey(("/",), "search", words.KEY_SEARCH, "search", words.KEY_MOVE),
+    ReviewKey(("A",), "approve", words.KEY_APPROVE, "approve", words.KEY_DECIDE),
     ReviewKey(
         ("K",),
         "keep",
-        "Keep as is: the tags stay and the proposal is set aside (writes nothing). The K key "
-        "setting can make K the previous proposal instead",
+        words.KEY_KEEP,
         "keep",
-        GROUP_DECIDE,
+        words.KEY_DECIDE,
     ),
     ReviewKey(
         ("S",),
         "skip",
-        "Skip: the proposal waits under Skipped; the next one that needs a decision is selected",
+        words.KEY_SKIP,
         "skip",
-        GROUP_DECIDE,
+        words.KEY_DECIDE,
     ),
     ReviewKey(
         ("U",),
         "undo_decision",
-        "Undo the decision: an approval not written yet waits again",
+        words.KEY_UNDO,
         "undo decision",
-        GROUP_DECIDE,
+        words.KEY_DECIDE,
     ),
     ReviewKey(
         ("C",),
         "correct",
-        "Correct the values: approve with your own values",
+        words.KEY_CORRECT,
         "correct",
-        GROUP_DECIDE,
+        words.KEY_DECIDE,
     ),
-    ReviewKey(("E",), "evidence", "Open or close the evidence", "evidence", GROUP_LOOK),
+    ReviewKey(("E",), "evidence", words.KEY_EVIDENCE, "evidence", words.KEY_LOOK),
     ReviewKey(
         ("Ctrl", "Enter"),
         "apply",
-        "Apply the approved changes (opens the confirmation)",
+        words.KEY_APPLY,
         "apply",
-        GROUP_WRITE,
+        words.KEY_WRITE,
     ),
 )
 REVIEW_ACTION_IDS: Final = frozenset(key.action_id for key in REVIEW_KEYS)
 # 0.8.65: shown once, the first time Review opens after the update (``ui-review-keys-hint-v1``).
-KEYS_HINT: Final = "Press ? for keyboard shortcuts"
+KEYS_HINT: Final = words.ACTIVITY_STRIP_KEYS_HINT.text
 
 
 def key_text(action_id: str, k_key: str = "keep") -> str:

@@ -12,6 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Final, Literal, cast
 
+from beatneat.application.known_genres import is_known_genre
 from beatneat.application.metadata_comparison import metadata_values_differ
 from beatneat.application.release_policy import (
     ORIGINAL_ALBUM_VERIFICATION_MARKER,
@@ -24,6 +25,7 @@ from beatneat.application.release_policy import (
 from beatneat.domain.artist_credit import primary_artist_credit
 from beatneat.domain.duration import duration_integrity_tolerance_seconds
 from beatneat.domain.identification import CandidateProposal, CandidateRecord, ReviewQueueItem
+from beatneat.domain.naming_parts import names_a_year, names_without_year, without_leading_year
 from beatneat.domain.upload_labels import without_upload_labels
 
 FilenameAgreement = Literal[
@@ -34,7 +36,8 @@ FilenameAgreement = Literal[
     "title_and_artist_conflict",
 ]
 
-_LEADING_TRACK_NUMBER = re.compile(r"^\s*\d{1,3}(?:[._]\s*|\s+-\s+)")
+# 0.9.2: also "02-07 - ", the disc and the track as BeatNeat writes them.
+_LEADING_TRACK_NUMBER = re.compile(r"^\s*(?:\d{1,2}-\d{1,3}\s+-\s+|\d{1,3}(?:[._]\s*|\s+-\s+))")
 # A file manager's duplicate-copy marker is not part of the song title (0.7.18): this library's
 # "Artist - Title-Copy(1).mp3" and Windows Explorer's "Artist - Title - Copy (2).mp3". A title
 # that merely ends in the word ("Carbon Copy") has neither the hyphen nor the separator form.
@@ -124,16 +127,40 @@ def explicit_filename_identity(
     return None if identity is None else (identity[0], identity[1])
 
 
+def song_in_filename(text: str) -> str:
+    """``text`` of a file name without what a name puts before the song: its track number
+    ("07 - ", "02-07 - ") and the album's year ("1969 - "), in either order."""
+
+    text = _LEADING_TRACK_NUMBER.sub("", text).strip()
+    undated = without_leading_year(text)
+    return text if undated == text else _LEADING_TRACK_NUMBER.sub("", undated).strip()
+
+
+def without_bracketed_genre(title: str) -> str:
+    """``title`` without a genre a naming pattern wrote after it: "Hello [Pop]" is "Hello"."""
+
+    suffix = _BRACKETED_SUFFIX.search(title)
+    if suffix is None or not is_known_genre(suffix.group(1)):
+        return title
+    return title[: suffix.start()].strip() or title
+
+
 @lru_cache(maxsize=16_384)
 def _filename_identity(
-    stem: str, preserve_variant: bool
+    stem: str, preserve_variant: bool, *, year_as_artist: bool = False
 ) -> tuple[str, str, tuple[str, ...]] | None:
+    """The artist, the title and the parts of a file name. A leading year ("1969 - Title") is the
+    album's, written by a naming pattern (0.9.2), except with ``year_as_artist``."""
+
     # Upload label removal can introduce whitespace at a bracket. Otherwise a stem
     # without whitespace or underscores can never contain a spaced identity separator.
     if _POSSIBLE_FILENAME_SPACING.search(stem) is None:
         return None
     raw_stem = _filename_stem(stem).replace("_", " ")
     stem = _LEADING_TRACK_NUMBER.sub("", raw_stem).strip()
+    if not year_as_artist and (undated := without_leading_year(stem)) != stem:
+        raw_stem = undated
+        stem = _LEADING_TRACK_NUMBER.sub("", undated).strip()
     parts = tuple(part.strip() for part in _IDENTITY_SEPARATOR.split(stem))
     if len(parts) == 2 and _BARE_TRACK_NUMBER_PREFIX.match(raw_stem):
         # "15 Summertime Girls - Y&T" and "14 Joey Dee - Peppermint Twist" both occur in
@@ -150,6 +177,8 @@ def _filename_identity(
             title = numbered.group("title").strip()
         elif 1 <= len(parts[-2]) <= 3 and parts[-2].isdecimal() and int(parts[-2]) > 0:
             title = parts[-1]
+        elif len(parts) == 3 and names_a_year(parts[1]):
+            title = parts[2]  # "The Alders - 1969 - Low Tide", as a naming pattern writes it
         else:
             return None
     else:
@@ -232,7 +261,19 @@ def assess_filename_proposal(
 
     raw_stem = path.stem
     identity = _filename_identity(raw_stem, False)
-    if identity is None:
+    if without_leading_year(raw_stem) != raw_stem:
+        # 0.9.2: an act may be named like a year; the proposal then says so too.
+        dated = _filename_identity(raw_stem, False, year_as_artist=True)
+        if (
+            dated is not None
+            and artist_identity_similarity(dated[0], artist) >= FILENAME_IDENTITY_THRESHOLD
+        ):
+            identity = dated
+    if identity is None or (
+        # "Low Tide - 1969" for the song "Low Tide": a naming pattern wrote the year last.
+        names_a_year(identity[1])
+        and identity_similarity(identity[0], title) >= FILENAME_IDENTITY_THRESHOLD
+    ):
         return FilenameProposalAssessment("no_explicit_filename", 0.0, 0.0)
     filename_artist, filename_title, parts = identity
     expected_album = _normalized_identity(album)
@@ -247,11 +288,19 @@ def assess_filename_proposal(
         and parts[1].strip().isdecimal()
         and (
             _normalized_identity(current_album) == expected_album
-            or _normalized_identity(path.parent.name) == expected_album
+            or any(
+                _normalized_identity(name) == expected_album
+                for name in names_without_year(path.parent.name)
+            )
         )
         and _normalized_identity(current_artist) == _normalized_identity(artist)
     )
     title_similarity = identity_similarity(filename_title, title)
+    if title_similarity < FILENAME_IDENTITY_THRESHOLD:
+        # 0.9.2: "Hello [Pop]" for the song "Hello": a naming pattern wrote the genre last.
+        title_similarity = max(
+            title_similarity, identity_similarity(without_bracketed_genre(filename_title), title)
+        )
     if title_similarity < FILENAME_IDENTITY_THRESHOLD:
         # 0.8.x (unreleased): a featured credit in either title names a performer, not
         # another song ("Hush (feat. Ellie Goulding)" against MusicBrainz's "Hush", credited to
@@ -287,6 +336,9 @@ def assess_filename_proposal(
         title_similarity = 1.0
     title_matches = title_similarity >= FILENAME_IDENTITY_THRESHOLD
     artist_matches = artist_similarity >= FILENAME_IDENTITY_THRESHOLD
+    if title_matches and not artist_matches and is_known_genre(filename_artist):
+        # 0.9.2: "Pop - Hello": the genre stands where another name has the artist.
+        return FilenameProposalAssessment("no_explicit_filename", 0.0, 0.0)
     state: FilenameAgreement
     if title_matches and artist_matches:
         state = "agrees"
@@ -924,9 +976,7 @@ def filename_title_hint(path: Path) -> str | None:
     identity = explicit_filename_identity(path, preserve_variant=True)
     if identity is not None:
         return identity[1]
-    stem = _LEADING_TRACK_NUMBER.sub(
-        "", filename_stem_without_copy_marker(path).replace("_", " ")
-    ).strip()
+    stem = song_in_filename(filename_stem_without_copy_marker(path).replace("_", " "))
     if _IDENTITY_SEPARATOR.search(stem):
         return None
     numbered = _NUMBERED_TITLE_COMPONENT.match(stem)
@@ -1115,9 +1165,7 @@ def filename_segments_name_another_act_and_song(
 
     if not title or not artist:
         return False
-    stem = _LEADING_TRACK_NUMBER.sub(
-        "", filename_stem_without_copy_marker(path).replace("_", " ")
-    ).strip()
+    stem = song_in_filename(filename_stem_without_copy_marker(path).replace("_", " "))
     parts = [
         part.strip(" ()[]{}") for part in _IDENTITY_SEPARATOR.split(stem) if part.strip(" ()[]{}")
     ]

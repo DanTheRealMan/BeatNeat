@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
 from beatneat.application import filesystem_safety
+from beatneat.application import recovery_availability as availability
 from beatneat.application.artwork_recovery import (
     ArtworkRollForward,
     CoverIntentEvidence,
@@ -1271,6 +1272,7 @@ def _superseded_later_item(
 
 
 MARKED_RESOLVED_STAGE = "Marked as resolved"
+RESTORED_BATCH_STAGE = "All songs are back"
 WAITING_STAGE = "Waiting"
 # The latest events that close a transaction: each journal's terminal states but
 # RECOVERY_REQUIRED, which needs attention unless a resolution closed it.
@@ -1389,6 +1391,7 @@ def _from_artwork(
     )
 
 
+@availability.recovery_run()
 def _from_bulk(
     event: BulkFileTransactionEvent,
     file_store: FileTransactionEventStore,
@@ -1413,21 +1416,33 @@ def _from_bulk(
     scope = f"{count} selected files" if isinstance(count, int) else "Selected batch"
     if (
         event.transaction_kind == "bulk_file_undo"
-        and event.event_type == "RECOVERY_REQUIRED"
+        and event.event_type in {"RECOVERY_REQUIRED", "COMMITTED", "RECOVERED_COMMITTED"}
         and isinstance(count, int)
     ):
         from beatneat.db.bulk_file_transaction_repository import restored_members
 
         with file_store.session_factory() as session:
             restored = restored_members(session, event)
-        detail = (
-            f"Bulk Undo restored {restored} of {count} songs. "
-            f"{count - restored} still to check. No remaining restore will start automatically."
-        )
+        if restored == count:
+            # Older journals may still refuse the final group entry. The individual
+            # receipts prove the work was done and authorize no further file changes.
+            return RecoveryAttention(
+                category="batch",
+                operation_id=event.operation_id,
+                transaction_kind=event.transaction_kind,
+                event_type=event.event_type,
+                stage=RESTORED_BATCH_STAGE,
+                severity="attention",
+                occurred_at=event.occurred_at,
+                path=scope,
+                detail=f"All songs are back. Bulk Undo restored {count} of {count} songs.",
+            )
     member_ids = event.payload.get("member_operation_ids")
     affected_paths: list[str] = []
+    outstanding: list[str] = []
+    returned: list[str] = []
     if isinstance(member_ids, list):
-        for operation_id in member_ids[:256]:
+        for index, operation_id in enumerate(member_ids[:256]):
             if not isinstance(operation_id, str):
                 continue
             events = file_store.load_transaction(operation_id)
@@ -1438,6 +1453,50 @@ def _from_bulk(
             value = target if isinstance(target, str) and target else source
             if isinstance(value, str) and value:
                 affected_paths.append(value)
+            if event.transaction_kind == "bulk_file_undo":
+                from beatneat.application.bulk_file_recovery import _current_restore, _restores
+                from beatneat.application.bulk_undo_recovery import describe_member
+                from beatneat.application.metadata_mutation import receipt_from_event
+
+                try:
+                    if not isinstance(value, str):
+                        raise availability.RecoveryUnavailable
+                    restore = _restores(event)[index]
+                    _, entries = _current_restore(file_store, restore, operation_id)
+                    done, message = describe_member(
+                        file_store,
+                        receipt_from_event(events[-1], verify_current_files=False),
+                        entries[-1] if entries else None,
+                        stopped=event.event_type == "RECOVERY_REQUIRED",
+                    )
+                except (
+                    OSError,
+                    ValueError,
+                    RuntimeError,
+                    IndexError,
+                    KeyError,
+                    availability.RecoveryUnavailable,
+                ) as error:
+                    if isinstance(value, str) and isinstance(error, OSError):
+                        availability.accessible([Path(value)], again=True)
+                    done = False
+                    message = f'Check access to "{value}" and start BeatNeat again.'
+                (returned if done else outstanding).append(message)
+    # The listener needs the names still to check, even for a 256-song album.
+    descriptions = outstanding or returned
+    if descriptions:
+        prefix = "Bulk Undo is waiting."
+        if event.event_type == "RECOVERY_REQUIRED" and isinstance(count, int):
+            descriptions = outstanding + returned
+            restored = min(restored, len(returned))
+            prefix = (
+                f"Bulk Undo restored {restored} of {count} songs. "
+                f"{count - restored} still to check. No remaining restore will start automatically."
+            )
+        elif returned and outstanding and isinstance(count, int):
+            prefix = f"Bulk Undo restored {len(returned)} of {count} songs."
+        # The first line is also the notice in Needs you. Lead with a song to check.
+        detail = prefix + " " + "\n".join(descriptions)
     return RecoveryAttention(
         category="batch",
         operation_id=event.operation_id,

@@ -170,7 +170,7 @@ The status labels say what is built today; planned functions are never shown as 
 | Unattended processing | Implemented, opt-in | Full Auto writes strong evidence and only the confident fields of moderate evidence, with Pause, Continue, Cancel and Undo per item or per album move; large runs never split an album. Since 0.8.69 it leaves songs that could lose history in Jellyfin or Emby for Review by default. |
 | Intake inbox | Implemented, opt-in | Chosen folders are scanned and researched into Review on a schedule and compared with the copies already in the library. Full Auto on inbox items is a separate setting, off by default. |
 | Naming templates and target preview | Implemented | Keep-current plus six Windows-safe naming presets and a closed-field custom template; Apply needs explicit approval. |
-| Companion files | Implemented transactionally | Lyrics files and back, disc and full-size cover images follow renames, moves, Apply and Full Auto, and go to recovery with a removal. [Full Auto](user-guide/full-auto.md) asks again for new companion destinations and keeps paths that cue sheets need. Local M3U and M3U8 playlist files follow confirmed moves and removals, with Undo (0.8.60). Since 0.8.64 the playlists are checked in the background, so a move or rename checks only the moving songs' folders, and a playlist it missed is offered later to catch up. |
+| Companion files | Implemented transactionally | Lyrics files and back, disc and full-size cover images follow renames, moves, Apply and Full Auto, and go to recovery with a removal. Scans, logs and playlists follow a whole album (0.9.2). [Full Auto](user-guide/full-auto.md) asks again for new companion destinations and keeps paths that cue sheets need. Local M3U and M3U8 playlist files follow confirmed moves and removals, with Undo (0.8.60). Since 0.8.64 the playlists are checked in the background, so a move or rename checks only the moving songs' folders, and a playlist it missed is offered later to catch up. |
 | Decision and transaction history | Implemented; a stopped Bulk Apply keeps its written files (0.8.65) | Immutable Review snapshots plus append-only journals; Activity shows what each write replaced. Interrupted changes can be checked and resolved from the notice (0.8.61). Since 0.8.65 a stopped Bulk Apply keeps the files already written and names the blocked file and the reason, and Activity can undo everything the batch wrote. Since 0.8.67 Home names a change stopped by a disconnected drive or a busy file and offers **Try again now**, and Activity can undo a group of Review changes or one song. Since 0.8.69 Activity can compare an earlier failed conversion, companion change or removal with the files you have now. |
 | Home and Tools | Implemented | Home's cards put what needs you first (0.8.59); Tools opens on a ranked Library check-up with an optional weekly deep check-up. Back and Forward work on every screen (0.8.61). 0.8.62 makes Home's header more compact and adds a Needs you control to each page's title bar. Help lists the settings related to each page with their current values, and the guide is published as a website with search (0.9.0). |
 | Scripting and AI automation | Implemented | CLI, authenticated loopback HTTP API and MCP server over the same services (549 operations in 0.8.64, 558 in 0.8.65, 574 in 0.8.67, 578 in 0.8.68 and 581 since 0.8.69), with preview and confirmation IDs for every write. A read-only window runs its writes on the automation server that holds the writer lease. Since 0.8.67 connected AI apps can look and prepare changes, and letting them apply changes is a separate choice, off for new libraries. Free-form action scripting is not provided. |
@@ -674,10 +674,10 @@ as of 19 December 2026. The comparison above keeps its dates and scores. What sh
   finds long silence, and pieces of the previous or next song on radio recordings. Each cut is
   confirmed, has Undo and never encodes an MP3 again.
 
-**In work for 0.9.2, not released**
+**Shipped in 0.9.2**
 
-- **File and folder names:** the year and more parts than 0.9.1's five, with one folder per album. The
-  album's other files, such as cue sheets and scans, move along.
+- **File and folder names:** the year and more parts than 0.9.1's five, with one folder per album.
+- **An album's other files:** scans, logs, cue sheets and playlists move along with the album.
 
 **Planned, in this order**
 

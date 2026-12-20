@@ -27,13 +27,17 @@ import functools
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Final, Self
+from typing import TYPE_CHECKING, Final, Self
 
+from beatneat.application.backup_policy import requires_review_backup
 from beatneat.application.recovery_capacity import (
     release_recovery_reservation,
     reserve_recovery_space,
     split_recovery_reservation,
 )
+
+if TYPE_CHECKING:
+    from beatneat.application.mutation_plan import MutationManifest
 
 TAG: Final = "tag"
 CONVERSION: Final = "conversion"
@@ -205,10 +209,24 @@ class ApplyReservation:
             else:
                 self._held = [entry for entry in self._held if entry[0] != part]
 
-    def after_write_succeeded(self, *, retained: bool) -> None:
+    def after_write_succeeded(
+        self, *, retained: bool, manifests: tuple[MutationManifest, ...] = ()
+    ) -> None:
         """The write committed: its backups stay counted only while they stay (``retained``);
         the conversions' originals stay; no conversion was put back."""
 
+        if not retained and manifests:
+            temporary = [m for m in manifests if not requires_review_backup(m)]
+            if len(temporary) < len(manifests):
+                # A mixed batch keeps the room for exactly the originals it retains.
+                # Unsized reservations stay conservatively counted until the next walk.
+                if temporary:
+                    self.release_share(
+                        TAG,
+                        sum(m.backup_count for m in temporary),
+                        sum(m.backup_bytes for m in temporary),
+                    )
+                retained = True
         if retained:
             self.keep(TAG)
         else:

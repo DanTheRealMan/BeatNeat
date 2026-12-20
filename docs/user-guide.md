@@ -376,11 +376,11 @@ The plain prompts cover the same choices:
    | Choice | What it installs | Recommended |
    |---|---|---|
    | Desktop app | The BeatNeat window (Qt) | Yes |
-   | Command line and automation server | `beatneat` commands, the HTTP API and the MCP server | Yes |
+   | Command line and, separately, Use BeatNeat with AI apps, scripts or the browser Review. | The first option gives you `beatneat` commands. The second enables the background server for automation. | Yes for the command line, no for the server |
    | Put `beatneat` on your PATH | Your user PATH (Windows) or a small launcher in `~/.local/bin` | Yes |
    | Start Menu shortcuts | **BeatNeat** and **BeatNeat setup** in a Start Menu folder (an applications-menu entry on Linux) | Yes |
    | Desktop shortcut | A BeatNeat icon | Yes |
-   | Start the automation server when you sign in | A per-user sign-in entry (the Startup folder, `~/.config/autostart`, a launch agent on macOS); never a system service | No |
+   | Start the server when I sign in (if you chose the server) | A per-user sign-in entry (the Startup folder, `~/.config/autostart`, a launch agent on macOS); never a system service | No |
 
 5. **Optional add-ons.** Choose Tempo and key analysis (`audio-analysis`), Speech recognition
    (`speech`), or Mood analysis (`mood`). Setup lists each download and disk size,
@@ -396,7 +396,7 @@ The plain prompts cover the same choices:
    the saved download. Setup verifies every model's full size and SHA-256 before installing it.
    **Mood Review** and **CLAP model folder override** stay with this computer.
 6. **AI apps.** Tick the ones to connect, then choose whether they may apply changes or only look
-   and prepare them. Nothing is ticked at first.
+   and prepare them. Only apps that are already connected are ticked at first.
 7. **External programs.** For Chromaprint `fpcalc` 1.6.2 or newer (fingerprints and
    identification) and ffmpeg
    with ffprobe (audio-quality analysis, lossless repairs and conversions, APE playback, the
@@ -405,9 +405,10 @@ The plain prompts cover the same choices:
    the program's real path in BeatNeat's settings, never a winget `Links` shortcut (starting
    programs through such links slowly leaks Windows kernel memory), and remembers which programs it
    installed itself.
-8. **Your library and accounts.** Your music folders; the recovery folder, where BeatNeat keeps
-   every original it changes or removes so it can be undone (put it on the same drive as your
-   music: a move there is then instant and needs no extra space); whether online lookups are
+8. **Your music library and Online services and accounts.** Your music folders; the recovery
+   folder, where BeatNeat keeps removed songs and, with **Full file backup** (the default),
+   the originals of the files it changes, so that both can be undone (put it on the same
+   drive as your music: a move there is then instant and needs no extra space); whether online lookups are
    allowed; a MusicBrainz mirror address (advanced, see [Providers](providers.md)); a Plex server;
    and optional keys. **Find on this network** sends one local discovery query when chosen.
    Enter personal keys in the app's Settings. If entering a credential in the plain prompts, it
@@ -421,11 +422,12 @@ The plain prompts cover the same choices:
      the bytes received, the percentage and the time left, for example "Mood models: 307.3 MiB
      of 614.6 MiB (50 %), about 2 min left". The pinned files and their checks are unchanged:
      nothing is used until every file has its exact size and SHA-256.
-   - **Pause** and **Stop and put back** wait for the download to finish, the next safe point.
-     Ctrl+C ends the download at once (and any program setup is waiting for), removes the
-     unfinished download and rolls the operation back. No partial file is left.
-   - A stopped operation is rolled back as a whole; run it again and the Mood models are
-     downloaded from the start. An earlier version's verified copy is reused when there is one.
+   - **Pause download** and **Stop and put back** wait for a download checkpoint. Ctrl+C
+     ends the download at once. Stopping rolls back setup and removes the temporary
+     installation copy. Saved download data is kept separately.
+   - Run setup again with Mood selected to continue or discard a saved download. If the source
+     cannot confirm the saved part, setup starts the download again. An earlier version's
+     verified copy is reused when there is one.
 
    | Check | What it proves |
    |---|---|
@@ -452,7 +454,7 @@ The plain prompts cover the same choices:
 only offers an older version, interactive setup recommends a verified archive when available. Review
 the archive choice before confirming setup. Package manager only uses the manager or a copy already
 on the computer. Link only lets you use an existing copy or open the official download page, and
-keeps tool updates off. Manage and About show the saved route. Ollama, Plex, Claude Code and the
+keeps tool updates off. Manage BeatNeat and About BeatNeat show the saved route. Ollama, Plex, Claude Code and the
 MusicBrainz mirror have their own setup links.
 
 Setup leaves an unusable existing copy in place. If an optional package cannot be installed and
@@ -477,7 +479,7 @@ The `--archive-program ffmpeg` or `--archive-program fpcalc` install option sele
 archive. The answers file equivalents are `program_route` and `"tools": {"ffmpeg": "archive"}`.
 Check the distributor and size in Programs before selecting an archive in a script.
 
-**Switching from the Windows packaged app.** In **Settings > Updates and diagnostics > Diagnostics and maintenance**, choose **Add or remove add-ons** to open this guide. Close that copy of BeatNeat and stop its
+**Switching from the Windows packaged app.** In **Settings > Updates and diagnostics > Diagnostics and maintenance**, choose **Add or remove add-ons…** to open this guide. Close that copy of BeatNeat and stop its
 automation server, then run the guided installer above as the same Windows user. Setup uses
 the existing per-user settings, library folders and database, backs up the database before
 opening it with the new version, and installs the guided app in its own program folder.
@@ -507,7 +509,7 @@ BeatNeat command finish. If setup cannot check which programs are running, it st
   the database backup is put back, and the report says what was restored. `--update-tools` also
   updates the programs the installer installed. The add-on step keeps the current selection
   until you change it.
-- **Add or remove add-ons** opens the same step from **Settings > Updates and diagnostics > Diagnostics and maintenance**,
+- **Add or remove add-ons…** opens the same step from **Settings > Updates and diagnostics > Diagnostics and maintenance**,
   the setup menu, or `beatneat-setup modify`. Setup installs the selected packages into
   a separate environment with `uv sync --frozen`. It reports progress and estimated time
   left. A failed download names the add-on and keeps your previous environment. The installer
@@ -580,7 +582,7 @@ flowchart LR
 [First-run setup](user-guide/the-desktop-app.md#first-run-setup) opens once startup checks
 finish and the window can save settings. It helps you choose music folders, find `fpcalc`
 and set up identification. You can skip Plex and the Assistant. To return, choose
-**Help > Set up BeatNeat**.
+**Help > More > Set up BeatNeat**.
 
 1. Choose **Add folder** and select a small music folder. On the next page choose
    **Get Chromaprint** if `fpcalc` is missing, or **Choose fpcalc…** to use your copy.
@@ -592,9 +594,11 @@ and set up identification. You can skip Plex and the Assistant. To return, choos
    researches the selection and finds artwork, without writing any file.
 5. **Review**: compare each proposal with the current values and its evidence, then approve the
    ones you agree with. Approving records a decision; it writes nothing.
-6. Review the files and backup choice before you confirm **Apply**. Keep **Full file
-   backup** for Undo in [Activity](user-guide/activity-undo-and-recovery.md#activity).
-   **Database history only** records the change and gives up file Undo.
+6. Check the files and backup choice before **Apply**. By default, BeatNeat asks before it
+   writes. Keep **Full file backup · Recommended** for Undo in
+   [Activity](user-guide/activity-undo-and-recovery.md#activity). **Database history only
+   (no file Undo after commit)** normally releases the backup. Some changes, such as
+   removing a field, always keep it.
 
 > [!TIP]
 > Try BeatNeat on a backed-up copy of your library first. Enable **Full Auto Process** (see
@@ -619,9 +623,8 @@ uv run beatneat launch-uat --root $UatRoot
   services the desktop uses. The provider evidence is deterministic and offline.
 - The evidence marker records the exact original path, size, nanosecond modification time,
   SHA-256, identification run and candidate.
-- Seeding creates no Review approval, execution snapshot or transaction event. Open Review, approve
-  the proposal, select the intended artwork, and confirm Apply or the artwork replacement through
-  the normal controls.
+- Seeding creates no Review approval, execution snapshot or transaction event. In Review,
+  choose the cover, approve the proposal and choose Apply. Confirm if asked.
 - Run `launch-uat` again to test restart recovery and restart-safe Undo.
 
 > [!CAUTION]
@@ -635,7 +638,8 @@ See [Known limitations](project-status/known-limitations.md) for details and the
 
 - **Interrupted changes.** Reconnect the drive or close the program using the file.
   Choose [Try again now](user-guide/activity-undo-and-recovery.md#when-a-drive-is-unavailable)
-  on Home. An interrupted removal, conversion or companion file waits for a restart.
+  on Home. An interrupted removal, restore, conversion or companion file waits for a
+  restart.
 
 - **Formats.** Native formats include AIFF, MP3, M4A/audio MP4, FLAC, Ogg Vorbis, Ogg Opus, Monkey's
   Audio, MP2, WMA, WAV, WavPack, Musepack, DSF, DSDIFF, and Matroska and WebM audio.
@@ -659,9 +663,10 @@ See [Known limitations](project-status/known-limitations.md) for details and the
   the explicit **Fingerprint** action for selected files.
 - **Tests.** Deterministic tests use offline provider doubles; release acceptance testing separately
   exercises the approved live Cover Art Archive and Apple endpoints.
-- **Apply and Undo stay Review-driven.** Bulk Apply writes a previewed batch of 2-256 approved
-  files. If the batch stops, its completed writes stay in place when they each have an Undo.
-  Activity names the problem file, and the files the batch never started keep their approvals.
+- **Apply and Undo stay Review-driven.** Bulk Apply writes 2 to 256 approved files. If it
+  stops, Activity names the problem file and shows which writes stayed in place. Undo needs
+  the backups. A shared playlist can require the batch to put all the files back. Files it
+  never started keep their approvals.
 - **Duplicate removal** is explicitly confirmed and recoverable only (the Recycle Bin or a verified
   recovery copy). **Auto-deduplicate** is bounded to 100 groups and 256 moves per plan.
 - **Network destinations.** Host, path and resolved-address classification fails closed. Validated

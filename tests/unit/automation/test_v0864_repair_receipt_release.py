@@ -264,10 +264,12 @@ def test_native_open_retired_original_remains_owed(
     source = seeded.source_path
     release = receipts.release_moved_aside
 
-    def release_with_read_handle(path: Path, operation_id: str, digest: str) -> bool:
+    def release_with_read_handle(
+        path: Path, operation_id: str, digest: str, **options: Any
+    ) -> bool:
         retired = trim.retired_trim_folder(path, operation_id) / "original"
         with retired.open("rb"):
-            return release(path, operation_id, digest)
+            return release(path, operation_id, digest, **options)
 
     with closing(service):
         original = _truncate_seeded(service, seeded)

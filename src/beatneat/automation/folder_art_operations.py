@@ -41,12 +41,14 @@ from beatneat.application.folder_art import (
     QuarantineOperation,
 )
 from beatneat.application.intake_inbox import is_manual_lane, saved_intake_folders
+from beatneat.application.interrupted_restores import finish_waiting_restore_of
 from beatneat.application.library_boundaries import available_mutation_roots
 from beatneat.application.plex_integration import PlexClient, PlexIntegrationError
 from beatneat.application.recovery_reservation import (
     BatchReservation,
     owns_batch_reservation,
 )
+from beatneat.application.restored_file import restore_notice
 from beatneat.audio.id3_writer import EmbeddedArtwork
 from beatneat.audio.media import read_media_embedded_front_cover
 from beatneat.automation.serialization import document
@@ -656,6 +658,12 @@ class FolderArtOperations:
         if len(operation_id) != 32 or any(char not in "0123456789abcdef" for char in operation_id):
             raise ValueError("A folder-art operation ID is 32 lowercase hexadecimal characters.")
         journal = FolderArtJournal(self._service.session_factory)
+        for operation in journal.operations(operation_id):
+            earlier = finish_waiting_restore_of(
+                self._service.session_factory, operation.operation_id
+            )
+            if earlier.get("outcome") == "waiting":
+                raise ValueError(f"An earlier restore still waits. {earlier['detail']}")
         operations = journal.operations(operation_id)
         if not operations:
             raise ValueError("Unknown completed folder-art quarantine operation.")
@@ -713,17 +721,23 @@ class FolderArtOperations:
         journal.restore_started(restore_id=restore_id, parent=operation)
         restored: list[str] = []
         blocked: list[dict[str, str]] = []
+        notices: list[str] = []
         for receipt in receipts:
             try:
-                FolderArtQuarantine.restore(receipt)
+                result = FolderArtQuarantine.restore(receipt, operation_id=restore_id)
             except (FolderArtError, OSError) as exc:
                 blocked.append(
                     {"path": str(receipt.get("path")), "message": str(exc) or type(exc).__name__}
                 )
             else:
                 restored.append(str(receipt.get("path")))
+                notices.extend(restore_notice(result).values())
         journal.restore_finished(
-            restore_id=restore_id, parent=operation, restored=restored, blocked=blocked
+            restore_id=restore_id,
+            parent=operation,
+            restored=restored,
+            blocked=blocked,
+            notices=notices,
         )
         return {
             "restore_operation_id": restore_id,
@@ -733,6 +747,7 @@ class FolderArtOperations:
             "restored_count": len(restored),
             "blocked": blocked,
             "blocked_count": len(blocked),
+            **({"notices": notices} if notices else {}),
         }
 
     # -- Plex follow-through -------------------------------------------------------------------

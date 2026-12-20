@@ -712,11 +712,13 @@ described with the duplicate copies' batches.
 
 ## Playing a track and Plex links
 
-`library.play` plays a library file for a listen (the built-in player or the Windows registered
-player) and returns links that open the track in Plex. It changes nothing.
+[`library.play`](../automation/playback-and-track-links.md#libraryplay) plays a library file
+in the built-in player or the Windows registered player. `plex.track.links` returns links
+that open a track in Plex. Neither operation changes the library.
 
 | Rule | Behavior | Governed by |
 |---|---|---|
+| After Rename | The track ID stays with the song. An existing path plays the file there today. A missing old path can report the verified current path. Following a rename plays only an unambiguous song and refuses a name reused by a different song. | `track_id`, `path`, `follow_renames` (default `false`) |
 | What plays | A current regular supported audio file inside the saved library roots (the saved scan roots plus the Plex Windows root, the boundary writes use); relative paths, `..`, symbolic links and files reached through a linked folder are refused. A Plex rating key is resolved through the Windows-to-Plex mapping, preferring the inventory's spelling | saved roots, `plex_windows_root`, `plex_server_root` |
 | Built-in player | One track at a time per process (a new track stops the current one); a preview of 1-600 s starts about one third in unless `start_seconds` is given. MP3, M4A/MP4, FLAC, Ogg Vorbis, WMA and MP2 play natively; APE is decoded by ffmpeg into a temporary WAV under the application's temporary folder (at most 15 minutes without a preview), deleted when the track ends | `ffmpeg_executable` |
 | Registered player | `player=default_app` hands the validated file to the Windows registered player; the built-in player stops first | — |

@@ -40,15 +40,24 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as msg
+from beatneat.ui.documentation_rendering import FlowLayout
+from beatneat.ui.genres_extras import display_mood, display_tempo_band
 from beatneat.ui.genres_time_charts import GenreChart, Pick, TableModel, Target
 from beatneat.ui.genres_time_models import (
+    CAMELOT,
     LANE_DIMENSIONS,
+    OTHER_LABEL,
+    UNKNOWN_LANE,
     ArtistChoice,
     BandAlbum,
     BandEvolution,
+    BandLane,
     BandLayout,
     BandSong,
     band_layout,
+    lane_value,
 )
 from beatneat.ui.genres_time_style import GEOMETRY, FamilyColours, faded, fill_patterned
 
@@ -63,6 +72,58 @@ TITLE_SPACING: Final = 112.0
 MAX_ALBUMS_SHOWN: Final = 40
 MAX_SONG_DOTS: Final = 1500
 MIN_COVER: Final = 40.0
+
+_GROUPS: Final = {
+    "genre": msg.GTIME_GENRE,
+    "family": msg.GTIME_FAMILY,
+    "style": msg.GTIME_STYLE,
+    "mood": msg.GBOARDS_MOOD,
+    "tempo": msg.GTIME_TEMPO,
+    "key": msg.GTIME_KEY,
+}
+
+
+def _pitch(name: str) -> str:
+    """Localize the mode, keeping the pitch and any accidental intact."""
+    pitch, _, mode = name.rpartition(" ")
+    if pitch and mode.lower() in {"major", "minor"}:
+        return (msg.GMOOD_MAJOR if mode.lower() == "major" else msg.GMOOD_MINOR)(pitch=pitch)
+    return name
+
+
+def _lane_name(band: BandEvolution, dimension: str, lane: BandLane) -> str:
+    """Render a grouping without ever turning an artist's own genre into a label."""
+    if not viewing_draft():
+        return lane.label
+    if (
+        lane.value == "unknown"
+        and lane.label == "Unknown"
+        and dimension in {"key", "tempo", "mood"}
+    ):
+        return msg.ANALYTICS_LABEL_UNKNOWN()
+    if lane.value == UNKNOWN_LANE and not any(
+        band.songs[i].group == UNKNOWN_LANE or getattr(band.songs[i], dimension, "") == UNKNOWN_LANE
+        for i in lane.songs
+    ):
+        return msg.GBOARDS_UNKNOWN()
+    if lane.value == OTHER_LABEL and all(
+        lane_value(band.songs[i], dimension, band.grouping) != OTHER_LABEL for i in lane.songs
+    ):
+        return msg.GTIME_OTHER()
+    if dimension == "tempo":
+        return display_tempo_band(lane.value, lane.label)
+    if dimension == "mood":
+        return display_mood(lane.label)
+    if dimension == "key":
+        if (
+            band.grouping != "key"
+            and lane.value.isdecimal()
+            and 1 <= int(lane.value) <= len(CAMELOT)
+        ):
+            minor, major = CAMELOT[int(lane.value) - 1]
+            return f"{lane.value} · {_pitch(minor)} / {_pitch(major)}"
+        return _pitch(lane.label)
+    return lane.label
 
 
 class CoverProvider(QObject):
@@ -149,7 +210,7 @@ def songs_drill(songs: Sequence[BandSong], label: str) -> dict[str, object] | No
 class BandChart(GenreChart):
     """One artist's covers, genre ribbons and song lanes over the years."""
 
-    title = "Band evolution"
+    title = msg.GBOARDS_BAND.text
     # Covers, ribbons, lanes and songs kept as a picture; a hover draws its mark over it.
     cache_idle_picture = True
 
@@ -157,7 +218,10 @@ class BandChart(GenreChart):
         super().__init__(parent)
         self._covers: CoverProvider = covers or NoCovers(self)
         self._covers.ready.connect(self._cover_ready)
+        self.title = msg.GBOARDS_BAND()
         self._figure: BandFigure | None = None
+        self._lane_names: tuple[str, ...] = ()
+        self._stack_header = False
         self._plot_left = 0.0
         self._plot_right = 0.0
         self._cover_size = GEOMETRY.cover
@@ -187,6 +251,14 @@ class BandChart(GenreChart):
 
     def set_figure(self, figure: BandFigure | None) -> None:
         self._figure = figure
+        self._lane_names = (
+            tuple(
+                _lane_name(figure.band, figure.layout.dimension, lane)
+                for lane in figure.layout.lanes
+            )
+            if figure
+            else ()
+        )
         self._figure_changed()
 
     @property
@@ -199,8 +271,8 @@ class BandChart(GenreChart):
     def empty_text(self) -> str:
         figure = self._figure
         if figure is None:
-            return "Choose an artist to see how its genres changed over the years."
-        return figure.band.note or f"No tracks by {figure.band.artist.name} for these filters."
+            return msg.GBOARDS_CHOOSE()
+        return figure.band.note or msg.GBOARDS_FILTERED(artist=figure.band.artist.name)
 
     # -- geometry ---------------------------------------------------------------------------------
     def _lane_height(self, rows: int) -> float:
@@ -221,7 +293,7 @@ class BandChart(GenreChart):
         covers = rows * (self._cover_size + line * TITLE_LINES)
         lanes = sum(self._lane_height(lane.rows) for lane in figure.layout.lanes)
         return round(
-            line * 1.8 + covers + GEOMETRY.ribbon_height * self._scale() + 16 + lanes + line * 2
+            self._header + covers + GEOMETRY.ribbon_height * self._scale() + 16 + lanes + line * 2
         )
 
     def x_of(self, year: float) -> float:
@@ -246,11 +318,15 @@ class BandChart(GenreChart):
         metrics = self._metrics()
         line = metrics.height()
         widest_lane = max(
-            (metrics.horizontalAdvance(lane.label) for lane in layout.lanes), default=60.0
+            (metrics.horizontalAdvance(name) for name in self._lane_names), default=60.0
         )
         self._plot_left = min(self.width() * 0.3, widest_lane + 34)
-        self._plot_right = self.width() - 12
-        self._header = line * 1.8
+        self._plot_right = self.width() - max(12, metrics.horizontalAdvance("0000") / 2 + 4)
+        self._stack_header = (
+            QFontMetricsF(self._small_font()).horizontalAdvance(self._totals(band)) + 12
+            > self.width() * 0.45
+        )
+        self._header = line * (2.9 if self._stack_header else 1.8)
         self._dot = max(6.0, GEOMETRY.dot * 2 * self._scale())
         # Covers: the largest size that, staggered on up to three rows, does not overlap.
         albums = [(index, album) for index, album in enumerate(band.albums) if album.year]
@@ -327,6 +403,9 @@ class BandChart(GenreChart):
                         mark_drill(mark, label) or songs_drill(songs, label),
                         marks=() if mark is None else (mark,),
                         track_ids=tuple(song.track_id for song in songs),
+                        display_label=msg.GBOARDS_ON(genre=mix_lane.label, album=album.title)
+                        if viewing_draft()
+                        else "",
                     )
                 )
                 self._targets.append(
@@ -359,6 +438,9 @@ class BandChart(GenreChart):
                     mark_drill(lane_mark, label) or songs_drill(lane_songs, label),
                     marks=() if lane_mark is None else (lane_mark,),
                     track_ids=tuple(song.track_id for song in lane_songs),
+                    display_label=f"{self._lane_names[lane_index]} · {band.artist.name}"
+                    if viewing_draft()
+                    else "",
                 )
             )
             self._targets.append(
@@ -420,6 +502,7 @@ class BandChart(GenreChart):
                 len(found),
                 songs_drill([band.songs[i] for i in found], label),
                 track_ids=tuple(band.songs[i].track_id for i in found),
+                display_label=f"{self._lane_names[lane_index]}, {year}" if viewing_draft() else "",
             )
             self._blocks[len(self._targets)] = (found[0], len(found))
             self._targets.append(
@@ -448,20 +531,20 @@ class BandChart(GenreChart):
 
     def _title_room(self) -> None:
         """Each cover's title width: as wide as its neighbours in the same row allow (up to
-        ``MAX_TITLE_WIDTH``); a row too crowded shows the year only (the hover shows all)."""
+        ``MAX_TITLE_WIDTH``); a crowded row shows only a year that fits. Hover shows both."""
 
         self._title_widths = {}
-        rows: dict[int, list[tuple[float, int, float]]] = {}
+        rows: dict[int, list[tuple[float, int]]] = {}
         for (row, rect), target in zip(self._cover_rects, self._targets, strict=False):
-            rows.setdefault(row, []).append((rect.center().x(), target.column, rect.width()))
+            rows.setdefault(row, []).append((rect.center().x(), target.column))
         cap = MAX_TITLE_WIDTH * self._scale()
         for items in rows.values():
             items.sort()
-            for position, (x, column, cover) in enumerate(items):
+            for position, (x, column) in enumerate(items):
                 left = x - items[position - 1][0] if position else cap * 2
                 right = items[position + 1][0] - x if position + 1 < len(items) else cap * 2
                 self._title_widths[column] = max(
-                    0.0, min(cap, min(left, right) - 8, max(cover, cap))
+                    0.0, min(cap, min(left, right) - 8, 2 * x, 2 * (self.width() - x))
                 )
 
     @staticmethod
@@ -519,6 +602,19 @@ class BandChart(GenreChart):
             for index, lane in enumerate(figure.layout.mix_lanes)
         }
 
+    @staticmethod
+    def _totals(band: BandEvolution) -> str:
+        years = [album.year for album in band.albums if album.year]
+        span = f" · {min(years)}-{max(years)}" if years else ""
+        albums = msg.GTIME_N_ALBUMS(n=len(band.albums))
+        return f"{albums} · {msg.GBOARDS_SONGS(n=len(band.songs))}{span}"
+
+    def _caption_tooltip(self, position: QPointF) -> str:
+        if self._figure and position.y() < self._header:
+            band = self._figure.band
+            return f"{band.artist.name} · {self._totals(band)}"
+        return ""
+
     def _paint(self, painter: QPainter, tokens: dict[str, str]) -> None:
         figure = self._figure
         if figure is None:
@@ -534,21 +630,29 @@ class BandChart(GenreChart):
         title_font.setPointSizeF(self.font().pointSizeF() * 1.25)
         painter.setFont(title_font)
         painter.setPen(QColor(tokens["text"]))
+        width = float(self.width()) - 4
+        title = QRectF(0, 0, width if self._stack_header else width * 0.55, line * 1.8)
         painter.drawText(
-            QRectF(0, 0, self.width() * 0.55, self._header),
+            title,
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
             QFontMetricsF(title_font).elidedText(
-                band.artist.name, Qt.TextElideMode.ElideRight, self.width() * 0.55
+                band.artist.name, Qt.TextElideMode.ElideRight, title.width() - 2
             ),
         )
         painter.setFont(self._small_font())
         painter.setPen(QColor(tokens["muted"]))
-        years = [album.year for album in band.albums if album.year]
-        span = f" · {min(years)}-{max(years)}" if years else ""
+        box = (
+            QRectF(0, title.bottom(), width, line)
+            if self._stack_header
+            else QRectF(title.right() + 4, 0, width - title.right() - 4, self._header)
+        )
+        align = Qt.AlignmentFlag.AlignLeft if self._stack_header else Qt.AlignmentFlag.AlignRight
         painter.drawText(
-            QRectF(0, 0, self.width() - 4, self._header),
-            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-            f"{len(band.albums):,} albums · {len(band.songs):,} songs{span}",
+            box,
+            int(align | Qt.AlignmentFlag.AlignVCenter),
+            QFontMetricsF(painter.font()).elidedText(
+                self._totals(band), Qt.TextElideMode.ElideRight, box.width() - 2
+            ),
         )
         painter.setFont(self.font())
         # Year gridlines through the whole figure.
@@ -571,8 +675,7 @@ class BandChart(GenreChart):
                 else []
             )
             top = rect.bottom() + 3
-            # Inside the chart: a title at an edge moves in rather than being cut.
-            title_left = min(max(0.0, rect.center().x() - width / 2), self.width() - width)
+            title_left = rect.center().x() - width / 2
             painter.setPen(QColor(tokens["text2"]))
             for text in lines:
                 painter.drawText(
@@ -582,11 +685,14 @@ class BandChart(GenreChart):
                 )
                 top += small_metrics.height()
             painter.setPen(QColor(tokens["muted"]))
-            painter.drawText(
-                QRectF(title_left, top, width, small_metrics.height()),
-                int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop),
-                str(album.year or ""),
-            )
+            year = str(album.year or "")
+            # A fragment of a year is misleading. The album tooltip always has the date.
+            if small_metrics.horizontalAdvance(year) <= width:
+                painter.drawText(
+                    QRectF(title_left, top, width, small_metrics.height()),
+                    int(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop),
+                    year,
+                )
             painter.setFont(self.font())
             if self._is_selected(target):
                 self._paint_selected(painter, tokens, rect)
@@ -659,7 +765,9 @@ class BandChart(GenreChart):
             painter.drawText(
                 QRectF(20, rect.top(), self._plot_left - 28, rect.height()),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                metrics.elidedText(lane.label, Qt.TextElideMode.ElideRight, self._plot_left - 28),
+                metrics.elidedText(
+                    self._lane_names[lane_index], Qt.TextElideMode.ElideRight, self._plot_left - 28
+                ),
             )
         radius = self._dot / 2 - 0.75
         for index, target in enumerate(self._targets):
@@ -741,6 +849,7 @@ class BandChart(GenreChart):
         small = QFontMetricsF(painter.font())
         year = layout.first_year - layout.first_year % step
         bottom = self._axis_y
+        right = 0.0
         while year <= layout.last_year:
             if year >= layout.first_year:
                 x = self.x_of(year)
@@ -749,11 +858,10 @@ class BandChart(GenreChart):
                 painter.setPen(QColor(tokens["muted"]))
                 text = str(year)
                 width = small.horizontalAdvance(text)
-                painter.drawText(
-                    QRectF(x - width / 2 - 2, bottom + 4, width + 4, small.height()),
-                    int(Qt.AlignmentFlag.AlignCenter),
-                    text,
-                )
+                label = QRectF(x - width / 2 - 2, bottom + 4, width + 4, small.height())
+                if label.left() >= right and label.right() <= self.width():
+                    painter.drawText(label, int(Qt.AlignmentFlag.AlignCenter), text)
+                    right = label.right() + 4
             year += step
         painter.setFont(self.font())
 
@@ -805,31 +913,40 @@ class BandChart(GenreChart):
         if target.row == 0:
             album = band.albums[target.column]
             lines.append(f"<b>{html.escape(album.title)}</b>")
-            lines.append(html.escape(f"{album.year or 'Year not known'} · {album.tracks:,} tracks"))
+            album_year = str(album.year or msg.GBOARDS_UNDATED())
+            lines.append(html.escape(f"{album_year} · {msg.GTIME_N_TRACKS(n=album.tracks)}"))
             mix = layout.mixes[target.column]
             parts = sorted(
                 ((count, layout.mix_lanes[i].label) for i, count in enumerate(mix.counts) if count),
                 reverse=True,
             )
-            lines.extend(html.escape(f"{count:,} {label}") for count, label in parts[:5])
+            lines.extend(
+                html.escape(f"{display_number(count)} {label}") for count, label in parts[:5]
+            )
         elif target.row == 1:
             album_index, lane_index = divmod(target.column, 100)
             album = band.albums[album_index]
             mix_lane = layout.mix_lanes[lane_index]
             count = layout.mixes[album_index].counts[lane_index]
             total = sum(layout.mixes[album_index].counts) or 1
-            lines.append(f"<b>{count:,} of {total:,} songs · {round(count / total * 100)}%</b>")
-            lines.append(html.escape(f"{mix_lane.label} on {album.title} ({album.year})"))
+            portion = msg.GBOARDS_PORTION(
+                count=count, songs=msg.GBOARDS_SONGS(n=total), share=str(round(count / total * 100))
+            )
+            lines.append(f"<b>{html.escape(portion)}</b>")
+            label = msg.GBOARDS_ON(genre=mix_lane.label, album=album.title)
+            lines.append(html.escape(f"{label} ({album.year})"))
             later = self._next_count(album_index, lane_index)
             if later is not None:
                 lines.append(html.escape(later))
         elif target.column < 0:
             lane = layout.lanes[target.row - 2]
             years = [year for i in lane.songs if (year := band.songs[i].year) is not None]
-            lines.append(f"<b>{len(lane.songs):,} songs</b>")
-            lines.append(html.escape(lane.label))
+            lines.append(f"<b>{msg.GBOARDS_SONGS(n=len(lane.songs))}</b>")
+            lines.append(html.escape(self._lane_names[target.row - 2]))
             if years:
-                lines.append(html.escape(f"From {min(years)} to {max(years)}"))
+                lines.append(
+                    html.escape(msg.GBOARDS_RANGE(first=str(min(years)), last=str(max(years))))
+                )
         else:
             song = band.songs[target.column]
             home = next((item for item in band.albums if item.key == song.album_key), None)
@@ -837,15 +954,18 @@ class BandChart(GenreChart):
             if home is not None:
                 lines.append(html.escape(f"{home.title} ({home.year})"))
             details = [
-                ("Genre", song.genre),
-                ("Style", song.style),
-                ("Mood", song.mood),
-                ("Tempo", f"{song.bpm:.0f} BPM" if song.bpm else ""),
-                ("Key", song.key),
+                (msg.GTIME_GENRE(), song.genre),
+                (msg.GTIME_STYLE(), song.style),
+                (msg.GBOARDS_MOOD(), display_mood(song.mood)),
+                (
+                    msg.GTIME_TEMPO(),
+                    f"{display_number(song.bpm, decimals=0)} BPM" if song.bpm else "",
+                ),
+                (msg.GTIME_KEY(), _pitch(song.key) if viewing_draft() else song.key),
             ]
             lines.extend(html.escape(f"{name}: {value}") for name, value in details if value)
         if target.pick is not None and target.pick.key in self._selected:
-            lines.append(html.escape(f"Selected ({len(self._selected):,} in all)"))
+            lines.append(html.escape(msg.GTIME_SELECTED(count=len(self._selected))))
         lines.extend(html.escape(text) for text in self._actions_text(target.pick))
         return "<br>".join(lines)
 
@@ -862,7 +982,7 @@ class BandChart(GenreChart):
         following = ordered[position + 1]
         count = figure.layout.mixes[following].counts[lane_index]
         album = figure.band.albums[following]
-        return f"Next album, {album.title}: {count:,} songs"
+        return msg.GBOARDS_NEXT(album=album.title, songs=msg.GBOARDS_SONGS(n=count))
 
     def legend_entries(self) -> list[tuple[str, QColor, bool]]:
         figure = self._figure
@@ -879,12 +999,19 @@ class BandChart(GenreChart):
         if figure is None or figure.band.empty:
             return self.empty_text()
         band, layout = figure.band, figure.layout
-        parts = [f"{band.artist.name}: {len(band.albums):,} albums, {len(band.songs):,} songs."]
+        albums = msg.GTIME_N_ALBUMS(n=len(band.albums))
+        parts = [f"{band.artist.name}: {albums}, {msg.GBOARDS_SONGS(n=len(band.songs))}."]
         for album, mix in list(zip(band.albums, layout.mixes, strict=True))[:12]:
             if not any(mix.counts):
                 continue
             main = max(range(len(mix.counts)), key=lambda i: mix.counts[i])
-            parts.append(f"{album.title} ({album.year}): mostly {layout.mix_lanes[main].label}.")
+            parts.append(
+                msg.GBOARDS_MOSTLY(
+                    album=album.title,
+                    year=str(album.year or msg.GBOARDS_UNDATED()),
+                    genre=layout.mix_lanes[main].label,
+                )
+            )
         return " ".join(parts)
 
     def table_model(self) -> TableModel:
@@ -903,8 +1030,8 @@ class BandChart(GenreChart):
                 (
                     (album.title, album.title.casefold()),
                     (str(album.year or ""), float(album.year or 0)),
-                    *((f"{count:,}", float(count)) for count in mix.counts),
-                    (f"{album.tracks:,}", float(album.tracks)),
+                    *((display_number(count), float(count)) for count in mix.counts),
+                    (display_number(album.tracks), float(album.tracks)),
                 )
             )
             picks.append((pick, pick, *(None for _count in mix.counts), pick))
@@ -927,39 +1054,51 @@ class BandEvolutionView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
-        controls = QHBoxLayout()
-        controls.setSpacing(8)
         self._artists: dict[str, ArtistChoice] = {}
-        self.search = self._search_box("Find an artist", "genresBandArtist")
-        controls.addWidget(self.search, 2)
-        self.compare = self._search_box("Compare with another artist", "genresBandCompare")
-        controls.addWidget(self.compare, 2)
-        self.clear_compare = QPushButton("Show one")
+        self.search = self._search_box(msg.GBOARDS_SEARCH(), "genresBandArtist")
+        self.compare = self._search_box(msg.GBOARDS_COMPARE(), "genresBandCompare")
+        self.clear_compare = QPushButton(msg.GBOARDS_ONE())
         self.clear_compare.setObjectName("genresBandShowOne")
         self.clear_compare.setProperty("kind", "quiet")
-        self.clear_compare.setToolTip("Show only the first artist.")
+        self.clear_compare.setToolTip(msg.GBOARDS_FIRST())
         self.clear_compare.clicked.connect(self._show_one)
         self.clear_compare.hide()
-        controls.addWidget(self.clear_compare)
-        label = QLabel("Group songs by")
+        label = QLabel(msg.GBOARDS_GROUP())
         label.setObjectName("genresTimeControlLabel")
-        controls.addWidget(label)
         self.grouping = QComboBox()
         self.grouping.setObjectName("genresBandGrouping")
-        self.grouping.setAccessibleName("Group songs by")
-        for value, text in LANE_DIMENSIONS:
-            self.grouping.addItem(text, value)
+        self.grouping.setAccessibleName(msg.GBOARDS_GROUP())
+        for value, _source in LANE_DIMENSIONS:
+            self.grouping.addItem(_GROUPS[value](), value)
         self.grouping.currentIndexChanged.connect(
             lambda _index: self.grouping_changed.emit(str(self.grouping.currentData()))
         )
-        controls.addWidget(self.grouping)
-        layout.addLayout(controls)
+        if viewing_draft():
+            # Allow a second row without separating the group label from its choices.
+            group = QWidget()
+            pair = QHBoxLayout(group)
+            pair.setContentsMargins(0, 0, 0, 0)
+            pair.addWidget(label)
+            pair.addWidget(self.grouping)
+            flow = FlowLayout(fit_width=True, center_rows=True)
+            for widget in (self.search, self.compare, self.clear_compare, group):
+                flow.addWidget(widget)
+            layout.addLayout(flow)
+        else:
+            controls = QHBoxLayout()
+            controls.setSpacing(8)
+            controls.addWidget(self.search, 2)
+            controls.addWidget(self.compare, 2)
+            controls.addWidget(self.clear_compare)
+            controls.addWidget(label)
+            controls.addWidget(self.grouping)
+            layout.addLayout(controls)
         charts = QHBoxLayout()
         charts.setSpacing(int(GEOMETRY.panel_gap))
         self.charts = (BandChart(covers), BandChart(covers))
-        self.charts[0].setAccessibleName("Band evolution")
-        self.charts[1].setAccessibleName("Band evolution, second artist")
+        self.charts[1].title = msg.GBOARDS_SECOND()
         for chart in self.charts:
+            chart.setAccessibleName(chart.title)
             charts.addWidget(chart, 1, Qt.AlignmentFlag.AlignTop)
         self.charts[1].hide()
         layout.addLayout(charts)
@@ -982,6 +1121,7 @@ class BandEvolutionView(QWidget):
         box = QLineEdit()
         box.setObjectName(name)
         box.setPlaceholderText(placeholder)
+        box.setToolTip(placeholder)
         box.setAccessibleName(placeholder)
         box.setClearButtonEnabled(True)
         completer = QCompleter([], box)

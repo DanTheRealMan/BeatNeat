@@ -287,7 +287,7 @@ def test_a_table_that_was_emptied_shows_its_rows_when_they_come_back(
     events = journal.parts["artwork"]
     for shown, text in (
         ((), "No artwork transactions recorded"),
-        (events, "Latest 1 artwork transaction events"),
+        (events, "Latest 1 artwork transaction event"),
     ):
         journal.parts["artwork"] = shown
         window.history_controller.reload_all_history()
@@ -339,3 +339,55 @@ def test_the_undo_button_of_renames_follows_although_the_rows_stay(
 
     assert built == {}
     assert button.isEnabled()
+
+
+def test_one_event_and_multiple_recovery_notices(window: MainWindow, journal: _Journal) -> None:
+    history = window.history_controller
+    assert [
+        status.text()
+        for status in (
+            history.artwork_transaction_status,
+            history.file_transaction_status,
+            history.filename_transaction_status,
+            history.bulk_file_transaction_status,
+        )
+    ] == [
+        "Latest 1 artwork transaction event",
+        "Latest 1 managed tag/path transaction event",
+        "Latest 1 filename transaction event",
+        "Latest 1 Bulk Apply/Undo transaction event",
+    ]
+    events = tuple(
+        replace(journal.parts["files"][0], sequence=n, event_type="RECOVERY_REQUIRED")
+        for n in (1, 2)
+    )
+    history._render_file_transaction_history(events)
+    assert history.file_transaction_status.text().endswith(" · 2 require attention")
+
+
+def test_one_blocked_reconciliation_and_one_item_needing_review(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from beatneat.application.recovery_attention import (
+        RecoveryAttentionService,
+        RecoveryReconciliationItem,
+        RecoveryReconciliationResult,
+    )
+
+    result = RecoveryReconciliationResult(
+        (
+            RecoveryReconciliationItem("a", "file", "blocked", "example"),
+            RecoveryReconciliationItem("b", "file", "review_required", "example"),
+        )
+    )
+    monkeypatch.setattr(
+        RecoveryAttentionService, "reconcile_inventory", lambda *_args, **_kwargs: result
+    )
+    warnings = []
+    monkeypatch.setattr(
+        window, "_show_operation_warning", lambda _title, text: warnings.append(text)
+    )
+    window.history_controller._reconcile_recovery_attention(("a", "b"))
+    assert warnings == [
+        "Reconciled 0 items; 1 remains blocked; 1 requires Review. No media write was attempted."
+    ]

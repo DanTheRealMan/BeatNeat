@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterable
 from pathlib import Path
@@ -47,6 +48,7 @@ from beatneat.application.playlist_file_updates import (
     require_playlist_roots,
 )
 from beatneat.application.plex_nfo_planning import NfoFileSnapshot
+from beatneat.audio.media import inspect_media
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
 from beatneat.db.filename_rename_repository import FilenameRenameEvent, FilenameRenameEventStore
@@ -124,16 +126,22 @@ def commit_filename_playlists(
     checkpoint: FilenameRenameEvent,
     store: FilenameRenameEventStore,
     factory: SessionFactory,
+    *,
+    preflight: list[dict[str, object]] | None = None,
 ) -> None:
     """Commit the parent receipt and its inventory projection in one database transaction."""
+    from beatneat.application.filename_recovery import incoming_snapshot
+
     undo = checkpoint.transaction_kind == "filename_undo"
     if store.playlist_checkpoint(checkpoint.operation_id, "READY") != _destination_evidence(
         plan, undo=undo
     ):
         raise FilenameRenameError("A filename destination changed before its receipt was recorded.")
+    if preflight is None:
+        preflight = store.recovery_evidence(checkpoint.operation_id).get(-1, [])
     with factory.begin() as session:
         inventory = InventoryRepository(session)
-        for member in plan.members:
+        for index, member in enumerate(plan.members):
             source, target = member.source.path, member.target_path
             if undo:
                 source, target = target, source
@@ -143,6 +151,8 @@ def commit_filename_playlists(
                 target_path=target,
                 size_bytes=current.st_size,
                 modified_time_ns=current.st_mtime_ns,
+                previous=incoming_snapshot(preflight, index, member.source),
+                inspect_changed=inspect_media,
             )
         store.append_in_session(
             session,
@@ -308,11 +318,51 @@ def _destination_evidence(plan: FilenameRenamePlan, *, undo: bool) -> dict[str, 
     return {"destinations": destinations}
 
 
+def longest_checkpoint(plan: FilenameRenamePlan) -> int:
+    """How long the longest checkpoint of this Rename and of its Undo can get. The numbers that a
+    drive gives its files are counted with the most digits they can have."""
+
+    def most(path: Path, size: int, digest: str) -> dict[str, object]:
+        identity = PathIdentity(path, size, 2**63 - 1, digest)
+        return NfoFileSnapshot(identity, 2**64 - 1, 2**128 - 1).document()
+
+    if not plan.playlist_edits:
+        return 0
+    operation_id = "0" * 32
+    files = []
+    for edit in plan.playlist_edits:
+        size = max(edit.original.identity.size_bytes, edit.updated_size)
+        places = (
+            ("before", edit.path),
+            ("staged", playlist_stage(edit, operation_id, "next")),
+            ("rollback", playlist_stage(edit, operation_id, "prior")),
+        )
+        files.append({name: most(path, size, edit.updated_sha256) for name, path in places})
+    documents: list[dict[str, object]] = [{"operation_id": operation_id, "files": files}]
+    documents.extend(
+        {
+            "destinations": [
+                most(
+                    move.source.path if undo else move.target_path,
+                    move.source.size_bytes,
+                    move.source.sha256_hex,
+                )
+                for move in plan.moves
+            ]
+        }
+        for undo in (False, True)
+    )
+    return max(
+        len(json.dumps(document, ensure_ascii=False, separators=(",", ":")))
+        for document in documents
+    )
+
+
 def _capture_destination(path: Path, expected: PathIdentity) -> NfoFileSnapshot:
     descriptor = _open_stable_source_handle(path)
     try:
         identity = _path_identity_from_open_handle(path, descriptor, PathIdentity)
-        opened = os.fstat(descriptor)
+        opened = descriptor.info
         if (identity.size_bytes, identity.sha256_hex) != (
             expected.size_bytes,
             expected.sha256_hex,

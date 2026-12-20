@@ -1,7 +1,7 @@
 """Settings > Backups and recovery: Free recovery space… (0.8.x unreleased, part H).
 
-The recovery folder keeps a backup of every change BeatNeat writes, so the change can be
-undone. This dialog removes the backups of older changes, one page at a time (oldest first, at
+Full file backup keeps the originals in the recovery folder for Undo.
+This dialog removes the backups of older changes, one page at a time (oldest first, at
 most ``MAX_PLAN_OPERATIONS`` changes; ``application/backup_retention.py``):
 
 * **Scope**, chosen on every run (never saved, never automatic): "Only backups Undo no longer
@@ -78,9 +78,9 @@ UNDO_NOTE: Final = (
     "longer be undone."
 )
 INTRO: Final = (
-    "BeatNeat keeps a backup of every change it writes, so the change can be undone. Remove "
-    "the backups of older changes to give the recovery folder room. Library files are never "
-    "touched, and nothing is removed until you confirm the preview."
+    "Full file backup (the default) keeps the originals for Undo. Remove older backups to "
+    "free space in the recovery folder. Library files are never touched, and nothing is "
+    "removed until you confirm the preview."
 )
 NETWORK_NOTE: Final = (
     "On a network share the Windows Recycle Bin cannot take them, so they are removed from the "

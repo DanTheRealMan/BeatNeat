@@ -41,6 +41,7 @@ render dimmed while it reloads. ``timings`` records each view's read, apply and 
 from __future__ import annotations
 
 import csv
+import html
 import itertools
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -103,6 +104,14 @@ from beatneat.domain.analytics import MAX_FACETS, AnalyticsFilters
 from beatneat.domain.genre_fingerprints import FingerprintPin
 from beatneat.domain.genre_marks import GenreMark, YearSpan, figure_mark
 from beatneat.domain.mood_map import MoodAcross, MoodAxis, MoodBox
+from beatneat.messages import (
+    current_catalog,
+    display_number,
+    load_catalog,
+    using_catalog,
+    viewing_draft,
+)
+from beatneat.ui import review_messages as msg
 from beatneat.ui.charts import LoadingVeil
 from beatneat.ui.documentation_rendering import FlowLayout
 from beatneat.ui.genre_key_wheel import KeyWheelChart
@@ -119,8 +128,12 @@ from beatneat.ui.genres_extras import (
     OwnedPlayedView,
     PlayedByYearFigure,
 )
-from beatneat.ui.genres_fingerprints import PINNED_ALBUM, FingerprintsChart, FingerprintsView
-from beatneat.ui.genres_mood_map import family_picks, selection_pick
+from beatneat.ui.genres_fingerprints import (
+    PINNED_ALBUM,
+    FingerprintsChart,
+    FingerprintsView,
+)
+from beatneat.ui.genres_mood_map import family_picks, map_note, selection_pick
 from beatneat.ui.genres_mood_view import MoodTempoView
 from beatneat.ui.genres_music_search import MusicChoices
 from beatneat.ui.genres_names_board import NamesBoard
@@ -155,6 +168,7 @@ from beatneat.ui.genres_time_models import (
     GenreSeries,
     GenreTimeline,
     YearCounts,
+    program_names,
 )
 from beatneat.ui.genres_time_source import GenresTimeSource, TimelineQuery
 from beatneat.ui.genres_time_style import (
@@ -172,16 +186,15 @@ from beatneat.ui.table_widgets import (
     PersistentTableBehavior,
     fit_table_contents,
     remember_table_layout,
+    table_column_ids,
 )
+from beatneat.ui.widget_paint import widget_painter
 
 type Drill = dict[str, Any]
 
 SECTION_TAB: Final = "genre_explorer"
 SECTION_TITLE: Final = "Genre explorer"
-SECTION_DESCRIPTION: Final = (
-    "How the Library's genres changed over the years, how its genre names become families, and "
-    "how an artist's genres changed album by album."
-)
+SECTION_DESCRIPTION: Final = msg.ANALYTICS_EXPLORER_DESCRIPTION.text
 # The GUI thread's budget for one step (the application's rule): apply and first paint.
 GUI_STEP_BUDGET: Final = 0.050
 # The view groups, in the design's order; a group shows once it has a view.
@@ -217,14 +230,44 @@ SELECTION_PANEL_WIDTH: Final = 316
 TOP_STYLES: Final = 5
 # The figures kept for views and choices seen (a year range makes many; the oldest go first).
 FIGURE_CACHE: Final = 32
-# A year range applies to these choices' words in the reasons below.
-CHOICE_NAMES: Final = {
-    "measure": "Count",
-    "basis": "Year",
-    "level": "Families or Styles",
-    "years": "the year range",
-    "played": "Played in",
+_GROUP_NAMES: Final = {
+    "time": msg.GTIME_OVER,
+    "flow": msg.GTIME_FLOW,
+    "tree": msg.GTIME_TREE,
+    "network": msg.GTIME_NETWORK,
+    "artists": msg.GTIME_ARTISTS,
+    "mood": msg.GTIME_MOOD_GROUP,
+    "played": msg.GTIME_PLAYED_GROUP,
 }
+_CHOICE_NAMES: Final = {
+    "measure": msg.GTIME_COUNT,
+    "basis": msg.GTIME_YEAR,
+    "level": msg.GTIME_CHOICE_LEVEL,
+    "years": msg.GTIME_CHOICE_RANGE,
+    "played": msg.GTIME_PLAYED,
+}
+CHOICE_NAMES: Final = {key: label.text for key, label in _CHOICE_NAMES.items()}
+_OPTIONS: Final = {
+    "tracks": msg.GTIME_TRACKS,
+    "albums": msg.GTIME_ALBUMS,
+    "artists": msg.GTIME_ARTISTS,
+    "plays": msg.GTIME_PLAYS,
+    "original": msg.GTIME_ORIGINAL,
+    "release": msg.GTIME_RELEASE,
+    "added": msg.GTIME_ADDED,
+    "played": msg.GTIME_PLAYED,
+    "families": msg.GTIME_FAMILIES,
+    "subgenres": msg.GTIME_STYLES,
+}
+
+
+def _group_title(group: str, fallback: str) -> str:
+    label = _GROUP_NAMES.get(group)
+    return label() if label else fallback
+
+
+def _options(items: Sequence[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
+    return tuple((key, _OPTIONS[key]()) for key, _ in items)
 
 
 # ---- the shared selection -----------------------------------------------------------------------
@@ -336,7 +379,13 @@ def combine_drills(drills: Sequence[Drill], label: str) -> Drill | None:
         return None
     if len(drills) == 1:
         return {**drills[0], "label": label}
-    return {"kind": "library", "facet": facets[0], "facets": facets, "label": label, "level": level}
+    return {
+        "kind": "library",
+        "facet": facets[0],
+        "facets": facets,
+        "label": label,
+        "level": level,
+    }
 
 
 # ---- the legend ---------------------------------------------------------------------------------
@@ -351,12 +400,17 @@ class GenreLegend(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_entries(
-        self, entries: Sequence[tuple[str, QColor, bool]], patterns: dict[str, str] | None = None
+        self,
+        entries: Sequence[tuple[str, QColor, bool]],
+        patterns: dict[str, str] | None = None,
     ) -> None:
         self._patterns = dict(patterns or {})
         self._entries = list(entries)
         self.setVisible(len(self._entries) >= 2)
-        self.setAccessibleName("Legend: " + ", ".join(label for label, _c, _l in self._entries))
+        self.setAccessibleName(
+            msg.GTIME_LEGEND(labels=", ".join(label for label, _c, _l in self._entries))
+        )
+        self.setToolTip("<br>".join(html.escape(label) for label, _, _ in self._entries))
         self.setFixedHeight(self.heightForWidth(max(200, self.width())))
         self.update()
 
@@ -368,7 +422,7 @@ class GenreLegend(QWidget):
         rows: list[list[tuple[str, QColor, bool, float]]] = [[]]
         x = 0.0
         for label, colour, line in self._entries:
-            item = 18 + metrics.horizontalAdvance(label) + 16
+            item = min(width, 18 + metrics.horizontalAdvance(label) + 16)
             if rows[-1] and x + item > width:
                 rows.append([])
                 x = 0.0
@@ -393,36 +447,42 @@ class GenreLegend(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         tokens = tokens_of(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        line_height = QFontMetricsF(self.font()).height() + 6
-        for row_index, row in enumerate(self._rows(self.width())):
-            x = 0.0
-            y = row_index * line_height
-            middle = y + line_height / 2
-            for label, colour, line, width in row:
-                if line:
-                    style = (
-                        Qt.PenStyle.DashLine
-                        if self._patterns.get(label) == "dashed"
-                        else Qt.PenStyle.SolidLine
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            metrics = QFontMetricsF(self.font())
+            line_height = metrics.height() + 6
+            for row_index, row in enumerate(self._rows(self.width())):
+                x = 0.0
+                y = row_index * line_height
+                middle = y + line_height / 2
+                for label, colour, line, width in row:
+                    if line:
+                        style = (
+                            Qt.PenStyle.DashLine
+                            if self._patterns.get(label) == "dashed"
+                            else Qt.PenStyle.SolidLine
+                        )
+                        painter.setPen(QPen(colour, 2, style, Qt.PenCapStyle.RoundCap))
+                        painter.drawLine(QPointF(x + 1, middle), QPointF(x + 13, middle))
+                    else:
+                        path = QPainterPath()
+                        path.addRoundedRect(QRectF(x + 1, middle - 6, 13, 12), 2, 2)
+                        fill_patterned(
+                            painter,
+                            path,
+                            colour,
+                            self._patterns.get(label, ""),
+                            theme_of(self),
+                        )
+                    painter.setPen(QColor(tokens["text2"]))
+                    painter.drawText(
+                        QRectF(x + 18, y, width - 18, line_height),
+                        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                        metrics.elidedText(
+                            label, Qt.TextElideMode.ElideRight, max(0.0, width - 18)
+                        ),
                     )
-                    painter.setPen(QPen(colour, 2, style, Qt.PenCapStyle.RoundCap))
-                    painter.drawLine(QPointF(x + 1, middle), QPointF(x + 13, middle))
-                else:
-                    path = QPainterPath()
-                    path.addRoundedRect(QRectF(x + 1, middle - 6, 13, 12), 2, 2)
-                    fill_patterned(
-                        painter, path, colour, self._patterns.get(label, ""), theme_of(self)
-                    )
-                painter.setPen(QColor(tokens["text2"]))
-                painter.drawText(
-                    QRectF(x + 18, y, width - 18, line_height),
-                    int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                    label,
-                )
-                x += width
-        painter.end()
+                    x += width
 
 
 # ---- the table view -----------------------------------------------------------------------------
@@ -436,13 +496,90 @@ TABLE_SIZE_ROWS: Final = 64
 TABLE_SHOWN_ROWS: Final = 16
 
 
+_HEADINGS: Final = {
+    name.text: name
+    for name in (
+        msg.GTIME_PERIOD,
+        msg.GTIME_ALL_GENRES,
+        msg.GTIME_RANK,
+        msg.GTIME_GENRE,
+        msg.GTIME_FAMILY,
+        msg.GTIME_LEVEL,
+        msg.GTIME_ARTIST,
+        msg.GTIME_ALBUM,
+        msg.GTIME_GENRES,
+        msg.GTIME_SPOKES,
+        msg.GTIME_OTHER_NONE,
+        msg.GTIME_LIKENESS,
+        msg.GTIME_NAME,
+        msg.GTIME_WHAT,
+        msg.GTIME_NAMES_HEADING,
+        msg.GTIME_STYLE,
+        msg.GTIME_TRACK_SHARE,
+        msg.GTIME_PLAY_SHARE,
+        msg.GTIME_MINUS,
+        msg.GTIME_PLAYED_ONCE,
+        msg.GTIME_RELEASE_HEADING,
+        msg.GTIME_WEIGHTED_OWNED,
+        msg.GTIME_WEIGHTED_PLAYED,
+        msg.GTIME_PLAY_PERIOD,
+        msg.GTIME_BPM,
+        msg.GTIME_KEY,
+        msg.GTIME_WHEEL_NUMBER,
+        msg.GTIME_SLOW_BAND,
+        msg.GTIME_MODERATE_BAND,
+        msg.GTIME_FAST_BAND,
+        msg.GTIME_VERY_FAST_BAND,
+        msg.GTIME_BRIGHTNESS_HEADING,
+        msg.GTIME_INTENSITY_HEADING,
+        msg.GTIME_YEAR,
+        msg.GTIME_TRACKS,
+        msg.GTIME_ALBUMS,
+        msg.GTIME_ARTISTS,
+        msg.GTIME_PLAYS,
+        msg.GTIME_FAMILIES,
+        msg.GTIME_STYLES,
+        msg.GTIME_ENERGY,
+    )
+}
+
+
+def _heading(view: str, model: TableModel, index: int) -> str:
+    """Translate schema columns only. Artist lanes, genre names and play sources are data."""
+    headings = model.headings
+    source = headings[index]
+    if not viewing_draft():
+        return source
+    last = len(headings) - 1
+    if view in {"stream", "decades", "lifecycle", "families"}:
+        structural = index in (0, last)
+    elif view == "band":
+        structural = index in (0, 1, last)
+    elif view == "played":
+        # The year table follows Year and Plays with a column per genre. Other
+        # tables have seven fixed columns followed by sources. The optional
+        # period is a text cell, unlike those numeric counts and shares.
+        fixed = 2 if headings[:2] == ("Year", "Plays") else 7
+        structural = index < fixed or (
+            index == last
+            and source == msg.GTIME_PLAY_PERIOD.text
+            and bool(model.rows)
+            and isinstance(model.rows[0][index][1], str)
+        )
+    else:
+        structural = view in {"every", "fingerprints", "names", "moodtempo", "keywheel"}
+    label = _HEADINGS.get(source) if structural else None
+    return label() if label else source
+
+
 class GenreTableModel(QAbstractTableModel):
     """A chart's figures (``TableModel``) for a table view: the view asks only for the cells it
     shows, so publishing thousands of figures costs one reset, not an item per cell. It sorts
     its own rows (a header click), by each cell's sort key."""
 
-    def __init__(self, parent: QObject | None = None) -> None:
+    def __init__(self, parent: QObject | None = None, *, view: str = "") -> None:
         super().__init__(parent)
+        self._view = view
         self._model = TableModel((), (), ())
         self._order: list[int] = []
         self._icons: dict[str, QIcon] = {}
@@ -498,7 +635,7 @@ class GenreTableModel(QAbstractTableModel):
             return self._icons.get(text)
         pick = self._model.picks[row][column]
         if role == Qt.ItemDataRole.ToolTipRole and pick is not None:
-            return f"{pick.label}: {pick.tracks:,} tracks"
+            return msg.GTIME_CELL_TIP(label=pick.display_label or pick.label, count=pick.tracks)
         if role == _PICK_ROLE:
             return pick
         return None
@@ -508,7 +645,7 @@ class GenreTableModel(QAbstractTableModel):
             return None
         heading = self._model.headings[section]
         if role == Qt.ItemDataRole.DisplayRole:
-            return heading
+            return _heading(self._view, self._model, section)
         if role == Qt.ItemDataRole.DecorationRole:
             return self._icons.get(heading)
         return None
@@ -576,7 +713,7 @@ class GenreTable(QTableView):
         header.setStretchLastSection(True)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setResizeContentsPrecision(TABLE_SIZE_ROWS)
-        self._data = GenreTableModel(self)
+        self._data = GenreTableModel(self, view=list_id.removeprefix("genre-time-"))
         self.setModel(self._data)
         self._quiet = False
         self._selected: frozenset[tuple[str, ...]] = frozenset()
@@ -651,8 +788,15 @@ class GenreTable(QTableView):
             # Size from the first rows only (TABLE_SIZE_ROWS).
             fit_table_contents(self)
             if self._list_layout is None and self._list_id and model.headings:
+                # Layout keys predate the draft catalogs. Preserve their source labels
+                # and the table helper's disambiguation of repeated names.
+                with using_catalog(load_catalog("en")):
+                    column_ids = table_column_ids(self._data)
                 self._list_layout = remember_table_layout(
-                    self, getattr(self.window(), "_session_factory", None), self._list_id
+                    self,
+                    getattr(self.window(), "_session_factory", None),
+                    self._list_id,
+                    column_ids=column_ids,
                 )
             rows = min(len(model.rows), TABLE_SHOWN_ROWS)
             height = self.horizontalHeader().sizeHint().height() + 6
@@ -736,6 +880,7 @@ class GenreViewSpec:
     load_years: bool = False
     uses_played: bool = False
     across: tuple[tuple[str, str], ...] = ()
+    export_title: str = ""
 
     def reason(self, choice: str) -> str:
         """Why this view does not follow ``choice`` (a sentence for its disabled control)."""
@@ -743,7 +888,8 @@ class GenreViewSpec:
         found = dict(self.why_not).get(choice)
         if found:
             return found
-        return f"{self.title} does not change with {CHOICE_NAMES.get(choice, choice)}."
+        label = _CHOICE_NAMES.get(choice)
+        return msg.GTIME_UNAFFECTED(view=self.title, choice=label() if label else choice)
 
     def follows(self, choice: str) -> bool:
         return {
@@ -908,18 +1054,18 @@ class LifecycleView(QWidget):
         side.setSpacing(6)
         self.search = QLineEdit()
         self.search.setObjectName("genresLifecycleSearch")
-        self.search.setPlaceholderText("Find a genre")
-        self.search.setAccessibleName("Find a genre to draw")
+        self.search.setPlaceholderText(msg.GTIME_SEARCH())
+        self.search.setAccessibleName(msg.GTIME_DRAW())
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._filter)
         side.addWidget(self.search)
         self.picker = QListWidget()
         self.picker.setObjectName("genresLifecyclePicker")
-        self.picker.setAccessibleName("Genres to draw")
+        self.picker.setAccessibleName(msg.GTIME_PICKER())
         self.picker.setFixedWidth(round(210 * max(0.8, self.fontMetrics().height() / 16)))
         self.picker.itemChanged.connect(self._picked)
         side.addWidget(self.picker, 1)
-        self.largest = QPushButton("The largest six")
+        self.largest = QPushButton(msg.GTIME_LARGEST())
         self.largest.setObjectName("genresLifecycleLargest")
         self.largest.setProperty("kind", "quiet")
         self.largest.clicked.connect(self._largest)
@@ -943,7 +1089,11 @@ class LifecycleView(QWidget):
             chosen = set(self.chart.chosen())
             ranked = sorted(figure.timeline.series, key=lambda item: item.total, reverse=True)
             for item in ranked:
-                entry = QListWidgetItem(f"{item.label}  ({item.total_tracks:,})")
+                entry = QListWidgetItem(f"{item.label}  ({display_number(item.total_tracks)})")
+                entry.setData(
+                    Qt.ItemDataRole.UserRole + 1,
+                    f"{item.label}  ({item.total_tracks:,})",
+                )
                 entry.setData(Qt.ItemDataRole.UserRole, item.key)
                 entry.setFlags(entry.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 entry.setCheckState(
@@ -1001,7 +1151,10 @@ class LifecycleView(QWidget):
         needle = text.casefold().strip()
         for row in range(self.picker.count()):
             item = self.picker.item(row)
-            item.setHidden(bool(needle) and needle not in item.text().casefold())
+            item.setHidden(
+                bool(needle)
+                and needle not in str(item.data(Qt.ItemDataRole.UserRole + 1)).casefold()
+            )
 
 
 class SwarmView(QWidget):
@@ -1073,12 +1226,12 @@ class SelectionPanel(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("genresTimeSelectionPanel")
-        self.setAccessibleName("Selection")
+        self.setAccessibleName(msg.GTIME_SELECTION())
         self.setFixedWidth(SELECTION_PANEL_WIDTH)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(8)
-        title = QLabel("Selection")
+        title = QLabel(msg.GTIME_SELECTION())
         title.setObjectName("genresTimeCardTitle")
         layout.addWidget(title)
         self.summary = QLabel("")
@@ -1089,35 +1242,31 @@ class SelectionPanel(QFrame):
         self.detail.setObjectName("genresTimeCardNote")
         self.detail.setWordWrap(True)
         layout.addWidget(self.detail)
-        self.styles_caption = QLabel("Largest styles")
+        self.styles_caption = QLabel(msg.GTIME_TOP_STYLES())
         self.styles_caption.setObjectName("genresTimeControlLabel")
         self.styles_caption.hide()
         layout.addWidget(self.styles_caption)
         self.styles = StyleBars()
         self.styles.hide()
         layout.addWidget(self.styles)
-        self.hint = QLabel(
-            "Click a mark to select it, "
-            f"{SELECT_MODIFIER}+click to add more; Esc clears. A double-click or Enter opens "
-            "one mark's tracks. The selection stays when you switch views."
-        )
+        self.hint = QLabel(msg.GTIME_HINT(modifier=SELECT_MODIFIER))
         self.hint.setObjectName("genresTimeHint")
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
         layout.addStretch(1)
-        buttons = QHBoxLayout()
+        buttons = QHBoxLayout() if not viewing_draft() else QVBoxLayout()
         buttons.setSpacing(8)
-        self.clear_button = QPushButton("Clear")
+        self.clear_button = QPushButton(msg.GTIME_CLEAR())
         self.clear_button.setObjectName("genresTimeClearButton")
         self.clear_button.setProperty("kind", "quiet")
         self.clear_button.setEnabled(False)
         buttons.addWidget(self.clear_button)
         buttons.addStretch(1)
-        self.show_button = QPushButton("Show tracks")
+        self.show_button = QPushButton(msg.GTIME_SHOW_TRACKS())
         self.show_button.setObjectName("genresTimeShowButton")
         self.show_button.setProperty("kind", "primary")
         self.show_button.setEnabled(False)
-        self.show_button.setToolTip("Open exactly the selected tracks in Library.")
+        self.show_button.setToolTip(msg.GTIME_OPEN())
         buttons.addWidget(self.show_button)
         layout.addLayout(buttons)
 
@@ -1192,21 +1341,13 @@ class _Counted:
     problem: str = ""
 
 
-BASIS_TIP: Final = (
-    "Place each track at its original release year, its release's year, or the year it joined "
-    "the Library; or, with Played in, each play at the year it was played. The year range "
-    "counts by it too."
-)
-# 0.8.64, Played in: the Year choice's own words and the reasons it can't apply.
-PLAYED_TIP: Final = (
-    "Played in places each play at the year it was played (Plex's play history), whoever in "
-    "your Plex Home played it as Owned and played counts. The year range keeps those years."
-)
+BASIS_TIP: Final = msg.GTIME_BASIS_TIP.text
+PLAYED_TIP: Final = msg.GTIME_PLAYED_TIP.text
 PLAYED_VIEW_ALIASES: Final = frozenset({"years", "played_by_year", "played-by-year"})
-PLAYED_MEASURE: Final = "Played in counts plays: each play at the year it was played."
-PLAYED_CHECKING: Final = "Checking whether Plex's plays have dates" + chr(0x2026)
-PLAYED_NO_SOURCE: Final = "This Library's plays have no dates to place at the years played."
-PLAYED_UNREADABLE: Final = "Whether Plex's plays have dates could not be read just now."
+PLAYED_MEASURE: Final = msg.GTIME_PLAYED_MEASURE.text
+PLAYED_CHECKING: Final = msg.GTIME_CHECKING.text
+PLAYED_NO_SOURCE: Final = msg.GTIME_UNDATED.text
+PLAYED_UNREADABLE: Final = msg.GTIME_UNKNOWN.text
 # 0.8.64 (review T1016g): Plex's plays behind a mark couldn't be read (never an empty list or
 # count).
 PLAYS_UNREAD: Final = "Plex's plays could not be read just now"
@@ -1227,8 +1368,10 @@ def figure_note(figure: object) -> str:
 
     timeline = getattr(figure, "timeline", None)
     if isinstance(timeline, GenreTimeline):
-        return timeline.note
-    if isinstance(figure, (FactGridFigure, MoodMapFigure)):
+        return timeline.display_note
+    if isinstance(figure, MoodMapFigure):
+        return map_note(figure)
+    if isinstance(figure, FactGridFigure):
         return figure.note
     if isinstance(figure, (OwnedPlayedFigure, PlayedByYearFigure)):
         # 0.8.64: whose plays count, each program's plays and the plays without a date.
@@ -1262,51 +1405,49 @@ def default_views() -> list[GenreViewSpec]:
     return [
         GenreViewSpec(
             "stream",
-            "Streams",
-            "Each genre's tracks per year as a stream; the thicker the stream, the more tracks. "
-            "Share fills every year to the top, so a family's share reads against a straight "
-            "edge.",
+            msg.GTIME_STREAMS(),
+            msg.GTIME_STREAMS_NOTE(),
             lambda section: StreamChart("wiggle"),
-            modes=(("counts", "Counts"), ("share", "Share")),
+            modes=(("counts", msg.GTIME_COUNTS()), ("share", msg.GTIME_SHARE())),
             uses_played=True,
+            export_title=msg.GTIME_STREAMS.text,
         ),
         GenreViewSpec(
             "decades",
-            "Grid",
-            "A circle per genre and decade; its area is the count. Each row scales every row to "
-            "its own largest circle.",
+            msg.GTIME_GRID(),
+            msg.GTIME_GRID_NOTE(),
             lambda section: DecadeGrid(),
-            modes=(("same", "Same scale"), ("row", "Each row")),
+            modes=(("same", msg.GTIME_SAME()), ("row", msg.GTIME_ROW())),
             uses_played=True,
+            export_title=msg.GTIME_GRID.text,
         ),
         GenreViewSpec(
             "lifecycle",
-            "Lines",
-            "How each genre rose and fell: its share of every year. Choose the genres to draw "
-            "beside the chart.",
+            msg.GTIME_LINES(),
+            msg.GTIME_LINES_NOTE(),
             lambda section: LifecycleView(),
             uses_played=True,
+            export_title=msg.GTIME_LINES.text,
         ),
         GenreViewSpec(
             "families",
-            "Families",
-            "One small chart per genre family, all on the same share scale.",
+            msg.GTIME_FAMILIES(),
+            msg.GTIME_FAMILIES_NOTE(),
             lambda section: FamilyMultiples(),
             uses_level=False,
             uses_played=True,
             why_not=(
                 (
                     "level",
-                    "Families always shows one small chart per family, so Families or Styles "
-                    "doesn't change it.",
+                    msg.GTIME_FAMILIES_LEVEL(),
                 ),
             ),
+            export_title=msg.GTIME_FAMILIES.text,
         ),
         GenreViewSpec(
             "every",
-            "Every name",
-            "Every genre in the Library as a dot on a log scale, coloured by its depth in the "
-            "genre tree, with the median and the ten largest.",
+            msg.GTIME_EVERY(),
+            msg.GTIME_EVERY_NOTE(),
             lambda section: SwarmView(),
             uses_level=False,
             uses_basis=False,
@@ -1314,25 +1455,23 @@ def default_views() -> list[GenreViewSpec]:
             why_not=(
                 (
                     "measure",
-                    "Every name counts tracks (each track once), so Count doesn't change it.",
+                    msg.GTIME_EVERY_COUNT(),
                 ),
                 (
                     "level",
-                    "Every name shows every genre name at once, families and styles alike, so "
-                    "Families or Styles doesn't change it.",
+                    msg.GTIME_EVERY_LEVEL(),
                 ),
                 (
                     "played",
-                    "Every name counts each track once, by its own year, so Played in doesn't "
-                    "apply to it: it shows every year.",
+                    msg.GTIME_EVERY_PLAYED(),
                 ),
             ),
+            export_title=msg.GTIME_EVERY.text,
         ),
         GenreViewSpec(
             "names",
-            "Names",
-            "How the genre names in your tags become families: the family map behind every view, "
-            "and the names it does not place yet (they count in Other).",
+            msg.GTIME_NAMES(),
+            msg.GTIME_NAMES_NOTE(),
             lambda section: NamesBoard(),
             group="tree",
             uses_level=False,
@@ -1342,26 +1481,24 @@ def default_views() -> list[GenreViewSpec]:
             why_not=(
                 (
                     "measure",
-                    "Names counts tracks across the whole Library, so Count doesn't change it.",
+                    msg.GTIME_NAMES_COUNT(),
                 ),
-                ("basis", "Names covers the whole Library, so Year doesn't change it."),
+                ("basis", msg.GTIME_NAMES_BASIS()),
                 (
                     "level",
-                    "Names lists each family with its genre names, so Families or Styles doesn't "
-                    "change it.",
+                    msg.GTIME_NAMES_LEVEL(),
                 ),
                 (
                     "years",
-                    "Names shows how your genre names map to families across the whole Library, "
-                    "so the year range doesn't change it.",
+                    msg.GTIME_NAMES_YEARS(),
                 ),
             ),
+            export_title=msg.GTIME_NAMES.text,
         ),
         GenreViewSpec(
             "fingerprints",
-            "Fingerprints",
-            "Every artist on the same wheel of up to 21 styles, three for each of seven "
-            "families. Select an artist to see who is most like them.",
+            msg.GTIME_FINGERPRINTS(),
+            msg.GTIME_FINGERPRINTS_NOTE(),
             lambda section: FingerprintsView(),
             group="artists",
             uses_level=False,
@@ -1370,78 +1507,77 @@ def default_views() -> list[GenreViewSpec]:
             why_not=(
                 (
                     "measure",
-                    "Fingerprints counts each artist's tracks, so Count doesn't change it.",
+                    msg.GTIME_FINGERPRINTS_COUNT(),
                 ),
                 (
                     "level",
-                    "Fingerprints keeps the same style spokes, so Families or Styles doesn't "
-                    "change it.",
+                    msg.GTIME_FINGERPRINTS_LEVEL(),
                 ),
                 (
                     "played",
-                    "Fingerprints counts each artist's tracks by their own year, so Played in "
-                    "doesn't apply to it: it shows every year.",
+                    msg.GTIME_FINGERPRINTS_PLAYED(),
                 ),
             ),
+            export_title=msg.GTIME_FINGERPRINTS.text,
         ),
         GenreViewSpec(
             "moodtempo",
-            "Mood and tempo",
-            "Every track placed by tempo or energy, and by mood. The stronger the shade, the more "
-            "tracks. Drag a box to select.",
+            msg.GTIME_MOOD(),
+            msg.GTIME_MOOD_NOTE(),
             lambda section: section._new_mood_map(),
             group="mood",
             uses_level=False,
             uses_basis=False,
             uses_measure=False,
             modes=(
-                ("brightness", "Bright or dark"),
-                ("intensity", "Calm or intense"),
-                ("grid", "Grid"),
+                ("brightness", msg.GTIME_BRIGHTNESS()),
+                ("intensity", msg.GTIME_INTENSITY()),
+                ("grid", msg.GTIME_GRID()),
             ),
-            across=(("tempo", "Tempo"), ("energy", "Energy")),
+            across=(("tempo", msg.GTIME_TEMPO()), ("energy", msg.GTIME_ENERGY())),
             why_not=(
-                ("measure", "Mood and tempo counts tracks, so Count doesn't change it."),
+                ("measure", msg.GTIME_MOOD_COUNT()),
                 (
                     "level",
-                    "Mood and tempo shows genre families, so Families or Styles doesn't change it.",
+                    msg.GTIME_MOOD_LEVEL(),
                 ),
                 (
                     "played",
-                    "Mood and tempo counts tracks by their own year, so Played in doesn't apply "
-                    "to it: it shows every year.",
+                    msg.GTIME_MOOD_PLAYED(),
                 ),
             ),
+            export_title=msg.GTIME_MOOD.text,
         ),
         GenreViewSpec(
             "keywheel",
-            "Key wheel",
-            "Major keys sit outside their relative minors. Select a key and tempo band to see "
-            "the two adjacent keys and its relative key at that tempo.",
+            msg.GTIME_WHEEL(),
+            msg.GTIME_WHEEL_NOTE(),
             lambda section: KeyWheelChart(),
             group="mood",
-            modes=(("names", "Key names"), ("numbers", "Wheel numbers")),
+            modes=(
+                ("names", msg.GTIME_WHEEL_NAMES()),
+                ("numbers", msg.GTIME_WHEEL_NUMBERS()),
+            ),
             uses_level=False,
             uses_basis=False,
             uses_measure=False,
             why_not=(
-                ("measure", "The key wheel counts tracks, so Count doesn't change it."),
+                ("measure", msg.GTIME_WHEEL_COUNT()),
                 (
                     "level",
-                    "Each cell names its largest family, so Families or Styles doesn't change it.",
+                    msg.GTIME_WHEEL_LEVEL(),
                 ),
                 (
                     "played",
-                    "The key wheel counts tracks by their own year, so Played in doesn't apply to "
-                    "it: it shows every year.",
+                    msg.GTIME_WHEEL_PLAYED(),
                 ),
             ),
+            export_title=msg.GTIME_WHEEL.text,
         ),
         GenreViewSpec(
             "played",
-            "Owned and played",
-            "What you own against what you play, and when that music was released. Drag across "
-            "years to select them. Choose Played in to see plays by year.",
+            msg.GTIME_OWNED(),
+            msg.GTIME_OWNED_NOTE(),
             played_view,
             group="played",
             uses_basis=False,
@@ -1450,34 +1586,31 @@ def default_views() -> list[GenreViewSpec]:
             why_not=(
                 (
                     "measure",
-                    "Owned and played compares your tracks with their plays, so Count doesn't "
-                    "change it.",
+                    msg.GTIME_OWNED_COUNT(),
                 ),
             ),
+            export_title=msg.GTIME_OWNED.text,
         ),
         GenreViewSpec(
             "band",
-            "One artist",
-            "Find an artist to see its albums over the years, how its genres changed from one "
-            "album to the next, and its songs grouped by genre, family, style, mood, tempo or "
-            "key. Compare with another artist side by side.",
+            msg.GTIME_BAND(),
+            msg.GTIME_BAND_NOTE(),
             lambda section: BandEvolutionView(section.covers),
             group="artists",
             uses_level=False,
             uses_measure=False,
             why_not=(
-                ("measure", "One artist shows its albums and songs, so Count doesn't change it."),
+                ("measure", msg.GTIME_BAND_COUNT()),
                 (
                     "level",
-                    "One artist has its own Group songs by choice, so Families or Styles doesn't "
-                    "change it.",
+                    msg.GTIME_BAND_LEVEL(),
                 ),
                 (
                     "played",
-                    "One artist places its albums at their own years, so Played in doesn't apply "
-                    "to it: it shows every year.",
+                    msg.GTIME_BAND_PLAYED(),
                 ),
             ),
+            export_title=msg.GTIME_BAND.text,
         ),
     ]
 
@@ -1607,7 +1740,16 @@ _OPENINGS: Final = itertools.count(1)
 # How many fingerprints stay pinned (the latest ones).
 MAX_PINNED: Final = 12
 # What is drawn depends on (the section's generation records when each last changed).
-_INPUTS: Final = ("library", "plays", "year", "range", "view", "mode", "filters", "controls")
+_INPUTS: Final = (
+    "library",
+    "plays",
+    "year",
+    "range",
+    "view",
+    "mode",
+    "filters",
+    "controls",
+)
 
 
 def _shown_by(read: str) -> str:
@@ -1681,7 +1823,7 @@ class GenresTimeSection(QWidget):
 
         super().__init__(parent)
         self.setObjectName("genresTimeSection")
-        self.setAccessibleName(SECTION_TITLE)
+        self.setAccessibleName(msg.ANALYTICS_EXPLORER_TAB())
         self.source = source
         self.covers = covers
         self._background = background
@@ -1826,19 +1968,21 @@ class GenresTimeSection(QWidget):
         bar = FlowLayout(spacing=8, fit_width=True, center_rows=True)
         self.group_bar = QTabBar()
         self.group_bar.setObjectName("genresTimeViewBar")
-        self.group_bar.setAccessibleName("Genre explorer views")
+        self.group_bar.setAccessibleName(msg.GTIME_VIEWS())
         self.group_bar.setExpanding(False)
         self.group_bar.setDrawBase(False)
         self.group_bar.setUsesScrollButtons(True)
         # Keep each group of controls intact when the toolbar needs another line.
         bar.addWidget(self.group_bar)
         self.choices: dict[str, SharedChoice] = {}
-        self.measure = self._segmented("genresTimeMeasure", "Count", MEASURES, bar, "measure")
-        self.choices["measure"].set_tooltip("Count tracks, albums, artists or plays.")
+        self.measure = self._segmented(
+            "genresTimeMeasure", msg.GTIME_COUNT(), _options(MEASURES), bar, "measure"
+        )
+        self.choices["measure"].set_tooltip(msg.GTIME_COUNT_TIP())
         self.basis = QComboBox()
         self.basis.setObjectName("genresTimeBasis")
-        self.basis.setAccessibleName("Year")
-        for value, text in BASES:
+        self.basis.setAccessibleName(msg.GTIME_YEAR())
+        for value, text in _options(BASES):
             self.basis.addItem(text, value)
         # Restore the Year choice before anything listens or reads.
         if basis is not None:
@@ -1846,11 +1990,11 @@ class GenresTimeSection(QWidget):
         if not self.played_chosen():
             self._plain_basis = str(self.basis.currentData())
         self.basis.currentIndexChanged.connect(lambda _index: self._basis_changed())
-        self._add_choice("basis", "Year", self.basis, bar)
-        self.choices["basis"].set_tooltip(BASIS_TIP)
-        self.level = self._segmented("genresTimeLevel", "", LEVELS, bar, "level")
-        self.level.setAccessibleName("Families or styles")
-        self.choices["level"].set_tooltip("Show genre families, or the styles within them.")
+        self._add_choice("basis", msg.GTIME_YEAR(), self.basis, bar)
+        self.choices["basis"].set_tooltip(msg.GTIME_BASIS_TIP())
+        self.level = self._segmented("genresTimeLevel", "", _options(LEVELS), bar, "level")
+        self.level.setAccessibleName(msg.GTIME_LEVELS())
+        self.choices["level"].set_tooltip(msg.GTIME_LEVEL_TIP())
         outer.addLayout(bar)
         # The year range: a second row of the shared choices (its strip needs the width).
         self.years = YearRangeBar()
@@ -1865,7 +2009,7 @@ class GenresTimeSection(QWidget):
         self.error_label = QLabel("")
         self.error_label.setWordWrap(True)
         banner.addWidget(self.error_label, 1)
-        retry = QPushButton("Try again")
+        retry = QPushButton(msg.GTIME_RETRY())
         retry.setObjectName("genresTimeRetryButton")
         retry.clicked.connect(self._try_again)
         banner.addWidget(retry)
@@ -1883,25 +2027,25 @@ class GenresTimeSection(QWidget):
         self.title_label = QLabel("")
         self.title_label.setObjectName("genresTimeCardTitle")
         header.addWidget(self.title_label)
-        self.chart_switch = Segmented("genresTimeChart", "Chart")
+        self.chart_switch = Segmented("genresTimeChart", msg.GTIME_CHART())
         self.chart_switch.changed.connect(self._chart_chosen)
         header.addWidget(self.chart_switch)
-        self.across_switch = Segmented("genresTimeAcross", "Across")
+        self.across_switch = Segmented("genresTimeAcross", msg.GTIME_ACROSS())
         self.across_switch.changed.connect(self._across_chosen)
         header.addWidget(self.across_switch)
-        self.mode_switch = Segmented("genresTimeMode", "Show")
+        self.mode_switch = Segmented("genresTimeMode", msg.GTIME_SHOW())
         self.mode_switch.changed.connect(self._mode_chosen)
         header.addWidget(self.mode_switch)
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
         self.status_label.setObjectName("genresTimeStatus")
         header.addWidget(self.status_label)
-        self.table_button = QPushButton("Table")
+        self.table_button = QPushButton(msg.GTIME_TABLE())
         self.table_button.setObjectName("genresTimeTableButton")
         self.table_button.setProperty("kind", "quiet")
         self.table_button.setCheckable(True)
-        self.table_button.setAccessibleName("Show this view as a table")
-        self.table_button.setToolTip("Show the figures as a table; select again for the chart.")
+        self.table_button.setAccessibleName(msg.GTIME_TABLE_NAME())
+        self.table_button.setToolTip(msg.GTIME_TABLE_TIP())
         self.table_button.toggled.connect(self._show_table)
         header.addWidget(self.table_button)
         pane.addLayout(header)
@@ -1971,7 +2115,7 @@ class GenresTimeSection(QWidget):
             position = sum(
                 1 for key in groups if (order.index(key) if key in order else len(order)) <= rank
             )
-            title = dict(GROUPS).get(spec.group, spec.group.capitalize())
+            title = _group_title(spec.group, spec.group.capitalize())
             self.group_bar.blockSignals(True)
             index = self.group_bar.insertTab(position, title.replace("&", "&&"))
             self.group_bar.setTabData(index, spec.group)
@@ -2023,7 +2167,9 @@ class GenresTimeSection(QWidget):
                     chart.set_numbers(mode == "numbers")
                     if card.showing_table():
                         card.table.set_model(
-                            chart.table_model(), self.selection.keys(), self._swatches(chart)
+                            chart.table_model(),
+                            self.selection.keys(),
+                            self._swatches(chart),
                         )
             return
         if view == "moodtempo":
@@ -2203,6 +2349,7 @@ class GenresTimeSection(QWidget):
             int(getattr(found, "count", 0) or 0),
             None,
             marks=marks,
+            display_label=str(getattr(found, "display_label", "") or ""),
         )
 
     def _external_selection(self, view: str, found: object) -> None:
@@ -2284,8 +2431,8 @@ class GenresTimeSection(QWidget):
         self.across_switch.set_choices(spec.across)
         if spec.across:
             self.across_switch.set_value(self._mood_across, quiet=True)
-        group_title = dict(GROUPS).get(spec.group, spec.title)
-        self.title_label.setText("Genres over time" if spec.group == "time" else group_title)
+        group_title = _group_title(spec.group, spec.title)
+        self.title_label.setText(msg.GTIME_GENRES_OVER() if spec.group == "time" else group_title)
         self.note_label.setText(spec.description)
         self._apply_choices(spec)
         # A view that draws to its own size takes the whole height below the bar.
@@ -2293,7 +2440,7 @@ class GenresTimeSection(QWidget):
         self._holder_layout.setStretch(1, 0 if spec.fills else 1)
         self.table_button.blockSignals(True)
         self.table_button.setChecked(card.showing_table())
-        self.table_button.setText("Chart" if card.showing_table() else "Table")
+        self.table_button.setText(msg.GTIME_CHART() if card.showing_table() else msg.GTIME_TABLE())
         self.table_button.blockSignals(False)
         self._offer_height()
         self.load_current()
@@ -2340,10 +2487,9 @@ class GenresTimeSection(QWidget):
         self.choices["basis"].set_applies(basis_applies, spec.reason("basis"))
         if basis_applies:
             self.choices["basis"].set_tooltip(
-                BASIS_TIP
+                msg.GTIME_BASIS_TIP()
                 if spec.uses_basis
-                else f"{BASIS_TIP} {spec.title} has no time axis: the year decides which tracks "
-                "a year range keeps."
+                else msg.GTIME_NO_AXIS(tip=msg.GTIME_BASIS_TIP(), title=spec.title)
             )
         self.years.setVisible(spec.uses_years)
         self.years.set_applies(spec.uses_years, spec.reason("years"))
@@ -2365,11 +2511,15 @@ class GenresTimeSection(QWidget):
             return False, spec.reason("played") if spec is not None else ""
         problem = self._played_problem
         if problem is None:
-            return False, PLAYED_CHECKING
+            return False, msg.GTIME_CHECKING()
         if self._plays_failures.keys() & {"check", "years"}:
             # 0.8.64 (reviews T1016g, T1016h): the plays' publication, or the years they were
             # played, couldn't be read: the line names whose.
             return False, self.plays_failed()
+        if problem == PLAYED_NO_SOURCE:
+            return False, msg.GTIME_UNDATED()
+        if problem == PLAYED_UNREADABLE:
+            return False, msg.GTIME_UNKNOWN()
         return (not problem), problem
 
     def view_basis(self, view: str | None = None) -> str:
@@ -2401,9 +2551,9 @@ class GenresTimeSection(QWidget):
                 and not self._plays_failures
             )
             offered = applies or undated
-            tip = PLAYED_TIP if applies else reason
+            tip = msg.GTIME_PLAYED_TIP() if applies else reason
             if undated and not applies:
-                tip = f"{reason} You own and plays without dates are available."
+                tip = msg.GTIME_AVAILABLE(reason=reason)
             item.setEnabled(offered)
             item.setToolTip(tip)
             item.setData("" if applies else tip, Qt.ItemDataRole.AccessibleDescriptionRole)
@@ -2414,9 +2564,9 @@ class GenresTimeSection(QWidget):
         line = self.plays_failed()
         if applies:
             if spec.uses_measure:
-                self.choices["measure"].set_applies(False, PLAYED_MEASURE)
+                self.choices["measure"].set_applies(False, msg.GTIME_PLAYED_MEASURE())
             if self.choices["basis"].applies:
-                self.choices["basis"].set_tooltip(PLAYED_TIP)
+                self.choices["basis"].set_tooltip(msg.GTIME_PLAYED_TIP())
             if line and spec.uses_years:
                 # Review T1016i: said once: on Owned & played its card says it.
                 self.years.set_applies(False, line, hidden=True, quiet=spec.view == "played")
@@ -2605,10 +2755,10 @@ class GenresTimeSection(QWidget):
         names: list[str] = []
         for labels in self._plays_failures.values():
             names.extend(label for label in labels if label not in names)
-        who = " and ".join(f"{name}'s" for name in names) or "The"
         return (
-            f"{who} plays could not be read just now. Owned & played and the Played in range "
-            "come back once they can be read."
+            msg.GTIME_FAILED_NAMED(names=program_names(names))
+            if names
+            else msg.GTIME_FAILED_PLAYS()
         )
 
     def recovering(self) -> bool:
@@ -2823,7 +2973,9 @@ class GenresTimeSection(QWidget):
             self._fingerprint_sort = str(body.sort.currentData())
             if card.showing_table():
                 card.table.set_model(
-                    body.chart.table_model(), self.selection.keys(), self._swatches(body.chart)
+                    body.chart.table_model(),
+                    self.selection.keys(),
+                    self._swatches(body.chart),
                 )
 
     def _plays_moved(self) -> None:
@@ -3185,8 +3337,11 @@ class GenresTimeSection(QWidget):
         account = key[2] if len(key) > 2 else None
         generation = self._generation
 
+        # Worker contexts do not inherit the GUI catalog used for the year filter note.
+        catalog = current_catalog()
+
         def work(_progress: object) -> object:
-            with long_lived_build():
+            with using_catalog(catalog), long_lived_build():
                 if basis != "played":
                     return key, reader(filters, basis), generation
                 try:
@@ -3430,7 +3585,13 @@ class GenresTimeSection(QWidget):
             return (self._filters, round(self._swarm_width, -1), span)
         if view == "band":
             basis = self.view_basis(view)
-            return (self._filters, tuple(self._band_keys), self._grouping(), basis, span)
+            return (
+                self._filters,
+                tuple(self._band_keys),
+                self._grouping(),
+                basis,
+                span,
+            )
         return None
 
     def _work(self, view: str) -> Callable[[], object] | None:
@@ -3460,7 +3621,7 @@ class GenresTimeSection(QWidget):
                     if figure.tracks:
                         return figure
                     grid = source.fact_grid(filters, "mood", **years)
-                    return replace(grid, note=f"{figure.note} {grid.note}".strip())
+                    return replace(grid, note=f"{map_note(figure)} {grid.note}".strip())
 
                 return read_map
         if view in {"moodtempo", "keywheel"}:
@@ -3574,7 +3735,7 @@ class GenresTimeSection(QWidget):
             return
         card.set_loading(True)
         if view == self.current_view():
-            self.status_label.setText("Reading the library…")
+            self.status_label.setText(msg.GTIME_READING())
         flight = self._in_flight
         if (
             flight is not None
@@ -3619,9 +3780,13 @@ class GenresTimeSection(QWidget):
             self._runner.start(f"genres:{view}", answer)
             return
 
+        # Build display notes in the same catalog as the view that requested them.
+        catalog = current_catalog()
+
         def run(_progress: object) -> object:
             started = time.perf_counter()
-            figure = _built(work)
+            with using_catalog(catalog):
+                figure = _built(work)
             return _Read(view, state, figure, time.perf_counter() - started, generation)
 
         self._runner.start(f"genres:{view}", run)
@@ -3759,7 +3924,7 @@ class GenresTimeSection(QWidget):
         elif isinstance(body, LifecycleView) and isinstance(figure, LifecycleFigure):
             body.set_figure(figure)
             chart = body.chart
-            note = figure.timeline.note
+            note = figure.timeline.display_note
         elif isinstance(body, OwnedPlayedView) and self._plays_failures:
             # 0.8.64 (review T1016h): a read of the plays failed: no chart (All time or By year
             # played), the line naming whose in its place.
@@ -3824,7 +3989,15 @@ class GenresTimeSection(QWidget):
         times.steps.append(times.applied)
         times.worst_step = max(times.worst_step, times.applied)
         if shown:
-            self.status_label.setText(f"Read in {times.read:.1f} s" if times.read else "")
+            self.status_label.setText(
+                msg.GTIME_ELAPSED(
+                    seconds=display_number(times.read, decimals=1)
+                    if viewing_draft()
+                    else f"{times.read:.1f}"
+                )
+                if times.read
+                else ""
+            )
 
     def _watch_paint(self, view: str, chart: GenreChart) -> None:
         # The first paint after a figure: timed by an event filter on the chart.
@@ -3919,12 +4092,14 @@ class GenresTimeSection(QWidget):
             return
         self.status_label.setText("")
         if failure.plays:
-            text = f"{failure.message[:300].rstrip('.')}. Try again in a moment."
-        else:
-            text = (
-                f"Genres over time could not read the library: {failure.message[:300]}. Try "
-                "again, or open the Library to check it."
+            reason = (
+                msg.GTIME_PLEX_UNREAD()
+                if failure.message == PLAYS_UNREAD
+                else failure.message[:300].rstrip(".")
             )
+            text = msg.GTIME_RETRY_LATER(reason=reason)
+        else:
+            text = msg.GTIME_READ_ERROR(reason=failure.message[:300])
         self.error_label.setText(text)
         self._failure = failure
         self.error_banner.show()
@@ -3977,8 +4152,11 @@ class GenresTimeSection(QWidget):
         years = self._years_of("fingerprints")
         scope, generation = self._music_scope(), self._generation
 
+        catalog = current_catalog()
+
         def search(_progress: object = None) -> _Music:
-            return _Music(text, source.find_music(text, filters, **years), scope, generation)
+            with using_catalog(catalog):
+                return _Music(text, source.find_music(text, filters, **years), scope, generation)
 
         if self._background():
             self._music_runner.start("genres:music", search)
@@ -4088,7 +4266,7 @@ class GenresTimeSection(QWidget):
                 # artists are: meanwhile (and if that read fails) the figure drawn for other
                 # choices can't open its marks against the controls shown now.
                 card.set_loading(True)
-                self.status_label.setText("Reading the library…")
+                self.status_label.setText(msg.GTIME_READING())
             if not self._background():
                 try:
                     found = read_artists()
@@ -4305,7 +4483,7 @@ class GenresTimeSection(QWidget):
 
         opening = self._opening
         if opening is not None:
-            self._open_counted(replace(opening, error=message or "The tracks were not read"))
+            self._open_counted(replace(opening, error=message or msg.GTIME_UNREAD()))
 
     def _open_counted(self, result: object) -> None:
         if not isinstance(result, _Opened) or self._closed:
@@ -4495,17 +4673,25 @@ class GenresTimeSection(QWidget):
             return
         periods = target[1] if target is not None else frozenset()
 
+        catalog = current_catalog()
+
         def work(_progress: object) -> object:
             try:
-                with long_lived_build():
+                with using_catalog(catalog), long_lived_build():
                     return count(_progress)
             except (PlaysUnreadable, PlexPlaysUnreadable) as exc:
                 # 0.8.64 (review T1016g): the plays behind the marks couldn't be read: the
                 # selection says so (never a count of none) and is counted again later.
                 words = (str(exc) if isinstance(exc, PlaysUnreadable) else "") or PLAYS_UNREAD
-                problem = f"{words.rstrip('.')}, so these tracks can't be counted yet."
+                with using_catalog(catalog):
+                    problem = msg.GTIME_PENDING(
+                        reason=msg.GTIME_PLEX_UNREAD()
+                        if words == PLAYS_UNREAD
+                        else words.rstrip(".")
+                    )
             except Exception as exc:  # the selection says why (counted again later)
-                problem = f"The tracks could not be counted: {str(exc) or type(exc).__name__}."
+                with using_catalog(catalog):
+                    problem = msg.GTIME_COUNT_ISSUE(reason=str(exc) or type(exc).__name__)
             return _Counted(keys, want_count, None, (), generation, plays, problem)
 
         def count(_progress: object) -> object:
@@ -4592,7 +4778,7 @@ class GenresTimeSection(QWidget):
         """The count's worker itself failed: the selection says so (counted again later)."""
 
         if len(self.selection):
-            self._count_problem = f"The tracks could not be counted: {message}."
+            self._count_problem = msg.GTIME_COUNT_ISSUE(reason=message)
             self._exact = None
             self._show_selection()
             self._arm_poll()
@@ -4623,24 +4809,26 @@ class GenresTimeSection(QWidget):
         self.show_button.setEnabled(count > 0 and ready)
         unread = plan.kind == "counting" and self._count_problem
         if not count or unread:
-            text = "Show tracks"
+            text = msg.GTIME_SHOW_TRACKS()
         elif plan.kind == "counting":
-            text = "Counting tracks…"
+            text = msg.GTIME_COUNTING()
         else:
-            text = f"Show {plan.tracks:,} " + ("track" if plan.tracks == 1 else "tracks")
+            text = msg.GTIME_SHOW_TOTAL(n=plan.tracks)
         self.show_button.setText(text)
         self.show_button.setAccessibleName(text)
         self.clear_button.setEnabled(count > 0)
         self.panel.hint.setVisible(count == 0)
         if not count:
-            self.panel.summary.setText("Nothing selected yet.")
+            self.panel.summary.setText(msg.GTIME_EMPTY())
             self.panel.detail.setText("")
             return
         picks = self.selection.picks()
-        tracks = f"{plan.tracks:,} " + ("track" if plan.tracks == 1 else "tracks")
-        labels = [pick.label for pick in picks]
-        more = f" and {len(labels) - 3:,} more" if len(labels) > 3 else ""
-        self.panel.summary.setText(", ".join(labels[:3]) + more)
+        tracks = msg.GTIME_N_TRACKS(n=plan.tracks)
+        labels = [pick.display_label or pick.label for pick in picks]
+        summary = ", ".join(labels[:3])
+        if len(labels) > 3:
+            summary = msg.GTIME_AND(first=summary, second=msg.GTIME_MORE(count=len(labels) - 3))
+        self.panel.summary.setText(summary)
         if unread:
             words = self._count_problem
         elif count == 1 and picks[0].facts:
@@ -4649,18 +4837,21 @@ class GenresTimeSection(QWidget):
             words = f"{tracks} · {picks[0].detail}"
         elif all(pick.played_ids is not None for pick in picks):
             played = {record for pick in picks for record in pick.played_ids or ()}
-            words = f"{tracks} · {len(played):,} played at least once"
+            words = msg.GTIME_ONCE(tracks=tracks, count=len(played))
         elif self.current_view() == "fingerprints" and all(
             pick.kind in {"artist", PINNED_ALBUM} for pick in picks
         ):
             kinds = [pick.kind.removeprefix("pinned ") for pick in picks]
             each = [
-                f"{kinds.count(kind):,} {kind if kinds.count(kind) == 1 else kind + 's'}"
+                (msg.GTIME_N_ARTISTS if kind == "artist" else msg.GTIME_N_ALBUMS)(
+                    n=kinds.count(kind)
+                )
                 for kind in dict.fromkeys(kinds)
             ]
-            words = f"{' and '.join(each)} · {tracks}"
+            names = each[0] if len(each) == 1 else msg.GTIME_AND(first=each[0], second=each[1])
+            words = f"{names} · {tracks}"
         else:
-            words = f"{count:,} {'mark' if count == 1 else 'marks'} · {tracks}"
+            words = f"{msg.GTIME_N_MARKS(n=count)} · {tracks}"
         card = self._cards.get(self.current_view())
         if count == 1 and card is not None and isinstance(card.content, FingerprintsView):
             words = "\n".join(filter(None, (words, card.content.closest_line())))
@@ -4673,12 +4864,9 @@ class GenresTimeSection(QWidget):
         ):
             words = "\n".join(filter(None, (words, card.content.box_line())))
         if plan.kind == "too_many":
-            words += f". Too many to open at once: choose at most {MAX_FACETS} marks or songs."
+            words += ". " + msg.GTIME_LIMIT(count=MAX_FACETS)
         elif plan.kind == "apart":
-            words += (
-                ". These cannot open together (songs and a chart's genres): open them one at a "
-                "time."
-            )
+            words += ". " + msg.GTIME_APART()
         self.panel.detail.setText(words)
 
     # -- the table --------------------------------------------------------------------------------
@@ -4698,7 +4886,7 @@ class GenresTimeSection(QWidget):
                 self._wired_tables.add(id(table))
             table.set_model(chart.table_model(), self.selection.keys(), self._swatches(chart))
         card.show_table(shown)
-        self.table_button.setText("Chart" if shown else "Table")
+        self.table_button.setText(msg.GTIME_CHART() if shown else msg.GTIME_TABLE())
         # 0.8.64 (review T1016i): Owned and played's table keeps the status poll its chart had.
         self._arm_poll()
 
@@ -4723,7 +4911,9 @@ class GenresTimeSection(QWidget):
 
     # -- export -----------------------------------------------------------------------------------
     def _ask_save_path(self, suggested: str, file_filter: str) -> Path | None:
-        name, _selected = QFileDialog.getSaveFileName(self, "Export", suggested, file_filter)
+        name, _selected = QFileDialog.getSaveFileName(
+            self, msg.GTIME_EXPORT(), suggested, file_filter
+        )
         return Path(name) if name else None
 
     def export_csv(self, path: Path | None = None) -> Path | None:
@@ -4736,15 +4926,18 @@ class GenresTimeSection(QWidget):
                 chart = content.charts[0]
         if chart is None:
             return None
-        model = chart.table_model()
+        # CSV stays in the source language even when the on-screen table is translated.
+        with using_catalog(load_catalog("en")):
+            model = chart.table_model()
         if not model.rows:
             return None
-        target = path or self._save_path(f"genres-{self.current_view()}.csv", "CSV files (*.csv)")
+        target = path or self._save_path(f"genres-{self.current_view()}.csv", msg.GTIME_CSV())
         if target is None:
             return None
         with target.open("w", encoding="utf-8-sig", newline="") as handle:
             writer = csv.writer(handle)
-            writer.writerow([self._specs[self.current_view()].title])
+            spec = self._specs[self.current_view()]
+            writer.writerow([spec.export_title or spec.title])
             writer.writerow(model.headings)
             writer.writerows([text for text, _key in row] for row in model.rows)
         return target
@@ -4753,7 +4946,7 @@ class GenresTimeSection(QWidget):
         card = self._cards.get(self.current_view())
         if card is None:
             return None
-        target = path or self._save_path(f"genres-{self.current_view()}.png", "PNG images (*.png)")
+        target = path or self._save_path(f"genres-{self.current_view()}.png", msg.GTIME_PNG())
         if target is None:
             return None
         with whole_pictures():
@@ -4761,7 +4954,7 @@ class GenresTimeSection(QWidget):
                 chart.finish_picture()
             picture = card.grab()
         if not picture.save(str(target), "PNG"):
-            raise OSError(f"The chart could not be saved as {target}.")
+            raise OSError(msg.GTIME_SAVE_ERROR(path=str(target)))
         return target
 
 

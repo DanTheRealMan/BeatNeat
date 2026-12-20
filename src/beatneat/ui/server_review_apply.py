@@ -32,6 +32,10 @@ from beatneat.automation.desktop_server import (
     DesktopServerUnavailable,
 )
 from beatneat.automation.move_after_tags import MOVE_ANYWAY
+from beatneat.messages import current_catalog, using_catalog
+from beatneat.ui import review_messages as words
+from beatneat.ui.album_notes import year_document_note
+from beatneat.ui.join_status import display_status, left_out
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
 from beatneat.ui.review_apply_repairs import (
     plans_from_preview,
@@ -39,7 +43,15 @@ from beatneat.ui.review_apply_repairs import (
     repair_sentence,
     repair_steps,
 )
-from beatneat.ui.review_items import apply_change_rows, apply_steps, apply_summary
+from beatneat.ui.review_items import (
+    apply_backup_count,
+    apply_change_rows,
+    apply_steps,
+    apply_summary,
+    folder_rest_rows,
+    mixed_backup_note,
+    other_files_text,
+)
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.window_jobs import WindowJob
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
@@ -179,7 +191,7 @@ def _approval_confirmation(items: list[dict[str, Any]]) -> WriteConfirmationSpec
             "Record the confirmed approvals.",
             "Prepare Apply from the exact recorded approvals.",
         ),
-        confirm_label="Approve",
+        confirm_label=words.APPROVE.text,
         kind="change",
     )
 
@@ -250,6 +262,7 @@ def _review_confirmation(
                 place=places.get(path),
             )
         )
+    rows.extend(folder_rest_rows(preview.get("moving_along") or ()))
     problems = [
         str(preview[key])
         for key in (
@@ -264,6 +277,8 @@ def _review_confirmation(
         if preview.get(key)
     ]
     problems.extend(preview.get("navidrome_unread_moves", ()))
+    problems.extend(year_document_note(album) for album in preview.get("album_years") or ())
+    problems.extend(str(folder["message"]) for folder in preview.get("staying_files") or ())
     if keeping_current_cover:
         problems.append("The current cover will be kept.")
     capacity = preview.get("recovery_capacity")
@@ -274,32 +289,38 @@ def _review_confirmation(
     for refusal in preview.get("refused", ()):
         if isinstance(refusal, dict):
             # 0.8.61: the refusal's own words (a damaged file's reason), not its code.
-            problems.append(
-                f"Left out: {Path(str(refusal.get('path'))).name}: "
-                f"{refusal.get('message') or refusal.get('reason')}"
-            )
+            name = Path(str(refusal.get("path"))).name
+            reason = str(refusal.get("message") or refusal.get("reason"))
+            problems.append(left_out(name, reason))
     count = len(manifests)
     scope = "1 approved proposal" if count == 1 else f"{count:,} approved proposals"
     path_changes = tuple(mutation_path_change_kind(manifest) for manifest in manifests)
     retained = preview.get("backup_retained") is True
+    kept = apply_backup_count(manifests, retained)
     return WriteConfirmationSpec(
         title=f"Apply {scope}?",
         summary=apply_summary(
-            count,
+            manifests,
             renames=path_changes.count("rename")
             + sum(path.parent == place.parent for path, place in places.items()),
             moves=path_changes.count("move")
             + sum(path.parent != place.parent for path, place in places.items()),
             retain_backup=retained,
-            covers=len(covers),
+            cover_paths=covers,
         )
         + repair_sentence(repairs),
         scope=str(manifests[0].source.path) if count == 1 else scope,
         rows=tuple(rows),
+        other_files=other_files_text(
+            preview.get("moving_along") or (), preview.get("staying_files") or ()
+        ),
         steps=(
             *repair_steps(repairs),
             *apply_steps(
-                manifests[0].backup_path.parent.parent, retain_backup=retained, batch=count > 1
+                manifests[0].backup_path.parent.parent,
+                retain_backup=kept == count,
+                batch=count > 1,
+                mixed=0 < kept < count,
             ),
         ),
         **playlist_exception_dialog_fields(
@@ -308,11 +329,13 @@ def _review_confirmation(
             preview.get("playlist_notes", ()),
         ),
         reversibility=(
-            "Activity can restore the exact originals."
-            if retained
+            words.APPLY_RETAINED_SERVER()
+            if kept == count
+            else mixed_backup_note(kept, count)
+            if kept
             else "Activity keeps the record. These file changes can't be undone."
         ),
-        confirm_label="Apply changes",
+        confirm_label=words.DIALOG_APPLY_CHANGES.text,
         optional_choice=MOVE_ANYWAY if places else "",
     )
 
@@ -325,6 +348,7 @@ class ServerReviewApply(QObject):
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
         self._window = window
+        self._catalog = current_catalog()
         self._task = TaskRunner(self)
         self._closing = Event()
         self._stop_requested = Event()
@@ -711,13 +735,16 @@ class ServerReviewApply(QObject):
         elif playlist_documents_need_choice(preview.get("playlist_problems") or ()):
             # 0.8.64: a library folder the search could not look in asks for no choice.
             raise ValueError("The server did not supply a confirmation for the playlist problems.")
+        # This worker starts outside the viewer's catalog. Only the prompt is display text.
+        with using_catalog(self._catalog):
+            prompt = _review_confirmation(
+                preview, manifests, covers, keeping_current_cover=keeping_current_cover
+            )
         return ServerApplyPreview(
             writer,
             "review.apply.bulk_execute" if bulk else "review.apply.execute",
             payload,
-            _review_confirmation(
-                preview, manifests, covers, keeping_current_cover=keeping_current_cover
-            ),
+            prompt,
             cover_choice,
             tuple(names),
             tuple(pair for pair in selections if pair[0] in sources),
@@ -770,7 +797,7 @@ class ServerReviewApply(QObject):
                 summary=f"Approve {count:,} eligible proposals?",
                 rows=(),
                 steps=tuple(notes),
-                confirm_label="Approve",
+                confirm_label=words.APPROVE(),
                 eyebrow="Records Review decisions",
                 kind="change",
             )
@@ -828,7 +855,9 @@ class ServerReviewApply(QObject):
             if not self._still_selected() or confirmed is None or not confirmed():
                 self._settled("The Review choices changed. Preview approval again.")
                 return
-            if not confirm_write(self._window, approval.confirmation):
+            # The worker prepared the preview outside the UI's language context.
+            prompt = replace(approval.confirmation, confirm_label=words.APPROVE())
+            if not confirm_write(self._window, prompt):
                 self._settled("Approval cancelled.")
                 return
             if not self._still_selected() or not confirmed():
@@ -900,7 +929,8 @@ class ServerReviewApply(QObject):
                     )
                     return
             move_anyway: list[bool] = []
-            if not confirm_write(self._window, preview.confirmation, on_choice=move_anyway.append):
+            prompt = replace(preview.confirmation, confirm_label=words.DIALOG_APPLY_CHANGES())
+            if not confirm_write(self._window, prompt, on_choice=move_anyway.append):
                 self._settled(
                     "Approved. Apply was cancelled; nothing was written."
                     if self._approval_recorded
@@ -935,7 +965,9 @@ class ServerReviewApply(QObject):
             self._settled(message)
             if kept:
                 self._window.review_page.review_action_status.setToolTip(
-                    message + "\n\n" + "\n".join(str(item["target"]) for item in kept)
+                    display_status(message)
+                    + "\n\n"
+                    + "\n".join(str(item["target"]) for item in kept)
                 )
             return
         if isinstance(value, dict) and (
@@ -1060,8 +1092,9 @@ class ServerReviewApply(QObject):
         return f"The automation server isn't writing ({label}). {then}"
 
     def _status(self, text: str) -> None:
-        self._window.status_label.setText(text)
-        self._window.review_page.review_action_status.setText(text)
+        shown = display_status(text)
+        self._window.status_label.setText(shown)
+        self._window.review_page.review_action_status.setText(shown)
 
     def shutdown(self) -> None:
         self._closing.set()

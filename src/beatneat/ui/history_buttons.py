@@ -14,6 +14,7 @@ from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPalette, QPixmap, QShowEvent
 from PySide6.QtWidgets import QStyle, QToolButton, QWidget
 
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import NO_ACTION_ICON
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.navigation_history import BACK_SHORTCUT, FORWARD_SHORTCUT
@@ -74,7 +75,7 @@ class HistoryButton(QToolButton):
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setFixedSize(BUTTON_SIZE, BUTTON_SIZE)
         self.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
-        self.setAccessibleName("Forward" if forward else "Back")
+        self.setAccessibleName(words.NAV_FORWARD() if forward else words.NAV_BACK())
         self.set_target(None)
 
     @property
@@ -86,16 +87,16 @@ class HistoryButton(QToolButton):
         button is disabled and says what it waits for."""
 
         keys = self.shortcut_text
-        word = "Forward" if self._forward else "Back"
         if label:
-            description = f"{word} to {label}"
+            target = words.NAV_FORWARD_TO if self._forward else words.NAV_BACK_TO
+            description = target(place=label)
             tip = f"{description} ({keys})"
         elif self._forward:
-            description = "Nothing to go forward to"
-            tip = f"Forward ({keys}). Available after you go back."
+            description = words.NAV_NO_FORWARD()
+            tip = words.NAV_FORWARD_TIP(keys=keys)
         else:
-            description = "Nothing to go back to yet"
-            tip = f"Back ({keys}). Available once you have moved to another place."
+            description = words.NAV_NO_BACK()
+            tip = words.NAV_BACK_TIP(keys=keys)
         self.setEnabled(bool(label))
         self.setToolTip(tip)
         self.setAccessibleDescription(description)

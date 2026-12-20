@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final, cast
 
+from beatneat.application.restored_file import shown_notices
 from beatneat.ui import lossless_repair_flow
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import entries, plural
@@ -409,13 +410,17 @@ class AudioRepairTool:
                 tuple(str(item["error"]) for item in outcomes if item.get("error")),
                 keep_undo=bool(pending_receipts),
             )
-        pending, lines = [], []
+        pending, lines, kept = [], [], list[str]()
         for receipt in self._receipts:
             try:
-                service.undo_truncated_frame_repair(receipt.operation)
+                result = service.undo_truncated_frame_repair(receipt.operation)
             except (OSError, RuntimeError, ValueError) as error:
                 pending.append(receipt)
                 lines.append(f"{receipt.path.name}: {error}")
+            else:
+                if notice := result.get("notice"):
+                    kept.append(f"{receipt.path.name}: {notice}")
+        lines += shown_notices(kept)
         restored = len(self._receipts) - len(pending)
 
         self._receipts = tuple(pending)
@@ -462,7 +467,8 @@ def _repair_result(item: Mapping[str, Any]) -> str:
     }
     code = item.get("outcome", item.get("state"))
     message = item.get("message") or item.get("error")
-    return str(message or words.get(code, "See the repair journal in Activity"))
+    said = str(message or words.get(code, "See the repair journal in Activity"))
+    return f"{said}. {item['notice']}" if item.get("notice") else said
 
 
 def _final_frame_confirmation(items: Sequence[Mapping[str, Any]]) -> WriteConfirmationSpec:

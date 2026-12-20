@@ -23,6 +23,7 @@ from pathlib import PureWindowsPath
 from typing import Any, Final
 
 from beatneat.application.jriver_playlists import SMARTLIST_NOTE
+from beatneat.ui import review_messages as msg
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import plural
 from beatneat.ui.tool_run import (
@@ -44,10 +45,17 @@ _ACTIONS: Final = {
     "replace": "The kept copy takes the place",
     "remove_stale": "Dropped: the playlist holds the kept copy already",
 }
-WAITS: Final = (
-    "Playlist edits wait until your JRiver build is verified on a real install. The preview "
-    "shows what the repair would do; it can't be started yet."
-)
+WAITS: Final = msg.TOOL_JRIVER_WAITS.text
+
+
+def _display_action(action: str) -> Callable[[ToolRow], tuple[tuple[str, ...], str, str]] | None:
+    label = {
+        "replace": msg.TOOL_SERVERAUDIT_KEPT,
+        "remove_stale": msg.TOOL_SERVERAUDIT_DROPPED,
+    }.get(action)
+    if label is None:
+        return None
+    return lambda row: (row.cells, label(), row.tooltip)
 
 
 def _name(path: object) -> str:
@@ -73,6 +81,8 @@ def _recent_repair(service: Any) -> ApplyOutcome | None:
 
 class JRiverPlaylistsTool:
     key = "jriver_playlists"
+    apply_progress = "Repairing JRiver playlists…"
+    undo_progress = "Restoring JRiver playlists…"
     name = "JRiver playlists"
     description = (
         "Give the places removed duplicate copies left in JRiver's static playlists to the kept "
@@ -131,6 +141,7 @@ class JRiverPlaylistsTool:
                 selectable=bool(confirmation),
                 tooltip=f"{item.get('removed_path')} → {item.get('target_path')}",
                 payload=confirmation,
+                display_text=_display_action(str(item.get("action"))),
             )
             for item in result.get("items") or ()
         )
@@ -148,7 +159,8 @@ class JRiverPlaylistsTool:
             lines.append(SMARTLIST_NOTE)
         if result.get("removals_note"):
             lines.append(str(result["removals_note"]))
-        note = WAITS if result.get("status") == "waits_for_verification" else ""
+        waits = result.get("status") == "waits_for_verification"
+        note = WAITS if waits else ""
         if not note:
             note = (
                 "Each playlist is read again before its change; its full order is journaled, so "
@@ -156,6 +168,24 @@ class JRiverPlaylistsTool:
                 if rows
                 else "No JRiver playlist holds a removed copy's place."
             )
+        detail = (
+            msg.TOOL_JRIVER_WAITS
+            if waits
+            else msg.TOOL_SERVERAUDIT_JOURNAL
+            if rows
+            else msg.TOOL_SERVERAUDIT_NONE
+        )
+
+        def display_summary() -> tuple[str, str]:
+            return msg.TOOL_SERVERAUDIT_JRIVER(
+                places=msg.TOOL_SERVERAUDIT_PLACES(n=int(counts.get("stale_entries") or 0)),
+                playlists=msg.TOOL_SERVERAUDIT_LISTS(n=int(counts.get("playlists") or 0)),
+                replaced=int(counts.get("replace") or 0),
+                removed=int(counts.get("remove_stale") or 0),
+                missing=int(counts.get("target_not_in_jriver") or 0),
+                unknown=int(counts.get("no_retained_copy") or 0),
+            ), detail()
+
         return AuditOutcome(
             rows,
             lines[0],
@@ -165,6 +195,7 @@ class JRiverPlaylistsTool:
             total=1,
             lines=tuple(lines),
             recent_undo=_recent_repair(service),
+            display_summary=display_summary,
         )
 
     def preview(
@@ -174,46 +205,42 @@ class JRiverPlaylistsTool:
         all_removals = (query or {}).get("removals") == "all"
         confirmations = {row.payload for row in rows if isinstance(row.payload, str)}
         if not rows:
-            return PreviewOutcome(None, 0, "Nothing to repair.")
+            return PreviewOutcome(None, 0, msg.TOOL_JRIVER_NONE())
         if len(confirmations) != 1:
-            return PreviewOutcome(None, 0, WAITS)
+            return PreviewOutcome(None, 0, msg.TOOL_JRIVER_WAITS())
         if len(rows) != len([row for row in rows if row.selectable]):
-            return PreviewOutcome(None, 0, "The repair takes every listed place.")
+            return PreviewOutcome(None, 0, msg.TOOL_JRIVER_ALL())
         (confirmation,) = confirmations
-        title = f"Repair {plural(len(rows), 'playlist place')}"
+        title = msg.TOOL_JRIVER_TITLE(n=len(rows))
         spec = WriteConfirmationSpec(
             title=title,
-            eyebrow="Changes JRiver's playlists",
+            eyebrow=msg.TOOL_JRIVER_CHANGES(),
             kind="change",
-            summary=(
-                "Each removed copy's place goes to the kept copy at the same position; where the "
-                "playlist holds the kept copy already, the place goes. Smartlists and media "
-                "files are not touched."
-            ),
+            summary=(msg.TOOL_JRIVER_SUMMARY()),
             rows=tuple(
-                ChangeRow(row.cells[0], f"Place {row.cells[1]}", row.cells[2], row.cells[3])
+                ChangeRow(
+                    row.cells[0],
+                    msg.TOOL_JRIVER_PLACE(value=row.cells[1]),
+                    row.cells[2],
+                    row.cells[3],
+                )
                 for row in rows[:ROWS]
             ),
             steps=(
-                "Read each playlist again; one that changed since this preview is refused.",
-                "Journal the playlist's full order and read it back.",
-                "Rebuild the playlist in the new order (Clear, then AddFiles) and read it back.",
-                "Put each removed copy whose places all moved back on JRiver's waiting changes, "
-                "so its old entry can go in that separate step (only under Remove).",
+                msg.TOOL_JRIVER_REREAD(),
+                msg.TOOL_JRIVER_JOURNAL(),
+                msg.TOOL_JRIVER_REBUILD(),
+                msg.TOOL_JRIVER_WAITING(),
             ),
-            problems=(
-                (f"The confirmation lists the first {ROWS}; Results lists them all.",)
-                if len(rows) > ROWS
-                else ()
-            ),
-            unchanged=("media files", "Smartlists", "every other playlist entry"),
-            reversibility="Undo rebuilds each playlist exactly from its journaled order.",
+            problems=((msg.TOOL_JRIVER_LIMIT(limit=ROWS),) if len(rows) > ROWS else ()),
+            unchanged=(msg.TOOL_JRIVER_MEDIA(), "Smartlists", msg.TOOL_JRIVER_OTHER()),
+            reversibility=msg.TOOL_JRIVER_REVERSIBLE(),
             confirm_label=title,
         )
         return PreviewOutcome(
             spec,
             len(rows),
-            f"Ready to repair {plural(len(rows), 'playlist place')}.",
+            msg.TOOL_JRIVER_READY(n=len(rows)),
             context={"confirmation_id": confirmation, "all_removals": all_removals},
         )
 
@@ -260,20 +287,17 @@ class JRiverPlaylistsTool:
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         return WriteConfirmationSpec(
-            title="Undo the JRiver playlist repair",
-            eyebrow="Changes JRiver's playlists",
+            title=msg.TOOL_JRIVER_UNDO(),
+            eyebrow=msg.TOOL_JRIVER_CHANGES(),
             kind="change",
-            summary=(
-                "Each repaired playlist is rebuilt exactly from the order journaled just before "
-                "the change. A playlist changed in JRiver since is left alone."
-            ),
+            summary=(msg.TOOL_JRIVER_UNDO_NOTE()),
             rows=(),
             steps=(
-                "Read each playlist; one changed in JRiver since is left alone.",
-                "Rebuild it in its journaled order (Clear, then AddFiles) and read it back.",
+                msg.TOOL_JRIVER_UNDO_READ(),
+                msg.TOOL_JRIVER_UNDO_REBUILD(),
             ),
-            unchanged=("media files", "Smartlists"),
-            confirm_label="Undo the repair",
+            unchanged=(msg.TOOL_JRIVER_MEDIA(), "Smartlists"),
+            confirm_label=msg.TOOL_JRIVER_UNDO_CONFIRM(),
         )
 
     def choose(self, _service: Any, _row: ToolRow, _value: str) -> str:

@@ -2680,6 +2680,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Copy recognized album images when some tracks move to one folder for the same album.",
     ),
     _ref(
+        "move_folder_rest",
+        "naming",
+        "moveFolderRestCheckBox",
+        "Move an album's other files",
+        "On",
+        "Move scans, logs and playlists along when a whole album gets a new folder.",
+    ),
+    _ref(
         "playlist_files_follow_changes",
         "naming",
         "playlistFilesFollowChangesCheckBox",
@@ -6305,7 +6313,7 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "journalTagBeforeStateCheckBox",
         "Tag history",
         "On",
-        "Record the original tags in the write history so audits can use them later.",
+        "Record earlier tag values that audits can use later.",
     ),
     _ref(
         "tag_editor_enabled",
@@ -8300,11 +8308,10 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             + _link("backup_retention_days")
             + " sets the age used by the manual cleanup "
             "preview; Clear all backups needs its own confirmation.",
-            "Bulk Apply accepts 2-256 approvals and is all-or-restored; bulk Undo restores in "
-            "reverse order.",
-            "Full Auto writes an MP3's approved tags, filename and new cover in one verified "
-            "transaction (one backup, one staged copy); its Undo restores the original tags, "
-            "name and cover together.",
+            "Bulk Apply accepts 2 to 256 approvals. A stopped batch can keep completed changes. "
+            "Undo of a whole batch needs all the backups and restores files in reverse order.",
+            "Full Auto can write approved tags, filename and cover together. When it keeps the "
+            "backup, Undo restores all three.",
             "A standardized name another file already holds is never taken: the file keeps its "
             "name, and Apply, Bulk Apply and Full Auto name the other file and whether it is a "
             "byte-identical copy, the same audio with other tags or other audio. Neither file is "
@@ -8313,8 +8320,9 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "manage must be exactly as before, or nothing is written and the field is named.",
             "A damaged source (a failed integrity audit with damage other than a truncated final "
             "frame) is never written automatically, and Review &gt; Damaged sources lists it.",
-            _link("apply_changes_immediately") + " removes desktop confirmation windows only; "
-            "every check above still runs.",
+            _link("apply_changes_immediately") + " can skip the usual desktop Apply or Rename "
+            "question. An explicit field removal still asks and keeps a backup. File Undo "
+            "depends on the retained backups.",
         ),
         DocCollapsible(
             "what a write keeps, sets and records",
@@ -8364,8 +8372,9 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
                 DocText(
                     "<b>Recorded tags and the credits audit.</b> "
                     + _link("journal_tag_before_state")
-                    + " records each write's original tags in Activity's journal, so a loss stays "
-                    "recoverable when the backup is released. The credits audit "
+                    + " can record earlier tag values in Activity's journal. Very long values "
+                    "have only a fingerprint and entries that do not fit are left out. Undo "
+                    "needs the file backup. The credits audit "
                     "(Library &gt; Credits) finds credits earlier writes "
                     "dropped, from the recorded tags, a kept backup or a byte-identical copy, and "
                     "its confirmed repair writes them back exactly. It plans only what the writer "

@@ -12,13 +12,48 @@ import hashlib
 import statistics
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+
+# The line the shard plugin ends a run with when collected tests have no result (a pytest worker
+# that ended is not replaced); scripts/run_test_matrix.py repeats it for the shard.
+NOT_RUN_PREFIX = "Never ran: "
 
 LANES = (
     "parallel-unit",
     "parallel-integration",
     "serial-stateful",
     "serial-qt",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class TestShard:
+    name: str
+    lane: str
+    workers: int
+    shard_index: int = 0
+    shard_count: int = 1
+    # The unit part whose file list a parallel-unit shard runs; empty means its own name.
+    part: str = ""
+
+
+# Each unit part gets its own file list *before* pytest starts. Index/count then split the
+# collected cases of one list, balanced by the recorded times: the serial lanes, and since 0.9.2
+# the automation part, whose two workers reached 3.4 of a Linux runner slot's 5 GiB in one
+# process pair and took 64 of the local matrix's 82 minutes.
+TEST_SHARDS = (
+    TestShard("unit", "parallel-unit", 2),
+    TestShard("unit-automation-1", "parallel-unit", 2, 0, 2, "unit-automation"),
+    TestShard("unit-automation-2", "parallel-unit", 2, 1, 2, "unit-automation"),
+    TestShard("unit-rest", "parallel-unit", 3),
+    TestShard("integration", "parallel-integration", 2),
+    TestShard("stateful-1", "serial-stateful", 0, 0, 2),
+    TestShard("stateful-2", "serial-stateful", 0, 1, 2),
+    TestShard("qt-1", "serial-qt", 0, 0, 4),
+    TestShard("qt-2", "serial-qt", 0, 1, 4),
+    TestShard("qt-3", "serial-qt", 0, 2, 4),
+    TestShard("qt-4", "serial-qt", 0, 3, 4),
 )
 
 STATEFUL_MARKERS = (
@@ -83,6 +118,53 @@ def plan(root: Path) -> dict[str, list[str]]:
     for path in discover(root):
         result[lane_for(path, root)].append(path.relative_to(root).as_posix())
     return result
+
+
+def unit_parts(paths: Sequence[str]) -> dict[str, list[str]]:
+    """Preserve the unit lane's order, including new directories in the remainder."""
+    parts: dict[str, list[str]] = {"unit": [], "unit-automation": [], "unit-rest": []}
+    for path in paths:
+        if path.startswith(("tests/unit/application/", "tests/unit/audio/", "examples/plugins/")):
+            parts["unit"].append(path)
+        elif path.startswith("tests/unit/automation/"):
+            parts["unit-automation"].append(path)
+        else:
+            parts["unit-rest"].append(path)
+    return parts
+
+
+def file_list(shard: TestShard) -> str:
+    """The file list a shard runs: its unit part, or its whole lane."""
+    return (shard.part or shard.name) if shard.lane == "parallel-unit" else shard.lane
+
+
+def files_by_shard(lanes: Mapping[str, list[str]]) -> dict[str, list[str]]:
+    """Bind each worker group to its argument file, checking the unit partition.
+
+    Every file list is run by shards whose case indices are exactly 0 to count - 1, once each,
+    so each collected case of each file runs in exactly one shard.
+    """
+    unit = lanes["parallel-unit"]
+    parts = unit_parts(unit)
+    names = [shard.name for shard in TEST_SHARDS]
+    units = {file_list(shard) for shard in TEST_SHARDS if shard.lane == "parallel-unit"}
+    if len(set(names)) != len(names) or units != set(parts):
+        raise SystemExit(f"Invalid CI shard names: {names}, expected unit parts {list(parts)}")
+    assigned = [path for name in parts for path in parts[name]]
+    if not all(parts.values()) or len(assigned) != len(set(assigned)) or set(assigned) != set(unit):
+        raise SystemExit("Invalid CI unit parts: empty, repeated or missing unit files")
+    for name in dict.fromkeys(file_list(shard) for shard in TEST_SHARDS):
+        sharing = [shard for shard in TEST_SHARDS if file_list(shard) == name]
+        counts = {shard.shard_count for shard in sharing}
+        indices = sorted(shard.shard_index for shard in sharing)
+        if len(counts) != 1 or indices != list(range(sharing[0].shard_count)):
+            raise SystemExit(
+                f"Invalid CI case shards for {name}: indices {indices} of counts {sorted(counts)}"
+            )
+    return {
+        shard.name: parts[file_list(shard)] if shard.lane == "parallel-unit" else lanes[shard.lane]
+        for shard in TEST_SHARDS
+    }
 
 
 def shard_for(nodeid: str, shard_count: int) -> int:
@@ -155,19 +237,38 @@ def validate(result: dict[str, list[str]], root: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--lane", choices=LANES)
+    parser.add_argument("--shard", action="append", help="one shard of the selected lane")
+    parser.add_argument("--check-shards", nargs="+", help="verify the workflow evidence list")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--summary", action="store_true")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     result = plan(root)
     validate(result, root)
+    files = files_by_shard(result)
+    if args.check_shards and Counter(args.check_shards) != Counter(files.keys()):
+        parser.error(f"expected each shard exactly once: {', '.join(files)}")
+    if args.shard:
+        choices = [s.name for s in TEST_SHARDS if s.lane == args.lane]
+        if not args.lane or len(args.shard) != 1 or args.shard[0] not in choices:
+            parser.error("select a lane and exactly one of its shards")
+    elif args.lane == "parallel-unit":
+        parser.error("parallel-unit requires --shard")
     if args.summary:
         for lane, paths in result.items():
             print(f"{lane}: {len(paths)} files")
+        for shard in TEST_SHARDS:
+            if shard.lane == "parallel-unit":
+                cases = (
+                    f", cases {shard.shard_index + 1} of {shard.shard_count}"
+                    if shard.shard_count > 1
+                    else ""
+                )
+                print(f"  {shard.name}: {len(files[shard.name])} files{cases}")
     if args.lane:
-        print("\n".join(result[args.lane]))
-    if not (args.check or args.summary or args.lane):
-        parser.error("one of --check, --summary, or --lane is required")
+        print("\n".join(files[args.shard[0]] if args.shard else result[args.lane]))
+    if not (args.check or args.check_shards or args.summary or args.lane):
+        parser.error("one of --check, --check-shards, --summary, or --lane is required")
     return 0
 
 

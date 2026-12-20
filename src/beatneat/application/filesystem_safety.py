@@ -10,9 +10,12 @@ from collections.abc import Callable
 from ctypes import wintypes
 from functools import cache
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, cast
 
-DescriptorVerifier = Callable[[int], bool]
+if TYPE_CHECKING:
+    from beatneat.application.exact_files import Opened
+
+type DescriptorVerifier = Callable[[Opened], bool]
 
 
 def discard_partial_copy(path: Path, stream: BinaryIO) -> bool:
@@ -65,11 +68,26 @@ def _file_basic_info_reader() -> tuple[Any, type[Any]]:
 
 def restore_windows_picture_attributes(descriptor: int, attributes: int) -> None:
     """Set only Hidden and System on an exclusively created restore stage, by handle."""
-    import msvcrt
-
     mask = stat_module.FILE_ATTRIBUTE_HIDDEN | stat_module.FILE_ATTRIBUTE_SYSTEM
     if os.name != "nt" or type(attributes) is not int or not attributes or attributes & ~mask:
         raise ValueError("Invalid Windows picture attributes.")
+    _write_attributes(descriptor, attributes, mask)
+
+
+def set_folder_art_attributes(descriptor: int, attributes: int) -> None:
+    mask = (
+        stat_module.FILE_ATTRIBUTE_READONLY
+        | stat_module.FILE_ATTRIBUTE_HIDDEN
+        | stat_module.FILE_ATTRIBUTE_SYSTEM
+        | stat_module.FILE_ATTRIBUTE_ARCHIVE
+        | stat_module.FILE_ATTRIBUTE_NOT_CONTENT_INDEXED
+    )
+    _write_attributes(descriptor, attributes & mask, mask)
+
+
+def _write_attributes(descriptor: int, attributes: int, mask: int) -> None:
+    import msvcrt
+
     read, basic_info = _file_basic_info_reader()
     get_handle = cast(Callable[[int], int], vars(msvcrt)["get_osfhandle"])
     handle = get_handle(descriptor)
@@ -78,7 +96,7 @@ def restore_windows_picture_attributes(descriptor: int, attributes: int) -> None
     write.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
     write.restype = wintypes.BOOL
     info = basic_info()
-    info.file_attributes = attributes
+    info.file_attributes = attributes or stat_module.FILE_ATTRIBUTE_NORMAL
     size = ctypes.sizeof(info)
     if not write(handle, 0, ctypes.byref(info), size):
         raise OSError("Could not restore the picture attributes.")
@@ -88,6 +106,25 @@ def restore_windows_picture_attributes(descriptor: int, attributes: int) -> None
         or checked.file_attributes & mask != attributes
     ):
         raise OSError("Could not verify the restored picture attributes.")
+
+
+def copy_creation_time(source: int, stage: int) -> None:
+    """Copy only the Windows creation date between open files, when supported."""
+    import msvcrt
+
+    read, basic_info = _file_basic_info_reader()
+    get_handle = cast(Callable[[int], int], vars(msvcrt)["get_osfhandle"])
+    original = basic_info()
+    if not read(get_handle(source), 0, ctypes.byref(original), ctypes.sizeof(original)):
+        return
+    win_dll = cast(Callable[..., Any], vars(ctypes)["WinDLL"])
+    write = win_dll("kernel32", use_last_error=True).SetFileInformationByHandle
+    write.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    write.restype = wintypes.BOOL
+    dates = basic_info()
+    dates.creation_time = original.creation_time
+    # A share may decline attribute changes. Leave its default in that case.
+    write(get_handle(stage), 0, ctypes.byref(dates), ctypes.sizeof(dates))
 
 
 def windows_file_change_time(descriptor: int) -> int:
@@ -186,7 +223,9 @@ def removes_verified_files() -> bool:
     return os.name == "nt" or sys.platform in {"linux", "darwin"}
 
 
-def remove_verified_file_by_handle(path: Path, verifier: DescriptorVerifier) -> bool:
+def remove_verified_file_by_handle(
+    path: Path, verifier: DescriptorVerifier, *, readonly_picture: bool = False
+) -> bool:
     """Delete only the opened file object accepted by ``verifier``.
 
     Windows disposition is applied to the handle itself. Linux and macOS move the name into a
@@ -204,6 +243,8 @@ def remove_verified_file_by_handle(path: Path, verifier: DescriptorVerifier) -> 
 
             return retire_posix_copy(path, verifier)
         return False
+    from beatneat.application.exact_files import Opened, bound, still_there
+
     try:
         metadata = path.lstat()
         reparse_flag = getattr(stat_module, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
@@ -211,16 +252,35 @@ def remove_verified_file_by_handle(path: Path, verifier: DescriptorVerifier) -> 
             getattr(metadata, "st_file_attributes", 0) & reparse_flag
         ):
             return False
-        descriptor = _open_shared_delete_descriptor(path)
+        descriptor = (
+            open_for_change(path, delete=True, share_delete=False, attributes=True)
+            if readonly_picture
+            else _open_shared_delete_descriptor(path)
+        )
     except FileNotFoundError:
         return False
     try:
-        opened = os.fstat(descriptor)
-        if not stat_module.S_ISREG(opened.st_mode) or not os.path.samestat(path.lstat(), opened):
+        opened = Opened(descriptor)
+        numbered, named = opened.at(path), path.lstat()
+        if not numbered and not bound(path, opened):
             return False
-        if not verifier(descriptor):
+        if not verifier(opened):
             return False
-        _mark_descriptor_for_deletion(descriptor)
+        # The verifier can read a long song. The last look at the name comes after that: a WSL
+        # drive deletes whatever file is at the name by now, not the one that is open here.
+        # Without a lasting number only another size or time can show it.
+        if (numbered and not opened.at(path)) or not still_there(path, named):
+            return False
+        attrs = getattr(path.lstat(), "st_file_attributes", 0) if readonly_picture else 0
+        if attrs & stat_module.FILE_ATTRIBUTE_READONLY:
+            try:
+                set_folder_art_attributes(descriptor, attrs & ~stat_module.FILE_ATTRIBUTE_READONLY)
+                _mark_descriptor_for_deletion(descriptor)
+            except OSError:
+                set_folder_art_attributes(descriptor, attrs)
+                raise
+        else:
+            _mark_descriptor_for_deletion(descriptor)
         return True
     except FileNotFoundError:
         return False
@@ -229,6 +289,17 @@ def remove_verified_file_by_handle(path: Path, verifier: DescriptorVerifier) -> 
 
 
 def _open_shared_delete_descriptor(path: Path) -> int:
+    return open_for_change(path, delete=True, share_delete=True)
+
+
+def open_for_change(
+    path: Path, *, delete: bool, share_delete: bool, attributes: bool = False
+) -> int:
+    """Read without sharing writes. Allow a name change only where the OS call needs it."""
+    if os.name != "nt":
+        return os.open(
+            path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        )
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -237,7 +308,7 @@ def _open_shared_delete_descriptor(path: Path) -> int:
     delete_access = 0x00010000
     # An existing writer must block retirement. No new writer may change the verified
     # bytes between the final digest and setting the disposition on this handle.
-    share_read_delete = 0x00000001 | 0x00000004
+    share_read = 0x00000001 | (0x00000004 if share_delete else 0)
     open_existing = 3
     open_reparse_point = 0x00200000
     win_dll = cast(Callable[..., Any], vars(ctypes)["WinDLL"])
@@ -255,8 +326,8 @@ def _open_shared_delete_descriptor(path: Path) -> int:
     create_file.restype = wintypes.HANDLE
     handle = create_file(
         str(path),
-        generic_read | delete_access,
-        share_read_delete,
+        generic_read | (delete_access if delete else 0) | (0x0100 if attributes else 0),
+        share_read,
         None,
         open_existing,
         open_reparse_point,
@@ -359,37 +430,4 @@ def open_denying_changes(path: Path) -> int:
     that is a sharing violation (``PermissionError``), raised. A link is opened as itself, not
     followed. Other systems can't refuse such changes: there it is a plain read-only open."""
 
-    if os.name != "nt":  # pragma: no cover - POSIX
-        return os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    import msvcrt
-
-    generic_read = 0x80000000
-    share_read = 0x00000001
-    open_existing = 3
-    open_reparse_point = 0x00200000
-    win_dll = cast(Callable[..., Any], vars(ctypes)["WinDLL"])
-    kernel32 = win_dll("kernel32", use_last_error=True)
-    create_file = kernel32.CreateFileW
-    create_file.argtypes = (
-        wintypes.LPCWSTR,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        wintypes.LPVOID,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        wintypes.HANDLE,
-    )
-    create_file.restype = wintypes.HANDLE
-    handle = create_file(
-        str(path), generic_read, share_read, None, open_existing, open_reparse_point, None
-    )
-    if handle == ctypes.c_void_p(-1).value:
-        get_last_error = cast(Callable[[], int], vars(ctypes)["get_last_error"])
-        win_error = cast(Callable[[int], OSError], vars(ctypes)["WinError"])
-        raise win_error(get_last_error())
-    try:
-        open_osfhandle = cast(Callable[[int, int], int], vars(msvcrt)["open_osfhandle"])
-        return open_osfhandle(int(handle), os.O_RDONLY | getattr(os, "O_BINARY", 0))
-    except Exception:
-        kernel32.CloseHandle(handle)
-        raise
+    return open_for_change(path, delete=False, share_delete=False)

@@ -46,7 +46,8 @@ def test_no_backup_to_go_back_to_names_no_cause(
     with closing(service):
         operation_id = _stopped_batch(service, selections, monkeypatch, failing=2)
         for backup in _backups(service, service.invoke(PREVIEW, {"operation_id": operation_id})):
-            release_committed_backup(backup, backup.parent.parent)  # as backup retention does
+            # as backup retention does
+            release_committed_backup(backup, backup.parent.parent, still=lambda: True)
 
         preview = service.invoke(PREVIEW, {"operation_id": operation_id})
 

@@ -15,7 +15,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import review_messages as labels
 from beatneat.ui.tool_run import STEP_NAMES, StepIndicator, bind_tool_keys
+from beatneat.ui.tool_run_labels import back_to, form_title
 
 
 class ToolFormPage(QWidget):
@@ -39,6 +41,7 @@ class ToolFormPage(QWidget):
     ) -> None:
         super().__init__()
         self.setObjectName("toolRunPage")
+        title = form_title(title)
         self.setAccessibleName(title)
         self._writing = writing
         outer = QVBoxLayout(self)
@@ -67,7 +70,7 @@ class ToolFormPage(QWidget):
         label = QLabel(title)
         label.setObjectName("toolRunTitle")
         heading.addWidget(label, 1)
-        help_button = QPushButton("More about this tool")
+        help_button = QPushButton(labels.TOOL_RUN_HELP())
         help_button.setObjectName("toolRunHelpButton")
         help_button.setProperty("kind", "quiet")
         help_button.setProperty("actionIcon", "none")
@@ -89,6 +92,6 @@ class ToolFormPage(QWidget):
         return self._writing is not None and self._writing()
 
     def set_origin(self, origin: str | None) -> None:
-        text = f"Back to {origin or 'Tools'}"
+        text = back_to(origin)
         self.back_button.setText(text)
         self.back_button.setAccessibleName(text)

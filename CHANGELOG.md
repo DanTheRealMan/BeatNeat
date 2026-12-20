@@ -35,6 +35,279 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.2 (2026-12-19)
+
+**The year and more parts in file and folder names, a question before Tools change JRiver or Kodi, and
+more checks before a write after another program's save.** File and folder names can hold the album's
+year, the genre, the artist's first letter and the track or disc number alone. All songs of an album get
+the same year and stay in one folder. Existing patterns give the same names as before. Nothing moves by
+itself.
+
+When a whole album gets a new folder, its scans, logs and playlists now move along.
+
+**Upgrade facts.** One migration, `0189_folder_rest_events`, brings the total to 157 revisions. There is
+no new operation. The update upgrades your library, and 0.9.1 can't open it any more: to go back you need
+the database backup from before the update. That backup doesn't know what 0.9.2 wrote, so first undo what
+you don't want to keep. Settings profile v110 adds `move_folder_rest`; 0.9.1 refuses the profile. In a
+pattern of your own, `<` and `>` now have a meaning: 0.9.1 wrote them as `_`. Settings says so when a
+pattern holds one.
+
+### Plex
+
+- **Plex shows BeatNeat under its own name** in its list of devices, not as MP3 Cleaner. It stays the
+  same device there, so no second one appears.
+- **Ready for a limit that Plex has announced.** Plex will refuse requests for more than 1,000 entries
+  at once. BeatNeat now asks for at most that many. Versions before 0.9.2 ask for more and won't be able
+  to read a Plex library once Plex enforces the limit.
+
+### More parts for a name
+
+**Settings > Tags and names > File and folder names** has a button for each part, with one line about it.
+
+- **Five new parts:** `{year}`, `{genre}`, `{first_letter}`, `{track}` and `{disc}`, beside the five from
+  before.
+- **Nothing is left behind.** Text between `<` and `>` is left out when a part in it has no value.
+  `{album}< ({year})>` gives `Coastlines (1987)`, and `Coastlines` without a year.
+- **Three more ready-made patterns:** `Album (Year)`, `Year - Album`, and one folder for each first
+  letter.
+- **The example** shows a song with a year and one without. A pattern that does not work says what is
+  wrong.
+- **The terminal, the HTTP API and MCP** take the same patterns. `settings.update` and a profile import
+  refuse a pattern that does not work.
+
+### One album, one folder
+
+This is how patterns with the new parts work. All others name each song by itself, as before.
+
+- **Songs that shared a folder before share one with the year too,** in whatever order you apply them.
+  Albums that had their own folders keep their own.
+- **One year for an album:** the one research found, or the one at least three quarters of its dated
+  songs carry. So one wrong year among twelve songs costs an album nothing, and the preview of Rename
+  and of Apply says "11 of 12 songs say 1973." Otherwise the album gets no year, as a compilation with a
+  year for each song. No tag changes. The genre must be the same for all songs. A folder for the first
+  letter needs one letter for the whole album.
+- **An album keeps a folder the pattern gives,** with a year or without one, also when its year changes
+  later or you apply one song after another. New songs join it. Disc folders stay.
+- **When you choose another pattern,** the next Apply files its song by the new one. One Rename of the
+  whole album brings all its songs over in one go.
+- **Two albums stay two.** When another album is titled "Coastlines (1969)", the album "Coastlines" of
+  1969 gets the folder `Coastlines`, and the preview says why. Where a pattern puts several albums in one
+  folder, such as two artists' "Greatest Hits", a Rename gives it a year only when all have the same.
+- **An album in several folders gets one** with a Rename of all its songs. The folders stay apart when two
+  of them have songs that agree on a year of their own, such as `Pier (1969)` and `Pier (2003)`, and the
+  preview says so.
+- **Long names keep their room.** When the year does not fit beside an album's name, the folder does
+  without it. So "Volume 1" and "Volume 2" of a long title stay two folders.
+- **Give an album its year:** select all its songs in the Library, right-click and choose **Rename**. If
+  one of them can't move, or the folder holds a file that isn't in the Library yet, the album keeps its
+  folder, and the preview says why. So does an album of more than 256 songs, the most one Rename takes.
+- **Plex scans the folder an album left** after a Rename, so the old album does not stay in Plex. After
+  its Undo, Plex reads both folders too.
+
+### Scans, logs and playlists move along
+
+Covers and lyrics already moved with their songs. Now the other files that came with an album follow when
+all its songs get one new folder: scans, logs, cue sheets, booklets and playlists, also from folders such
+as `Scans`. This works in Rename, Apply, Bulk Apply and Full Auto.
+
+- **Only from the album's own folder.** Its name has to be the album's title after the change, with the
+  artist in the name or as the folder above, and no other song may be in it. A year in the name has to be
+  the songs' own. An artist's folder, a library folder, an Intake folder and folders with everyday names
+  such as `Documents`, `Photos` or `Wedding` keep their files.
+- **Only files that come with an album.** Letters, videos and everything else stay, and then the old folder
+  stays too. A cue sheet or checksum file that names a file that stays, or one outside the folder, stays.
+- **You decide about a doubtful folder.** The confirmation of a Rename names it, with a choice that is off.
+  Apply, Bulk Apply and Full Auto always leave its files there.
+- **A setting turns it off:** **Settings > Tags and names > File and folder names > Move an album's other
+  files**. It is on by default. A Rename can choose otherwise for one time: its confirmation has the same
+  choice, and changing it makes a new preview.
+- **The preview lists the files** with their number and size, and a list to open names every one that moves
+  or stays. If something in the folder changes after the preview, the songs move and the other files stay.
+- **The empty old folder goes,** also when it held only songs.
+- **Undo** makes the folder again and brings every file back. After a crash, the next start finishes the
+  move without asking.
+- **No file is replaced.** A file stays, and is named, when its name is taken, another program has it
+  open, its new path would be too long, or it is a link. More than 1,000 files stay in all.
+- **Playlists in the folder** get entries that fit the new place. A cue sheet or log is not changed. The
+  preview says so when a cue sheet names songs that get new file names.
+- **Nothing is copied.** The files are renamed on their drive. BeatNeat reads them only on a drive that
+  can't prove which file has a name, and then at most 500 MB in one go.
+
+### Rename
+
+- **A Rename of 256 songs works.** Above about 165 songs it failed after the confirmation, with
+  "Filename transaction evidence is not bounded", and changed nothing. The journal now stores a large
+  Rename in a shorter form that holds every fact, also when playlists name its songs. If one is still too
+  large, its preview says so.
+- **Songs can take the folder that another album leaves in the same Rename.** When that album had a
+  cover, the whole Rename was taken back with "The folder gained audio before its images moved". It
+  works now.
+- **A cover whose name is taken holds back only its own album.** When a new folder already has a cover, or
+  two folders that become one both have one, their songs stay, the preview says why, and the other albums
+  move. Some cases with **Copy shared album images** still take the whole Rename back, as in 0.9.1. One
+  is a cover copied for songs that get another folder, when songs of another album come into one of the
+  two folders.
+- **A Rename goes by the tags.** It writes no tags, so a year you approved and did not apply yet does not
+  count for the folder. Apply uses it.
+- **A damaged entry stops nothing else.** When the record of such a Rename can't be read, the Activity
+  lists go on, the entry says so, and its Undo changes nothing.
+
+### BeatNeat understands the names it writes
+
+- A year at the start of a file or folder name is not read as an artist, also in `[1969] - Coastlines`
+  and in a year folder between the artist and the album.
+- The default pattern's `02-07 - Low Tide` on an album with several discs is no longer read as a song by
+  an artist named `02-07`. That counted as a name conflict and could hold such songs in Review, and
+  research looked for an artist with that name.
+- A genre in a file name is no part of the title: `The Alders - Hello [Pop]` is the song "Hello", and
+  `Pop - Hello` names no artist.
+
+### Setup
+
+- One sentence says that Apply also renames songs and moves them into artist and album folders, and where
+  to change it.
+- **An update with the Windows setup offers a backup of your library before it upgrades it.** Until now
+  that question came only when setup replaced MP3 Cleaner. An update from 0.9.0 to 0.9.1 upgraded the
+  library without asking, and going back then needs a backup you made yourself. Until you have opened the
+  desktop and answered, the server, the status icon and AI apps leave the library alone and say so.
+- **The Windows setup removes the database steps of another version.** An older setup run over a newer
+  BeatNeat left them, so the older program opened a library it doesn't know. From this version on it
+  refuses. The setup of 0.9.1 can't do that yet: the upgrade guide says how to go back to it.
+- **Setup can't be cancelled while it copies files.** An update stopped there left parts of two versions.
+  Every step before it can still be cancelled.
+
+### Tools
+
+- Tools asks before repairing JRiver playlists or running Kodi Clean. The Clean confirmation
+  shows the device, total song count and first rows, and warns about losing ratings and plays.
+
+- Tools shows when it is putting back approvals in BeatNeat or updating a library in Plex
+  or JRiver. File warnings and progress now describe changes to files only.
+
+- Folder artwork hides the empty cover list and its button until a folder has pictures to show.
+
+### Remove a date, genre, track or disc number
+
+| Before | Now |
+|---|---|
+| After you emptied one of these fields in Review and approved the song, Apply in the window could leave the old value in the file and still report success. | Apply removes what you approved. If BeatNeat can't carry the removal over, it stops before it writes and says why. |
+| Review could show the old value as if nothing would change. | The proposed side says **Removed**. Choose **Keep** for that field and approve again to keep the value. |
+| With **Database history only**, the window released the original after such a change, so Undo wasn't possible. | The original stays for every song that loses a field, also when Apply then writes its saved cover. Other songs normally follow your setting. |
+| **Apply approved changes immediately** could skip the question. | Apply always asks before it removes a field, and names the fields. |
+
+### Help and settings say what Undo needs
+
+- **Undo and backups.** The Help, the first-run setup, the tour and the settings promised Undo without
+  saying that it needs the kept backup. They now name **Full file backup** (the default) and what
+  always stays, and say what **Database history only** gives up.
+- **Questions before writing.** The Help says when **Apply approved changes immediately** lets Apply and
+  Rename go ahead without a question, and when BeatNeat asks all the same.
+- **Privacy.** The [privacy page](docs/privacy.md#network-behavior) lists every connection: when it is
+  made, what it sends and how to turn it off. It no longer says that update checks contact only GitHub:
+  SQLite has a check of its own, and an installation from source keeps SQLite current by itself.
+
+### Check the approved recording after other writes
+
+| Before | Now |
+|---|---|
+| A cover or repair could make a replacement song look unchanged. | BeatNeat checks what the file held before the write. Full Auto checks the recording before a combined write. |
+| An MP3 tag could change the estimated length and block Apply. | Review checks playing time from the decoded sound. A full fingerprint sample still needs a matching length. |
+| An open editor could trigger advice to scan the song. | Close the editor and preview again. |
+| After an outside edit the Library could show an old cover count, title or length. | BeatNeat updates the file details and remembers when Apply still needs to check the recording. |
+| A repair or trim after an outside edit could leave a stale approval. | Review explains the repair or cut and asks for a new approval. A missing fpcalc now leads to setup. |
+| After an outside edit and a cover change, scanning could leave Apply blocked. | If the sound differs or cannot be compared, listen to the file and approve it again if the proposal fits. Full Auto flags it once for Review. |
+| A temporary fingerprint failure could hold a song indefinitely. | Full Auto tries again on each run. A match lets the song continue. |
+| Withdrawing approval or adding a cover before the first approval could let old tags reach a replacement song. | The recording check stays with the proposal through withdrawal, Approve all and automatic approval. |
+| A Review preview could stop when another program held the writing role. | Single, bulk and album previews work from a read-only server or terminal and with Apply off. If the preview cannot save a match, Apply checks again. |
+| A matching recording after an outside tag edit could invalidate Album Apply's own preview. | The preview shows the current tags. Apply checks the sound again and can write on the first confirmation. |
+| A rename after an outside edit could hide a replacement song. | Rename and Undo keep the proposal's recording check. An individual approval tells you when the sound differs, even on the first approval. |
+| An app had to try Apply to find out about a pending check. | The Review queue and song details include `recording_check_pending`. |
+| Full Auto could check many recordings before responding to Stop or Pause. | It shows progress and responds between songs. A missing fpcalc gets one alert until the tool returns or the set of affected songs changes. |
+| A script could accept a changed recording without saying so. | An individual approval that settles a recording check returns `recording_accepted` and explains what it accepted. |
+
+### Check for a last-minute save
+
+| Before | Now |
+|---|---|
+| Another program could save a song while Apply or Undo waited for the file. | BeatNeat checks the song and the new copy again after each wait. It replaces the song in one step so its name stays in place. |
+| A replacement could disappear when a move finished or a picture went to recovery. | BeatNeat keeps the verified copy open while removing the other one. On Windows it removes the checked file by handle. |
+| A brief reader could stop a move, and retrying a locked folder picture left extra copies. | A move waits briefly. A locked picture stays in place without making another copy. |
+| Check and resolve could show a missing song without its copies. | Tag and cover entries list the recorded backup and staging locations when the song is missing. |
+| A new PNG could take a free export name before the picture was saved. | Export refuses an occupied name unless you chose to replace that specific picture. |
+| A song could stay hidden after repair or Undo on some drives or while an editor held it open. | BeatNeat checks how it can put the song back before moving it aside. |
+| A network drive could give the same song a new file ID during a change. | If the ID changes or is missing, BeatNeat reads the file again and checks its size and SHA-256. On such a drive some changes read a song about one and a half times as often as elsewhere. |
+| Undo of a tag change failed on Linux drives without file IDs. | Undo works wherever Apply does, also on a drive with neither hard links nor a rename that refuses an occupied name. |
+| Some network drives, and Windows drives to Linux (WSL), let another program replace a song that BeatNeat holds open. A version of the same size and time went unnoticed. | Only a lasting file number counts as proof. Without one, BeatNeat reads the song by its name again, right before the change. |
+| If another program saved over a song right after its restore, the recovery copy was removed anyway. The same could happen to a folder picture, the original of a lossless conversion and a song after Undo of a final frame repair. | The copy goes only if a lasting file number proves that the restored file is still there. Otherwise it stays, also with **Database history only**. The result, Activity and the window say why, and where it is. |
+| On drives to Linux (WSL), another program's version could be deleted if it was saved while BeatNeat read a long song for the last time. | BeatNeat looks at the name again after reading. The other version stays. The message says so, and where the version from before is. |
+| With **Database history only**, the original went after a tag or cover change even if another program had just saved over the song. | BeatNeat looks once whether its song is still there. If not, the original stays, and the result says where. Nothing more is read. |
+| If BeatNeat stopped during a restore, the restore stayed open. A second try found the song's own place occupied. | The next start finishes the restore, or says what to do. If a file can't be read or its folder is away, the restore waits on Home with **Try again now**. If the recovery copy is gone, the text names a whole hidden copy. |
+| A restore of many pictures or songs could fill the window with one message about kept copies. | The window names the first five, how many more there are, and the folder that has them all. |
+| A format conversion removed the old song without another look at its backup. | BeatNeat checks and holds the backup while the old song goes. |
+| A restore from your own backup copy could clear another file at its temporary name. | Only the copy that BeatNeat made and checked is moved or cleared. |
+| Some Linux drives refused Rename even when they could safely give a file a new name. | BeatNeat can use a hard link and checks both names and the bytes before removing the old name. |
+
+See [what to check after a competing save](docs/data-safety.md#when-another-program-saves-the-file).
+
+### Finish an interrupted Bulk Undo
+
+| Before | Now |
+|---|---|
+| Editing a returned song could leave the rest of Bulk Undo waiting. | Once the return is verified and recorded, editing, renaming or deleting the song leaves its Undo complete. |
+| A staged song could keep Undo from returning an album with shared pictures. | On restart, BeatNeat verifies the copy and finishes the restores it can prove. |
+| A changed song could leave the batch stuck or count as restored. | Activity names the songs to check. Other songs can finish. |
+| Another file could take a moved song's name just before Undo removed the applied copy. | Undo holds the restored original open and removes only the verified applied file. |
+
+See [how to check an interrupted Undo](docs/user-guide/activity-undo-and-recovery.md#when-a-drive-is-unavailable).
+
+### Keep drawing after a chart changes
+
+- **Desktop.** If a chart loses a point while drawing, the window keeps what it has drawn and
+  tries again on the next repaint. Custom widgets now finish painting even when drawing stops
+  early. Repeated errors of the same kind on a widget produce one warning without any song data.
+
+### Draft translations for native review
+
+BeatNeat still opens in English. Developers can try setup, navigation, Home, Library,
+Activity, shared confirmations and one Review workflow in German, French and Spanish.
+Why now shows recognized rules, verdicts and evidence in the reader's language.
+Unrecognized statements keep the complete recorded sentence. The trial also includes
+Duplicates, Tools and Analytics, including Accuracy and the Genre explorer.
+The drafts also cover naming patterns, album folder notes, known Apply
+refusals and recording checks. They remain off for ordinary launches.
+The [language trial](docs/developer/language-trial.md) includes the draft glossary and
+instructions for checking the messages offline.
+
+| Check | Before | Now |
+|---|---|---|
+| Displaying a translated heading in the confirmation table | Sorting could use the wrong field | Sorting uses the column ID |
+| Reviewing translated choices | English interface | Three draft catalogs and a test with longer words |
+| Finding more approval options | Some fonts showed a box beside Approve | The button uses the platform's down arrow |
+| Reading clock times and file sizes in a German trial | Home could show 8:18 PM and 3.76 KB | Home shows 20:18 and 3,76 KB |
+| Switching languages | Library tables used English headings | Translated headings keep saved column identities and sort order |
+| Hearing a single Review step | The screen reader announced “1 steps” | It announces “1 step” |
+| Reading the Genre explorer | Chart instructions and play counts used English | Draft labels and spoken descriptions keep the same music names and track selections |
+| Comparing German headings | The Keep and Now labels nearly touched | The headings have separate space in every draft |
+
+The translation trial changes no stored setting, operation, database table or write policy.
+
+### BeatNeat in the Claude app under its own name
+
+**Settings > Automation > Automation access > Play from the Claude app** saves `BeatNeat.mcpb`. Install
+this file in the Claude app and it shows BeatNeat with its name, version and icon. An entry typed into
+the Claude app's configuration file shows only the name you typed there.
+
+- **What it can do.** It plays, pauses and stops songs, says what is playing and gives links to songs in
+  Plex. It can't change a song, a tag or your library. BeatNeat's local server must be running.
+- **No token in the file.** The extension reads the playback token on this computer each time.
+- **Nothing else to install.** If you installed BeatNeat with setup, the extension starts that program.
+  With a copy of the source code it uses the Python that BeatNeat's environment was made from.
+- **In the terminal:** `beatneat automation claude-extension` saves the same file.
+- **In your own pages** the name is `host:BeatNeat`.
+- **Fixed:** `beatneat automation playback-bridge --install` failed in a BeatNeat that was installed with
+  setup, because one source file was missing there. The bridge now also reports BeatNeat's version instead
+  of 0.7.54.
+
 ## 0.9.1 (2026-12-19)
 
 **Trim silence and leftover radio songs, and safer repairs.** BeatNeat finds songs that start or end

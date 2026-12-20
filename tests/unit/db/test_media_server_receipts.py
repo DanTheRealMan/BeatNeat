@@ -615,8 +615,9 @@ def test_recovery_storage_does_not_supply_a_library_path(
     assert media_changes_for_operation(database, ENTRY) == ()
 
 
+@pytest.mark.parametrize("named", [None, {"parent_operation_id": ENTRY}])
 def test_managed_restore_requires_exact_parent_and_current_terminal_state(
-    database: SessionFactory, tmp_path: Path
+    database: SessionFactory, tmp_path: Path, named: dict[str, object] | None
 ) -> None:
     source = tmp_path / "Music" / "Track.mp3"
     restore_id = "d" * 32
@@ -629,6 +630,7 @@ def test_managed_restore_requires_exact_parent_and_current_terminal_state(
         event_type="STARTED",
         source_path=source,
         message="Restore started.",
+        details=named,
     )
     assert media_changes_for_operation(database, ENTRY) == ()
     assert media_changes_for_operation(database, restore_id) == ()
@@ -693,11 +695,13 @@ def test_unproven_removal_details_do_not_supply_refresh_paths(
 
 
 @pytest.mark.parametrize(
-    ("managed", "same_source", "metadata"),
+    ("managed", "same_source", "metadata", "named"),
     [
-        (False, True, {}),
-        (True, False, {}),
-        (True, True, {"reconciled": True}),
+        (False, True, {}, None),
+        (True, False, {}, None),
+        (True, True, {"reconciled": True}, None),
+        (True, True, {}, {"parent_operation_id": "f" * 32}),
+        (True, True, {}, {"parent_operation_id": ENTRY, "reconciled": True}),
     ],
 )
 def test_refuse_recycle_bin_foreign_path_and_reconciliation_restore_receipts(
@@ -706,6 +710,7 @@ def test_refuse_recycle_bin_foreign_path_and_reconciliation_restore_receipts(
     managed: bool,
     same_source: bool,
     metadata: dict[str, object],
+    named: dict[str, object] | None,
 ) -> None:
     source = tmp_path / "Music" / "Track.mp3"
     recovery_target = source if same_source else source.with_name("Different.mp3")
@@ -717,6 +722,7 @@ def test_refuse_recycle_bin_foreign_path_and_reconciliation_restore_receipts(
         event_type="STARTED",
         source_path=recovery_target,
         message="Restore started.",
+        details=named,
     )
     store.append(
         operation_id=restore_id,

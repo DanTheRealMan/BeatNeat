@@ -181,7 +181,7 @@ class _SplitService:
 
 def test_various_artists_splits_audit_pilot_and_confirmed_repair(qtbot: Any) -> None:
     # 0.8.37 (part RD2): Duplicate albums' More menu on the five-step page: Show Various
-    # Artists splits reads them; a pilot or all is a write action, planned and confirmed once.
+    # Artists splits reads them; a pilot or all changes Plex after one confirmation.
     from tests.ui.tool_pages import idle, log, open_page, run_menu_action
 
     from beatneat.ui.action_icons import WRITE_ACTION_PROPERTY
@@ -189,7 +189,7 @@ def test_various_artists_splits_audit_pilot_and_confirmed_repair(qtbot: Any) -> 
     service = _SplitService()
     page, specs = open_page(qtbot, service, AlbumDuplicatesTool())
     pilot = next(a for a in page.more_menu.actions() if a.objectName() == "toolRunAction_va_pilot")
-    assert pilot.property(WRITE_ACTION_PROPERTY) is True
+    assert pilot.property(WRITE_ACTION_PROPERTY) is None
 
     run_menu_action(qtbot, page, "va_splits")
     idle(qtbot, page, lambda: "listed in Results" in page.message_label.text())
@@ -203,6 +203,7 @@ def test_various_artists_splits_audit_pilot_and_confirmed_repair(qtbot: Any) -> 
     assert service.calls[2][1]["confirmation_id"] == "c" * 64
     (spec,) = specs
     assert spec.title == "File 2 tracks under Various Artists" and spec.eyebrow == "Changes Plex"
+    assert spec.kind == "change"
     # 0.8.61 (plain names): the log names the run plainly, not by its field name.
     assert "Activity journal for run " + "d" * 32 in log(page)
 
@@ -278,7 +279,7 @@ def test_repair_playlists_lists_every_change_and_repairs_after_confirmation(qtbo
     action = next(
         a for a in page.more_menu.actions() if a.objectName() == "toolRunAction_repair_playlists"
     )
-    assert action.property(WRITE_ACTION_PROPERTY) is True
+    assert action.property(WRITE_ACTION_PROPERTY) is None
 
     run_menu_action(qtbot, page, "repair_playlists")
     idle(qtbot, page, lambda: "Pointed 1 playlist entry" in page.message_label.text())
@@ -287,6 +288,7 @@ def test_repair_playlists_lists_every_change_and_repairs_after_confirmation(qtbo
     assert service.calls[1][1]["confirmation_id"] == "e" * 64
     (spec,) = specs
     assert spec.title == "Repair 2 playlist entries" and spec.eyebrow == "Changes Plex"
+    assert spec.kind == "change"
     assert [row.track for row in spec.rows] == ["Party", "Party"]
     assert spec.rows[0].before == "Love Shack.mp3" and spec.rows[0].after == "Love Shack.flac"
     text = log(page)

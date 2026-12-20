@@ -22,6 +22,7 @@ from beatneat.domain.pipeline import (
     ProviderLookupState,
     ReviewState,
 )
+from beatneat.messages import display_date, display_number, display_time, viewing_draft
 
 
 def folder_art_attention_notice(attention: object) -> str | None:
@@ -47,6 +48,8 @@ def format_duration(seconds: float, display: Literal["seconds", "minutes_seconds
         rounded = max(0, round(seconds))
         minutes, remaining = divmod(rounded, 60)
         return f"{minutes}:{remaining:02d}"
+    if viewing_draft():
+        return f"{display_number(seconds, decimals=1)} s"
     return f"{seconds:.1f} s"
 
 
@@ -143,6 +146,8 @@ def deep_stage_eta_label(
 def local_time_text(value: datetime) -> str:
     """A recorded check time in the computer's local time (0.7.72)."""
 
+    if viewing_draft():
+        return local_stamp(value.astimezone())
     return value.astimezone().strftime("%Y-%m-%d %H:%M")
 
 
@@ -155,6 +160,8 @@ def format_bytes(byte_count: int) -> str:
     for suffix in ("KiB", "MiB", "GiB", "TiB"):
         value_float = value / 1024
         if value_float < 1024 or suffix == "TiB":
+            if viewing_draft():
+                return f"{display_number(value_float, decimals=1)} {suffix}"
             return f"{value_float:.1f} {suffix}"
         value = round(value_float)
     raise AssertionError("unreachable byte formatter state")
@@ -206,6 +213,8 @@ def local_stamp(value: datetime, *, seconds: bool = False) -> str:
     """
 
     aware = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    if viewing_draft():
+        return f"{display_date(aware.astimezone().date())} {display_time(aware, seconds=seconds)}"
     return aware.astimezone().strftime("%Y-%m-%d %H:%M:%S" if seconds else "%Y-%m-%d %H:%M")
 
 

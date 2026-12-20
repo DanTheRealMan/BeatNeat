@@ -64,12 +64,17 @@
   `automation_client_retry_seconds` re-reading the connection file, re-read the token on a 401 and
   never open the database. The bridge speaks the MCP `initialize` handshake (protocol revisions
   `2024-11-05` to `2025-11-25`).
+- **Extension for the Claude app.** `automation claude-extension` and Settings > Automation >
+  Automation access save `BeatNeat.mcpb`, the same bridge with BeatNeat's name, version and icon.
 - **Playback.**
   - `library.play` (HTTP `POST /v1/library/play`, MCP `library_play`) plays one library track by
-    `path` or Plex `rating_key` with `player` `builtin` (default) or `default_app`, `start_seconds`
-    0-86,400 and `preview_seconds` 1-600 (starting about a third in); only current regular
-    supported files inside the saved library roots (scan roots plus the Plex Windows root), no
-    links or linked folders.
+    `track_id`, `path` or Plex `rating_key` with `player` `builtin` (default) or `default_app`.
+    The built-in player accepts `start_seconds` 0-86,400 and `preview_seconds` 1-600
+    (starting about a third in). Only current regular supported files inside the saved
+    library roots (scan roots plus the Plex Windows root) can play. Links and linked
+    folders are refused. A missing former path reports a verified current path when
+    the song is unambiguous. [`follow_renames`](../automation/playback-and-track-links.md#libraryplay)
+    opts into playing it in the same call.
   - `library.play.stop`, `.pause`, `.resume` and `.status` report `state` `idle`, `loading`,
     `playing`, `paused`, `stopped`, `finished` or `error`; pausing or resuming with nothing playing
     is HTTP 409; playback is `mutates_media` and `mutates_database` false.

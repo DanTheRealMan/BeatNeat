@@ -46,6 +46,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
 from beatneat.application import genre_repair
+from beatneat.application.album_name_parts import album_namer
 from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationError,
@@ -155,13 +156,17 @@ KEEP_FILES: Final = 6
 STYLE_EVIDENCE_AGE: Final = timedelta(hours=6)
 _FOLDER: Final = "genre-repair"
 UNDO_NOTE: Final = (
-    "Undo genre repair restores a batch from its verified backups. The backups are kept "
-    "while the tag-frame backup strategy applies."
+    "Undo restores a genre repair batch from its verified backups. BeatNeat keeps them "
+    "with Keep the backup for Undo or Full file backup."
 )
 PLEX_NOTE: Final = (
     "After each batch, re-synchronization scans the written files' folders in Plex so "
     "Plex reads the restored genres."
 )
+
+
+def _keeps_genre_backups(settings: UserSettings) -> bool:
+    return settings.frames_only_backup == "retain" or settings.backup_strategy == "full_file"
 
 
 def _digest(value: object) -> str:
@@ -916,7 +921,7 @@ class GenreRepairOperations:
                     else REASON_LABELS
                 ),
             },
-            "undo": {"available": settings.frames_only_backup == "retain", "note": UNDO_NOTE},
+            "undo": {"available": _keeps_genre_backups(settings), "note": UNDO_NOTE},
             "plex_note": PLEX_NOTE,
             # 0.8.x (unreleased; over_long_paths): the files whose path is too long to keep,
             # renamed to fit as part of their genre write (shorten) or left out (skip), and the
@@ -1043,7 +1048,9 @@ class GenreRepairOperations:
         renamed: list[dict[str, Any]] = []
         if not to_fit:
             return skipped, renamed
-        tags = self._inventory_tags([int(row["record_id"]) for row, *_rest in to_fit])
+        record_ids = [int(row["record_id"]) for row, *_rest in to_fit]
+        tags = self._inventory_tags(record_ids)
+        shared = self._album_values(record_ids)
         for row, root, length, limit in to_fit:
             path = Path(str(row["path"]))
             values = tags.get(int(row["record_id"]), {})
@@ -1057,6 +1064,15 @@ class GenreRepairOperations:
                     include_disc_when_single=settings.include_disc_when_single,
                     limits=filename_limits(settings, root),
                     over_long="shorten",
+                    album_names=album_namer(
+                        factory,
+                        source=path,
+                        template=settings.naming_template,
+                        library_root=root,
+                        limits=filename_limits(settings, root),
+                        date=shared.get(int(row["record_id"]), (None, None))[0],
+                        genre=shared.get(int(row["record_id"]), (None, None))[1],
+                    ),
                 )
             except (KeptPathRefused, NamingError, ValueError) as exc:
                 skipped.append(
@@ -1101,6 +1117,22 @@ class GenreRepairOperations:
                     }
         return found
 
+    def _album_values(self, record_ids: Sequence[int]) -> dict[int, tuple[Any, str | None]]:
+        """The date and genre the Library holds for ``record_ids`` (0.9.2, for their names)."""
+
+        found: dict[int, tuple[Any, str | None]] = {}
+        with self._service.session_factory() as session:
+            for start in range(0, len(record_ids), 900):
+                for row in session.execute(
+                    text(
+                        "SELECT id, coalesce(date, year), genre FROM inventory_records "
+                        "WHERE id IN :ids"
+                    ).bindparams(bindparam("ids", expanding=True)),
+                    {"ids": list(record_ids[start : start + 900])},
+                ):
+                    found[int(row[0])] = (row[1], row[2])
+        return found
+
     def _recovery(self, rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """What the rows' backups need in the recovery folder (the user's pre-review): the
         bytes needed, the folder's current use, its limit, the volume's free space, whether it
@@ -1113,8 +1145,7 @@ class GenreRepairOperations:
         document: dict[str, Any] = {
             "files": len(rows),
             "backup_bytes_needed": needed,
-            "backups_kept": settings.frames_only_backup == "retain"
-            or settings.backup_strategy == "full_file",
+            "backups_kept": _keeps_genre_backups(settings),
             "folder": None if root is None else str(root),
             "make_room": (
                 "Preview pruning older backups to see what would be removed for the "
@@ -1417,14 +1448,9 @@ class GenreRepairOperations:
                 if remaining
                 else None
             ),
-            "backup_retained": settings.frames_only_backup == "retain"
-            or settings.backup_strategy == "full_file",
+            "backup_retained": _keeps_genre_backups(settings),
             "undo": {
-                "available": bool(written_total)
-                and (
-                    settings.frames_only_backup == "retain"
-                    or settings.backup_strategy == "full_file"
-                ),
+                "available": bool(written_total) and _keeps_genre_backups(settings),
                 "operation_ids": [
                     batch["undo_operation_id"] for batch in batches if batch["undo_operation_id"]
                 ],
@@ -1657,7 +1683,13 @@ class GenreRepairOperations:
         # 0.8.x (unreleased): a path too long to keep is renamed to fit or skipped
         # (over_long_paths); an unsafe one is refused, this file only.
         try:
-            relative = kept_write_target(path, library_root, values, settings).relative
+            relative = kept_write_target(
+                path,
+                library_root,
+                values,
+                settings,
+                session_factory=self._service.session_factory,
+            ).relative
         except KeptPathRefused as kept_refusal:
             return kept_refusal.document(path)
         target = library_root.joinpath(*relative.parts)

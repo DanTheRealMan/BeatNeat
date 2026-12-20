@@ -108,8 +108,8 @@ class HelpTopic:
 # Short intros for the topics whose guide summary is a reference line rather than an introduction.
 HELP_INTROS: dict[str, str] = {
     "overview": (
-        "BeatNeat finds what is wrong with your music files, proposes corrections and changes "
-        "nothing until you approve and apply them. Every change is backed up and can be undone."
+        "BeatNeat suggests corrections. You approve and apply them. Full file backup (the "
+        "default) keeps the originals for Undo."
     ),
     "library": (
         "Choose the folders that hold your music, then press Scan now; scanning only reads "
@@ -124,14 +124,13 @@ HELP_INTROS: dict[str, str] = {
         "at every cover. Nothing changes until you confirm."
     ),
     "review": (
-        "Decide fast, apply in batches: approve the proposals you agree with (A), then apply "
-        "them together from the amber bar at the bottom. Approving writes nothing; one "
-        "confirmation lists every change first, and Activity can undo it. Why this proposal, "
-        "under each proposal, says what to check and how each value was decided."
+        "Approve the proposals you agree with (A), then apply them together from the amber bar. "
+        "By default, Apply asks before writing. Activity can undo changes when the backups are "
+        "kept. Why this proposal explains the choices."
     ),
     "apply": (
-        "Apply writes the changes you approved. Each file is backed up and checked before and "
-        "after the write, and Activity can undo it."
+        "Apply writes the changes you approved. BeatNeat backs up and checks each file. Activity "
+        "offers Undo when the backup is kept."
     ),
     "duplicates": (
         "Copies of one recording, side by side: the kept copy first, then each copy to remove. "
@@ -145,12 +144,12 @@ HELP_INTROS: dict[str, str] = {
         "change's files as they are now and records your decision without changing a file."
     ),
     "activity": (
-        "One row per thing you did, newest first, times local. Undo restores a write's files "
-        "from their verified backups; Revoke withdraws approvals not applied yet."
+        "One row per thing you did, newest first, times local. Undo restores files from kept "
+        "backups. Revoke withdraws approvals not applied yet."
     ),
     "tools": (
-        "Maintenance tools for your files and Plex. Every tool audits first and writes nothing, "
-        "then you review the results, preview, apply and can undo."
+        "Maintenance tools for your files and Plex. Review the audit results and preview the "
+        "changes before applying a repair. File Undo needs the kept backups."
     ),
     "settings": (
         "Settings come in groups, essentials first and the rest under Advanced. Sub-groups gather "
@@ -178,8 +177,8 @@ HELP_INTROS: dict[str, str] = {
         "and nothing here changes files."
     ),
     "review-in-a-browser": (
-        "Read Review, and if you choose decide it, in a browser on this computer. It signs in "
-        "through BeatNeat, never receives the API token, and Apply stays in the desktop."
+        "Open Review in a browser on this computer. It signs in through BeatNeat and never "
+        "receives the API token. You can allow decisions and Apply separately."
     ),
     "assistant": (
         "Ask about your library in plain words. The Assistant reads and proposes; research "
@@ -188,8 +187,8 @@ HELP_INTROS: dict[str, str] = {
     ),
     "ai-and-cli-examples": (
         "Connect an AI assistant such as Claude, or a script, to BeatNeat: what to ask for "
-        "each goal, the operations it calls, and command-line recipes. Looking changes nothing; "
-        "every change is previewed and can be undone."
+        "each goal, the operations it calls, and command-line recipes. Looking changes nothing. "
+        "Preview file changes first. File Undo needs the kept backups."
     ),
 }
 

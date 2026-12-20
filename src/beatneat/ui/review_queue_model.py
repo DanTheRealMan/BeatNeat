@@ -41,6 +41,7 @@ from beatneat.ui.review_queue_index import (
     CELL_KEYS,
     CELL_TEXTS,
     CELL_TONE,
+    CHANGES_COLUMN,
     REVIEW_COLUMNS,
     STATE_COLUMN,
     ReviewQueueIndex,
@@ -70,6 +71,7 @@ REVIEW_VISUAL_ORDER: Final = (2, 1, 3, 8, 4, 7, 9, 6, 0, 5)
 REVIEW_HIDDEN_COLUMNS: Final = frozenset({9, 6, 0, 5})
 _DISPLAY: Final = int(Qt.ItemDataRole.DisplayRole)
 _EDIT: Final = int(Qt.ItemDataRole.EditRole)
+_ACCESSIBLE: Final = int(Qt.ItemDataRole.AccessibleTextRole)
 _USER: Final = int(Qt.ItemDataRole.UserRole)
 _TONE: Final = int(PIPELINE_ROW_TONE_ROLE)
 _FLAGS: Final = (
@@ -180,7 +182,7 @@ class ReviewQueueModel(TextTableModel):
 
     def _value(self, source: int, column: int, role: int) -> object:
         cells = self._cells[source]
-        if role in (_DISPLAY, _EDIT):
+        if role in (_DISPLAY, _EDIT) or (role == _ACCESSIBLE and column == CHANGES_COLUMN):
             return cells[CELL_TEXTS][column]
         if role == _TONE:
             return cells[CELL_TONE]

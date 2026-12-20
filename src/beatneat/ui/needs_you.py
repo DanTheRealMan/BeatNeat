@@ -62,6 +62,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.messages import display_number
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import NO_ACTION_ICON
 from beatneat.ui.focus_order import place_in_tab_order
 from beatneat.ui.home_configuration_panel import NeedRow
@@ -155,11 +157,11 @@ class FailureItem:
 def needs_you_text(count: int) -> str:
     """ "1 needs you", "3 need you" (Home's card heading says the same)."""
 
-    return f"{count:,} need{'s' if count == 1 else ''} you"
+    return words.ALERTS_NEEDS(n=count)
 
 
 def _notices_text(count: int) -> str:
-    return f"{count:,} notice{'' if count == 1 else 's'}"
+    return words.ALERTS_NOTICES(n=count)
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,7 +190,7 @@ class NeedsSummary:
 
         if self.needs:
             return needs_you_text(self.needs)
-        return _notices_text(self.notices) if self.notices else "Nothing needs you"
+        return _notices_text(self.notices) if self.notices else words.ALERTS_EMPTY()
 
     @property
     def text(self) -> str:
@@ -196,7 +198,7 @@ class NeedsSummary:
 
         if self.level == "none":
             return ""
-        return self.heading + (f" · {self.unseen:,} new" if self.unseen else "")
+        return self.heading + (f" · {words.ALERTS_NEW(n=self.unseen)}" if self.unseen else "")
 
     @property
     def short_text(self) -> str:
@@ -204,19 +206,19 @@ class NeedsSummary:
 
         if self.level == "none":
             return ""
-        return f"{self.needs or self.notices:,}"
+        return display_number(self.needs or self.notices)
 
     @property
     def accessible_name(self) -> str:
         if self.level == "none":
-            return "Nothing needs you"
+            return words.ALERTS_EMPTY()
         if not self.needs:
-            return f"Needs you: {_notices_text(self.notices)} for your information"
-        parts = [f"Needs you: {self.needs:,} item{'' if self.needs == 1 else 's'}"]
+            return words.ALERTS_NOTICE_NAME(notices=_notices_text(self.notices))
+        parts = [words.ALERTS_ITEMS(n=self.needs)]
         if self.failed:
-            parts.append(f"{self.failed:,} failed")
+            parts.append(words.ALERTS_FAILED(n=self.failed))
         if self.unseen:
-            parts.append(f"{self.unseen:,} new")
+            parts.append(words.ALERTS_NEW(n=self.unseen))
         if self.notices:
             parts.append(_notices_text(self.notices))
         return ", ".join(parts)
@@ -224,13 +226,13 @@ class NeedsSummary:
     @property
     def tooltip(self) -> str:
         if self.level == "none":
-            return "Nothing needs you now. This shows what does when something needs you."
-        first = self.heading + (f" ({self.failed:,} failed)" if self.failed else "")
+            return words.ALERTS_EMPTY_HINT()
+        first = self.heading + (f" ({words.ALERTS_FAILED(n=self.failed)})" if self.failed else "")
         lines = [f"• {title}" for title in self.titles[:_TOOLTIP_LINES]]
         more = len(self.titles) - len(lines)
         if more > 0:
-            lines.append(f"• and {more:,} more")
-        return "\n".join((first, *lines, "Click to see them, each with its actions."))
+            lines.append(f"• {words.ALERTS_MORE(n=more)}")
+        return "\n".join((first, *lines, words.ALERTS_HINT()))
 
 
 def summarize(rows: tuple[StatusRow, ...], *, unseen: int = 0) -> NeedsSummary:
@@ -256,7 +258,7 @@ def banner_row(banner: Banner) -> StatusRow:
     return StatusRow(
         spec.title,
         spec.text,
-        "Needs you" if needs else "Notice",
+        words.ALERTS_LABEL() if needs else words.ALERTS_NOTICE(),
         "attention" if needs else "neutral",
         need=spec.title if needs else "",
         failing=spec.tone == "danger",
@@ -292,9 +294,7 @@ class NeedsYouButton(QPushButton):
         # Its words when the row has room, down to the icon and the count when it has not.
         self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.setIconSize(QSize(self.ICON_SIZE, self.ICON_SIZE))
-        self.setAccessibleDescription(
-            "Opens the list of what needs you, each with its actions (Esc closes it)."
-        )
+        self.setAccessibleDescription(words.ALERTS_OPEN())
         self.hide()
 
     @property
@@ -399,7 +399,7 @@ class NeedsYouPanel(QFrame):
     def __init__(self, area: BannerArea, parent: QWidget) -> None:
         super().__init__(parent)
         self.setObjectName("needsYouPanel")
-        self.setAccessibleName("Needs you")
+        self.setAccessibleName(words.ALERTS_LABEL())
         self.setProperty("needsLevel", "none")
         self.hide()
         self._area = area
@@ -413,24 +413,22 @@ class NeedsYouPanel(QFrame):
         self.icon = HealthIcon("alert", 16, self)
         self.icon.setObjectName("needsYouPanelIcon")
         header.addWidget(self.icon, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.title = QLabel("Nothing needs you", self)
+        self.title = QLabel(words.ALERTS_EMPTY(), self)
         self.title.setObjectName("needsYouPanelTitle")
         header.addWidget(self.title, 1)
-        self.home_button = QPushButton("Open Home", self)
+        self.home_button = QPushButton(words.ALERTS_HOME(), self)
         self.home_button.setObjectName("needsYouOpenHomeButton")
         self.home_button.setProperty("kind", "quiet")
         self.home_button.setProperty("actionIcon", NO_ACTION_ICON)
-        self.home_button.setToolTip(
-            "Home's Configuration and health lists these with every other check."
-        )
+        self.home_button.setToolTip(words.ALERTS_HOME_HINT())
         self.home_button.clicked.connect(self.home_requested)
         header.addWidget(self.home_button)
-        self.close_button = QPushButton("Close", self)
+        self.close_button = QPushButton(words.ALERTS_CLOSE(), self)
         self.close_button.setObjectName("needsYouCloseButton")
         self.close_button.setProperty("kind", "quiet")
         self.close_button.setProperty("actionIcon", NO_ACTION_ICON)
-        self.close_button.setAccessibleName("Close the Needs you list")
-        self.close_button.setToolTip("Close the list (Esc).")
+        self.close_button.setAccessibleName(words.ALERTS_CLOSE_NAME())
+        self.close_button.setToolTip(words.ALERTS_CLOSE_HINT())
         self.close_button.clicked.connect(self.close_requested)
         header.addWidget(self.close_button)
         layout.addLayout(header)
@@ -445,17 +443,17 @@ class NeedsYouPanel(QFrame):
         content.setContentsMargins(0, 0, 0, 0)
         content.setSpacing(8)
         self._content_layout = content
-        self.notices_heading = QLabel("NOTICES", self.content)
+        self.notices_heading = QLabel(words.ALERTS_NOTICES_TITLE(), self.content)
         self.notices_heading.setObjectName("needsYouSectionHeading")
-        self.notices_heading.setAccessibleName("Notices")
+        self.notices_heading.setAccessibleName(words.ALERTS_NOTICES_NAME())
         content.addWidget(self.notices_heading)
         # The shell's banner area: its banners keep their actions, Show details and Dismiss.
         area.setParent(self.content)
         content.addWidget(area)
         area.show_in_list()
-        self.checks_heading = QLabel("CONFIGURATION AND HEALTH", self.content)
+        self.checks_heading = QLabel(words.ALERTS_CHECKS_TITLE(), self.content)
         self.checks_heading.setObjectName("needsYouSectionHeading")
-        self.checks_heading.setAccessibleName("Configuration and health")
+        self.checks_heading.setAccessibleName(words.ALERTS_CHECKS_NAME())
         content.addWidget(self.checks_heading)
         self._rows_layout = QVBoxLayout()
         self._rows_layout.setContentsMargins(0, 0, 0, 0)
@@ -522,7 +520,7 @@ class NeedsYouPanel(QFrame):
     def show_summary(self, summary: NeedsSummary) -> None:
         level = summary.level
         self.title.setText(summary.heading)
-        self.setAccessibleName(f"Needs you: {summary.heading}")
+        self.setAccessibleName(words.ALERTS_PANEL(heading=summary.heading))
         self.icon.set_key(LEVEL_ICONS.get(level, "alert"))
         if self.property("needsLevel") != level:
             self.setProperty("needsLevel", level)

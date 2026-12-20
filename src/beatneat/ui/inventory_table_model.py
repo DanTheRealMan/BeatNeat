@@ -16,6 +16,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import ClassVar, Final, Literal
 
@@ -48,15 +49,21 @@ from beatneat.domain.pipeline import (
     ReviewState,
 )
 from beatneat.domain.source_damage import (
-    DAMAGED_SOURCE_BADGE,
-    DAMAGED_SOURCE_GUIDANCE,
-    OUTDATED_GUIDANCE,
-    OUTDATED_LABEL,
     audit_findings,
     classify_source_integrity,
 )
 from beatneat.domain.unreadable_audio import kind_text
-from beatneat.ui.design_system import STATE_BY_KEY, STATE_KEY_ROLE
+from beatneat.messages import Message, display_date, display_number, display_time, viewing_draft
+from beatneat.ui import review_messages as words
+from beatneat.ui.design_system import STATE_KEY_ROLE
+from beatneat.ui.join_status import display_status
+from beatneat.ui.library_labels import (
+    badge_meaning,
+    badge_word,
+    integrity_label,
+    live_label,
+    pipeline_label,
+)
 from beatneat.ui.library_workspace import (
     DETAIL_COLUMN_COUNT,
     INVENTORY_ALBUM_COLUMN,
@@ -72,8 +79,7 @@ from beatneat.ui.library_workspace import (
     INVENTORY_YEAR_COLUMN,
     LIBRARY_NEED_NAMES,
     LIBRARY_NEEDS_ROLE,
-    LIBRARY_OUTSIDE_CHANGE_LABEL,
-    TRACK_COLUMNS,
+    TRACK_COLUMN_MESSAGES,
 )
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_paint import TextTableModel
@@ -82,16 +88,22 @@ from beatneat.ui.window_text import (
     format_confidence,
     format_duration,
     format_duration_mentions,
-    friendly_pipeline_label,
 )
 from beatneat.ui.write_confirmation import EMPTY_VALUE
 
 
+def _local_stamp(moment: datetime) -> str:
+    if not viewing_draft():
+        return moment.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+    aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+    local = aware.astimezone()
+    return f"{display_date(local.date())} {display_time(local, seconds=True)} {local:%Z}"
+
+
 def _need_text(need: LibraryNeed, row: InventoryRecord) -> str:
     if need == "similar_audio":
-        others = "other" if row.similar_tracks == 1 else "others"
-        return f"Sounds like {row.similar_tracks:,} {others}"
-    return LIBRARY_NEED_NAMES[need]
+        return words.LIBRARY_SIMILAR_COUNT(n=row.similar_tracks)
+    return LIBRARY_NEED_NAMES[need]()
 
 
 PIPELINE_ROW_COLORS: Final[dict[str, QColor]] = {
@@ -211,9 +223,10 @@ def _inventory_format_text(row: InventoryRecord) -> str:
 
     suffix = row.path.suffix.lstrip(".").upper() or "?"
     if suffix.lower() in LOSSLESS_FORMATS:
-        return f"{suffix} · Lossless"
+        return words.LIBRARY_LOSSLESS_VALUE(format=suffix)
     if row.bitrate:
-        return f"{suffix} · {round(row.bitrate / 1000)} kbps"
+        rate = round(row.bitrate / 1000)
+        return f"{suffix} · {display_number(rate) if viewing_draft() else rate} kbps"
     return suffix
 
 
@@ -259,14 +272,14 @@ def _album_art_pipeline_label(row: InventoryRecord) -> str:
         IdentificationState.AMBIGUOUS,
     }
     if has_artwork and row.review_state in {ReviewState.REQUIRED, ReviewState.APPROVED}:
-        return "Identified · Update Needed"
+        return words.LIBRARY_ART_UPDATE()
     if has_artwork:
-        return "Present · Current"
+        return words.LIBRARY_ART_CURRENT()
     if identified and row.candidate_count > 0:
-        return "Identified · Missing"
+        return words.LIBRARY_ART_MISSING()
     if row.metadata_state is MetadataState.PENDING:
-        return "Not Checked"
-    return "Not Identified · Missing"
+        return words.LIBRARY_ART_UNCHECKED()
+    return words.LIBRARY_ART_UNKNOWN()
 
 
 _USER_ROLE: Final = int(Qt.ItemDataRole.UserRole)
@@ -341,10 +354,7 @@ class _PageResult:
 # 0.8.64 (review T1011d): the changes that move the Library's rows (the counts' own key,
 # ``db.repositories``): read before the rows they guard.
 WATCHED_GENERATIONS: Final = ("inventory", "identification")
-PLEX_FILTER_UNREADABLE: Final = (
-    "Plex's plays couldn't be read just now, so the Plex filter can't list its tracks. "
-    "Try again later, or read plays from Plex again."
-)
+PLEX_FILTER_UNREADABLE: Final = words.LIBRARY_FILTER_ERROR.text
 
 
 def _between_chunks(request: _PageRead) -> Callable[[], None]:
@@ -526,22 +536,24 @@ class InventoryTableModel(TextTableModel):
     # A further page was asked for, or arrived (Library's count says how many are loaded).
     loading_changed = Signal()
 
-    headers: ClassVar[tuple[str, ...]] = (
-        "File",
-        "Path",
-        "Metadata",
-        "Integrity",
-        "Fingerprint",
-        "Provider",
-        "Identification",
-        "Confidence",
-        "Review",
-        "Candidates",
-        "Album Art",
+    _header_messages: ClassVar[tuple[Message, ...]] = (
+        words.LIBRARY_FILE,
+        words.LIBRARY_PATH,
+        words.LIBRARY_METADATA,
+        words.LIBRARY_INTEGRITY,
+        words.LIBRARY_FINGERPRINT,
+        words.LIBRARY_PROVIDER,
+        words.LIBRARY_IDENTIFICATION,
+        words.LIBRARY_CONFIDENCE,
+        words.LIBRARY_REVIEW,
+        words.LIBRARY_CANDIDATES,
+        words.LIBRARY_ART,
         # 0.8.10: the Library's columns (the detail columns above are hidden until the
         # user shows them; ui/library_workspace.py).
-        *TRACK_COLUMNS,
+        *TRACK_COLUMN_MESSAGES,
     )
+    # Persist stable names even when headerData renders a trial language.
+    headers: ClassVar[tuple[str, ...]] = tuple(message.text for message in _header_messages)
     sql_sort_columns: ClassVar[tuple[int, ...]] = (
         0,
         12,
@@ -726,7 +738,7 @@ class InventoryTableModel(TextTableModel):
         """0.8.64 (review T1011f): why the shown reload lists nothing though tracks may match
         (the Plex filter's plays can't be read: :data:`PLEX_FILTER_UNREADABLE`), else ""."""
 
-        return self._read_problem
+        return words.LIBRARY_FILTER_ERROR() if self._read_problem else ""
 
     def when_reloaded(self, step: Callable[[], object]) -> None:
         """Run ``step`` once the pending reload's rows are shown; at once when none is."""
@@ -1058,7 +1070,7 @@ class InventoryTableModel(TextTableModel):
                     (need, _need_text(need, record)) for need in record.needs
                 ]
                 if record.recent_change == "outside":
-                    chips.insert(0, ("outside", LIBRARY_OUTSIDE_CHANGE_LABEL))
+                    chips.insert(0, ("outside", words.LIBRARY_OUTSIDE()))
                 painted.needs = tuple(chips)
             return painted.needs
         if role == Qt.ItemDataRole.DecorationRole and index.column() == INVENTORY_COVER_COLUMN:
@@ -1072,7 +1084,7 @@ class InventoryTableModel(TextTableModel):
             if role == Qt.ItemDataRole.AccessibleTextRole:
                 return self._rows[index.row()].title or self._rows[index.row()].path.name
             if role == Qt.ItemDataRole.ToolTipRole:
-                return "Select or clear this track"
+                return words.LIBRARY_ROW_SELECT_CLEAR()
         if role not in _SERVED_ROLES:
             # 0.8.34 (part SA): the roles the view asks for and the model never serves (a font, a
             # decoration, a check state...) return at once: a repaint asks for about ten roles
@@ -1103,36 +1115,46 @@ class InventoryTableModel(TextTableModel):
             corrupt_reason = _corrupt_media_reason(row)
             if corrupt_reason is not None:
                 return (
-                    f"Corrupt media container: {corrupt_reason}\n"
-                    "Replace or restore the file from a known-good source before fingerprinting."
+                    words.LIBRARY_CORRUPT_REASON(reason=corrupt_reason)
+                    + "\n"
+                    + words.LIBRARY_CORRUPT_HINT()
                 )
             return format_duration_mentions(audio_integrity_tooltip(row), self._duration_display)
         if role == int(Qt.ItemDataRole.ToolTipRole) and index.column() == 4:
-            details = [f"Fingerprint: {friendly_pipeline_label(row.fingerprint_state)}"]
+            details = [words.LIBRARY_PRINT_STATE(state=pipeline_label(row.fingerprint_state))]
             if has_unavailable_fingerprint_anchor(row):
-                details.append("Deep Research uses tags, filename and duration instead")
+                details.append(words.LIBRARY_NO_ANCHOR())
             elif row.current_fingerprint_id is not None:
-                details.append(f"Persisted fingerprint ID: {row.current_fingerprint_id}")
+                details.append(words.LIBRARY_PRINT_ID(id=str(row.current_fingerprint_id)))
             if row.fingerprint_duration_seconds is not None:
                 details.append(
-                    "Audio duration: "
-                    + format_duration(row.fingerprint_duration_seconds, self._duration_display)
+                    words.LIBRARY_PRINT_DURATION(
+                        duration=format_duration(
+                            row.fingerprint_duration_seconds, self._duration_display
+                        )
+                    )
                 )
             if row.fingerprinted_at is not None:
-                completed = row.fingerprinted_at.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
-                details.append(f"Completed: {completed}")
+                completed = _local_stamp(row.fingerprinted_at)
+                details.append(words.LIBRARY_PRINT_DONE(time=completed))
             if (
                 row.fingerprint_state in {FingerprintState.BLOCKED, FingerprintState.FAILED}
                 and row.unresolved_reason
             ):
-                details.append(f"Reason: {row.unresolved_reason}")
+                details.append(
+                    words.LIBRARY_PRINT_REASON(reason=display_status(row.unresolved_reason))
+                )
             # 0.8.x (unreleased; part Y): why the audio cannot be read, in plain words.
             unreadable = unreadable_audio_text(row)
             if unreadable:
                 details.insert(1, unreadable)
             return "\n".join(details)
         if role == int(Qt.ItemDataRole.ToolTipRole) and index.column() == 6:
-            return row.unresolved_reason or friendly_pipeline_label(row.identification_state)
+            return (
+                display_status(row.unresolved_reason)
+                if row.unresolved_reason
+                else pipeline_label(row.identification_state)
+            )
         if role != self.display_role:
             return None
         return self._detail_text(row, column, live_stage)
@@ -1162,7 +1184,7 @@ class InventoryTableModel(TextTableModel):
         row: InventoryRecord, column: int, live_stage: tuple[int, str] | None
     ) -> str | None:
         if live_stage is not None and column == live_stage[0]:
-            return live_stage[1]
+            return live_label(live_stage[1])
         match column:
             case 0:
                 return row.filename
@@ -1170,43 +1192,48 @@ class InventoryTableModel(TextTableModel):
                 return str(row.path.parent)
             case 2:
                 if _corrupt_media_reason(row) is not None:
-                    return "Corrupt Media"
-                return friendly_pipeline_label(row.metadata_state)
+                    return words.LIBRARY_CORRUPT()
+                return pipeline_label(row.metadata_state)
             case 3:
                 if _corrupt_media_reason(row) is not None:
-                    return "Failed · Corrupt"
+                    return words.LIBRARY_CORRUPT_FAILURE()
                 # 0.7.40: a failed audit says whether the source is damaged (manual review) or
                 # only needs its truncated final frame repaired.
                 if row.integrity_class in {"damaged", "repairable"}:
-                    return classify_source_integrity(
+                    integrity = classify_source_integrity(
                         row.audio_integrity_state, row.audio_integrity_findings
-                    ).label
+                    )
+                    return integrity_label(integrity.classification)
                 if row.integrity_class == "outdated":
                     # 0.8.63: a saved verdict today's audit does not stand behind.
-                    return OUTDATED_LABEL
-                return friendly_pipeline_label(row.audio_integrity_state)
+                    return words.LIBRARY_INTEGRITY_OUTDATED()
+                return pipeline_label(row.audio_integrity_state)
             case 4:
                 if _corrupt_media_reason(row) is not None:
-                    return "Blocked · Corrupt"
-                return friendly_pipeline_label(row.fingerprint_state)
+                    return words.LIBRARY_CORRUPT_BLOCKED()
+                return pipeline_label(row.fingerprint_state)
             case 5:
-                return friendly_pipeline_label(row.provider_lookup_state)
+                return pipeline_label(row.provider_lookup_state)
             case 6:
                 if row.unresolved_reason:
                     note = row.unresolved_reason.casefold()
                     if note.startswith("filename-only identification"):
-                        return "Filename only"
+                        return words.LIBRARY_BY_FILENAME()
                     if note.startswith("duration-supported filename identification"):
-                        return "Filename + duration"
+                        return words.LIBRARY_BY_DURATION()
                     if note.startswith("catalog-only original album"):
-                        return "Catalog only"
-                return friendly_pipeline_label(row.identification_state)
+                        return words.LIBRARY_BY_CATALOG()
+                return pipeline_label(row.identification_state)
             case 7:
                 return format_confidence(row.confidence_score)
             case 8:
-                return friendly_pipeline_label(row.review_state)
+                return pipeline_label(row.review_state)
             case 9:
-                return str(row.candidate_count)
+                return (
+                    display_number(row.candidate_count)
+                    if viewing_draft()
+                    else str(row.candidate_count)
+                )
             case 10:
                 return _album_art_pipeline_label(row)
             case _:
@@ -1225,15 +1252,15 @@ class InventoryTableModel(TextTableModel):
             if column == INVENTORY_NEEDS_COLUMN:
                 if row.needs or row.recent_change == "outside":
                     return self._track_text(row, column, live_stage)
-                return "No indexed needs"
+                return words.LIBRARY_NO_NEEDS()
             if column == INVENTORY_COVER_COLUMN:
-                return "No indexed cover" if "no_cover" in row.needs else None
+                return words.LIBRARY_UNINDEXED_COVER() if "no_cover" in row.needs else None
             if column == INVENTORY_FOLDER_COLUMN:
                 return str(row.path)
             if column == INVENTORY_STATE_COLUMN:
                 if live_stage is not None:
-                    return live_stage[1]
-                return STATE_BY_KEY[inventory_state_key(row)].meaning
+                    return live_label(live_stage[1])
+                return badge_meaning(inventory_state_key(row))
             return None
         if role == int(Qt.ItemDataRole.TextAlignmentRole):
             if column in self.right_aligned_columns:
@@ -1247,9 +1274,9 @@ class InventoryTableModel(TextTableModel):
         self, row: InventoryRecord, column: int, live_stage: tuple[int, str] | None
     ) -> str | None:
         if column == INVENTORY_TITLE_COLUMN:
-            return row.title or "(no title)"
+            return row.title or words.LIBRARY_UNTITLED()
         if column == INVENTORY_ARTIST_COLUMN:
-            return row.artist or "(no artist)"
+            return row.artist or words.LIBRARY_UNCREDITED()
         if column == INVENTORY_ALBUM_COLUMN:
             return row.album or EMPTY_VALUE
         if column == INVENTORY_YEAR_COLUMN:
@@ -1263,14 +1290,14 @@ class InventoryTableModel(TextTableModel):
             return _inventory_format_text(row)
         if column == INVENTORY_STATE_COLUMN:
             if live_stage is not None:
-                return live_stage[1]
-            return STATE_BY_KEY[inventory_state_key(row)].word
+                return live_label(live_stage[1])
+            return badge_word(inventory_state_key(row))
         if column == INVENTORY_FOLDER_COLUMN:
             return self.folder_text(row.path)
         if column == INVENTORY_NEEDS_COLUMN:
             notes = [_need_text(need, row) for need in row.needs]
             if row.recent_change == "outside":
-                notes.insert(0, LIBRARY_OUTSIDE_CHANGE_LABEL)
+                notes.insert(0, words.LIBRARY_OUTSIDE())
             return " · ".join(notes) or EMPTY_VALUE
         return None
 
@@ -1282,13 +1309,9 @@ class InventoryTableModel(TextTableModel):
     ) -> str | None:
         if orientation == Qt.Orientation.Horizontal:
             if role == self.display_role:
-                return self.headers[section]
+                return self._header_messages[section]()
             if role == int(Qt.ItemDataRole.ToolTipRole) and section == 3:
-                return (
-                    "Integrity is not proven by Scan. Run Audit selected to perform bounded "
-                    "structural, parser, and technical checks against the exact current file "
-                    "size and modified time; any later file change resets the result."
-                )
+                return words.LIBRARY_INTEGRITY_HINT()
         return None
 
     def canFetchMore(self, parent: QModelIndex | QPersistentModelIndex | None = None) -> bool:
@@ -1495,18 +1518,17 @@ def audio_integrity_tooltip(record: InventoryRecord) -> str:
     """Render persisted bounded findings without trusting arbitrary document shapes."""
 
     if record.audio_integrity_summary is None:
-        return "Not checked · select this row and run Audit selected."
+        return words.LIBRARY_NOT_AUDITED()
     if record.integrity_class == "outdated":
         # 0.8.63: what the older audit said is context only; the file needs a new check.
         older = classify_source_integrity(OUTDATED_STATE, record.audio_integrity_findings)
-        lines = [OUTDATED_LABEL, OUTDATED_GUIDANCE]
+        lines = [words.LIBRARY_INTEGRITY_OUTDATED(), words.LIBRARY_OLD_GUIDANCE()]
         if older.findings:
-            lines.append("The older audit said:")
+            lines.append(words.LIBRARY_OLD_RESULTS())
             lines.extend(f"• {finding}" for finding in older.findings)
         if record.audio_integrity_checked_at is not None:
             lines.append(
-                "Checked: "
-                + record.audio_integrity_checked_at.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+                words.LIBRARY_CHECKED(time=_local_stamp(record.audio_integrity_checked_at))
             )
         return "\n".join(lines)
     lines = [record.audio_integrity_summary]
@@ -1515,28 +1537,19 @@ def audio_integrity_tooltip(record: InventoryRecord) -> str:
     )
     if damage.damaged:
         # 0.7.40: what the damage means and what to do, before the stored findings.
-        lines.append(f"{DAMAGED_SOURCE_BADGE} · {damage.label}")
+        lines.append(f"{words.LIBRARY_DAMAGE_BADGE()} · {integrity_label(damage.classification)}")
         lines.extend(f"• {finding}" for finding in damage.findings)
-        lines.append(DAMAGED_SOURCE_GUIDANCE)
+        lines.append(words.LIBRARY_DAMAGE_GUIDANCE())
     elif damage.classification == "repairable":
         codes = {
             code for code, _severity, _summary in audit_findings(record.audio_integrity_findings)
         }
         if "duration_header_wrong" in codes:
-            lines.append(
-                f"{damage.label} · Repair duration header (or Full Auto, under the Safety "
-                "setting) rewrites the header; the audio does not change."
-            )
+            lines.append(words.LIBRARY_FIX_DURATION(label=integrity_label(damage.classification)))
         if "truncated_final_frame" in codes:
-            lines.append(
-                f"{damage.label} · Repair Frames (or Full Auto, under the Safety setting) trims "
-                "the cut-short last frame."
-            )
+            lines.append(words.LIBRARY_FIX_FRAMES(label=integrity_label(damage.classification)))
     if record.audio_integrity_checked_at is not None:
-        lines.append(
-            "Checked: "
-            + record.audio_integrity_checked_at.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
-        )
+        lines.append(words.LIBRARY_CHECKED(time=_local_stamp(record.audio_integrity_checked_at)))
     try:
         findings = json.loads(record.audio_integrity_findings or "[]")
     except (json.JSONDecodeError, TypeError):

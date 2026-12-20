@@ -247,7 +247,7 @@ def test_execute_removes_recoverably_and_the_restore_brings_it_back(
     service.update_settings({"local_removal_destination": "windows_recycle_bin"})
     monkeypatch.setattr(service_module, "is_network_path", lambda _path: network)
     monkeypatch.setattr(duplicate_recycle, "is_network_path", lambda _path: network)
-    bin_path = tmp_path / "Synthetic Recycle Bin"
+    bin_path = tmp_path / "$Recycle.Bin"
     if not network:
         bin_path.mkdir()
 

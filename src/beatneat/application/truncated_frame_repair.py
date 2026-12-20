@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Literal
 
+from beatneat.application import exact_files
 from beatneat.application.audio_integrity import (
     _SUFFIX_LIMIT,
     _apev2_trailer_start,
@@ -364,6 +365,7 @@ def repair_truncated_final_frame(
             staged_sha256=after_sha,
             token=operation_id,
             changed="The source changed before promotion; nothing was changed.",
+            backup=(backup, before_sha),
             keep_moved_aside=before_changes is not None,
         )
     finally:
@@ -431,6 +433,7 @@ def undo_truncated_frame_repair(
     removed_data: bytes | None = None,
     token: str | None = None,
     before_changes: Callable[[int], None] | None = None,
+    new_backup: Path | None = None,
 ) -> Literal["trimmed_bytes", "backup"]:
     """Restore the exact original, if the file is still the repaired bytes.
 
@@ -441,6 +444,9 @@ def undo_truncated_frame_repair(
     0.8.37 (part LA): from the trimmed bytes the receipt keeps (``removed_offset``,
     ``removed_data``) when it has them: the repaired file with those bytes put back must hash to
     ``before_sha256``. Otherwise from the kept full-file backup, as before. Returns which was used.
+
+    ``new_backup``: where the original is saved first if there is no backup and the drive gives no
+    lasting file number. There nothing proves the restored file for longer than a moment.
     """
 
     source = path.expanduser().absolute()
@@ -457,9 +463,20 @@ def undo_truncated_frame_repair(
             raise TruncatedFrameRepairError(
                 "The repair's trimmed bytes do not rebuild the original; Undo was refused."
             )
+        if backup_path is None and new_backup is not None and not _has_lasting_number(source):
+            new_backup.parent.mkdir(parents=True, exist_ok=True)
+            _write_verified(new_backup, original, before_sha256)
+            backup_path = new_backup
         if before_changes is not None:
             before_changes(modified_time_ns)
-        _restore_bytes(original, source, before_sha256, current_sha=after_sha256, token=swap)
+        _restore_bytes(
+            original,
+            source,
+            before_sha256,
+            current_sha=after_sha256,
+            token=swap,
+            backup_path=backup_path,
+        )
         return "trimmed_bytes"
     if backup_path is None:
         raise TruncatedFrameRepairError(
@@ -471,13 +488,24 @@ def undo_truncated_frame_repair(
     if before_changes is not None:
         before_changes(modified_time_ns)
     _restore_bytes(
-        backup_path.read_bytes(), source, before_sha256, current_sha=after_sha256, token=swap
+        backup_path.read_bytes(),
+        source,
+        before_sha256,
+        current_sha=after_sha256,
+        token=swap,
+        backup_path=backup_path,
     )
     return "backup"
 
 
 def _restore_bytes(
-    data: bytes, source: Path, expected_sha: str, *, current_sha: str, token: str
+    data: bytes,
+    source: Path,
+    expected_sha: str,
+    *,
+    current_sha: str,
+    token: str,
+    backup_path: Path | None,
 ) -> None:
     """Put ``data`` (the original) at ``source`` while ``source`` still holds ``current_sha``
     (the repaired bytes Undo checked)."""
@@ -492,6 +520,7 @@ def _restore_bytes(
             staged_sha256=expected_sha,
             token=token,
             changed="The file changed after the repair; Undo was refused.",
+            backup=None if backup_path is None else (backup_path, expected_sha),
         )
     finally:
         staged.unlink(missing_ok=True)
@@ -514,6 +543,7 @@ def _promote_verified(
     staged_sha256: str,
     token: str,
     changed: str,
+    backup: tuple[Path, str] | None,
     keep_moved_aside: bool = False,
 ) -> None:
     """Swap the verified ``staged`` file in for ``target`` only while ``target`` still holds
@@ -526,9 +556,9 @@ def _promote_verified(
     was lost. Here the file at the name moves aside into a new private folder beside it and its
     bytes are checked there. Only then is the staged file published at the free name, never over
     a file, and verified. A file that is not the expected one goes back (``changed`` says why the
-    swap was refused). The file moved aside is deleted only once the published one verifies;
-    otherwise it goes back too, or stays in the folder (the error names it) when the name was
-    taken in the meantime.
+    swap was refused). The file moved aside is deleted only once the published one verifies
+    (:func:`_let_go`, ``backup``: the original's backup and SHA-256); otherwise it goes back too,
+    or stays in the folder (the error names it) when the name was taken in the meantime.
     """
 
     holder = retired_trim_folder(target, token)
@@ -559,13 +589,15 @@ def _promote_verified(
         except Exception:
             _put_back(retired, target)
             raise
-        if _sha256(target) != staged_sha256:
+        verified = _sha256(target) == staged_sha256
+        if verified and not keep_moved_aside:
+            stays = _let_go((retired,), (target, staged_sha256), backup)
+            verified = not stays or _sha256(target) == staged_sha256
+        if not verified:
             raise TruncatedFrameRepairError(
-                "The file at the name failed verification after the swap, so it was left as it "
-                f"is; the file it replaced is kept at {retired}."
+                f"Another program changed {target.name} right after BeatNeat wrote it. That "
+                f"version stays. The file from before is kept at {retired}."
             )
-        if not keep_moved_aside:
-            _unlink_with_retry(retired)
     finally:
         with suppress(OSError):
             holder.rmdir()
@@ -589,6 +621,60 @@ def _put_back(retired: Path, target: Path) -> None:
             f"Another file took the name while the repair ran; it was kept, and the file that was "
             f"there is at {retired}."
         ) from error
+
+
+def _let_go(
+    copies: tuple[Path, ...], name: tuple[Path, str] | None, backup: tuple[Path, str] | None
+) -> tuple[Path, ...]:
+    """Remove our own copies beside the song while another file makes them extra ones.
+
+    ``name`` (the song and the SHA-256 it must have) counts where a lasting file number proves,
+    right before each removal, that this file is still there. Otherwise only the original's
+    verified ``backup`` counts, which then stays. Returns the copies that could not go: neither
+    file qualified, or a program has one of them open (after short retries)."""
+
+    for path, sha256 in filter(None, (name, backup)):
+        song = name is not None and path == name[0]
+        for attempt in range(_REPLACE_ATTEMPTS):
+            left = tuple(copy for copy in copies if os.path.lexists(copy))
+            if not left:
+                return ()
+            try:
+                with exact_files.hold(path) as kept:
+                    if kept.data[1] != sha256 or (song and not kept.provable()):
+                        break
+                    for copy in left:
+                        exact_files.retire(
+                            copy, exact_files.named_content(copy), keep=kept, last_original=song
+                        )
+            except PermissionError:
+                if attempt < _REPLACE_ATTEMPTS - 1:
+                    time.sleep(0.25 * (attempt + 1))
+            except (OSError, RuntimeError):
+                break
+    return tuple(copy for copy in copies if os.path.lexists(copy))
+
+
+def _has_lasting_number(path: Path) -> bool:
+    with _open_for_proof(path) as handle:
+        return exact_files.Opened(handle.fileno()).at(path)
+
+
+def moved_aside(source: Path, token: str) -> Path:
+    """Where a swap with this token keeps the file that it took from the name."""
+
+    return retired_trim_folder(source.expanduser().absolute(), token) / "original"
+
+
+def release_beside_backup(
+    source: Path, operation_id: str, before_sha256: str, backup: Path
+) -> None:
+    """Delete the original that a finished trim moved aside, while its verified backup stays."""
+
+    copy = moved_aside(source, operation_id)
+    _let_go((copy,), None, (backup, before_sha256))
+    with suppress(OSError):
+        copy.parent.rmdir()
 
 
 PendingTrimOutcome = Literal["finished", "rolled_back", "undone", "kept", "unresolved"]
@@ -668,6 +754,7 @@ def resolve_pending_trim(
     holder = retired_trim_folder(source, operation_id)
     retired = holder / "original"
     staged = staged_trim_path(source, operation_id)
+    backup = None if backup_path is None else (backup_path, before_sha256)
     if not source.parent.is_dir():
         return _unreachable(source)
     current = _regular_sha256(source)
@@ -687,17 +774,25 @@ def resolve_pending_trim(
             "finished", "The repair had taken the name when it stopped; it is finished." + kept
         )
     if current == before_sha256:
-        kept = _tidy(staged, holder, retired, duplicate=retired_sha == before_sha256)
+        kept = _tidy(
+            staged,
+            holder,
+            retired,
+            duplicate=retired_sha == before_sha256,
+            name=(source, before_sha256),
+            backup=backup,
+        )
         return PendingTrimResolution(
             "rolled_back",
             "The repair stopped before it changed the file; the original is at its name and "
             "nothing changed." + kept,
             original_at_name=True,
         )
-    copies: list[tuple[str, Callable[[], bytes | None]]] = [
-        ("backup", lambda: _proven_bytes(backup_path, before_sha256)),
+    copies: list[tuple[str, Path | None, Callable[[], bytes | None]]] = [
+        ("backup", backup_path, lambda: _proven_bytes(backup_path, before_sha256)),
         (
             "trimmed_bytes",
+            staged,
             lambda: _rebuilt(staged, before_sha256, after_sha256, removed_offset, removed_data),
         ),
     ]
@@ -743,7 +838,7 @@ def resolve_pending_trim(
     restored = _put_back_copy(source, copies, before_sha256, f"{operation_id}-put-back")
     if isinstance(restored, PendingTrimResolution):
         return restored
-    kept = _tidy(staged, holder, None, duplicate=False)
+    kept = _tidy(staged, holder, None, duplicate=False, name=(source, before_sha256), backup=backup)
     origin = (
         "from its verified backup"
         if restored == "backup"
@@ -786,19 +881,34 @@ def resolve_pending_undo(
     holder = retired_trim_folder(source, token)
     retired = holder / "original"
     staged = restored_copy_path(source, token)
+    backup = None if backup_path is None else (backup_path, before_sha256)
     if not source.parent.is_dir():
         return _unreachable(source)
     current = _regular_sha256(source)
     retired_sha = _regular_sha256(retired)
     if current == before_sha256:
-        kept = _tidy(staged, holder, retired, duplicate=retired_sha == after_sha256)
+        kept = _tidy(
+            staged,
+            holder,
+            retired,
+            duplicate=retired_sha == after_sha256,
+            name=(source, before_sha256),
+            backup=backup,
+        )
         return PendingTrimResolution(
             "undone",
             "The original had its name when the Undo stopped; it is finished." + kept,
             original_at_name=True,
         )
     if current == after_sha256:
-        kept = _tidy(staged, holder, retired, duplicate=retired_sha == after_sha256)
+        kept = _tidy(
+            staged,
+            holder,
+            retired,
+            duplicate=retired_sha == after_sha256,
+            name=(source, after_sha256),
+            backup=backup,
+        )
         return PendingTrimResolution(
             "kept", "The Undo stopped before it changed the file; the repair is in effect." + kept
         )
@@ -825,7 +935,9 @@ def resolve_pending_undo(
         failure = _put_moved_aside_back(retired, source)
         if failure is not None:
             return failure
-        kept = _tidy(staged, holder, retired, duplicate=False)
+        kept = _tidy(
+            staged, holder, retired, duplicate=False, name=(source, after_sha256), backup=backup
+        )
         return PendingTrimResolution(
             "kept",
             "The Undo stopped with the file moved aside; that file is back at its name." + kept,
@@ -833,15 +945,15 @@ def resolve_pending_undo(
     restored = _put_back_copy(
         source,
         [
-            ("backup", lambda: _proven_bytes(backup_path, before_sha256)),
-            ("staged_copy", lambda: _proven_bytes(staged, before_sha256)),
+            ("backup", backup_path, lambda: _proven_bytes(backup_path, before_sha256)),
+            ("staged_copy", staged, lambda: _proven_bytes(staged, before_sha256)),
         ],
         before_sha256,
         f"{operation_id}-put-back",
     )
     if isinstance(restored, PendingTrimResolution):
         return restored
-    kept = _tidy(staged, holder, None, duplicate=False)
+    kept = _tidy(staged, holder, None, duplicate=False, name=(source, before_sha256), backup=backup)
     return PendingTrimResolution(
         "undone",
         "The Undo stopped with the name free; the original is back." + kept,
@@ -915,20 +1027,22 @@ def _put_moved_aside_back(retired: Path, source: Path) -> PendingTrimResolution 
 
 def _put_back_copy(
     source: Path,
-    copies: list[tuple[str, Callable[[], bytes | None]]],
+    copies: list[tuple[str, Path | None, Callable[[], bytes | None]]],
     before_sha256: str,
     token: str,
 ) -> str | PendingTrimResolution:
     """The original goes back to its free name from the first of ``copies`` that proves: the
     copy's name, or why not."""
 
-    proven = next(((name, data) for name, read in copies if (data := read()) is not None), None)
+    proven = next(
+        ((name, path, data) for name, path, read in copies if (data := read()) is not None), None
+    )
     if proven is None:
         return PendingTrimResolution(
             "unresolved",
             "The name is free, but no copy of the original verifies; nothing was changed.",
         )
-    chosen, original = proven
+    chosen, copy, original = proven
     restoring = restored_copy_path(source, token)
     try:
         _write_verified(restoring, original, before_sha256)
@@ -936,14 +1050,16 @@ def _put_back_copy(
     except Exception as error:
         return PendingTrimResolution(
             "unresolved",
-            f"The original could not take its free name again ({error}); nothing was changed.",
+            f"The original could not take its free name again ({error}). Its copy is kept at "
+            f"{copy}.",
         )
     finally:
         restoring.unlink(missing_ok=True)
     if _regular_sha256(source) != before_sha256:
         return PendingTrimResolution(
             "unresolved",
-            "The original put back at its name failed verification; it was left as it is.",
+            "The original was put back, but another file is at its name now; it was left as it is. "
+            f"The copy that the original came from is kept at {copy}.",
         )
     return chosen
 
@@ -969,20 +1085,34 @@ def _rebuilt(
     return rebuilt if hashlib.sha256(rebuilt).hexdigest() == before_sha256 else None
 
 
-def _tidy(staged: Path, holder: Path, retired: Path | None, *, duplicate: bool) -> str:
+def _tidy(
+    staged: Path,
+    holder: Path,
+    retired: Path | None,
+    *,
+    duplicate: bool,
+    name: tuple[Path, str] | None = None,
+    backup: tuple[Path, str] | None = None,
+) -> str:
     """Delete the swap's staged copy and a moved-aside copy that is no longer needed
     (``duplicate``: proven, while the name holds the version the swap was about), and the
     private folder when empty. Returns the words for a copy that stays (``retired`` None: the
-    moved-aside copy is left as it is, and not reported)."""
+    moved-aside copy is left as it is, and not reported).
 
-    with suppress(OSError):
-        staged.unlink(missing_ok=True)
+    ``name``: the song and the SHA-256 that make these copies extra ones. They go only as
+    :func:`_let_go` allows. Without it no original depends on the staged copy."""
+
+    extra = (staged, *([retired] if duplicate and retired is not None else []))
+    if name is None:
+        with suppress(OSError):
+            staged.unlink(missing_ok=True)
+    else:
+        _let_go(extra, name, backup)
     kept = ""
     if retired is not None and os.path.lexists(retired):
-        if duplicate:
-            _unlink_with_retry(retired)
-        if os.path.lexists(retired):
-            kept = f" A file the swap moved aside is kept at {retired}."
+        kept = f" A file the swap moved aside is kept at {retired}."
+    if name is not None and os.path.lexists(staged):
+        kept += f" The copy that BeatNeat prepared is kept at {staged}."
     with suppress(OSError):  # POSIX: the swap's hard-link check, when the stop came beside it
         (holder / "link-check").unlink(missing_ok=True)
     with suppress(OSError):
@@ -1043,12 +1173,19 @@ def still_proven(path: Path, proven: ProvenFile) -> bool:
 
 
 def _is_proven(found: os.stat_result, proven: ProvenFile) -> bool:
+    """One file as far as the drive can tell. Without a file number only the size and time are
+    compared, so nothing is deleted on this answer alone (:func:`held_proof`)."""
+
     return _plain_file(found) and (
         found.st_dev,
         found.st_ino,
         found.st_size,
         found.st_mtime_ns,
     ) == (proven.device, proven.file_id, *proven)
+
+
+class HoldNotProvenError(RuntimeError):
+    """The drive gives no lasting file number, so holding a file proves nothing about its name."""
 
 
 @contextmanager
@@ -1061,7 +1198,8 @@ def held_proof(
     On Windows the file stays open until the block ends, so that no other program can write,
     rename, replace or delete it. Its bytes are read through that handle, and the name must hold
     that very file. Other systems can't refuse such changes (``files_can_be_held``): a caller that
-    relies on the hold checks that first.
+    relies on the hold checks that first. Without a lasting file number a hold proves nothing on
+    Windows either, because a program on the server is never asked: ``HoldNotProvenError``.
 
     Yields the proof; None when the name holds another file (other bytes, not ``expected``, a link)
     or none at all. A file another program is writing now, or that can't be read now, raises."""
@@ -1085,7 +1223,8 @@ def held_proof(
         os.close(descriptor)  # the stream never took it: the file must not stay held
         raise
     with stream as handle:
-        opened = os.fstat(handle.fileno())
+        held = exact_files.Opened(handle.fileno())
+        opened = held.info
         digest = _sha256_of(handle)
         proven = ProvenFile(opened)
         if (
@@ -1096,6 +1235,8 @@ def held_proof(
         ):
             yield None
             return
+        if not held.at(path):
+            raise HoldNotProvenError(f"This drive can't prove that {path.name} stays unchanged.")
         yield proven
 
 
@@ -1135,7 +1276,9 @@ def _same_file(first: os.stat_result, second: os.stat_result) -> bool:
     ) == (second.st_dev, second.st_ino, second.st_size, second.st_mtime_ns)
 
 
-def release_moved_aside(source: Path, operation_id: str, before_sha256: str) -> bool:
+def release_moved_aside(
+    source: Path, operation_id: str, before_sha256: str, *, keep: ProvenFile | None = None
+) -> bool:
     """Delete the original a finished trim moved aside, and its private folder (0.8.64): once its
     receipt is finished it is a copy the receipt no longer needs.
 
@@ -1143,6 +1286,8 @@ def release_moved_aside(source: Path, operation_id: str, before_sha256: str) -> 
     * False when another file has its name (other bytes, a link or a folder): it is left as it is.
       Its bytes are read through one open file, and each attempt to delete it first checks that
       the name still holds that very file, so another file put there meanwhile is never deleted.
+      ``keep``: the song that makes this copy an extra one. Reading the copy takes time, so right
+      before each attempt that very song must still be at its name, too.
     * A look at the name, a read or a deletion that fails now raises (a sharing violation after
       short retries): the caller keeps the cleanup owed.
 
@@ -1157,7 +1302,9 @@ def release_moved_aside(source: Path, operation_id: str, before_sha256: str) -> 
         pass  # gone already
     else:
         proven = proven_identity(retired, before_sha256)
-        if proven is None or not _delete_with_retry(retired, proven):
+        if proven is None or not _delete_with_retry(
+            retired, proven, still=lambda: keep is None or still_proven(source, keep)
+        ):
             return False
     with suppress(OSError):
         holder.rmdir()
@@ -1194,22 +1341,17 @@ def _rename_with_retry(source: Path, destination: Path) -> None:
             time.sleep(0.25 * (attempt + 1))
 
 
-def _unlink_with_retry(path: Path) -> None:
-    """Delete the moved-aside file; when it stays locked it stays in its private folder."""
-
-    with suppress(OSError):
-        _delete_with_retry(path)
-
-
-def _delete_with_retry(path: Path, proven: ProvenFile | None = None) -> bool:
+def _delete_with_retry(
+    path: Path, proven: ProvenFile, *, still: Callable[[], bool] = lambda: True
+) -> bool:
     """Delete ``path``, with short retries for a transient SMB/antivirus sharing violation (0.8.64).
-    True when it is gone (a file already gone counts); the last error is raised. With ``proven``,
-    each attempt first checks that the name still holds that very file: False when it does not
-    (it is left as it is)."""
+    True when it is gone (a file already gone counts); the last error is raised. Each attempt first
+    checks that the name still holds that very file, and ``still``: whatever makes it an extra
+    copy. False when one of them fails (the file is left as it is)."""
 
     for attempt in range(_REPLACE_ATTEMPTS):
         try:
-            if proven is not None and not _is_proven(os.lstat(path), proven):
+            if not (proven.file_id and _is_proven(os.lstat(path), proven) and still()):
                 return False
             path.unlink()
             return True

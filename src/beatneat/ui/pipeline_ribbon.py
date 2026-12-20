@@ -528,7 +528,7 @@ class PipelineRibbon(QFrame):
             return (
                 "open_applied",
                 "View applied",
-                f"{counts.applied:,} applied files remain available with Activity and Undo.",
+                f"See applied files ({counts.applied:,}) in Activity. Undo needs saved backups.",
             )
         return "scan", "Scan changes", "No pipeline work is currently pending."
 

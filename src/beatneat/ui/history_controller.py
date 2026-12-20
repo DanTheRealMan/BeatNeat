@@ -32,7 +32,6 @@ from PySide6.QtWidgets import QPushButton, QWidget
 from beatneat.application.artwork_projection import ArtworkProjectionService
 from beatneat.application.file_projection import FileProjectionService
 from beatneat.application.gui_yield import pause_for_gui, wait_for_drawing
-from beatneat.application.home_overview import plural
 from beatneat.application.recovery_attention import (
     MARKED_RESOLVED_STAGE,
     RecoveryAttention,
@@ -63,7 +62,11 @@ from beatneat.db.workflow_activity_repository import (
     WorkflowActivityEventStore,
 )
 from beatneat.domain.identification import MANUAL_VALUES_PROVIDER
+from beatneat.messages import Message, display_date, display_number, viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.history_workspace import HistoryCallbacks, HistoryWorkspace
+from beatneat.ui.join_status import display_status
+from beatneat.ui.journal_labels import event_label, kind_label, stage_label
 from beatneat.ui.journal_time import JournalTimeItem, journal_time_text
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.service_task import TaskRunner
@@ -76,28 +79,32 @@ if TYPE_CHECKING:
 
 
 # 0.7.51: History > Reconcile inventory names what it recorded (0.8.37, V-13: one and many).
-_RECONCILE_RESOLUTION_LABELS: Final[dict[str, tuple[str, str]]] = {
-    "rolled_forward": ("committed write recorded", "committed writes recorded"),
-    "not_promoted": (
-        "interrupted Apply recorded as not promoted",
-        "interrupted Applies recorded as not promoted",
-    ),
-    "superseded": (
-        "interrupted Apply closed as superseded",
-        "interrupted Applies closed as superseded",
-    ),
-    "managed_duplicate": (
-        "obsolete duplicate transaction closed",
-        "obsolete duplicate transactions closed",
-    ),
-    "settled_partial": ("batch settled", "batches settled"),
-    "projected": ("projection finished", "projections finished"),
+_RECONCILE_RESOLUTION_LABELS: Final[dict[str, Message]] = {
+    "rolled_forward": msg.ACTIVITY_RECONCILED_ROLLED_FORWARD,
+    "not_promoted": msg.ACTIVITY_RECONCILED_NOT_PROMOTED,
+    "superseded": msg.ACTIVITY_RECONCILED_SUPERSEDED,
+    "managed_duplicate": msg.ACTIVITY_RECONCILED_MANAGED_DUPLICATE,
+    "settled_partial": msg.ACTIVITY_RECONCILED_SETTLED_PARTIAL,
+    "projected": msg.ACTIVITY_RECONCILED_PROJECTED,
 }
 
 
 def _resolution_text(kind: str, count: int) -> str:
-    one, many = _RECONCILE_RESOLUTION_LABELS.get(kind, (kind, kind))
-    return f"{count:,} {one if count == 1 else many}"
+    label = _RECONCILE_RESOLUTION_LABELS.get(kind)
+    return label(n=count) if label else f"{display_number(count)} {kind}"
+
+
+def _event_status(label: Message, total: int, recovery_required: int) -> str:
+    text = label(n=total)
+    if recovery_required:
+        text += " · " + msg.ACTIVITY_STATUS_NEEDS_ATTENTION(n=recovery_required)
+    return text
+
+
+def _member_count(value: object) -> str:
+    if not isinstance(value, int):
+        return ""
+    return display_number(value) if viewing_draft() else str(value)
 
 
 _HISTORY_PARTS = frozenset(
@@ -477,9 +484,7 @@ class HistoryController(WindowController):
 
     @Slot(str, str)
     def _on_history_load_failed(self, _phase: str, message: str) -> None:
-        self.recovery_attention_status.setText(
-            "The journal could not be read · open Activity again"
-        )
+        self.recovery_attention_status.setText(msg.ACTIVITY_JOURNAL_ERROR())
         self.recovery_attention_status.setToolTip(safe_status_error(message))
         if self._history_parts_wanted:
             self._start_history_read()
@@ -508,12 +513,12 @@ class HistoryController(WindowController):
         self.recovery_attention_model.removeRows(0, self.recovery_attention_model.rowCount())
         for attention in (*report.items, *report.marked_resolved):
             row = (
-                QStandardItem(attention.transaction_kind.replace("_", " ").title()),
-                QStandardItem(attention.stage),
+                QStandardItem(kind_label(attention.transaction_kind, title=True)),
+                QStandardItem(stage_label(attention.stage)),
                 JournalTimeItem(attention.occurred_at),
-                QStandardItem(attention.path or "Unknown path"),
+                QStandardItem(attention.path or msg.ACTIVITY_RESOLVE_UNKNOWN_PATH()),
                 QStandardItem(attention.operation_id[:8]),
-                QStandardItem(attention.event_type.replace("_", " ").title()),
+                QStandardItem(event_label(attention.event_type, title=True)),
                 QStandardItem(attention.detail),
             )
             row[0].setData(attention.operation_id, Qt.ItemDataRole.UserRole)
@@ -529,31 +534,25 @@ class HistoryController(WindowController):
                 # 0.8.36 (part RD): neutral rows (TrackTable); the Event column says what.
                 item.setData(tone, PIPELINE_ROW_TONE_ROLE)
                 item.setToolTip(
-                    f"Operation {attention.operation_id}\n{attention.path}\n{attention.detail}"
+                    f"{msg.ACTIVITY_RESOLVE_ID(id=attention.operation_id)}\n{attention.path}\n{attention.detail}"
                 )
             self.recovery_attention_model.appendRow(list(row))
         has_attention = report.total > 0
         self.recovery_attention_banner.setVisible(has_attention)
         if has_attention:
-            summary = (
-                f"{plural(report.total, 'current transaction')} "
-                f"{'needs' if report.total == 1 else 'need'} attention · "
-                f"{report.projection_blocked} projection-stage · "
-                f"{report.recovery_required} recovery-required"
+            summary = " · ".join(
+                (
+                    msg.ACTIVITY_RESOLVE_CURRENT(n=report.total),
+                    msg.ACTIVITY_RESOLVE_PROJECT(count=report.projection_blocked),
+                    msg.ACTIVITY_RESOLVE_RECOVER(count=report.recovery_required),
+                )
             )
             self.recovery_attention_banner_text.setText(summary)
-            self.recovery_attention_status.setText(
-                f"{summary}. Select a row to inspect its full path and explanation."
-            )
+            self.recovery_attention_status.setText(msg.ACTIVITY_RESOLVE_PROMPT(summary=summary))
             tone = "danger" if report.recovery_required else "accent"
         else:
-            self.recovery_attention_banner_text.setText(
-                "No transaction recovery attention required."
-            )
-            self.recovery_attention_status.setText(
-                "No current transaction requires recovery attention. Historical events remain "
-                "available in the other tabs."
-            )
+            self.recovery_attention_banner_text.setText(msg.ACTIVITY_RESOLVE_EMPTY())
+            self.recovery_attention_status.setText(msg.ACTIVITY_RESOLVE_NONE())
             tone = "ok"
         self.recovery_attention_status.setProperty("tone", tone)
         self.recovery_attention_banner_text.setProperty("tone", tone)
@@ -581,34 +580,32 @@ class HistoryController(WindowController):
     def _update_recovery_resolution_actions(self) -> None:
         selected = self._selected_recovery_attention_items()
         self.check_recovery_entries_button.setText(
-            f"Check and resolve ({len(selected)})…" if len(selected) > 1 else "Check and resolve…"
+            msg.ACTIVITY_RESOLVE_CHECK_COUNT(count=len(selected))
+            if len(selected) > 1
+            else msg.ACTIVITY_RESOLVE_CHECK()
         )
         self.check_recovery_entries_button.setEnabled(bool(selected))
         selected = tuple(item for item in selected if item.stage != MARKED_RESOLVED_STAGE)
         review_count = sum(bool(item.affected_paths) for item in selected)
         reconcile_count = sum("reconcile_inventory" in item.resolution_options for item in selected)
         self.open_recovery_items_in_review_button.setText(
-            f"Open in Review ({review_count})" if selected else "Open in Review"
+            msg.ACTIVITY_RESOLVE_REVIEW_COUNT(count=review_count)
+            if selected
+            else msg.ACTIVITY_BANNER_REVIEW()
         )
         self.open_recovery_items_in_review_button.setEnabled(review_count > 0)
         self.reconcile_recovery_inventory_button.setText(
-            f"Reconcile inventory ({reconcile_count})" if selected else "Reconcile inventory"
+            msg.ACTIVITY_RESOLVE_RECONCILE_COUNT(count=reconcile_count)
+            if selected
+            else msg.ACTIVITY_RESOLVE_INVENTORY()
         )
         self.reconcile_recovery_inventory_button.setEnabled(reconcile_count > 0)
         if not selected:
-            guidance = "Select one or more rows to see the safe resolution available for each item."
+            guidance = msg.ACTIVITY_RESOLVE_SELECT()
         elif reconcile_count:
-            guidance = (
-                f"{plural(reconcile_count, 'selected item')} can revalidate durable bytes and "
-                "finish "
-                "Library/Review projection, or close an interrupted Apply that never wrote the "
-                "file, without writing media."
-            )
+            guidance = msg.ACTIVITY_RESOLVE_SELECTED(n=reconcile_count)
         else:
-            guidance = (
-                "These selected states require a fresh Review decision. Activity cannot authorize "
-                "or retry a media write."
-            )
+            guidance = msg.ACTIVITY_RESOLVE_REVIEW_REQUIRED()
         self.recovery_resolution_guidance.setText(guidance)
 
     @Slot()
@@ -655,17 +652,21 @@ class HistoryController(WindowController):
             _resolution_text(kind, count) for kind, count in sorted(resolutions.items())
         )
         message = (
-            f"Reconciled {plural(result.reconciled, 'item')}"
-            + (f" ({breakdown})" if breakdown else "")
-            + f"; {result.blocked} remain blocked; "
-            f"{result.review_required} require Review. No media write was attempted."
+            msg.ACTIVITY_RECONCILED_COUNT(n=result.reconciled)
+            + (f" ({breakdown})" if resolutions else "")
+            + "; "
+            + msg.ACTIVITY_RECONCILED_BLOCKED(n=result.blocked)
+            + "; "
+            + msg.ACTIVITY_RECONCILED_REVIEW(n=result.review_required)
+            + " "
+            + msg.ACTIVITY_RECONCILED_NO_WRITE()
         )
         self.recovery_resolution_guidance.setText(message)
         if result.blocked:
-            self._window._show_operation_warning("Inventory Reconciliation Incomplete", message)
+            self._window._show_operation_warning(msg.ACTIVITY_RESOLVE_INCOMPLETE(), message)
         else:
             self._window.show_startup_notice(
-                "Inventory Reconciliation Complete", message, warning=False
+                msg.ACTIVITY_RESOLVE_COMPLETE(), message, warning=False
             )
 
     @Slot()
@@ -736,8 +737,7 @@ class HistoryController(WindowController):
             self._window.review_queue_controller.select_review_paths(paths)
             matched = len(self._window.review_page.review_table.selectionModel().selectedRows())
             self._window.review_page.review_action_status.setText(
-                f"Opened {matched} of {plural(len(paths), 'affected file')} · Review creates fresh "
-                "authority before any media write"
+                msg.ACTIVITY_RESOLVE_OPENED(matched=matched, n=len(paths))
             )
 
         self._window.navigation.setCurrentRow(Workspace.REVIEW)
@@ -767,8 +767,8 @@ class HistoryController(WindowController):
                 combined.append(
                     (
                         event.occurred_at,
-                        (event.display_kind or event.transaction_kind).replace("_", " "),
-                        event.event_type.replace("_", " "),
+                        kind_label(event.display_kind or event.transaction_kind, title=True),
+                        event_label(event.event_type, title=True),
                         source if isinstance(source, str) else "",
                         message if isinstance(message, str) else "",
                     )
@@ -776,22 +776,20 @@ class HistoryController(WindowController):
             combined.extend(
                 (
                     event.occurred_at,
-                    (
-                        "identification / research"
-                        if event.operation_kind == "research"
-                        else event.operation_kind.replace("_", " ")
-                    ),
-                    event.event_type.replace("_", " "),
+                    kind_label(event.operation_kind, title=True),
+                    event_label(event.event_type, title=True),
                     event.source_path,
-                    event.message,
+                    display_status(event.message)
+                    if event.operation_kind in {"metadata_apply", "bulk_apply"}
+                    else event.message,
                 )
                 for event in workflow_events
             )
             combined.sort(key=lambda item: item[0], reverse=True)
             for occurred_at, operation, state, shown_source, shown_message in combined[:300]:
                 yield (
-                    QStandardItem(operation.title()),
-                    QStandardItem(state.title()),
+                    QStandardItem(operation),
+                    QStandardItem(state),
                     JournalTimeItem(occurred_at),
                     QStandardItem(shown_source),
                     QStandardItem(shown_message),
@@ -800,9 +798,9 @@ class HistoryController(WindowController):
         self._fill_table("operations", self.operation_history_model, rows, events)
         count = len(duplicate_events) + len(workflow_events)
         self.operation_history_status.setText(
-            f"Latest {plural(min(300, count), 'operational event')}"
+            msg.ACTIVITY_STATUS_OPERATIONAL(n=min(300, count))
             if count
-            else "No duplicate removals or preflight outcomes recorded"
+            else msg.ACTIVITY_STATUS_NONE_OPERATIONAL()
         )
 
     def _reload_part(self, part: str, reload: Callable[[], None]) -> None:
@@ -852,7 +850,7 @@ class HistoryController(WindowController):
             for event in events:
                 source = event.payload.get("source_path")
                 yield (
-                    QStandardItem(event.event_type.replace("_", " ")),
+                    QStandardItem(event_label(event.event_type)),
                     JournalTimeItem(event.occurred_at),
                     QStandardItem(source if isinstance(source, str) else ""),
                     QStandardItem(event.operation_id[:8]),
@@ -863,12 +861,11 @@ class HistoryController(WindowController):
 
         self._fill_table("artwork", self.artwork_transaction_model, rows, events)
         if not events:
-            self.artwork_transaction_status.setText("No artwork transactions recorded")
+            self.artwork_transaction_status.setText(msg.ACTIVITY_STATUS_NONE_ARTWORK())
             return
         recovery_required = sum(event.event_type == "RECOVERY_REQUIRED" for event in events)
-        suffix = f" · {recovery_required} requires attention" if recovery_required else ""
         self.artwork_transaction_status.setText(
-            f"Latest {len(events)} artwork transaction events{suffix}"
+            _event_status(msg.ACTIVITY_STATUS_ARTWORK, len(events), recovery_required)
         )
 
     def reload_file_transaction_history(self) -> None:
@@ -882,11 +879,11 @@ class HistoryController(WindowController):
                 source = event.payload.get("source")
                 target = event.payload.get("target")
                 yield (
-                    QStandardItem(event.event_type.replace("_", " ")),
+                    QStandardItem(event_label(event.event_type)),
                     JournalTimeItem(event.occurred_at),
                     QStandardItem(source if isinstance(source, str) else ""),
                     QStandardItem(target if isinstance(target, str) else ""),
-                    QStandardItem(event.transaction_kind.replace("_", " ")),
+                    QStandardItem(kind_label(event.transaction_kind)),
                     QStandardItem(event.operation_id[:8]),
                     QStandardItem(
                         event.parent_operation_id[:8] if event.parent_operation_id else "—"
@@ -895,12 +892,11 @@ class HistoryController(WindowController):
 
         self._fill_table("files", self.file_transaction_model, rows, events)
         if not events:
-            self.file_transaction_status.setText("No managed tag/path transactions recorded")
+            self.file_transaction_status.setText(msg.ACTIVITY_STATUS_NONE_FILE())
             return
         recovery_required = sum(event.event_type == "RECOVERY_REQUIRED" for event in events)
-        suffix = f" · {recovery_required} requires attention" if recovery_required else ""
         self.file_transaction_status.setText(
-            f"Latest {len(events)} managed tag/path transaction events{suffix}"
+            _event_status(msg.ACTIVITY_STATUS_FILE, len(events), recovery_required)
         )
 
     def reload_filename_transaction_history(self) -> None:
@@ -921,7 +917,9 @@ class HistoryController(WindowController):
                 plan_document = event.payload.get("plan_document")
                 member_count = event.payload.get("member_count")
                 first_source = first_target = ""
-                if isinstance(plan_document, str):
+                if isinstance(message := event.payload.get("unreadable"), str):
+                    first_source = display_status(message)  # its record is damaged
+                elif isinstance(plan_document, str):
                     try:
                         document = json.loads(plan_document)
                         members = document.get("members") if isinstance(document, dict) else None
@@ -934,9 +932,9 @@ class HistoryController(WindowController):
                     except json.JSONDecodeError:
                         pass
                 yield (
-                    QStandardItem(event.event_type.replace("_", " ")),
+                    QStandardItem(event_label(event.event_type)),
                     JournalTimeItem(event.occurred_at),
-                    QStandardItem(str(member_count) if isinstance(member_count, int) else ""),
+                    QStandardItem(_member_count(member_count)),
                     QStandardItem(first_source),
                     QStandardItem(first_target),
                     QStandardItem(event.operation_id[:8]),
@@ -952,12 +950,11 @@ class HistoryController(WindowController):
             and not self._window._has_active_job(ignore_cover_discovery=True)
         )
         if not events:
-            self.filename_transaction_status.setText("No filename-only transactions recorded")
+            self.filename_transaction_status.setText(msg.ACTIVITY_STATUS_NONE_FILENAME())
             return
         recovery_required = sum(event.event_type == "RECOVERY_REQUIRED" for event in events)
-        suffix = f" · {recovery_required} requires attention" if recovery_required else ""
         self.filename_transaction_status.setText(
-            f"Latest {len(events)} filename transaction events{suffix}"
+            _event_status(msg.ACTIVITY_STATUS_FILENAME, len(events), recovery_required)
         )
 
     def reload_bulk_file_transaction_history(self) -> None:
@@ -976,18 +973,19 @@ class HistoryController(WindowController):
                 eligible = QStandardItem("—")
                 if album_review and event.event_type == "COMMITTED":
                     after = (event.occurred_at + timedelta(days=days)).astimezone()
-                    eligible.setText(after.date().isoformat())
-                    eligible.setToolTip(
-                        "Album Undo needs every verified backup. The copies can be cleared "
-                        f"under the {days}-day retention setting after this date."
+                    eligible.setText(
+                        display_date(after.date()) if viewing_draft() else after.date().isoformat()
                     )
+                    eligible.setToolTip(msg.ACTIVITY_STATUS_ELIGIBLE(days=days))
                 yield (
-                    QStandardItem(event.event_type.replace("_", " ")),
+                    QStandardItem(event_label(event.event_type)),
                     JournalTimeItem(event.occurred_at),
                     QStandardItem(
-                        "Album Apply" if album_review else event.transaction_kind.replace("_", " ")
+                        msg.ACTIVITY_STATUS_ALBUM()
+                        if album_review
+                        else kind_label(event.transaction_kind)
                     ),
-                    QStandardItem(str(count) if isinstance(count, int) else ""),
+                    QStandardItem(_member_count(count)),
                     QStandardItem(event.operation_id[:8]),
                     QStandardItem(
                         event.parent_operation_id[:8] if event.parent_operation_id else "—"
@@ -997,12 +995,11 @@ class HistoryController(WindowController):
 
         self._fill_table("bulk", self.bulk_file_transaction_model, rows, events, days)
         if not events:
-            self.bulk_file_transaction_status.setText("No batch transactions recorded")
+            self.bulk_file_transaction_status.setText(msg.ACTIVITY_STATUS_NONE_BULK())
             return
         recovery_required = sum(event.event_type == "RECOVERY_REQUIRED" for event in events)
-        suffix = f" · {recovery_required} requires attention" if recovery_required else ""
         self.bulk_file_transaction_status.setText(
-            f"Latest {len(events)} Bulk Apply/Undo transaction events{suffix}"
+            _event_status(msg.ACTIVITY_STATUS_BULK, len(events), recovery_required)
         )
 
     @Slot()
@@ -1029,15 +1026,17 @@ class HistoryController(WindowController):
                     decision.decision == "approved" and decision.provider == MANUAL_VALUES_PROVIDER
                 )
                 decision_item = QStandardItem(
-                    "Approved values"
+                    msg.ACTIVITY_STATUS_APPROVED_VALUES()
                     if manual_values
-                    else "Approved"
+                    else msg.ACTIVITY_STATUS_APPROVED()
                     if decision.decision == "approved"
-                    else "Kept unresolved"
+                    else msg.ACTIVITY_STATUS_KEPT()
                 )
                 if decision.reason:
                     decision_item.setToolTip(
-                        f"Evidence: {decision.reason}" if manual_values else decision.reason
+                        msg.ACTIVITY_STATUS_EVIDENCE(reason=decision.reason)
+                        if manual_values
+                        else decision.reason
                     )
                 yield (
                     decision_item,
@@ -1045,21 +1044,31 @@ class HistoryController(WindowController):
                     QStandardItem(str(decision.path)),
                     QStandardItem(proposed),
                     QStandardItem(decision.provider),
-                    QStandardItem(f"{decision.confidence_score:.0%}"),
+                    QStandardItem(
+                        msg.ACTIVITY_STRIP_PERCENT(percent=round(decision.confidence_score * 100))
+                        if viewing_draft()
+                        else f"{decision.confidence_score:.0%}"
+                    ),
                     QStandardItem(decision.batch_id[:8]),
                 )
 
         self._fill_table("decisions", self.review_history_model, rows, decisions)
         if snapshot_total == 0:
-            self.review_history_status.setText("No Review decisions recorded")
+            self.review_history_status.setText(msg.ACTIVITY_STATUS_NONE_DECISION())
         else:
             first = self._history_offset + 1
             last = self._history_offset + len(decisions)
-            noun = "decision" if snapshot_total == 1 else "decisions"
-            newer = (
-                f" · {newer_count} newer; return to first page to refresh" if newer_count else ""
-            )
-            self.review_history_status.setText(f"{first}-{last} of {snapshot_total} {noun}{newer}")
+            if viewing_draft():
+                summary = msg.ACTIVITY_STATUS_DECISIONS(first=first, last=last, n=snapshot_total)
+                if newer_count:
+                    summary += " · " + msg.ACTIVITY_STATUS_NEWER(n=newer_count)
+            else:
+                # The English pager has always used ungrouped counts.
+                noun = "decision" if snapshot_total == 1 else "decisions"
+                summary = f"{first}-{last} of {snapshot_total} {noun}"
+                if newer_count:
+                    summary += f" · {newer_count} newer; return to first page to refresh"
+            self.review_history_status.setText(summary)
         size = self._history_page_size()
         self.review_history_pager.set_state(self._history_offset // size, size, snapshot_total)
 

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 from PySide6.QtWidgets import QWidget
 
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_availability import read_only_reason
 from beatneat.ui.job_controls import JobControlBar, tool_job
 from beatneat.ui.service_task import TaskRunner
@@ -27,6 +28,22 @@ if TYPE_CHECKING:
 
 _OPERATION = "library.duplicates.remove.batches.execute"
 _ACTIVE = frozenset({"queued", "running", "pausing", "cancelling"})
+
+
+def _display_failure(phase: str, message: str) -> str:
+    """The worker may pass through a custom or version refusal verbatim."""
+    if phase not in ("start", "resume_operation_run"):
+        return message
+    notice = msg.DUP_WRITER_REMOVE if phase == "start" else msg.DUP_WRITER_RESUME
+    for holder in (
+        msg.DUP_WRITER_SERVER,
+        msg.DUP_WRITER_HELPER,
+        msg.DUP_WRITER_WINDOW,
+        msg.DUP_WRITER_PROCESS,
+    ):
+        if message == notice.text.format(holder=holder.text):
+            return notice(holder=holder())
+    return message
 
 
 class DuplicateRemovalJob(QObject):
@@ -58,7 +75,7 @@ class DuplicateRemovalJob(QObject):
         self.job = tool_job(
             owner,
             "duplicate_pattern_removal",
-            "Removing duplicate copies",
+            msg.DUP_JOBS_REMOVE(),
             busy=lambda: self.active or self.run.get("status") == "paused",
             controls=_RUNNING,
             window=window,
@@ -226,10 +243,7 @@ class DuplicateRemovalJob(QObject):
         if state not in _ACTIVE and not self.can_continue:
             if state == "failed":
                 self.failed.emit(
-                    str(
-                        (self.run.get("error") or {}).get("message")
-                        or "The removal could not finish."
-                    )
+                    str((self.run.get("error") or {}).get("message") or msg.DUP_WRITER_FAILED())
                 )
             else:
                 self.finished.emit(self.run.get("result") or {})
@@ -245,7 +259,7 @@ class DuplicateRemovalJob(QObject):
             self.job.state = "paused"
         self._refresh_bar()
         self.changed.emit()
-        self.failed.emit(message)
+        self.failed.emit(_display_failure(phase, message))
 
     def _refresh_bar(self) -> None:
         bar = self.job.bar

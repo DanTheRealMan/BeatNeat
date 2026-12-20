@@ -33,8 +33,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.application.home_overview import plural
-from beatneat.application.job_progress import run_line, time_left_text
 from beatneat.application.move_warnings import warning_lines
 from beatneat.automation.format_conversion_operations import (
     CONVERSION_PILOT_LOCATIONS,
@@ -44,6 +42,16 @@ from beatneat.automation.format_conversion_operations import (
 )
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
+from beatneat.messages import (
+    Message,
+    current_catalog,
+    display_locale,
+    display_number,
+    using_catalog,
+    viewing_draft,
+)
+from beatneat.ui import review_messages as words
+from beatneat.ui.audio_progress import run_line, time_left_text
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.job_controls import OperationRunJob
 from beatneat.ui.playlist_file_confirmation import (
@@ -78,34 +86,31 @@ _TARGETS: Final = (
     ("AAC (M4A)", "aac"),
     ("Opus", "opus"),
     ("Ogg Vorbis", "ogg_vorbis"),
-    ("WAV and SHN to FLAC preset", "legacy"),
+    (words.AUDIO_CONVERT_LEGACY, "legacy"),
 )
 _LOCATIONS: Final = (
-    ("Beside the original", "beside"),
-    ("Mirror tree", "mirror_tree"),
-    ("Replace the original", "replace"),
-    ("Export only", "export_only"),
+    (words.AUDIO_CONVERT_BESIDE, "beside"),
+    (words.AUDIO_CONVERT_MIRROR, "mirror_tree"),
+    (words.AUDIO_CONVERT_REPLACE, "replace"),
+    (words.AUDIO_CONVERT_EXPORT, "export_only"),
 )
 _STATE_TEXT: Final = {
-    "COMMITTED": "Converted",
-    "FAILED": "Conversion failed",
-    "RECOVERY_REQUIRED": "Recovery needed",
-    "UNDONE": "Undone",
+    "COMMITTED": words.AUDIO_CONVERT_CONVERTED,
+    "FAILED": words.AUDIO_CONVERT_FAILED,
+    "RECOVERY_REQUIRED": words.AUDIO_LEVEL_RECOVERY,
+    "UNDONE": words.AUDIO_LEVEL_UNDONE,
 }
 _RUN_TEXT: Final = {
-    "queued": "Waiting to start",
-    "running": "Converting",
-    "pausing": "Pausing",
-    "cancelling": "Cancelling at the next safe point",
-    "paused": "Paused",
-    "cancelled": (
-        "Cancelled · nothing more was converted; the files already converted stay converted, "
-        "with their Undo"
-    ),
-    "interrupted": "Interrupted",
-    "completed": "Finished",
-    "failed": "Run failed",
-    "refused": "Not started · nothing changed",
+    "queued": words.AUDIO_LEVEL_QUEUED,
+    "running": words.AUDIO_CONVERT_RUNNING,
+    "pausing": words.AUDIO_LEVEL_PAUSING,
+    "cancelling": words.AUDIO_LEVEL_CANCELLING,
+    "paused": words.AUDIO_LEVEL_PAUSED,
+    "cancelled": (words.AUDIO_CONVERT_CANCELLED),
+    "interrupted": words.AUDIO_LEVEL_INTERRUPTED,
+    "completed": words.AUDIO_CONVERT_FINISHED,
+    "failed": words.AUDIO_LEVEL_FAILED,
+    "refused": words.AUDIO_LEVEL_REFUSED,
 }
 
 
@@ -156,7 +161,7 @@ class FormatConversionPage(QWidget):
     ) -> None:
         super().__init__()
         self.setObjectName("formatConversionPage")
-        self.setAccessibleName("Format conversion")
+        self.setAccessibleName(words.AUDIO_CONVERT_TITLE())
         self._factory = service_factory
         self._session_factory = session_factory
         self._confirm = confirm
@@ -183,13 +188,13 @@ class FormatConversionPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 16)
         layout.setSpacing(12)
-        title = QLabel("Format conversion")
+        title = QLabel(words.AUDIO_CONVERT_TITLE())
         title.setProperty("typeStyle", "heading")
         layout.addWidget(title)
         self.steps = StepIndicator(write_step="Apply")
         layout.addWidget(self.steps)
         self.status = QLabel()
-        self.status.setAccessibleName("Format conversion status")
+        self.status.setAccessibleName(words.AUDIO_CONVERT_STATUS())
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.status)
@@ -202,11 +207,11 @@ class FormatConversionPage(QWidget):
         self._build_run()
 
         footer = QHBoxLayout()
-        self.back_button = self._button("Back", self._back)
+        self.back_button = self._button(words.AUDIO_LEVEL_BACK(), self._back)
         self.back_button.setProperty("kind", "quiet")
-        self.next_button = self._button("Next", self._next)
+        self.next_button = self._button(words.AUDIO_CONVERT_NEXT(), self._next)
         self.next_button.setProperty("kind", "primary")
-        self.write_button = self._button("Convert files…", self._write, writes=True)
+        self.write_button = self._button(words.AUDIO_CONVERT_CONVERT(), self._write, writes=True)
         footer.addWidget(self.back_button)
         footer.addStretch(1)
         footer.addWidget(self.next_button)
@@ -226,86 +231,91 @@ class FormatConversionPage(QWidget):
     def _build_scope(self) -> None:
         form = self._form()
         self.scope_kind = self._combo(
-            "Conversion scope",
+            words.AUDIO_CONVERT_SCOPE(),
             (
-                ("Selected tracks", "paths"),
-                ("Album", "album"),
-                ("Folder tree", "folder"),
-                ("Library filter", "library"),
+                (words.AUDIO_LEVEL_SELECTED_TRACKS(), "paths"),
+                (words.AUDIO_LEVEL_ALBUM(), "album"),
+                (words.AUDIO_LEVEL_TREE(), "folder"),
+                (words.AUDIO_CONVERT_FILTER(), "library"),
             ),
         )
         self.scope_kind.currentIndexChanged.connect(self._update_scope)
-        self.selected_count = QLabel("No tracks selected in Library.")
+        self.selected_count = QLabel(words.AUDIO_CONVERT_EMPTY())
         self.selected_count.setWordWrap(True)
-        self.album = self._edit("Album title")
-        self.album_artist = self._edit("Album artist, optional")
-        self.scope_folder = self._edit("Source folder")
-        self.scope_folder_row = self._folder_row(self.scope_folder)
-        self.extensions = self._edit("File extensions, optional")
-        self.extensions.setPlaceholderText("For example wav, shn, ape")
-        form.addRow("Scope", self.scope_kind)
+        self.album = self._edit(words.AUDIO_LEVEL_ALBUM_TITLE())
+        self.album_artist = self._edit(words.AUDIO_LEVEL_ARTIST_OPTIONAL())
+        self.scope_folder = self._edit(words.AUDIO_LEVEL_SOURCE())
+        self.scope_folder_row = self._folder_row(
+            self.scope_folder, words.AUDIO_LEVEL_BROWSE_SOURCE()
+        )
+        self.extensions = self._edit(words.AUDIO_CONVERT_OPTIONAL())
+        self.extensions.setPlaceholderText(words.AUDIO_CONVERT_EXAMPLE())
+        form.addRow(words.AUDIO_LEVEL_SCOPE(), self.scope_kind)
         form.addRow(self.selected_count)
-        form.addRow("Album title", self.album)
-        form.addRow("Album artist", self.album_artist)
-        form.addRow("Folder", self.scope_folder_row)
-        form.addRow("File extensions", self.extensions)
+        form.addRow(words.AUDIO_LEVEL_ALBUM_TITLE(), self.album)
+        form.addRow(words.AUDIO_LEVEL_ARTIST(), self.album_artist)
+        form.addRow(words.AUDIO_LEVEL_FOLDER(), self.scope_folder_row)
+        form.addRow(words.AUDIO_CONVERT_EXTENSIONS(), self.extensions)
         self._scope_form = form
         self._update_scope()
 
     def _build_format(self) -> None:
         form = self._form()
-        self.target = self._combo("Target format", _TARGETS)
+        self.target = self._combo(words.AUDIO_CONVERT_TARGET_FORMAT(), _TARGETS)
         self.target.currentIndexChanged.connect(self._update_format)
         self.preset = self._combo(
-            "MP3 quality preset", (("VBR V2", "v2"), ("VBR V0", "v0"), ("CBR 320", "cbr_320"))
+            words.AUDIO_CONVERT_MP3_QUALITY(),
+            (("VBR V2", "v2"), ("VBR V0", "v0"), ("CBR 320", "cbr_320")),
         )
         self.quality = QDoubleSpinBox()
-        self.quality.setAccessibleName("Custom quality")
+        self.quality.setAccessibleName(words.AUDIO_CONVERT_QUALITY())
         self.quality.setRange(-2, 10)
         self.quality.setDecimals(1)
         self.quality.setValue(-2)
-        self.quality.setSpecialValueText("Default quality")
-        self.bitrate = self._spin("Bitrate", 512, "Default bitrate", " kbps")
-        self.rate = self._spin("Sample rate cap", 384_000, "Keep source rate", " Hz")
+        self.quality.setSpecialValueText(words.AUDIO_CONVERT_DEFAULT_QUALITY())
+        self.bitrate = self._spin(
+            words.AUDIO_CONVERT_BITRATE(), 512, words.AUDIO_CONVERT_DEFAULT_BITRATE(), " kbps"
+        )
+        self.rate = self._spin(
+            words.AUDIO_CONVERT_RATE(), 384_000, words.AUDIO_CONVERT_KEEP_RATE(), " Hz"
+        )
         self.bits = self._combo(
-            "Sample depth cap",
+            words.AUDIO_CONVERT_DEPTH(),
             (
-                ("Keep source depth", None),
-                ("8 bit", 8),
-                ("16 bit", 16),
-                ("24 bit", 24),
-                ("32 bit", 32),
+                (words.AUDIO_CONVERT_KEEP_DEPTH(), None),
+                (words.AUDIO_CONVERT_BITS(n=8), 8),
+                (words.AUDIO_CONVERT_BITS(n=16), 16),
+                (words.AUDIO_CONVERT_BITS(n=24), 24),
+                (words.AUDIO_CONVERT_BITS(n=32), 32),
             ),
         )
-        form.addRow("Target", self.target)
-        form.addRow("MP3 preset", self.preset)
-        form.addRow("Custom quality", self.quality)
-        form.addRow("Bitrate", self.bitrate)
-        form.addRow("Sample rate cap", self.rate)
-        form.addRow("Sample depth cap", self.bits)
+        form.addRow(words.AUDIO_CONVERT_TARGET(), self.target)
+        form.addRow(words.AUDIO_CONVERT_PRESET(), self.preset)
+        form.addRow(words.AUDIO_CONVERT_QUALITY(), self.quality)
+        form.addRow(words.AUDIO_CONVERT_BITRATE(), self.bitrate)
+        form.addRow(words.AUDIO_CONVERT_RATE(), self.rate)
+        form.addRow(words.AUDIO_CONVERT_DEPTH(), self.bits)
         self._format_form = form
         self._update_format()
 
     def _build_location(self) -> None:
         form = self._form()
-        self.location = self._combo("Conversion location", _LOCATIONS)
+        self.location = self._combo(words.AUDIO_CONVERT_LOCATION(), _LOCATIONS)
         self.location.currentIndexChanged.connect(self._update_location)
-        self.output = self._edit("Output folder")
-        self.output_row = self._folder_row(self.output)
-        self.by_album = QCheckBox("Group by artist and album")
-        self.by_album.setAccessibleName("Group exports by artist and album")
-        self.pilot_first = QCheckBox(
-            f"Convert the first {CONVERSION_PILOT_SIZE} candidates as a pilot"
-        )
+        self.output = self._edit(words.AUDIO_CONVERT_OUTPUT())
+        self.output_row = self._folder_row(self.output, words.AUDIO_CONVERT_BROWSE())
+        self.by_album = QCheckBox(words.AUDIO_CONVERT_GROUP())
+        self.by_album.setAccessibleName(words.AUDIO_CONVERT_GROUP_ACCESS())
+        self.pilot_first = QCheckBox(words.AUDIO_CONVERT_PILOT(n=CONVERSION_PILOT_SIZE))
         self.pilot_first.setMinimumHeight(24)
-        self.pilot_first.setToolTip(
-            "Preview and confirm the pilot first. The remaining tracks use a separate preview."
+        self.pilot_first.setToolTip(words.AUDIO_CONVERT_PILOT_TIP())
+        self.cover_cap = self._spin(
+            words.AUDIO_CONVERT_COVER(), 10_000, words.AUDIO_CONVERT_KEEP_SIZE(), " px"
         )
-        self.cover_cap = self._spin("Maximum cover size", 10_000, "Keep original size", " px")
-        form.addRow("Destination", self.location)
-        form.addRow("Output folder", self.output_row)
-        form.addRow("Export layout", self.by_album)
-        form.addRow("Embedded cover cap", self.cover_cap)
+        form.addRow(words.AUDIO_LEVEL_DESTINATION(), self.location)
+        form.addRow(words.AUDIO_CONVERT_OUTPUT(), self.output_row)
+        form.addRow(words.AUDIO_CONVERT_LAYOUT(), self.by_album)
+        form.addRow(words.AUDIO_CONVERT_EMBEDDED(), self.cover_cap)
         form.addRow(self.pilot_first)
         self._location_form = form
         self._update_location()
@@ -314,10 +324,18 @@ class FormatConversionPage(QWidget):
         page = QWidget()
         layout = QVBoxLayout(page)
         self.preview_table, self.preview_rows = self._table(
-            "Conversion preview", ("Source", "Destination", "Verification and notes")
+            words.AUDIO_CONVERT_PREVIEW(),
+            (
+                words.AUDIO_CONVERT_SOURCE(),
+                words.AUDIO_LEVEL_DESTINATION(),
+                words.AUDIO_CONVERT_VERIFICATION(),
+            ),
         )
         remember_table_layout(
-            self.preview_table, self._session_factory, "format-conversion-preview"
+            self.preview_table,
+            self._session_factory,
+            "format-conversion-preview",
+            column_ids=("Source", "Destination", "Verification and notes"),
         )
         layout.addWidget(tool_results_with_detail(self.preview_table))
         self.pages.addWidget(page)
@@ -326,29 +344,35 @@ class FormatConversionPage(QWidget):
         page = QWidget()
         layout = QVBoxLayout(page)
         self.progress = QProgressBar()
-        self.progress.setAccessibleName("Format conversion progress")
+        self.progress.setAccessibleName(words.AUDIO_CONVERT_PROGRESS())
         layout.addWidget(self.progress)
         self.receipts, self.receipt_rows = self._table(
-            "Conversion results", ("Track", "Result", "Details")
+            words.AUDIO_CONVERT_RESULTS(),
+            (words.AUDIO_LEVEL_TRACK(), words.AUDIO_LEVEL_RESULT(), words.AUDIO_LEVEL_DETAILS()),
         )
-        remember_table_layout(self.receipts, self._session_factory, "format-conversion-receipts")
+        remember_table_layout(
+            self.receipts,
+            self._session_factory,
+            "format-conversion-receipts",
+            column_ids=("Track", "Result", "Details"),
+        )
         self.receipts.selectionModel().selectionChanged.connect(self._update)
         layout.addWidget(tool_results_with_detail(self.receipts), 1)
         controls = QHBoxLayout()
-        self.pause_button = self._button("Pause", self._pause)
-        self.continue_button = self._button("Continue", self._continue)
+        self.pause_button = self._button(words.AUDIO_GAIN_PAUSE(), self._pause)
+        self.continue_button = self._button(words.AUDIO_GAIN_RESUME(), self._continue)
         # 0.8.61: Cancel (it asks first) instead of Stop; a Pause keeps the work.
-        self.cancel_button = self._button("Cancel…", self._cancel)
+        self.cancel_button = self._button(words.AUDIO_GAIN_CANCEL(), self._cancel)
         self.cancel_button.setObjectName("formatConversionCancelButton")
-        self.cancel_button.setAccessibleName("Cancel: Format conversion")
-        self.undo_button = self._button("Undo selected conversion…", self._undo, writes=True)
+        self.cancel_button.setAccessibleName(words.AUDIO_CONVERT_CANCEL())
+        self.undo_button = self._button(words.AUDIO_CONVERT_UNDO(), self._undo, writes=True)
         for button in (self.pause_button, self.continue_button, self.cancel_button):
             controls.addWidget(button)
         layout.addLayout(controls)
         self.pages.addWidget(page)
         self.job = OperationRunJob(
             "format_conversion",
-            "Format conversion",
+            words.AUDIO_CONVERT_TITLE(),
             pause=self.pause_button,
             continue_=self.continue_button,
             cancel=self.cancel_button,
@@ -357,11 +381,11 @@ class FormatConversionPage(QWidget):
         )
 
     @staticmethod
-    def _combo(name: str, choices: Sequence[tuple[str, Any]]) -> QComboBox:
+    def _combo(name: str, choices: Sequence[tuple[str | Message, Any]]) -> QComboBox:
         box = QComboBox()
         box.setAccessibleName(name)
         for text, value in choices:
-            box.addItem(text, value)
+            box.addItem(text() if isinstance(text, Message) else text, value)
         return box
 
     @staticmethod
@@ -374,6 +398,8 @@ class FormatConversionPage(QWidget):
     @staticmethod
     def _spin(name: str, maximum: int, default: str, suffix: str) -> QSpinBox:
         box = QSpinBox()
+        if viewing_draft():
+            box.setLocale(display_locale())
         box.setAccessibleName(name)
         box.setRange(0, maximum)
         box.setSpecialValueText(default)
@@ -390,7 +416,7 @@ class FormatConversionPage(QWidget):
         button.clicked.connect(callback)
         return button
 
-    def _folder_row(self, edit: QLineEdit) -> QWidget:
+    def _folder_row(self, edit: QLineEdit, browse_name: str) -> QWidget:
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -401,8 +427,8 @@ class FormatConversionPage(QWidget):
             if folder:
                 edit.setText(folder)
 
-        button = self._button("Browse…", browse)
-        button.setAccessibleName(f"Browse for {edit.accessibleName().lower()}")
+        button = self._button(words.AUDIO_LEVEL_BROWSE(), browse)
+        button.setAccessibleName(browse_name)
         layout.addWidget(button)
         return row
 
@@ -453,8 +479,7 @@ class FormatConversionPage(QWidget):
         self._selected = paths
         self._selection_count = count
         self.scope_kind.setCurrentIndex(0 if self._selection_count else 2)
-        noun = "track" if self._selection_count == 1 else "tracks"
-        self.selected_count.setText(f"{self._selection_count:,} {noun} selected in Library.")
+        self.selected_count.setText(words.AUDIO_LEVEL_SELECTED(n=self._selection_count))
         self.location.setCurrentIndex(self.location.findData(settings.conversion_location))
         if not self.scope_folder.text() and settings.default_library_location:
             self.scope_folder.setText(settings.default_library_location)
@@ -525,12 +550,12 @@ class FormatConversionPage(QWidget):
         }
         selected = choices[scope]
         if scope != "library" and not selected[scope]:
-            raise ValueError("Choose the tracks, album or folder to convert.")
+            raise ValueError(words.AUDIO_CONVERT_CHOOSE_SCOPE())
         return {**selected, "suffixes": suffixes}
 
     @staticmethod
     def _selection_limit_message() -> str:
-        return f"Select at most {MAX_EXPLICIT_SCOPE_TRACKS:,} tracks or choose a different scope."
+        return words.AUDIO_CONVERT_LIMIT(n=MAX_EXPLICIT_SCOPE_TRACKS)
 
     def _request(self) -> dict[str, Any]:
         target = self.target.currentData()
@@ -557,7 +582,7 @@ class FormatConversionPage(QWidget):
         if location in {"mirror_tree", "export_only"}:
             output = self.output.text().strip()
             if not output:
-                raise ValueError("Choose an output folder.")
+                raise ValueError(words.AUDIO_CONVERT_CHOOSE_OUTPUT())
             values["output_root"] = output
             if location == "export_only":
                 values["export_by_album"] = self.by_album.isChecked()
@@ -591,7 +616,7 @@ class FormatConversionPage(QWidget):
                 self._pilot_status = self.status.text()
                 self._start_preview("remaining_preview", remaining)
         except ValueError as error:
-            self.status.setText(str(error))
+            self.status.setText(_display(str(error)))
 
     def _start_preview(self, phase: str, request: dict[str, Any]) -> None:
         self._task(
@@ -621,7 +646,7 @@ class FormatConversionPage(QWidget):
     @staticmethod
     def _writable(service: ToolService) -> ToolService:
         if not isinstance(service, ToolServerService) and not service.derived_writes_allowed():
-            raise ValueError("The Library writer must be ready to retain a conversion preview.")
+            raise ValueError(words.AUDIO_CONVERT_WRITER.text)
         return service
 
     def _write(self) -> None:
@@ -635,7 +660,7 @@ class FormatConversionPage(QWidget):
         ):
             # 0.8.61: Start asks first when the last conversion is paused.
             choice = run_start_choice(
-                self, "Converting formats", self._run, unit="tracks", writes_files=True
+                self, words.AUDIO_CONVERT_CONVERTING(), self._run, unit="tracks", writes_files=True
             )
             if choice == "continue":
                 self._show_step(_RUN)
@@ -646,51 +671,45 @@ class FormatConversionPage(QWidget):
             paused_run_id = str(self._run.get("run_id") or "")
         ready = [item for item in preview.get("items", ()) if item.get("status") == "ready"]
         is_remainder = bool(preview.get("is_remainder"))
-        title = "Convert the pilot files?" if preview.get("pilot") else "Convert previewed files?"
+        title = (
+            words.AUDIO_CONVERT_CONFIRM_TEST()
+            if preview.get("pilot")
+            else words.AUDIO_CONVERT_CONFIRM()
+        )
         # The reviewed placement includes preset overrides to the location picker.
         location = preview.get("location")
         replace = location == "replace" or any(item.get("retire_source") for item in ready)
-        one = len(ready) == 1
+        count = len(ready)
         if replace:
-            effect = (
-                "The original goes to the recovery folder."
-                if one
-                else "The originals go to the recovery folder."
-            )
-            undo = (
-                "Undo brings it back and moves the new file to recovery."
-                if one
-                else "Undo brings them back and moves the new files to recovery."
-            )
+            effect = words.AUDIO_CONVERT_RETIRE(n=count)
+            undo = words.AUDIO_CONVERT_RETURN_ORIGINAL(n=count)
         else:
-            effect = "The original stays" if one else "The originals stay"
-            if location == "beside":
-                effect += " beside the new file." if one else " beside the new files."
-            else:
-                effect += " where it is." if one else " where they are."
-            undo = (
-                "Undo moves the new file to recovery. The original stays in place."
-                if one
-                else "Undo moves the new files to recovery. The originals stay in place."
+            effect = (
+                words.AUDIO_CONVERT_STAYS_BESIDE(n=count)
+                if location == "beside"
+                else words.AUDIO_CONVERT_STAYS(n=count)
             )
+            undo = words.AUDIO_CONVERT_MOVE_NEW(n=count)
         spec = WriteConfirmationSpec(
             title,
-            f"Convert {plural(len(ready), 'track')} using the reviewed format. {effect}",
+            words.AUDIO_CONVERT_SUMMARY(n=len(ready), effect=effect),
             tuple(
                 ChangeRow(
                     Path(item["source"]).name,
-                    "File" if replace else "New file",
+                    words.AUDIO_GAIN_FILE() if replace else words.AUDIO_CONVERT_NEW_FILE(),
                     item["source"] if replace else None,
                     item["target"],
                     tooltip=""
                     if replace
-                    else f"Original: {item['source']}\nNew file: {item['target']}",
+                    else words.AUDIO_CONVERT_ORIGINAL(path=item["source"])
+                    + "\n"
+                    + words.AUDIO_CONVERT_NEW(path=item["target"]),
                 )
                 for item in ready[:20]
             )
             + playlist_removal_rows(preview),
-            ("Keep a verified copy of the original.", "Decode and verify each converted file."),
-            confirm_label="Convert files",
+            (words.AUDIO_CONVERT_BACKUP(), words.AUDIO_CONVERT_VERIFY()),
+            confirm_label=words.AUDIO_CONVERT_APPLY(),
             reversibility=undo,
             **playlist_exception_dialog_fields(
                 preview.get("playlist_problems", ()),
@@ -733,26 +752,29 @@ class FormatConversionPage(QWidget):
     def _task(self, phase: str, action: Callable[[ToolService], dict[str, Any]]) -> None:
         service, factory = self._service, self._factory
 
+        catalog = current_catalog()
+
         def work(
             _progress: Any,
         ) -> tuple[ToolService, dict[str, Any], tuple[tuple[str, ...], ...]]:
             active = service or factory()
             result = action(active)
             rows: tuple[tuple[str, ...], ...] = ()
-            if phase in {"preview", "remaining_preview"}:
-                images = {
-                    source: tuple(Path(move["target_path"]).name for move in group["moves"])
-                    for group in result.get("album_copies", ())
-                    for source in group["sources"]
-                }
-                rows = tuple(
-                    _preview_row(item, images.get(item["source"], ()))
-                    for item in result.get("items", ())
-                )
-            elif phase in {"run", "remaining_run"}:
-                rows = tuple(
-                    _receipt_row(item) for item in (result.get("result") or {}).get("items", ())
-                )
+            with using_catalog(catalog):
+                if phase in {"preview", "remaining_preview"}:
+                    images = {
+                        source: tuple(Path(move["target_path"]).name for move in group["moves"])
+                        for group in result.get("album_copies", ())
+                        for source in group["sources"]
+                    }
+                    rows = tuple(
+                        _preview_row(item, images.get(item["source"], ()))
+                        for item in result.get("items", ())
+                    )
+                elif phase in {"run", "remaining_run"}:
+                    rows = tuple(
+                        _receipt_row(item) for item in (result.get("result") or {}).get("items", ())
+                    )
             return active, result, rows
 
         self._runner.start(phase, work)
@@ -765,7 +787,7 @@ class FormatConversionPage(QWidget):
         if phase == "plan":
             self._scope_total = result["total"]
             self._show_step(_FORMAT)
-            self.status.setText(f"{plural(result['total'], 'track')} in this scope.")
+            self.status.setText(words.AUDIO_CONVERT_SCOPE_COUNT(n=result["total"]))
         elif phase in {"preview", "remaining_preview"}:
             pilot = result.get("pilot") or {}
             pending = pilot.get("remaining_paths", [])
@@ -782,13 +804,13 @@ class FormatConversionPage(QWidget):
             self._show_step(_PREVIEW)
             pilot_note = ""
             if pending:
-                pilot_note = f" Preview the remaining {plural(len(pending), 'track')} separately."
+                pilot_note = words.AUDIO_CONVERT_SEPARATELY(n=len(pending))
                 if unchanged := pilot.get("unchanged_count"):
                     pilot_note += _same_extension_note(unchanged)
             elif phase == "preview" and self._preview_request.get("pilot_first"):
-                pilot_note = f" A pilot needs more than {CONVERSION_PILOT_THRESHOLD:,} candidates."
+                pilot_note = words.AUDIO_CONVERT_THRESHOLD(n=CONVERSION_PILOT_THRESHOLD)
             self.status.setText(
-                f"{result['ready_count']:,} ready out of {plural(result['total'], 'track')}."
+                words.AUDIO_CONVERT_READY(count=result["ready_count"], n=result["total"])
                 + _same_extension_note(result.get("same_extension_count", 0))
                 + pilot_note
             )
@@ -818,7 +840,7 @@ class FormatConversionPage(QWidget):
                 )
                 if not time_left and isinstance(seconds, int | float):
                     time_left = time_left_text(float(seconds))
-            note = _RUN_TEXT.get(state, "Conversion")
+            note = _RUN_TEXT.get(state, words.AUDIO_CONVERT_OPERATION)()
             self.status.setText(f"{note} · {time_left}" if time_left else note)
             if state in _ACTIVE:
                 self._timer.start()
@@ -835,22 +857,22 @@ class FormatConversionPage(QWidget):
                     remaining = max(0, int(output.get("total", len(rows))) - len(rows))
                     left_out = len(rows) - written + self._left_out
                     self.status.setText(
-                        f"{note} · {written:,} converted · {left_out:,} left out"
-                        + (f" · {remaining:,} still to convert" if remaining else "")
+                        words.AUDIO_CONVERT_REPORT(note=note, written=written, omitted=left_out)
+                        + (words.AUDIO_CONVERT_REMAINING(n=remaining) if remaining else "")
                     )
                     self.receipts.selectRow(0)
                 if was_active and rows:
                     self.wrote.emit()
             if result.get("error"):
                 self.status.setText(
-                    str(result["error"].get("message", "The conversion run failed."))
+                    str(result["error"].get("message", words.AUDIO_CONVERT_FAILURE()))
                 )
         self._update()
 
     @Slot(str, object)
     def _failed(self, phase: str, error: object) -> None:
         del phase
-        self.status.setText(str(error))
+        self.status.setText(_display(str(error)))
         self._update()
 
     def _change_run(self, action: Callable[[ToolService, str], dict[str, Any]]) -> None:
@@ -869,7 +891,7 @@ class FormatConversionPage(QWidget):
         with their Undo)."""
 
         if confirm_run_cancel(
-            self, "Converting formats", self._run, unit="tracks", writes_files=True
+            self, words.AUDIO_CONVERT_CONVERTING(), self._run, unit="tracks", writes_files=True
         ):
             self._send_cancel()
 
@@ -893,11 +915,11 @@ class FormatConversionPage(QWidget):
         confirmed = self._confirm(
             self,
             WriteConfirmationSpec(
-                "Undo conversion?",
-                "Move the converted file and its copied companions to managed recovery.",
+                words.AUDIO_CONVERT_UNDO_TITLE(),
+                words.AUDIO_CONVERT_UNDO_RECOVERY(),
                 (),
-                ("Restore the exact original if the run replaced it.",),
-                reversibility="Unchanged files are required before Undo can finish.",
+                (words.AUDIO_CONVERT_UNDO_RESTORE(),),
+                reversibility=words.AUDIO_CONVERT_UNDO_SAME(),
             ),
         )
         if confirmed and not self._closed and not self._runner.busy and self._undo_ids is receipts:
@@ -913,11 +935,11 @@ class FormatConversionPage(QWidget):
         self.pages.setCurrentIndex(screen)
         self.status.setText(
             (
-                "Choose tracks, an album, a folder tree or a Library filter.",
-                "Choose a target format and quality.",
-                "Choose where the converted files will go.",
+                words.AUDIO_CONVERT_CHOOSE(),
+                words.AUDIO_CONVERT_CHOOSE_FORMAT(),
+                words.AUDIO_CONVERT_CHOOSE_LOCATION(),
                 "",
-                "Starting the confirmed conversion…",
+                words.AUDIO_CONVERT_STARTING(),
             )[screen]
         )
         self._update()
@@ -944,10 +966,16 @@ class FormatConversionPage(QWidget):
         self.next_button.setVisible(screen < _PREVIEW or remaining_request is not None)
         self.next_button.setEnabled(not busy)
         if screen < _PREVIEW:
-            self.next_button.setText(("Audit", "Choose location", "Preview")[screen])
+            self.next_button.setText(
+                (
+                    words.AUDIO_CONVERT_AUDIT(),
+                    words.AUDIO_CONVERT_CHOOSE_PATH(),
+                    words.AUDIO_CONVERT_SHOW_PREVIEW(),
+                )[screen]
+            )
         elif remaining_request is not None:
             remaining = len(remaining_request["scope"]["paths"])
-            self.next_button.setText(f"Preview remaining {plural(remaining, 'track')}")
+            self.next_button.setText(words.AUDIO_CONVERT_PREVIEW_REST(n=remaining))
         self.next_button.setAccessibleName(self.next_button.text())
         self.pilot_first.setEnabled(not busy)
         self.write_button.setVisible(screen == _PREVIEW)
@@ -980,31 +1008,81 @@ class FormatConversionPage(QWidget):
 def _same_extension_note(count: int) -> str:
     if not count:
         return ""
-    verb = "has" if count == 1 else "have"
-    return f" {count:,} already {verb} this extension."
+    return words.AUDIO_CONVERT_SAME(n=count)
+
+
+_NOTICES = {
+    item.text: item
+    for item in (
+        words.AUDIO_CONVERT_WRITER,
+        words.AUDIO_CONVERT_EXACT,
+        words.AUDIO_CONVERT_MATCH,
+        words.AUDIO_CONVERT_LARGER,
+        words.AUDIO_CONVERT_LOSSY,
+        words.AUDIO_CONVERT_OPUS,
+        words.AUDIO_CONVERT_NO_TAGS,
+        words.AUDIO_CONVERT_IN_PLACE,
+        words.AUDIO_CONVERT_SOURCE_COLLISION,
+        words.AUDIO_CONVERT_DUPLICATE,
+        words.AUDIO_CONVERT_EXISTS,
+        words.AUDIO_CONVERT_CHANGED,
+    )
+}
+
+
+def _display(value: str) -> str:
+    """Only localize exact built-in notices. Keep any service details intact."""
+    label = _NOTICES.get(value)
+    return label() if label else value
+
+
+def _verification(item: dict[str, Any], audio: dict[str, Any]) -> str:
+    detail = item.get("verification") or ""
+    bits, rate = audio.get("pcm_sample_bits"), audio.get("sample_rate_hz")
+    if (
+        viewing_draft()
+        and audio.get("verification") == "identical_transformed_pcm"
+        and type(bits) is int
+        and type(rate) is int
+        and detail == f"Exact copy of the {bits}-bit/{rate / 1000:g} kHz version."
+    ):
+        return words.AUDIO_CONVERT_TRANSFORMED(
+            bits=display_number(bits), rate=display_number(rate / 1000)
+        )
+    return _display(detail)
 
 
 def _preview_row(item: dict[str, Any], images: tuple[str, ...]) -> tuple[str, ...]:
     audio = item.get("audio") or {}
+    tag_note = item.get("tag_note") or ""
+    tags = item.get("tags_to_copy")
+    if tags and tag_note == "Copies " + ", ".join(tags) + ".":
+        tag_note = words.AUDIO_CONVERT_COPIES(tags=", ".join(tags))
     notes = [
-        item.get("reason"),
-        item.get("verification"),
-        item.get("notice"),
-        audio.get("warning"),
-        audio.get("playback_note"),
+        _display(item.get("reason") or ""),
+        _verification(item, audio),
+        _display(item.get("notice") or ""),
+        _display(audio.get("warning") or ""),
+        _display(audio.get("playback_note") or ""),
         item.get("loudness"),
-        item.get("tag_note"),
+        _display(tag_note),
     ]
     if sidecars := item.get("sidecars"):
-        notes.append("Leaves these files in place: " + ", ".join(sidecars))
+        notes.append(words.AUDIO_CONVERT_SIDECARS(items=", ".join(sidecars)))
     missing = item.get("unmapped_fields", ())
     if missing:
-        notes.append("Fields left out: " + ", ".join(missing))
-    notes.extend(f"Copies {name}" for name in images)
+        notes.append(words.AUDIO_CONVERT_UNMAPPED(items=", ".join(missing)))
+    notes.extend(words.AUDIO_CONVERT_COPY(name=name) for name in images)
     if copies := item.get("lyrics_copies"):
-        notes.extend(f"Copies {Path(copy['target_path']).name}" for copy in copies)
+        notes.extend(
+            words.AUDIO_CONVERT_COPY(name=Path(copy["target_path"]).name) for copy in copies
+        )
     return item["source"], item.get("target") or "", " ".join(note for note in notes if note)
 
 
 def _receipt_row(item: dict[str, Any]) -> tuple[str, ...]:
-    return item["scope"], _STATE_TEXT.get(item["state"], "Check conversion"), item["message"]
+    return (
+        item["scope"],
+        _STATE_TEXT.get(item["state"], words.AUDIO_CONVERT_CHECK)(),
+        item["message"],
+    )

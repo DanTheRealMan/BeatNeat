@@ -146,15 +146,15 @@ def test_an_interrupted_recovery_to_another_drive_can_be_repeated(library, monke
     assert source.read_bytes() == target.read_bytes() == original
     (event,) = FilenameRenameEventStore(factory).list_incomplete()
 
-    def across_drives(old, new):
+    def across_drives(old, new, **proof):
         if old.is_relative_to(root) != new.is_relative_to(root):
             raise OSError(18, "Not the same device", str(old), 17, str(new))
-        publish(old, new)
+        publish(old, new, **proof)
 
     publish, copy = rename._publish_without_replace, rename._verified_copy
     monkeypatch.setattr(filename_recovery, "_publish_without_replace", across_drives)
 
-    def partial(old, new, expected):
+    def partial(old, new, expected, **proof):
         new.parent.mkdir(parents=True, exist_ok=True)
         new.write_bytes(old.read_bytes()[:5])
         raise SystemExit("killed")

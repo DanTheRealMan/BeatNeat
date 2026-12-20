@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Literal
 
 from beatneat import platform_paths
+from beatneat.application import exact_files
 from beatneat.application import recovery_availability as availability
 from beatneat.application.apply_companions import (
     recover_companion_layout,
@@ -192,7 +193,14 @@ def recover_file_transactions(
 
     examined = committed = not_promoted = required = stages = 0
     failures: list[FileRecoveryFailure] = []
+    from beatneat.application.bulk_undo_recovery import in_open_undo
+
     for event in event_store.list_incomplete():
+        # Intent-only members may still be settled individually. A failed
+        # inspection must leave the group a retryable checkpoint.
+        grouped = in_open_undo(event, event_store)
+        if grouped and event.event_type != "INTENT_RECORDED":
+            continue
         if event.event_type in {
             "FILESYSTEM_COMMITTED",
             "PROJECTION_INTENT",
@@ -205,7 +213,7 @@ def recover_file_transactions(
             continue
         examined += 1
         try:
-            decision = settle_open_file(event, event_store)
+            decision = settle_open_file(event, event_store, keep_open=grouped)
             if decision is None:
                 continue
             outcome, disposal = decision
@@ -315,6 +323,7 @@ def settle_open_file(
     event_store: FileTransactionEventStore,
     *,
     deadline: float | None = None,
+    keep_open: bool = False,
 ) -> tuple[FileEventType, InterruptedStageDisposal | None] | None:
     """An offline check may leave a recovery intent, never a terminal judgement."""
     try:
@@ -325,9 +334,9 @@ def settle_open_file(
     if availability.accessible(paths, folders=roots, deadline=deadline):
         try:
             with availability.checking_files(paths, folders=roots, deadline=deadline):
-                return _recover_incomplete(event, event_store)
+                return _recover_incomplete(event, event_store, keep_open=keep_open)
         except Exception as error:
-            if not availability.unavailable(error):
+            if not keep_open and not availability.unavailable(error):
                 raise
     head = event_store.load_transaction(event.operation_id)[-1]
     if head.sequence == event.sequence or head.event_type == "RECOVERY_INTENT":
@@ -338,7 +347,11 @@ def settle_open_file(
 
 
 def _recover_incomplete(
-    event: FileTransactionEvent, event_store: FileTransactionEventStore
+    event: FileTransactionEvent,
+    event_store: FileTransactionEventStore,
+    *,
+    keep_open: bool = False,
+    prior_disposal: InterruptedStageDisposal | None = None,
 ) -> tuple[FileEventType, InterruptedStageDisposal | None]:
     """Classify one interrupted transaction from its last operative checkpoint and record it.
 
@@ -377,6 +390,8 @@ def _recover_incomplete(
         outcome = "RECOVERY_REQUIRED"
     if outcome == "RECOVERY_REQUIRED":
         availability.before_judgement()
+        if keep_open:
+            raise MetadataMutationError("Check the interrupted song before continuing Undo.")
     stored_outcome: FileEventType = (
         "FILESYSTEM_COMMITTED" if outcome == "RECOVERED_COMMITTED" else outcome
     )
@@ -384,6 +399,7 @@ def _recover_incomplete(
     if stored_outcome == "FILESYSTEM_COMMITTED":
         stored_payload["filesystem_committed_at"] = datetime.now(UTC).isoformat()
         stored_payload.pop(FAILURE_KEY, None)
+    disposal = disposal or prior_disposal
     if disposal is not None:
         stored_payload[INTERRUPTED_STAGE_KEY] = disposal.document()
     event_store.append(
@@ -1441,9 +1457,10 @@ def _intent_base(
     return before.path, before
 
 
-def _assess_intent(event: FileTransactionEvent) -> _IntentAssessment:
-    """Read-only evidence of an intent-only checkpoint (``_IntentAssessment``)."""
-
+def _intent_paths(
+    event: FileTransactionEvent,
+) -> tuple[MutationManifest, SourceIdentity, Path, Path, Path]:
+    """Validate the initial paths, including before a stage has been prepared."""
     payload = event.payload
     manifest_document = payload.get("manifest_document")
     if not isinstance(manifest_document, str):
@@ -1472,6 +1489,26 @@ def _assess_intent(event: FileTransactionEvent) -> _IntentAssessment:
             raise ValueError("File Undo intent is outside its operation boundary.")
         base = target
         destination = source
+    return manifest, before, staged, base, destination
+
+
+def recorded_copies(event: FileTransactionEvent) -> list[tuple[Path, str]]:
+    """Locations to display only. An intent cannot prove which copies still exist."""
+    manifest, before, staged, _, _ = _intent_paths(event)
+    copies = [(platform_paths.managed_path(manifest.backup_path), "Original backup")]
+    if event.transaction_kind == "file_undo":
+        safety = _undo_safety_path(event, manifest.backup_path, before)
+        if safety is not None:
+            copies.append((safety, "Copy saved before Undo"))
+    copies.append((staged, "Staged copy"))
+    return copies
+
+
+def _assess_intent(event: FileTransactionEvent) -> _IntentAssessment:
+    """Read-only evidence of an intent-only checkpoint (``_IntentAssessment``)."""
+
+    manifest, before, staged, base, destination = _intent_paths(event)
+    backup = manifest.backup_path
     refused = _IntentAssessment(not_promoted=False)
     if any(
         path_present(playlist_stage(edit, event.operation_id, marker))
@@ -1582,10 +1619,10 @@ def _inspect_copy(copy: Path, *, of: Path, size: int, full: bool = False) -> Ins
         return None
     try:
         with copy.open("rb") as left, of.open("rb") as right:
-            opened = os.fstat(left.fileno())
+            held = exact_files.Opened(left.fileno())
+            opened = held.info
             if (
-                not opened.st_ino
-                or not os.path.samestat(opened, copy.lstat())
+                not held.at(copy)
                 or opened.st_size > size
                 or (opened.st_size == size and not full)
                 or os.fstat(right.fileno()).st_size != size
@@ -1903,32 +1940,10 @@ def _remove_verified_stage(staged: Path, expected: SourceIdentity) -> bool:
         return False
 
 
-def _descriptor_matches(descriptor: int, expected: SourceIdentity) -> bool:
-    before = os.fstat(descriptor)
-    os.lseek(descriptor, 0, os.SEEK_SET)
-    digest = hashlib.sha256()
-    with os.fdopen(descriptor, "rb", closefd=False) as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    after = os.fstat(descriptor)
-    stable = (
-        before.st_dev,
-        before.st_ino,
-        before.st_size,
-        before.st_mtime_ns,
-    ) == (
-        after.st_dev,
-        after.st_ino,
-        after.st_size,
-        after.st_mtime_ns,
-    )
-    observed = SourceIdentity(
-        path=expected.path,
-        size_bytes=after.st_size,
-        modified_time_ns=after.st_mtime_ns,
-        sha256_hex=digest.hexdigest(),
-    )
-    return stable and _same_content(observed, expected)
+def _descriptor_matches(descriptor: int, expected: PathIdentity) -> bool:
+    from beatneat.application.exact_files import content, descriptor_content
+
+    return descriptor_content(descriptor) == content(expected)
 
 
 def _remove_undo_safety(event: FileTransactionEvent) -> bool:

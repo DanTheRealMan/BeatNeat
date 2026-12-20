@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from beatneat.application.backup_policy import BackupPolicyError, release_committed_backup
+from beatneat.application.backup_policy import (
+    BackupPolicyError,
+    release_after_write,
+    requires_review_backup,
+)
 from beatneat.application.bulk_metadata_mutation import BulkMutationPlan, StoppedBatch
 from beatneat.application.metadata_mutation import MetadataMutationReceipt
 from beatneat.db.inventory_scope import normalize_path
@@ -39,12 +43,18 @@ def pending_plex_projection(stopped: StoppedBatch) -> tuple[PlexAwaitingProjecti
     )
 
 
-def release_temporary_kept_backups(stopped: StoppedBatch, backup_root: Path) -> None:
-    """Database-history-only mode releases backups after projection and never during recovery."""
+def release_temporary_kept_backups(stopped: StoppedBatch, backup_root: Path) -> list[str]:
+    """Database-history-only mode releases backups after projection and never during recovery.
+
+    Returns the text for the person for each one that has to stay.
+    """
+    notices = []
     for receipt in projected_kept_receipts(stopped):
-        if receipt.manifest.managed_values.cleared:
+        if requires_review_backup(receipt.manifest):
             continue
         try:
-            release_committed_backup(receipt.backup_path, backup_root)
+            if notice := release_after_write(receipt, backup_root):
+                notices.append(notice)
         except (OSError, BackupPolicyError) as error:
             diagnostic_event("bulk_apply_backup_retained", error_kind=type(error).__name__)
+    return notices

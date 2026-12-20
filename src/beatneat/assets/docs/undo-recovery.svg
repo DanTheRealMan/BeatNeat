@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960.0 491.0" width="960.0" height="491.0" role="img">
 <title>Backups, Undo and recovery</title>
-<desc>Every write (an Apply, Full Auto, a cover, a repair or a rename) first copies the original and verifies the copy, then records each step in the journal; Activity lists the change. Under Full file backup, the default, the backup is kept, and Undo in Activity checks that the file is still the one written, asks you to confirm and restores it, itself a verified, journaled write that marks the change Undone. Under Database history only, the backup is released after the commit and the journal still records what changed, but the file cannot be undone. A write a crash interrupted is completed at the next start only when its bytes prove it finished; anything else waits in Recovery attention with its backup untouched.</desc>
+<desc>Every write (an Apply, Full Auto, a cover, a repair or a rename) first copies the original and verifies the copy, then records each step in the journal; Activity lists the change. Under Full file backup, the default, the backup is kept, and Undo in Activity checks that the file is still the one written, asks you to confirm and restores it, itself a verified, journaled write that marks the change Undone. Under Database history only, ordinary writes release the backup and the journal still records what changed, but the file cannot be undone. A write a crash interrupted is completed at the next start only when its bytes prove it finished; anything else waits in Recovery attention with its backup untouched.</desc>
 <rect x="0.5" y="0.5" width="959.0" height="490.0" rx="14" fill="#182031" stroke="#242D3F" stroke-width="1"/>
 <text x="24.0" y="34.0" font-family="Barlow" font-size="16" font-weight="600" fill="#E8ECF4">Backups, Undo and recovery</text>
-<text x="24.0" y="56.0" font-family="IBM Plex Sans" font-size="12" fill="#A5AFC2">Every write keeps a way back; the backup strategy decides how long.</text>
+<text x="24.0" y="56.0" font-family="IBM Plex Sans" font-size="12" fill="#A5AFC2">File Undo depends on the backup BeatNeat keeps.</text>
 <path d="M174.4 121.5 L204.4 121.5" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M212.4 121.5 L204.4 125.7 L204.4 117.3 Z" fill="#A5AFC2"/>
 <path d="M364.8 121.5 L394.8 121.5" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
@@ -36,20 +36,21 @@
 <text x="416.8" y="147.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">change</text>
 <rect x="595.2" y="76.0" width="150.4" height="91.0" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1.2" stroke-opacity="0.7" stroke-dasharray="6 4"/>
 <path d="M614.2 86.0 L621.2 93.0 L614.2 100.0 L607.2 93.0 Z" fill="#7C8CF8"/>
-<text x="627.2" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Backup</text>
-<text x="627.2" y="115.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">strategy?</text>
+<text x="627.2" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Keep the</text>
+<text x="627.2" y="115.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">backup?</text>
 <text x="607.2" y="133.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Settings &gt; Backups</text>
 <text x="607.2" y="149.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">and recovery</text>
 <rect x="785.6" y="76.0" width="150.4" height="91.0" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1.2" stroke-opacity="0.7"/>
 <text x="797.6" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Backup kept</text>
-<text x="797.6" y="116.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Full file backup, the</text>
-<text x="797.6" y="132.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">default</text>
+<text x="797.6" y="116.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Full file backup</text>
+<text x="797.6" y="132.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">(default) or required</text>
+<text x="797.6" y="147.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">by the write</text>
 <rect x="595.2" y="219.0" width="150.4" height="122.0" rx="10" fill="#8C97AC" fill-opacity="0.12" stroke="#8C97AC" stroke-width="1.2" stroke-opacity="0.7"/>
 <text x="607.2" y="241.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Backup released</text>
-<text x="607.2" y="259.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Database history</text>
-<text x="607.2" y="275.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">only: the journal</text>
-<text x="607.2" y="290.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">keeps what changed;</text>
-<text x="607.2" y="306.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">no file Undo</text>
+<text x="607.2" y="259.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Ordinary write with</text>
+<text x="607.2" y="275.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Database history</text>
+<text x="607.2" y="290.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">only. Activity keeps</text>
+<text x="607.2" y="306.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">the record.</text>
 <rect x="785.6" y="219.0" width="150.4" height="122.0" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1.2" stroke-opacity="0.7"/>
 <text x="797.6" y="241.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Undo in Activity</text>
 <text x="797.6" y="259.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Checks the file is</text>

@@ -21,6 +21,7 @@ from beatneat.optional_addons import addon_keys
 
 TOOL_ACTIONS: Final = ("auto", "use_found", "install", "archive", "path", "skip")
 DEFAULT_SERVER_PORT: Final = 8765
+FILE_UNDO_NOTE: Final = "Full file backup (the default) keeps the originals for Undo."
 SERVER_USE: Final = "Use BeatNeat with AI apps, scripts or the browser Review."
 SERVER_DETAIL: Final = "It then runs a small server in the background."
 SHOW_ICON: Final = "Show the icon when I sign in"

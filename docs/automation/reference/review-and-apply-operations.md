@@ -133,17 +133,32 @@ a previously confirmed band for that axis.
 
 Flat formats keep the current folder; folder-bearing formats reorganize from the library root;
 already-matching files are no-ops; conflicting destinations are skipped safely; legacy invalid
-track/disc positions normalize to unknown. A move may take a removed file's name
-(`replaced_unavailable_count`; a change's `replaces_unavailable_record`), but a destination another
-current record holds is skipped. No rendered path starts with ".": a leading dot is written as
-U+2024, and files named that way earlier are repaired. A file whose current path is too long to
-write (over 240 characters below the library root, or a stricter `path_length_limit`) is renamed to
-its standard name shortened at a word break to fit, its folders shortened only when the name alone
-cannot fit.
+track/disc positions normalize to unknown. An album of which every song is in `paths` may get a new
+folder, such as one with its year; any other album keeps its folder and is listed in
+`kept_album_folders` with the reason; so does an album with an audio file in its folder that is not
+in the Library or not in `paths`. `album_years` lists the albums that get the year most of their
+songs carry, not all; that do without it because another album has that name (`left_out`); or that
+stay in several `folders` because the years differ.
 
-- **Arguments:** `paths`, *`over_long_only`*. `paths`, `over_long_only` (optional, default false:
-  rename only the files whose current path a write could not keep, as `library.paths.check` lists
-  them; allowed under Keep current path too).
+When all songs of an album's own folder get one new folder, its scans, logs, playlists and similar
+files go along after them (the `move_folder_rest` setting). Files of any other kind stay, and so
+does everything in a folder that isn't clearly the album's own. `moving_along` lists all files that
+go, `staying_files` those that stay and why, and `cue_sheet_notes` the cue sheets that name a song
+by its old file name.
+
+A move may take a removed file's name (`replaced_unavailable_count`; a change's
+`replaces_unavailable_record`), but a destination another current record holds is skipped. No
+rendered path starts with ".": a leading dot is written as U+2024, and files named that way earlier
+are repaired. A file whose current path is too long to write (over 240 characters below the library
+root, or a stricter `path_length_limit`) is renamed to its standard name shortened at a word break
+to fit, its folders shortened only when the name alone cannot fit.
+
+- **Arguments:** `paths`, *`move_folder_rest`*, *`over_long_only`*. `paths`, `over_long_only`
+  (optional, default false: rename only the files whose current path a write could not keep, as
+  `library.paths.check` lists them; allowed under Keep current path too), `move_folder_rest`
+  (optional, default the saved setting: whether the other files go along in this rename; `true` also
+  from a doubtful folder, which `moving_along` then names with `doubtful`; `"own"` only from clear
+  ones; `false` none).
 - **Result:** the planned changes with their `path_change_kind`, exact `companion_changes`, (with
   `copy: true` for created album images), exact local `playlist_edits`, and `playlist_problems` with
   a separate `playlist_exception_confirmation_id` for any exceptions (none for a library folder the
@@ -166,14 +181,16 @@ Listed companion files and local playlists are included in the same receipt. It 
 bytes and tags. A removed file's name may be taken: its unavailable record keeps the evidence under
 a retired key.
 
-- **Arguments:** `confirmation_id`, `paths`, *`navidrome_unread`*, *`over_long_only`*,
-  *`playlist_exception_confirmation_id`*. `paths`, `confirmation_id`, `over_long_only` (as
-  previewed). Pass the `playlist_exception_confirmation_id` only after choosing Leave these
-  playlists unchanged. With Navidrome on, songs whose new tags it hasn't read yet are refused,
-  because moving them can lose their plays; `navidrome_unread` `move` moves them anyway.
-- **Result:** the renamed files with their `operation_id`s, `playlist_carry` when a moved file was
-  in a static Plex playlist, and `plex_sync` when Plex synchronization is automatic (the renamed
-  files' folders are scanned so Plex indexes the new paths).
+- **Arguments:** `confirmation_id`, `paths`, *`move_folder_rest`*, *`navidrome_unread`*,
+  *`over_long_only`*, *`playlist_exception_confirmation_id`*. `paths`, `confirmation_id`,
+  `over_long_only` and `move_folder_rest` (as previewed). Pass the
+  `playlist_exception_confirmation_id` only after choosing Leave these playlists unchanged. With
+  Navidrome on, songs whose new tags it hasn't read yet are refused, because moving them can lose
+  their plays; `navidrome_unread` `move` moves them anyway.
+- **Result:** the renamed files with their `operation_id`s, `moved_along` when an album's other
+  files went along (`moved`, `stayed` with the reasons), `playlist_carry` when a moved file was in a
+  static Plex playlist, and `plex_sync` when Plex synchronization is automatic (the renamed files'
+  folders are scanned so Plex indexes the new paths).
 - **Safety:** writes media (names) and database; verified transaction with journal;
   `library.rename.undo` reverses it.
 - **Limits:** a refusal or a rolled-back rename is HTTP 409 with `detail.error`
@@ -213,7 +230,9 @@ a retired key.
   (`duration_local_seconds`, `duration_expected_seconds`, `duration_header_seconds`,
   `duration_delta_percent`, `duration_kind` such as `truncated`, `extended`, `edit`, `medley` or
   `header`, with a `reason`; null when not applicable). `include_why` (default false) adds each
-  item's structured `why` (the document `review.why.get` returns).
+  item's structured `why` (the document `review.why.get` returns). Each item includes
+  `recording_check_pending`. When true, a person must listen to the current file before approving it
+  individually.
 - **Safety:** read-only.
 - **Limits:** no row proposes a candidate of a release a reviewer rejected.
 - **Effect:** read-only.
@@ -235,7 +254,9 @@ a retired key.
 - **Result:** `rows` (each with `path`, `candidate_id`, the shown values, `state`, `changes`,
   `evidence` and the `precondition` a decision may carry), `cursor` (null on the last page),
   `revision`, `revision_changed`, `loading` (true while the index the filters, search and other
-  orders need is built; a plain state never waits) and, with `include_counts`, `counts`.
+  orders need is built; a plain state never waits) and, with `include_counts`, `counts`. Each row
+  includes `recording_check_pending`. When true, a person must listen to the current file before
+  approving it individually.
 - **Safety:** read-only.
 - **Limits:** at most 100 rows a page; no offset paging.
 - **Effect:** read-only.
@@ -791,9 +812,13 @@ confirmed tag changes.
 <summary><code>review.approve</code>: Approve a candidate's exact proposed values, or explicitly kept-current filename and tag values, for one track.</summary>
 
 Calling it again records fresh immutable authority for the current approved candidate. Approving a
-release a reviewer rejected retires the rejection. Missing, collection-like or obsolete Deep
-Research album values return an album-recheck recommendation, but an explicit approval remains
-authoritative. A researched value that only drops the file's diacritics keeps the file's spelling.
+release a reviewer rejected retires the rejection. If a recording check is pending, a person must
+have listened first.
+
+Approval accepts the current file and returns `recording_accepted` and a `message` in that case.
+Missing, collection-like or obsolete Deep Research album values return an album-recheck
+recommendation, but an explicit approval remains authoritative. A researched value that only drops
+the file's diacritics keeps the file's spelling.
 
 - **Arguments:** `candidate_id`, `path`, *`cover`*, *`date_choice`*, *`keep_current_cover`*,
   *`keep_genres`*, *`lock_album`*, *`lock_album_artist`*, *`lock_artist`*, *`lock_composer`*,
@@ -852,10 +877,11 @@ authoritative. A researched value that only drops the file's diacritics keeps th
 <details>
 <summary><code>review.approve_values</code>: Approve explicit reviewer-supplied values for one track when research never offered the right release.</summary>
 
-The values become a manual-values candidate of the current identification run, with a manual
-approval bound to the unchanged scanned source, so Apply and Full Auto write them and no album
-recheck replaces them. A track that was never identified gets a minimal manual identification run
-instead of a refusal.
+If a recording check is pending, a person must have listened first. Approval accepts the current
+file and returns `recording_accepted` and a `message` in that case. The values become a
+manual-values candidate of the current identification run, with a manual approval bound to the
+unchanged scanned source, so Apply and Full Auto write them and no album recheck replaces them. A
+track that was never identified gets a minimal manual identification run instead of a refusal.
 
 - **Arguments:** `evidence_note`, `path`, *`album`*, *`album_artist`*, *`artist`*,
   *`bind_proposal`*, *`clear`*, *`composer`*, *`date`*, *`disc_number`*, *`disc_total`*, *`genre`*,
@@ -887,9 +913,11 @@ instead of a refusal.
 <details>
 <summary><code>review.approve_all</code>: Approve every safe current metadata-changing proposal without writing media files.</summary>
 
-Unrecognized proposal providers (`skipped_unrecognized_providers`), explicit filename-identity
-conflicts, original-album rechecks and damaged sources (`skipped_damaged_sources`) stay pending, as
-do tracks governed by a reviewer decision. Approvals include date-only proposals.
+Any pending recording check still applies before a write. Unrecognized proposal providers
+(`skipped_unrecognized_providers`), explicit filename-identity conflicts, original-album rechecks
+and damaged sources (`skipped_damaged_sources`) stay pending, as do tracks governed by a reviewer
+decision. Approvals include date-only proposals.
+
 `date_change_count` counts proposals with a different date and `date_choice` names the starting
 choice used. A researched value that only drops the file's diacritics keeps the file's spelling.
 
@@ -1013,6 +1041,8 @@ original-album proof marker.
 <details>
 <summary><code>review.unapprove</code>: Withdraw an approval that has not been applied yet, so the proposal waits for a decision again (the desktop's Undo the decision, key U).</summary>
 
+A pending recording check stays pending.
+
 - **Arguments:** `path`, *`approval_id`*, *`precondition`*. `path` and optional `approval_id` to
   bind the exact active approval; `precondition` (optional, from `review.queue.page`) refuses it
   with `review_changed` when the row changed since it was shown.
@@ -1058,6 +1088,10 @@ through renames, and survives new research: a candidate or values decision becom
 manual Review approval on the current research run (whatever its Review state), a keep closes the
 Review row; recording one replaces the track's previous keep, hold, values or candidate decision. A
 decision's document may carry the candidate as `evidence`.
+
+If a recording check is pending, a person must have listened before choosing `candidate` or
+`values`. The approval then accepts the current file. The result and `materialized.approval` include
+`recording_accepted` and a `message`.
 
 - **Arguments:** `kind`, `note`, `path`, *`clear`*, *`cover`*, *`locks`*, *`recording_id`*,
   *`release_id`*, *`values`*. `path`, `kind`, `note` (required), `release_id`, `recording_id`,
@@ -1225,8 +1259,13 @@ MP4 (`cpil`) and WMA (`WM/OriginalReleaseYear`, `WM/OriginalReleaseTime`, `WM/Is
   400, "Skipped: the path is too long (setting)."). `saved_covers` lists each cover an approval
   saved that this Apply writes after the tags (`path`, `name`, `decision_id`, `picture_sha256`,
   `width`, `height`), bound into the `confirmation_id`; `saved_covers_note` says why none is written
-  now (embedding off, no backup folder).
-- **Safety:** preview; changes nothing.
+  now (embedding off, no backup folder). `album_years` names the album whose new folder gets the
+  year most of its songs carry, not all, or none because another album has that name.
+- **Safety:** preview writes no media. If size or modification time changed since the Library last
+  saw this file, a fresh local fingerprint must match the approved recording. Otherwise Apply
+  refuses the file (HTTP 409, `write_refusal` reason `source_changed`). Preview needs no writing
+  role. BeatNeat may keep a matching measurement in its records when it holds the writing role.
+  Otherwise Apply checks the recording again.
 - **Settings:** `rehearse_tag_writes`, `path_length_limit`, `over_long_paths`,
   `classical_work_tags`, `playlist_files_follow_changes` (the playlists are found with
   `playlist_index_enabled`, `playlist_index_full_listing_days` and `nas_read_lanes`).
@@ -1261,16 +1300,20 @@ MP4 (`cpil`) and WMA (`WM/OriginalReleaseYear`, `WM/OriginalReleaseTime`, `WM/Is
 <details>
 <summary><code>review.apply.execute</code>: Write a confirmed Apply manifest through a verified staged copy, backup and journal.</summary>
 
-The source and the staged bytes must hold the audio their extension names (an `.mp3` verified MPEG
-Layer III audio); mislabeled AAC or another codec fails closed. Valid legacy metadata and artwork
-are preserved; an unreadable synthetic LINK recovery frame with an invalid embedded frame identifier
-is removed only from the staged copy so it cannot block an otherwise verified transaction. The
-staged copy is verified to carry exactly the managed MusicBrainz identifiers.
+Rechecks the approved recording as in preview. A change to the confirmed bytes requires a fresh
+preview even when the recording matches. The source and the staged bytes must hold the audio their
+extension names (an `.mp3` verified MPEG Layer III audio); mislabeled AAC or another codec fails
+closed.
 
-A composer, producer or publisher set to the file's own value is kept exactly as the file has it,
-and a changed producer replaces only the producer entries of the involved-people list (every other
-role kept in order). Filename-safe look-alike punctuation in the written or kept title, artist,
-album artist and album is written as the real character (`lookalike_punctuation_repaired`).
+Valid legacy metadata and artwork are preserved; an unreadable synthetic LINK recovery frame with an
+invalid embedded frame identifier is removed only from the staged copy so it cannot block an
+otherwise verified transaction. The staged copy is verified to carry exactly the managed MusicBrainz
+identifiers. A composer, producer or publisher set to the file's own value is kept exactly as the
+file has it, and a changed producer replaces only the producer entries of the involved-people list
+(every other role kept in order).
+
+Filename-safe look-alike punctuation in the written or kept title, artist, album artist and album is
+written as the real character (`lookalike_punctuation_repaired`).
 
 - **Arguments:** `candidate_id`, `confirmation_id`, `path`, *`lock_album`*, *`lock_artist`*,
   *`lock_filename`*, *`lock_title`*, *`navidrome_unread`*, *`navidrome_write_now`*,
@@ -1279,20 +1322,22 @@ album artist and album is written as the real character (`lookalike_punctuation_
   `confirmation_id`, `source_removal_confirmation_id` (required when the file is renamed or moved),
   the locks of the preview. Pass the preview's `playlist_exception_confirmation_id` only after
   choosing Leave these playlists unchanged.
-- **Result:** the `operation_id`, `release_identity`, `album_frames`, `artwork_stale` (true when an
-  album change was written without a new cover while the file keeps a cover not embedded for this
-  approval: `artwork_stale_reason` `preserve_existing`, `artwork_retry_paths`; the old cover is
-  never removed automatically), `skipped_occupied_destination` with `filename_collision` (compared
-  with the written file; it names its `class` and `follow_up` for same audio) and a warning,
-  `filename_numbered`, `companions`, `path_change_hold` and `playlist_carry` when a moved file was
-  in a static Plex playlist. Each cover an approval saved is written after the tags (`saved_covers`
-  in the result); The `confirmation_id` binds the saved covers the preview listed:
-  `saved_cover_decisions` (optional: the preview's `saved_covers` `decision_id` values) writes only
-  those (left out: every one listed); `withdraw_saved_cover_decisions` (optional) withdraws those
-  Keep this cover kept out at the click, before the tags, so they are never written. Each must be
-  one the preview listed, and none in both. A cover saved since the preview is never written here
-  and stays owed. A listed cover is sealed once the tags are committed: one held or failed is
-  written by the start-up catch-up (`review.saved_covers.catch_up`).
+- **Result:** the `operation_id`, `release_identity`, `album_frames`, `backup_retained`,
+  `backup_notices` (where an original had to stay after all, because the song had changed again by
+  the end of the write), `artwork_stale` (true when an album change was written without a new cover
+  while the file keeps a cover not embedded for this approval: `artwork_stale_reason`
+  `preserve_existing`, `artwork_retry_paths`; the old cover is never removed automatically),
+  `skipped_occupied_destination` with `filename_collision` (compared with the written file; it names
+  its `class` and `follow_up` for same audio) and a warning, `filename_numbered`, `companions`,
+  `path_change_hold` and `playlist_carry` when a moved file was in a static Plex playlist. Each
+  cover an approval saved is written after the tags (`saved_covers` in the result); The
+  `confirmation_id` binds the saved covers the preview listed: `saved_cover_decisions` (optional:
+  the preview's `saved_covers` `decision_id` values) writes only those (left out: every one listed);
+  `withdraw_saved_cover_decisions` (optional) withdraws those Keep this cover kept out at the click,
+  before the tags, so they are never written. Each must be one the preview listed, and none in both.
+  A cover saved since the preview is never written here and stays owed. A listed cover is sealed
+  once the tags are committed: one held or failed is written by the start-up catch-up
+  (`review.saved_covers.catch_up`).
 - **Safety:** writes media and database; rebuilds the manifest and refuses a stale
   `confirmation_id`. Confirmed local playlist files are backed up and changed under the same
   receipt. `review.undo` restores the audio, confirmed companions and playlists. With Navidrome on,
@@ -1343,8 +1388,13 @@ album artist and album is written as the real character (`lookalike_punctuation_
   (`mp2_conversion`), or in `refused` (`not_writable_codec_mismatch`, naming the conversion).
   `saved_covers` lists each cover an approval saved that this Apply writes after the tags (`path`,
   `name`, `decision_id`, `picture_sha256`, `width`, `height`), bound into the `confirmation_id`;
-  `saved_covers_note` says why none is written now (embedding off, no backup folder).
-- **Safety:** preview; changes nothing. For mapped songs, `media_server_warning` and
+  `saved_covers_note` says why none is written now (embedding off, no backup folder). `album_years`
+  names the albums whose new folder gets the year most of their songs carry, not all, or none
+  because another album has that name.
+- **Safety:** preview writes no media. As in `review.apply.preview`, preview needs no writing role.
+  BeatNeat may keep a matching measurement in its records when it holds the writing role. A
+  replacement or a file whose recording cannot be checked is left out (`refused`, `source_changed`).
+  At least two writable members must remain. For mapped songs, `media_server_warning` and
   `media_server_risks` report counts by affected server for playlist entries and for play counts and
   favourites.
 - **Effect:** preview.
@@ -1359,7 +1409,9 @@ album artist and album is written as the real character (`lookalike_punctuation_
 
 - **Arguments:** `path`. `path` (one inventoried track).
 - **Result:** the current `review_id`, and the tracks in disc and track order with their proposals
-  and reasons for individual Review. Albums can have up to 256 tracks.
+  and reasons for individual Review. Each `proposal` includes `recording_check_pending`. When true,
+  a person must listen to the current file before approving it individually. Albums can have up to
+  256 tracks.
 - **Safety:** read-only.
 - **Settings:** `review_album_mode`.
 - **Effect:** read-only.
@@ -1392,7 +1444,11 @@ album artist and album is written as the real character (`lookalike_punctuation_
   folder the search could not look in); `playlist_notes` need no confirmation. Damaged tracks follow
   When an approved file is damaged: their repairs are listed in `repairs` and confirmed with the
   album; a track Apply would skip is shown in Album mode for individual Review.
-- **Safety:** preview; changes nothing.
+- **Safety:** preview writes no media. It checks for changed recordings as in `review.apply.preview`
+  and needs no writing role. BeatNeat may keep a matching measurement in its records when it holds
+  the writing role. When the file's size or modification time differs from the Library, the album
+  preview uses fresh tags without updating the row. Confirmed Apply checks again before saving the
+  match. A refusal stops the album plan.
 - **Settings:** `review_album_mode`, `approved_damage_handling`, `approved_layer_ii_handling`. For
   mapped songs, `media_server_warning` and `media_server_risks` report counts by affected server for
   playlist entries and for play counts and favourites.
@@ -1425,8 +1481,9 @@ album artist and album is written as the real character (`lookalike_punctuation_
 <details>
 <summary><code>review.apply.bulk_execute</code>: Execute a confirmed bulk plan of 2-256 files with the source and staged-copy guard of <code>review.apply.execute</code>.</summary>
 
-A stopped batch keeps completed writes with individual Undo when safe. Writes that need a shared
-Undo are put back.
+Rechecks the recordings and requires a fresh preview if the confirmed selection changes. A stopped
+batch keeps completed writes with individual Undo when safe. Writes that need a shared Undo are put
+back.
 
 - **Arguments:** `confirmation_id`, *`navidrome_unread`*, *`navidrome_write_now`*,
   *`playlist_exception_confirmation_id`*, *`saved_cover_decisions`*, *`selections`*,

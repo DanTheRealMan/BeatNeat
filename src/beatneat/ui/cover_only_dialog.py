@@ -41,7 +41,9 @@ from beatneat.domain.representative_cover import (
     SHOW_POSTER_KIND,
     representative_kind_of,
 )
+from beatneat.messages import Message, display_number, viewing_draft
 from beatneat.providers.reviewer_artwork import ReviewerArtworkError, read_reviewer_image_file
+from beatneat.ui import review_messages as words
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit, credit_links, preview_source
 from beatneat.ui.write_confirmation import ChangeRow, ConfirmationCredit, WriteConfirmationSpec
@@ -52,14 +54,37 @@ _THUMBNAIL_SIZE = 120
 
 
 # (key, label shown in the source list, accessible description)
-COVER_SOURCES: tuple[tuple[str, str, str], ...] = (
-    ("keep_current", "Keep the current cover", "Keep the cover the file has now"),
-    ("file", "Image file", "A JPEG or PNG file on this PC or a network share"),
-    ("url", "Image URL", "An HTTPS image on Cover Art Archive, Apple, Deezer or Discogs"),
-    ("store", "Saved cover", "Choose a previously reviewed picture"),
-    ("discovered", "Images discovered for this track", "Covers a search of this track offered"),
+_SOURCES: tuple[tuple[str, Message, Message], ...] = (
+    ("keep_current", words.COVERS_PICKER_KEEP, words.COVERS_PICKER_KEEP_TIP),
+    ("file", words.COVERS_PICKER_FILE, words.COVERS_PICKER_FILE_TIP),
+    ("url", words.COVERS_PICKER_URL, words.COVERS_PICKER_URL_TIP),
+    ("store", words.COVERS_PICKER_SAVED, words.COVERS_PICKER_SAVED_TIP),
+    ("discovered", words.COVERS_PICKER_FOUND, words.COVERS_PICKER_FOUND_TIP),
 )
-_SOURCE_LABELS = {key: label for key, label, _description in COVER_SOURCES}
+COVER_SOURCES = tuple((key, label.text, tip.text) for key, label, tip in _SOURCES)
+_SOURCE_LABELS = {key: (label, tip) for key, label, tip in _SOURCES}
+_REPRESENTATIVE = {
+    "artist_album": words.COVERS_PICKER_ARTIST_ALBUM,
+    "artist_photo": words.COVERS_PICKER_ARTIST_PHOTO,
+    "keyword_image": words.COVERS_PICKER_KEYWORD_IMAGE,
+    "generated_text_cover": words.COVERS_PICKER_GENERATED_TEXT_COVER,
+    SHOW_POSTER_KIND: words.COVERS_PICKER_SHOW_POSTER,
+    "unspecified": words.COVERS_PICKER_UNSPECIFIED,
+}
+
+
+def representative_label(kind: str) -> str:
+    """Use the representative kind for decisions, and translate its current label for display."""
+
+    raw = KIND_LABELS.get(kind, kind)
+    label = _REPRESENTATIVE.get(kind)
+    return label() if label and label.text == raw else raw
+
+
+def _size(width: object, height: object) -> str:
+    if viewing_draft() and type(width) is int and type(height) is int:
+        return f"{display_number(width)} \u00d7 {display_number(height)}"
+    return f"{width} \u00d7 {height}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,11 +119,14 @@ class CoverPrefill:
 def _picture_words(preview: Mapping[str, Any]) -> str:
     """Describe the image that will be embedded."""
 
-    kind = str(preview.get("content_type") or "").rpartition("/")[2].upper() or "image"
+    kind = (
+        str(preview.get("content_type") or "").rpartition("/")[2].upper()
+        or words.COVERS_PICKER_PICTURE()
+    )
     width = preview.get("embedded_width", preview.get("selected_width"))
     height = preview.get("embedded_height", preview.get("selected_height"))
     if width and height:
-        return f"{width} \u00d7 {height} {kind}"
+        return f"{_size(width, height)} {kind}"
     return kind
 
 
@@ -106,20 +134,23 @@ def _cover_size_notice(preview: Mapping[str, Any]) -> str:
     selected = (preview.get("selected_width"), preview.get("selected_height"))
     embedded = (preview.get("embedded_width"), preview.get("embedded_height"))
     if all(selected) and all(embedded) and selected != embedded:
-        return (
-            f"Selected cover: {selected[0]} \u00d7 {selected[1]} px. "
-            f"Embedded cover: {embedded[0]} \u00d7 {embedded[1]} px after the size cap."
+        return words.COVERS_PICKER_SIZE(
+            selected=_size(selected[0], selected[1]), embedded=_size(embedded[0], embedded[1])
         )
     return ""
 
 
 def _larger_cover_notices(preview: Mapping[str, Any], *, replacing: bool) -> list[str]:
     key = "replacing_larger_covers" if replacing else "skipped_covers"
-    action = "Replace the larger cover" if replacing else "Keep the larger cover"
+    action = words.COVERS_PICKER_REPLACE() if replacing else words.COVERS_PICKER_KEEP_LARGER()
     proposed = _picture_words(preview)
     return [
-        f"{action} in {entry['path']} ({entry['width']} \u00d7 {entry['height']} px, "
-        f"proposed {proposed})."
+        words.COVERS_PICKER_LARGER(
+            action=action,
+            path=str(entry["path"]),
+            size=_size(entry["width"], entry["height"]),
+            proposed=proposed,
+        )
         for entry in preview.get(key) or ()
         if entry.get("reason") == "larger_existing"
     ]
@@ -128,10 +159,7 @@ def _larger_cover_notices(preview: Mapping[str, Any], *, replacing: bool) -> lis
 def _trim_notice(preview: Mapping[str, Any]) -> str:
     paths = preview.get("source_trim_paths") or ()
     if paths:
-        return (
-            "Trim the incomplete final MP3 frame before writing the cover. Undo restores "
-            "both changes.\n" + "\n".join(str(path) for path in paths)
-        )
+        return words.COVERS_PICKER_TRIM() + "\n" + "\n".join(str(path) for path in paths)
     return ""
 
 
@@ -145,12 +173,8 @@ def _poster_confirmation_credit(value: object) -> ConfirmationCredit | None:
     if isinstance(name, str) and isinstance(url, str) and poster_license_link_permitted(url):
         links.append((name, url))
     if isinstance(source, str) and commons_poster_page_permitted(source):
-        links.append(("Wikimedia Commons source page", source))
-    notice = (
-        "Keep this credit with any copy you share."
-        if value.get("attribution_required") is True
-        else ""
-    )
+        links.append((words.COVERS_PICKER_COMMONS(), source))
+    notice = words.COVERS_PICKER_CREDIT() if value.get("attribution_required") is True else ""
     return ConfirmationCredit(attribution, tuple(links), notice)
 
 
@@ -158,19 +182,16 @@ def cover_backup_note(total: int, retained: int) -> str:
     """Describe Undo for a single cover or a batch with different backup promises."""
 
     if retained == total:
-        return "Each cover write has its own Undo in Activity."
+        return words.COVERS_PICKER_BACKUP()
     if not retained:
-        return "The old pictures are not kept. These cover writes cannot be undone."
-    return (
-        f"Undo can restore {retained:,} of {total:,} tracks. "
-        "The other original pictures are not kept."
-    )
+        return words.COVERS_PICKER_NO_BACKUP()
+    return words.COVERS_PICKER_PARTIAL(retained=retained, total=total)
 
 
 def unreadable_cover_notices(preview: Mapping[str, Any]) -> tuple[str, ...]:
     """Explain skipped tracks even when their entire album was excluded."""
     return tuple(
-        f"Skipped {entry['path']} · {entry['message']}"
+        words.COVERS_PICKER_SKIPPED(path=str(entry["path"]), reason=str(entry["message"]))
         for entry in preview.get("skipped_covers") or ()
         if entry.get("reason") == "unreadable"
     )
@@ -181,29 +202,29 @@ def cover_write_spec(preview: Mapping[str, Any]) -> WriteConfirmationSpec:
 
     paths = [str(path) for path in preview.get("cohort_paths") or ()]
     count = len(paths)
-    title = f"Write a cover to {count:,} track{'' if count == 1 else 's'}"
+    title = words.COVERS_PICKER_TITLE(n=count)
     after = _picture_words(preview)
     source = str(preview.get("source") or "")
     existing = int(preview.get("existing_artwork_count") or 0)
     rows = tuple(
         ChangeRow(
             PureWindowsPath(path).name,
-            "Cover",
+            words.LIBRARY_COVER(),
             (
-                ("none" if existing == 0 else "its current front cover")
+                (words.COVERS_PICKER_NONE() if existing == 0 else words.COVERS_PICKER_CURRENT())
                 if path == source
-                else "its current front cover"
+                else words.COVERS_PICKER_CURRENT()
             ),
             after,
-            tooltip=f"{path}: front cover → {after}",
+            tooltip=words.COVERS_PICKER_FRONT_TIP(path=path, after=after),
         )
         for path in paths
     ) + tuple(
         ChangeRow(
             PureWindowsPath(str(image["path"])).name,
-            "Album image",
-            "No file",
-            f"{image.get('width')} \u00d7 {image.get('height')} px",
+            words.COVERS_PICKER_ALBUM_IMAGE(),
+            words.COVERS_PICKER_NO_FILE(),
+            f"{_size(image.get('width'), image.get('height'))} px",
             tooltip=str(image["path"]),
         )
         for image in preview.get("companion_images") or ()
@@ -215,33 +236,28 @@ def cover_write_spec(preview: Mapping[str, Any]) -> WriteConfirmationSpec:
     small = preview.get("cover_below_preferred_size")
     if isinstance(small, Mapping):
         problems.append(
-            f"The cover is {small.get('width')} \u00d7 {small.get('height')} px, under the "
-            f"preferred {small.get('preferred_minimum')} px: no larger cover was offered, so it "
-            "is written and marked for a later upgrade."
+            words.COVERS_PICKER_SMALL(
+                size=_size(small.get("width"), small.get("height")),
+                minimum=str(small.get("preferred_minimum")),
+            )
         )
     capacity = preview.get("recovery_capacity")
     if isinstance(capacity, Mapping) and capacity.get("warning"):
-        problems.append(f"Backup space: {capacity.get('warning')}")
-    summary = (
-        f"The front cover is written into {count:,} file{'' if count == 1 else 's'}. Each file "
-        "is backed up and verified first."
-    )
+        problems.append(words.COVERS_PICKER_CAPACITY(warning=str(capacity.get("warning"))))
+    summary = words.COVERS_PICKER_SUMMARY(n=count)
     if size_notice := _cover_size_notice(preview):
         summary += f" {size_notice}"
     if preview.get("representative"):
-        summary += (
-            " The cover is a stand-in for an original that was not found, and is marked so a "
-            "later check can look for one."
-        )
+        summary += words.COVERS_PICKER_SUBSTITUTE()
     album = " · ".join(
         str(value) for value in (preview.get("cohort_album"), preview.get("cohort_artist")) if value
     )
     scope = (
-        "This file only"
+        words.COVERS_PICKER_EXACT()
         if preview.get("scope") == "exact"
-        else f"This album's files: {album}"
+        else words.COVERS_PICKER_ALBUM(album=album)
         if album
-        else "This album's files"
+        else words.COVERS_PICKER_SCOPE()
     )
     credit = _poster_confirmation_credit(preview.get("show_poster_credit"))
     if lastfm_source := preview_source(preview):
@@ -251,18 +267,22 @@ def cover_write_spec(preview: Mapping[str, Any]) -> WriteConfirmationSpec:
         summary=summary,
         rows=rows,
         steps=(
-            "Check each file is exactly as it was in the preview.",
-            "Back up each file and verify the copy.",
-            "Write the cover into a copy of the file and verify it.",
-            "Put the verified copy in place.",
-            "Record the write in Activity.",
+            words.COVERS_PICKER_VERIFY(),
+            words.TOOL_ADAPTER_BACKUP(),
+            words.COVERS_PICKER_WRITE(),
+            words.COVERS_PICKER_INSTALL(),
+            words.COVERS_PICKER_RECORD(),
         ),
         confirm_label=title,
         problems=tuple(problems),
-        unchanged=("tags", "complete audio frames", "file names", "folders"),
+        unchanged=(
+            words.TOOL_ADAPTER_TAGS(),
+            words.COVERS_PICKER_COMPLETE(),
+            words.COVERS_PICKER_NAMES(),
+            words.TOOL_ADAPTER_FOLDERS(),
+        ),
         reversibility=(
-            "Undo this write here, or Undo in Activity, restores every file from its verified "
-            "backup. A file that changed since the preview is refused, not written."
+            words.COVERS_PICKER_REVERSIBLE()
             if preview.get("backup_retained", True)
             else cover_backup_note(count, 0)
         ),
@@ -274,19 +294,26 @@ def cover_write_spec(preview: Mapping[str, Any]) -> WriteConfirmationSpec:
 def cover_undo_spec(operations: int) -> WriteConfirmationSpec:
     """Undo a cover write: the one structured confirmation, like every Undo."""
 
-    noun = f"{operations:,} file{'' if operations == 1 else 's'}"
+    noun = words.COVERS_PICKER_FILES(n=operations)
     return WriteConfirmationSpec(
-        title=f"Undo the cover write ({noun})",
-        summary=(f"The {noun} this cover write changed are restored from their verified backups."),
-        rows=(ChangeRow("", "Files", f"{noun} with the new cover", "restored from backups"),),
-        steps=(
-            "Check each file is still as the write left it.",
-            "Restore each file from its verified backup and verify it.",
-            "Record the Undo in Activity.",
+        title=words.COVERS_PICKER_UNDO(files=noun),
+        summary=(words.COVERS_PICKER_RESTORE(n=operations)),
+        rows=(
+            ChangeRow(
+                "",
+                words.TOOL_ADAPTER_FILES(),
+                words.COVERS_PICKER_NEW(files=noun),
+                words.COVERS_PICKER_RESTORED(),
+            ),
         ),
-        confirm_label="Undo the cover write",
-        unchanged=("every other file", "tags written before the cover"),
-        reversibility="A restored file can be written again with Write a cover.",
+        steps=(
+            words.COVERS_PICKER_RECHECK(),
+            words.COVERS_PICKER_RECOVER(),
+            words.COVERS_PICKER_RECORD_UNDO(),
+        ),
+        confirm_label=words.COVERS_PICKER_UNDO_BUTTON(),
+        unchanged=(words.COVERS_PICKER_OTHERS(), words.COVERS_PICKER_TAGS()),
+        reversibility=words.COVERS_PICKER_AGAIN(),
     )
 
 
@@ -314,19 +341,23 @@ def candidate_caption(candidate: ArtworkCandidate, *, recommended: bool = False)
     image = candidate.image
     parts = [image.provider_name]
     kind = candidate_representative_kind(candidate)
-    kinds = ", ".join(image.types) if image.types else ("Front" if image.front else "Image")
-    parts.append("Show poster" if kind == SHOW_POSTER_KIND else kinds)
+    kinds = (
+        ", ".join(image.types)
+        if image.types
+        else (words.COVERS_PICKER_FRONT() if image.front else words.COVERS_PICKER_IMAGE())
+    )
+    parts.append(words.COVERS_PICKER_POSTER() if kind == SHOW_POSTER_KIND else kinds)
     if recommended:
-        parts.append("recommended")
+        parts.append(words.COVERS_PICKER_RECOMMENDED())
     if candidate.another_act:
-        parts.append("another act's album")
+        parts.append(words.COVERS_PICKER_OTHER())
     if candidate.non_original == "store_graphic":
-        parts.append("store graphic")
+        parts.append(words.COVERS_PICKER_STORE())
     if kind == SHOW_POSTER_KIND and image.comment:
         parts.append(image.comment)
     elif kind is not None:
         # 0.7.86: a stand-in, never the release's original front.
-        parts.append(f"representative: {KIND_LABELS.get(kind, kind)}")
+        parts.append(words.COVERS_PICKER_REPRESENTATIVE(kind=representative_label(kind)))
     return " · ".join(parts)
 
 
@@ -375,14 +406,15 @@ class CoverSourcePicker(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
-        label = QLabel("Cover from")
+        label = QLabel(words.COVERS_PICKER_FROM())
         self.source_combo = QComboBox()
         self.source_combo.setObjectName(f"{name}Combo")
-        self.source_combo.setAccessibleName("Where the cover comes from")
+        self.source_combo.setAccessibleName(words.COVERS_PICKER_SOURCE())
         for key in self._sources:
-            self.source_combo.addItem(_SOURCE_LABELS[key], key)
+            caption, tip = _SOURCE_LABELS[key]
+            self.source_combo.addItem(caption(), key)
             index = self.source_combo.count() - 1
-            description = next(text for k, _label, text in COVER_SOURCES if k == key)
+            description = tip()
             self.source_combo.setItemData(index, description, Qt.ItemDataRole.ToolTipRole)
         label.setBuddy(self.source_combo)
         row.addWidget(label)
@@ -411,110 +443,101 @@ class CoverSourcePicker(QWidget):
         form = QFormLayout(page)
         form.setContentsMargins(0, 4, 0, 0)
         if key == "keep_current":
-            note = QLabel(
-                "The cover the file has now is the reviewed one: Full Auto leaves it as it is."
-            )
+            note = QLabel(words.COVERS_PICKER_RETAINED())
             note.setWordWrap(True)
             form.addRow(note)
         elif key == "file":
             self.file_edit = QLineEdit()
             self.file_edit.setObjectName(f"{self._name}FileEdit")
-            self.file_edit.setAccessibleName("Cover image file path")
-            self.file_edit.setPlaceholderText("A JPEG or PNG file (local or a network share)")
+            self.file_edit.setAccessibleName(words.COVERS_PICKER_PATH())
+            self.file_edit.setPlaceholderText(words.COVERS_PICKER_HINT())
             self.file_edit.setClearButtonEnabled(True)
             self.file_edit.textEdited.connect(self._file_edited)
             self.file_edit.editingFinished.connect(self._read_file)
-            self.browse_button = QPushButton("Browse…")
+            self.browse_button = QPushButton(words.COVERS_PICKER_BROWSE())
             self.browse_button.setObjectName(f"{self._name}BrowseButton")
-            self.browse_button.setAccessibleName("Choose a cover image file")
-            self.browse_button.setToolTip("Choose a JPEG or PNG file.")
+            self.browse_button.setAccessibleName(words.COVERS_PICKER_CHOOSE())
+            self.browse_button.setToolTip(words.COVERS_PICKER_CHOOSE_TIP())
             self.browse_button.setMinimumSize(24, 28)
             self.browse_button.clicked.connect(self._browse)
             file_row = QHBoxLayout()
             file_row.addWidget(self.file_edit, 1)
             file_row.addWidget(self.browse_button)
-            form.addRow("Image file", file_row)
-            self.file_info = QLabel("Choose a file to see its size.")
+            form.addRow(words.COVERS_PICKER_FILE(), file_row)
+            self.file_info = QLabel(words.COVERS_PICKER_FILE_SIZE())
             self.file_info.setObjectName(f"{self._name}FileInfo")
-            self.file_info.setAccessibleName("The chosen image file's size")
+            self.file_info.setAccessibleName(words.COVERS_PICKER_SIZE_TIP())
             self.file_info.setWordWrap(True)
             self.file_info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             form.addRow("", self.file_info)
         elif key == "url":
             self.url_edit = QLineEdit()
             self.url_edit.setObjectName(f"{self._name}UrlEdit")
-            self.url_edit.setAccessibleName("Cover image URL")
-            self.url_edit.setPlaceholderText(
-                "https:// on Cover Art Archive, Apple, Deezer or Discogs image hosts"
-            )
+            self.url_edit.setAccessibleName(words.COVERS_PICKER_IMAGE_URL())
+            self.url_edit.setPlaceholderText(words.COVERS_PICKER_URL_HINT())
             self.url_edit.setClearButtonEnabled(True)
             self.url_edit.textChanged.connect(self.changed)
-            form.addRow("Image URL", self.url_edit)
+            form.addRow(words.COVERS_PICKER_URL(), self.url_edit)
             self.url_sha_edit = QLineEdit()
             self.url_sha_edit.setObjectName(f"{self._name}UrlShaEdit")
             self.url_sha_edit.setAccessibleName(
-                "Cover code for the downloaded image"
-                + ("" if self._require_url_sha256 else " (optional)")
+                words.COVERS_PICKER_DOWNLOADED()
+                + ("" if self._require_url_sha256 else words.COVERS_PICKER_OPTIONAL())
             )
             self.url_sha_edit.setPlaceholderText(
-                "64 hexadecimal characters" + ("" if self._require_url_sha256 else " (optional)")
+                words.COVERS_PICKER_HEX()
+                + ("" if self._require_url_sha256 else words.COVERS_PICKER_OPTIONAL())
             )
             self.url_sha_edit.setClearButtonEnabled(True)
             self.url_sha_edit.textChanged.connect(self.changed)
-            form.addRow("Cover code", self.url_sha_edit)
+            form.addRow(words.COVERS_PICKER_CODE(), self.url_sha_edit)
         elif key == "store":
             self.saved_list = QListWidget()
-            self.saved_list.setAccessibleName("Saved cover pictures")
+            self.saved_list.setAccessibleName(words.COVERS_PICKER_PICTURES())
             self.saved_list.setIconSize(QSize(80, 80))
             self.saved_list.currentItemChanged.connect(self.changed)
             form.addRow(self.saved_list)
         elif key == "discovered":
             self.search_mode_combo = QComboBox()
             self.search_mode_combo.setObjectName(f"{self._name}SearchModeCombo")
-            self.search_mode_combo.setAccessibleName("Search covers of")
+            self.search_mode_combo.setAccessibleName(words.COVERS_PICKER_SEARCH_OF())
             track = self._track
             if track is not None and track.candidate_id is not None:
                 self.search_mode_combo.addItem(
-                    f"Proposed album ({track.candidate_label or 'selected'})", "candidate"
+                    words.COVERS_PICKER_PROPOSED(
+                        label=track.candidate_label or words.COVERS_PICKER_SELECTED()
+                    ),
+                    "candidate",
                 )
-            self.search_mode_combo.addItem("The album values below", "values")
+            self.search_mode_combo.addItem(words.COVERS_PICKER_ALBUM_VALUES(), "values")
             self.search_mode_combo.currentIndexChanged.connect(self._search_mode_changed)
-            form.addRow("Search covers of", self.search_mode_combo)
+            form.addRow(words.COVERS_PICKER_SEARCH_OF(), self.search_mode_combo)
             self.album_edit = QLineEdit("" if track is None else (track.album or ""))
             self.album_edit.setObjectName(f"{self._name}AlbumEdit")
-            self.album_edit.setAccessibleName("Album to search covers of")
-            form.addRow("Album", self.album_edit)
+            self.album_edit.setAccessibleName(words.COVERS_PICKER_ALBUM_SEARCH())
+            form.addRow(words.FIELD_ALBUM(), self.album_edit)
             self.album_artist_edit = QLineEdit(
                 "" if track is None else (track.album_artist or track.artist or "")
             )
             self.album_artist_edit.setObjectName(f"{self._name}AlbumArtistEdit")
-            self.album_artist_edit.setAccessibleName("Album artist to search covers of")
-            form.addRow("Album artist", self.album_artist_edit)
+            self.album_artist_edit.setAccessibleName(words.COVERS_PICKER_ARTIST_SEARCH())
+            form.addRow(words.FIELD_ALBUM_ARTIST(), self.album_artist_edit)
             self.date_edit = QLineEdit("" if track is None else (track.date or ""))
             self.date_edit.setObjectName(f"{self._name}DateEdit")
-            self.date_edit.setAccessibleName("Album date to search covers of")
-            self.date_edit.setPlaceholderText("YYYY, YYYY-MM or YYYY-MM-DD (optional)")
-            form.addRow("Date", self.date_edit)
-            self.search_button = QPushButton("Search covers")
+            self.date_edit.setAccessibleName(words.COVERS_PICKER_DATE_SEARCH())
+            self.date_edit.setPlaceholderText(words.COVERS_PICKER_DATE())
+            form.addRow(words.ACTIVITY_TRACK_DATE(), self.date_edit)
+            self.search_button = QPushButton(words.COVERS_PICKER_SEARCH())
             self.search_button.setObjectName(f"{self._name}SearchButton")
-            self.search_button.setAccessibleName("Search covers for this track (online lookup)")
-            self.search_button.setToolTip(
-                "Search the artwork providers for this track's covers (online lookup); nothing "
-                "is written."
-            )
+            self.search_button.setAccessibleName(words.COVERS_PICKER_SEARCH_SPOKEN())
+            self.search_button.setToolTip(words.COVERS_PICKER_SEARCH_TIP())
             self.search_button.setMinimumSize(24, 28)
             self.search_button.clicked.connect(self._request_search)
             # 0.7.86: images that stand in for a cover the release does not have.
-            self.representative_button = QPushButton("Find a Representative Image")
+            self.representative_button = QPushButton(words.COVERS_PICKER_FIND())
             self.representative_button.setObjectName(f"{self._name}RepresentativeButton")
-            self.representative_button.setAccessibleName(
-                "Find images representative of this track's title, album or artist (online lookup)"
-            )
-            self.representative_button.setToolTip(
-                "For a release without any cover: the act's own album closest in time, a photo "
-                "of the act, a free-licensed image of what the words name, or a generated text "
-                "cover. Each is marked representative; nothing is written."
-            )
+            self.representative_button.setAccessibleName(words.COVERS_PICKER_FIND_SPOKEN())
+            self.representative_button.setToolTip(words.COVERS_PICKER_FIND_TIP())
             self.representative_button.setMinimumSize(24, 28)
             self.representative_button.clicked.connect(self._request_representative)
             search_row = QHBoxLayout()
@@ -524,7 +547,7 @@ class CoverSourcePicker(QWidget):
             form.addRow("", search_row)
             self.discovered_list = QListWidget()
             self.discovered_list.setObjectName(f"{self._name}DiscoveredList")
-            self.discovered_list.setAccessibleName("Discovered cover images")
+            self.discovered_list.setAccessibleName(words.COVERS_PICKER_DISCOVERIES())
             self.discovered_list.setViewMode(QListWidget.ViewMode.IconMode)
             self.discovered_list.setIconSize(QSize(_THUMBNAIL_SIZE, _THUMBNAIL_SIZE))
             self.discovered_list.setResizeMode(QListWidget.ResizeMode.Adjust)
@@ -535,14 +558,14 @@ class CoverSourcePicker(QWidget):
             form.addRow(self.discovered_list)
             self.lastfm_credit = LastFmCoverCredit()
             form.addRow(self.lastfm_credit)
-            self.discovered_status = QLabel("Search to list the covers offered for this track.")
+            self.discovered_status = QLabel(words.COVERS_PICKER_PROMPT())
             self.discovered_status.setObjectName(f"{self._name}DiscoveredStatus")
-            self.discovered_status.setAccessibleName("Cover search status")
+            self.discovered_status.setAccessibleName(words.COVERS_PICKER_SEARCH_STATUS())
             self.discovered_status.setWordWrap(True)
             form.addRow(self.discovered_status)
             self.poster_source_link = QLabel()
             self.poster_source_link.setObjectName(f"{self._name}PosterSource")
-            self.poster_source_link.setAccessibleName("Wikimedia Commons source page")
+            self.poster_source_link.setAccessibleName(words.COVERS_PICKER_COMMONS())
             self.poster_source_link.setTextFormat(Qt.TextFormat.RichText)
             self.poster_source_link.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextBrowserInteraction
@@ -588,13 +611,16 @@ class CoverSourcePicker(QWidget):
         self._file_sha256 = None
         self._file_problem = None
         self._file_expected_sha256 = None
-        self.file_info.setText("Press Enter or leave the field to read the file.")
+        self.file_info.setText(words.COVERS_PICKER_ENTER())
         self.changed.emit()
 
     def _browse(self) -> None:
         start = "" if self._track is None else str(self._track.path.parent)
         filename, _filter = QFileDialog.getOpenFileName(
-            self, "Choose cover image", start, "Images (*.jpg *.jpeg *.png)"
+            self,
+            words.COVERS_PICKER_CHOOSE_IMAGE(),
+            start,
+            words.COVERS_PICKER_FILE_TYPES() + " (*.jpg *.jpeg *.png)",
         )
         if filename:
             self.set_file(filename)
@@ -611,30 +637,33 @@ class CoverSourcePicker(QWidget):
         self._file_sha256 = None
         self._file_problem = None
         if not text:
-            self.file_info.setText("Choose a file to see its size.")
+            self.file_info.setText(words.COVERS_PICKER_FILE_SIZE())
             self.changed.emit()
             return
         if self._defer_file_reads:
-            self.file_info.setText("The file is checked when you choose it.")
+            self.file_info.setText(words.COVERS_PICKER_CHECKED())
             self.changed.emit()
             return
         try:
             image = read_reviewer_image_file(Path(text))
         except (ReviewerArtworkError, OSError, ValueError) as exc:
             self._file_problem = str(exc) or type(exc).__name__
-            self.file_info.setText(f"Not usable: {self._file_problem}")
+            self.file_info.setText(words.COVERS_PICKER_INVALID(error=str(self._file_problem)))
             self.file_info.setProperty("tone", "danger")
         else:
             expected = self._file_expected_sha256
             if expected is not None and image.sha256 != expected:
-                self._file_problem = "the file changed since it was reviewed"
-                self.file_info.setText(f"Not usable: {self._file_problem}")
+                self._file_problem = words.COVERS_PICKER_CHANGED()
+                self.file_info.setText(words.COVERS_PICKER_INVALID(error=str(self._file_problem)))
                 self.file_info.setProperty("tone", "danger")
             else:
                 self._file_sha256 = image.sha256
                 self.file_info.setText(
-                    f"{image.image.width} \u00d7 {image.image.height} px · "
-                    f"{image.image.content_type} · {len(image.image.data):,} bytes"
+                    words.COVERS_PICKER_INFO(
+                        size=_size(image.image.width, image.image.height),
+                        kind=image.image.content_type,
+                        n=len(image.image.data),
+                    )
                 )
                 self.file_info.setProperty("tone", None)
         style = self.file_info.style()
@@ -678,7 +707,7 @@ class CoverSourcePicker(QWidget):
     def _request_search(self) -> None:
         values = self.search_values()
         if not values.get("candidate") and not values.get("album"):
-            self.discovered_status.setText("Name the album to search its covers.")
+            self.discovered_status.setText(words.COVERS_PICKER_REQUEST_ALBUM())
             return
         self.search_requested.emit(values)
 
@@ -699,7 +728,7 @@ class CoverSourcePicker(QWidget):
     def _request_representative(self) -> None:
         values = self.representative_values()
         if not any(values.get(key) for key in ("title", "artist", "album", "album_artist")):
-            self.discovered_status.setText("Name the album or the track to search.")
+            self.discovered_status.setText(words.COVERS_PICKER_REQUEST_NAME())
             return
         self.search_requested.emit({"representative": True, **values})
 
@@ -757,7 +786,7 @@ class CoverSourcePicker(QWidget):
             else None
         )
         link = (
-            f'<a href="{escape(source, quote=True)}">Wikimedia Commons source page</a>'
+            f'<a href="{escape(source, quote=True)}">{escape(words.COVERS_PICKER_COMMONS())}</a>'
             if source is not None and commons_poster_page_permitted(source)
             else ""
         )
@@ -773,27 +802,27 @@ class CoverSourcePicker(QWidget):
         key = self.source()
         if key == "file":
             if not self.file_edit.text().strip():
-                return "Choose an image file."
+                return words.COVERS_PICKER_REQUEST_FILE()
             if self._file_problem is not None:
-                return f"The image file is not usable: {self._file_problem}"
+                return words.COVERS_PICKER_UNUSABLE(error=self._file_problem)
             if self._file_sha256 is None and not self._defer_file_reads:
-                return "Read the image file first (press Enter in the path)."
+                return words.COVERS_PICKER_READ_FIRST()
         elif key == "url":
             if not self.url_edit.text().strip().startswith("https://"):
-                return "Enter the image's HTTPS URL."
+                return words.COVERS_PICKER_REQUEST_URL()
             sha = self.url_sha_edit.text().strip()
             if sha and not _SHA256.fullmatch(sha):
-                return "The cover code must be 64 hexadecimal characters."
+                return words.COVERS_PICKER_INVALID_CODE()
             if self._require_url_sha256 and not sha:
-                return "Enter the image URL and its cover code for this decision."
+                return words.COVERS_PICKER_NEED_CODE()
         elif key == "store":
             if self.saved_list.currentItem() is None:
-                return "Choose a saved cover picture."
+                return words.COVERS_PICKER_REQUEST_SAVED()
         elif key == "discovered":
             if self.selected_candidate() is None:
-                return "Search covers and select one."
+                return words.COVERS_PICKER_REQUEST_FOUND()
         elif key != "keep_current":
-            return "Choose where the cover comes from."
+            return words.COVERS_PICKER_REQUEST_SOURCE()
         return None
 
     def cover_only_arguments(self) -> dict[str, Any]:
@@ -848,17 +877,19 @@ class CoverSourcePicker(QWidget):
 
         key = self.source()
         if key == "keep_current":
-            return "keep the current cover"
+            return words.COVERS_PICKER_KEEP_NOW()
         if key == "file":
-            return f"image file {self.file_edit.text().strip()}"
+            return words.COVERS_PICKER_CHOSEN_FILE(path=self.file_edit.text().strip())
         if key == "url":
-            return f"image URL {self.url_edit.text().strip()}"
+            return words.COVERS_PICKER_CHOSEN_URL(url=self.url_edit.text().strip())
         if key == "store":
-            return "a saved cover"
+            return words.COVERS_PICKER_CHOSEN_SAVED()
         candidate = self.selected_candidate()
         if candidate is None:
-            return "a discovered image"
-        return f"discovered image {candidate_caption(candidate)} ({candidate.image.image_url})"
+            return words.COVERS_PICKER_CHOSEN_FOUND()
+        return words.COVERS_PICKER_CHOSEN(
+            label=candidate_caption(candidate), url=candidate.image.image_url
+        )
 
 
 __all__ = [
@@ -870,5 +901,6 @@ __all__ = [
     "cover_backup_note",
     "cover_undo_spec",
     "cover_write_spec",
+    "representative_label",
     "scaled_pixmap",
 ]

@@ -96,6 +96,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import review_messages as words
 from beatneat.ui.apply_summary import (
     ApplySummary,
     ChangeDetail,
@@ -106,7 +107,6 @@ from beatneat.ui.apply_summary import (
 )
 from beatneat.ui.apply_summary_view import (
     CHART_FOLD_FILES,
-    COUNTING_CHANGES,
     PAGE_SIZE,
     ApplySummaryView,
     CareList,
@@ -119,6 +119,7 @@ from beatneat.ui.help_topics import KeyHintSpec
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.thread_lifetime import DestructionGuard, release_threads_before_destruction
+from beatneat.ui.wrapping_check_box import WrappingCheckBox
 from beatneat.ui.write_dialog import _ORIGINAL_QUESTION, WriteDialogSpec
 
 EMPTY_VALUE: Final = "—"
@@ -126,7 +127,7 @@ CONFIRM_KEYS: Final = ("Ctrl+Return", "Ctrl+Enter")
 # The table shows at most this many rows before it scrolls.
 _VISIBLE_ROWS: Final = 12
 # 0.8.62: the link after a problem that the More list explains.
-SHOW_THE_LIST: Final = "Show the list"
+SHOW_THE_LIST: Final = words.DIALOG_SHOW_LIST.text
 _MORE_LINK: Final = "more"
 # How short (px) the scrolling part of the dialog may become before the footer would move.
 _BODY_MINIMUM_HEIGHT: Final = 160
@@ -137,6 +138,10 @@ _SUMMARY_IN_PLACE_ROWS: Final = 400
 DIALOG_WIDTH: Final = 900
 DIALOG_MIN_WIDTH: Final = 720
 _LEGACY_CHANGE = re.compile(r"^(?P<field>[^:→]{1,60}): (?P<before>.*?) → (?P<after>.*)$", re.DOTALL)
+
+
+# The list of an album's other files, closed until the person opens it.
+OTHER_FILES: Final = "All other files that move along or stay"
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,6 +251,16 @@ class ConfirmationCredit:
 
 
 @dataclass(frozen=True, slots=True)
+class PreviewChoice:
+    """A choice that changes what is listed, and why it is off or what to look at."""
+
+    key: str
+    text: str
+    on: bool
+    note: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class WriteConfirmationSpec:
     """Everything one write confirmation says, in the order it says it."""
 
@@ -258,7 +273,7 @@ class WriteConfirmationSpec:
     problems: tuple[str, ...] = ()
     unchanged: tuple[str, ...] = ()
     reversibility: str = ""
-    eyebrow: str = "Changes files"
+    eyebrow: str = field(default_factory=words.CHIP)
     # "write" changes files (amber), "remove" removes them (red), "change" changes no file
     # (the normal accent).
     kind: Literal["write", "remove", "change"] = "write"
@@ -269,10 +284,15 @@ class WriteConfirmationSpec:
     cover_sections: tuple[CoverSection, ...] = ()
     count_label: Callable[[int], str] | None = None
     extra_details: str = ""
-    extra_details_name: str = "Additional details"
+    extra_details_name: str = field(default_factory=words.DIALOG_DETAILS)
     required_acknowledgement: str = ""
     # 0.8.67: a choice that is off unless the person ticks it (``confirm_write``'s ``on_choice``).
     optional_choice: str = ""
+    # 0.9.2: choices that change what is listed. Once one of them differs from what is listed, the
+    # write button asks for a new preview (``confirm_write``'s ``on_preview_again``).
+    preview_choices: tuple[PreviewChoice, ...] = ()
+    # 0.9.2: every file of an album that moves along or stays. A list to open, below the rows.
+    other_files: str = ""
     credit: ConfirmationCredit | None = None
     # 0.8.62: the problem line (one of ``problems``) that the More list explains: it is shown
     # with a link that opens that list.
@@ -311,15 +331,25 @@ class WriteConfirmationSpec:
                 f"And {more:,} more change{'' if more == 1 else 's'}: the list shows every "
                 "change a page at a time.",
             )
-        parts = [self.summary if not self.scope else f"{self.summary}\nScope: {self.scope}"]
+        parts = [
+            self.summary if not self.scope else f"{self.summary}\n{words.SCOPE()}: {self.scope}"
+        ]
         if self.problems:
-            parts.append(section("Problems", self.problems))
+            parts.append(section(words.DIALOG_PROBLEMS(), self.problems))
         if self.extra_details:
             parts.append(f"{self.extra_details_name}\n{self.extra_details}")
         if self.required_acknowledgement:
             parts.append(f"Required choice\n{self.required_acknowledgement}")
         if self.optional_choice:
             parts.append(f"Optional\n{self.optional_choice}")
+        for choice in self.preview_choices:
+            state = "on" if choice.on else "off"
+            parts.append(
+                f"Needs a new preview when changed ({state})\n{choice.text}"
+                + (f"\n{choice.note}" if choice.note else "")
+            )
+        if self.other_files:
+            parts.append(f"{OTHER_FILES}\n{self.other_files}")
         if self.picture_comparison:
             parts.extend(picture.caption for picture in self.picture_comparison)
         if self.credit is not None:
@@ -348,17 +378,17 @@ class WriteConfirmationSpec:
             )
             parts.append(section(f"{cover.title}: {cover.cover.caption}", lines))
         if self.rows or not self.cover_sections:
-            parts.append(section("Exact changes", changes))
+            parts.append(section(words.EXACT(), changes))
         if self.unchanged:
-            parts.append(section("Unchanged", self.unchanged))
+            parts.append(section(words.SAME(), self.unchanged))
         parts.append(
             section(
-                "Transaction sequence",
+                words.SEQUENCE(),
                 tuple(f"{index}. {step}" for index, step in enumerate(self.steps, start=1)),
             )
         )
         if self.reversibility:
-            parts.append(f"Reversibility: {self.reversibility}")
+            parts.append(f"{words.UNDO_INFO()}: {self.reversibility}")
         return "\n\n".join(parts)
 
 
@@ -372,9 +402,11 @@ def _row_text(row: ChangeRow) -> str:
     return f"{field}: {row.before or EMPTY_VALUE} → {row.after or EMPTY_VALUE}"
 
 
-def change_count_title(count: int, *, verb: str = "Apply") -> str:
+def change_count_title(count: int, *, verb: str | None = None) -> str:
     """'Apply 1 change', 'Apply 12 changes': the title and button of an Apply."""
 
+    if verb is None:
+        return words.APPLY_TITLE(n=count)
     return f"{verb} {count:,} change{'' if count == 1 else 's'}"
 
 
@@ -706,7 +738,7 @@ class WriteConfirmationPanel(QFrame):
 
         # Problems first: what is left out, and why.
         self.problems_label = _label("\n".join(spec.problems), "writeConfirmationProblems", "body")
-        self.problems_label.setAccessibleName("Problems")
+        self.problems_label.setAccessibleName(words.DIALOG_PROBLEMS())
         self.problems_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         if spec.details_problem and spec.extra_details and spec.details_problem in spec.problems:
             # 0.8.62: the problem the More list explains links to it.
@@ -715,7 +747,7 @@ class WriteConfirmationPanel(QFrame):
                 "<br>".join(
                     escape(problem)
                     + (
-                        f' <a href="{_MORE_LINK}">{SHOW_THE_LIST}</a>'
+                        f' <a href="{_MORE_LINK}">{escape(words.DIALOG_SHOW_LIST())}</a>'
                         if problem == spec.details_problem
                         else ""
                     )
@@ -808,7 +840,7 @@ class WriteConfirmationPanel(QFrame):
         # its summary, and "Show every change" opens the list under it.
         self.table = _ChangeTable(0, 4)
         self.table.setObjectName("writeConfirmationTable")
-        self.table.setAccessibleName("Every change, now and after")
+        self.table.setAccessibleName(words.HEADING())
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.table.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -851,8 +883,7 @@ class WriteConfirmationPanel(QFrame):
             button.setEnabled(False)
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             button.setArrowType(Qt.ArrowType.RightArrow)
-            button.setText(f"Show every change  {len(spec.rows):,}")
-            button.setAccessibleName("Show every change")
+            self._set_disclosure_label(button, shown=False)
             button.toggled.connect(self._show_every_change)
             self.show_all_button = button
             self._toggles.addWidget(button)
@@ -892,8 +923,10 @@ class WriteConfirmationPanel(QFrame):
         self.extra_details: QPlainTextEdit | None = None
         if spec.extra_details:
             self.more_button = QToolButton(self)
-            self.more_button.setText("&More")
-            self.more_button.setAccessibleName(f"More: {spec.extra_details_name}")
+            self.more_button.setText(words.DIALOG_MORE())
+            self.more_button.setAccessibleName(
+                words.DIALOG_MORE_A11Y(details=spec.extra_details_name)
+            )
             self.more_button.setCheckable(True)
             self.more_button.setMinimumHeight(24)
             self.more_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -908,14 +941,36 @@ class WriteConfirmationPanel(QFrame):
             outer.addWidget(self.extra_details)
             self.more_button.toggled.connect(self._show_more)
 
+        self.files_toggle: QToolButton | None = None
+        self.files_list: QPlainTextEdit | None = None
+        if spec.other_files:
+            self.files_toggle = QToolButton(self)
+            self.files_toggle.setObjectName("writeConfirmationFilesToggle")
+            self.files_toggle.setText(OTHER_FILES)
+            self.files_toggle.setCheckable(True)
+            self.files_toggle.setProperty("actionIcon", "none")
+            self.files_toggle.setMinimumHeight(24)
+            self.files_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            self.files_toggle.setArrowType(Qt.ArrowType.RightArrow)
+            self.files_list = QPlainTextEdit(self)
+            self.files_list.setObjectName("writeConfirmationFiles")
+            self.files_list.setAccessibleName(OTHER_FILES)
+            self.files_list.setReadOnly(True)
+            self.files_list.setPlainText(spec.other_files)
+            self.files_list.setFixedHeight(180)
+            self.files_list.hide()
+            outer.addWidget(self.files_toggle, 0, Qt.AlignmentFlag.AlignLeft)
+            outer.addWidget(self.files_list)
+            self.files_toggle.toggled.connect(self._show_files)
+
         self.steps_toggle = QToolButton()
         self.steps_toggle.setObjectName("writeConfirmationStepsToggle")
-        self.steps_toggle.setText("How this is done")
+        self.steps_toggle.setText(words.HOW())
         self.steps_toggle.setCheckable(True)
         self.steps_toggle.setProperty("actionIcon", "none")
         self.steps_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.steps_toggle.setArrowType(Qt.ArrowType.RightArrow)
-        self.steps_toggle.setAccessibleName("Show how this is done")
+        self.steps_toggle.setAccessibleName(words.HOW_A11Y())
         if self.mode == "summary":
             self._toggles.addWidget(self.steps_toggle)
             self._toggles.addStretch(1)
@@ -952,10 +1007,24 @@ class WriteConfirmationPanel(QFrame):
             self.option_box.setMinimumHeight(24)
             self.option_box.setEnabled(interactive)
             footer_box.addWidget(self.option_box)
+        self.preview_boxes: dict[str, QCheckBox] = {}
+        for choice in spec.preview_choices:
+            choice_box = WrappingCheckBox(choice.text, self)
+            choice_box.setObjectName("writePreviewChoice")
+            choice_box.setAccessibleName(choice.text)
+            choice_box.setAccessibleDescription(choice.note)
+            choice_box.setMinimumHeight(24)
+            choice_box.setChecked(choice.on)
+            choice_box.setEnabled(interactive)
+            choice_box.toggled.connect(self._preview_choice_changed)
+            footer_box.addWidget(choice_box)
+            if choice.note:
+                footer_box.addWidget(_label(choice.note, "writePreviewChoiceNote", "caption"))
+            self.preview_boxes[choice.key] = choice_box
 
         footer = QHBoxLayout()
         footer.setSpacing(12)
-        unchanged_text = "Unchanged: " + "; ".join(spec.unchanged) + "." if spec.unchanged else ""
+        unchanged_text = words.UNCHANGED(items="; ".join(spec.unchanged)) if spec.unchanged else ""
         self.unchanged_label = _label(unchanged_text, "writeConfirmationUnchanged", "caption")
         self.unchanged_label.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred
@@ -971,9 +1040,9 @@ class WriteConfirmationPanel(QFrame):
         self.blocked_reason_label.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        self.blocked_reason_label.setAccessibleName("Why the write button is disabled")
+        self.blocked_reason_label.setAccessibleName(words.DIALOG_BLOCKED())
         footer.addWidget(self.blocked_reason_label, 1, Qt.AlignmentFlag.AlignVCenter)
-        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button = QPushButton(words.CANCEL())
         self.cancel_button.setObjectName("cancelWriteButton")
         self.cancel_button.setAutoDefault(False)
         footer.addWidget(self.cancel_button)
@@ -996,13 +1065,28 @@ class WriteConfirmationPanel(QFrame):
             # The tour's example: shown, never pressed.
             self.cancel_button.setEnabled(False)
             self.confirm_button.setEnabled(False)
-            self.confirm_button.setToolTip("An example: this button does nothing here.")
+            self.confirm_button.setToolTip(words.DIALOG_EXAMPLE())
             self.blocked_reason_label.hide()
             for box in self.choice_boxes.values():
                 box.setEnabled(False)
             for buttons in self.candidate_buttons.values():
                 for radio in buttons.values():
                     radio.setEnabled(False)
+
+    @property
+    def wants_new_preview(self) -> bool:
+        return any(
+            self.preview_boxes[choice.key].isChecked() != choice.on
+            for choice in self.spec.preview_choices
+        )
+
+    def _preview_choice_changed(self) -> None:
+        """The list no longer fits the choice: the button previews again instead of writing."""
+
+        again = self.wants_new_preview
+        label = "Preview again" if again else self.spec.button_label
+        self.confirm_button.setText(label)
+        self.confirm_button.setAccessibleName(label)
 
     # -- cover sections (0.8.17) ------------------------------------------------------
 
@@ -1266,28 +1350,35 @@ class WriteConfirmationPanel(QFrame):
     def blocked_reason(self) -> str:
         """0.8.62: why the write button cannot be pressed now, in one line ("" when it can)."""
 
+        blocker = self._write_blocker()
+        return blocker() if blocker is not None else ""
+
+    def _write_blocker(self) -> Callable[[], str] | None:
+        """Decide from the controls before rendering a reason in any language."""
+
         if self._counting:
-            return COUNTING_CHANGES
+            return words.DIALOG_COUNTING
         if self._picture_missing:
-            return "Both pictures must be visible before replacing a cover. Preview again."
+            return words.DIALOG_NEED_PICTURES
         if self.acknowledgement_box is not None and not self.acknowledgement_box.isChecked():
-            return f"Tick \u201c{self.spec.required_acknowledgement}\u201d to continue"
+            return lambda: words.DIALOG_ACKNOWLEDGE(choice=self.spec.required_acknowledgement)
         if self.spec.cover_sections and not self.chosen_keys():
             untied = any(not section.tie for section in self.spec.cover_sections)
             if self._tie_sections and not self.picks and not untied:
-                return "Pick at least one cover to continue"
-            return "Check at least one track to continue"
-        return ""
+                return words.DIALOG_PICK_COVER
+            return words.DIALOG_CHECK_TRACK
+        return None
 
     def _update_confirmation_enabled(self) -> None:
-        reason = self.blocked_reason()
-        self.confirm_button.setEnabled(self._interactive and not reason)
+        blocker = self._write_blocker()
+        self.confirm_button.setEnabled(self._interactive and blocker is None)
         if not self._interactive:
             return
         # 0.8.62: the reason beside the button and in its tooltip.
+        reason = blocker() if blocker is not None else ""
         self.blocked_reason_label.setText(reason)
-        self.blocked_reason_label.setVisible(bool(reason))
-        self.key_hint.setVisible(not reason)
+        self.blocked_reason_label.setVisible(blocker is not None)
+        self.key_hint.setVisible(blocker is None)
         self.confirm_button.setToolTip(reason)
 
     def _open_details(self, _link: str = "") -> None:
@@ -1375,11 +1466,11 @@ class WriteConfirmationPanel(QFrame):
                     (f"{summary.changes:,}", f"{changes} in all"),
                 ]
                 if self.mode == "summary"
-                else [(f"{summary.changes:,}", changes)]
+                else [(f"{summary.changes:,}", words.CHANGES(n=summary.changes))]
             )
-            for (value, caption), (number, words) in zip(self.figures, values, strict=False):
+            for (value, caption), (number, description) in zip(self.figures, values, strict=False):
                 value.setText(number)
-                caption.setText(words)
+                caption.setText(description)
             if self.mode == "single" and len(self.figures) > 1:
                 self.figure_boxes[1].hide()
         self.change_list = ChangeList(
@@ -1425,17 +1516,16 @@ class WriteConfirmationPanel(QFrame):
         self.estimate_label.setText(text)
         self.estimate_box.setVisible(bool(text) and self.mode != "list")
 
+    def _set_disclosure_label(self, button: QToolButton, *, shown: bool) -> None:
+        action = words.DIALOG_HIDE_ALL() if shown else words.DIALOG_SHOW_ALL()
+        button.setText(words.DIALOG_TOGGLE_COUNT(action=action, count=len(self.spec.rows)))
+        button.setAccessibleName(action)
+
     def _show_every_change(self, shown: bool) -> None:
         if self.change_list is None or self.show_all_button is None:
             return
         self.change_list.setVisible(shown)
-        count = f"  {len(self.spec.rows):,}"
-        self.show_all_button.setText(
-            ("Hide every change" if shown else "Show every change") + count
-        )
-        self.show_all_button.setAccessibleName(
-            "Hide every change" if shown else "Show every change"
-        )
+        self._set_disclosure_label(self.show_all_button, shown=shown)
         self.show_all_button.setArrowType(
             Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow
         )
@@ -1489,9 +1579,14 @@ class WriteConfirmationPanel(QFrame):
     def _show_steps(self, shown: bool) -> None:
         self.steps_label.setVisible(shown)
         self.steps_toggle.setArrowType(Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow)
-        self.steps_toggle.setAccessibleName(
-            "Hide how this is done" if shown else "Show how this is done"
-        )
+        self.steps_toggle.setAccessibleName(words.DIALOG_HIDE_HOW() if shown else words.HOW_A11Y())
+
+    def _show_files(self, shown: bool) -> None:
+        if self.files_list is not None and self.files_toggle is not None:
+            self.files_list.setVisible(shown)
+            self.files_toggle.setArrowType(
+                Qt.ArrowType.DownArrow if shown else Qt.ArrowType.RightArrow
+            )
 
     def _show_more(self, shown: bool) -> None:
         if self.extra_details is not None and self.more_button is not None:
@@ -1684,9 +1779,12 @@ def confirm_write(
     spec: WriteConfirmationSpec | WriteDialogSpec,
     *,
     on_choice: Callable[[bool], None] | None = None,
+    on_preview_again: Callable[[frozenset[str]], None] | None = None,
 ) -> bool:
     """Ask once; True when the user pressed the write button (or Ctrl+Enter). ``on_choice`` then
-    gets whether the optional choice was ticked."""
+    gets whether the optional choice was ticked. After a changed preview choice nothing is written:
+    ``on_preview_again`` gets the keys of those that are ticked, and the caller shows a new
+    preview."""
 
     structured = spec_from_legacy(spec) if isinstance(spec, WriteDialogSpec) else spec
     if not structured.required_acknowledgement and QMessageBox.question is not _ORIGINAL_QUESTION:
@@ -1702,6 +1800,11 @@ def confirm_write(
     dialog = StructuredWriteDialog(structured, parent)
     try:
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        if accepted and dialog.panel.wants_new_preview:
+            if on_preview_again is not None:
+                boxes = dialog.panel.preview_boxes
+                on_preview_again(frozenset(key for key, box in boxes.items() if box.isChecked()))
+            return False
         option = dialog.panel.option_box
         if accepted and on_choice is not None and option is not None:
             on_choice(option.isChecked())

@@ -8,8 +8,8 @@ a decision for the future or leave the whole track as it is.
 
 Approving a suggestion leaves the file untouched. Press `A` to approve and `J` to move
 on. When you're ready, use the amber bar at the bottom or press `Ctrl+Enter` to apply
-all approved changes together. Apply asks you to confirm once and verifies a backup
-before writing. Undo can restore that backup.
+all approved changes together. By default, Apply asks before it writes. It verifies
+a backup first. **Full file backup** (the default) keeps that copy for Undo.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../images/review-midnight.png">
@@ -24,9 +24,9 @@ before writing. Undo can restore that backup.
 flowchart LR
   P["Proposal<br/>Ready: waiting for your decision"]
   A["Approved<br/>Values frozen; nothing written yet"]
-  C["One confirmation<br/>Every change, problems first"]
+  C["Confirm by default<br/>Problems first, then changes"]
   W["Verified write<br/>Backup, stage, verify, promote"]
-  D["Applied<br/>Listed in Activity, with Undo"]
+  D["Applied<br/>Listed in Activity"]
   R["Restored<br/>From the backup"]
   U["Unresolved<br/>Current tags kept"]
   P -->|"Approve (A)"| A
@@ -35,7 +35,7 @@ flowchart LR
   A -->|"Apply bar (Ctrl+Enter)"| C
   C --> W
   W --> D
-  D -->|"Undo"| R
+  D -->|"Undo if kept"| R
   P -->|"Keep as is"| U
 ```
 
@@ -58,7 +58,7 @@ evidence, confidence, and a sanitized filename and path preview.
   proposal's tooltip names the active mode and its threshold. Calibrated confidence at or above
   the configured threshold requires two independent kinds of evidence.
 - **Release picker.** For a single file, the **Release** picker in the proposal pane
-  come first and list every proposal of the current identification run in deterministic rank order.
+  comes first and lists every proposal of the current identification run in deterministic rank order.
   Each choice adds the details that differ among the candidates, such as the date, edition,
   provider or recording. Its tooltip shows the complete comparison
   dossier. Selecting an alternative updates the whole inspector before approval. Multi-row approval
@@ -78,14 +78,14 @@ evidence, confidence, and a sanitized filename and path preview.
   shows in both. Nothing is written until you apply.
 - **While covers are looked for.** The proposed cover itself says so: "Looking for covers…" over a
   moving bar, with the seconds once the search takes a while. When covers are found and the best
-  one is shown, the sign stays as a strip under it ("Looking for more… 3 found") until the search
+  one is shown, the sign stays as a strip under it ("Looking for more… · 3 found") until the search
   ends.
 - **No cover proposed.** Under the proposed cover, a line says where the search stands. A search
   runs by itself when the album changes or the file has no cover. Otherwise the line says no other
   cover was proposed, and **Find cover art** under **Covers** in the evidence (`E`) looks for one.
   When a search finds nothing, the line says so; **Choose an image file…** and **Use an image
   URL…** in the same place take your own picture.
-  Double-click it, or focus it and press Enter, to open the exact embedded image in a separate
+  Double-click the current embedded cover, or focus it and press Enter, to open it in a separate
   fit-to-window viewer. This is read-only and neither selects nor downloads a replacement.
 
 **Which tracks enter Review.** When the top provider result's normalized Title, Artist, Album and
@@ -100,7 +100,7 @@ current date instead of inventing one. The effective date shown is frozen into t
 revalidated against the exact Apply manifest.
 
 **Genre and credits.** When structured evidence supplies them, Review also shows proposed **Genre**,
-**Composer**, **Producer** and **Publisher/record label** values beside the current tags. Apply
+**Composer**, **Producer** and **Publisher** (record label) values beside the current tags. Apply
 writes them to TCON, TCOM, the producer role of TIPL/IPLS, and TPUB.
 
 - A missing value preserves the existing frame. Credits are never inferred from unsourced page text.
@@ -152,7 +152,7 @@ other filters, and every count follows the state, the search and the other filte
   issue: the quick approvals), **Needs a look** (below your confidence threshold, damaged sources,
   rechecks and songs proposed for another file too) and **Albums that disagree** (tracks of one
   album folder whose proposals name different albums; Album mode decides them together).
-  **Save these filters…** gives the current state, search and rail filters a name. Choose a
+  **+ Save these filters…** gives the current state, search and rail filters a name. Choose a
   saved preset and **Use filters** to apply the same choices to the current queue.
 - **Issues:** **Damaged source**, **Checked by an older version** (an older version of the
   integrity audit checked the file; it is counted apart from damage and shows only while a
@@ -229,8 +229,8 @@ other filters, and every count follows the state, the search and the other filte
 | Indigo outlined values | Approval froze the exact values; nothing is written until Apply. |
 | **Applied** or **Undone** | The proposal closed when Apply wrote the file. Undo restores the file and leaves that proposal closed, so **Approve** and **Keep as is** stay unavailable. Choose **More > Research again** to look for a new proposal. |
 | **Nothing to change** | Every proposed value already matches the file. The button reads **Approve as is** (see [Approve as is](#approve-as-is)); a cover can still be chosen first. |
-| **Ready · Filename/Path Change** | Only the filename or path still differs; the row stays so until it is approved. |
-| **Album Recheck Needed** | A collection-titled album from an older policy. **More > Recheck the selected albums** starts a cancellable Deep Research run. On pending proposals you can also accept the displayed choices with **Approve** or **Approve and apply now**. **Approve All** (Library) skips these rows. |
+| **Ready · Filename/path change** | Only the filename or path still differs; the row stays so until it is approved. |
+| **Album recheck needed** | A collection-titled album from an older policy. **More > Recheck the selected albums** starts a cancellable Deep Research run. On pending proposals you can also accept the displayed choices with **Approve** or **Approve and apply now**. **Approve All** (Library) skips these rows. |
 | **File name disagrees** (warning row) | The researched song conflicts with the file name. Review shows both names. Approve records your choices for Apply. Check **Keep** on the File name row to keep its name, or choose **Research again**. When research finds the same song, Review says so. **Approve All** skips these rows. |
 | Red row, *Damaged source · ...* badge | The file is a [damaged source](#damaged-sources-manual-review). |
 | *Checked by an older version: check again* badge | An older version of the integrity audit checked the file. Its saved result is not trusted and is never counted as damage; [Check files again](tools.md#check-files-again) makes it current. Apply checks the file again before it writes, and leaves it out as *Check again first* when it cannot. |
@@ -276,14 +276,14 @@ have separate reviews.
 - Open the album folder or copy its full path from the header beside the current cover. A saved
   cover choice appears alongside it when its reviewed image is available. Use the individual
   cover workflow to review and apply artwork.
-- **Approve agreeing tracks** records one set of decisions. **Preview album apply** shows the
+- **Approve agreeing tracks** records one set of decisions. **Preview album apply…** shows the
   exact tag and path changes, companions and backup space before you confirm. You can group
   two or more agreeing proposals in albums of up to 256 tracks.
 - The whole group writes together. A failure restores completed tracks where safe and preserves
   the recovery evidence if further attention is needed. The album is the transaction boundary
   for Pause and Cancel. Continue before a write requires a fresh preview.
 - Album Apply retains verified backups for every included file. Use the batch's **Undo** in
-  History. The batch history shows when the copies become eligible for cleanup under your
+  Activity. The batch history shows when the copies become eligible for cleanup under your
   retention setting. Undo needs all of the verified backups.
 
 ## Working in Review while a batch runs
@@ -300,9 +300,9 @@ proposals with a different date and says it will use the proposed dates. Proposa
 unrecognized research sources stay in Review for individual approval. This action writes
 Review decisions to the database.
 
-Review's State column separates **Ready · Metadata Changes** from **Artwork Needed**. A sourced
+Review's State column separates **Ready · Metadata changes** from **Artwork needed**. A sourced
 identity whose managed tags already match is not a metadata proposal just because its cover is
-missing; it stays an artwork task. Rows with neither metadata nor artwork work show **No Changes**
+missing; it stays an artwork task. Rows with neither metadata nor artwork work show **Up to date**
 instead of Ready.
 
 ## Keep current choices
@@ -318,7 +318,7 @@ to **Field write policies** in Settings. A long title can be expanded from **Sho
   The desktop and browser show the credit that Apply plans to write.
 - Review proposes the most precise date supported by agreeing release evidence. It keeps the
   file's fuller date when a researched year or month agrees with it. When the dates differ,
-  use **Keep** on the Date row to approve the file's date. The proposed date is selected to
+  use **Keep** on the Album date row to approve the file's date. The proposed date is selected to
   start, and any additional release dates supported by the evidence can be selected on that row.
   Your decision stays with the approval when Apply renews it. A same-year disagreement that
   affects only the date still waits for Review in Full Auto. When Full Auto can write other
@@ -338,7 +338,7 @@ to **Field write policies** in Settings. A long title can be expanded from **Sho
 - If every proposed change is checked and the naming preview is unchanged too, the button reads
   **Approve as is**: the song leaves Review as Up to date, as when nothing is proposed (see
   [Approve as is](#approve-as-is)). If the proposed filename/path still differs, the row stays
-  **Ready · Filename/Path Change** until it is approved.
+  **Ready · Filename/path change** until it is approved.
 - Checked choices return after a refresh, a selection change or a restart.
 - You can change Keep choices on an Approved row and approve again. The new choices replace
   the earlier ones. Apply uses the choices saved by your latest approval.
@@ -348,7 +348,7 @@ to **Field write policies** in Settings. A long title can be expanded from **Sho
 
 The cover has its own **Keep this cover** box, under the current cover and its size. It is
 available once a proposed cover is selected. Checking it keeps the proposed image for comparison
-but disables Embed and excludes that cover from Approve and apply now; the metadata choices stay
+but disables Embed the selected artwork and excludes that cover from Approve and apply now; the metadata choices stay
 actionable.
 
 **A cover you approve is saved.** Approve saves the chosen cover with the approval, through
@@ -357,9 +357,10 @@ a restart.
 
 - The row's State reads **Approved · Cover**, or **Approved · Cover only** when no tag changes.
 - Selecting the row again shows the saved cover as approved, with its size.
-- The Apply confirmation lists the saved cover it can write. Single, batch and queued Applies
-  can write that cover after the tags, including through the server or browser. Each cover write
-  has a verified backup and Undo in History.
+- When Apply asks for confirmation, it lists the saved cover it can write. Single, batch and
+  queued Applies can write it after the tags, including through the server or browser. With
+  **Full file backup** (the default), Activity can undo the cover write. If Apply removes a
+  field, it keeps the backup of that song's saved cover even with **Database history only**.
 - The covers are written when the Apply ends, also while Plex catches up, research runs or the
   cover search looks for more covers. A song that research or library processing is reading at
   that moment waits until the read ends. The other songs' covers are written meanwhile.
@@ -368,17 +369,17 @@ a restart.
   waiting**. It is written when the job that holds it ends, however long that takes. If BeatNeat closed first or the write failed, the next start writes the covers that Apply
   confirmed. Activity lists every cover still waiting, with **Write them now…** (see
   [Activity](activity-undo-and-recovery.md#activity)); a cover saved after the Apply's preview
-  waits for it.
+  waits for you to choose Write them now… and confirm.
 - The cover's policy in **Field write policies** in Settings holds here too: with **Never
   change**, or **Fill only if empty** on a file that has a cover, the saved cover waits and the
   status line says why.
-- **Keep current artwork** counts as it was when you clicked Apply: ticked, the saved cover is
+- **Keep this cover** counts as it was when you clicked Apply: ticked, the saved cover is
   withdrawn and the file keeps its own.
 - A file that is gone, or that changed after its Apply, doesn't get the cover; the status line
   says why, and the other covers are written.
-- Undoing a single Apply verifies the current file and puts back the old cover, tags and file
+- With the backups kept, Undo checks the file and restores its old cover, tags and file
   name. Use **Undo the last tag or path change** while the window stays open, or **Undo** in
-  Activity after a restart. After a Bulk Apply that wrote covers, use the batch's **Undo** in
+  Activity after a restart. For a batch that kept all its backups, use the batch's **Undo** in
   Activity. Before removing the first saved cover, Undo checks the files and backups for all
   the songs. If something changes after those checks and Undo stops, the message names the
   songs whose covers it already restored.
@@ -402,7 +403,7 @@ When a proposal changes nothing (no tag, no file name or folder, no cover), the 
 reads **Approve as is**. It records that the file is right as it is:
 
 - The song leaves Review and reads **Up to date** in the Library. Nothing is written.
-- History shows the approval, with the file's own tags as its values.
+- Activity shows the approval, with the file's own tags as its values.
 - Research leaves the song alone until the file changes. When a tag is changed later (title,
   artist, album, album artist, year or genre), the next research run brings it back to Review.
 - A file that changed since its last scan is not approved; the status line says to rescan it.
@@ -430,7 +431,7 @@ change you keep back with its **Keep** box is approved as is too.
 shows the same confidence as the proposal header when space allows. Click the title or the
 downward caret to expand it; the upward caret collapses it again. With the title focused, press
 **Space** or **Enter**. To change the startup behavior, go to **Settings > Identification and
-research > Review > Why this proposal at start** and choose **Collapsed**, **Expanded**, or **As
+research > Review > Why this proposal at start** and choose **Collapsed · Recommended**, **Expanded**, or **As
 last left**.
 
 Expanded, the explanation makes the Proposal card longer and the card scrolls. The explanation
@@ -485,9 +486,9 @@ in the provider cache. [What the lookup sends](../providers.md#wikidata-release-
 
 ## Deciding and applying
 
-Review is built to **decide fast and apply in batches**. You approve the proposals you agree with,
-one after another; the approved changes wait in the amber bar at the bottom, and one press applies
-them together through one confirmation.
+**Decide fast and apply in batches.** Approve the proposals you agree with. The changes
+wait in the amber bar at the bottom of Review until you apply them together. By default,
+BeatNeat asks before it writes.
 
 **The right column** shows the selected proposal: the **Proposal** card, with **Why this
 proposal** folded under its header, and under it the decisions card, which holds every decision.
@@ -497,12 +498,12 @@ key in Help, grouped by task.
 | Control | Key | What it does |
 |---|---|---|
 | **Approve** | `A` | Records your decision. With several rows selected it approves their current top-ranked proposals in one preflighted transaction. The writing desktop saves the selected cover with the approval and embeds it at Apply (see [Keep current choices](#keep-current-choices)). An approved row becomes approvable again when newly displayed values or a selected cover are actionable; re-approval appends a new immutable decision and leaves the earlier one in Activity. |
-| **Approve ▾ > Approve and apply now…** | | Approves the selection and opens the confirmation to write it at once. |
+| **Approve ▾ > Approve and apply now…** | | Approves the selection and starts Apply. By default it asks before writing. |
 | **Approve ▾ > Edit proposal values…** | `C` | Edit the selected proposal in place and add evidence for your values. |
 | **Keep as is** | `K` | Keeps the current tags: the candidates are set aside and the track stays unresolved; it waits under **Kept**. A multi-selection records the same bounded, all-or-nothing decision. **Settings > Identification and research > Review > The K key in Review** can keep `K` on the previous proposal instead, as before 0.8.58. |
 | **Skip** | `S` | Leaves the proposal for later (it waits under **Skipped** for this session) and selects the next one below that still needs a decision. An approved proposal not written yet stays in the next Apply: Skip asks whether to take it out with **Undo the decision** (`U`). The bulk bar's **Skip N** skips the selected proposals that need a decision, says how many are approved, and keeps those selected for **Undo the decision**. |
 | **Evidence (E)** | `E` | The proposal header opens or closes the evidence drawer. |
-| **More** | | **Apply the selected changes…**, **Rename only…** and **Remove files…** for the selection (each opens its confirmation); **Review as album…**; **Research again**; album-cohort analysis; **Recheck the selected albums**, **Recheck all original albums** and **Recheck filename conflicts**; **Set aside selected proposals**; the reviewer-decision menu; single and bulk Undo; **Activity & Undo**. |
+| **More** | | **Apply the selected changes…**, **Rename only…** and **Remove files…** for the selection; **Review as album…**; **Research again**; album-cohort analysis; **Recheck the selected albums**, **Recheck all original albums** and **Recheck filename conflicts**; **Set aside selected proposals**; the reviewer-decision menu; single and bulk Undo; **Activity & Undo**. |
 
 `J` and `P` move to the next and the previous proposal, and `/` searches the list. Every key is
 listed under [Review keys](#review-keys).
@@ -517,7 +518,7 @@ decide.
 
 **Album agreement in Review** lives under **Review > Advanced** in Settings. The default
 requires more than half of the selected tracks to propose the same album. A tie leaves
-**Approve those that agree** unavailable and Review explains why. Choose **Two thirds**,
+**Approve the N that agree** unavailable and Review explains why. Choose **Two thirds**,
 **Three quarters** or **All tracks** for a higher count. Normal selection and per-track
 actions remain available.
 
@@ -530,21 +531,23 @@ and MCP callers use `review.unapprove`.
 bottom of Review: "3 approved and ready to write", what it will touch ("Tags in 3 files · 1 rename ·
 2 moves to album folders"), **Review the 3** (the Approved state: the list shows only the approved
 changes) and **Apply 3 changes…**, also on `Ctrl+Enter`. It is the only amber place in Review.
-Activity keeps one Undo for a completed batch.
+With **Full file backup** (the default), Activity can undo the whole completed batch.
+If only some files keep their backups, undo those changes individually in Activity.
 
 - One press applies up to 256 approved changes. A larger set says "applied 256 at a time", and the
   bar stays for the rest. If a batch stops, Activity says which changes stayed written.
 - A single approved change goes through the one-track Apply, which also writes the approved cover.
 - After a batch, the covers saved with those approvals are embedded, one verified cover write per
-  file. The status line counts them, and History lists each with its Undo.
+  file. The status line counts them. Activity offers Undo when the backups are kept.
 - While another write runs, in Safe Mode, or while the rows shown predate the last change, Apply is
   disabled and its tooltip says why.
 
 When the automation server holds the writing role, Approve saves a chosen cover through the
 server. The main Apply action for selected proposals and Apply in Browser Review list the saved
-covers in their confirmations. The server writes each confirmed cover after the tags and records
-its own Undo. Approve a different cover shown in Review before applying it. With **Keep this
-cover** checked when you click Apply, the server keeps the current cover and withdraws that
+covers in their confirmations. The server writes each confirmed cover after the tags.
+Activity can undo it when the backup is kept. Approve a different cover shown in Review
+before applying it. With **Keep this cover** checked when you click Apply, the server
+keeps the current cover and withdraws that
 track's saved choice. If cover embedding is off or no backup folder is chosen, the confirmation
 says why the picture stays saved. The Apply bar, Bulk Apply, Approve all and Undo use
 the writer's confirmed plan from a read-only window. The server shows the run's progress
@@ -561,9 +564,12 @@ You can close the desktop while it waits for a removal, filename, Full Auto or R
 from the server. The unanswered preview closes with its window. Reopen the tool to see a
 current preview and confirm it.
 
-**One confirmation.** Every Apply, Approve and apply now, Rename only, cover embed, file removal
-and Undo started from Review asks once, in one structured confirmation, the **Apply Changes**
-window. It starts with a summary:
+**One confirmation.** By default, **Apply**, **Approve and apply now…** and **Rename only…**
+show the **Apply Changes** window. With **Apply approved changes immediately (no confirmation
+window)** on, a routine desktop write can go ahead without asking again, even with
+`Ctrl+Enter`. BeatNeat still asks before removing a field or when you need to make a choice,
+such as what to do about low backup space. [Embedding artwork](#embedding-artwork) has its
+own option. File removal and Undo still ask. When the window opens, it starts with a summary.
 
 1. the title names the action and its count ("Apply 48 changes"), with an amber **Changes files**
    chip on the same line; on the right, **Writing should take** says how long writing should
@@ -571,10 +577,10 @@ window. It starts with a summary:
 2. **problems come first**: a track whose file changed on disk or whose approval is no longer
    current is left out (it stays in Review), a destination that already exists keeps its file name,
    and low backup space is named here;
-3. the write band says how many files change, how many changes there are in all, what is written,
-   and that each file is backed up and verified first, with Undo in Activity. It counts saved
-   covers that will be embedded. Each Cover row shows the song, source, dimensions and size in
-   kB. Bulk Apply shows all the covers it can embed under that confirmation;
+3. the write band counts the files and changes and says what will be written. BeatNeat
+   backs up and verifies each file first. Without kept backups, Activity keeps the record
+   but can't undo the file changes. The window counts the saved covers it can embed and
+   shows the song, source, dimensions and size in kB for each one.
 4. for two files or more, **Changes by kind** (the files that get new tags, names and folders,
    covers, genres or removals) and **Fields changed most** (the changes per field), then **Most
    changes** (the albums with the most changes, each album by its title and album artist;
@@ -629,7 +635,7 @@ It is closed by default so the proposal gets the width; tick **Always show evide
 | `E` | Open or close the evidence drawer. |
 | `C` | Correct the values (**Edit proposal values…**). |
 | `/` | Search the proposal list. |
-| `Ctrl+Enter` | Apply the approved changes: the apply bar's confirmation opens. |
+| `Ctrl+Enter` | Apply the approved changes. By default the confirmation opens. |
 
 - **The K key in Review** (`review_k_key`, in **Settings > Identification and research >
   Review**) can put `K` back on the previous proposal, as before 0.8.58. **Keep as is** then has
@@ -639,7 +645,7 @@ It is closed by default so the proposal gets the width; tick **Always show evide
   (`?`) lists every key, grouped by task: moving through the proposals, deciding, looking closer
   and writing. The first time Review opens after the update, the activity strip says once
   "Press ? for keyboard shortcuts".
-- A key never writes by itself: `Ctrl+Enter` opens the confirmation first.
+- With immediate Apply on, `Ctrl+Enter` can write the approved changes without another question.
 
 **While an Approve or an Apply runs**, a line at the bottom of Review, with the amber apply bar,
 says what it is doing, step by step (an Apply of several files also counts them and says how long
@@ -652,13 +658,13 @@ whole time.
 That track's decisions and its editing controls wait until the job ends (you can review another row
 meanwhile). **Cancel…** shows while the checks before the write run; they change nothing, so
 cancelling leaves the file as it was and the approval in place. The write itself is never
-interrupted: its backup, verification and journal finish, and Undo reverses it.
+interrupted. The backup, verification and journal finish. Undo needs the retained backup.
 
 | Other control | What it does |
 |---|---|
-| **Embed the selected artwork** (drawer, Covers) | Available once a cover candidate is selected. Its artwork-only confirmation approves or applies no Title, Artist, Album or path proposal. |
-| **Undo the last tag or path change** (More) | Rebuilds the last completed write from its record, verifies the current file and puts back the exact backup, including the cover. If the file changed or its state is uncertain, Undo explains why it stopped. After a restart, use **Undo** in Activity for an Apply that wrote a cover. |
-| **Undo the last bulk apply** (More) | A window that holds writing restores verified backups, newest first. Activity keeps the batch's progress across restarts. If the batch wrote covers, use its **Undo** in Activity to restore the covers too. |
+| **Embed the selected artwork** (drawer, Covers) | Available once a cover candidate is selected. This writes only artwork. It does not approve or apply a Title, Artist, Album or path proposal. |
+| **Undo the last tag or path change** (More) | With a retained backup, rebuilds the last completed write from its record, verifies the current file and puts back the exact backup, including the cover. If the file changed or its state is uncertain, Undo explains why it stopped. After a restart, use **Undo** in Activity for an Apply that wrote a cover. |
+| **Undo the last bulk apply** (More) | When every backup was kept, the window that holds writing restores the files, newest first. Activity keeps the batch's progress across restarts. If the batch wrote covers, use its **Undo** in Activity to restore the covers too. |
 | **Open provider source** (drawer) | Enabled only for an allowlisted HTTPS provider URL, and opens it only after an explicit click. |
 | **Search MusicBrainz**, **Search Discogs** (drawer) | Build bounded, encoded searches from the selected proposal and open them only after an explicit click. |
 
@@ -695,12 +701,11 @@ checked for current-run membership and actionability before any row changes, and
 rejects the whole batch. The same transaction appends an immutable snapshot of each decision and the
 proposal evidence it showed.
 
-**One decision per approval.** Approval is never write authority: every Apply binds an execution
-snapshot to an approved decision before its confirmation. The approval you just made is that
-authority while no Apply has used it and its values are unchanged, so Approve then Apply records one
-**Approved** decision in Activity. An approval an earlier Apply used (even one that was
-interrupted), a later decision, or changed values (a new Keep current choice, a newer naming rule)
-still records a fresh decision first.
+**One decision per approval.** Approval records your choice. Before writing, Apply ties a
+new execution snapshot to the approved decision. If the approval is unused and its values
+are unchanged, Activity shows one **Approved** decision for Approve then Apply. If an earlier
+Apply used it, even if interrupted, or if the decision or values changed, BeatNeat records
+a fresh decision first.
 
 **Approve and apply now in detail.**
 
@@ -736,9 +741,9 @@ Add an **evidence note**, such as a catalog number or liner-note credit, then se
 stay with the approval. **Cancel edits** returns to the comparison. You can use the same
 **Keep** boxes as before editing. Fields locked by your write policies stay locked.
 
-The values become an ordinary manual approval of a `manual-values` proposal. Nothing is written
-until **Apply**, which uses the same verified backup, Activity and Undo, and Full Auto writes it as
-it stands without researching it again. Activity lists it as **Approved values** with the note.
+Your values become a manual approval. Approving writes nothing. Apply uses the usual
+verified backup. Activity offers Undo when the backup is kept. Full Auto can use this
+approval without researching it again. Activity lists it as **Approved values** with your note.
 
 - A track that was never identified needs no research pass first: with
   **Settings > Tags and names > Values you enter > Approve values without research** (on by default) the approval records a
@@ -756,7 +761,7 @@ and Apply writes them.
 ## Approving values without research
 
 **Settings > Tags and names > Values you enter > Approve values without research** (`approve_values_without_research`, on):
-**Approve Values...** works for a track that was never identified. How a reviewer's own values are
+You can enter and approve your own values for a track that was never identified. How a reviewer's own values are
 written (as given, and whether they may clear a field) is set in Settings > Tags and names; see
 [Spellings, titles and reviewer values](settings.md#spellings-titles-and-reviewer-values).
 
@@ -778,7 +783,7 @@ tracks selected it counts how many have a decision and how many are stale.
 | Decision | What it means |
 |---|---|
 | **Keep Current Tags…** | The file's tags are right. The Review row is closed, research that runs again does not reopen it while the kept title, album and year still fit, and Full Auto leaves the track as it is. |
-| **Hold…** | Never write the track automatically. |
+| **Hold…** | Keep the tags and name unchanged. Full Auto can still embed a reviewed cover when **Embed a held track's reviewed cover (cover only)** is on, as it is by default. |
 | **Reject This Release…** | Never propose or automatically approve a candidate of the chosen candidate's MusicBrainz release (with several rows: each row's proposal). A pending approval of it is withdrawn and the row proposes the next candidate; a row with no other candidate leaves the queue. |
 | **Choose This Candidate's Release…** | The chosen candidate's MusicBrainz release is right. The decision names the release, not the candidate (whose id changes when research runs again), and the **Keep current** boxes you checked. It becomes the track's approval now and after later research; **Apply** or Full Auto writes it. |
 | **My Values…** (one track) | The Approve Values form: your edited values become the track's approval now and later, optionally naming the selected candidate's MusicBrainz release. |
@@ -816,10 +821,66 @@ Decisions**) lists every decision in the list's place; **← Proposals** goes ba
 
 What Full Auto does with a stale decision's track follows **Settings > Automation > Full Auto > Stale decisions**:
 by default the track takes Full Auto's ordinary route and the decision is reported stale. The other
-choices flag the track for attention, or hold it (Full Auto writes nothing for it) until you revoke
-the decision or record a new one.
+choices flag the track for attention or hold it until you revoke the decision or record
+a new one. A held track can still get its reviewed cover as described above.
 
 ## What Apply writes
+
+If a file's size or modification time changes after approval, **Apply** checks that
+the song is still the recording you approved. A cover change, rename or repair in
+BeatNeat updates the Library entry, even if you edited the file in another program.
+If the approval still applies, BeatNeat checks the recording before using it. Full Auto
+checks before writing a cover with the tags, too. Preview leaves the file alone.
+You can preview while another program holds the writing role. If BeatNeat cannot
+save the result in the Library, Apply checks again before writing.
+
+If a song changes after you preview it, preview again even if the sound still
+matches. The refusal names the file. If several songs changed, the summary
+names the first and counts the others. If a song is missing or contains
+a different recording, the explanation names that song too. Full Auto shows
+the current selection when it cannot tell which song changed.
+The preview lists each song it leaves out.
+When this check stops Bulk Apply before it starts, no files have been written
+and there is nothing to recover. If a change stops a batch already underway,
+open **Activity** to see where it stopped.
+
+In Album mode, if you saved tags elsewhere before previewing, the preview
+shows the current tags. Apply checks the recording again and saves a match
+when you confirm. You can use the first preview as long as the files and
+album proposals stay the same.
+
+BeatNeat listens locally with **fpcalc**. A short song can match exactly even when
+a tag or picture changed its estimated length. For a song that fills the first two
+minutes of sound, BeatNeat also checks that the playing time is within two seconds
+of a saved length. Two versions with the same beginning and length can still sound
+different later on. A replacement with the same size and modification time can go
+undetected.
+
+If another program is writing the song, close it and preview again. If **fpcalc** is
+missing, set it up in **Settings > Identification and research > Fingerprints** and
+preview again. You can keep your approval while you do this.
+
+If you changed the file elsewhere and then added a cover or renamed the song in
+BeatNeat, the Library already shows the new details. The proposal still needs a
+recording check, even before its first approval. Withdrawing an approval, scanning the same file again
+or choosing **Approve all** leaves that check in place.
+
+If the sound differs or BeatNeat cannot compare it, **listen to the song**.
+Check the proposed tags and choose **Approve** for this song only if they fit.
+That decision accepts the file as it is now. A later withdrawal leaves that
+recording check settled.
+
+Full Auto shows how many recordings it has checked. You can pause or stop
+between songs. If **fpcalc** is missing, you get one setup notice for all
+affected songs until BeatNeat finds it or that set of songs changes.
+
+Full Auto flags the song once for Review. If the check timed out, Full Auto
+tries again on the next run and continues if the recording matches. If it
+measured a different recording, it waits for you to review the song.
+A repair or trim after the outside edit also needs a new approval. Listen
+to the result before approving it.
+
+A change after confirmation requires a new preview, even if only the tags changed.
 
 **Apply** writes only the displayed managed tag values, including the reviewed original-album date.
 
@@ -828,11 +889,14 @@ the decision or record a new one.
 - Legacy tags sometimes store track or disc `0` to mean "unknown". Zero, out-of-range positions and
   impossible totals are treated as missing evidence instead of aborting an approved Apply; no
   replacement number is invented.
-- Every explicit desktop Apply binds an execution snapshot to an approved decision. An approval an
-  earlier Apply used, or one whose values changed, is renewed first with fresh execution-time
-  authority, so an older ambiguous Apply cannot trap a new attempt; the older recovery record stays
-  visible and unchanged. The approval you just made, unused and unchanged, is that authority
-  itself, so Activity shows one **Approved** decision for Approve then Apply.
+- Each desktop Apply ties a new execution snapshot to an approved decision. If an earlier
+  Apply used that decision or the values changed, BeatNeat records a fresh decision first.
+  Earlier recovery records stay visible. If the approval is unused and unchanged, Activity
+  shows one **Approved** decision for Approve then Apply.
+- **Removed** on the proposed side means Apply will remove the date, genre, track number
+  and total, or disc number and total. Approving another field leaves the removal in place.
+  To keep a value, select **Keep** for that field and approve the proposal again.
+  Cancelling Apply leaves the approval in place and the file unchanged.
 - Apply and artwork embedding verify that the audio is genuinely MPEG Layer III before and after
   staging. A playable AAC/ADTS or other stream that merely has an `.mp3` filename is refused without
   promotion. Rename-only operations stay available because they do not rewrite media bytes. Use the
@@ -859,11 +923,18 @@ the last one, the nearest preceding row is selected.
 
 **Confirmation and the write lane.**
 
-- **Settings > Backups and recovery > Writes > Apply confirmation** (apply approved changes immediately, with no confirmation window) is opt-in and
-  off by default. When it is on, Apply, Approve and apply now and filename-only Rename authorize the exact
-  selected scope without pop-ups. Source revalidation, verified backup, collision refusal, Activity
-  and Undo stay enforced, and remote MCP, API and CLI calls still require exact confirmation
-  identifiers. A plan carrying work and movement values always shows its confirmation.
+- **Settings > Backups and recovery > Writes > Apply confirmation** defaults to asking.
+  With **Apply approved changes immediately (no confirmation window)** on, routine desktop
+  changes can go ahead without the usual question. BeatNeat still checks the source, backs
+  it up, refuses collisions and records the change in Activity. File Undo depends on the
+  backup. MCP, API and CLI writes still require exact confirmation identifiers. A plan with
+  work and movement values always shows its confirmation.
+  Apply also always asks before an explicit field removal, even for an older approval.
+  The question names the fields and shows how many files will keep a verified backup.
+- **Database history only** still keeps the original of every file with an explicit removal.
+  If Apply embeds a saved cover afterwards, it keeps that backup too. Undo restores the
+  cover first, then the tags. Other files follow your backup setting unless the batch needs
+  all its backups, for example for a shared playlist edit.
 - While one file write is active, another approved single-file Apply can be queued. The write lane
   is deliberately serial, because parallel promotion on an SMB library would increase contention and
   complicate rollback ordering, but preflight and provider work stay parallel and Review stays
@@ -885,11 +956,12 @@ the last one, the nearest preceding row is selected.
   On startup, the desktop or automation server holding write access retries the saved picture.
   If the track changed in the meantime, Review asks you to check it again.
 
-**Backup strategy** (Settings > Backups and recovery > Backups and Undo) defaults to **Full file backup**. **Database history only**
-still stages and verifies a physical recovery copy, then deletes it once both the media commit and
-the inventory projection succeed. Activity keeps the transaction hashes and the before/after
-metadata, but file Undo is unavailable for that operation. The desktop, CLI, API and MCP use the
-same setting, and each execution result reports whether its backup was kept.
+**Backup strategy** under **Settings > Backups and recovery > Backups and Undo** defaults
+to **Full file backup**. With **Database history only**, BeatNeat still makes and checks a
+recovery copy. Normally it releases that copy after the write and the library update both
+succeed. Activity keeps the record but cannot undo that file change. When a backup is
+required, for example to undo an explicit field removal, BeatNeat keeps it. These rules
+also apply to the CLI, API and MCP.
 
 **Resuming an earlier Apply.**
 
@@ -918,13 +990,14 @@ classical tags.
 ## Applying many files at once
 
 The apply bar, and **More > Apply the selected changes…** with several approved rows selected, use
-Bulk Apply: it prepares exact source identities off the interface thread, shows one complete
-confirmation, binds a new execution authorization to every immutable approval and writes 2-256
-files one after another. A file that changed on disk since it was approved, or whose approval is no
-longer current, is left out and named first in the confirmation; it stays in Review.
+Bulk Apply. It checks the source files in the background, normally asks once, and writes
+2 to 256 files one after another. It binds each write to its own approval.
+The confirmation lists songs left out because their approval is no
+longer current or BeatNeat could not verify a changed recording. You can apply the other songs
+together if at least two remain. If only one remains, apply it on its own.
 
 - **When one file can't be finished, the batch stops there and keeps what it wrote** (0.8.65).
-  - The files already written stay written. Each has its own Undo in Activity.
+  - The files already written stay written. Activity offers Undo for files whose backups were kept.
   - When the automation server ran it, the cover listed for a written file may not be written
     yet. It waits, and **Write them now…** in Activity writes it. The message names the file.
   - Only the file that could not be finished is set aside. The message names it and says why.
@@ -940,8 +1013,10 @@ longer current, is left out and named first in the confirmation; it stays in Rev
 - Selecting several rows suppresses the single-track automatic artwork discovery. If such a
   read-only search was already running, Bulk Apply stops it and starts automatically once its worker
   exits, so the shared task slot cannot make the command appear inert.
-- **Undo the last bulk apply** restores every file of a completed batch in reverse commit order.
-  For a stopped batch that kept files, open its Activity row and choose **Undo all it wrote…**
+- **Undo the last bulk apply** restores every file of a completed batch in reverse commit order
+  when all its verified backups remain. If only some originals were kept, use Undo for those
+  individual changes in Activity.
+  For a stopped batch that kept files, open its Activity row and choose **Undo everything this batch wrote…**
   to restore those files, newest first. If a file has changed since the batch, Activity lists why it
   was left out and continues putting back the other files.
 
@@ -954,7 +1029,7 @@ while the window is read-only, and the same Apply through the HTTP API, MCP and 
 
 | Choice | What Apply does |
 |---|---|
-| **Repair it first, then apply** (default) | When the app's repairs can fix every problem the audit found, the preview lists each repair as its own step before the tag changes, and one confirmation covers both. Apply repairs the file, audits it again, then writes the tags only when the audit passes. |
+| **Repair it first, then apply · Recommended** (default) | When the app's repairs can fix every problem the audit found, the preview lists each repair as its own step before the tag changes, and one confirmation covers both. Apply repairs the file, audits it again, then writes the tags only when the audit passes. |
 | **Skip it** | Leaves every damaged file out and says why. The other files are written as usual. |
 
 What each repair fixes:
@@ -982,14 +1057,16 @@ Layer II under .mp3** decides what Apply does with such a file:
 
 | Choice | What Apply does |
 |---|---|
-| **Leave it out and name the conversion** (default) | Leaves the file out and says why. Convert it yourself with the MPEG Layer II conversion (`library.mp2_in_mp3.preview`, then `.execute`), then apply it again. |
+| **Leave it out and name the conversion · Recommended** (default) | Leaves the file out and says why. Convert it yourself with the MPEG Layer II conversion (`library.mp2_in_mp3.preview`, then `.execute`), then apply it again. |
 | **Convert it first, then apply** | The preview shows a **Convert first (lossy)** row before the tag changes, for example *MPEG Layer II 160 kbps to MP3 320 kbps CBR*. After you confirm, the file is converted (the tags and cover copied, the original kept in managed recovery), audited again, and its tags are written. |
 
 - Convert it first converts only while **MPEG Layer II under .mp3** is set to **Convert to a
-  real MP3**, ffmpeg has the MP3 encoder (libmp3lame) and a backup folder is set. Otherwise the
+  real MP3 · Recommended**, ffmpeg has the MP3 encoder (libmp3lame) and a backup folder is set. Otherwise the
   file is left out with the reason.
 - The conversion is a lossy re-encode, so it is never the default.
-- Undo in Activity can undo the tag change alone, or the change and its conversion together.
+- With **Full file backup** (the default), you can undo the tag change alone or the change
+  and its conversion together. If you cannot undo the later tag change, it also blocks Undo
+  of the conversion.
 - Apply never renames the file to .mp2: a conversion that fails leaves the file as it was.
 
 **One track.**
@@ -1025,12 +1102,11 @@ are written, with progress, **Pause**, **Continue** and **Cancel**.
 - Album mode needs every track, so one refused repair stops the album with every repair put back.
   A track Apply would skip is shown in Album mode for individual Review.
 
-**Undo.** Activity lists the tag change and each repair as their own rows, each with its own Undo.
-
-- The tag change's **Undo** restores the tags and keeps the repair.
-- **Undo the change and its repair…**, in the tag change's details, undoes the tags first and then
-  each repair, newest first, so the file is exactly as it was before Apply.
-- A repair's own Undo works once no later change sits on the file: undo the tag change first.
+**Undo.** Activity lists the tag change and each repair separately. With **Full file backup**
+(the default), you can undo just the tags or choose **Undo the change and its repair…**
+to undo the tags first, then each repair, newest first. A repair keeps what it needs for
+Undo with either backup strategy. A later change to the same song that you cannot undo
+also blocks Undo of the repair.
 
 Full Auto keeps its own choices, **Truncated final MP3 frame** and **Wrong duration header**, and
 never runs the FLAC repair. Approve All and approvals of several rows still leave damaged sources
@@ -1070,19 +1146,20 @@ restriction on reuse remain available for discovery only.
 ## Embedding artwork
 
 Apply and Approve and apply now embed the selected cover only while **Settings > Covers and art > Writing covers > Embedding**
-(**Embed approved edition-correct artwork**, `embed_artwork`) is on; it is off by default. With it
-off they write the tags only, the confirmation lists the cover as not embedded, and the approval
-still records your cover choice.
+(**Embed approved edition-correct artwork**, `embed_artwork`) is on. It is off by default.
+With it off, Apply writes only the tags and the approval keeps your cover choice.
+If a confirmation opens, it lists the cover as not embedded.
 
 **Embed the selected artwork** fetches and validates the original image when needed; viewing the preview
 first is not required.
 
-- It asks once for confirmation when **Confirm before replacing embedded artwork** is on (off by
-  default).
-- It verifies a backup and a staged copy before replacing the file. With **Full file backup**,
-  **Undo** is available even after a restart. With **Database history only**, the old picture
-  is not kept and the write cannot be undone. The confirmation shows which applies. Changing
-  the setting later leaves that choice in place.
+- It asks before writing if **Confirm before replacing embedded artwork** is on (off by
+  default). It always asks when it also creates companion image files.
+- It verifies a backup and a staged copy before replacing the file. With **Full file backup**
+  (the default), Activity offers Undo even after a restart. With **Database history only**,
+  a standalone cover change normally releases the backup, so you cannot undo it. A write
+  with companion images keeps the backup. Changing the setting later leaves the confirmed
+  choice in place.
 - Source inspection runs in the background, so slow local or SMB files do not freeze the window.
 - While idle, the button stays available as a safe preflight action and names the exact missing
   approval, candidate, embedding opt-in or backup-directory prerequisite when it is blocked.
@@ -1102,9 +1179,10 @@ first is not required.
 - When approved artwork is embedded, it also finds the accessible inventory tracks with the same
   normalized Album and album artist, through their current tags or their current Review proposals.
   When the selected proposal keeps the current album, the source's current album identity supplies
-  the match. After the primary track commits, a separate confirmation names the selected source
-  file, the immutable Review-candidate artist and album, and the file count. Choose **Yes** to apply
-  the exact image bytes to that cohort, or **No** to keep the write to the selected source only.
+  the match. A separate question names the source file, artist, album and file count.
+  For direct embedding and a queued Apply, it can appear before writing. For an ordinary
+  Apply, it comes after the tag change. Choose **Yes** to share that picture or **No** to
+  limit the write to the selected song.
 - Every included file gets its own verified backup and Activity entry. **Undo** is available
   for files whose backups were kept.
 - If metadata Apply renamed the selected source first, the artwork cohort is rebound to that
@@ -1175,7 +1253,7 @@ to LRCLIB. The result needs to match those tags and be within two seconds of the
 Read the proposed lyrics and check the source in the dialog. **Write lyrics** confirms the
 addition of plain lyrics to an empty tag on MP3, MP2, FLAC, Ogg Vorbis or M4A/MP4 audio.
 Each write keeps the audio and other tags and creates a verified backup. **Undo lyrics write**
-in the dialog or **Undo** in History restores the original file.
+in the dialog or **Undo** in Activity restores the original file.
 
 Enable **Synced lyrics file** to also write an `.lrc` beside the track when LRCLIB provides
 timed lyrics. Review shows the text and exact path. An existing file blocks the paired write,
@@ -1206,7 +1284,7 @@ the checked originals and removes the synced lyrics files created by that batch.
 
 ## Renaming files and the naming patterns
 
-**Settings > Tags and names** offers six safe declarative patterns, a custom template, or **Keep current
+**Settings > Tags and names** offers nine ready-made patterns, a custom template, or **Keep current
 path and filename (tags/artwork only)**:
 
 | Pattern | Kind |
@@ -1217,6 +1295,9 @@ path and filename (tags/artwork only)**:
 | `Artist/Album/Disc-Track - Title` | Reorganizes from the library root |
 | `Album Artist/Album/Title` | Reorganizes from the library root |
 | `Disc-Track - Artist - Title` | Renames in the current folder |
+| `Album Artist/Album (Year)/Disc-Track - Title` | Reorganizes from the library root |
+| `Album Artist/Year - Album/Disc-Track - Title` | Reorganizes from the library root |
+| `First letter/Album Artist/Album (Year)/Disc-Track - Title` | Reorganizes from the library root |
 
 - **Standardized mode.** Apply recalculates the destination from the approved Title, Artist, Album
   and the saved naming convention. A changed song title therefore updates the file name in the same
@@ -1225,14 +1306,11 @@ path and filename (tags/artwork only)**:
 - **Filename-only patterns** (`Title - Artist`, `Artist - Title` and `Disc-Track - Artist - Title`)
   rename each file inside its current folder and never move it to the library root. Patterns with
   folder separators reorganize from the saved library root into the displayed artist/album grouping.
-  The live sanitized example labels the choice **Keep current folder** or **Reorganize from library
-  root** before you save.
+  The live example says **Keep current folder** or **Reorganize from library root** before you save,
+  and shows a song without a year when the pattern holds one.
 - **Custom template** follows the same rule: no folder separator renames in place; one or more
-  folder components reorganize from the library root. It keeps an existing custom template while you
-  compare presets and accepts only the closed fields `album_artist`, `album`, `artist`,
-  `disc_track` and `title`. Traversal, absolute paths, arbitrary attribute access, conversions,
-  format specifications, unsupported fields, unsafe Windows components and a template that does not
-  produce an `.mp3` file name are rejected before saving.
+  folders reorganize from the library root. It keeps your own pattern while you compare the
+  ready-made ones. See [Your own pattern](#your-own-pattern).
 - **Keep current path and filename** suits tag- and artwork-only transactions.
 - On Linux and macOS, **Keep current path** refuses a literal backslash in a file or folder name
   below the library root. Choose a different path in Preview, or rename the file or folder first.
@@ -1243,13 +1321,175 @@ path and filename (tags/artwork only)**:
 - **Single-disc numbering.** **Include disc number for single-disc albums**
   (`include_disc_when_single`) is on by default and produces `01-03`. Turn it off to render `03`
   for a known single-disc release. Multi-disc releases keep the disc prefix either way.
-- Review shows the exact target before it asks for Apply and, for a move, asks separately for
-  source-removal authorization.
+- By default, the Apply question shows the new path. Accepting the move also lets BeatNeat
+  remove the old file after verification. With **Apply approved changes immediately (no
+  confirmation window)** on, routine desktop Apply and Rename can move files without a
+  question. BeatNeat still asks when other files move with them, a playlist changes or
+  you need to make a choice.
+
+### Your own pattern
+
+Choose **Custom template**, or press a button under **Parts of a pattern**. The button starts from the
+pattern you see and adds the part at the cursor.
+
+| Part | What it gives |
+|---|---|
+| `{album_artist}` | The artist the whole album belongs to |
+| `{album}` | The album's title |
+| `{year}` | The year the album came out, the same for all its songs |
+| `{artist}` | The artist of this song |
+| `{title}` | The song's title |
+| `{disc_track}` | Disc and track number together, such as `01-03` |
+| `{track}` | The track number alone; in the file name only |
+| `{disc}` | The disc number alone; in the file name only |
+| `{genre}` | The genre, when all songs of the album have the same one |
+| `{first_letter}` | The first letter of the album artist, without "The"; numbers and signs give `0-9`. A folder has one only when all songs of the album give the same |
+
+- **Text between `<` and `>` is left out when a part in it has no value.** `{album}< ({year})>` gives
+  `Coastlines (1987)`, and `Coastlines` when the album has no year. `{year}`, `{genre}`, `{track}`
+  and `{disc}` can be missing, so they must stand between the two signs.
+- **A pattern starts in the Library folder** and ends in `.mp3`, which stands for each file's own
+  extension. A pattern that does not work can't be saved; the message says what to change.
+
+### One album, one folder
+
+With a pattern that holds the year, the genre or the first letter, all songs of an album get the same
+one, so they share a folder. Songs that would share a folder without these three parts share one with
+them, and other songs do not join them.
+
+- **The year** is the one research found for the album. Without one it is the year at least three
+  quarters of its dated songs carry; one or two dated songs must agree. When they differ, the preview of
+  Rename and of Apply says so: "11 of 12 songs say 1973." Otherwise the album gets no year, as on many
+  compilations. No tag changes.
+- **The genre** is the one research found, or the one all its songs carry.
+- **The first letter** of a folder is the one all album artists of the album share. In a file name each
+  song has the letter of its own album artist.
+- **Songs you apply later** join the folder their album already has, even when their year differs.
+- **Songs without an album** get no year and no genre in their folder. Their artist gives the first
+  letter.
+- **A folder counts as the album's** when your pattern gives the album that very name, with a year, the
+  genre and the letter or without them. With `{album_artist}/{album}< ({year})>`,
+  `The Alders/Coastlines (1969)` and `The Alders/Coastlines` both count. `Coastlines 1969`,
+  `1969 - Coastlines` and `Incoming/Coastlines` don't, so an Apply files their songs by your pattern.
+- **Several folders with one title** become one when you rename the whole album. They stay apart only
+  when two of them have songs that agree on a year of their own, such as `Pier (1969)` and
+  `Pier (2003)`. Then a third folder whose songs agree on no year stays too, as `Pier`. The preview says
+  so.
+- **Two albums whose names look alike** don't get one folder through a year. When songs of an album
+  titled "Coastlines (1969)" are approved, applied or in that folder, the album "Coastlines" of 1969 gets
+  the folder `Coastlines`, and the preview says why. A folder the album is in already stays its own,
+  unless more songs of the other album come into it. When a Rename makes the other album leave the
+  folder with that name, rename the first one again to give it the year.
+- **A pattern without the album in its folders,** such as `<{year}/>{artist}/{title}.mp3`, files each
+  album by its own year, so one artist has songs in several year folders. All songs of one album get the
+  same year, also those by a guest in another artist's folder.
+
+**An album keeps a folder your pattern gives.** An Apply leaves a song there, also when the album's year
+changes later, and also when the folder has no year yet. To give the whole album its year:
+
+1. Choose a pattern with the year in **Settings > Tags and names** and save.
+2. In the Library, select all songs of the album.
+3. Right-click and choose **Rename N files…** or **Rename the file…** for a single song.
+4. If the preview opens, check the new folder and confirm. **Undo** in Activity brings the
+   old folder back. With automatic Plex sync and scans of the previous folder enabled,
+   Plex reads both folders again.
+
+The album keeps its folder, and the preview says why, when:
+
+- a song of the album is not selected or can't move;
+- its folder holds a file that isn't in the Library yet (scan it first) or a song of another album
+  that is not selected;
+- it has more than 256 songs, the most one Rename takes;
+- its new folder already has a cover of the same name, or two of its folders have one.
+
+A Rename goes by the tags the songs have now. When you approved another year, apply it first: until then
+it does not count.
+
+**When you choose another pattern,** nothing moves by itself. The next Apply files its song by the new
+pattern, even when the other songs of the album are still in a folder of the old one. One Rename of the
+whole album, as above, brings all its songs over in one go.
+
+Disc folders such as `CD1` stay. A pattern without any of the new parts, such as the default one, names
+each song by itself, as before: none of these rules apply, and songs in a disc folder go into the
+album's folder.
+
+### Scans, logs and playlists
+
+When all songs of an album get one new folder, the files that came with the album move along: scans, logs,
+cue sheets, booklets and playlists. The empty old folder then goes. Rename, Apply, Bulk Apply and Full
+Auto all do this, but only when the old folder is clearly the album's own:
+
+1. Every song in it and below it belongs to this album and goes to the same new folder.
+2. Its name is the title the album has after the change. The artist, `CD 1`, and an edition, a format,
+   `EP` or `Single` in brackets may stand beside it.
+3. A year beside it, as in `1969 - Pier` or `1969. Pier`, has to be the year of the songs.
+4. The artist is in its name too, or the folder above has the artist's name.
+5. It isn't the folder of the artist, and most songs that left it before went to the same new folder.
+
+Folders with everyday names, such as `Documents`, `Wedding` or `Summer`, keep their files, also below the
+artist. In a Rename you can tick them.
+
+**Example.** `Alma - Pier (1969) [FLAC]` gives its files along. `Wedding 2018` keeps its photos and
+letters, also when the only two songs in it are from one album.
+
+**Only files that come with an album move:**
+
+- cue sheets, logs, text files, NFO files, checksums, playlists, PDFs and pictures;
+- in the album's folder, in folders such as `CD1`, and in folders with a usual name such as `Scans`,
+  `Artwork`, `Covers`, `Booklet`, `Images`, `Info` and `Logs`.
+
+Every other file and folder stays, and then the old folder stays too. A cue sheet, playlist or checksum
+file that names a file that stays, stays with it. So does one that leads to a file outside the folder.
+Only `.m3u` and `.m3u8` playlists go along then, with a new way to that file.
+
+**You decide:**
+
+- **Turn it off** with **Settings > Tags and names > File and folder names > Move an album's other files**
+  (`move_folder_rest`, on by default). The files then stay, and the preview of a Rename names them.
+- **Choose otherwise for one Rename:** the confirmation has the choice **Move the other files in the folder
+  along**. Change it and press **Preview again** to see the new list. Nothing is written before you confirm
+  that one.
+- **A doubtful folder** has its own choice in the confirmation of a Rename. It names the folder, says why,
+  and is off. When you tick it, the same kinds of files move. Apply, Bulk Apply and Full Auto always leave
+  the files of such a folder where they are.
+
+**What you see:**
+
+- **The preview lists the files,** with their number and size. Open **All other files that move along or
+  stay** for every name. When something in the folder changes after it, the songs move and the other files
+  stay. Activity says so.
+- **Apply song by song:** the files follow the album's last song.
+- **Undo** brings the folder and the files back. If BeatNeat stopped in the middle, its next start finishes
+  the move. Home tells you when a file had to stay.
+
+**A file also stays in the old folder, and is named,** when:
+
+- the new folder has a file with that name; no file is ever replaced;
+- another program has it open;
+- its new path would be too long;
+- it is a link to another place;
+- BeatNeat was interrupted while it changed that file, and hasn't finished this yet;
+- it is a playlist BeatNeat can't read or change;
+- the folder has more than 1,000 other files;
+- the drive gives files no lasting number, and BeatNeat would have to read more than 500 MB.
+
+A library folder, an Intake folder and every folder inside an Intake folder always keep their other files.
+
+**Playlists in the folder** get entries that fit the new place, when **Update playlist files when BeatNeat
+moves or removes files** is on. When it is off, one that leads to a file outside the folder stays. **A
+read-only playlist that names the album's songs stops the whole Rename**, and nothing changes: remove its
+write protection first. **A cue sheet or a log is never changed.** When a cue sheet names songs that
+get new file names, the preview says so: programs that read it won't find these songs.
+
+Songs that wait for Navidrome to read their tags move later, and the other files then stay.
+
+### Long names and taken names
 
 **Long values.** A value too long for a Windows path, such as a 90-word album title, never blocks a
 write. Fields the pattern does not use are ignored, and a used field is shortened at a word break in
-the folder or file name only; the tag keeps the full text. Paths stay within 240 characters below
-the library root and file names within **Longest file name** (`filename_max_characters`, 180
+the folder or file name only; the tag keeps the full text. `{year}`, `{genre}` and `{first_letter}`
+never cost an album a part of its name: when they do not fit beside it, its folder does without them.
+Paths stay within 240 characters below the library root and file names within **Longest file name** (`filename_max_characters`, 180
 characters) and **Longest file name (bytes)** (`filename_max_utf8_bytes`, 255 bytes). A locked or
 **Keep current** file name is never shortened, unless its path is too long to keep (below).
 
@@ -1264,11 +1504,11 @@ tools):
   standard name (your naming pattern, in its current folder for a file-name pattern), shortened at
   a word break until the path fits; its folders change only when the name alone cannot fit, and a
   name another file holds gets "(2)". The preview says **Renamed to fit: old name → new name** and
-  counts them. The rename has the write's backup and **Undo**, the Plex playlist carry and a Plex
-  synchronization of the new path. Plex lists the renamed file as a new item: its playlist entries
-  follow it, and its Plex stars, play count, collections and labels are given to the new item once
-  Plex indexes it ([Ratings and plays when files move](plex.md#ratings-and-plays-when-files-move); the
-  file's own rating tag stays in the file).
+  counts them. The rename shares the write's backup. Undo is available when the backup
+  is kept. With automatic sync, Plex indexes the new path. If you enable the corresponding
+  carry options, playlist entries, ratings, play counts, collections and labels can follow
+  the track. See [Ratings and plays when files move](plex.md#ratings-and-plays-when-files-move).
+  The rating tag in the file stays unchanged.
   Example: `05 Lonnie Donegan & His Skiffle Group & Lonnie Donegan - Does Your Chewing Gum Lose Its
   Flavour (on the Bedpost Overnight).mp3` (242 characters with its folders) becomes `Lonnie Donegan
   & His Skiffle Group - Does Your Chewing Gum Lose Its Flavour (On The Bedpost Overnight).mp3`.
@@ -1278,38 +1518,29 @@ tools):
   Plex user data are bound to that copy): such a group is left out with the advice to shorten the
   name first.
 - **Home > Library quality** lists **Paths too long to write** with their count under Needs you
-  when there are such files; **Shorten names** previews the rename of exactly those files (the same Rename confirmation), also
-  under **Keep current path**. `beatneat automation call library.paths.check` lists them, and
+  when there are such files. **Shorten names** handles up to 256 at a time, even under
+  **Keep current path**. `beatneat automation call library.paths.check` lists them, and
   `library.rename.preview` with `over_long_only` previews the same rename.
 - A kept name that is safe is never refused only because the naming pattern would spell it
   differently: `09 F__k That.mp3` keeps its two underscores. A name Windows cannot hold (a
   forbidden character, a reserved name such as `CON`, a trailing dot or space) is left out with
   its reason.
 
-**Rename without changing tags.** File name changes are pipeline stage 5. After you save a
-standardized naming convention:
+**Rename without changing tags.** Save a naming pattern other than **Keep current path**
+and choose a backup folder. Rename needs no approval and changes no tags or audio.
 
-1. Open pipeline stage 5 **Apply**, check 1-256 proposal rows and choose **Rename**.
-2. If the files have no proposal rows, check them in Library and use the same Apply-stage control
-   with no Apply rows selected.
+1. In Review, select up to 256 rows and choose **More > Rename only…**. Or select the files
+   in Library, right-click and choose **Rename the file…** or **Rename N files…**. The Library
+   command works even when the files have no proposals.
+2. By default, check the old and new paths and confirm. The window lists up to 24 changes
+   and counts the rest. With immediate Apply on, a routine desktop rename can run without
+   that question. The server, companion files, playlist edits or choices about earlier
+   changes can still require it.
 
-- The selected Apply rows are the exact scope and take precedence over any hidden Library
-  selection; with no Apply row selected, the selected Library rows are renamed, so inventory
-  tracks without a proposal can be renamed too.
-- **Rename** is enabled when **Standardize paths** and a Safety backup directory are saved. It
-  needs no approval and changes no tag value.
-- It previews every old and new path before the confirmation, then changes file names and folders
-  only: the audio bytes, tags, fingerprints, identification evidence and integrity results stay
-  unchanged.
-- An occupied or duplicate destination is skipped safely without blocking the other tracks of the
-  selection, and is never overwritten. Tracks that already match the saved format count as *no
-  change needed* and are left out of the write plan. The confirmation states the changed, already
-  matching and conflict-skipped counts, and such a selection shows a foreground **Filename
-  unchanged** explanation as well as the status detail; it is not treated as a failure.
-- Preparation, no-change, cancellation, failure and completion feedback appears beside the Apply
-  controls and in the global status.
+- BeatNeat skips a destination that is taken or claimed twice. Files that already match the
+  format need no change. If nothing can move, **Filename unchanged** explains why.
 - The rename is recorded under **Activity > All journal entries > Filename transactions**, where **Undo latest
-  rename...** restores every original path after revalidating the files and backups.
+  rename…** restores every original path after revalidating the files and backups.
 
 **Case-only renames.** When the standardized name differs from the current one only by letter case
 (for example `artist - title.mp3` to `Artist - Title.mp3`), the rename is applied after the tag
@@ -1354,11 +1585,11 @@ A library folder the search couldn't look in never holds the Apply:
   folder entries, the line says it stopped early and that playlists in the folders it didn't
   reach weren't checked.
 - With **Apply changes immediately** on, such a folder alone doesn't open the confirmation.
-  Review's progress line and the Apply's History line say it instead.
+  Review's progress line and the Apply's Activity line say it instead.
 - If such a folder appears or goes away between the confirmation and the write (after a repair),
-  the write goes ahead and its History line says so.
+  the write goes ahead and its Activity line says so.
 - If a playlist the confirmation showed is in a folder that can't be searched any more by the
-  time of the write, that playlist is left unchanged. The rest is written, and the History line
+  time of the write, that playlist is left unchanged. The rest is written, and the Activity line
   names the playlist.
 
 Without the playlist index, playlist review walks every folder and stops after 2 million
@@ -1419,12 +1650,12 @@ rest. Preview says how old that check is ("Playlists last checked 2 h ago").
 - When the last check is older than 24 hours, or there has been none, the Apply checks every
   folder first.
 - While it does, Review's progress line offers **Skip** ("use the playlists known from 14:05") if
-  there is an earlier check. History's line of the Apply notes the Skip.
+  there is an earlier check. Activity's line of the Apply notes the Skip.
 - The background check has **Pause** and **Cancel** in the Library's job controls. It steps
   aside while an Apply or another job runs, and starts again later.
 - The background check takes each folder's change time from its parent folder's listing, which
   is about four times quicker on a network share. A change that a listing doesn't show yet is
-  found by a later check, at the latest by the weekly listing of every folder. An Apply always
+  found by a later check, at the latest by the full listing of every folder, weekly by default. An Apply always
   asks the moving songs' folders themselves.
 
 **Playlists to catch up.** A playlist added or changed in another folder after the last whole
@@ -1437,7 +1668,7 @@ as **Playlists to catch up**:
 - A playlist already on the list keeps every old place it still names when a later check finds
   another one.
 - **Preview…** shows every entry that would change. **Apply** there keeps a verified copy of each
-  playlist in the recovery folder, changes it, and records one line in History.
+  playlist in the recovery folder, changes it, and records one line in Activity.
 - Each playlist changes only the entries it is listed for. A line you chose to leave stays, even
   when another listed playlist names the same place. The preview shares one limit on how much
   it reads and how many playlists it changes.
@@ -1447,13 +1678,13 @@ as **Playlists to catch up**:
   runs, it stops before the next file and says so. Run it again from the window that writes now.
 - Preview and Apply follow Safe Mode and the other write safeguards. The playlists are read and
   written in the background.
-- **Undo** on that History line puts each playlist back from its copy. It refuses, and changes
+- **Undo** on that Activity line puts each playlist back from its copy. It refuses, and changes
   nothing, when a playlist was saved again after the catch-up (even with the same contents, and
   even while the Undo runs), or a copy is missing; it names each one.
 - A playlist you removed after **Undo** put it back stays removed: a later **Undo** refuses
   instead of making it again. The same goes for a playlist put back as it was after a failure.
 - On a share that gives a file another ID when it is renamed, the new playlist can't be
-  confirmed. It is still caught up, and History says that its **Undo** isn't available and where
+  confirmed. It is still caught up, and Activity says that its **Undo** isn't available and where
   its earlier copy is.
 - **Undo** finds the catch-up's copies where they were kept, even after you change the recovery
   folder in Settings.
@@ -1461,13 +1692,13 @@ as **Playlists to catch up**:
   **Undo** for the playlists whose change it recorded. A playlist it had just taken away to
   replace is put back too.
 - When a catch-up stopped while replacing a playlist (a crash, a power loss, or another window
-  taking over), History says that playlist is missing and offers **Undo**. **Undo** of that
+  taking over), Activity says that playlist is missing and offers **Undo**. **Undo** of that
   catch-up puts it back, and the other playlists the catch-up changed, never over a file that is
   there. The next catch-up names it too.
 - A playlist changed just before the catch-up stopped, before the change was recorded, offers no
   **Undo**. Its earlier copy stays in the recovery folder.
 - An **Undo** that stopped part-way continues where it stopped when you click **Undo** again.
-  History keeps **Undo** on the line until it is finished, also when only its last step is
+  Activity keeps **Undo** on the line until it is finished, also when only its last step is
   left.
 - Files a catch-up or **Undo** had prepared and not used are removed, by the next catch-up at
   the latest. Only the very file it made is removed. Another file with that name, even with the
@@ -1500,8 +1731,7 @@ Every write first copies the file beside itself under a hidden working name, the
 Working names stay within the file system's limits; a NAS refuses a name longer than 255 bytes,
 and a name full of characters such as ’ or ⁄ counts three bytes for each.
 
-- A file that would still need a path the file system cannot create is listed under **Not
-  written** in the preview, with the reason, before anything is written.
+- The preview shows which files cannot be written and why.
 - **Settings > Tags and names > File and folder names > Longest file name** (180 characters) and **Longest file name (bytes)**
   (255) limit the names the template renders. **Full path limit** (Automatic) also keeps every
   path within 259 characters when Windows long paths are off, or always with *Windows
@@ -1514,9 +1744,11 @@ and a name full of characters such as ’ or ⁄ counts three bytes for each.
 
 ## Tag history and writes that would lose data
 
-- **Settings > Backups and recovery > Backups and Undo > Tag history** (`journal_tag_before_state`, on by default) records the
-  original tags of every write in Activity, so tags a write should not have changed can be restored
-  later even when the backup is released (**Database history only**).
+- **Settings > Backups and recovery > Backups and Undo > Tag history** is on by default.
+  When BeatNeat can read the old tags, it keeps a compact record of them with the change.
+  Pictures and values longer than 2,048 characters have only a fingerprint. Entries that do
+  not fit the record's limit of 16,384 characters are left out. To undo the file change,
+  keep **Full file backup** (the default).
 - Every write refuses to change tag data it does not manage. If a write would lose a comment, a back
   cover, a second label or any other value, it stops, writes nothing and names the field. Cover
   writes keep back covers, booklets and artist photos.
@@ -1535,8 +1767,9 @@ and a name full of characters such as ’ or ⁄ counts three bytes for each.
 ## Credits and comment frames that earlier writes changed
 
 Two Library tools repair files that an earlier write changed in ways the current writes no longer
-do. Both audit read-only first, write only the repaired values with verified backups, and keep
-every other tag, the audio and the file name.
+do. Both check the files first, write only the repaired values with verified backups, and
+keep every other tag and the audio. If the path is too long, **Paths too long to write**
+decides whether to shorten the name or skip the file. See [Long names and taken names](#long-names-and-taken-names).
 
 **Library > More > Credits…** (or **Tools > Tags and names > Credits**) repairs credits an earlier
 write dropped or joined: engineer, mix and arranger credits beside a producer; several producers or
@@ -1555,7 +1788,7 @@ iTunes' sound-check value) joined with "/". It opens in the [five steps of Tools
    once (the audit itself reads every written file). Each file names its evidence (the write's
    recorded tags, a kept backup, or a byte-identical copy of the original elsewhere in the
    library), what would be written back, and, under **Not repaired**, what cannot be (for example
-   a value no tag encoding can store exactly). The **Selected row** tab shows the selected file in
+   a value no tag encoding can store exactly). The pane beside the table shows the selected file in
    full: each planned change with its value before and after, and, under each loss that is not
    repaired, what it means and what you can do.
 2. Check the files to repair and **Preview** (up to 256 files a time). Only the lost credits are
@@ -1584,7 +1817,7 @@ way, so the tool tells them apart and removes only the copies BeatNeat made:
    and **Cancel** as for Credits; the folder box narrows the listed files at once). Each file with
    the frame shows its value, the ID3v1 comment, and the evidence of the file before BeatNeat
    wrote it (the write's recorded tags, a kept backup, or a byte-identical copy elsewhere in the
-   library); the **Selected row** tab shows it in full:
+   library); the pane beside the table shows it in full:
 
    | Verdict | Meaning |
    |---|---|
@@ -1612,11 +1845,12 @@ so every Apply, Bulk Apply and Full Auto write keeps them true to the album it w
 
 | The write | What happens to the release identifiers |
 |---|---|
-| Research chose a MusicBrainz release, or you approved values with a release candidate | The file gets that release's ids and loses the former release's barcode, catalog number and release track. |
-| The album changes without a MusicBrainz release (your own values, Apple, Deezer or Discogs) | The former release's ids are removed; the recording id stays. |
-| The album stays the same | The identifiers are left alone. |
+| Research chose a MusicBrainz release, or you approved values with a release candidate | A different release replaces the old release IDs and removes the former barcode, catalog number and release track. For the same release, missing IDs can be filled in. |
+| The album changes without a MusicBrainz release (your own values, Apple, Deezer or Discogs) | The former release's IDs are removed. |
+| The album stays the same without a new release choice | The release identifiers stay. |
 
-The Apply confirmation lists the identifiers it sets and removes.
+The recording ID is separate. When the Apply confirmation opens, it lists the identifiers
+the write sets and removes.
 
 **Library > More > Release IDs…** (or **Tools > Tags and names > Release IDs**) finds files whose
 identifiers still name a release they were moved from (for example a Various Artists compilation),
@@ -1626,18 +1860,17 @@ it starts with the selected track's folder in its folder box.
 1. Optionally type a folder (empty: every file BeatNeat wrote), choose what to show (*Files to
    repair* by default), and click **Audit** (read-only; Enter in the folder box audits too). A
    page of 200 written files is read; **Read more results** reads another batch. Each file is listed as
-   *Write the chosen release*, *Remove the former release* or *Unverified* (nothing tells which
+   *Write the chosen release*, *Remove the former release* or *Unverified former release* (nothing tells which
    album the file's release is); *another album uses this release* marks a file whose release
-   group differs from the one the write chose. The **Selected row** tab shows the selected file's
+   group differs from the one the write chose. The pane beside the table shows the selected file's
    current identifiers, those after the repair, and the evidence.
-2. Check the files to repair and **Preview**. Only the MusicBrainz identifiers are planned (with
-   verified backups; every other tag, the audio and the file name stay). Tick **Include unverified
-   files** to also remove the identifiers of unverified files: their rows can then be checked. Up
-   to 256 files per confirmation; a file that fails is left out and the rest are written.
-3. **Apply…** asks once and writes. The **Results** tab names each repaired file and the Plex
-   duplicate-album groups of the repaired files that can now be merged: albums Plex kept apart
-   because one file named another release group. Merge them in **Duplicate Albums** (see
-   [Plex](plex.md)).
+2. Check the files to repair and **Preview**. The repair changes only MusicBrainz identifiers,
+   with verified backups. The audio and other tags stay. A long path can cause a rename or
+   a skip under [Long names and taken names](#long-names-and-taken-names). To remove
+   unverified identifiers too, tick **Include unverified files** and check those rows.
+   Confirm up to 256 files at a time. A file that fails is left out and the rest are written.
+3. **Apply…** asks once and writes. **Results** counts the Plex duplicate-album groups
+   and how many can now be merged. Merge them in **Duplicate Albums** (see [Plex](plex.md)).
 4. **Undo…** restores the repaired files from their backups (with the *Full file backup*
    strategy).
 
@@ -1645,13 +1878,17 @@ See also [How BeatNeat works](../business-logic.md) and [Automation](../automati
 
 ## Damaged sources (manual review)
 
-A *damaged source* is a file whose integrity audit is **Fail** because of a finding other than a
-truncated final MP3 frame (which **Repair Frames** trims) and other than a finding that only says
-the file changed or was unavailable during the audit (scan and audit it again). Library's Integrity
-column reads **Damaged (manual review)** for it, and **Repairable (truncated final frame)** for a
-file Repair Frames can fix.
+BeatNeat marks a file **Damaged (manual review)** when the audio check finds damage
+to the file itself. An incomplete last MP3 frame or a wrong MP3 duration header alone
+counts as **Repairable (lossless repair)**. For the last frame, choose **Repair truncated
+frames…**. Undo works with either backup strategy because the repair keeps the few bytes
+it removed.
 
-Examples of damage:
+A check can also stop because a drive is unavailable, the file changed or the path leads
+through a link or does not point to an ordinary file. That alone does not mean the audio
+is damaged. Check the location, scan again and choose **Check audio integrity**.
+
+Examples of damage include the following.
 
 - an MP4/M4A whose media-data box is cut short (an incomplete download);
 - a FLAC, Ogg, APE or WMA copy that stops before the audio its header declares, or whose structure
@@ -1664,7 +1901,7 @@ What is not damage:
 
 - A bit rate that a header leaves empty is taken from the audio itself (an M4A downloaded as
   fragmented MP4, an MP3 whose VBR header has no byte count), so such a file is not damaged. If a
-  file is still listed as damaged for a missing bit rate, select it and choose **Audit Selected** to
+  file is still listed as damaged for a missing bit rate, select it and choose **Check audio integrity** to
   audit it again.
 - Attention notes (a low bit rate, an unusual sample rate, a very short file, a video track) never
   make a source damaged on their own; they are listed with the damage.
@@ -1715,7 +1952,7 @@ automation server, for example on a second screen.
 
 1. In Settings > Automation > Automation access, set **Review in a browser** to **View only**
    or **Allow Review decisions**, then restart the automation server.
-2. Choose **Review > Open Review in a browser** in BeatNeat, or run
+2. Choose **Review > More > Open Review in a browser…** in BeatNeat, or run
    `beatneat automation review-browser open`.
 3. Select **Open Review** on the page that opens, within a minute.
 
@@ -1748,7 +1985,9 @@ With **Allow Review decisions**:
 
 Turn on **Apply files from browser Review** in Settings while **Allow Review decisions** is
 selected. Open a new session from the BeatNeat desktop while the local automation server
-owns writing.
+owns writing. Apply in the browser works when BeatNeat keeps a backup of every selected
+file. **Full file backup** (the default) does that. With **Database history only**, the
+browser usually sends you to the BeatNeat window.
 
 1. Open **Approved**. Select 1 to 256 tracks and choose **Preview Apply**.
 2. Read the exact changes, including moves, companion images or lyrics, and playlist entries.
@@ -1780,7 +2019,7 @@ folder's name and the full path inside it, or the whole path when **Show full pa
 Lyrics and cover tools run from the desktop.
 
 The page also lists the automation server's jobs with their progress ("375 of 1,000 tracks
-done · 37%" and the time left). With **Control jobs from browser Review** on, it offers
+done · 37%" and the time left). With **Allow Review decisions** and **Control jobs from browser Review** on, it offers
 **Pause**, **Continue** and **Cancel** when the server's job supports them. Pause keeps progress.
 Cancel asks first. A job that needs new confirmation continues in the desktop.
 
@@ -1824,7 +2063,7 @@ Open **Format conversion** from Tools or Library.
 
 **Pilot for large conversions.** For **Beside the original** and **Replace the original**, you
 can preview the first 50 candidates when the batch has over 1,000. **Write a pilot first** sets
-the initial choice. Confirm the pilot, check its results, then select **Preview remaining tracks**
+the initial choice. Confirm the pilot, check its results, then select **Preview remaining N tracks**
 to review and confirm the recorded remainder. Rows the pilot couldn't convert stay in its result.
 Album scopes, cross-folder copies and the WAV and Shorten preset use one preview for the scope.
 
@@ -1851,10 +2090,11 @@ until you review their playlist entries in Format conversion.
 
 Set a managed recovery folder in **Settings > Backups and recovery** before starting.
 
-1. Select the two WAV files in **Library** and open **Format conversion**. Keep
-   **Selected tracks** and select **Next**. The count should show two tracks.
-2. Choose **FLAC** and keep the source sample rate and depth. Select **Next**, choose
-   **Beside the original**, then select **Preview**.
+1. Select both WAV files in **Library** and choose **Format conversion…**. BeatNeat counts
+   the selection and opens the format step. If you are still choosing the scope, keep
+   **Selected tracks** and choose **Audit**. Check that the count is two.
+2. Choose **FLAC** and keep the source sample rate and depth. Select **Choose location**,
+   then **Beside the original** and **Preview**.
 3. Check that each destination ends in `.flac` and shares its WAV file's folder.
    The preview should call for an exact decoded audio check.
 4. Choose **Convert files…** and confirm. The new FLAC copies sit alongside the WAVs.
@@ -1870,9 +2110,11 @@ Set a managed recovery folder in **Settings > Backups and recovery** before star
 
 Choose **WAV and SHN to FLAC preset** to use the established WAV and Shorten conversion policy.
 Its Settings options control whether the preset runs, whether originals go to recovery and which
-FLAC compression level it uses. Full Auto still uses the same preset policy. Process to Approval
-lists those sources as conversion pending. The Library can read integer PCM WAV files and their
-embedded tags. Use Format conversion to write a new WAV file.
+FLAC compression level it uses. With **WAV files in Full Auto and processing** set to
+**Convert to FLAC first** (the default), Full Auto uses the preset for WAV and SHN files,
+and Process to Approval lists them as awaiting conversion. With **Tag in place**, both
+can process WAV files directly. The Library reads integer PCM WAV files and their embedded
+tags. Use Format conversion to write a new WAV file.
 
 Check each row before converting. The preview names the tags and front cover it can copy and
 shows what stays in the original. If a WAV has two titles, for example, the ID3 title wins and

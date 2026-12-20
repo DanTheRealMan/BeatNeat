@@ -21,6 +21,8 @@ from typing import Any
 
 from PySide6.QtWidgets import QMessageBox, QWidget
 
+from beatneat.ui import review_messages as msg
+
 UNIT = "groups of copies"
 
 
@@ -34,7 +36,7 @@ def progress_words(status: Mapping[str, Any]) -> str:
     done = _int(status.get("groups_done"))
     total = _int(status.get("groups_total"))
     percent = status.get("percent")
-    words = f"{done:,} of {total:,} {UNIT} done"
+    words = msg.DUP_PAUSE_PROGRESS(done=done, total=total)
     return f"{words} · {percent} %" if isinstance(percent, int) else words
 
 
@@ -53,24 +55,15 @@ def paused_sentence(status: Mapping[str, Any]) -> str:
     if not status.get("exists"):
         return ""
     if status.get("running"):
-        return (
-            "A comparison is running in the automation server or another window: "
-            f"{progress_words(status)}."
-        )
+        return msg.DUP_PAUSE_RUNNING(progress=progress_words(status))
     if not status.get("can_continue"):
         reason = str(status.get("reason") or "")
-        return f"A paused comparison can't continue: {reason} Compare copies starts over."
+        return msg.DUP_PAUSE_UNAVAILABLE(reason=reason)
     at = _local_time(status.get("paused_at"))
     if status.get("paused"):
-        when = f" at {at}" if at else ""
-        return (
-            f"Comparison paused{when}: {progress_words(status)}. Continue picks up at the next "
-            "group, also after you close BeatNeat."
-        )
-    return (
-        f"A comparison was interrupted when BeatNeat or the automation server closed: "
-        f"{progress_words(status)}. Continue picks up there."
-    )
+        when = msg.DUP_PAUSE_AT(time=at) if at else ""
+        return msg.DUP_PAUSE_PAUSED(when=when, progress=progress_words(status))
+    return msg.DUP_PAUSE_STOPPED(progress=progress_words(status))
 
 
 def next_group_words(status: Mapping[str, Any]) -> str:
@@ -78,7 +71,7 @@ def next_group_words(status: Mapping[str, Any]) -> str:
 
     done = _int(status.get("groups_done"))
     total = _int(status.get("groups_total"))
-    return f"Continue from group {min(done + 1, total):,} of {total:,}"
+    return msg.DUP_PAUSE_NEXT(index=min(done + 1, total), total=total)
 
 
 def ask_paused_comparison(parent: QWidget | None, status: Mapping[str, Any]) -> str:
@@ -88,28 +81,26 @@ def ask_paused_comparison(parent: QWidget | None, status: Mapping[str, Any]) -> 
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Question)
     if not status.get("can_continue"):
-        box.setWindowTitle("The paused comparison can't continue")
-        box.setText(f"It paused at {progress_words(status)}. {status.get('reason') or ''}")
-        box.setInformativeText(
-            "Start over compares every group again. The groups listed now stay listed until "
-            "the new comparison replaces them."
+        box.setWindowTitle(msg.DUP_PAUSE_NO_RESUME())
+        box.setText(
+            msg.DUP_PAUSE_REASON(
+                progress=progress_words(status), reason=str(status.get("reason") or "")
+            )
         )
-        start = box.addButton("Start over", QMessageBox.ButtonRole.AcceptRole)
-        later = box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+        box.setInformativeText(msg.DUP_PAUSE_FROM_START())
+        start = box.addButton(msg.DUP_PAUSE_RESTART(), QMessageBox.ButtonRole.AcceptRole)
+        later = box.addButton(msg.DUP_PAUSE_LATER(), QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(later)
         box.setEscapeButton(later)
         box.exec()
         return "start_over" if box.clickedButton() is start else ""
-    box.setWindowTitle("Continue the paused comparison?")
-    paused = "paused" if status.get("paused") else "was interrupted"
-    box.setText(f"A comparison of the library's copies {paused} at {progress_words(status)}.")
-    box.setInformativeText(
-        "Continue picks up at the next group and keeps the groups compared so far. Start over "
-        "compares every group again."
-    )
+    box.setWindowTitle(msg.DUP_PAUSE_CONTINUE())
+    opening = msg.DUP_PAUSE_WHERE if status.get("paused") else msg.DUP_PAUSE_INTERRUPTED
+    box.setText(opening(progress=progress_words(status)))
+    box.setInformativeText(msg.DUP_PAUSE_EXPLAINED())
     resume = box.addButton(next_group_words(status), QMessageBox.ButtonRole.AcceptRole)
-    again = box.addButton("Start over…", QMessageBox.ButtonRole.DestructiveRole)
-    later = box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+    again = box.addButton(msg.DUP_PAUSE_AGAIN(), QMessageBox.ButtonRole.DestructiveRole)
+    later = box.addButton(msg.DUP_PAUSE_LATER(), QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(resume)
     box.setEscapeButton(later)
     box.exec()
@@ -124,17 +115,11 @@ def confirm_start_over(parent: QWidget | None, status: Mapping[str, Any]) -> boo
 
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Warning)
-    box.setWindowTitle("Start the comparison over?")
-    box.setText(
-        f"The paused comparison's progress ({progress_words(status)}) is discarded, and the "
-        "comparison begins at the first group."
-    )
-    box.setInformativeText(
-        "The groups listed now stay listed until the new comparison replaces them. No file is "
-        "changed."
-    )
-    start = box.addButton("Start over", QMessageBox.ButtonRole.DestructiveRole)
-    keep = box.addButton("Keep the paused comparison", QMessageBox.ButtonRole.RejectRole)
+    box.setWindowTitle(msg.DUP_PAUSE_ASK_RESTART())
+    box.setText(msg.DUP_PAUSE_DISCARD(progress=progress_words(status)))
+    box.setInformativeText(msg.DUP_PAUSE_STAYS())
+    start = box.addButton(msg.DUP_PAUSE_RESTART(), QMessageBox.ButtonRole.DestructiveRole)
+    keep = box.addButton(msg.DUP_PAUSE_KEEP_PAUSED(), QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(keep)
     box.setEscapeButton(keep)
     box.exec()
@@ -146,18 +131,12 @@ def confirm_cancel(parent: QWidget | None, status: Mapping[str, Any]) -> bool:
 
     box = QMessageBox(parent)
     box.setIcon(QMessageBox.Icon.Warning)
-    box.setWindowTitle("Cancel the comparison?")
+    box.setWindowTitle(msg.DUP_PAUSE_CANCEL())
     done = f" ({progress_words(status)})" if status.get("exists") else ""
-    box.setText(
-        f"Its progress{done} is discarded, and the next Compare starts at the first group. "
-        "Pause keeps it instead."
-    )
-    box.setInformativeText(
-        "The groups listed now stay listed until a new comparison replaces them. No file is "
-        "changed."
-    )
-    cancel = box.addButton("Cancel the comparison", QMessageBox.ButtonRole.DestructiveRole)
-    keep = box.addButton("Keep it", QMessageBox.ButtonRole.RejectRole)
+    box.setText(msg.DUP_PAUSE_DISCARD_CANCEL(done=done))
+    box.setInformativeText(msg.DUP_PAUSE_STAYS_CANCEL())
+    cancel = box.addButton(msg.DUP_PAUSE_STOP(), QMessageBox.ButtonRole.DestructiveRole)
+    keep = box.addButton(msg.DUP_PAUSE_KEEP(), QMessageBox.ButtonRole.RejectRole)
     box.setDefaultButton(keep)
     box.setEscapeButton(keep)
     box.exec()

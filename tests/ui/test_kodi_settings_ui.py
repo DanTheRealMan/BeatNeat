@@ -3,6 +3,7 @@ library (0.8.63)."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -335,3 +336,94 @@ def test_a_refused_clean_says_why() -> None:
     audit = tool.audit(service, lambda *_args: None, lambda: False, query={"action": "clean"})
     assert audit.rows == () and audit.headline == "Clean is refused"
     assert audit.read_note == "Kodi can't reach smb://nas/Music."
+
+
+def _clean_service() -> _Service:
+    return _Service(
+        {
+            "status": "ready",
+            "device": "Den",
+            "confirmation_id": "c" * 32,
+            "count": 12,
+            "more": 10,
+            "lines": [
+                {"songid": i, "file": f"gone-{i}.mp3", "history": {"rating": 6, "plays": i}}
+                for i in (7, 8)
+            ],
+        }
+    )
+
+
+def test_clean_requires_consent_for_the_full_device_count(qtbot: Any) -> None:
+    from beatneat.ui.tool_run import ToolRunPage
+
+    service = _clean_service()
+    specs: list[Any] = []
+
+    def confirm(_parent: Any, spec: Any) -> bool:
+        specs.append(spec)
+        return len(specs) == 2
+
+    page = ToolRunPage(lambda: service, confirm=confirm)
+    qtbot.addWidget(page)
+    page.open_tool(KodiLibraryTool(), last_audit=None)
+    for button in (page.audit_button, page.preview_button, page.apply_button):
+        assert button.isEnabled()
+        button.click()
+        qtbot.waitUntil(lambda: not page.busy)
+    assert service.runs == [] and len(specs) == 1
+    spec = specs[0]
+    assert spec.kind == "change" and spec.scope == "Den"
+    assert "12 songs" in spec.title
+    assert "ratings and plays" in spec.summary and "no Undo" in spec.summary
+    assert [item.track for item in spec.rows] == ["gone-7.mp3", "gone-8.mp3"]
+    assert "7 plays" in spec.rows[0].before
+    assert "nothing changed" in page.message_label.text()
+    page.apply_button.click()
+    qtbot.waitUntil(lambda: not page.busy)
+    assert len(specs) == 2 and specs[1] is spec
+    assert service.runs == [("media_servers.kodi.clean", {"confirmation_id": "c" * 32})]
+
+
+def test_clean_cannot_show_a_subset_or_be_switched_to_a_cover_refresh() -> None:
+    service = _clean_service()
+    tool = KodiLibraryTool()
+    rows = tool.audit(service, lambda *_a: None, lambda: False).rows
+    fresh = tool.audit(service, lambda *_a: None, lambda: False).rows
+    for subset in (
+        rows[:1],
+        rows[:1] * 2,
+        (),
+        (*rows, rows[0]),
+        (rows[1], replace(rows[0], key="9")),
+        (rows[1], replace(rows[0], selectable=False)),
+        (rows[1], fresh[0]),
+    ):
+        assert not tool.preview(service, subset).count
+    assert not tool.preview(service, rows, query={"action": "covers"}).count
+    service.result["count"] = 2
+    bad = tool.audit(service, lambda *_a: None, lambda: False)
+    assert not tool.preview(service, bad.rows).count
+    assert not service.runs
+
+
+def test_refreshing_cached_kodi_covers_stays_a_request_without_a_question(qtbot: Any) -> None:
+    from beatneat.ui.tool_run import ToolRunPage
+
+    service = _Service(
+        {
+            "confirmation_id": "a" * 32,
+            "lines": [{"device": "Den", "n": 1, "file": "cover.jpg", "textures": [1]}],
+        }
+    )
+    asked: list[Any] = []
+    page = ToolRunPage(lambda: service, confirm=lambda _, spec: bool(asked.append(spec)))
+    qtbot.addWidget(page)
+    page.open_tool(KodiLibraryTool(), last_audit=None)
+    page.set_filter_values({"action": "covers", "folder": "M:/Music/Clouds"})
+    for button in (page.audit_button, page.preview_button, page.apply_button):
+        assert button.isEnabled()
+        button.click()
+        qtbot.waitUntil(lambda: not page.busy)
+    assert not asked
+    assert service.runs == [("media_servers.kodi.covers.refresh", {"confirmation_id": "a" * 32})]

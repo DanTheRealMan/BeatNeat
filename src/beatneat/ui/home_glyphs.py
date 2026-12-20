@@ -15,6 +15,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPaintEvent, QPen
 from PySide6.QtWidgets import QLabel, QWidget
 
+from beatneat.ui.widget_paint import widget_painter
+
 # One part of a drawing, in the board's 16 x 16 units:
 # ("line", x1, y1, x2, y2, ...) an open polyline; ("poly", ...) a closed one;
 # ("circle", cx, cy, r) an outline; ("dot", cx, cy, r) filled; ("rect", x, y, w, h, radius);
@@ -250,11 +252,10 @@ class HomeGlyph(QLabel):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
-        painter = QPainter(self)
-        paint_home_glyph(
-            painter, self.shape, self.glyph_rect(), self.palette().color(self.foregroundRole())
-        )
-        painter.end()
+        with widget_painter(self) as painter:
+            paint_home_glyph(
+                painter, self.shape, self.glyph_rect(), self.palette().color(self.foregroundRole())
+            )
 
 
 __all__ = ["HOME_GLYPHS", "HOME_GLYPH_STROKE", "HomeGlyph", "paint_home_glyph"]

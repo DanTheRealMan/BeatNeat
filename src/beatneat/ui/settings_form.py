@@ -66,13 +66,14 @@ from beatneat.db.settings_repository import (
     plex_configuration_digest,
 )
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
-from beatneat.domain.naming import validate_naming_template
+from beatneat.domain.naming import NamingError, validate_naming_template
 from beatneat.logging import configure_logging, diagnostic_event
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.appearance import apply_window_appearance
 from beatneat.ui.charts import TABLE_ROW_HEIGHT_PROPERTY
 from beatneat.ui.curation_rule_0790_settings import PREFERRED_SPELLINGS_FIELD
 from beatneat.ui.motion import apply_reduced_motion
+from beatneat.ui.naming_errors import naming_error_text
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.recognition_settings import (
     confirm_recognition_settings,
@@ -125,6 +126,8 @@ def _settings_problems(exc: ValueError, *, field: str | None) -> list[tuple[str 
             message = str(error.get("msg", "")).removeprefix("Value error, ").strip()
             problems.append((name, message or "The value is invalid."))
         return problems
+    if field == "naming_template" and isinstance(exc, NamingError):
+        return [(field, naming_error_text(str(exc)))]
     return [(field, str(exc))]
 
 

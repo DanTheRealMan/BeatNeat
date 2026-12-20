@@ -20,6 +20,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
+from beatneat.messages import display_number
+from beatneat.ui import review_messages as words
 from beatneat.ui.genre_relations.models import Query, SankeyData, SankeyFlow, SankeyNode
 
 OTHER_FAMILIES: Final = "Other families"
@@ -43,6 +45,11 @@ class PlanNode:
     query: Query
     top_members: tuple[str, ...]
     folded: tuple[str, ...] = ()
+
+    @property
+    def caption(self) -> str:
+        """Only a generated group needs a localized name. The family key stays fixed."""
+        return words.GRELATIONS_OTHER() if self.other else self.family
 
     @property
     def other(self) -> bool:
@@ -401,7 +408,9 @@ def place_sankey(
     # Every label sits to the right of its bar, so the last decade keeps room for its labels.
     def label_px(key: str) -> float:
         node = plan.nodes[key]
-        return text_width(node.family) + text_width(" ") + text_width(f"{node.count:,}") + 16
+        return (
+            text_width(node.caption) + text_width(" ") + text_width(display_number(node.count)) + 16
+        )
 
     left = margin
     last_labels = max((label_px(key) for key in columns[-1]), default=0.0)
@@ -466,8 +475,8 @@ def place_sankey(
             node = plan.nodes[key]
             if box.height < line_height * 0.8:
                 continue
-            text = node.family
-            detail = f"{node.count:,}"
+            text = node.caption
+            detail = display_number(node.count)
             text_px = text_width(text) + text_width(" ") + text_width(detail)
             label_width = min(column_room, text_px + 10.0)
             label_height = line_height + 2.0

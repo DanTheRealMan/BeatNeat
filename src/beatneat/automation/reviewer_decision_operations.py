@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
@@ -61,6 +62,7 @@ from beatneat.db.reviewer_decision_repository import (
 )
 from beatneat.domain.field_policies import FieldPolicies
 from beatneat.domain.identification import carries_exact_values
+from beatneat.domain.pipeline import RECORDING_CHECK_REASONS
 from beatneat.domain.review_dates import keep_finer_date
 
 if TYPE_CHECKING:
@@ -139,6 +141,7 @@ class ReviewerDecisionOperations:
         cover: Mapping[str, Any] | None = None,
         evidence: Mapping[str, Any] | None = None,
         clear: Sequence[str] | None = None,
+        individual_review: bool = True,
     ) -> dict[str, Any]:
         """Record one decision for the track ``path`` names (current or former path).
 
@@ -216,10 +219,25 @@ class ReviewerDecisionOperations:
                 reference = self._cover_reference(document["cover"])
                 if reference is not None:
                     document["cover_reference"] = reference
+        materialized: dict[str, Any] | None = None
+        notice: dict[str, Any] = {}
         with self._sessions.begin() as session:
             inventory = session.get(InventoryRecordModel, resolved.inventory_record_id)
             if inventory is None:
                 raise AssertionError("the resolved inventory record is gone")
+            if (
+                individual_review
+                and kind in {"candidate", "values"}
+                and inventory.unresolved_reason in RECORDING_CHECK_REASONS
+            ):
+                # Bind this new standing decision to the file the person heard.
+                # Replaying an older decision never settles a recording check.
+                if Path(inventory.path) != current_path:
+                    raise ValueError("The song moved. Review it again.")
+                message = IdentificationReviewRepository(session).accept_recording(current_path)
+                if message is None:
+                    raise ValueError("The proposal changed. Review the song again.")
+                notice = {"recording_accepted": True, "message": message}
             decision, review_effect = _persist_decision(
                 session,
                 inventory,
@@ -229,12 +247,18 @@ class ReviewerDecisionOperations:
                 release_id=release,
                 recording_id=recording,
             )
-        materialized: dict[str, Any] | None = None
-        if kind in {"candidate", "values"}:
+            if notice:
+                # The observation, standing decision and approval must stand or fall together.
+                materialized = self.reconcile_track(resolved.inventory_record_id, _session=session)
+                if materialized["action"] != "approved":
+                    raise ValueError(materialized.get("message") or "Review the song again.")
+                materialized["approval"].update(notice)
+        if kind in {"candidate", "values"} and materialized is None:
             materialized = self.reconcile_track(resolved.inventory_record_id)
         view = self.decision_document(decision.id)
         return {
             "recorded": True,
+            **notice,
             "decision": view,
             "path": str(current_path),
             "requested_path": str(path),
@@ -676,10 +700,13 @@ class ReviewerDecisionOperations:
             "media_changed": False,
         }
 
-    def reconcile_track(self, inventory_record_id: int) -> dict[str, Any]:
+    def reconcile_track(
+        self, inventory_record_id: int, *, _session: Session | None = None
+    ) -> dict[str, Any]:
         """Evaluate one track's governing decision; record staleness; approve when it fits."""
 
-        with self._sessions.begin() as session:
+        transaction = self._sessions.begin() if _session is None else nullcontext(_session)
+        with transaction as session:
             inventory = session.get(InventoryRecordModel, inventory_record_id)
             if inventory is None:
                 return {"inventory_record_id": inventory_record_id, "action": "unknown_track"}
@@ -720,13 +747,18 @@ class ReviewerDecisionOperations:
         if action != "approve":
             return {**result, "action": action}
         try:
-            approval = self._materialize(intent, path, fit)
+            approval = self._materialize(intent, path, fit, session=_session)
         except ValueError as exc:
             return {**result, "action": "not_approved", "message": str(exc)}
         return {**result, "action": "approved", "approval": approval}
 
     def _materialize(
-        self, decision: ReviewerDecision, path: Path, fit: DecisionFit
+        self,
+        decision: ReviewerDecision,
+        path: Path,
+        fit: DecisionFit,
+        *,
+        session: Session | None = None,
     ) -> dict[str, Any]:
         """Make the decision the track's manual approval on its current research."""
 
@@ -748,17 +780,19 @@ class ReviewerDecisionOperations:
                 lock_publisher="publisher" in locks,
                 decision_origin="manual",
                 reviewer_decision_id=decision.id,
+                _session=session,
             )
         values = cast(Mapping[str, Any], decision.document.get("values") or {})
         release_candidate_id: str | None = None
         release_context: ManualReleaseContext | None = None
         if decision.release_id is not None:
-            with self._sessions() as session:
-                inventory = session.get(InventoryRecordModel, decision.inventory_record_id)
+            reader = self._sessions() if session is None else nullcontext(session)
+            with reader as current:
+                inventory = current.get(InventoryRecordModel, decision.inventory_record_id)
                 candidate = (
                     None
                     if inventory is None
-                    else ReviewerDecisionRepository(session).release_candidate(decision, inventory)
+                    else ReviewerDecisionRepository(current).release_candidate(decision, inventory)
                 )
                 release_candidate_id = None if candidate is None else candidate.id
             if release_candidate_id is None:
@@ -794,6 +828,7 @@ class ReviewerDecisionOperations:
             release_candidate_id=release_candidate_id,
             release_context=release_context,
             reviewer_decision_id=decision.id,
+            _session=session,
             # 0.7.96 part B: the fields the decision clears.
             clear=decision.document.get("clear") or None,
         )

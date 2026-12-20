@@ -92,15 +92,20 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.library_analytics import MetricResult, MetricRow
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
+from beatneat.ui.analytics_labels import display_result, heading, metric_title, note
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.table_widgets import (
     PersistentTableBehavior,
     fit_table_contents,
     remember_table_layout,
+    table_column_ids,
 )
 from beatneat.ui.theme import THEME_TOKENS
+from beatneat.ui.widget_paint import widget_painter
 
 type Drill = dict[str, Any]
 
@@ -137,18 +142,37 @@ _NOUNS: Final[dict[str, tuple[str, str]]] = {
 }
 
 
+_COUNTS = {
+    "tracks": words.ANALYTICS_CHART_COUNTS_TRACKS,
+    "albums": words.ANALYTICS_CHART_COUNTS_ALBUMS,
+    "artists": words.ANALYTICS_CHART_COUNTS_ARTISTS,
+    "changes": words.ANALYTICS_CHART_COUNTS_CHANGES,
+    "files": words.ANALYTICS_CHART_COUNTS_FILES,
+    "lookups": words.ANALYTICS_CHART_COUNTS_LOOKUPS,
+    "requests": words.ANALYTICS_CHART_COUNTS_REQUESTS,
+    "entries": words.ANALYTICS_CHART_COUNTS_ENTRIES,
+    "syncs": words.ANALYTICS_CHART_COUNTS_SYNCS,
+    "repairs": words.ANALYTICS_CHART_COUNTS_REPAIRS,
+    "groups": words.ANALYTICS_CHART_COUNTS_GROUPS,
+    "copies": words.ANALYTICS_CHART_COUNTS_COPIES,
+    "genres": words.ANALYTICS_CHART_COUNTS_GENRES,
+}
+
+
 # ---- numbers ------------------------------------------------------------------------------------
 def format_bytes(value: float) -> str:
     """``1.21 TB``, ``412 MB``, ``980 KB``, ``512 bytes`` (decimal units, three figures)."""
 
     amount = float(value)
     if abs(amount) < 1000:
-        return f"{amount:,.0f} bytes"
+        return (
+            f"{display_number(amount, decimals=0)} B" if viewing_draft() else f"{amount:,.0f} bytes"
+        )
     for unit in ("KB", "MB", "GB", "TB", "PB"):
         amount /= 1000
         if abs(amount) < 1000 or unit == "PB":
             digits = 2 if abs(amount) < 10 else 1 if abs(amount) < 100 else 0
-            return f"{amount:,.{digits}f} {unit}"
+            return f"{display_number(amount, decimals=digits)} {unit}"
     raise AssertionError("unreachable")
 
 
@@ -157,7 +181,7 @@ def format_duration(value: float) -> str:
 
     seconds = max(0, round(float(value)))
     if seconds >= 100 * 3600:
-        return f"{seconds // 3600:,} h"
+        return f"{display_number(seconds // 3600)} h"
     hours, rest = divmod(seconds, 3600)
     minutes, seconds = divmod(rest, 60)
     if hours:
@@ -167,6 +191,8 @@ def format_duration(value: float) -> str:
 
 def format_percent(value: float) -> str:
     rounded = round(float(value), 1)
+    if viewing_draft():
+        return display_number(rounded, decimals=0 if rounded.is_integer() else 1) + "%"
     return f"{rounded:.0f}%" if rounded == int(rounded) else f"{rounded:.1f}%"
 
 
@@ -174,7 +200,7 @@ def format_value(value: float | None, unit: str) -> str:
     """One value in its unit, as the design system writes numbers (``18,402``, ``1.21 TB``)."""
 
     if value is None:
-        return "No value"
+        return words.ANALYTICS_CHART_NO_VALUE()
     if unit == "bytes":
         return format_bytes(value)
     if unit == "seconds":
@@ -182,13 +208,15 @@ def format_value(value: float | None, unit: str) -> str:
     if unit == "percent":
         return format_percent(value)
     if float(value) != int(value):
-        return f"{value:,.1f}"
-    return f"{int(value):,}"
+        return display_number(value, decimals=1)
+    return display_number(int(value))
 
 
 def counted(value: float | None, unit: str) -> str:
     """A value with its noun: ``1 track``, ``3,000 tracks``, ``1.21 TB``."""
 
+    if value is not None and value >= 0 and value == int(value) and unit in _COUNTS:
+        return _COUNTS[unit](n=int(value))
     text = format_value(value, unit)
     nouns = _NOUNS.get(unit)
     if nouns is None or value is None:
@@ -206,6 +234,12 @@ def compact(value: float, unit: str) -> str:
     if unit == "percent":
         return format_percent(value)
     magnitude = abs(value)
+    if viewing_draft():
+        if magnitude >= 1_000_000:
+            return display_number(value / 1_000_000) + "M"
+        if magnitude >= 10_000:
+            return display_number(value / 1_000) + "K"
+        return display_number(value, decimals=0 if value == int(value) else 1)
     if magnitude >= 1_000_000:
         return f"{value / 1_000_000:g}M"
     if magnitude >= 10_000:
@@ -329,7 +363,7 @@ def describe(result: MetricResult) -> str:
     if result.subtitle:
         parts.append(result.subtitle)
     if result.empty:
-        parts.append(result.note or "Nothing to show yet.")
+        parts.append(result.note or words.ANALYTICS_CHART_EMPTY())
         return " ".join(parts)
     rows = result.rows[:DESCRIBED_ROWS]
     for row in rows:
@@ -347,7 +381,7 @@ def describe(result: MetricResult) -> str:
             text = f"{row.label}: {values}"
         parts.append(text + ".")
     if len(result.rows) > DESCRIBED_ROWS:
-        parts.append(f"And {len(result.rows) - DESCRIBED_ROWS:,} more; the table lists them all.")
+        parts.append(words.ANALYTICS_CHART_MORE_ROWS(n=len(result.rows) - DESCRIBED_ROWS))
     if result.note:
         parts.append(result.note)
     return " ".join(parts)
@@ -395,6 +429,7 @@ class ChartView(QWidget):
         self._compact = compact_height
         self._thin = thin
         self._result: MetricResult | None = None
+        self._source: MetricResult | None = None
         self._marks: list[_Mark] = []
         self._hover: int | None = None
         self._focus_mark = 0
@@ -425,7 +460,8 @@ class ChartView(QWidget):
         changed = self._result is not None and (
             [row.drill for row in self._result.rows] != [row.drill for row in result.rows]
         )
-        self._result = result
+        self._source = result
+        self._result = result = display_result(result)
         self._hover = None
         self._focus_mark = 0
         if changed and self._selection:
@@ -455,6 +491,21 @@ class ChartView(QWidget):
             return None
         mark = self._marks[index]
         return drill_for(result, mark.row, mark.series)
+
+    def drill_caption(self, row: int, series: int) -> str:
+        """Describe the mark without passing a translated label back as a drill."""
+
+        source = self._source
+        shown = self._result
+        if source is None or shown is None:
+            return ""
+        drill = drill_for(source, row, series)
+        name = str((drill or {}).get("label", ""))
+        if not viewing_draft():
+            return name
+        if name == source.rows[row].label:
+            return shown.rows[row].label
+        return note(name)
 
     def selectable(self, index: int) -> bool:
         return selectable_drill(self.mark_drill(index))
@@ -531,7 +582,13 @@ class ChartView(QWidget):
             names = [
                 result.rows[row].label for row, _series in self._selection if row < len(result.rows)
             ]
-            text += f" {len(names):,} selected: {', '.join(names[:DESCRIBED_ROWS])}."
+            text += (
+                " "
+                + words.ANALYTICS_CHART_SELECTION(
+                    n=len(names), names=", ".join(names[:DESCRIBED_ROWS])
+                )
+                + "."
+            )
         self.setAccessibleDescription(text)
 
     def _request_menu(self, position: QPoint, index: int) -> None:
@@ -584,6 +641,9 @@ class ChartView(QWidget):
         result = self._result
         line = self._metrics().height()
         if result is None or result.empty:
+            if viewing_draft() and result is not None and result.note:
+                height = _wrapped_height(self._metrics(), result.note, self.width() - 4)
+                return max(round(line * 3), math.ceil(height) + 4)
             return round(line * 3)
         form = result.form
         if form in {"bars", "stacked_bars"}:
@@ -597,6 +657,13 @@ class ChartView(QWidget):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._relayout()
+        if (
+            viewing_draft()
+            and event.size().width() != event.oldSize().width()
+            and self._result is not None
+            and self._result.empty
+        ):
+            self.updateGeometry()
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -950,64 +1017,66 @@ class ChartView(QWidget):
 
     # -- painting ------------------------------------------------------------------------------
     def paintEvent(self, event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        tokens = self._tokens()
-        result = self._result
-        surface = QColor(tokens["surface"])
-        if result is None or result.empty:
-            painter.setPen(QColor(tokens["muted"]))
-            text = (
-                "Nothing to show yet."
-                if result is None
-                else (result.note or "Nothing to show yet.")
-            )
-            painter.drawText(
-                QRectF(self.rect()).adjusted(0, 0, -4, 0),
-                int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-                | int(Qt.TextFlag.TextWordWrap),
-                text,
-            )
-            painter.end()
-            return
-        grid = QPen(QColor(tokens["line"]), 1)
-        if self._grid:
-            label_font = QFont(self.font())
-            label_font.setPointSizeF(max(6.0, self.font().pointSizeF() * 0.9))
-            painter.setFont(label_font)
-            for y, text in self._grid:
-                painter.setPen(grid)
-                painter.drawLine(QPointF(self._plot.left(), y), QPointF(self._plot.right(), y))
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            tokens = self._tokens()
+            result = self._result
+            surface = QColor(tokens["surface"])
+            if result is None or result.empty:
                 painter.setPen(QColor(tokens["muted"]))
+                text = (
+                    words.ANALYTICS_CHART_EMPTY()
+                    if result is None
+                    else (result.note or words.ANALYTICS_CHART_EMPTY())
+                )
                 painter.drawText(
-                    QRectF(0, y - 10, self._plot.left() - 6, 20),
-                    int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                    QRectF(self.rect()).adjusted(0, 0, -4, 0),
+                    int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                    | int(Qt.TextFlag.TextWordWrap),
                     text,
                 )
-            painter.setFont(self.font())
-        if result.form in {"line", "area"}:
-            self._paint_lines(painter, result, tokens, surface)
-        else:
-            for index, mark in enumerate(self._marks):
-                colour = QColor(mark.colour)
-                if index == self._hover:
-                    colour = (
-                        colour.lighter(118) if surface.lightnessF() < 0.5 else colour.darker(112)
+                return
+            grid = QPen(QColor(tokens["line"]), 1)
+            if self._grid:
+                label_font = QFont(self.font())
+                label_font.setPointSizeF(max(6.0, self.font().pointSizeF() * 0.9))
+                painter.setFont(label_font)
+                for y, text in self._grid:
+                    painter.setPen(grid)
+                    painter.drawLine(QPointF(self._plot.left(), y), QPointF(self._plot.right(), y))
+                    painter.setPen(QColor(tokens["muted"]))
+                    painter.drawText(
+                        QRectF(0, y - 10, self._plot.left() - 6, 20),
+                        int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                        text,
                     )
-                self._paint_mark(painter, mark, colour)
-        self._paint_selection(painter, result, tokens)
-        self._paint_labels(painter, tokens)
-        if self.hasFocus() and self._marks:
-            mark = self._marks[self._focus_mark]
-            painter.setPen(QPen(QColor(tokens["focus"]), 2))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            focus_rect = (
-                mark.rect.adjusted(-3, -3, 3, 3)
-                if result.form not in {"line", "area"}
-                else QRectF(mark.rect.center().x() - 1, self._plot.top(), 2, self._plot.height())
-            )
-            painter.drawRoundedRect(focus_rect, 4, 4)
-        painter.end()
+                painter.setFont(self.font())
+            if result.form in {"line", "area"}:
+                self._paint_lines(painter, result, tokens, surface)
+            else:
+                for index, mark in enumerate(self._marks):
+                    colour = QColor(mark.colour)
+                    if index == self._hover:
+                        colour = (
+                            colour.lighter(118)
+                            if surface.lightnessF() < 0.5
+                            else colour.darker(112)
+                        )
+                    self._paint_mark(painter, mark, colour)
+            self._paint_selection(painter, result, tokens)
+            self._paint_labels(painter, tokens)
+            if self.hasFocus() and self._marks:
+                mark = self._marks[self._focus_mark]
+                painter.setPen(QPen(QColor(tokens["focus"]), 2))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                focus_rect = (
+                    mark.rect.adjusted(-3, -3, 3, 3)
+                    if result.form not in {"line", "area"}
+                    else QRectF(
+                        mark.rect.center().x() - 1, self._plot.top(), 2, self._plot.height()
+                    )
+                )
+                painter.drawRoundedRect(focus_rect, 4, 4)
 
     def _paint_selection(
         self, painter: QPainter, result: MetricResult, tokens: dict[str, str]
@@ -1179,21 +1248,20 @@ class ChartView(QWidget):
             lines.append(html.escape(row.detail))
         drill = drill_for(result, mark.row, mark.series)
         if (mark.row, mark.series) in self._selection:
-            lines.append(html.escape(f"Selected ({len(self._selection):,} in all)"))
+            lines.append(html.escape(words.ANALYTICS_CHART_TOTAL(n=len(self._selection))))
         if drill is not None:
-            name = str(drill.get("label", ""))
+            name = self.drill_caption(mark.row, mark.series)
             if not selectable_drill(drill):
-                lines.append(html.escape("Click or press Enter to open: " + name))
+                lines.append(html.escape(words.ANALYTICS_CHART_CLICK(name=name)))
             elif self._plain_click_selects:
                 lines.append(
                     html.escape(
-                        f"Click to select, {SELECT_MODIFIER}+click to add; double-click to open: "
-                        + name
+                        words.ANALYTICS_CHART_SELECT_TIP(modifier=SELECT_MODIFIER, name=name)
                     )
                 )
             else:
-                lines.append(html.escape("Click or press Enter to open: " + name))
-                lines.append(html.escape(f"{SELECT_MODIFIER}+click or Space selects it"))
+                lines.append(html.escape(words.ANALYTICS_CHART_CLICK(name=name)))
+                lines.append(html.escape(words.ANALYTICS_CHART_SPACE(modifier=SELECT_MODIFIER)))
         return "<br>".join(lines)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -1458,7 +1526,12 @@ class ChartTable(QTableWidget):
         self.setColumnCount(len(headers))
         self.setRowCount(len(result.rows))
         self.setHorizontalHeaderLabels(headers)
-        self.setAccessibleName(f"{result.title}: table")
+        # The saved column IDs still come from the original English schema.
+        column_ids = table_column_ids(self.model()) if viewing_draft() else None
+        if viewing_draft():
+            self.setHorizontalHeaderLabels([heading(label) for label in headers])
+            result = display_result(result)
+        self.setAccessibleName(words.ANALYTICS_CHART_TABLE_ACCESS(title=result.title))
         numbers = QFont(self.font())
         tabular = QFont.Tag.fromString("tnum")
         if tabular is not None:
@@ -1498,6 +1571,7 @@ class ChartTable(QTableWidget):
                 self,
                 getattr(self.window(), "_session_factory", None),
                 f"analytics-{result.metric.replace('.', '-')}",
+                column_ids=column_ids,
             )
         self._fit_height()
 
@@ -1619,6 +1693,12 @@ def write_csv(result: MetricResult, path: Path) -> None:
 
 
 # ---- the legend ---------------------------------------------------------------------------------
+def _wrapped_height(metrics: QFontMetricsF, text: str, width: float) -> float:
+    return metrics.boundingRect(
+        QRectF(0, 0, max(width, 1), 10000), int(Qt.TextFlag.TextWordWrap), text
+    ).height()
+
+
 class ChartLegend(QWidget):
     """Swatches and names (text in ``text2``), a rectangle for bars and a line for lines."""
 
@@ -1633,7 +1713,9 @@ class ChartLegend(QWidget):
         self._entries = list(entries)
         self.setVisible(bool(self._entries))
         self.setAccessibleName(
-            "Legend: " + ", ".join(label for label, _token, _line in self._entries)
+            words.ANALYTICS_CHART_LEGEND(
+                labels=", ".join(label for label, _token, _line in self._entries)
+            )
         )
         self.updateGeometry()
         self.update()
@@ -1648,6 +1730,8 @@ class ChartLegend(QWidget):
         x = 0.0
         for label, token, line in self._entries:
             item_width = 18 + metrics.horizontalAdvance(label) + 16
+            if viewing_draft():
+                item_width = min(item_width, width)
             if rows[-1] and x + item_width > width:
                 rows.append([])
                 x = 0.0
@@ -1655,17 +1739,23 @@ class ChartLegend(QWidget):
             x += item_width
         return rows
 
+    def _line_height(
+        self, metrics: QFontMetricsF, row: list[tuple[str, str, bool, float]]
+    ) -> float:
+        if viewing_draft() and len(row) == 1:
+            label, _token, _line, width = row[0]
+            return max(metrics.height(), _wrapped_height(metrics, label, width - 18)) + 6
+        return metrics.height() + 6
+
     def sizeHint(self) -> QSize:
-        metrics = QFontMetricsF(self.font())
-        rows = self._rows(max(200, self.width()))
-        return QSize(300, round(len(rows) * (metrics.height() + 6)))
+        return QSize(300, self.heightForWidth(max(200, self.width())))
 
     def hasHeightForWidth(self) -> bool:
         return True
 
     def heightForWidth(self, width: int) -> int:
         metrics = QFontMetricsF(self.font())
-        return round(len(self._rows(width)) * (metrics.height() + 6))
+        return round(sum(self._line_height(metrics, row) for row in self._rows(width)))
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -1684,31 +1774,36 @@ class ChartLegend(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         tokens = theme_tokens(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        metrics = QFontMetricsF(self.font())
-        line_height = metrics.height() + 6
-        for row_index, row in enumerate(self._rows(self.width())):
-            x = 0.0
-            y = row_index * line_height
-            middle = y + line_height / 2
-            for label, token, line, item_width in row:
-                colour = QColor(tokens[token])
-                if line:
-                    painter.setPen(QPen(colour, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                    painter.drawLine(QPointF(x + 1, middle), QPointF(x + 13, middle))
-                else:
-                    path = QPainterPath()
-                    path.addRoundedRect(QRectF(x + 1, middle - 5, 12, 10), 2, 2)
-                    painter.fillPath(path, colour)
-                painter.setPen(QColor(tokens["text2"]))
-                painter.drawText(
-                    QRectF(x + 18, y, item_width - 18, line_height),
-                    int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                    label,
-                )
-                x += item_width
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            metrics = QFontMetricsF(self.font())
+            y = 0.0
+            flags = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            if viewing_draft():
+                flags |= int(Qt.TextFlag.TextWordWrap)
+            for row in self._rows(self.width()):
+                line_height = self._line_height(metrics, row)
+                x = 0.0
+                middle = y + line_height / 2
+                for label, token, line, item_width in row:
+                    colour = QColor(tokens[token])
+                    if line:
+                        painter.setPen(
+                            QPen(colour, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+                        )
+                        painter.drawLine(QPointF(x + 1, middle), QPointF(x + 13, middle))
+                    else:
+                        path = QPainterPath()
+                        path.addRoundedRect(QRectF(x + 1, middle - 5, 12, 10), 2, 2)
+                        painter.fillPath(path, colour)
+                    painter.setPen(QColor(tokens["text2"]))
+                    painter.drawText(
+                        QRectF(x + 18, y, item_width - 18, line_height),
+                        flags,
+                        label,
+                    )
+                    x += item_width
+                y += line_height
 
 
 def legend_entries(result: MetricResult) -> list[tuple[str, str, bool]]:
@@ -1780,9 +1875,8 @@ class LoadingVeil(QWidget):
     def paintEvent(self, event: QPaintEvent) -> None:
         colour = QColor(theme_tokens(self)[self._token])
         colour.setAlphaF(1.0 - self._opacity)
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), colour)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.fillRect(self.rect(), colour)
 
 
 # ---- the card -----------------------------------------------------------------------------------
@@ -1810,6 +1904,7 @@ class ChartCard(QFrame):
     ) -> None:
         super().__init__(parent)
         self.metric_id = metric
+        title = metric_title(metric, title)
         self.setObjectName("chartCard")
         self.setProperty("metric", metric)
         self.setAccessibleName(title)
@@ -1825,28 +1920,28 @@ class ChartCard(QFrame):
         self.title_label.setObjectName("chartCardTitle")
         self.title_label.setWordWrap(True)
         header.addWidget(self.title_label, 1)
-        self.table_button = QPushButton("Table")
+        self.table_button = QPushButton(words.ANALYTICS_CHART_TABLE())
         self.table_button.setObjectName("chartTableButton")
         self.table_button.setProperty("kind", "quiet")
         self.table_button.setProperty("actionIcon", NO_ACTION_ICON)
         self.table_button.setCheckable(True)
-        self.table_button.setAccessibleName(f"Show {title} as a table")
-        self.table_button.setToolTip("Show the figures as a table; select again for the chart.")
+        self.table_button.setAccessibleName(words.ANALYTICS_CHART_SHOW_TABLE(title=title))
+        self.table_button.setToolTip(words.ANALYTICS_CHART_TABLE_TIP())
         self.table_button.toggled.connect(self.show_table)
         header.addWidget(self.table_button)
         self.export_button = QToolButton()
         self.export_button.setObjectName("chartExportButton")
-        self.export_button.setText("Export")
+        self.export_button.setText(words.ANALYTICS_EXPORT())
         self.export_button.setProperty("menuButton", True)
         self.export_button.setProperty("actionIcon", "export")
         set_action_icon(self.export_button, "export")
         self.export_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.export_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.export_button.setAccessibleName(f"Export {title}")
-        self.export_button.setToolTip("Save this chart's figures as CSV or the chart as PNG.")
+        self.export_button.setAccessibleName(words.ANALYTICS_CHART_EXPORT_ACCESS(title=title))
+        self.export_button.setToolTip(words.ANALYTICS_CHART_EXPORT_TIP())
         menu = QMenu(self.export_button)
-        menu.addAction("Save as CSV…", lambda: self.export_csv())
-        menu.addAction("Save as PNG…", lambda: self.export_png())
+        menu.addAction(words.ANALYTICS_CHART_CSV(), lambda: self.export_csv())
+        menu.addAction(words.ANALYTICS_CHART_PNG(), lambda: self.export_png())
         self.export_button.setMenu(menu)
         header.addWidget(self.export_button)
         layout.addLayout(header)
@@ -1875,7 +1970,7 @@ class ChartCard(QFrame):
         # 0.8.61: the selection's bar (shown while marks are selected).
         self.selection_bar = QFrame()
         self.selection_bar.setObjectName("chartSelectionBar")
-        self.selection_bar.setAccessibleName(f"{title}: selected marks")
+        self.selection_bar.setAccessibleName(words.ANALYTICS_CHART_MARKS(title=title))
         selection = QHBoxLayout(self.selection_bar)
         selection.setContentsMargins(0, 0, 0, 0)
         selection.setSpacing(8)
@@ -1890,12 +1985,14 @@ class ChartCard(QFrame):
         self.open_selection_button.setMinimumHeight(24)
         self.open_selection_button.clicked.connect(self.open_selection)
         selection.addWidget(self.open_selection_button)
-        self.clear_selection_button = QPushButton("Clear selection")
+        self.clear_selection_button = QPushButton(words.ANALYTICS_CHART_CLEAR())
         self.clear_selection_button.setObjectName("chartClearSelectionButton")
         self.clear_selection_button.setProperty("kind", "quiet")
         self.clear_selection_button.setProperty("actionIcon", NO_ACTION_ICON)
         self.clear_selection_button.setMinimumHeight(24)
-        self.clear_selection_button.setAccessibleName(f"Clear the selection in {title}")
+        self.clear_selection_button.setAccessibleName(
+            words.ANALYTICS_CHART_CLEAR_ACCESS(title=title)
+        )
         self.clear_selection_button.clicked.connect(self.clear_selection)
         selection.addWidget(self.clear_selection_button)
         self.selection_bar.hide()
@@ -1953,13 +2050,14 @@ class ChartCard(QFrame):
 
     def set_result(self, result: MetricResult) -> None:
         self._result = result
+        self.view.set_result(result)
+        result = self.view.result or result
         self.title_label.setText(result.title)
         self.setAccessibleName(result.title)
         self.subtitle_label.setText(result.subtitle)
         self.subtitle_label.setVisible(bool(result.subtitle))
-        self.view.set_result(result)
         if self._table is not None:
-            self._table.set_result(result)
+            self._table.set_result(self._result)
             self._sync_table()
         self.legend.set_entries([] if result.empty else legend_entries(result))
         self.note_label.setText(result.note)
@@ -1969,9 +2067,9 @@ class ChartCard(QFrame):
         self.drill_button.setText(label)
         self.drill_button.setAccessibleName(label)
         self.drill_button.setToolTip(
-            "Open the matching tracks in Library."
+            words.ANALYTICS_CHART_MATCHING()
             if (result.drill or {}).get("kind") == "library"
-            else f"Open {label}."
+            else words.ANALYTICS_CHART_OPEN(label=label)
         )
         self.drill_button.setVisible(bool(label) and result.drill is not None)
         self.set_loading(False)
@@ -1980,7 +2078,9 @@ class ChartCard(QFrame):
         self.view.setVisible(not table)
         if table or self._table is not None:
             self.table.setVisible(table)
-        self.table_button.setText("Chart" if table else "Table")
+        self.table_button.setText(
+            words.ANALYTICS_CHART_CHART() if table else words.ANALYTICS_CHART_TABLE()
+        )
         if self.table_button.isChecked() != table:
             self.table_button.setChecked(table)
 
@@ -2038,7 +2138,7 @@ class ChartCard(QFrame):
             self.drill_requested.emit(drill)
 
     def _target_name(self) -> str:
-        return "Library"
+        return words.NAV_LIBRARY()
 
     def _selection_changed(self) -> None:
         self._update_selection_bar()
@@ -2048,15 +2148,17 @@ class ChartCard(QFrame):
         count = self.selection_count()
         self.selection_bar.setVisible(count > 0)
         if count:
-            names = [str(drill.get("label", "")) for drill in self.view.selected_drills()]
-            more = f" and {len(names) - 3:,} more" if len(names) > 3 else ""
-            self.selection_label.setText(f"{count:,} selected: {', '.join(names[:3])}{more}")
-            text = f"Open {count:,} selected in {self._target_name()}"
+            names = [
+                self.view.drill_caption(row, series) for row, series in self.view.selected_marks()
+            ]
+            more = words.ANALYTICS_CHART_MORE(n=len(names) - 3) if len(names) > 3 else ""
+            self.selection_label.setText(
+                words.ANALYTICS_CHART_SELECTION(n=count, names=", ".join(names[:3]) + more)
+            )
+            text = words.ANALYTICS_CHART_OPEN_SELECTION(n=count, target=self._target_name())
             self.open_selection_button.setText(text)
             self.open_selection_button.setAccessibleName(text)
-            self.open_selection_button.setToolTip(
-                "Show the tracks of every selected mark together (any of them)."
-            )
+            self.open_selection_button.setToolTip(words.ANALYTICS_CHART_SELECTION_TIP())
 
     def _sync_table(self) -> None:
         table = self._table
@@ -2113,24 +2215,31 @@ class ChartCard(QFrame):
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         drill = self.view.mark_drill(index) if index >= 0 else None
         if drill is not None:
-            name = str(drill.get("label", ""))
+            mark = self.view.marks()[index]
+            name = self.view.drill_caption(mark.row, mark.series)
             if self.view.selectable(index):
                 selected = self.view.is_selected(index)
                 menu.addAction(
-                    f"Deselect {name}" if selected else f"Select {name}",
+                    words.ANALYTICS_CHART_DESELECT(name=name)
+                    if selected
+                    else words.ANALYTICS_CHART_SELECT(name=name),
                     lambda: self.view.toggle_mark(index),
                 )
             else:
-                mark = self.view.marks()[index]
-                menu.addAction(f"Open {name}", lambda: self._mark_activated(mark.row, mark.series))
+                menu.addAction(
+                    words.ANALYTICS_CHART_OPEN_MARK(name=name),
+                    lambda: self._mark_activated(mark.row, mark.series),
+                )
         count = self.selection_count()
         target = self._target_name()
         opening = menu.addAction(
-            f"Open {count:,} selected in {target}" if count else f"Open selected in {target}",
+            words.ANALYTICS_CHART_OPEN_SELECTION(n=count, target=target)
+            if count
+            else words.ANALYTICS_CHART_OPEN_EMPTY(target=target),
             self.open_selection,
         )
         opening.setEnabled(count > 0)
-        clearing = menu.addAction("Clear selection", self.clear_selection)
+        clearing = menu.addAction(words.ANALYTICS_CHART_CLEAR(), self.clear_selection)
         clearing.setEnabled(count > 0)
         self.context_menu = menu
         menu.popup(position)
@@ -2138,7 +2247,7 @@ class ChartCard(QFrame):
     def export_csv(self, path: Path | None = None) -> Path | None:
         if self._result is None:
             return None
-        target = path or self._save_path(f"{self._result.metric}.csv", "CSV files (*.csv)")
+        target = path or self._save_path(f"{self._result.metric}.csv", words.ANALYTICS_FILTER_CSV())
         if target is None:
             return None
         write_csv(self._result, target)
@@ -2147,18 +2256,18 @@ class ChartCard(QFrame):
     def export_png(self, path: Path | None = None) -> Path | None:
         if self._result is None:
             return None
-        target = path or self._save_path(f"{self._result.metric}.png", "PNG images (*.png)")
+        target = path or self._save_path(f"{self._result.metric}.png", words.ANALYTICS_FILTER_PNG())
         if target is None:
             return None
         if not self.grab().save(str(target), "PNG"):
-            raise OSError(f"The chart could not be saved as {target}.")
+            raise OSError(words.ANALYTICS_CHART_PNG_ERROR(path=str(target)))
         return target
 
 
 def _ask_save_path(parent: QWidget) -> Callable[[str, str], Path | None]:
     def ask(suggested: str, file_filter: str) -> Path | None:
         name, _selected = QFileDialog.getSaveFileName(
-            parent, "Export chart", suggested, file_filter
+            parent, words.ANALYTICS_CHART_EXPORT_CHART(), suggested, file_filter
         )
         return Path(name) if name else None
 
@@ -2192,17 +2301,16 @@ class _ValueLabel(QLabel):
     def paintEvent(self, event: QPaintEvent) -> None:
         rect = self.contentsRect()
         text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, rect.width())
-        painter = QPainter(self)
-        self.style().drawItemText(
-            painter,
-            rect,
-            int(self.alignment()),
-            self.palette(),
-            self.isEnabled(),
-            text,
-            self.foregroundRole(),
-        )
-        painter.end()
+        with widget_painter(self) as painter:
+            self.style().drawItemText(
+                painter,
+                rect,
+                int(self.alignment()),
+                self.palette(),
+                self.isEnabled(),
+                text,
+                self.foregroundRole(),
+            )
 
 
 class StatTile(QFrame):
@@ -2300,6 +2408,7 @@ class StatRow(QWidget):
 
     def set_result(self, result: MetricResult) -> None:
         self._result = result
+        result = display_result(result)
         self.setAccessibleName(result.title)
         for tile in self.tiles:
             self._layout.removeWidget(tile)
@@ -2312,7 +2421,9 @@ class StatRow(QWidget):
             )
             if row.drill is not None:
                 drill = row.drill
-                tile.set_clickable(True, f"Open {drill.get('label', '')}.")
+                tile.set_clickable(
+                    True, words.ANALYTICS_CHART_OPEN(label=note(str(drill.get("label", ""))))
+                )
                 tile.activated.connect(lambda drill=drill: self.drill_requested.emit(drill))
             self.tiles.append(tile)
         self._relayout(force=True)
@@ -2458,57 +2569,58 @@ class MeterList(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         tokens = theme_tokens(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        metrics = QFontMetricsF(self.font())
-        label_width, value_width, line = self._geometry()
-        row_height = self._row_height()
-        caption = QFont(self.font())
-        caption.setPointSizeF(max(6.0, self.font().pointSizeF() * 0.85))
-        for index, meter in enumerate(self._meters):
-            top = index * row_height
-            bar = QRectF(
-                label_width, top + line / 2 - 4 + 2, self.width() - label_width - value_width, 8
-            )
-            painter.setPen(QColor(tokens["text"]))
-            painter.setFont(self.font())
-            painter.drawText(
-                QRectF(0, top, label_width - 8, line + 4),
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                metrics.elidedText(meter.label, Qt.TextElideMode.ElideRight, label_width - 8),
-            )
-            track = QPainterPath()
-            track.addRoundedRect(bar, 4, 4)
-            painter.fillPath(track, QColor(tokens["sunk"]))
-            if meter.percent:
-                fill = QRectF(
-                    bar.left(), bar.top(), bar.width() * min(100.0, meter.percent) / 100, 8
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            metrics = QFontMetricsF(self.font())
+            label_width, value_width, line = self._geometry()
+            row_height = self._row_height()
+            caption = QFont(self.font())
+            caption.setPointSizeF(max(6.0, self.font().pointSizeF() * 0.85))
+            for index, meter in enumerate(self._meters):
+                top = index * row_height
+                bar = QRectF(
+                    label_width, top + line / 2 - 4 + 2, self.width() - label_width - value_width, 8
                 )
-                path = QPainterPath()
-                path.addRoundedRect(fill, 4, 4)
-                painter.fillPath(path, QColor(tokens["chart_1"]))
-            value = "" if meter.percent is None else format_percent(meter.percent)
-            painter.setPen(QColor(tokens["text2"]))
-            painter.drawText(
-                QRectF(self.width() - value_width + 8, top, value_width - 8, line + 4),
-                int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-                value,
-            )
-            if meter.detail:
-                painter.setFont(caption)
-                painter.setPen(QColor(tokens["muted"]))
+                painter.setPen(QColor(tokens["text"]))
+                painter.setFont(self.font())
                 painter.drawText(
-                    QRectF(label_width, top + line + 4, self.width() - label_width, line),
+                    QRectF(0, top, label_width - 8, line + 4),
                     int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                    QFontMetricsF(caption).elidedText(
-                        meter.detail, Qt.TextElideMode.ElideRight, self.width() - label_width
-                    ),
+                    metrics.elidedText(meter.label, Qt.TextElideMode.ElideRight, label_width - 8),
                 )
-            if self.hasFocus() and index == self._focus:
-                painter.setPen(QPen(QColor(tokens["focus"]), 2))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRoundedRect(QRectF(1, top + 1, self.width() - 2, row_height - 2), 4, 4)
-        painter.end()
+                track = QPainterPath()
+                track.addRoundedRect(bar, 4, 4)
+                painter.fillPath(track, QColor(tokens["sunk"]))
+                if meter.percent:
+                    fill = QRectF(
+                        bar.left(), bar.top(), bar.width() * min(100.0, meter.percent) / 100, 8
+                    )
+                    path = QPainterPath()
+                    path.addRoundedRect(fill, 4, 4)
+                    painter.fillPath(path, QColor(tokens["chart_1"]))
+                value = "" if meter.percent is None else format_percent(meter.percent)
+                painter.setPen(QColor(tokens["text2"]))
+                painter.drawText(
+                    QRectF(self.width() - value_width + 8, top, value_width - 8, line + 4),
+                    int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                    value,
+                )
+                if meter.detail:
+                    painter.setFont(caption)
+                    painter.setPen(QColor(tokens["muted"]))
+                    painter.drawText(
+                        QRectF(label_width, top + line + 4, self.width() - label_width, line),
+                        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                        QFontMetricsF(caption).elidedText(
+                            meter.detail, Qt.TextElideMode.ElideRight, self.width() - label_width
+                        ),
+                    )
+                if self.hasFocus() and index == self._focus:
+                    painter.setPen(QPen(QColor(tokens["focus"]), 2))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawRoundedRect(
+                        QRectF(1, top + 1, self.width() - 2, row_height - 2), 4, 4
+                    )
 
     def _index_at(self, position: QPointF) -> int | None:
         index = int(position.y() // self._row_height())

@@ -462,8 +462,13 @@ it, and the status bar shows the position and length. In Duplicates, each copy h
 - If the built-in player cannot run on this PC (no audio device), the file opens in the Windows
   default player instead. Double-clicking a file name always opens the Windows default player.
 
-AI assistants and other automation clients can do the same with `library.play` (a path or a Plex
-rating key), and `plex.track.links` returns links that open a track in Plex. A web page hosted
+AI assistants and other automation clients can use
+[`library.play`](../automation/playback-and-track-links.md#libraryplay) with a BeatNeat track ID,
+a path or a Plex rating key. Save the ID to play the same song after Rename. If you give an old
+path that is now missing, BeatNeat can tell you the verified current path. To play it in one
+request, set `follow_renames` to `true`. If another song uses that name, give the ID instead.
+
+`plex.track.links` returns links that open a track in Plex. A web page hosted
 by an AI assistant cannot play files from this PC or reach a local server by itself: it shows the
 Plex links, asks the assistant to play a track, or, in a desktop assistant app, calls the
 playback-only MCP server (see [Automation](../automation.md)).
@@ -472,7 +477,9 @@ playback-only MCP server (see [Automation](../automation.md)).
 
 Select 1-256 rows in Library and choose **Remove N files…**, or in Review choose
 **More > Remove files…**, for a recoverable removal. The confirmation gives the exact count,
-size and destination of the selected files.
+size and destination of the selected files. If Plex is enabled, BeatNeat asks it to rescan the
+affected folders after removal. If Plex rejects a folder scan, BeatNeat can request a scan of
+the entire music library.
 
 - Files go to the recovery folder by default. Choose a recovery folder in setup or before the
   first removal. **Where removed local files go** in Backups and recovery > Backups and Undo can use the Windows

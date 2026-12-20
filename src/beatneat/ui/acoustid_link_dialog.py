@@ -27,15 +27,14 @@ from beatneat.providers.acoustid import (
     ACOUSTID_USER_KEY_URL,
 )
 from beatneat.providers.acoustid_link import valid_approval_address
+from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.service_task import TaskRunner
 
 CONNECT_ACOUSTID_ACCOUNT = "Connect AcoustID account"
 CONNECT_ACTION = "Connect account…"
 ENTER_KEY_ACTION = "Enter a key…"
-CONNECT_NOTICE = (
-    "Finding songs by sound needs your own AcoustID key. Connect your account, it takes a minute."
-)
+CONNECT_NOTICE = words.HOME_CONNECT_NOTE.text
 _LINK_ERROR = "Could not connect to AcoustID. Try again."
 
 

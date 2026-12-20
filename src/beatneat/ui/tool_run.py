@@ -75,7 +75,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
@@ -113,9 +113,12 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.job_progress import ScopeProgress, job_line
 from beatneat.db.engine import SessionFactory
-from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
+from beatneat.messages import current_catalog, display_date, using_catalog, viewing_draft
+from beatneat.ui import review_messages as labels
+from beatneat.ui import tool_run_labels as display
+from beatneat.ui.action_availability import report_blocker, set_action_blocker
 from beatneat.ui.action_icons import install_menu_painting, mark_write_action, set_action_icon
-from beatneat.ui.audit_controls import CANCEL_TEXT, CONTINUE_TEXT, PAUSE_TEXT, AuditRun
+from beatneat.ui.audit_controls import AuditRun
 from beatneat.ui.background_workers import ScanCancellationToken
 from beatneat.ui.job_choices import ask_cancel, cancel_question, start_choice
 from beatneat.ui.page_controls import PageControls
@@ -125,6 +128,7 @@ from beatneat.ui.table_widgets import (
     PersistentTableBehavior,
     SortableHeaderView,
     attach_empty_state,
+    table_column_ids,
 )
 from beatneat.ui.theme_restyle import restyle
 from beatneat.ui.window_jobs import ITEM_LOOP, JobControls, WindowJob
@@ -136,6 +140,25 @@ STEP_AUDIT, STEP_REVIEW, STEP_PREVIEW, STEP_APPLY, STEP_UNDO = range(5)
 # uses three steps on the same rail. A tool declares it with ``writes = False``.
 READ_ONLY_STEP_NAMES: Final = ("Choose what to check", "Run", "Results")
 STEP_CHOOSE, STEP_RUN, STEP_RESULTS = range(3)
+
+
+def _worker_presentation(adapter: object) -> AbstractContextManager[None]:
+    """Capture a catalog on the GUI thread only for adapters that build display text.
+
+    Service factories run outside the scope. Tools that render original rows on the GUI
+    thread keep their English worker context, as do the messages copied to the support log.
+    """
+    if getattr(adapter, "key", None) in {
+        "cover_only",
+        "folder_art",
+        "credits",
+        "comment_frames",
+        "missing_albums",
+        "backup_compare",
+        "rolled_back_approvals",
+    }:
+        return using_catalog(current_catalog())
+    return nullcontext()
 
 
 def tool_writes(tool: object) -> bool:
@@ -163,14 +186,12 @@ LOG_LINES: Final = 5_000
 # 0.8.61: an adapter with ``fill_in_batches`` fills its results this many rows per event-loop
 # turn (about 55 ms per 1,000 rows, so a turn stays well under 50 ms).
 FILL_BATCH: Final = 250
-WRITE_FOOTNOTE: Final = (
-    "Every tool that changes files uses these five steps. Apply stays off until a preview has "
-    "run; its confirmation is the same one Review uses, and Undo restores the verified backups."
-)
-READ_ONLY_FOOTNOTE: Final = (
-    "This tool only reads, so it has three steps: choose what to check, run it and read the "
-    "results. Nothing is written, so there is no Preview, Apply or Undo."
-)
+WRITE_FOOTNOTE: Final = labels.TOOL_RUN_WRITE_FOOTNOTE.text
+READ_ONLY_FOOTNOTE: Final = labels.TOOL_RUN_READ_FOOTNOTE.text
+
+
+# Presentation only. Filtering, selection, support output and commands use the original row.
+RowText = tuple[tuple[str, ...], str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +207,14 @@ class ToolRow:
     # Other values the user can choose for this row ("change"); empty when none.
     choices: tuple[str, ...] = ()
     payload: Any = field(default=None, compare=False)
+    display_text: Callable[[ToolRow], RowText] | None = field(
+        default=None, compare=False, repr=False
+    )
+
+    def text_for_display(self) -> RowText:
+        if self.display_text is not None and viewing_draft():
+            return self.display_text(self)
+        return self.cells, self.why, self.tooltip
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,6 +240,10 @@ class AuditOutcome:
     # 0.8.61: why the audit stopped when nobody asked it to (a provider that did not
     # answer); the page shows it beside Stopped.
     stop_reason: str = ""
+    # The badge and support record keep the original result. Only the page renders this pair.
+    display_summary: Callable[[], tuple[str, str]] | None = field(
+        default=None, compare=False, repr=False
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +255,8 @@ class PreviewOutcome:
     message: str
     context: Any = field(default=None, compare=False)
     lines: tuple[str, ...] = ()
+    # Only the two cache/scan requests below can run without a question.
+    refresh_operation: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,6 +305,8 @@ class ToolFilter:
     choices: tuple[tuple[str, Any], ...] = ()
     live: bool = False
     match: Callable[[ToolRow, str], bool] | None = field(default=None, compare=False)
+    # A saved device can be named exactly like one of the built-in commands.
+    choices_are_data: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,7 +337,8 @@ class ToolAction:
     # 0.8.37 (6A stage 2): a write action ("write", or "remove" for a move to the Recycle Bin):
     # ``run_action`` returns a PreviewOutcome, the page asks its confirmation, ``apply_action``
     # writes. Drawn in write-text (danger for a removal).
-    writes: Literal["", "write", "remove"] = ""
+    # A "change" also confirms and runs protected, but only updates a library.
+    writes: Literal["", "write", "remove", "change"] = ""
     # It acts on the checked rows it applies to (else on the selected row or the tool).
     on_checked: bool = False
     # An explicit action on all visible results, independent of the primary write choices.
@@ -375,9 +413,9 @@ def tool_results_with_detail(table: QTableView) -> QSplitter:
     splitter.addWidget(table)
     details = QPlainTextEdit()
     details.setObjectName("toolRunDetails")
-    details.setAccessibleName("The selected row in full")
+    details.setAccessibleName(labels.TOOL_RUN_SELECTED_DETAIL())
     details.setReadOnly(True)
-    details.setPlaceholderText("Select a row to see it in full.")
+    details.setPlaceholderText(labels.TOOL_RUN_SELECT_ROW())
     splitter.addWidget(details)
     splitter.setStretchFactor(0, 2)
     splitter.setStretchFactor(1, 1)
@@ -414,7 +452,7 @@ class StepIndicator(QFrame):
         super().__init__(parent)
         self._write_description = write_description
         self.names: tuple[str, ...] = ()
-        self.setAccessibleName("Steps")
+        self.setAccessibleName(labels.TOOL_RUN_STEPS())
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(8)
@@ -481,19 +519,27 @@ class StepIndicator(QFrame):
             card = self._cards[index]
             card.setProperty("step", state)
             mark.setProperty("step", state)
-            label.setText(name)
+            title = display.step_name(name)
+            label.setText(title)
             label.setProperty("step", state)
-            label.setAccessibleName(
-                f"Step {index + 1}, {name}: "
-                + {"done": "done", "now": "current step", "todo": "to do"}[state]
-                + (f". {self._write_description}" if card.property("writes") else "")
-            )
+            spoken = {
+                "done": labels.TOOL_RUN_STEP_DONE,
+                "now": labels.TOOL_RUN_STEP_NOW,
+                "todo": labels.TOOL_RUN_STEP_TODO,
+            }[state](stage=index + 1, name=title)
+            if card.property("writes"):
+                spoken += f". {display.step_name(self._write_description)}"
+            label.setAccessibleName(spoken)
             for widget in (card, label, mark):
                 style = widget.style()
                 if style is not None:
                     style.unpolish(widget)
                     style.polish(widget)
-        self.setAccessibleDescription(f"Step {step + 1} of {len(self.names)}: {self.names[step]}")
+        self.setAccessibleDescription(
+            labels.TOOL_RUN_STEP_POSITION(
+                stage=step + 1, total=len(self.names), name=display.step_name(self.names[step])
+            )
+        )
 
 
 def ago(moment: datetime | None, now: datetime | None = None) -> str:
@@ -505,17 +551,19 @@ def ago(moment: datetime | None, now: datetime | None = None) -> str:
     aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
     seconds = max(0, int((current - aware).total_seconds()))
     if seconds < 60:
-        return "just now"
+        return labels.TOOL_RUN_NOW()
     if seconds < 3600:
-        return f"{seconds // 60} min ago"
+        return labels.TOOL_RUN_MINUTES(minutes=seconds // 60)
     if seconds < 86400:
-        return f"{seconds // 3600} h ago"
+        return labels.TOOL_RUN_HOURS(hours=seconds // 3600)
     days = seconds // 86400
     if days < 14:
-        return "1 day ago" if days == 1 else f"{days} days ago"
+        return labels.TOOL_RUN_DAYS(n=days)
     weeks = days // 7
     if weeks < 9:
-        return f"{weeks} weeks ago"
+        return labels.TOOL_RUN_WEEKS(n=weeks)
+    if viewing_draft():
+        return display_date(aware.astimezone().date())
     return aware.astimezone().strftime("%Y-%m-%d")
 
 
@@ -707,11 +755,11 @@ class ToolRunPage(QWidget):
         layout.setSpacing(12)
         header = QVBoxLayout()
         header.setSpacing(4)
-        self.back_button = QPushButton("Back to Tools")
+        self.back_button = QPushButton(labels.TOOL_RUN_BACK())
         self.back_button.setObjectName("toolRunBackButton")
         self.back_button.setProperty("kind", "quiet")
         self.back_button.setProperty("actionIcon", "none")
-        self.back_button.setAccessibleName("Back to Tools")
+        self.back_button.setAccessibleName(labels.TOOL_RUN_BACK())
         self.back_button.clicked.connect(self._back)
         header.addWidget(self.back_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.title_label = QLabel()
@@ -730,7 +778,7 @@ class ToolRunPage(QWidget):
         description_policy.setHeightForWidth(True)
         self.description_label.setSizePolicy(description_policy)
         description_row.addWidget(self.description_label, 1)
-        self.help_button = QPushButton("More about this tool")
+        self.help_button = QPushButton(labels.TOOL_RUN_HELP())
         self.help_button.setObjectName("toolRunHelpButton")
         self.help_button.setProperty("kind", "quiet")
         self.help_button.setProperty("actionIcon", "none")
@@ -738,13 +786,11 @@ class ToolRunPage(QWidget):
             lambda: self.help_requested.emit(self.adapter.help_topic if self.adapter else "")
         )
         description_row.addWidget(self.help_button, 0, Qt.AlignmentFlag.AlignTop)
-        self.full_tool_button = QPushButton("Open the full tool")
+        self.full_tool_button = QPushButton(labels.TOOL_RUN_FULL())
         self.full_tool_button.setObjectName("toolRunFullToolButton")
         self.full_tool_button.setProperty("kind", "quiet")
         self.full_tool_button.setProperty("actionIcon", "none")
-        self.full_tool_button.setToolTip(
-            "Today's window of this tool, with every option: paging, filters and its journal."
-        )
+        self.full_tool_button.setToolTip(labels.TOOL_RUN_FULL_TIP())
         self.full_tool_button.clicked.connect(
             lambda: self.full_tool_requested.emit(
                 str(getattr(self.adapter, "full_tool_key", self.adapter.key))
@@ -779,22 +825,22 @@ class ToolRunPage(QWidget):
         self.note_label.setProperty("typeStyle", "caption")
         self.note_label.setWordWrap(True)
         headline_row.addWidget(self.note_label, 1)
-        self.audit_button = QPushButton("Audit")
+        self.audit_button = QPushButton(labels.TOOL_RUN_AUDIT())
         self.audit_button.setObjectName("toolRunAuditButton")
         self.audit_button.setProperty("actionIcon", "none")
-        self.audit_button.setToolTip("Read the library (and Plex) again; nothing is written.")
+        self.audit_button.setToolTip(labels.TOOL_RUN_AUDIT_TIP())
         self.audit_button.clicked.connect(self.restart_or_audit)
-        self.continue_button = QPushButton(CONTINUE_TEXT)
+        self.continue_button = QPushButton(labels.TOOL_RUN_CONTINUE())
         self.continue_button.setObjectName("toolRunContinueButton")
         self.continue_button.setProperty("actionIcon", "none")
-        self.continue_button.setToolTip("Go on with the paused audit where it ended.")
+        self.continue_button.setToolTip(labels.TOOL_RUN_CONTINUE_TIP())
         self.continue_button.clicked.connect(self.continue_audit)
         self.continue_button.hide()
         # 0.8.36 (6A): an audit that found more than a page reads the next one.
-        self.load_more_button = QPushButton("Read more results")
+        self.load_more_button = QPushButton(labels.TOOL_RUN_MORE_RESULTS())
         self.load_more_button.setObjectName("toolRunLoadMoreButton")
         self.load_more_button.setProperty("actionIcon", "none")
-        self.load_more_button.setToolTip("Run another batch and add its results to the list.")
+        self.load_more_button.setToolTip(labels.TOOL_RUN_MORE_RESULTS_TIP())
         self.load_more_button.clicked.connect(self.load_more)
         self.load_more_button.hide()
         headline_row.addWidget(self.load_more_button)
@@ -826,7 +872,7 @@ class ToolRunPage(QWidget):
         progress_row = QHBoxLayout()
         self.progress_bar = QProgressBar()
         self.progress_bar.setObjectName("toolRunProgress")
-        self.progress_bar.setAccessibleName("Tool progress")
+        self.progress_bar.setAccessibleName(labels.TOOL_RUN_PROGRESS())
         self.progress_bar.setTextVisible(False)
         self.progress_bar.setMaximumHeight(8)
         progress_row.addWidget(self.progress_bar, 1)
@@ -834,22 +880,18 @@ class ToolRunPage(QWidget):
         self.progress_label.setObjectName("toolRunProgressText")
         self.progress_label.setProperty("typeStyle", "caption")
         progress_row.addWidget(self.progress_label, 2)
-        self.pause_button = QPushButton(PAUSE_TEXT)
+        self.pause_button = QPushButton(labels.TOOL_RUN_PAUSE())
         self.pause_button.setObjectName("toolRunPauseButton")
         self.pause_button.setProperty("actionIcon", "none")
-        self.pause_button.setToolTip(
-            "Pause the audit after the items it is reading; what it found stays listed."
-        )
+        self.pause_button.setToolTip(labels.TOOL_RUN_PAUSE_TIP())
         self.pause_button.clicked.connect(self.pause)
         progress_row.addWidget(self.pause_button)
         # 0.8.61: Pause, Continue and Cancel (no Stop); Cancel asks first.
-        self.cancel_button = QPushButton(f"{CANCEL_TEXT}…")
+        self.cancel_button = QPushButton(labels.TOOL_RUN_CANCEL())
         self.cancel_button.setObjectName("toolRunCancelButton")
         self.cancel_button.setProperty("actionIcon", "none")
-        self.cancel_button.setAccessibleName("Cancel: the job")
-        self.cancel_button.setToolTip(
-            "Cancel the audit after the item it is reading; it asks first."
-        )
+        self.cancel_button.setAccessibleName(labels.TOOL_RUN_CANCEL_JOB())
+        self.cancel_button.setToolTip(labels.TOOL_RUN_CANCEL_TIP())
         self.cancel_button.clicked.connect(self.cancel)
         progress_row.addWidget(self.continue_button)
         progress_row.addWidget(self.cancel_button)
@@ -861,7 +903,7 @@ class ToolRunPage(QWidget):
 
         self.table = QTableWidget(0, 1)
         self.table.setObjectName("toolRunTable")
-        self.table.setAccessibleName("Audit results: choose what to change")
+        self.table.setAccessibleName(labels.TOOL_RUN_AUDIT_RESULTS())
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -892,15 +934,15 @@ class ToolRunPage(QWidget):
         self.lower_tabs.setDocumentMode(True)
         self.details = QPlainTextEdit()
         self.details.setObjectName("toolRunDetails")
-        self.details.setAccessibleName("The selected row in full")
+        self.details.setAccessibleName(labels.TOOL_RUN_SELECTED_DETAIL())
         self.details.setReadOnly(True)
-        self.details.setPlaceholderText("Select a row to see it in full.")
+        self.details.setPlaceholderText(labels.TOOL_RUN_SELECT_ROW())
         self.log = QPlainTextEdit()
         self.log.setObjectName("toolRunLog")
-        self.log.setAccessibleName("What each step read or wrote")
+        self.log.setAccessibleName(labels.TOOL_RUN_HISTORY())
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(LOG_LINES)
-        self.lower_tabs.addTab(self.log, "Results")
+        self.lower_tabs.addTab(self.log, labels.TOOL_RUN_RESULTS())
         self.lower_tabs.hide()
         # V-04: in a short window the details give way first; the results keep three rows.
         self.lower_tabs.setMinimumHeight(1)
@@ -942,11 +984,11 @@ class ToolRunPage(QWidget):
         self.selection_label.setWordWrap(True)
         footer.addWidget(self.selection_label, 1)
         # 0.8.36 (6A): the tool's other actions (its saved choices, its journal); none writes.
-        self.more_button = QPushButton("More")
+        self.more_button = QPushButton(labels.TOOL_RUN_MORE())
         self.more_button.setObjectName("toolRunMoreButton")
         self.more_button.setProperty("actionIcon", "none")
-        self.more_button.setAccessibleName("More actions of this tool")
-        self.more_button.setToolTip("The tool's other actions.")
+        self.more_button.setAccessibleName(labels.TOOL_RUN_MORE_ACTIONS())
+        self.more_button.setToolTip(labels.TOOL_RUN_MORE_TIP())
         self.more_menu = QMenu(self.more_button)
         self.more_menu.setObjectName("toolRunMoreMenu")
         self.more_menu.aboutToShow.connect(self._refresh_more_menu)
@@ -955,22 +997,20 @@ class ToolRunPage(QWidget):
         self.more_button.setMenu(self.more_menu)
         self.more_button.hide()
         footer.addWidget(self.more_button)
-        self.choose_button = QPushButton("Use another value…")
+        self.choose_button = QPushButton(labels.TOOL_RUN_ANOTHER())
         self.choose_button.setObjectName("toolRunChooseButton")
         self.choose_button.setProperty("actionIcon", "none")
-        self.choose_button.setToolTip(
-            "Choose the value this row uses (a decision; nothing is written until Apply)."
-        )
+        self.choose_button.setToolTip(labels.TOOL_RUN_ANOTHER_TIP())
         self.choose_button.clicked.connect(lambda: self._row_menu(None))
         footer.addWidget(self.choose_button)
         footer.addWidget(self.audit_button)
-        self.preview_button = QPushButton("Preview")
+        self.preview_button = QPushButton(labels.TOOL_RUN_PREVIEW())
         self.preview_button.setObjectName("toolRunPreviewButton")
         self.preview_button.setProperty("kind", "primary")
         self.preview_button.setProperty("actionIcon", "none")
         self.preview_button.clicked.connect(self.preview)
         footer.addWidget(self.preview_button)
-        self.apply_button = QPushButton("Apply…")
+        self.apply_button = QPushButton(labels.TOOL_RUN_APPLY_BUTTON())
         self.apply_button.setObjectName("toolRunApplyButton")
         # It changes files: the amber write button; one structured confirmation follows.
         self.apply_button.setProperty("kind", "write")
@@ -978,7 +1018,7 @@ class ToolRunPage(QWidget):
         self.apply_button.setProperty("actionIcon", "none")
         self.apply_button.clicked.connect(self.apply)
         footer.addWidget(self.apply_button)
-        self.undo_button = QPushButton("Undo…")
+        self.undo_button = QPushButton(labels.TOOL_RUN_UNDO_BUTTON())
         self.undo_button.setObjectName("toolRunUndoButton")
         self.undo_button.setProperty("kind", "write")
         self.undo_button.setProperty("writeAction", True)
@@ -986,7 +1026,7 @@ class ToolRunPage(QWidget):
         self.undo_button.clicked.connect(self.undo)
         footer.addWidget(self.undo_button)
         outer.addWidget(footer_frame)
-        self.footnote = QLabel(WRITE_FOOTNOTE)
+        self.footnote = QLabel(labels.TOOL_RUN_WRITE_FOOTNOTE())
         self.footnote.setObjectName("toolRunFootnote")
         self.footnote.setProperty("typeStyle", "caption")
         self.footnote.setWordWrap(True)
@@ -1036,34 +1076,38 @@ class ToolRunPage(QWidget):
         self._audit_found = 0
         self._previewed_options = ()
         self.audit_run.reset()
-        self.title_label.setText(adapter.name)
-        self.title_label.setAccessibleName(f"Tool: {adapter.name}")
-        self.description_label.setText(adapter.description)
+        title = display.tool_title(adapter.key, adapter.name)
+        self.title_label.setText(title)
+        self.title_label.setAccessibleName(labels.TOOL_RUN_TOOL(name=title))
+        self.description_label.setText(display.adapter_text(adapter, adapter.description))
         # 0.8.58: the tool's declaration chooses its steps: five when it writes, else three.
         self._writes = tool_writes(adapter)
         self.steps.set_names(step_names(writes=self._writes))
         self._set_write_buttons(adapter)
-        self.footnote.setText(WRITE_FOOTNOTE if self._writes else READ_ONLY_FOOTNOTE)
-        self.footnote.setVisible(bool(getattr(adapter, "show_footnote", True)))
+        self.footnote.setText(
+            labels.TOOL_RUN_WRITE_FOOTNOTE() if self._writes else labels.TOOL_RUN_READ_FOOTNOTE()
+        )
         self.table.setAccessibleName(
-            "Audit results: choose what to change" if self._writes else "Results"
+            labels.TOOL_RUN_AUDIT_RESULTS() if self._writes else labels.TOOL_RUN_RESULTS()
         )
         # 0.8.x (unreleased; part C): a tool with no older window has no full tool.
         self.full_tool_button.setVisible(bool(getattr(adapter, "has_full_tool", True)))
         self.full_tool_button.setText(
-            str(getattr(adapter, "full_tool_label", "Open the full tool"))
+            display.adapter_text(
+                adapter, str(getattr(adapter, "full_tool_label", labels.TOOL_RUN_FULL()))
+            )
         )
         self.headline_label.setText(
-            "Not audited yet in this session" if self._writes else "Not run yet in this session"
+            labels.TOOL_RUN_NOT_AUDITED() if self._writes else labels.TOOL_RUN_NOT_RUN()
         )
-        last_word = "Last audit" if self._writes else "Last run"
         if last_audit is not None:
             when, summary = last_audit
-            self.note_label.setText(f"{last_word} {ago(when)}: {summary} · read-only")
+            last = labels.TOOL_RUN_LAST_AUDIT if self._writes else labels.TOOL_RUN_LAST_RUN
+            self.note_label.setText(last(when=ago(when), summary=summary))
         elif self._writes:
-            self.note_label.setText("Audit reads your files (and Plex); it never writes.")
+            self.note_label.setText(labels.TOOL_RUN_AUDIT_NOTE())
         else:
-            self.note_label.setText("Run reads your files (and Plex); it never writes.")
+            self.note_label.setText(labels.TOOL_RUN_RUN_NOTE())
         self.message_label.hide()
         self._build_filters(adapter)
         self._build_options(adapter)
@@ -1092,7 +1136,11 @@ class ToolRunPage(QWidget):
             self._title_row.addWidget(self.help_button, 0, Qt.AlignmentFlag.AlignVCenter)
         else:
             self._description_row.insertWidget(1, self.help_button, 0, Qt.AlignmentFlag.AlignTop)
-        self.footnote.setVisible(not picture_mode and bool(getattr(adapter, "show_footnote", True)))
+        self.footnote.setVisible(
+            not picture_mode
+            and bool(getattr(adapter, "show_footnote", True))
+            and (not self._writes or self._apply_changes_files())
+        )
         self.description_label.setVisible(not picture_mode)
         if callable(build):
             self.picture_panel = build(self)
@@ -1114,26 +1162,53 @@ class ToolRunPage(QWidget):
         self.steps.set_write_step(
             STEP_NAMES[STEP_APPLY] if changes_files and self._writes else None
         )
-        self.apply_button.setText(str(getattr(adapter, "apply_text", "") or "Apply…"))
-        self.undo_button.setText(str(getattr(adapter, "undo_text", "") or "Undo…"))
+        self.apply_button.setText(
+            display.adapter_text(adapter, str(getattr(adapter, "apply_text", "") or ""))
+            or labels.TOOL_RUN_APPLY_BUTTON()
+        )
+        self.undo_button.setText(
+            display.adapter_text(adapter, str(getattr(adapter, "undo_text", "") or ""))
+            or labels.TOOL_RUN_UNDO_BUTTON()
+        )
         self.apply_button.setProperty(
             "kind", "remove" if remove else "write" if changes_files else "primary"
         )
         self.apply_button.setProperty("writeAction", True if changes_files and not remove else None)
+        self.undo_button.setProperty("kind", "write" if changes_files else "primary")
+        self.undo_button.setProperty("writeAction", True if changes_files else None)
         restyle(self.apply_button)
+        restyle(self.undo_button)
 
-    def _apply_changes_files(self) -> bool:
+    def _protected_apply(self) -> bool:
+        """Keep the write guard and refresh for changes to a library too."""
         return self._writes and getattr(self.adapter, "apply_kind", "write") != "read"
 
+    def _apply_changes_files(self) -> bool:
+        return self._protected_apply() and getattr(self.adapter, "apply_kind", "write") != "change"
+
     def _ready_to_apply(self, preview: PreviewOutcome) -> bool:
-        return preview.spec is not None if self._apply_changes_files() else preview.count > 0
+        if self.adapter is None or not self._writes:
+            return False
+        if preview.spec is not None:
+            return self._protected_apply() or preview.count > 0
+        # A missing confirmation never authorizes a change. The two exceptions
+        # ask other programs to look again or drop cached cover images.
+        return (
+            not self._protected_apply()
+            and preview.count > 0
+            and (self.adapter.key, preview.refresh_operation)
+            in {
+                ("media_servers", "media_servers.refresh"),
+                ("kodi_library", "media_servers.kodi.covers.refresh"),
+            }
+        )
 
     def set_origin(self, origin: str | None) -> None:
         """0.8.37: the workspace the tool was opened from ("Duplicates"); Back goes there.
         None: Tools."""
 
         self._origin = origin or None
-        text = f"Back to {self._origin or 'Tools'}"
+        text = display.back_to(self._origin)
         self.back_button.setText(text)
         self.back_button.setAccessibleName(text)
 
@@ -1160,7 +1235,10 @@ class ToolRunPage(QWidget):
             if spec.kind == "choice":
                 combo = QComboBox()
                 for words, value in spec.choices:
-                    combo.addItem(words, value)
+                    combo.addItem(
+                        words if spec.choices_are_data else display.adapter_text(adapter, words),
+                        value,
+                    )
                 combo.currentIndexChanged.connect(
                     lambda _index, key=spec.key: self._filter_changed(key)
                 )
@@ -1168,7 +1246,7 @@ class ToolRunPage(QWidget):
                 self._filters_layout.addWidget(combo)
             else:
                 edit = QLineEdit()
-                edit.setPlaceholderText(spec.placeholder)
+                edit.setPlaceholderText(display.adapter_text(adapter, spec.placeholder))
                 edit.setClearButtonEnabled(True)
                 edit.textChanged.connect(lambda _text, key=spec.key: self._filter_changed(key))
                 if not spec.live:
@@ -1177,14 +1255,10 @@ class ToolRunPage(QWidget):
                 widget = edit
                 self._filters_layout.addWidget(edit, 1)
             widget.setObjectName(f"toolRunFilter_{spec.key}")
-            widget.setAccessibleName(spec.label)
+            widget.setAccessibleName(display.adapter_text(adapter, spec.label))
             widget.setToolTip(
-                spec.tooltip
-                or (
-                    "Narrows the listed results at once."
-                    if spec.live
-                    else "Applies when you audit (Enter audits)."
-                )
+                display.adapter_text(adapter, spec.tooltip)
+                or (labels.TOOL_RUN_FILTER_LIVE() if spec.live else labels.TOOL_RUN_FILTER_ENTER())
             )
             self._filter_widgets[spec.key] = widget
         if not any(spec.kind == "text" for spec in filters):
@@ -1197,10 +1271,10 @@ class ToolRunPage(QWidget):
         self._option_boxes = {}
         options: Sequence[ToolOption] = getattr(adapter, "options", ())
         for spec in options:
-            box = QCheckBox(spec.label)
+            box = QCheckBox(display.adapter_text(adapter, spec.label))
             box.setObjectName(f"toolRunOption_{spec.key}")
-            box.setAccessibleName(spec.label)
-            box.setToolTip(spec.tooltip)
+            box.setAccessibleName(display.adapter_text(adapter, spec.label))
+            box.setToolTip(display.adapter_text(adapter, spec.tooltip))
             box.setChecked(spec.default)
             box.toggled.connect(lambda _checked, key=spec.key: self._option_changed(key))
             self._option_boxes[spec.key] = box
@@ -1216,21 +1290,24 @@ class ToolRunPage(QWidget):
             if spec.writes and not writes and self.more_menu.actions():
                 # 0.8.37: the actions that write after the ones that read.
                 self.more_menu.addSeparator()
-            action = self.more_menu.addAction(spec.label)
+            action = self.more_menu.addAction(display.adapter_text(adapter, spec.label))
             action.setObjectName(f"toolRunAction_{spec.key}")
-            action.setToolTip(spec.tooltip)
-            action.setStatusTip(spec.tooltip)
+            action.setToolTip(display.adapter_text(adapter, spec.tooltip))
+            action.setStatusTip(display.adapter_text(adapter, spec.tooltip))
             action.setProperty("toolActionKey", spec.key)
             if spec.writes:
                 writes = True
-                mark_write_action(action, remove=spec.writes == "remove")
+                if spec.writes != "change":
+                    mark_write_action(action, remove=spec.writes == "remove")
             action.triggered.connect(lambda _checked=False, key=spec.key: self.run_action(key))
         self.more_menu.setToolTipsVisible(True)
         self.more_button.setVisible(bool(actions))
         self.more_button.setToolTip(
-            "The tool's other actions; one that writes plans first and asks before it writes."
+            labels.TOOL_RUN_MORE_WRITE()
+            if any(action.writes in {"write", "remove"} for action in actions)
+            else labels.EFFECT_MORE()
             if writes
-            else "The tool's other actions; none of them writes a file."
+            else labels.TOOL_RUN_MORE_READ()
         )
 
     def _refresh_more_menu(self) -> None:
@@ -1330,16 +1407,16 @@ class ToolRunPage(QWidget):
             self.waiting_label.hide()
             self.waiting_label.setText("")
             return
-        current = self.adapter.name
+        current = display.tool_title(self.adapter.key, self.adapter.name)
         if self._runner.phase == "audit" and self.audit_run.state in {"pausing", "cancelling"}:
-            ending = f"{current} is still ending its audit"
+            ending = labels.TOOL_RUN_FINISHING(name=current)
         elif self._runner.phase == "audit":
-            ending = f"{current} is still auditing (Pause ends it sooner)"
+            ending = labels.TOOL_RUN_AUDITING(name=current)
         elif self.writing:
-            ending = f"{current} is still writing; a write is never cut off"
+            ending = labels.TOOL_RUN_WRITING_NOW(name=current)
         else:
-            ending = f"{current} is still working"
-        text = f"{name} opens here when {current} is done: {ending}. One tool runs at a time."
+            ending = labels.TOOL_RUN_WORKING(name=current)
+        text = labels.TOOL_RUN_WAIT(name=name, current=current, ending=ending)
         self.waiting_label.setText(text)
         self.waiting_label.setAccessibleName(text)
         self.waiting_label.show()
@@ -1357,15 +1434,19 @@ class ToolRunPage(QWidget):
     def _tool_busy_reason(self) -> str:
         if not self.busy:
             return ""
-        name = self.adapter.name if self.adapter is not None else "Tools"
+        name = (
+            display.tool_title(self.adapter.key, self.adapter.name)
+            if self.adapter is not None
+            else labels.NAV_TOOLS()
+        )
         task = {
-            "audit": "audit",
-            "preview": "preview",
-            "apply": "Apply",
-            "undo": "Undo",
-            "choose": "choice",
-        }.get(self._runner.phase, "job")
-        return waits_for(f"the {name} {task}")
+            "audit": labels.TOOL_RUN_BUSY_AUDIT,
+            "preview": labels.TOOL_RUN_BUSY_PREVIEW,
+            "apply": labels.TOOL_RUN_APPLY,
+            "undo": labels.TOOL_RUN_BUSY_UNDO,
+            "choose": labels.TOOL_RUN_BUSY_CHOICE,
+        }.get(self._runner.phase, labels.TOOL_RUN_BUSY_JOB)
+        return labels.TOOL_RUN_BUSY(name=name, task=task())
 
     def _tool_command_blocked(self, ready: bool = True, reason: str = "") -> bool:
         return report_blocker(
@@ -1412,7 +1493,7 @@ class ToolRunPage(QWidget):
         self, offset: int, *, keep: bool, refresh: bool = True, continuing: bool = False
     ) -> None:
         adapter = self.adapter
-        if self._tool_command_blocked(adapter is not None, "Open a tool before running an audit."):
+        if self._tool_command_blocked(adapter is not None, labels.TOOL_RUN_OPEN_FIRST()):
             return
         if adapter is None:
             return
@@ -1431,7 +1512,7 @@ class ToolRunPage(QWidget):
             self._result_page = 0
             self._result_count_known = False
             self._result_cap = False
-            if not self._apply_changes_files():
+            if not self._protected_apply():
                 self._applied = None
         self._preview = None
         self._preview_service = None
@@ -1449,12 +1530,16 @@ class ToolRunPage(QWidget):
         def check() -> bool:
             return cancelled() or stopped()
 
+        presentation = _worker_presentation(adapter)
+
         def work(progress: Progress) -> object:
-            return cast(Any, adapter).audit(factory(), progress, check, **options)
+            service = factory()
+            with presentation:
+                return cast(Any, adapter).audit(service, progress, check, **options)
 
         self._start(
             "audit",
-            f"Reading for {adapter.name} (read-only)…",
+            labels.TOOL_RUN_READING(name=display.tool_title(adapter.key, adapter.name)),
             work,
             previous=self._audit_scope if continuing else None,
         )
@@ -1463,7 +1548,7 @@ class ToolRunPage(QWidget):
         """Load more: the next page of an audit that found more, added to the list."""
 
         offset = self._next_page
-        if self._tool_command_blocked(offset is not None, "All available results have been read."):
+        if self._tool_command_blocked(offset is not None, labels.TOOL_RUN_NO_MORE()):
             return
         if offset is None:
             return
@@ -1482,7 +1567,7 @@ class ToolRunPage(QWidget):
             scope = self._audit_scope
             choice = start_choice(
                 self,
-                self.adapter.name if self.adapter is not None else "The audit",
+                self.adapter.name if self.adapter is not None else labels.TOOL_RUN_AUDIT_TASK(),
                 done=scope.done if scope is not None else 0,
                 total=scope.total if scope is not None else None,
                 unit=self.job.unit,
@@ -1497,13 +1582,13 @@ class ToolRunPage(QWidget):
             return
         if self.audit_run.state in {"paused", "stopped"} and self._rows:
             count = len(self._rows)
-            word = "audit" if self._writes else "check"
-            if not self._ask(
-                self,
-                f"Start the {word} over",
-                f"Start the {word} over? The {count:,} result{'' if count == 1 else 's'} found "
-                "so far are cleared and every item is read again. Nothing is written.",
-            ):
+            title = labels.TOOL_RUN_RESTART_AUDIT if self._writes else labels.TOOL_RUN_RESTART_CHECK
+            question = (
+                labels.TOOL_RUN_RESTART_QUESTION
+                if self._writes
+                else labels.TOOL_RUN_RESTART_CHECK_QUESTION
+            )
+            if not self._ask(self, title(), question(n=count)):
                 return
         self.audit()
 
@@ -1514,12 +1599,12 @@ class ToolRunPage(QWidget):
             self.job.cancellation.request_pause()
             self.job.state = "paused"
             self._scope.pause()
-            self.progress_label.setText("Pausing before the next picture…")
+            self.progress_label.setText(labels.TOOL_RUN_PAUSE_PICTURE())
             self.pause_button.setEnabled(False)
             self._update()
         elif self._runner.phase == "audit" and self.audit_run.pause():
             self.job.state = "pausing"
-            self.progress_label.setText("Pausing after the items being read…")
+            self.progress_label.setText(labels.TOOL_RUN_PAUSING())
             self.pause_button.setEnabled(False)
         elif self._runner.phase == "apply":
             self._control_apply("pause")
@@ -1543,7 +1628,7 @@ class ToolRunPage(QWidget):
         if (
             self._tool_command_blocked(
                 self.audit_run.can_continue and offset is not None,
-                "There is no paused audit to continue.",
+                labels.TOOL_RUN_NOT_PAUSED(),
             )
             or offset is None
         ):
@@ -1576,7 +1661,7 @@ class ToolRunPage(QWidget):
             self._apply_changes_files()
         )
         question = cancel_question(
-            self.adapter.name if self.adapter is not None else "The job",
+            self.adapter.name if self.adapter is not None else labels.TOOL_RUN_JOB_TASK(),
             done=scope.done if scope.started else 0,
             total=scope.total,
             unit=self.job.unit,
@@ -1584,7 +1669,7 @@ class ToolRunPage(QWidget):
             paused=not self.busy,
         )
         if writes and (note := getattr(self.adapter, "apply_cancel_note", None)):
-            question = replace(question, detail=f"No more files are written. {note}")
+            question = replace(question, detail=labels.TOOL_RUN_CANCEL_NOTE(note=note))
         if not ask_cancel(self, question):
             return
         self._cancel_now()
@@ -1606,7 +1691,7 @@ class ToolRunPage(QWidget):
                 return
             self.job.state = "cancelling"
             self._cancel.set()
-            self.progress_label.setText("Cancelling after the item being read…")
+            self.progress_label.setText(labels.TOOL_RUN_CANCELLING())
             self.cancel_button.setEnabled(False)
             self.pause_button.setEnabled(False)
             if self._waiting_for:
@@ -1618,7 +1703,7 @@ class ToolRunPage(QWidget):
             try:
                 message = str(cancel_apply())
             except (OSError, RuntimeError, ValueError) as error:
-                self._set_message(f"Cancel did not finish: {error}", "danger")
+                self._set_message(labels.TOOL_RUN_CANCEL_FAILED(detail=str(error)), "danger")
                 return
             applied = self._applied
             if applied is not None:
@@ -1634,10 +1719,7 @@ class ToolRunPage(QWidget):
             self._set_message(message, "neutral")
             self._update()
         elif self.audit_run.can_cancel and self.audit_run.cancel():
-            self.note_label.setText(
-                f"Cancelled · the {len(self._rows):,} results found so far stay listed · "
-                "Audit starts over from the first item"
-            )
+            self.note_label.setText(labels.TOOL_RUN_CANCEL_RESULTS(count=len(self._rows)))
             self._audit_scope = None
             self._update()
 
@@ -1654,11 +1736,16 @@ class ToolRunPage(QWidget):
             control(action)
         else:
             return
-        word = "Pausing" if action == "pause" else "Cancelling"
-        unit = "step" if cancel_after_step else "group"
+        status = (
+            labels.TOOL_RUN_PAUSE_GROUP
+            if action == "pause"
+            else labels.TOOL_RUN_CANCEL_STEP
+            if cancel_after_step
+            else labels.TOOL_RUN_CANCEL_GROUP
+        )
         self.job.state = "pausing" if action == "pause" else "cancelling"
         self._apply_cancelled = action == "cancel"
-        self.progress_label.setText(f"{word} after the current {unit}…")
+        self.progress_label.setText(status())
         self.cancel_button.setEnabled(False)
         self.pause_button.setEnabled(False)
 
@@ -1671,10 +1758,18 @@ class ToolRunPage(QWidget):
         if self._blocked_write(paths):
             return
         self._writing = True
+        presentation = _worker_presentation(self.adapter)
+        factory = self._write_service_factory
+
+        def work(progress: Progress) -> object:
+            service = factory()
+            with presentation:
+                return resume(service, progress)
+
         self._start(
             "apply",
-            "Continuing with the confirmed changes…",
-            lambda progress: resume(self._write_service_factory(), progress),
+            labels.TOOL_RUN_CONTINUING(),
+            work,
             previous=self._apply_scope,
         )
 
@@ -1711,7 +1806,7 @@ class ToolRunPage(QWidget):
         if (
             self._tool_command_blocked(
                 adapter is not None and bool(rows) and self._writes,
-                "Choose changes to preview first.",
+                labels.TOOL_RUN_PREVIEW_FIRST(),
             )
             or adapter is None
         ):
@@ -1722,19 +1817,23 @@ class ToolRunPage(QWidget):
         query = self.query() if self._takes_query() else None
         self._previewed_query = query
 
+        catalog = current_catalog()
+
         def work(_progress: Progress) -> _BoundToolPreview:
             service = factory()
-            if getattr(adapter, "preview_progress", False) is True:
-                result = cast(Any, adapter).preview(service, rows, query=query, progress=_progress)
-            elif query is not None:
-                result = cast(Any, adapter).preview(service, rows, query=query)
-            else:
-                result = adapter.preview(service, rows)
+            # The adapter prepares the write confirmation on the worker, before the UI shows it.
+            with using_catalog(catalog):
+                if getattr(adapter, "preview_progress", False) is True:
+                    result = cast(Any, adapter).preview(
+                        service, rows, query=query, progress=_progress
+                    )
+                elif query is not None:
+                    result = cast(Any, adapter).preview(service, rows, query=query)
+                else:
+                    result = adapter.preview(service, rows)
             return _BoundToolPreview(result, service)
 
-        self._start(
-            "preview", f"Planning {_plural(len(rows), 'change')}; nothing is written…", work
-        )
+        self._start("preview", labels.TOOL_RUN_PLAN(n=len(rows)), work)
 
     def apply(self) -> None:
         adapter = self.adapter
@@ -1742,7 +1841,7 @@ class ToolRunPage(QWidget):
         if (
             self._tool_command_blocked(
                 adapter is not None and preview is not None and self._ready_to_apply(preview),
-                "Preview the chosen changes before applying them.",
+                labels.TOOL_RUN_APPLY_FIRST(),
             )
             or adapter is None
             or preview is None
@@ -1750,25 +1849,29 @@ class ToolRunPage(QWidget):
             return
         if not self._preview_current():
             self._set_message(
-                f"The {self._preview_change()} changed since the preview · preview again.",
+                self._preview_change_warning(),
                 "danger",
             )
             self._update()
             return
-        changes_files = self._apply_changes_files()
-        paths = self._write_paths() if changes_files else ()
-        if changes_files:
-            if self._blocked_write(paths) or preview.spec is None:
-                return
-            if not self._confirm(self, preview.spec):
-                self._set_message("Apply cancelled · nothing was written.", "neutral")
-                return
+        protected = self._protected_apply()
+        paths = self._write_paths() if protected else ()
+        if protected and (self._blocked_write(paths) or preview.spec is None):
+            return
+        if preview.spec is not None and not self._confirm(self, preview.spec):
+            self._set_message(
+                labels.TOOL_RUN_APPLY_DECLINED()
+                if self._apply_changes_files()
+                else labels.EFFECT_DECLINED(),
+                "neutral",
+            )
+            return
         # The modal confirmation yields to the event loop. Only its exact preview can proceed.
         if self.busy or self._preview is not preview or not self._preview_current():
-            self._set_message("The preview changed during confirmation · preview again.", "danger")
+            self._set_message(labels.TOOL_RUN_PREVIEW_CHANGED(), "danger")
             self._update()
             return
-        if changes_files and self._blocked_write(paths):
+        if protected and self._blocked_write(paths):
             return
         factory, preview_service = self._writer_for(adapter), self._preview_service
         self._cancel = threading.Event()
@@ -1787,15 +1890,25 @@ class ToolRunPage(QWidget):
             return cancel.is_set() or (boundary is not None and not boundary.wait_for_permission())
 
         apply_with_stop = getattr(adapter, "apply_with_stop", None)
+        presentation = _worker_presentation(adapter)
 
         def work(progress: Progress) -> object:
             service = factory() if preview_service is None else preview_service
-            if callable(apply_with_stop):
-                return apply_with_stop(service, preview, progress, stopped)
-            return adapter.apply(service, preview, progress)
+            with presentation:
+                if callable(apply_with_stop):
+                    return apply_with_stop(service, preview, progress, stopped)
+                return adapter.apply(service, preview, progress)
 
-        self._writing = changes_files
-        message = "Writing and verifying each file…" if changes_files else "Sending requests…"
+        self._writing = protected
+        message = getattr(adapter, "apply_progress", None)
+        if message:
+            message = display.adapter_text(adapter, message)
+        else:
+            message = (
+                labels.TOOL_RUN_WRITING()
+                if self._apply_changes_files()
+                else labels.TOOL_RUN_SENDING()
+            )
         self._start("apply", message, work, boundary=boundary)
 
     def undo(self) -> None:
@@ -1805,7 +1918,7 @@ class ToolRunPage(QWidget):
         if (
             self._tool_command_blocked(
                 adapter is not None and applied is not None and operation is not None,
-                "There is no finished change to undo here.",
+                labels.TOOL_RUN_NO_UNDO(),
             )
             or adapter is None
             or applied is None
@@ -1825,16 +1938,16 @@ class ToolRunPage(QWidget):
                 preview = cast(Any, adapter).review_undo(service, applied, progress)
                 return _UndoReview(adapter, applied, service, preview)
 
-            self._start("undo_review", "Checking which files still match…", read)
+            self._start("undo_review", labels.TOOL_RUN_UNDO_CHECK(), read)
             return
         if not self._confirm(self, adapter.undo_spec(applied)):
-            self._set_message("Undo cancelled · nothing changed.", "neutral")
+            self._set_message(labels.TOOL_RUN_UNDO_DECLINED(), "neutral")
             return
         if self._tool_command_blocked(
             self.adapter is adapter
             and self._applied is applied
             and self._undo_operation == operation,
-            "The selected Undo changed. Review the current result before undoing it.",
+            labels.TOOL_RUN_UNDO_CHANGED(),
         ):
             return
         if self._blocked_write(paths):
@@ -1845,7 +1958,12 @@ class ToolRunPage(QWidget):
             return adapter.undo(factory(), operation)
 
         self._writing = True
-        self._start("undo", "Restoring the files from their verified backups…", work)
+        progress = getattr(adapter, "undo_progress", "")
+        self._start(
+            "undo",
+            display.adapter_text(adapter, progress) if progress else labels.TOOL_RUN_UNDO_RESTORE(),
+            work,
+        )
 
     def _confirm_reviewed_undo(self, review: _UndoReview) -> None:
         def current() -> bool:
@@ -1860,7 +1978,7 @@ class ToolRunPage(QWidget):
         if not current() or not review.preview.spec:
             return
         if not self._confirm(self, review.preview.spec):
-            self._set_message("Undo cancelled · nothing changed.", "neutral")
+            self._set_message(labels.TOOL_RUN_UNDO_DECLINED(), "neutral")
             return
         if not current() or self._blocked_write(()):
             return
@@ -1880,7 +1998,7 @@ class ToolRunPage(QWidget):
             )
 
         self._writing = True
-        self._start("undo", "Moving the confirmed files to recovery…", execute, boundary=boundary)
+        self._start("undo", labels.TOOL_RUN_UNDO_MOVE(), execute, boundary=boundary)
 
     def _writer_for(self, adapter: ToolAdapter) -> Callable[[], Any]:
         factory = getattr(adapter, "write_service_factory", None)
@@ -1901,18 +2019,19 @@ class ToolRunPage(QWidget):
 
     def choose(self, row: ToolRow, value: str) -> None:
         adapter = self.adapter
-        if self._tool_command_blocked(
-            adapter is not None, "Open the tool again to choose a value."
-        ):
+        if self._tool_command_blocked(adapter is not None, labels.TOOL_RUN_REOPEN()):
             return
         if adapter is None:
             return
         factory = self._write_service_factory
+        presentation = _worker_presentation(adapter)
 
         def work(_progress: Progress) -> object:
-            return adapter.choose(factory(), row, value)
+            service = factory()
+            with presentation:
+                return adapter.choose(service, row, value)
 
-        self._start("choose", f"Saving your choice: {value}…", work)
+        self._start("choose", labels.TOOL_RUN_SAVING(value=value), work)
 
     def choose_typed(self, row: ToolRow | None = None) -> None:
         """Use another value… > Type another…: the tool saves a typed value (its
@@ -1922,15 +2041,15 @@ class ToolRunPage(QWidget):
         label = str(getattr(self.adapter, "free_choice", "") or "")
         if (
             self._tool_command_blocked(
-                row is not None and bool(label), "Choose a result that accepts another value."
+                row is not None and bool(label), labels.TOOL_RUN_CHOOSE_VALUE()
             )
             or row is None
         ):
             return
         value = self._ask_text(
             self,
-            label.rstrip("…"),
-            f"The value to use for {row.cells[0] if row.cells else row.key}:",
+            display.adapter_text(self.adapter, label).rstrip("…"),
+            labels.TOOL_RUN_TYPED_VALUE(item=row.cells[0] if row.cells else row.key),
             row.choices[0] if row.choices else "",
         )
         if value:
@@ -1946,7 +2065,7 @@ class ToolRunPage(QWidget):
         if (
             self._tool_command_blocked(
                 adapter is not None and spec is not None and self._action_available(spec, row),
-                "This action is unavailable for the current selection.",
+                labels.TOOL_RUN_ACTION_UNAVAILABLE(),
             )
             or adapter is None
             or spec is None
@@ -1969,15 +2088,21 @@ class ToolRunPage(QWidget):
         factory = self._write_service_factory
         query = self.query()
 
+        # Secondary write previews need the same language as the primary confirmation.
+        presentation = (
+            using_catalog(current_catalog()) if spec.writes else _worker_presentation(adapter)
+        )
+
         def work(_progress: Progress) -> object:
             service = factory()
-            result = cast(Any, adapter).run_action(service, key, rows, query)
+            with presentation:
+                result = cast(Any, adapter).run_action(service, key, rows, query)
             return (
                 _BoundToolPreview(result, service) if isinstance(result, PreviewOutcome) else result
             )
 
         self._runner_action = key
-        self._start("action", spec.progress_text, work)
+        self._start("action", display.adapter_text(adapter, spec.progress_text), work)
 
     def _write_action(self, key: str, preview: PreviewOutcome, service: Any = None) -> None:
         """0.8.37: a write action's plan is ready: the one structured confirmation, then the
@@ -1995,7 +2120,7 @@ class ToolRunPage(QWidget):
             return
         self._set_message(preview.message, "neutral")
         if not self._confirm(self, preview.spec):
-            self._set_message("Cancelled · nothing was changed.", "neutral")
+            self._set_message(labels.TOOL_RUN_CANCELLED(), "neutral")
             return
         if self._blocked_write(paths):
             return
@@ -2008,9 +2133,18 @@ class ToolRunPage(QWidget):
 
         spec = self._action_spec(key)
         self._writing = True
-        self._start(
-            "action_apply", f"{spec.label.rstrip('…') if spec else 'Writing'}: writing…", work
+        status = (
+            labels.EFFECT_KODI()
+            if preview.spec.kind == "change" and adapter.key == "kodi_album_covers"
+            else labels.EFFECT_PLEX()
+            if preview.spec.kind == "change"
+            else labels.TOOL_SERVER_ACTION_WRITING(
+                action=display.adapter_text(adapter, spec.label).rstrip("…")
+            )
+            if spec
+            else labels.TOOL_SERVER_WRITING()
         )
+        self._start("action_apply", status, work)
 
     # Running ---------------------------------------------------------------------------------
 
@@ -2061,36 +2195,33 @@ class ToolRunPage(QWidget):
             pause=resumable,
             stop=controlled_apply or stop_after_step or cancellable_audit,
             continue_after_stop=resumable and boundary is None,
-            pause_note=(
-                ""
-                if resumable
-                else "This step can't hold part-way: Cancel ends it at its next safe point."
-            ),
+            pause_note=("" if resumable else labels.TOOL_RUN_NO_PAUSE()),
             writes_files=writes,
         )
         self.cancel_button.setVisible(controlled_apply or stop_after_step or cancellable_audit)
         note = getattr(
             self.adapter,
             "apply_cancel_note",
-            "Files already written stay written, with their Undo.",
+            labels.TOOL_RUN_KEPT(),
         )
         kept = f" {note}" if writes else ""
         self.cancel_button.setToolTip(
-            f"Cancel after the current group (it asks first): nothing more is written.{kept}"
+            labels.EFFECT_STOP()
+            if not writes and (controlled_apply or stop_after_step)
+            else labels.TOOL_RUN_CANCEL_GROUP_TIP() + kept
             if controlled_apply
-            else f"Cancel after the current step (it asks first): nothing more is written.{kept}"
+            else labels.TOOL_RUN_CANCEL_STEP_TIP() + kept
             if stop_after_step
-            else "Cancel the audit at its next safe boundary (it asks first); Audit then starts "
-            "over from the first item."
+            else labels.TOOL_RUN_CANCEL_AUDIT_TIP()
         )
         self.cancel_button.setEnabled(True)
         self.pause_button.setVisible(resumable)
         self.pause_button.setToolTip(
-            "Pause before the next picture. Continue checks the confirmation again."
+            labels.TOOL_RUN_PAUSE_PICTURE_TIP()
             if boundary is not None
-            else "Pause after the current group."
+            else labels.TOOL_RUN_PAUSE_GROUP_TIP()
             if controlled_apply
-            else "Pause the audit at its next safe boundary."
+            else labels.TOOL_RUN_PAUSE_AUDIT_TIP()
         )
         self.pause_button.setEnabled(True)
         self.progress_box.show()
@@ -2133,6 +2264,11 @@ class ToolRunPage(QWidget):
             self._preview = None
             self._preview_service = None
             headline, found_now = result.headline, result.found
+            shown_headline, read_note = (
+                result.display_summary()
+                if result.display_summary is not None and viewing_draft()
+                else (headline, result.read_note)
+            )
             # 0.8.60: a read-only audit counts what its pages found; 0.8.61: a Continue that
             # replaces the list counts it afresh.
             self._audit_found = (self._audit_found if appended and not replaces else 0) + (
@@ -2151,8 +2287,17 @@ class ToolRunPage(QWidget):
                         if self._rows
                         else result.headline
                     )
-            self.headline_label.setText(headline)
-            self._audit_summary = (headline, result.read_note)
+                if not self._writes or self._rows:
+                    title = (
+                        labels.TOOL_RUN_TO_CHANGE
+                        if self._writes
+                        else labels.TOOL_RUN_NEED_ATTENTION
+                    )
+                    shown_headline = title(
+                        results=labels.TOOL_RUN_RESULTS_COUNT(n=len(self._rows)), found=found_now
+                    )
+            self.headline_label.setText(shown_headline)
+            self._audit_summary = (shown_headline, read_note)
             # 0.8.36 (6A): an audit that found more than a page offers Load more.
             self._next_page = (
                 result.next_offset
@@ -2166,41 +2311,38 @@ class ToolRunPage(QWidget):
             self._result_cap = (
                 result.more_available and self._next_page is None and not result.cancelled
             )
-            more = (
-                " · more remain: Read more results runs another batch"
-                if self._next_page is not None
-                else " · more remain"
-                if result.more_available
-                else ""
-            )
-            ran = "Audited" if self._writes else "Ran"
-            note = f"{ran} {ago(self._audited_at)}, read-only · {result.read_note}{more}"
+            ran = labels.TOOL_RUN_AUDITED if self._writes else labels.TOOL_RUN_RAN
+            note = ran(when=ago(self._audited_at), note=read_note)
+            if self._next_page is not None:
+                note += " · " + labels.TOOL_RUN_MORE_BATCH()
+            elif result.more_available:
+                note += " · " + labels.TOOL_RUN_MORE_LEFT()
             self._log_lines(result.lines)
             if result.cancelled:
                 if result.total > 0:
                     self._scope.advance(result.read, result.total)
                 state = self.audit_run.interrupted(result.next_offset)
-                listed = f"the {len(self._rows):,} results found so far stay listed"
-                read = f"{result.read:,} of {result.total:,}"
                 if state == "paused":
-                    note = (
-                        f"Paused after reading {read} · {listed} · "
-                        f"Continue goes on with item {result.read + 1:,}"
+                    note = labels.TOOL_RUN_PAUSED_NOTE(
+                        done=result.read,
+                        total=result.total,
+                        count=len(self._rows),
+                        next=result.read + 1,
                     )
                 elif state == "idle":
-                    # 0.8.61: Cancel forgot the place; the next audit starts over.
                     self._audit_scope = None
-                    note = (
-                        f"Cancelled after reading {read} · {listed} · "
-                        "Audit starts over from the first item"
+                    note = labels.TOOL_RUN_CANCELLED_NOTE(
+                        done=result.read, total=result.total, count=len(self._rows)
                     )
                 else:
-                    note = f"Ended after reading {read} · {listed} · Audit reads every item again"
+                    note = labels.TOOL_RUN_ENDED_NOTE(
+                        done=result.read, total=result.total, count=len(self._rows)
+                    )
                 if result.stop_reason:
                     note += f" · {result.stop_reason}"
                 found = self._found(self._rows)
                 self.headline_label.setText(
-                    f"{found:,} found so far" if self._rows else "Nothing found so far"
+                    labels.TOOL_RUN_FOUND(found=found) if self._rows else labels.TOOL_RUN_NONE_YET()
                 )
             else:
                 self.audit_run.completed()
@@ -2227,12 +2369,12 @@ class ToolRunPage(QWidget):
                 kept = ""
                 if self._apply_changes_files() and result.count:
                     kept = (
-                        " The files already written stay written."
+                        " " + labels.TOOL_RUN_ALREADY_WRITTEN()
                         if getattr(self.adapter, "apply_cancel_note", None)
-                        else " The files already written stay written, with their Undo."
+                        else " " + labels.TOOL_RUN_ALREADY_UNDO()
                     )
                 result = ApplyOutcome(
-                    f"Cancelled · {result.message}{kept}",
+                    labels.TOOL_RUN_CANCELLED_APPLY(message=result.message) + kept,
                     result.undo_operation_id,
                     count=result.count,
                     problems=result.problems,
@@ -2251,9 +2393,9 @@ class ToolRunPage(QWidget):
             on_applied = getattr(self.adapter, "on_applied", None)
             if callable(on_applied):
                 on_applied(result)
-            if self._apply_changes_files() and (result.count or not result.paused):
+            if self._protected_apply() and (result.count or not result.paused):
                 self.wrote.emit(self.adapter.key)
-            if self._apply_changes_files() and not result.paused:
+            if self._protected_apply() and not result.paused:
                 self.audit(refresh=False)
         elif phase == "undo_review" and isinstance(result, _UndoReview):
             self._update()
@@ -2349,14 +2491,24 @@ class ToolRunPage(QWidget):
             self._resuming = False
             if cancelled:
                 self.audit_run.failed()
-                self._set_message("Audit cancelled · nothing was written.", "neutral")
+                self._set_message(labels.TOOL_RUN_AUDIT_CANCELLED(), "neutral")
                 self._update()
                 return
             self.audit_run.reset()
         # Errors are banners, never completion messages.
-        self._set_message(f"{what} did not finish: {message[:400]}{safe}", "danger")
+        banner = {
+            "audit": labels.TOOL_RUN_FAIL_AUDIT,
+            "preview": labels.TOOL_RUN_FAIL_PREVIEW,
+            "apply": labels.TOOL_RUN_FAIL_APPLY,
+            "undo": labels.TOOL_RUN_FAIL_UNDO,
+            "choose": labels.TOOL_RUN_FAIL_CHOOSE,
+            "action": labels.TOOL_RUN_FAIL_ACTION,
+            "action_apply": labels.TOOL_RUN_FAIL_WRITE,
+        }.get(phase, labels.TOOL_RUN_FAIL_STEP)
+        detail = display.adapter_error(self.adapter, message) if phase == "audit" else message
+        self._set_message(banner(detail=detail[:400]), "danger")
         self._log_lines((f"{what} did not finish: {message}{safe}",))
-        if phase in {"undo", "action_apply"} or (phase == "apply" and self._apply_changes_files()):
+        if phase in {"undo", "action_apply"} or (phase == "apply" and self._protected_apply()):
             self.wrote.emit(self.adapter.key if self.adapter else "")
         self._update()
 
@@ -2460,7 +2612,14 @@ class ToolRunPage(QWidget):
         self.table.setSortingEnabled(False)
         self.table.clear()
         self.table.setColumnCount(len(columns))
+        # Existing layouts use the English schema, including keys for empty or repeated headers.
         self.table.setHorizontalHeaderLabels(list(columns))
+        if self._session_factory is not None and self._result_layout is None:
+            self._result_column_ids = table_column_ids(self.table.model())
+        if viewing_draft():
+            self.table.setHorizontalHeaderLabels(
+                [display.adapter_text(adapter, text) for text in columns]
+            )
         self.table.setRowCount(len(rows))
         self.table.setColumnHidden(0, not self._writes)
         self._fill_generation += 1
@@ -2497,6 +2656,7 @@ class ToolRunPage(QWidget):
         self._filling = last < len(rows)
         for index in range(first, last):
             row = rows[index]
+            words, explanation, tip = row.text_for_display()
             check = QTableWidgetItem()
             flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
             if row.selectable and self._writes:
@@ -2509,13 +2669,13 @@ class ToolRunPage(QWidget):
             check.setData(_ROW_KEY_ROLE, row.key)
             check.setData(
                 Qt.ItemDataRole.AccessibleTextRole,
-                f"Change {row.cells[0] if row.cells else row.key}",
+                labels.TOOL_RUN_CHANGE(item=words[0] if words else row.key),
             )
             self.table.setItem(index, 0, check)
             cells = [check] if panel is not None else None
-            for column, value in enumerate(row.cells, start=1):
+            for column, value in enumerate(words, start=1):
                 cell = QTableWidgetItem(value)
-                cell.setToolTip(row.tooltip or value)
+                cell.setToolTip(tip or value)
                 if column == 1:
                     font = cell.font()
                     font.setBold(True)
@@ -2525,9 +2685,11 @@ class ToolRunPage(QWidget):
                     cells.append(cell)
             if why_heading:
                 why = QTableWidgetItem(
-                    row.why if not row.needs_choice else f"Needs your choice: {row.why}"
+                    explanation
+                    if not row.needs_choice
+                    else labels.TOOL_RUN_NEEDS_CHOICE(why=explanation)
                 )
-                why.setToolTip(row.why)
+                why.setToolTip(explanation)
                 self.table.setItem(index, len(columns) - 1, why)
                 if cells is not None:
                     cells.append(why)
@@ -2595,6 +2757,7 @@ class ToolRunPage(QWidget):
                 default_page_size=self._result_page_size if self._paged_results() else None,
                 sorts_loaded_rows=True,
                 remember_order=True,
+                column_ids=self._result_column_ids,
                 fit=fit,
             )
             if self._result_layout.page_size is not None:
@@ -2627,13 +2790,19 @@ class ToolRunPage(QWidget):
         elif getattr(adapter, "has_details", False):
             self.details.setPlainText(cast(Any, adapter).details_text(row))
         else:
+            words, explanation, _ = row.text_for_display()
             facts = [
-                f"{heading}\n{value}"
-                for heading, value in zip(adapter.columns, row.cells, strict=False)
+                f"{display.adapter_text(adapter, heading)}\n{value}"
+                for heading, value in zip(adapter.columns, words, strict=False)
                 if value
             ]
-            if row.why:
-                facts.append(f"{adapter.why_column or 'Why this'}\n{row.why}")
+            if explanation:
+                heading = (
+                    display.adapter_text(adapter, adapter.why_column)
+                    if adapter.why_column
+                    else labels.TOOL_RUN_WHY()
+                )
+                facts.append(f"{heading}\n{explanation}")
             self.details.setPlainText("\n\n".join(facts))
         self._update()
 
@@ -2665,17 +2834,11 @@ class ToolRunPage(QWidget):
             return ""
         if self._rows:
             words = self._live_filter_words()
-            return f"No result found so far matches “{words}”." if words else ""
+            return labels.TOOL_RUN_NONE_MATCH(query=words) if words else ""
         if self._audit_summary is None:
             if not self._writes:
-                return (
-                    "Nothing listed yet. Run reads your files (and Plex) and lists what it finds; "
-                    "it never writes."
-                )
-            return (
-                "Nothing listed yet. The audit reads your files (and Plex) and lists what this "
-                "tool would change; it never writes."
-            )
+                return labels.TOOL_RUN_EMPTY_READ()
+            return labels.TOOL_RUN_EMPTY_WRITE()
         headline, note = self._audit_summary
         summary = f"{headline.rstrip('.')}."
         if note:
@@ -2683,7 +2846,7 @@ class ToolRunPage(QWidget):
         return summary
 
     def _empty_action_text(self) -> str:
-        return "Clear the filter" if self._rows else ""
+        return labels.TOOL_RUN_CLEAR_FILTER() if self._rows else ""
 
     def _empty_action(self) -> None:
         if self._rows:
@@ -2749,12 +2912,12 @@ class ToolRunPage(QWidget):
         menu = QMenu(self)
         menu.setObjectName("toolRunChoiceMenu")
         for value in row.choices:
-            action = menu.addAction(f"Use “{value}”")
+            action = menu.addAction(labels.TOOL_RUN_USE(value=value))
             action.triggered.connect(lambda _checked=False, choice=value: self.choose(row, choice))
         if typed:
             if row.choices:
                 menu.addSeparator()
-            action = menu.addAction(typed)
+            action = menu.addAction(display.adapter_text(self.adapter, typed))
             action.setObjectName("toolRunTypedChoice")
             action.triggered.connect(lambda _checked=False: self.choose_typed(row))
         anchor = (
@@ -2776,12 +2939,12 @@ class ToolRunPage(QWidget):
             and (self._previewed_query is None or self.query() == self._previewed_query)
         )
 
-    def _preview_change(self) -> str:
+    def _preview_change_warning(self, *, short: bool = False) -> str:
         if self._options_now() != self._previewed_options:
-            return "options"
+            return labels.TOOL_RUN_SHORT_OPTIONS() if short else labels.TOOL_RUN_STALE_OPTIONS()
         if self._previewed_query is not None and self.query() != self._previewed_query:
-            return "filters"
-        return "choice"
+            return labels.TOOL_RUN_SHORT_FILTERS() if short else labels.TOOL_RUN_STALE_FILTERS()
+        return labels.TOOL_RUN_SHORT_CHOICE() if short else labels.TOOL_RUN_STALE_CHOICE()
 
     def current_step(self, checked: Sequence[ToolRow] | None = None) -> int:
         if not self._writes:
@@ -2819,7 +2982,9 @@ class ToolRunPage(QWidget):
         state = self.audit_run.state
         apply_paused = self._applied is not None and self._applied.paused
         self.audit_button.setText(
-            "Audit again" if self._audited_at or state in {"paused", "stopped"} else "Audit"
+            labels.TOOL_RUN_AGAIN()
+            if self._audited_at or state in {"paused", "stopped"}
+            else labels.TOOL_RUN_AUDIT()
         )
         set_action_blocker(
             self.audit_button,
@@ -2832,15 +2997,11 @@ class ToolRunPage(QWidget):
         self.continue_button.setToolTip(
             busy_reason
             or (
-                "Continue the exact confirmed changes."
-                if apply_paused
-                else "Go on with the paused audit where it ended."
+                labels.TOOL_RUN_CONTINUE_APPLY() if apply_paused else labels.TOOL_RUN_CONTINUE_TIP()
             )
         )
         if self.busy and self.job.cancellation is not None:
-            self.continue_button.setToolTip(
-                "Continue at the next picture while confirmation is valid."
-            )
+            self.continue_button.setToolTip(labels.TOOL_RUN_CONTINUE_PICTURE())
         self.continue_button.setVisible(can_continue)
         self.continue_button.setEnabled(can_continue)
         if not busy:
@@ -2858,9 +3019,7 @@ class ToolRunPage(QWidget):
             self.picture_panel.setEnabled(not busy)
         self.empty_state.refresh()
         self.preview_button.setText(
-            f"Preview {len(checked):,} {noun}{'' if len(checked) == 1 else 's'}"
-            if checked
-            else "Preview"
+            display.preview_count(len(checked), noun) if checked else labels.TOOL_RUN_PREVIEW()
         )
         set_action_blocker(
             self.preview_button, busy_reason, enabled=bool(checked) and not apply_paused
@@ -2879,12 +3038,14 @@ class ToolRunPage(QWidget):
             busy_reason
             or (
                 (
-                    "Write the previewed changes; one confirmation follows."
+                    labels.TOOL_RUN_APPLY_READY()
                     if self._apply_changes_files()
-                    else "Run the previewed request. Music files stay as they are."
+                    else labels.EFFECT_CONFIRM()
+                    if self._preview is not None and self._preview.spec is not None
+                    else labels.TOOL_RUN_REQUEST()
                 )
                 if ready
-                else "Preview the chosen changes first; Apply stays off until a preview has run."
+                else labels.TOOL_RUN_PREVIEW_REQUIRED()
             )
         )
         self.undo_button.setVisible(
@@ -2919,17 +3080,17 @@ class ToolRunPage(QWidget):
         shown = self.table.rowCount()
         waiting = sum(row.needs_choice for row in self._rows)
         if total:
-            parts = [f"{len(checked):,} of {total:,} selected"]
+            parts = [labels.TOOL_RUN_SELECTION(selected=len(checked), total=total)]
         elif self._audit_summary is not None:
-            parts = ["No results selected"]
+            parts = [labels.TOOL_RUN_NONE_SELECTED()]
         else:
-            parts = ["Run the audit to begin"]
+            parts = [labels.TOOL_RUN_BEGIN()]
         if total and shown != total:
-            parts.append(f"{shown:,} shown")
+            parts.append(labels.TOOL_RUN_SHOWN(shown=shown))
         if waiting:
-            parts.append(f"{waiting:,} need your choice")
+            parts.append(labels.TOOL_RUN_WAITING(count=waiting))
         if self._preview is not None and not preview_current:
-            parts.append(f"the {self._preview_change()} changed: preview again")
+            parts.append(self._preview_change_warning(short=True))
         self.selection_label.setText(" · ".join(parts))
         if not self._writes:
             self._update_read_only(step, total, shown)
@@ -2949,9 +3110,7 @@ class ToolRunPage(QWidget):
         )
         self.results_pager.setEnabled(not busy)
         if self._result_cap:
-            self._result_cap_note.setText(
-                f"Showing the first {len(self._rows):,}; narrow the audit to see more."
-            )
+            self._result_cap_note.setText(labels.TOOL_RUN_CAP(count=len(self._rows)))
 
     def _update_read_only(self, step: int, total: int, shown: int) -> None:
         """0.8.58: a read-only tool's bar: Run (Run again), and what it found; it has no
@@ -2962,20 +3121,22 @@ class ToolRunPage(QWidget):
         self.choose_button.hide()
         state = self.audit_run.state
         self.audit_button.setText(
-            "Run again" if self._audited_at or state in {"paused", "stopped"} else "Run"
+            labels.TOOL_RUN_RUN_AGAIN()
+            if self._audited_at or state in {"paused", "stopped"}
+            else labels.TOOL_RUN_RUN()
         )
         kind = "quiet" if step == STEP_RESULTS else "primary"
         if self.audit_button.property("kind") != kind:
             self.audit_button.setProperty("kind", kind)
             restyle(self.audit_button)
         if total:
-            parts = [_plural(total, "result")]
+            parts = [labels.TOOL_RUN_RESULTS_COUNT(n=total)]
             if shown != total:
-                parts.append(f"{shown:,} shown")
+                parts.append(labels.TOOL_RUN_SHOWN(shown=shown))
         elif self._audit_summary is not None:
-            parts = ["Nothing found"]
+            parts = [labels.TOOL_RUN_NOTHING_FOUND()]
         else:
-            parts = ["Choose what to check, then Run"]
+            parts = [labels.TOOL_RUN_CHOOSE_THEN_RUN()]
         self.selection_label.setText(" · ".join(parts))
 
     def _show_job_checkpoint(self, can_continue: bool, apply_paused: bool) -> None:

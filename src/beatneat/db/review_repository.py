@@ -73,7 +73,7 @@ from beatneat.application.review_album_artist import (
     ReviewAlbumArtistEvidence,
     ReviewAlbumArtistRules,
 )
-from beatneat.application.review_release_positions import written_positions
+from beatneat.application.review_release_positions import with_cleared_positions, written_positions
 from beatneat.application.review_spellings import (
     ReviewSpellingSnapshot,
     snapshot_review_spellings,
@@ -140,6 +140,7 @@ from beatneat.domain.identification import (
 )
 from beatneat.domain.metadata import Positions, normalize_position
 from beatneat.domain.pipeline import (
+    RECORDING_CHECK_REASONS,
     IdentificationState,
     ReviewState,
     confidence_band_for,
@@ -1544,6 +1545,7 @@ class IdentificationReviewRepository:
             _kept_release_values(approval) if approval is not None else {}
         )
         positions = keep_approved_positions(positions, kept_release)
+        positions = with_cleared_positions(positions, cleared_fields)
         kept_text = policy_kept if approval is None else (approved_kept_text or ())
         display_spelling_kept: list[str] = []
         keep_spelling = self._settings.write_display_only_spelling == "never"
@@ -1752,6 +1754,7 @@ class IdentificationReviewRepository:
             cleared_fields=cleared_fields,
             approval_origin=approval.origin if approval is not None else None,
             needs_date_reapproval=needs_date_reapproval,
+            recording_check_pending=inventory.unresolved_reason in RECORDING_CHECK_REASONS,
         )
 
     def _same_filename_artist(self, filename_artist: str, proposed_artist: str) -> bool:
@@ -1962,7 +1965,12 @@ class IdentificationReviewRepository:
                     candidate, inventory, evidence.get(candidate.id, ()), confidence_threshold
                 )
                 if confidence is not None:
-                    document = replace(document, confidence=confidence.explanation())
+                    details = confidence.explanation_details()
+                    document = replace(
+                        document,
+                        confidence=tuple(line.text for line in details),
+                        confidence_details=details,
+                    )
                     if calibrated_meters:
                         document = _with_calibrated_meters(document, confidence)
                 result[candidate.id] = document
@@ -2490,6 +2498,12 @@ class IdentificationReviewRepository:
             for record in records
         ]
 
+    def accept_recording(self, path: Path) -> str | None:
+        """Only an individual approval can accept changed sound in this transaction."""
+        from beatneat.application.review_recording import accept_pending_recording
+
+        return accept_pending_recording(self._session, self._settings, path)
+
     def approve_candidate(self, path: Path, candidate_id: str) -> None:
         """Record user confirmation without changing any current ID3 field."""
         self.approve_candidates((ReviewDecisionTarget(path=path, candidate_id=candidate_id),))
@@ -2608,7 +2622,9 @@ class IdentificationReviewRepository:
             inventory.release_confidence_band = release_confidence_band_for(
                 selected.release_confidence_score
             ).value
-            inventory.unresolved_reason = None
+            # Bulk and automatic approvals carry a pending check into Apply.
+            if inventory.unresolved_reason not in RECORDING_CHECK_REASONS:
+                inventory.unresolved_reason = None
             inventory.identified_at = identified_at
         self._session.flush()
         return len(prepared)
@@ -2622,6 +2638,7 @@ class IdentificationReviewRepository:
         reviewer_decision_id: str | None = None,
         reuse_unused: bool = False,
         replace_choices: bool = False,
+        explicit_genre_selections: frozenset[str] = frozenset(),
         kept_release_candidates: frozenset[str] = frozenset(),
     ) -> int:
         """Record fresh immutable authority for currently approved candidates.
@@ -2630,8 +2647,9 @@ class IdentificationReviewRepository:
         :meth:`approve_candidates`; a renewal without new values keeps the previous decision's
         ``kept-release`` record.
 
-        An explicit reapproval sets replace_choices with the submitted Keep marks. An
-        execution rebuild retains the recorded choices.
+        An explicit reapproval sets replace_choices with the submitted Keep marks.
+        An explicit genre selection includes choosing none of the proposed genres
+        (keep the file's genre). An execution rebuild retains the recorded choices.
 
         ``reuse_unused`` (0.8.5, the desktop's Apply): an approval that is the track's newest
         decision, was never bound to an execution snapshot and records exactly these values is
@@ -2694,6 +2712,7 @@ class IdentificationReviewRepository:
             submitted_values = (values_by_candidate or {}).get(selected.id)
             previous_keeps = _kept_release_values(previous)
             previous_fields, previous_date = _review_choices(previous)
+            previous_clears = decision_clears(self._session, previous.id)
             renews_owner_approval = origin == "full_auto" and previous.origin == "manual"
             recorded_origin = "manual" if renews_owner_approval else origin
             values = submitted_values or ReviewDecisionValues(
@@ -2729,7 +2748,7 @@ class IdentificationReviewRepository:
                 and previous_fields is None
                 and legacy_approved_date(inventory.date, previous.proposed_date)
                 != previous.proposed_date
-                and "date" not in decision_clears(self._session, previous.id)
+                and "date" not in previous_clears
             ):
                 raise ValueError(LEGACY_YEAR_REAPPROVAL)
             if submitted_values is not None and (replaces_choices or fresh_automatic):
@@ -2780,33 +2799,66 @@ class IdentificationReviewRepository:
             values = self._with_display_spelling(inventory, values)
             if previous_fields is None and values.date_choice is None:
                 values = replace(values, date=legacy_approved_date(inventory.date, values.date))
-            if reuse_unused and self._approval_is_unused_and_equal(
-                inventory,
-                previous,
-                values,
-                origin=recorded_origin,
-                kept_release=kept_release,
-                preserve_recorded_values=submitted_values is None,
+            # Execution and reapproval can both supply effective values filled from the
+            # file or proposal. Only a new, explicit choice supersedes a removal.
+            clears = previous_clears
+            if clears:
+                choices = values.keep_current_text_fields | values.keep_current_release_fields
+                if values.date_choice is not None:
+                    choices = choices | {"date"}
+                if selected.id in explicit_genre_selections:
+                    choices = choices | {"genre"}
+                if replaces_choices and submitted_values is not None:
+                    clears = tuple(name for name in clears if name not in choices)
+                for name in clears:
+                    if name in choices:
+                        raise ValueError(
+                            f"The approval cannot both clear and keep or set {name}. "
+                            "Review the track again."
+                        )
+                values = replace(
+                    values,
+                    date=None if "date" in clears else values.date,
+                    genre=None if "genre" in clears else values.genre,
+                )
+            if (
+                reuse_unused
+                and previous_clears == clears
+                and self._approval_is_unused_and_equal(
+                    inventory,
+                    previous,
+                    values,
+                    origin=recorded_origin,
+                    kept_release=kept_release,
+                    preserve_recorded_values=submitted_values is None,
+                )
             ):
                 # 0.8.5: the approval the user just made is still fresh authority; a second
                 # identical "Approved" row would only repeat it in History.
                 continue
-            self._session.add(
-                _new_review_decision(
-                    genres=self._genres,
-                    batch_id=batch_id,
-                    inventory=inventory,
-                    selected=selected,
-                    decision="approved",
-                    reason=None,
-                    decided_at=decided_at,
-                    origin=recorded_origin,
-                    values=values,
-                    kept_release=kept_release,
-                    plain_punctuation=self._plain_punctuation,
-                    preserve_recorded_values=submitted_values is None,
-                )
+            renewed = _new_review_decision(
+                genres=self._genres,
+                batch_id=batch_id,
+                inventory=inventory,
+                selected=selected,
+                decision="approved",
+                reason=None,
+                decided_at=decided_at,
+                origin=recorded_origin,
+                values=values,
+                kept_release=kept_release,
+                plain_punctuation=self._plain_punctuation,
+                preserve_recorded_values=submitted_values is None,
             )
+            self._session.add(renewed)
+            if clears:
+                self._session.flush()
+                record_decision_clears(self._session, renewed.id, clears, recorded_at=decided_at)
+                if decision_clears(self._session, renewed.id) != clears:
+                    raise ValueError(
+                        f"Could not record the fields to clear ({', '.join(clears)}). "
+                        "Review the track again."
+                    )
         self._session.flush()
         return len(targets)
 
@@ -2896,7 +2948,8 @@ class IdentificationReviewRepository:
                 return False
         _repropose(candidates)
         inventory.review_state = ReviewState.REQUIRED.value
-        inventory.unresolved_reason = None
+        if inventory.unresolved_reason not in RECORDING_CHECK_REASONS:
+            inventory.unresolved_reason = None
         # 0.8.65: the cover the approval saved is withdrawn with it.
         ReviewerDecisionRepository(self._session).withdraw_approved_cover(inventory.id)
         self._session.flush()
@@ -3080,7 +3133,8 @@ class IdentificationReviewRepository:
         inventory.release_confidence_band = release_confidence_band_for(
             manual.release_confidence_score
         ).value
-        inventory.unresolved_reason = None
+        if inventory.unresolved_reason not in RECORDING_CHECK_REASONS:
+            inventory.unresolved_reason = None
         inventory.identified_at = now
         self._session.flush()
         return (
@@ -3299,7 +3353,8 @@ class IdentificationReviewRepository:
         _repropose(self._current_candidates(inventory))
         inventory.review_state = ReviewState.REQUIRED.value
         inventory.identification_state = IdentificationState.IDENTIFIED.value
-        inventory.unresolved_reason = None
+        if inventory.unresolved_reason not in RECORDING_CHECK_REASONS:
+            inventory.unresolved_reason = None
         self._session.flush()
         return True
 
@@ -3323,9 +3378,11 @@ class IdentificationReviewRepository:
             return False
         _repropose(current)
         inventory.review_state = ReviewState.REQUIRED.value
-        inventory.unresolved_reason = (
-            "A reviewer rejected the release this track was approved for; choose again in Review."
-        )
+        if inventory.unresolved_reason not in RECORDING_CHECK_REASONS:
+            inventory.unresolved_reason = (
+                "A reviewer rejected the release this track was approved for. "
+                "Choose again in Review."
+            )
         # 0.8.65: the cover the approval saved is withdrawn with it.
         ReviewerDecisionRepository(self._session).withdraw_approved_cover(inventory.id)
         self._session.flush()

@@ -13,6 +13,7 @@ from sqlalchemy import column, exists, literal, select, table
 from sqlalchemy.orm import Session, aliased
 
 from beatneat.db.engine import SessionFactory
+from beatneat.db.filename_evidence import unpacked_plan
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import (
     FilenameRenameEventModel,
@@ -94,7 +95,7 @@ def _file_moves(
     for kind, document in session.execute(query):
         payload = json.loads(document)
         if model is FilenameRenameEventModel:
-            for member in json.loads(payload["plan_document"])["members"]:
+            for member in json.loads(unpacked_plan(payload["plan_document"]))["members"]:
                 old, new = member["source"]["path"], member["target_path"]
                 yield (new, old) if kind == "filename_undo" else (old, new)
         elif payload["source"] != payload["target"]:

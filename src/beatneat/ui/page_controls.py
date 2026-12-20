@@ -4,6 +4,7 @@ from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QToolButton, QWidget
 
 from beatneat.db.ui_state_repository import LIST_PAGE_SIZES
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import set_action_icon
 
 
@@ -17,18 +18,18 @@ class PageControls(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("pageControls")
-        self.setAccessibleName("Page controls")
+        self.setAccessibleName(words.LIBRARY_PAGE_CONTROLS())
         self._page = 0
         self._last_page: int | None = None
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
 
-        self._first = self._button("First", "First page", "collapse")
+        self._first = self._button("First", words.LIBRARY_PAGE_FIRST(), "collapse")
         self._first.clicked.connect(lambda: self.page_requested.emit(0))
         layout.addWidget(self._first)
 
-        self._back = self._button("Back", "Previous page", "back")
+        self._back = self._button("Back", words.LIBRARY_PAGE_BACK(), "back")
         self._back.clicked.connect(lambda: self.page_requested.emit(self._page - 1))
         layout.addWidget(self._back)
 
@@ -37,28 +38,28 @@ class PageControls(QWidget):
         self._status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._status)
 
-        self._next = self._button("Next", "Next page", "forward")
+        self._next = self._button("Next", words.LIBRARY_PAGE_NEXT(), "forward")
         self._next.clicked.connect(lambda: self.page_requested.emit(self._page + 1))
         layout.addWidget(self._next)
 
-        self._last = self._button("Last", "Last page", "expand")
+        self._last = self._button("Last", words.LIBRARY_PAGE_LAST(), "expand")
         self._last.clicked.connect(self._request_last)
         layout.addWidget(self._last)
 
         layout.addSpacing(8)
         self._sizes = QComboBox(self)
         self._sizes.setObjectName("pageControlsRowsPerPage")
-        self._sizes.setAccessibleName("Rows per page")
-        self._sizes.setToolTip("Choose how many rows to show on each page")
+        self._sizes.setAccessibleName(words.LIBRARY_PAGE_SIZE())
+        self._sizes.setToolTip(words.LIBRARY_PAGE_SIZE_HINT())
         self._sizes.setMinimumHeight(24)
         self._sizes.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         for size in self.page_sizes:
             self._sizes.addItem(str(size), size)
         self._sizes.currentIndexChanged.connect(self._request_size)
-        size_label = QLabel("Rows per page", self)
+        size_label = QLabel(words.LIBRARY_PAGE_SIZE(), self)
         size_label.setObjectName("pageControlsSizeLabel")
         size_label.setBuddy(self._sizes)
-        size_label.setAccessibleName("Rows per page")
+        size_label.setAccessibleName(words.LIBRARY_PAGE_SIZE())
         size_label.setToolTip(self._sizes.toolTip())
         layout.addWidget(size_label)
         layout.addWidget(self._sizes)
@@ -82,9 +83,11 @@ class PageControls(QWidget):
         last = None if total_rows is None else max(0, (total_rows - 1) // page_size)
         self._page = max(0, page) if last is None else max(0, min(page, last))
         self._last_page = last
-        status = f"Page {self._page + 1:,}"
-        if last is not None:
-            status += f" of {last + 1:,}"
+        status = (
+            words.LIBRARY_PAGE_UNKNOWN(page=self._page + 1)
+            if last is None
+            else words.LIBRARY_PAGE_KNOWN(page=self._page + 1, pages=last + 1)
+        )
         self._status.setText(status)
         self._status.setAccessibleName(status)
         self._status.setToolTip(status)
@@ -93,15 +96,13 @@ class PageControls(QWidget):
         has_next = last is None or self._page < last
         loaded_end = loaded_rows is not None and (self._page + 1) * page_size >= loaded_rows
         self._next.setEnabled(has_next and not loaded_end)
-        self._next.setToolTip(
-            "You have reached the end of the loaded results." if loaded_end else "Next page"
-        )
+        self._next.setToolTip(words.LIBRARY_PAGE_END() if loaded_end else words.LIBRARY_PAGE_NEXT())
         self._last.setEnabled(not capped and last is not None and self._page < last)
-        last_tip = "Last page"
+        last_tip = words.LIBRARY_PAGE_LAST()
         if capped:
-            last_tip = "The audit reached its result limit. Narrow the audit to see more results."
+            last_tip = words.LIBRARY_PAGE_LIMIT()
         elif last is None:
-            last_tip = "The last page is available once all results are counted."
+            last_tip = words.LIBRARY_PAGE_COUNTING()
         self._last.setToolTip(last_tip)
         with QSignalBlocker(self._sizes):
             self._sizes.setCurrentIndex(size_index)

@@ -404,7 +404,9 @@ def test_the_backup_never_stands_in_for_the_file_at_the_name(
         source.rename(tmp_path / "renamed synthetic track.mp3")  # no proof at the name
         released: list[str] = []
         with monkeypatch.context() as patch:
-            patch.setattr(receipts, "release_moved_aside", lambda *args: released.append("x"))
+            patch.setattr(
+                receipts, "release_moved_aside", lambda *args, **_options: released.append("x")
+            )
             assert receipts.recover_pending_frame_trims(service.session_factory).unresolved == 1
         assert released == []
         assert (holder / "original").read_bytes() == backup.read_bytes() == original

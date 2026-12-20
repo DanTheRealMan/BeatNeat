@@ -8,6 +8,7 @@ from typing import Final
 from beatneat.ai_app_choice import AiAppAccess
 
 from .ai_apps import APP, State
+from .options import FILE_UNDO_NOTE
 
 LATER: Final = "Settings > AI providers > AI apps"
 TITLE: Final = "Use BeatNeat from your AI app"
@@ -37,7 +38,7 @@ SWITCH_INTRO: Final = "They can look at your library and prepare changes for you
 SWITCH: Final = "Let them apply changes too"
 SWITCH_WAITS: Final = "Tick an app first."
 SWITCH_NOTE: Final = (
-    "Each change still needs its preview and confirmation. You can undo it in Activity."
+    f"Each change still needs its preview and confirmation. {FILE_UNDO_NOTE} Find Undo in Activity."
 )
 # The same switch as a question, for setup in a terminal (one short line each).
 MAY_PREPARE: Final = ("Look and prepare changes", "You apply the changes in BeatNeat.")

@@ -54,6 +54,8 @@ from beatneat.application.library_analytics import (
     history_drill,
     library_drill,
 )
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.charts import (
     ChartLegend,
@@ -93,10 +95,7 @@ type Drill = dict[str, object]
 # Below this card width a row's action drops under its detail (the board's narrow card).
 WRAP_BELOW = 460
 
-NO_SNAPSHOT = (
-    "Library health appears after the first statistics snapshot, which BeatNeat takes the "
-    "first time each day it can write to the library database."
-)
+NO_SNAPSHOT = msg.HOME_NO_SNAPSHOT.text
 # Each meter's drill-down: the tracks that have it.
 _SHARE_DRILLS: dict[str, Drill] = {
     "identified": library_drill("identification", "identified", "Identified tracks"),
@@ -111,18 +110,40 @@ def trend_text(share: HealthShare, health: HomeHealth) -> str:
     if share.change_points is None:
         if health.snapshot_at is None:
             return ""
-        return "Not enough history yet for a trend (statistics started with 0.8.4)."
+        return msg.HOME_TREND_MISSING()
     points = share.change_points
     if health.baseline_complete:
-        span = f"in {health.trend_days} days"
+        span = msg.HOME_SPAN_DAYS(days=health.trend_days)
     elif health.baseline_at is not None:
-        span = f"since {day_label(health.baseline_at.astimezone().date().isoformat())}"
+        span = msg.HOME_SINCE(
+            when=msg.HOME_DATE(date=health.baseline_at.astimezone().date())
+            if viewing_draft()
+            else day_label(health.baseline_at.astimezone().date().isoformat())
+        )
     else:
         span = ""
     if abs(points) < 0.05:
-        return f"No change {span}".strip() + "."
-    direction = "up" if points > 0 else "down"
-    return f"{direction.capitalize()} {abs(points):.1f} points {span}".strip() + "."
+        return f"{msg.HOME_STEADY()} {span}".strip() + "."
+    direction = msg.HOME_TREND_UP if points > 0 else msg.HOME_TREND_DOWN
+    change = direction(
+        amount=msg.HOME_NUMBER(value=round(abs(points), 1))
+        if viewing_draft()
+        else f"{abs(points):.1f}"
+    )
+    return f"{change} {span}".strip() + "."
+
+
+def _share_label(share: HealthShare) -> str:
+    names = {
+        "identified": msg.HOME_IDENTIFIED,
+        "fingerprinted": msg.HOME_FINGERPRINTED,
+        "with_cover": msg.HOME_COVER,
+    }
+    return names[share.key]() if viewing_draft() and share.key in names else share.label
+
+
+def _percent(value: float) -> str:
+    return msg.HOME_PERCENT(value=round(value, 1)) if viewing_draft() else format_percent(value)
 
 
 def short_trend(share: HealthShare) -> str:
@@ -130,10 +151,15 @@ def short_trend(share: HealthShare) -> str:
 
     points = share.change_points
     if points is None:
-        return "no history yet"
+        return msg.HOME_NO_HISTORY()
     if abs(points) < 0.05:
-        return "no change"
-    return f"{'up' if points > 0 else 'down'} {abs(points):.1f} points"
+        return msg.HOME_STEADY().lower()
+    direction = msg.HOME_TREND_UP if points > 0 else msg.HOME_TREND_DOWN
+    return direction(
+        amount=msg.HOME_NUMBER(value=round(abs(points), 1))
+        if viewing_draft()
+        else f"{abs(points):.1f}"
+    ).lower()
 
 
 def formats_result(health: HomeHealth) -> MetricResult:
@@ -142,7 +168,7 @@ def formats_result(health: HomeHealth) -> MetricResult:
     rows = tuple(
         MetricRow(
             name,
-            "Other" if name == "other" else format_label(name),
+            msg.HOME_OTHER() if name == "other" else format_label(name),
             (float(count),),
             drill=None if name == "other" else library_drill("format", name, format_label(name)),
             other=name == "other",
@@ -152,12 +178,12 @@ def formats_result(health: HomeHealth) -> MetricResult:
     total = float(sum(count for _name, count in health.formats)) or None
     return MetricResult(
         metric="home_formats",
-        title="Formats",
+        title=msg.HOME_FORMATS(),
         form="segmented",
         unit="tracks",
         source="snapshots",
         filtered=False,
-        series=(MetricSeries("tracks", "Tracks"),),
+        series=(MetricSeries("tracks", msg.HOME_TRACKS()),),
         rows=rows,
         total=total,
     )
@@ -173,23 +199,27 @@ def weekly_result(health: HomeHealth) -> MetricResult:
             _short_day(monday),
             (float(count),),
             drill=history,
-            detail=f"Week of {day_label(monday.isoformat())}",
+            detail=msg.HOME_WEEK(
+                label=msg.HOME_DATE(date=monday)
+                if viewing_draft()
+                else day_label(monday.isoformat())
+            ),
         )
         for monday, count in health.weekly_changes
     )
     empty = not any(count for _monday, count in health.weekly_changes)
     return MetricResult(
         metric="home_changes_per_week",
-        title="Changes per week",
+        title=msg.HOME_WEEKLY(),
         form="columns",
         unit="changes",
         source="journals",
         filtered=False,
-        series=(MetricSeries("changes", "Changes"),),
+        series=(MetricSeries("changes", msg.HOME_CHANGES()),),
         rows=rows,
         drill=history,
-        drill_label="See Activity",
-        note=f"No changes were applied in the last {len(rows)} weeks." if empty else "",
+        drill_label=msg.HOME_SEE_ACTIVITY(),
+        note=msg.HOME_EMPTY_WEEKS(n=len(rows)) if empty else "",
     )
 
 
@@ -207,7 +237,9 @@ def age_words(seconds: float) -> str:
 
 
 def _short_day(day: date) -> str:
-    return day_label(day.isoformat()).rsplit(" ", 1)[0]
+    return (
+        msg.HOME_DATE(date=day) if viewing_draft() else day_label(day.isoformat()).rsplit(" ", 1)[0]
+    )
 
 
 class HomeHealthPanel(QFrame):
@@ -236,7 +268,7 @@ class HomeHealthPanel(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("homeHealthPanel")
-        self.setAccessibleName("Library quality")
+        self.setAccessibleName(msg.HOME_QUALITY())
         self._width_timer = deferred_layout_timer(self, self._follow_width)
         self._wide_minimum = WRAP_BELOW
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
@@ -254,26 +286,26 @@ class HomeHealthPanel(QFrame):
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(10)
         self._header = QGridLayout()
-        self._header_title = QLabel("Library quality")
+        self._header_title = QLabel(msg.HOME_QUALITY())
         self._header_title.setObjectName("homePanelHeading")
         self._header_title.setWordWrap(True)
         self._header.setColumnStretch(0, 1)
         self._compact_header: bool | None = None
-        self.table_button = QPushButton("Table")
+        self.table_button = QPushButton(msg.HOME_TABLE())
         self.table_button.setObjectName("homeHealthTableButton")
         self.table_button.setProperty("kind", "quiet")
         self.table_button.setProperty("actionIcon", NO_ACTION_ICON)
         self.table_button.setCheckable(True)
-        self.table_button.setAccessibleName("Show library health as a table")
-        self.table_button.setToolTip("Show these figures as a table; select again for the charts.")
+        self.table_button.setAccessibleName(msg.HOME_SHOW_TABLE())
+        self.table_button.setToolTip(msg.HOME_TABLE_TIP())
         self.table_button.toggled.connect(self.show_table)
-        self.analytics_button = QPushButton("Open Analytics")
+        self.analytics_button = QPushButton(msg.HOME_OPEN_ANALYTICS())
         self.analytics_button.setObjectName("homeOpenAnalyticsButton")
         self.analytics_button.setProperty("kind", "quiet")
         self.analytics_button.setProperty("actionIcon", "chart")
         set_action_icon(self.analytics_button, "chart")
-        self.analytics_button.setAccessibleName("Open Analytics")
-        self.analytics_button.setToolTip("Open Analytics: every chart of your library.")
+        self.analytics_button.setAccessibleName(msg.HOME_OPEN_ANALYTICS())
+        self.analytics_button.setToolTip(msg.HOME_ANALYTICS_TIP())
         self.analytics_button.clicked.connect(self.analytics_requested)
         layout.addLayout(self._header)
         self.set_compact_header(False)
@@ -291,10 +323,10 @@ class HomeHealthPanel(QFrame):
         charts_layout.setSpacing(8)
         self.meters = MeterList()
         self.meters.setObjectName("homeHealthMeters")
-        self.meters.setAccessibleName("Identified, with a cover and fingerprinted")
+        self.meters.setAccessibleName(msg.HOME_METERS())
         self.meters.activated.connect(self.open_share)
         charts_layout.addWidget(self.meters)
-        self.formats_caption = _caption("FORMATS")
+        self.formats_caption = _caption(msg.HOME_FORMATS().upper())
         charts_layout.addSpacing(4)
         charts_layout.addWidget(self.formats_caption)
         self.formats_chart = ChartView(thin=True)
@@ -304,7 +336,7 @@ class HomeHealthPanel(QFrame):
         self.formats_legend = ChartLegend()
         self.formats_legend.setObjectName("homeFormatsLegend")
         charts_layout.addWidget(self.formats_legend)
-        self.changes_caption = _caption("CHANGES PER WEEK")
+        self.changes_caption = _caption(msg.HOME_WEEKLY().upper())
         charts_layout.addSpacing(4)
         charts_layout.addWidget(self.changes_caption)
         self.changes_chart = ChartView(compact_height=True)
@@ -318,9 +350,11 @@ class HomeHealthPanel(QFrame):
         self.table = QTableWidget(self.body)
         yield
         self.table.setObjectName("homeHealthTable")
-        self.table.setAccessibleName("Library health: table")
+        self.table.setAccessibleName(msg.HOME_TABLE_NAME())
         self.table.setColumnCount(3)
-        self.table.setHorizontalHeaderLabels(["Measure", "Value", "Change"])
+        self.table.setHorizontalHeaderLabels(
+            [msg.HOME_MEASURE(), msg.HOME_VALUE(), msg.HOME_CHANGE()]
+        )
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -329,11 +363,11 @@ class HomeHealthPanel(QFrame):
         body_layout.addWidget(self.table)
         yield
         layout.addWidget(self.body)
-        self.note = QLabel("Reading library health…")
+        self.note = QLabel(msg.HOME_READING_HEALTH())
         self.note.setObjectName("homeHealthNote")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
-        self._quality_reading = QLabel("Reading library checks…")
+        self._quality_reading = QLabel(msg.HOME_READING_CHECKS())
         self._quality_reading.setObjectName("homeQualityReading")
         self._quality_reading.setWordWrap(True)
         layout.addWidget(self._quality_reading)
@@ -523,7 +557,7 @@ class HomeHealthPanel(QFrame):
 
         self._health = health
         if health is None:
-            self._show_note("Library health could not be read. Open Home again to retry.")
+            self._show_note(msg.HOME_HEALTH_ERROR())
             self._set_charts_visible(False)
             return
         self._formats = formats_result(health)
@@ -537,11 +571,11 @@ class HomeHealthPanel(QFrame):
             self.formats_caption.setVisible(False)
             self.formats_chart.setVisible(False)
             self.formats_legend.setVisible(False)
-            self._show_note(NO_SNAPSHOT)
+            self._show_note(msg.HOME_NO_SNAPSHOT())
             self._fill_table(health)
             return
         meters = [
-            Meter(share.key, share.label, share.percent, trend_text(share, health))
+            Meter(share.key, _share_label(share), share.percent, trend_text(share, health))
             for share in health.shares
         ]
         self.meters.set_meters(meters)
@@ -550,12 +584,12 @@ class HomeHealthPanel(QFrame):
         total = sum(count for _name, count in health.formats) or 1
         entries = legend_entries(self._formats)
         figures = {
-            ("Other" if name == "other" else format_label(name)): count
+            (msg.HOME_OTHER() if name == "other" else format_label(name)): count
             for name, count in health.formats
         }
         self.formats_legend.set_entries(
             [
-                (f"{label} {format_percent(figures.get(label, 0) / total * 100)}", token, line)
+                (f"{label} {_percent(figures.get(label, 0) / total * 100)}", token, line)
                 for label, token, line in entries
             ]
         )
@@ -567,13 +601,10 @@ class HomeHealthPanel(QFrame):
         # without a snapshot.
         self._show_note("")
         self.quality.set_snapshot(
-            f"Snapshot {taken}" if taken else "Latest snapshot",
-            (
-                f"The formats above are from the statistics snapshot of {taken}."
-                if taken
-                else "The formats above are from the latest statistics snapshot."
-            )
-            + " The lines below are read each time Home refreshes.",
+            msg.HOME_SNAPSHOT_TAKEN(when=taken) if taken else msg.HOME_LATEST_SNAPSHOT(),
+            (msg.HOME_SOURCE(when=taken) if taken else msg.HOME_LATEST())
+            + " "
+            + msg.HOME_REFRESH_NOTE(),
         )
         self._fill_table(health)
 
@@ -600,28 +631,37 @@ class HomeHealthPanel(QFrame):
     def _fill_table(self, health: HomeHealth) -> None:
         rows: list[tuple[str, str, str]] = []
         for share in health.shares:
-            value = "" if share.percent is None else format_percent(share.percent)
+            value = "" if share.percent is None else _percent(share.percent)
             rows.append(
                 (
-                    share.label,
-                    f"{value} ({share.count:,} of {share.tracks:,})",
+                    _share_label(share),
+                    msg.HOME_RATIO(amount=value, count=share.count, total=share.tracks),
                     short_trend(share),
                 )
             )
         self.table.setHorizontalHeaderLabels(
             [
-                "Measure",
-                "Value",
-                f"Change in {health.trend_days} days" if health.baseline_complete else "Change",
+                msg.HOME_MEASURE(),
+                msg.HOME_VALUE(),
+                msg.HOME_CHANGE_PERIOD(days=health.trend_days)
+                if health.baseline_complete
+                else msg.HOME_CHANGE(),
             ]
         )
         total = sum(count for _name, count in health.formats) or 1
         for name, count in health.formats:
-            label = "Other formats" if name == "other" else f"Format {format_label(name)}"
-            rows.append((label, f"{format_percent(count / total * 100)} ({count:,})", ""))
+            label = (
+                msg.HOME_OTHER_FORMATS()
+                if name == "other"
+                else msg.HOME_FORMAT(name=format_label(name))
+            )
+            rows.append(
+                (label, f"{_percent(count / total * 100)} ({msg.HOME_NUMBER(value=count)})", "")
+            )
         for monday, count in health.weekly_changes:
-            noun = "change" if count == 1 else "changes"
-            rows.append((f"Week of {_short_day(monday)}", f"{count:,} {noun}", ""))
+            rows.append(
+                (msg.HOME_WEEK(label=_short_day(monday)), msg.HOME_CHANGE_COUNT(n=count), "")
+            )
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(rows))
         for index, (measure, value, change) in enumerate(rows):
@@ -650,7 +690,7 @@ class HomeHealthPanel(QFrame):
     def show_table(self, table: bool) -> None:
         self.charts.setVisible(not table)
         self.table.setVisible(table)
-        self.table_button.setText("Charts" if table else "Table")
+        self.table_button.setText(msg.HOME_CHARTS() if table else msg.HOME_TABLE())
         if self.table_button.isChecked() != table:
             self.table_button.setChecked(table)
 

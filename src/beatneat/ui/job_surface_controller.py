@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.application.activity_feed import scan_folders
 from beatneat.application.scan_service import ScanService
 from beatneat.audio.media import inspect_media
 from beatneat.db.artwork_transaction_repository import ArtworkTransactionEventStore
@@ -47,6 +48,8 @@ from beatneat.db.workflow_activity_repository import (
     WorkflowActivityEvent,
     WorkflowActivityEventStore,
 )
+from beatneat.messages import Message, display_number, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.action_icons import set_action_icon
 from beatneat.ui.activity_strip import ActivityStripJobs
@@ -61,6 +64,7 @@ from beatneat.ui.job_inventory import (
     REVIEW_JOB_KEYS,
     STRIP_JOB_KEYS,
 )
+from beatneat.ui.journal_labels import event_label, kind_label
 from beatneat.ui.journal_time import JournalTimeItem
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import PersistentTableBehavior, SortableHeaderView
@@ -73,6 +77,26 @@ if TYPE_CHECKING:
 
 # 0.8.62: the role of a Recent jobs row's reason (its first cell).
 JOB_DETAIL_ROLE = int(Qt.ItemDataRole.UserRole) + 7
+
+
+@dataclass(frozen=True, slots=True)
+class _TransactionJob:
+    """Structured presentation data carried from a read alongside the original sort keys."""
+
+    family: Message
+    operation_id: str
+    kind: str
+    event_type: str
+    position: int
+    settled: bool
+    members: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class _WorkflowJob:
+    operation_id: str
+    kind: str
+    event_type: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +115,50 @@ class RecentActivity:
     # or a file's recorded reason); shown under the table for the selected row and as the row's
     # tooltip. Before, a failed Bulk Apply showed only its state and an error count.
     detail: str = ""
+    scan_progress: tuple[int, int] | None = None
+    operation: _TransactionJob | _WorkflowJob | None = None
+    implicit_scope: bool = False
+
+    def rendered(self) -> RecentActivity:
+        """Translate only after sorting and on the GUI thread. Paths and reasons stay raw."""
+
+        if not viewing_draft():
+            return self
+        if self.raw_scan_state is not None and self.scan_job_id is not None:
+            progress = self.progress
+            if self.scan_progress is not None:
+                completed, seen = self.scan_progress
+                progress = f"{display_number(completed)} / {display_number(seen)}"
+            return replace(
+                self,
+                label=f"{words.ACTIVITY_SCAN_NAME()} · {self.scan_job_id[:8]}",
+                state=event_label(self.raw_scan_state, title=True),
+                progress=progress,
+                scope=words.ACTIVITY_SCAN_SELECTED() if self.implicit_scope else self.scope,
+            )
+        job = self.operation
+        if job is None:
+            return self
+        scope = words.ACTIVITY_SCAN_SELECTED_FILE() if self.implicit_scope else self.scope
+        kind = kind_label(job.kind, title=True)
+        state = event_label(job.event_type, title=True)
+        if isinstance(job, _TransactionJob):
+            family = job.family()
+            if job.settled:
+                state = words.ACTIVITY_JOBS_SETTLED()
+            if job.members is not None:
+                scope = words.ACTIVITY_JOBS_SCOPE(n=job.members)
+            progress = words.ACTIVITY_JOBS_STEP(kind=kind, position=job.position)
+        else:
+            family = words.ACTIVITY_WORKFLOW_IDENTIFY() if job.kind == "research" else kind
+            progress = kind
+        return replace(
+            self,
+            label=f"{family} · {job.operation_id[:8]}",
+            state=state,
+            progress=progress,
+            scope=scope,
+        )
 
 
 class RecentTransactionEvent(Protocol):
@@ -102,15 +170,6 @@ class RecentTransactionEvent(Protocol):
     event_index: int
     payload: dict[str, object]
     occurred_at: datetime
-
-
-def _scan_job_scope(snapshot: dict[str, object] | None) -> str:
-    raw_roots = (snapshot or {}).get("roots", [])
-    roots = raw_roots if isinstance(raw_roots, list) else []
-    scope = ", ".join(
-        str(root.get("path", "")) for root in roots if isinstance(root, dict) and root.get("path")
-    )
-    return scope or "Selected files"
 
 
 def _activity_path_label(value: object) -> str:
@@ -148,10 +207,10 @@ class JobSurfaceController(WindowController):
 
         strip = QWidget()
         strip.setObjectName("jobStatusStrip")
-        strip.setAccessibleName("Persistent job status")
+        strip.setAccessibleName(words.ACTIVITY_STRIP_NAME())
         strip_layout = QHBoxLayout(strip)
         strip_layout.setContentsMargins(16, 8, 16, 8)
-        activity_label = QLabel("ACTIVITY")
+        activity_label = QLabel(words.ACTIVITY_STRIP_EYEBROW())
         activity_label.setObjectName("jobStatusEyebrow")
         strip_layout.addWidget(activity_label)
         # 0.8.20: every running desktop job, and what finished last (the Activity window at
@@ -174,9 +233,9 @@ class JobSurfaceController(WindowController):
         # first time Review opens after the update: "Press ? for keyboard shortcuts".
         self.review_keys_line = QLabel("")
         self.review_keys_line.setObjectName("reviewKeysHint")
-        self.review_keys_line.setAccessibleName("Keyboard shortcuts hint")
+        self.review_keys_line.setAccessibleName(words.ACTIVITY_STRIP_KEYS())
         self.review_keys_line.setProperty("typeStyle", "caption")
-        self.review_keys_line.setToolTip("Press ? for every key of Review and what it does.")
+        self.review_keys_line.setToolTip(words.ACTIVITY_STRIP_KEYS_TIP())
         self.review_keys_line.hide()
         self._review_keys_hint_shown = False
         self._review_keys_hint_pending = False
@@ -184,22 +243,19 @@ class JobSurfaceController(WindowController):
         strip_layout.addWidget(self._window.progress_bar)
         strip_layout.addWidget(self._window.progress_percent_label)
         # 0.7.72: a non-modal notice while a check (scheduled or not) found a newer release.
-        self.update_notice_button: QPushButton = QPushButton("Update available")
+        self.update_notice_button: QPushButton = QPushButton(words.ACTIVITY_STRIP_UPDATE())
         self.update_notice_button.setObjectName("updateNoticeButton")
-        self.update_notice_button.setAccessibleName("A newer BeatNeat release is available")
-        self.update_notice_button.setToolTip(
-            "A newer release was found. Opens Settings > Updates and diagnostics, where Open "
-            "Release Page shows it; nothing is downloaded or installed."
-        )
+        self.update_notice_button.setAccessibleName(words.ACTIVITY_STRIP_UPDATE_NAME())
+        self.update_notice_button.setToolTip(words.ACTIVITY_STRIP_UPDATE_TIP())
         self.update_notice_button.clicked.connect(
             self._window.maintenance_controller.open_update_notice
         )
         self.update_notice_button.hide()
         strip_layout.addWidget(self.update_notice_button)
         # 0.7.95: a SQLite update staged for the next start, or one available.
-        self.sqlite_notice_button: QPushButton = QPushButton("SQLite update")
+        self.sqlite_notice_button: QPushButton = QPushButton(words.ACTIVITY_STRIP_SQLITE())
         self.sqlite_notice_button.setObjectName("sqliteNoticeButton")
-        self.sqlite_notice_button.setAccessibleName("A SQLite update is ready or available")
+        self.sqlite_notice_button.setAccessibleName(words.ACTIVITY_STRIP_SQLITE_NAME())
         self.sqlite_notice_button.clicked.connect(
             self._window.maintenance_controller.open_sqlite_notice
         )
@@ -207,13 +263,11 @@ class JobSurfaceController(WindowController):
         strip_layout.addWidget(self.sqlite_notice_button)
         # 0.8.9: the strip opens Activity (which replaced the transaction drawer); the drawer's
         # table of recent jobs and transactions is a tab of Activity's journal.
-        self.activity_strip_button = QPushButton("Activity")
+        self.activity_strip_button = QPushButton(words.NAV_ACTIVITY())
         self.activity_strip_button.setObjectName("activityStripButton")
-        self.activity_strip_button.setAccessibleName("Open Activity")
+        self.activity_strip_button.setAccessibleName(words.ACTIVITY_STRIP_OPEN())
         self.activity_strip_button.setProperty("actionIcon", "history")
-        self.activity_strip_button.setToolTip(
-            "Open Activity at the newest row: one row per thing you did, with Undo."
-        )
+        self.activity_strip_button.setToolTip(words.ACTIVITY_STRIP_OPEN_TIP())
         self.activity_strip_button.clicked.connect(self.open_activity_from_strip)
         strip_layout.addWidget(self.activity_strip_button)
         surface_layout.addWidget(strip)
@@ -238,7 +292,7 @@ class JobSurfaceController(WindowController):
         if self._review_keys_hint_shown or self._review_keys_hint_seen():
             return
         self._review_keys_hint_shown = True
-        label.setText(KEYS_HINT)
+        label.setText(words.ACTIVITY_STRIP_KEYS_HINT() if viewing_draft() else KEYS_HINT)
         label.show()
         self._review_keys_hint_pending = True
         if not self._window._defer_startup_work:
@@ -393,6 +447,8 @@ class JobSurfaceController(WindowController):
     def apply_navigation_width(self, width: int) -> None:
         """The expanded rail's width (every label and count whole at the Text size in use)."""
 
+        if viewing_draft():
+            width = max(width, self._window.navigation_collapse_button.sizeHint().width())
         self._window._navigation_expanded_width = width
         if not getattr(self, "_navigation_collapsed", False):
             self._window.navigation_panel.setFixedWidth(width)
@@ -401,32 +457,19 @@ class JobSurfaceController(WindowController):
     def toggle_navigation_panel(self) -> None:
         collapsed = not getattr(self, "_navigation_collapsed", False)
         self._navigation_collapsed = collapsed
-        self._window.navigation_panel.setFixedWidth(
-            76 if collapsed else self._window._navigation_expanded_width
+        self._window.navigation_collapse_button.setText(
+            words.NAV_MENU() if collapsed else words.NAV_COLLAPSE()
         )
-        self._window.navigation_collapse_button.setText("Menu" if collapsed else "Collapse menu")
         icon_key = "expand" if collapsed else "collapse"
         self._window.navigation_collapse_button.setProperty("actionIcon", icon_key)
         set_action_icon(self._window.navigation_collapse_button, icon_key)
         self._window.navigation_collapse_button.setAccessibleName(
-            "Expand workspace menu" if collapsed else "Collapse workspace menu"
+            words.NAV_EXPAND_NAME() if collapsed else words.NAV_COLLAPSE_NAME()
         )
-        for row in range(self._window.navigation.count()):
-            item = self._window.navigation.item(row)
-            label = item.data(Qt.ItemDataRole.UserRole)
-            name = label if isinstance(label, str) else ""
-            # 0.8.36 (V-14): collapsed, the rail shows its icons only and each full name is the
-            # row's tool tip (it said "Dupes" and "Analyt…" under the icons). The rows keep their
-            # accessible names (AccessibleTextRole).
-            item.setText("" if collapsed else name)
-            tooltip = item.data(Qt.ItemDataRole.UserRole + 2)
-            if not isinstance(tooltip, str):
-                tooltip = item.toolTip()
-                item.setData(Qt.ItemDataRole.UserRole + 2, tooltip)
-            if collapsed:
-                item.setToolTip(f"{name}\n{tooltip}" if tooltip else name)
-            else:
-                item.setToolTip(tooltip)
+        width = 76 if collapsed else self._window._navigation_expanded_width
+        if viewing_draft():
+            width = max(width, self._window.navigation_collapse_button.sizeHint().width())
+        self._window.navigation_panel.setFixedWidth(width)
         self._window.navigation.setProperty("collapsed", True if collapsed else None)
         self._window.navigation_rail.set_collapsed(collapsed)
         self._window.navigation.setViewMode(
@@ -434,7 +477,7 @@ class JobSurfaceController(WindowController):
         )
         self._window.navigation.setFlow(QListView.Flow.TopToBottom)
         self._window.navigation.setWrapping(False)
-        self._window.navigation.setGridSize(QSize(72, 44) if collapsed else QSize())
+        self._window.navigation.setGridSize(QSize(width - 4, 44) if collapsed else QSize())
         self._window.navigation.setIconSize(QSize(22, 22) if collapsed else QSize(24, 24))
         style = self._window.navigation.style()
         if style is not None:
@@ -463,13 +506,20 @@ class JobSurfaceController(WindowController):
         layout.setSpacing(8)
         self.job_table = QTableView()
         self.job_table.setObjectName("jobDrawerTable")
-        self.job_table.setAccessibleName("Recent jobs and transactions")
+        self.job_table.setAccessibleName(words.ACTIVITY_JOURNAL_RECENT_NAME())
         self.job_table.setAlternatingRowColors(True)
         self.job_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.job_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.job_model = QStandardItemModel(0, 6, self.job_table)
         self.job_model.setHorizontalHeaderLabels(
-            ["Job", "State", "Progress", "Errors", "Updated", "Scope"]
+            [
+                words.ACTIVITY_COLUMN_JOB(),
+                words.ACTIVITY_COLUMN_STATE(),
+                words.ACTIVITY_COLUMN_PROGRESS(),
+                words.ACTIVITY_COLUMN_ERRORS(),
+                words.ACTIVITY_COLUMN_UPDATED(),
+                words.ACTIVITY_COLUMN_SCOPE(),
+            ]
         )
         self.job_table.setModel(self.job_model)
         job_header = SortableHeaderView(self.job_table)
@@ -500,11 +550,9 @@ class JobSurfaceController(WindowController):
         self.job_detail_label.setVisible(False)
         layout.addWidget(self.job_detail_label)
         job_actions = QHBoxLayout()
-        self.resume_scan_job_button = QPushButton("Continue selected scan")
+        self.resume_scan_job_button = QPushButton(words.ACTIVITY_HISTORY_RESUME())
         self.resume_scan_job_button.setObjectName("resumeScanJobButton")
-        self.resume_scan_job_button.setToolTip(
-            "Continue one queued or interrupted scan from its immutable saved scope."
-        )
+        self.resume_scan_job_button.setToolTip(words.ACTIVITY_HISTORY_RESUME_TIP())
         self.resume_scan_job_button.setEnabled(False)
         self.resume_scan_job_button.clicked.connect(self._resume_selected_scan_job)
         job_actions.addWidget(self.resume_scan_job_button)
@@ -571,7 +619,8 @@ class JobSurfaceController(WindowController):
         else:
             activities.sort(key=lambda item: item.scope.casefold(), reverse=descending)
         self.job_model.removeRows(0, self.job_model.rowCount())
-        for activity in activities[:12]:
+        for original in activities[:12]:
+            activity = original.rendered()
             job_item = QStandardItem(activity.label)
             job_item.setData(activity.scan_job_id, Qt.ItemDataRole.UserRole)
             job_item.setData(activity.detail, JOB_DETAIL_ROLE)
@@ -581,7 +630,9 @@ class JobSurfaceController(WindowController):
                 job_item,
                 state_item,
                 QStandardItem(activity.progress),
-                QStandardItem(str(activity.errors)),
+                QStandardItem(
+                    display_number(activity.errors) if viewing_draft() else str(activity.errors)
+                ),
                 JournalTimeItem(activity.updated_at),
                 QStandardItem(activity.scope),
             ]
@@ -620,12 +671,12 @@ class JobSurfaceController(WindowController):
     def _resume_selected_scan_job(self) -> None:
         selected = self.job_table.selectionModel().selectedRows()
         if len(selected) != 1:
-            self._window.status_label.setText("Select one scan to continue.")
+            self._window.status_label.setText(words.ACTIVITY_JOBS_CHOOSE())
             return
         item = self.job_model.item(selected[0].row(), 0)
         job_id = item.data(Qt.ItemDataRole.UserRole)
         if not isinstance(job_id, str):
-            self._window.status_label.setText("The selected row has no scan to continue.")
+            self._window.status_label.setText(words.ACTIVITY_JOBS_NO_SCAN())
             return
         self.resume_scan_job(job_id)
 
@@ -638,7 +689,7 @@ class JobSurfaceController(WindowController):
         with self._window._session_factory() as session:
             job = ScanJobRepository(session).get(job_id)
         if job is None:
-            self._window.status_label.setText("The selected scan job no longer exists")
+            self._window.status_label.setText(words.ACTIVITY_JOBS_GONE())
             return
         self._window.scan_controller.job.cancellation = ScanCancellationToken()
         # 0.7.98 part B: the unsupported-audio list and the zero-length audit
@@ -688,10 +739,10 @@ class JobSurfaceController(WindowController):
         self._window.scan_controller.job.thread.finished.connect(
             self._window.scan_controller.job.thread.deleteLater
         )
-        self._window.status_label.setText(f"Resuming scan job {job_id[:8]} from saved scope…")
+        self._window.status_label.setText(words.ACTIVITY_JOBS_RESUMING(id=job_id[:8]))
         self._window._set_scanning_state(True)
         self._window.scan_controller.begin_scan_progress(
-            scope_label=f"saved job {job_id[:8]}",
+            scope_label=words.ACTIVITY_JOBS_SAVED(id=job_id[:8]),
             selected_files=(),
             initial_files_seen=job.files_seen,
         )
@@ -712,15 +763,17 @@ def _read_recent_activities(session_factory: SessionFactory) -> list[RecentActiv
             progress=f"{job.files_completed} / {job.files_seen}",
             errors=job.error_count,
             updated_at=job.updated_at,
-            scope=_scan_job_scope(job.scope_snapshot),
+            scope=(folders := scan_folders(job.scope_snapshot)) or "Selected files",
+            scan_progress=(job.files_completed, job.files_seen),
+            implicit_scope=not folders,
             scan_job_id=job.id,
             raw_scan_state=job.status,
         )
         for job in jobs
     ]
-    transaction_groups: tuple[tuple[str, Sequence[RecentTransactionEvent], str], ...] = (
+    transaction_groups: tuple[tuple[Message, Sequence[RecentTransactionEvent], str], ...] = (
         (
-            "Artwork",
+            words.ACTIVITY_JOBS_ARTWORK,
             cast(
                 Sequence[RecentTransactionEvent],
                 ArtworkTransactionEventStore(session_factory).list_recent(limit=100),
@@ -728,7 +781,7 @@ def _read_recent_activities(session_factory: SessionFactory) -> list[RecentActiv
             "source_path",
         ),
         (
-            "Tags/path",
+            words.ACTIVITY_JOBS_TAGS,
             cast(
                 Sequence[RecentTransactionEvent],
                 FileTransactionEventStore(session_factory).list_recent(limit=100),
@@ -736,7 +789,7 @@ def _read_recent_activities(session_factory: SessionFactory) -> list[RecentActiv
             "target",
         ),
         (
-            "Bulk tags/path",
+            words.ACTIVITY_JOBS_BULK,
             cast(
                 Sequence[RecentTransactionEvent],
                 BulkFileTransactionEventStore(session_factory).list_recent(limit=100),
@@ -744,7 +797,7 @@ def _read_recent_activities(session_factory: SessionFactory) -> list[RecentActiv
             "member_count",
         ),
         (
-            "Duplicate recovery",
+            words.ACTIVITY_JOBS_DUPLICATE,
             cast(
                 Sequence[RecentTransactionEvent],
                 DuplicateRecoveryEventStore(session_factory).list_recent(
@@ -755,7 +808,7 @@ def _read_recent_activities(session_factory: SessionFactory) -> list[RecentActiv
         ),
         # 0.7.43: folder-art quarantines apart, so they never push the other removals out.
         (
-            "Folder artwork",
+            words.ACTIVITY_JOBS_FOLDER,
             cast(
                 Sequence[RecentTransactionEvent],
                 DuplicateRecoveryEventStore(session_factory).list_recent(
@@ -780,18 +833,31 @@ def _read_recent_activities(session_factory: SessionFactory) -> list[RecentActiv
             scope_value = payload.get(scope_key)
             if scope_key == "target" and not scope_value:
                 scope_value = payload.get("source")
+            implicit_scope = False
+            members = None
             if scope_key == "member_count":
-                scope = f"{scope_value or 0} files"
+                count = scope_value or 0
+                if type(count) is int and count >= 0:
+                    members = count
+                scope = f"{count} {'file' if members == 1 else 'files'}"
             else:
                 scope = _activity_path_label(scope_value)
-            kind = (
-                str(getattr(event, "display_kind", "") or event.transaction_kind)
-                .replace("_", " ")
-                .title()
-            )
+                implicit_scope = not isinstance(scope_value, str) or not scope_value
+            code = str(getattr(event, "display_kind", "") or event.transaction_kind)
+            kind = code.replace("_", " ").title()
             activities.append(
                 RecentActivity(
-                    label=f"{label} · {event.operation_id[:8]}",
+                    label=f"{label.text} · {event.operation_id[:8]}",
+                    operation=_TransactionJob(
+                        label,
+                        event.operation_id,
+                        code,
+                        event_type,
+                        event.event_index + 1,
+                        settled_bulk,
+                        members,
+                    ),
+                    implicit_scope=implicit_scope,
                     state="Stopped (settled)"
                     if settled_bulk
                     else event_type.replace("_", " ").title(),
@@ -829,6 +895,12 @@ def _read_recent_activities(session_factory: SessionFactory) -> list[RecentActiv
                 errors=int(workflow_event.event_type == "FAILED"),
                 updated_at=workflow_event.occurred_at,
                 scope=_activity_path_label(workflow_event.source_path),
+                operation=_WorkflowJob(
+                    workflow_event.operation_id,
+                    workflow_event.operation_kind,
+                    workflow_event.event_type,
+                ),
+                implicit_scope=not workflow_event.source_path,
                 detail=(
                     workflow_event.message
                     if workflow_event.event_type in {"FAILED", "BLOCKED", "CANCELLED"}

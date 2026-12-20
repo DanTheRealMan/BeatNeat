@@ -182,7 +182,7 @@ EXAMPLE_GOALS: Final[tuple[ExampleGoal, ...]] = (
                     "Damaged or changed files are left out and listed with the reason.",
                 ),
                 ("library.genres.repair.undo",),
-                "for any batch",
+                "for a batch whose backups were kept",
             ),
             ExampleScenario(
                 "Give every file a clean name",
@@ -273,7 +273,7 @@ EXAMPLE_GOALS: Final[tuple[ExampleGoal, ...]] = (
                     "Anything uncertain waits in Review with its evidence.",
                 ),
                 ("library.full_auto.item_undo.preview", "library.full_auto.item_undo.execute"),
-                "for one song",
+                "for one song whose backup was kept",
                 undo_joiner="then",
             ),
             ExampleScenario(
@@ -317,6 +317,7 @@ EXAMPLE_GOALS: Final[tuple[ExampleGoal, ...]] = (
                 ),
                 ("Albums under the right artist in Plex, not under “Various Artists”.",),
                 ("review.bulk_undo",),
+                "while the backups are available",
             ),
             ExampleScenario(
                 "Catch approvals that wrote the wrong album",
@@ -496,6 +497,7 @@ EXAMPLE_GOALS: Final[tuple[ExampleGoal, ...]] = (
                 ),
                 ("One correct cover per album, in your files and in Plex.",),
                 ("artwork.undo",),
+                "while the backups are available",
             ),
             ExampleScenario(
                 "Convert old WAV and SHN rips to FLAC",
@@ -1009,10 +1011,9 @@ def _blocks() -> tuple[DocBlock, ...]:
         DocDiagram(
             "ai-loop",
             "Ask, preview, approve, write",
-            "You ask in plain words; the assistant reads with BeatNeat's operations and "
-            "prepares a preview of every change; nothing is written until you approve; "
-            "BeatNeat then writes each file through its verified transaction, with a journal and "
-            "Undo.",
+            "You ask in plain words. The assistant reads with BeatNeat's operations and "
+            "prepares a preview of every change. Nothing is written until you approve. "
+            "BeatNeat then verifies and records each file change.",
         ),
         DocCallout(
             "info",
@@ -1029,9 +1030,10 @@ def _blocks() -> tuple[DocBlock, ...]:
         ),
         DocCallout(
             "tip",
-            "Everything can be undone",
-            "Originals go to managed recovery, removed copies to managed recovery or the "
-            "Recycle Bin, and every batch keeps a journal with its own Undo.",
+            "Check Activity for Undo",
+            "Full file backup (the default) keeps the originals for Undo. Database history "
+            "only normally releases the backup after a write. Removed copies go to the "
+            "recovery folder or the Recycle Bin.",
             icon_name="history",
         ),
         DocHeading("Connect an assistant", "automation", f"{SECTION_ID}/setup"),

@@ -224,6 +224,10 @@ def test_the_move_to_recovery_refuses_other_bytes_than_the_confirmed(tmp_path: P
 class _RenameReplaces:
     """``os`` as POSIX has it: ``rename`` replaces a file at the target name."""
 
+    # Recovery now selects its own publication primitive. Never pair POSIX
+    # replacement semantics with the host's Windows-only rename guarantee.
+    name = "posix"
+
     def __getattr__(self, name: str) -> Any:
         return getattr(os, name)
 
@@ -241,7 +245,7 @@ class _NoHardLinks:
         return getattr(os, name)
 
     @staticmethod
-    def link(source: Any, target: Any) -> None:
+    def link(source: Any, target: Any, *, follow_symlinks: bool = True) -> None:
         raise PermissionError(1, "Operation not permitted", str(target))
 
 

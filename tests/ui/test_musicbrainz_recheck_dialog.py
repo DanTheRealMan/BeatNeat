@@ -349,3 +349,41 @@ def test_a_paused_check_of_an_earlier_session_is_followed_at_start(
         assert "musicbrainz_recheck" in {job.key for job in window.tool_jobs()}
     finally:
         window.close()
+
+
+def test_draft_check_uses_document_counts_and_leaves_the_mirror_unnamed(qtbot: Any) -> None:
+    from beatneat.messages import display_number, load_catalog, using_catalog
+
+    service = FakeService()
+    status = {
+        **_LIBRARY,
+        "destination": {"service": "mirror", "requests_per_second": 2.5},
+        "lookups_enabled": False,
+    }
+    for language in ("de", "fr", "es"):
+        with using_catalog(load_catalog(language)):
+            dialog = MusicBrainzRecheckDialog(_job(service), _Call(status), _Call({}))
+            qtbot.addWidget(dialog)
+            dialog.show()
+            qtbot.waitUntil(lambda dialog=dialog: "456" in dialog.overview.text())
+            assert dialog.windowTitle() != TOOLS_BY_KEY["musicbrainz_recheck"].name
+            assert "musicbrainz.org" not in dialog.overview.text()
+            assert "MusicBrainz" in dialog.overview.text()
+            assert display_number(1234) in dialog.overview.text()
+            assert "2,5" in dialog.overview.text() and "3 min" in dialog.overview.text()
+            assert dialog.start_button.accessibleName() == dialog.start_button.text()
+            assert not dialog.start_button.isEnabled()
+            assert dialog.continue_button.text() != "Continue"
+            assert "Check matched" not in dialog.start_button.text()
+            assert "No check" not in dialog.status.text()
+            for reason in ("stopped", "musicbrainz_unavailable", "writer_unavailable"):
+                run = {
+                    "status": "paused",
+                    "stop_reason": reason,
+                    "counts": {"checked_count": 100, "due_count": 456, "proposed_count": 1},
+                }
+                text = run_text(run)
+                assert "100" in text and "456" in text and "1" in text
+                assert "proposal waits" not in text and "Continue checks" not in text
+            dialog.close()
+    assert not service.calls

@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat import __version__
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import (
     NO_ACTION_ICON,
     STATE_GLYPH_SHAPES,
@@ -59,6 +60,7 @@ from beatneat.ui.brand import Wordmark
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.history_buttons import HistoryButton
 from beatneat.ui.table_paint import TextItemDelegate, TextTableModel
+from beatneat.ui.widget_paint import widget_painter
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,14 +289,13 @@ class StateBadge(QLabel):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
-        painter = QPainter(self)
-        paint_state_glyph(
-            painter,
-            self.glyph_shape,
-            self.glyph_rect(),
-            self.palette().color(self.foregroundRole()),
-        )
-        painter.end()
+        with widget_painter(self) as painter:
+            paint_state_glyph(
+                painter,
+                self.glyph_shape,
+                self.glyph_rect(),
+                self.palette().color(self.foregroundRole()),
+            )
 
 
 # The glyphs a GlyphLabel paints alone, in words, for a screen reader (the label has no text).
@@ -407,19 +408,18 @@ class GlyphLabel(QLabel):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
-        painter = QPainter(self)
-        color = self.palette().color(self.foregroundRole())
-        box = self.glyph_rect()
-        shape = self.glyph_shape
-        if shape is not None:
-            paint_state_glyph(painter, shape, box, color)
-        elif self._glyph:
-            painter.setPen(color)
-            painter.setFont(self.font())
-            wide = QRectF(box.left() - box.width(), box.top(), box.width() * 3, box.height())
-            flags = Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextDontClip
-            painter.drawText(wide, int(flags), self._glyph)
-        painter.end()
+        with widget_painter(self) as painter:
+            color = self.palette().color(self.foregroundRole())
+            box = self.glyph_rect()
+            shape = self.glyph_shape
+            if shape is not None:
+                paint_state_glyph(painter, shape, box, color)
+            elif self._glyph:
+                painter.setPen(color)
+                painter.setFont(self.font())
+                wide = QRectF(box.left() - box.width(), box.top(), box.width() * 3, box.height())
+                flags = Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextDontClip
+                painter.drawText(wide, int(flags), self._glyph)
 
     def glyph_words(self) -> str:
         """The glyph in words ("Yes" for a check), for an accessible name when it stands alone."""
@@ -1148,32 +1148,25 @@ class TopBar(QFrame):
         self.theme_switch.currentIndexChanged.connect(self._emit_theme)
         layout.addWidget(self.theme_switch)
 
-        self.assistant_button = QPushButton("Assistant")
+        self.assistant_button = QPushButton(words.STEP_ASSISTANT())
         self.assistant_button.setObjectName("assistantButton")
         # A speech bubble with a spark (ui/action_icons.py).
         self.assistant_button.setProperty("actionIcon", "assistant")
         self.assistant_button.setCheckable(True)
-        self.assistant_button.setAccessibleName("Assistant")
-        self.assistant_button.setAccessibleDescription(
-            "Opens or closes the Assistant panel beside the current workspace."
-        )
-        self.assistant_button.setToolTip(
-            "Ask about your library (Ctrl+Shift+A). The Assistant reads and proposes; you decide "
-            "what runs and confirm every write."
-        )
+        self.assistant_button.setAccessibleName(words.STEP_ASSISTANT())
+        self.assistant_button.setAccessibleDescription(words.NAV_ASSISTANT_DESCRIPTION())
+        self.assistant_button.setToolTip(words.NAV_ASSISTANT_TIP())
         self.assistant_button.clicked.connect(self.assistant_requested)
         layout.addWidget(self.assistant_button)
 
-        self.help_button = QPushButton("Help")
+        self.help_button = QPushButton(words.HELP_NAME())
         self.help_button.setObjectName("helpButton")
         # A question mark in a circle (ui/action_icons.py).
         self.help_button.setProperty("actionIcon", "help")
         self.help_button.setCheckable(True)
-        self.help_button.setAccessibleName("Help")
-        self.help_button.setAccessibleDescription(
-            "Opens or closes the Help panel beside the current workspace."
-        )
-        self.help_button.setToolTip("Help for what you are looking at (F1 or ?).")
+        self.help_button.setAccessibleName(words.HELP_NAME())
+        self.help_button.setAccessibleDescription(words.NAV_HELP_DESCRIPTION())
+        self.help_button.setToolTip(words.NAV_HELP_TIP())
         self.help_button.clicked.connect(self.help_requested)
         layout.addWidget(self.help_button)
 

@@ -263,11 +263,27 @@ class DuplicateRecoveryEventStore:
 
         return self._interrupted_removals(payload_path("$.details.managed_removal_intent") == 1)
 
+    def interrupted_restores(self) -> tuple[DuplicateRecoveryEvent, ...]:
+        """Restores that a stop left at their first entry. One that also changes playlists has a
+        recovery of its own (``pending_playlist_changes``)."""
+
+        return self._interrupted(
+            ("duplicate_restore",),
+            func.json_type(
+                DuplicateRecoveryEventModel.payload_document, "$.details.playlist_edits"
+            ).is_(None),
+        )
+
     def _interrupted_removals(self, detail_condition: Any) -> tuple[DuplicateRecoveryEvent, ...]:
+        return self._interrupted(("library_delete", "duplicate_remove"), detail_condition)
+
+    def _interrupted(
+        self, kinds: tuple[str, ...], detail_condition: Any
+    ) -> tuple[DuplicateRecoveryEvent, ...]:
         model = DuplicateRecoveryEventModel
         later = aliased(DuplicateRecoveryEventModel)
         statement = select(model).where(
-            model.transaction_kind.in_(("library_delete", "duplicate_remove")),
+            model.transaction_kind.in_(kinds),
             model.event_type == "STARTED",
             detail_condition,
             ~select(later.sequence)

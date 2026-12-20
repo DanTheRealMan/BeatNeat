@@ -46,6 +46,8 @@ The owner sees the debt in Needs you and can keep both copies (:func:`keep_copie
 Either copy may be the last full copy of the original. Each release relies on the judged file at
 the name, and happens only while that file is proven and held (``held_proof``: on Windows no
 other program can change it until the copy is gone). Where files can't be held, both copies stay.
+A drive without a lasting file number proves nothing on Windows either. There the backup stays, also
+under "Database history only", and the copy beside the song goes once that backup is verified.
 
 An error, a folder or file that can't be reached now, or a copy that can't be looked at or deleted
 now leaves the debt for the next start too.
@@ -59,21 +61,27 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final, Literal, cast
 
 from beatneat.application import filesystem_safety
 from beatneat.application.backup_policy import BackupPolicyError, release_committed_backup
+from beatneat.application.restored_file import kept_copy_notice
 from beatneat.application.truncated_frame_repair import (
+    HoldNotProvenError,
     PendingTrimResolution,
     ProvenFile,
     held_proof,
+    moved_aside,
     proven_identity,
+    release_beside_backup,
     release_moved_aside,
     resolve_pending_trim,
     resolve_pending_undo,
     still_proven,
+    undo_token,
 )
 from beatneat.config import UserSettings
 from beatneat.db.audio_repair_repository import (
@@ -278,15 +286,19 @@ def complete_receipt(session_factory: SessionFactory, operation_id: str, rule: B
         if not filesystem_safety.files_can_be_held():
             diagnostic_event("frame_trim_copies_kept", reason="cannot_hold")
         else:
-            with held_proof(receipt.path, at_name, identity) as held:
-                if held is None:
-                    return False
-                try:
-                    release_committed_backup(backup, rule.root)
-                except BackupPolicyError:
-                    pass  # kept on purpose: the policy refuses to delete it
-                else:
-                    backup = None if not backup.exists() else backup
+            try:
+                with held_proof(receipt.path, at_name, identity) as held:
+                    if held is None or not release_committed_backup(
+                        backup, rule.root, still=partial(still_proven, receipt.path, held)
+                    ):
+                        return False
+            except BackupPolicyError:
+                pass  # kept on purpose: the policy refuses to delete it
+            except HoldNotProvenError:
+                # A later start would find the same drive. The backup stays, and nothing is owed.
+                diagnostic_event("frame_trim_copies_kept", reason="cannot_hold")
+            else:
+                backup = None if not backup.exists() else backup
     with session_factory.begin() as session:
         AudioRepairRepository(session).projected(operation_id, backup_path=backup)
     return True
@@ -308,16 +320,43 @@ def _release_moved_aside(
     if not (undone or (receipt.removed_data is not None and receipt.removed_offset is not None)):
         diagnostic_event("frame_trim_moved_aside_kept", reason="no_trimmed_bytes")
         return
-    with held_proof(receipt.path, at_name, identity) as held:
-        if held is None:
-            diagnostic_event("frame_trim_moved_aside_kept", reason="not_proven")
-        else:
-            _delete_moved_aside(receipt)
+    try:
+        with held_proof(receipt.path, at_name, identity) as held:
+            if held is None:
+                diagnostic_event("frame_trim_moved_aside_kept", reason="not_proven")
+            else:
+                _delete_moved_aside(receipt, held)
+    except HoldNotProvenError:
+        if receipt.backup_path is not None:
+            release_beside_backup(
+                receipt.path, receipt.operation_id, receipt.before_sha256, receipt.backup_path
+            )
 
 
-def _delete_moved_aside(receipt: AudioRepairReceipt) -> None:
-    if not release_moved_aside(receipt.path, receipt.operation_id, receipt.before_sha256):
+def _delete_moved_aside(receipt: AudioRepairReceipt, held: ProvenFile) -> None:
+    if not release_moved_aside(
+        receipt.path, receipt.operation_id, receipt.before_sha256, keep=held
+    ):
         diagnostic_event("frame_trim_moved_aside_kept", reason="other_file")
+
+
+def kept_copies_notice(receipt: AudioRepairReceipt, rule: BackupRule) -> dict[str, str]:
+    """What the person is told about the copies that had to stay, as a part of the result.
+
+    A backup that the settings keep for Undo is no news. Activity names its place in any case."""
+
+    undone = receipt.undone_at is not None
+    data = (
+        (receipt.before_size, receipt.before_sha256)
+        if undone
+        else (receipt.after_size, receipt.after_sha256)
+    )
+    beside = moved_aside(receipt.path, undo_token(receipt.operation_id))
+    kept = [(beside, "its copy of the repaired song")] if os.path.lexists(beside) else []
+    if receipt.backup_path is not None and (undone or not rule.keep):
+        kept.append((receipt.backup_path, "the original"))
+    texts = [kept_copy_notice(receipt.path, data, copy, what=what) for copy, what in kept]
+    return {"notice": " ".join(texts)} if texts else {}
 
 
 def _project(
@@ -344,9 +383,15 @@ def _project(
         known = None if record is None else (record.size_bytes, record.modified_time_ns)
         in_memory = record is None or (known != identity and known not in priors)
         if record is not None and not in_memory and known != identity:
-            inventory.project_artwork_source_identity(
-                path=path, size_bytes=identity[0], modified_time_ns=identity[1], status="ok"
+            projected = inventory.project_artwork_source_identity(
+                path=path,
+                size_bytes=identity[0],
+                modified_time_ns=identity[1],
+                status="ok",
+                previous=(record.size_bytes, record.modified_time_ns),
             )
+            if projected is None:
+                return "changed"
             IdentificationWorkRepository(session).rebind_runs_to_source_snapshot(
                 inventory_record_id=record.id,
                 previous_size_bytes=record.size_bytes,
@@ -561,6 +606,7 @@ __all__ = [
     "backup_rule",
     "complete_receipt",
     "keep_copies",
+    "kept_copies_notice",
     "owed_cleanups",
     "recover_pending_frame_trims",
     "settle_receipt",

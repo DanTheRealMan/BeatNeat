@@ -29,6 +29,7 @@ from beatneat.domain.musical_tag_values import MusicalTagValues
 from beatneat.domain.naming import (
     LITERAL_BACKSLASH_PATH_MESSAGE,
     NamingError,
+    folder_key,
     literal_backslash_reason,
     sanitize_windows_segment,
     visible_path_component,
@@ -151,6 +152,35 @@ class CompanionFolderDeparture:
 
 
 @dataclass(frozen=True, slots=True)
+class FolderRestRef:
+    """0.9.2: the files that move along once the album's last song has moved, as reviewed.
+    ``doubtful``: one of their folders doesn't look like one album's own, and the person asked."""
+
+    plan_id: str
+    file_count: int
+    doubtful: bool = False
+
+    def __post_init__(self) -> None:
+        if _SHA256.fullmatch(self.plan_id) is None or not 0 <= self.file_count <= 1_000_000:
+            raise ValueError("The files that move along are not named exactly.")
+
+    def document(self) -> dict[str, object]:
+        return {
+            "plan_id": self.plan_id,
+            "file_count": self.file_count,
+            **({"doubtful": True} if self.doubtful else {}),
+        }
+
+    @classmethod
+    def from_document(cls, value: object) -> FolderRestRef:
+        doubtful = isinstance(value, dict) and value.get("doubtful") is True
+        fields = _require_exact_dict(
+            value, {"plan_id", "file_count"} | ({"doubtful"} if doubtful else set())
+        )
+        return cls(_require_text(fields["plan_id"]), _require_int(fields["file_count"]), doubtful)
+
+
+@dataclass(frozen=True, slots=True)
 class ManifestArtwork:
     """One exact reviewed front cover written by the same staged rewrite as the tags (0.7.17).
 
@@ -233,6 +263,7 @@ class MutationManifest:
     playlist_edits: tuple[PlaylistEdit, ...] = ()
     playlist_departures: tuple[CompanionFolderDeparture, ...] = ()
     playlist_bulk_undo: bool = False
+    folder_rest: FolderRestRef | None = None
 
     def __post_init__(self) -> None:
         expected_source_removal = _path_key(self.source.path) != _path_key(self.target_path)
@@ -297,6 +328,7 @@ class MutationManifest:
             playlist_edits=self.playlist_edits,
             playlist_departures=self.playlist_departures,
             playlist_bulk_undo=self.playlist_bulk_undo,
+            folder_rest=self.folder_rest,
         )
         if (
             self.schema_version not in (2, 3, 4, _SINGLE_REWRITE_SCHEMA_VERSION)
@@ -314,6 +346,17 @@ class MutationManifest:
                 raise ValueError("The companion manifest exceeds the journal document limit.")
         if self.playlist_edits or self.playlist_departures or self.playlist_bulk_undo:
             _validate_playlist_edits(self)
+        if self.folder_rest is not None and (
+            not isinstance(self.folder_rest, FolderRestRef)
+            or _path_key(self.source.path.parent) == _path_key(self.target_path.parent)
+        ):
+            raise ValueError("Files move along only when the song gets another folder.")
+
+    @property
+    def takes_files_along(self) -> bool:
+        """0.9.2: whether more than an empty folder follows this song."""
+
+        return self.folder_rest is not None and self.folder_rest.file_count > 0
 
     @property
     def backup_bytes(self) -> int:
@@ -420,6 +463,7 @@ def build_mutation_manifest(
     playlist_edits: tuple[PlaylistEdit, ...] = (),
     playlist_departures: tuple[CompanionFolderDeparture, ...] = (),
     playlist_bulk_undo: bool = False,
+    folder_rest: FolderRestRef | None = None,
 ) -> MutationManifest:
     """Build a deterministic manifest without reading or changing any filesystem object.
 
@@ -473,6 +517,7 @@ def build_mutation_manifest(
         playlist_edits=playlist_edits,
         playlist_departures=playlist_departures,
         playlist_bulk_undo=playlist_bulk_undo,
+        folder_rest=folder_rest,
     )
     backup_path = backup_root / manifest_id / source.path.name
     staging_path = target_path.parent / staging_name(target_path, manifest_id)
@@ -497,6 +542,40 @@ def build_mutation_manifest(
         playlist_edits=playlist_edits,
         playlist_departures=playlist_departures,
         playlist_bulk_undo=playlist_bulk_undo,
+        folder_rest=folder_rest,
+    )
+
+
+def bind_folder_rest(manifest: MutationManifest, rest: FolderRestRef | None) -> MutationManifest:
+    """0.9.2: the manifest with the files that move along once its song has moved."""
+
+    return manifest if rest == manifest.folder_rest else _rebuilt(manifest, folder_rest=rest)
+
+
+def _rebuilt(manifest: MutationManifest, **scope: Any) -> MutationManifest:
+    """The manifest with another scope beside its song, under the identity that scope gives it."""
+
+    kept = {
+        name: getattr(manifest, name)
+        for name in (
+            "companions",
+            "retains_album_companions",
+            "folder_departures",
+            "playlist_edits",
+            "playlist_departures",
+            "playlist_bulk_undo",
+            "folder_rest",
+        )
+    }
+    return build_mutation_manifest(
+        decision_id=manifest.decision_id,
+        source=manifest.source,
+        managed_values=manifest.managed_values,
+        library_root=manifest.library_root,
+        target_relative_path=manifest.target_relative_path,
+        backup_root=manifest.backup_path.parent.parent,
+        artwork=manifest.artwork,
+        **{**kept, **scope},
     )
 
 
@@ -509,20 +588,11 @@ def bind_mutation_companions(
 ) -> MutationManifest:
     """Rebuild the exact manifest identity when confirming a path's companion scope."""
 
-    return build_mutation_manifest(
-        decision_id=manifest.decision_id,
-        source=manifest.source,
-        managed_values=manifest.managed_values,
-        library_root=manifest.library_root,
-        target_relative_path=manifest.target_relative_path,
-        backup_root=manifest.backup_path.parent.parent,
-        artwork=manifest.artwork,
+    return _rebuilt(
+        manifest,
         companions=companions,
         retains_album_companions=retains_album_companions,
         folder_departures=folder_departures,
-        playlist_edits=manifest.playlist_edits,
-        playlist_departures=manifest.playlist_departures,
-        playlist_bulk_undo=manifest.playlist_bulk_undo,
     )
 
 
@@ -536,17 +606,8 @@ def bind_mutation_playlists(
     """Return the exact manifest for the track and its reviewed playlist scope."""
     if not (edits or bulk_undo or manifest.playlist_edits or manifest.playlist_bulk_undo):
         return manifest
-    return build_mutation_manifest(
-        decision_id=manifest.decision_id,
-        source=manifest.source,
-        managed_values=manifest.managed_values,
-        library_root=manifest.library_root,
-        target_relative_path=manifest.target_relative_path,
-        backup_root=manifest.backup_path.parent.parent,
-        artwork=manifest.artwork,
-        companions=manifest.companions,
-        retains_album_companions=manifest.retains_album_companions,
-        folder_departures=manifest.folder_departures,
+    return _rebuilt(
+        manifest,
         playlist_edits=edits,
         playlist_departures=departures,
         playlist_bulk_undo=bulk_undo,
@@ -685,6 +746,8 @@ def serialize_mutation_manifest(manifest: MutationManifest) -> str:
             manifest.playlist_edits, manifest.playlist_departures, manifest.playlist_bulk_undo
         )
     )
+    if manifest.folder_rest is not None:
+        payload["folder_rest"] = manifest.folder_rest.document()
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
 
 
@@ -724,6 +787,7 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
                     "playlist_edits",
                     "playlist_departures",
                     "playlist_bulk_undo",
+                    "folder_rest",
                 }
                 & payload.keys()
             )
@@ -861,6 +925,9 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
                 root.get("playlist_departures", [])
             ),
             playlist_bulk_undo=_require_bool(root.get("playlist_bulk_undo", False)),
+            folder_rest=(
+                FolderRestRef.from_document(root["folder_rest"]) if "folder_rest" in root else None
+            ),
         )
     except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
         raise ValueError("Invalid or tampered mutation manifest document.") from exc
@@ -971,6 +1038,7 @@ def _calculate_manifest_id(
     playlist_edits: tuple[PlaylistEdit, ...] = (),
     playlist_departures: tuple[CompanionFolderDeparture, ...] = (),
     playlist_bulk_undo: bool = False,
+    folder_rest: FolderRestRef | None = None,
 ) -> str:
     managed_document = managed_values_document(managed_values, schema_version)
     payload = {
@@ -1004,6 +1072,8 @@ def _calculate_manifest_id(
     payload.update(
         _playlist_scope_document(playlist_edits, playlist_departures, playlist_bulk_undo)
     )
+    if folder_rest is not None:
+        payload["folder_rest"] = folder_rest.document()
     return hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
     ).hexdigest()
@@ -1275,7 +1345,8 @@ def _validate_target_relative_path(path: object, source_relative: Path | None = 
     forbidden character, reserved name, trailing dot or space, empty or over-long part, and no
     leading dot on the file name), never on equality with the renderer's spelling (0.8.x,
     unreleased): a kept "09 F__k That.mp3" is safe although the renderer collapses "__". A part
-    the write creates must be in the renderer's canonical spelling, as before. The whole path is
+    the write creates must be in the renderer's canonical spelling, as before; a folder may
+    differ from it in the composition of its accents alone (0.9.2). The whole path is
     at most 240 UTF-16 units (a character outside the BMP counts two, as the renderer counts).
     """
 
@@ -1310,7 +1381,12 @@ def _validate_target_relative_path(path: object, source_relative: Path | None = 
         # Plex: ".38 Special - Hold On Loosely.mp3"). A folder is judged without that rule:
         # every rendered folder is already visible.
         expected = part if index == last else visible_path_component(part)
-        if canonical != expected:
+        # 0.9.2: a song joins its album's folder as that is spelled on disk, which can be
+        # decomposed ("A" and a ring) where the renderer composes.
+        joined = index != last and folder_key((part,)) == folder_key((canonical,))
+        if canonical != expected and not (
+            joined and windows_segment_is_safe(part, file_name=False)
+        ):
             raise ValueError("Target must be a safe Windows path.")
     if utf16_length(str(path)) > _MAX_TARGET_RELATIVE_LENGTH:
         raise ValueError("Target must be a safe Windows path.")

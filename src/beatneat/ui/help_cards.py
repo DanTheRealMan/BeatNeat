@@ -27,6 +27,7 @@ from typing import Any
 from beatneat.application.settings_presets import PROFILE_FIELDS, preset, preset_value
 from beatneat.application.settings_profile import _MACHINE_LOCAL_FIELDS
 from beatneat.config import UserSettings
+from beatneat.ui import review_messages as words
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD, SettingReference
 from beatneat.ui.setting_details.model import SettingDetails, SettingOption
 
@@ -53,7 +54,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "BeatNeat finds what is wrong with your music files and proposes corrections.",
         (
             "Nothing changes until you approve and apply.",
-            "Every change is backed up and can be undone.",
+            "Full file backup (the default) keeps originals for Undo.",
             "Scanning, fingerprinting and lookups never change audio files.",
         ),
         "From scan to Undo: what BeatNeat does.",
@@ -114,13 +115,13 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "AcoustID and MusicBrainz, off until you allow them.",
     ),
     "review": _card(
-        "Approve the proposals you agree with, then apply them together from the amber bar.",
+        words.HELP_ANSWER.text,
         (
-            "Open Why this proposal inside the proposal card to see what decided the match.",
-            "Use Keep to preserve the exact value already in a file.",
-            "Approving writes nothing.",
+            words.HELP_RECORDING.text,
+            words.HELP_KEEP.text,
+            words.HELP_SAFE.text,
         ),
-        "Decide each proposal and apply the approved changes.",
+        words.HELP_BLURB.text,
     ),
     "reviewer-decisions": _card(
         "A reviewer decision records what you decided about a track so that it holds.",
@@ -164,10 +165,10 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "Apply writes the changes you approved.",
         (
             "Each file is backed up and checked before and after the write.",
-            "The confirmation summarizes a batch. Show every change opens the full list.",
-            "Follow Apply in Activity, where a stopped batch can offer Undo all it wrote.",
+            "By default, Apply asks before writing. Show every change opens the full list.",
+            "Activity can undo a stopped batch when all its backups are kept.",
         ),
-        "Confirm the changes and follow Apply in Activity.",
+        "Check the changes and follow Apply in Activity.",
     ),
     "albums": _card(
         "Albums shows your library as covers, opened on the albums whose covers need attention.",
@@ -183,7 +184,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         (
             "Choose an image file, a URL, a saved picture or a cover found by searching.",
             "Preview shows the sizes and the files that will change.",
-            "Write cover… asks first, and Undo restores the files.",
+            "Write… asks first and shows which files you can undo.",
         ),
         "Compare and write front covers.",
     ),
@@ -219,18 +220,18 @@ TOPIC_CARDS: dict[str, TopicCard] = {
     "activity": _card(
         "Activity lists one row per thing you did, newest first, in your local time.",
         (
-            "Undo restores a write's files from their verified backups.",
+            "Full file backup (the default) keeps the originals for Undo.",
             "Revoke withdraws approvals not applied yet.",
             "Click a row to see its tracks and what each write replaced.",
         ),
-        "Every change, newest first, with Undo.",
+        "Every change, newest first, with Undo when available.",
     ),
     "tools": _card(
         "Tools holds the maintenance tools for your files and Plex.",
         (
-            "Every tool audits first and writes nothing.",
-            "You review the results and preview exactly the rows you checked.",
-            "Apply asks once, and Undo restores the files.",
+            "An audit changes no files.",
+            "Review the results and preview the rows you checked before applying a repair.",
+            "Full file backup (the default) keeps the originals for Undo.",
         ),
         "Maintenance tools that audit first.",
     ),
@@ -239,7 +240,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         (
             "The audit finds artists spelled more than one way and names the spelling to use.",
             "Aliases, typos and diacritics wait for your review.",
-            "Undo restores the files; a Plex artist merge is not undone.",
+            "Undo restores files with kept backups. A Plex artist merge stays.",
         ),
         "One spelling per artist.",
     ),
@@ -247,8 +248,8 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "Release IDs repairs MusicBrainz identifiers left from an album a file was on before.",
         (
             "Left alone, they can make Plex group a file with the wrong album.",
-            "A repair writes the chosen release's identifiers and removes the former ones.",
-            "Nothing else changes, and Undo restores the files.",
+            "A repair fills in missing identifiers and replaces old ones if the release changes.",
+            "Undo restores the files when the backups are kept.",
         ),
         "Old album identifiers, repaired.",
     ),
@@ -257,7 +258,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         (
             "Older writes could drop people or join several names into one value.",
             "A repair needs evidence of the original credits.",
-            "Only the credits change, and Undo restores the files.",
+            "Undo restores the files when the backups are kept.",
         ),
         "Dropped or joined credits, written back.",
     ),
@@ -267,7 +268,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
             "A junk genre such as Unknown counts as no genre everywhere.",
             "The real genre comes from MusicBrainz first, then the earliest backup, then a "
             "mirror copy.",
-            "Each batch keeps verified backups and has its own Undo in Activity.",
+            "Activity offers Undo for a batch when its backups are kept.",
         ),
         "Junk and missing genres, repaired.",
     ),
@@ -285,7 +286,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         (
             "Only frames a write is proven to have added are removed.",
             "The comment stays in the trailer.",
-            "Undo restores the files.",
+            "Undo restores the files when the backups are kept.",
         ),
         "Copied comments, removed.",
     ),
@@ -313,7 +314,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "allow that.",
         (
             "It signs in through BeatNeat and never receives the API token.",
-            "Approve, Keep as is, Skip and Undo decision work as here; Apply stays here.",
+            "You can allow decisions and Apply separately. Apply needs a backup for each file.",
             "A proposal that changed meanwhile records nothing until you read it again.",
         ),
         "Read and decide Review in a browser.",
@@ -396,7 +397,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         "BeatNeat keeps what it learns about your music in its own database on this computer.",
         (
             "Keys stay in your system's secure credential store.",
-            "Every write keeps a verified backup and can be undone.",
+            "File Undo needs the backup of the original.",
             "The database holds your file paths, so keep it private.",
         ),
         "Where your data is kept and how it moves.",
@@ -406,7 +407,7 @@ TOPIC_CARDS: dict[str, TopicCard] = {
         (
             "Looking changes nothing.",
             "Every change is previewed before it is written.",
-            "Everything can be undone.",
+            "You can undo file changes when their backups are kept.",
         ),
         "Use BeatNeat from an assistant or a script.",
     ),
@@ -483,10 +484,17 @@ def sentences(text: str) -> list[str]:
     return [part for part in parts if part]
 
 
-def topic_card(topic_id: str, intro: str) -> TopicCard:
+def topic_card(topic_id: str, intro: str, *, display: bool = False) -> TopicCard:
     """The topic's card; a topic without one (a section added later) reads its intro: the
     first sentence answers and the next ones are the things to know."""
 
+    # Never cache a viewer's draft translation in the shared English search index.
+    if display and topic_id == "review":
+        return TopicCard(
+            words.HELP_ANSWER(),
+            (words.HELP_RECORDING(), words.HELP_KEEP(), words.HELP_SAFE()),
+            words.HELP_BLURB(),
+        )
     card = TOPIC_CARDS.get(topic_id)
     if card is not None:
         return card

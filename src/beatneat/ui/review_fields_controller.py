@@ -20,6 +20,7 @@ from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Final
 
 from PySide6.QtCore import Qt, Slot
+from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -31,6 +32,7 @@ from PySide6.QtWidgets import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 
+from beatneat.application.album_name_parts import NamedSong, with_album_parts
 from beatneat.application.album_spelling import converged_album_spelling
 from beatneat.application.credit_spelling import converged_credit, credit_from_file_name
 from beatneat.application.metadata_comparison import (
@@ -43,7 +45,7 @@ from beatneat.application.metadata_comparison import (
     with_file_spelling,
 )
 from beatneat.application.path_readiness import filename_limits
-from beatneat.application.review_release_positions import written_positions
+from beatneat.application.review_release_positions import with_cleared_positions, written_positions
 from beatneat.db.repositories import RootRepository
 from beatneat.db.review_repository import (
     CandidateReleaseContext,
@@ -77,6 +79,8 @@ from beatneat.domain.review_dates import (
     manual_review_date,
 )
 from beatneat.domain.review_release_fields import release_fields_kept
+from beatneat.messages import inline_field, viewing_draft
+from beatneat.ui import review_messages as review_text
 from beatneat.ui.layout_items import grid_widget
 from beatneat.ui.review_comparison_label import ReviewComparisonLabel
 from beatneat.ui.review_items import (
@@ -84,6 +88,7 @@ from beatneat.ui.review_items import (
     review_state_word,
     review_values_differ,
 )
+from beatneat.ui.review_removals import proposal_clears, removal_summary, removed
 from beatneat.ui.review_title_label import ReviewTitleLabel
 from beatneat.ui.window_controller import WindowController
 
@@ -98,19 +103,48 @@ NOW_COLUMN: Final = 2
 PROPOSED_COLUMN: Final = 3
 
 
+_SUMMARY_NAMES = {
+    "title": review_text.FIELD_TITLE,
+    "artist": review_text.FIELD_ARTIST,
+    "album": review_text.FIELD_ALBUM,
+    "date": review_text.SUMMARY_DATE,
+    "genre": review_text.FIELD_GENRE,
+    "composer": review_text.FIELD_COMPOSER,
+    "producer": review_text.FIELD_PRODUCER,
+    "publisher": review_text.FIELD_PUBLISHER,
+    "track": review_text.FIELD_TRACK,
+    "disc": review_text.FIELD_DISC,
+    "album artist": review_text.FIELD_ALBUM_ARTIST,
+    "cover": review_text.SUMMARY_COVER,
+    "folder": review_text.SUMMARY_FOLDER,
+    "file name": review_text.SUMMARY_FILE,
+}
+
+
+def _summary_name(key: str) -> str:
+    message = _SUMMARY_NAMES.get(key)
+    return inline_field(message()) if message is not None else key
+
+
 def proposal_summary_text(fields: Sequence[str], others: Sequence[str] = ()) -> str:
     """The Proposal card's summary of what Apply changes (0.8.60): the changed tag fields (the
     first two and how many more when there are over four), then the file name, the folder and
     the cover when Apply changes them ("Changes title, artist, file name and cover.")."""
 
-    tags = list(fields)
-    if len(tags) > 4:
-        tags = [tags[0], tags[1], f"{len(tags) - 2} more fields"]
-    parts = [*tags, *others]
-    if not parts:
-        return "No changes selected."
-    shown = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-    return f"Changes {shown}."
+    count = len(fields) + len(others)
+    if not count:
+        return review_text.SUMMARY_NONE()
+    short = len(fields) > 4
+    parts = [_summary_name(key) for key in (fields[:2] if short else fields)]
+    if short:
+        parts.append(review_text.SUMMARY_FIELDS(count=len(fields) - 2))
+    parts.extend(_summary_name(key) for key in others)
+    shown = (
+        parts[0]
+        if count == 1
+        else review_text.JOIN_LAST(first=", ".join(parts[:-1]), last=parts[-1])
+    )
+    return review_text.CHANGE_LIST(items=shown)
 
 
 class ReviewFieldsController(WindowController):
@@ -125,6 +159,7 @@ class ReviewFieldsController(WindowController):
     # 0.8.60: what the summary names besides the tags, as the comparison shows it:
     # the changed tag fields, and whether Apply renames the file and moves it to another folder.
     _summary_fields: tuple[str, ...] = ()
+    _summary_removals: tuple[str, ...] = ()
     _summary_path: tuple[bool, bool] = (False, False)
     _date_choices: QComboBox | None = None
     _date_proposed: str | None = None
@@ -224,7 +259,17 @@ class ReviewFieldsController(WindowController):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
         layout.setColumnMinimumWidth(MARKER_COLUMN, 8)
-        layout.setColumnMinimumWidth(KEEP_COLUMN, 35)
+        keep_width = max(35, container.fontMetrics().horizontalAdvance(review_text.KEEP_VALUE()))
+        if viewing_draft():
+            # The heading is semibold. Give the same column to every row, so
+            # the checkboxes line up even when the caption is much longer.
+            font = QFont(container.font())
+            font.setWeight(QFont.Weight.DemiBold)
+            keep_width = max(
+                keep_width, QFontMetrics(font).horizontalAdvance(review_text.KEEP_VALUE())
+            )
+            layout.setHorizontalSpacing(10)
+        layout.setColumnMinimumWidth(KEEP_COLUMN, keep_width)
         layout.setColumnStretch(NOW_COLUMN, 1)
         layout.setColumnStretch(PROPOSED_COLUMN, 1)
         return layout
@@ -234,13 +279,13 @@ class ReviewFieldsController(WindowController):
         header.setObjectName("proposalComparisonHeader")
         header.setProperty("proposalComparison", True)
         layout = self._comparison_columns(header)
-        for column, title in (
-            (KEEP_COLUMN, "Keep"),
-            (NOW_COLUMN, "Now"),
-            (PROPOSED_COLUMN, "Proposed"),
+        for column, name, title in (
+            (KEEP_COLUMN, "Keep", review_text.KEEP_VALUE()),
+            (NOW_COLUMN, "Now", review_text.NOW()),
+            (PROPOSED_COLUMN, "Proposed", review_text.PROPOSED()),
         ):
             label = QLabel(title)
-            label.setObjectName(f"proposalColumnHeading{title}")
+            label.setObjectName(f"proposalColumnHeading{name}")
             label.setProperty("proposalColumnHeading", True)
             alignment = (
                 Qt.AlignmentFlag.AlignHCenter if column == KEEP_COLUMN else Qt.AlignmentFlag(0)
@@ -255,6 +300,7 @@ class ReviewFieldsController(WindowController):
         changed: bool,
         approved: bool = False,
         values: tuple[str | None, str | None] | None = None,
+        removal: bool = False,
     ) -> None:
         """Mark a proposed-value label so the stylesheet highlights it when it differs."""
         row = proposed_value.parentWidget()
@@ -263,7 +309,12 @@ class ReviewFieldsController(WindowController):
         old, new = ("", "") if values is None else tuple(value or "" for value in values)
         kind = describe_difference(old, new) if changed else "same"
         old_runs, new_runs = difference_runs(old, new) if kind != "same" else ((), ())
-        if isinstance(proposed_value, ReviewComparisonLabel):
+        if removal:
+            # The label already has the field's accessible name. Read the action as well.
+            proposed_value.setAccessibleDescription(proposed_value.text())
+        elif isinstance(proposed_value, ReviewComparisonLabel) and (
+            values is not None or not changed
+        ):
             proposed_value.set_difference(new, new_runs, DIFFERENCE_LABELS[kind])
         if row is not None and isinstance(layout, QGridLayout):
             marker = row.findChild(QLabel, "proposalChangeMarker")
@@ -273,7 +324,7 @@ class ReviewFieldsController(WindowController):
             if marker is not None:
                 marker.setVisible(changed)
             if isinstance(now, QLabel):
-                now.setWordWrap(changed)
+                now.setWordWrap(changed or viewing_draft())
                 now.setToolTip(f"<qt>{escape(now.text())}</qt>")
                 if isinstance(now, ReviewComparisonLabel):
                     now.set_difference(old, old_runs)
@@ -615,7 +666,7 @@ class ReviewFieldsController(WindowController):
             and album == (item.proposed_album or item.current_album)
         ):
             return item.proposed_positions
-        return written_positions(
+        positions, _ = written_positions(
             self._window._user_settings.album_change_track_numbers,
             album_changed=metadata_values_differ(item.current_album, album),
             researched=CandidateReleaseContext(
@@ -629,7 +680,8 @@ class ReviewFieldsController(WindowController):
             ),
             current=self.current_positions(item),
             keep_unverified=True,
-        )[0]
+        )
+        return with_cleared_positions(positions, proposal_clears(item, candidate))
 
     def effective_positions(
         self, item: ReviewQueueItem, candidate: CandidateRecord, album: str | None
@@ -774,6 +826,7 @@ class ReviewFieldsController(WindowController):
             split_genre_values((item.current_genre,)) if current is None else current.genres
         )
         proposed_genres = self._suggested_genres(candidate.genre or item.current_genre)
+        clears = proposal_clears(item, candidate)
         changes_and_locks = (
             (
                 page.target_path_preview_value.property("filenameWouldChange") is True,
@@ -796,9 +849,11 @@ class ReviewFieldsController(WindowController):
                 page.lock_date_field_checkbox,
             ),
             (
-                bool(proposed_genres) and current_genres != proposed_genres,
+                "genre" in clears or (bool(proposed_genres) and current_genres != proposed_genres),
                 page.lock_genre_field_checkbox,
             ),
+            ("track" in clears, page.lock_track_field_checkbox),
+            ("disc" in clears, page.lock_disc_field_checkbox),
             (
                 review_values_differ(current_composer, candidate.composer or current_composer),
                 page.lock_composer_field_checkbox,
@@ -921,7 +976,9 @@ class ReviewFieldsController(WindowController):
             keep_file_display_spelling(item.current_album, candidate_album, spelling)
             or item.current_album,
             keep_file_display_spelling(item.current_album_artist, candidate_album_artist, spelling),
-            candidate_date or item.current_date,
+            None
+            if "date" in proposal_clears(item, candidate)
+            else candidate_date or item.current_date,
         )
 
     def effective_review_values(
@@ -1037,7 +1094,9 @@ class ReviewFieldsController(WindowController):
             item.candidate_status == "applied" and item.top_candidate_id == candidate.id
         )
         return (
-            (item.proposed_genre if applied_snapshot else candidate.genre) or current_genre,
+            None
+            if "genre" in proposal_clears(item, candidate)
+            else (item.proposed_genre if applied_snapshot else candidate.genre) or current_genre,
             (item.proposed_composer if applied_snapshot else candidate.composer)
             or current_composer,
             (item.proposed_producer if applied_snapshot else candidate.producer)
@@ -1216,6 +1275,7 @@ class ReviewFieldsController(WindowController):
     ) -> None:
         page = self._window.review_page
         self._update_date_choices(item, candidate)
+        clears = proposal_clears(item, candidate)
         title, artist, album, album_artist, album_date = self.proposed_review_values(
             item, candidate
         )
@@ -1231,26 +1291,30 @@ class ReviewFieldsController(WindowController):
             item.review_state == ReviewState.APPROVED.value or item.candidate_status == "applied"
         )
         rows = (
-            (page.proposed_title_value, item.current_title, title),
-            (page.proposed_artist_value, item.current_artist, artist),
-            (page.proposed_album_value, item.current_album, album),
-            (page.proposed_date_value, item.current_date, album_date),
+            ("title", page.proposed_title_value, item.current_title, title),
+            ("artist", page.proposed_artist_value, item.current_artist, artist),
+            ("album", page.proposed_album_value, item.current_album, album),
+            ("date", page.proposed_date_value, item.current_date, album_date),
             (
+                "genre",
                 page.proposed_genre_value,
                 "; ".join(current_genres),
-                "; ".join(proposed_genres or current_genres),
+                None if "genre" in clears else "; ".join(proposed_genres or current_genres),
             ),
             (
+                "composer",
                 page.proposed_composer_value,
                 None if current_tags is None else current_tags.composer,
                 composer,
             ),
             (
+                "producer",
                 page.proposed_producer_value,
                 None if current_tags is None else current_tags.producer,
                 producer,
             ),
             (
+                "publisher",
                 page.proposed_publisher_value,
                 None if current_tags is None else current_tags.publisher,
                 publisher,
@@ -1258,17 +1322,18 @@ class ReviewFieldsController(WindowController):
         )
         current_values = []
         raw_other_changes = False
-        for proposed_value, current_value, proposed in rows:
+        for key, proposed_value, current_value, proposed in rows:
             normalized_current = None if current_value == "—" else current_value
             current_values.append(normalized_current)
-            proposed_value.setText(proposed or "—")
-            changed = review_values_differ(normalized_current, proposed)
+            proposed_value.setText(removed() if key in clears else proposed or "—")
+            changed = key in clears or review_values_differ(normalized_current, proposed)
             raw_other_changes |= changed
             self.set_comparison_pair_changed(
                 proposed_value,
                 changed=changed,
                 approved=approved,
                 values=(normalized_current, proposed),
+                removal=key in clears,
             )
         if self._date_choices is not None and not self._date_choices.isHidden():
             page.proposed_date_value.hide()
@@ -1320,8 +1385,8 @@ class ReviewFieldsController(WindowController):
             item, candidate
         )
         changed_fields = [
-            label.accessibleName().removeprefix("Proposed ")
-            for (label, _displayed, _suggested), current, effective in zip(
+            key
+            for (key, label, _displayed, _suggested), current, effective in zip(
                 rows,
                 current_values,
                 (
@@ -1343,7 +1408,7 @@ class ReviewFieldsController(WindowController):
         def pretty(number: int | None, total: int | None) -> str:
             if number is None:
                 return "—"
-            return str(number) if total is None else f"{number} of {total}"
+            return str(number) if total is None else review_text.ORDINAL(index=number, total=total)
 
         before = self.current_positions(item)
         after = self.proposed_positions(item, candidate, proposed_album)
@@ -1353,20 +1418,23 @@ class ReviewFieldsController(WindowController):
         if not (explicit_album_artist or raw_other_changes or before != after):
             album_artist = item.current_album_artist
         album_artist = self._album_artist_with_keeps(album_artist)
-        for current_label, proposed_label, now, new in (
+        for key, current_label, proposed_label, now, new in (
             (
+                "album_artist",
                 page.current_album_artist_value,
                 page.proposed_album_artist_value,
                 item.current_album_artist or "—",
                 album_artist or "—",
             ),
             (
+                "track",
                 page.current_track_value,
                 page.proposed_track_value,
                 pretty(*before[:2]),
                 pretty(*after[:2]),
             ),
             (
+                "disc",
                 page.current_disc_value,
                 page.proposed_disc_value,
                 pretty(*before[2:]),
@@ -1374,12 +1442,13 @@ class ReviewFieldsController(WindowController):
             ),
         ):
             current_label.setText(now)
-            proposed_label.setText(new)
+            proposed_label.setText(removed() if key in clears else new)
             self.set_comparison_pair_changed(
                 proposed_label,
-                changed=review_values_differ(now, new),
+                changed=key in clears or review_values_differ(now, new),
                 approved=approved,
                 values=(now, new),
+                removal=key in clears,
             )
         effective_positions = self.effective_positions(item, candidate, album)
         if before[:2] != effective_positions[:2]:
@@ -1390,7 +1459,8 @@ class ReviewFieldsController(WindowController):
             item.current_album_artist, effective_album_artist
         ):
             changed_fields.append("album artist")
-        self._summary_fields = tuple(changed_fields)
+        self._summary_removals = tuple(key for key in changed_fields if key in clears)
+        self._summary_fields = tuple(key for key in changed_fields if key not in clears)
         self.render_proposal_summary()
         page.review_proposal_summary.show()
         self._window.review_selection.candidate_has_metadata_changes = bool(changed_fields)
@@ -1436,9 +1506,11 @@ class ReviewFieldsController(WindowController):
             *(("folder",) if folder else ()),
             *(("cover",) if self._window.review_apply_controller.selected_cover_in_apply() else ()),
         ]
-        self._window.review_page.review_proposal_summary.setText(
-            proposal_summary_text(self._summary_fields, others)
-        )
+        summary = proposal_summary_text(self._summary_fields, others)
+        if self._summary_removals:
+            removals = removal_summary(self._summary_removals)
+            summary = f"{summary} {removals}" if self._summary_fields or others else removals
+        self._window.review_page.review_proposal_summary.setText(summary)
 
     def refresh_target_path_preview(
         self,
@@ -1481,7 +1553,7 @@ class ReviewFieldsController(WindowController):
             self.set_comparison_pair_changed(page.target_path_preview_value, changed=False)
             self.set_comparison_pair_changed(page.review_path_value, changed=False)
             return
-        title, artist, album, album_artist, _album_date = self.effective_review_values(
+        title, artist, album, album_artist, album_date = self.effective_review_values(
             item, candidate
         )
         track_number, track_total, disc_number, disc_total = self.effective_positions(
@@ -1499,17 +1571,31 @@ class ReviewFieldsController(WindowController):
             library_root = max(containing, key=lambda p: len(p.parts)) if containing else None
             # 0.7.60: the renderer's limits of the settings, beside the file's library root.
             limits = filename_limits(self._window._user_settings, library_root)
+            approved = item.review_state == ReviewState.APPROVED.value
             rendered = render_relative_media_path(
                 self._window._user_settings.naming_template,
-                NamingMetadata(
-                    album_artist=album_artist,
-                    album=album,
-                    title=title,
-                    disc_number=disc_number,
-                    disc_total=disc_total,
-                    track_number=track_number,
-                    track_total=track_total,
-                    artist=artist,
+                with_album_parts(
+                    self._window._session_factory,
+                    NamedSong(
+                        source,
+                        NamingMetadata(
+                            album_artist=album_artist,
+                            album=album,
+                            title=title,
+                            disc_number=disc_number,
+                            disc_total=disc_total,
+                            track_number=track_number,
+                            track_total=track_total,
+                            artist=artist,
+                        ),
+                        album_date,
+                        item.proposed_genre or item.current_genre,
+                        # Before an approval the proposal's own date is what research found.
+                        None if approved else not page.lock_date_field_checkbox.isChecked(),
+                    ),
+                    template=self._window._user_settings.naming_template,
+                    library_root=library_root,
+                    limits=limits,
                 ),
                 source_suffix=source.suffix,
                 include_disc_when_single=self._window._user_settings.include_disc_when_single,

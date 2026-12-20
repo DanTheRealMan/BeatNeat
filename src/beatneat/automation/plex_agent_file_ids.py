@@ -87,6 +87,7 @@ from beatneat.automation.plex_agent_same_name import (
     SameNameActCheck,
 )
 from beatneat.config import UserSettings
+from beatneat.db.engine import SessionFactory
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.release_identity_repository import (
     RELEASE_IDS_CANDIDATE_PREFIX,
@@ -405,6 +406,7 @@ class PlexAgentFileIdsOperations:
             replaced=replaced,
             roots=roots,
             settings=settings,
+            session_factory=self._service.session_factory,
         )
 
     def _fill_plan(
@@ -467,6 +469,7 @@ class PlexAgentFileIdsOperations:
             replaced=replaced,
             roots=roots,
             settings=settings,
+            session_factory=self._service.session_factory,
         )
 
     def preview(
@@ -663,6 +666,7 @@ def identifier_write_plan(
     replaced: Mapping[str, tuple[str, ...]],
     roots: Sequence[Any],
     settings: UserSettings,
+    session_factory: SessionFactory,
 ) -> FileIdsPlan | dict[str, Any]:
     """One file's identifier write: the file's own values with ``replaced`` MusicBrainz id
     fields, refused when the file changed while it was read, cannot be written back exactly or
@@ -745,7 +749,9 @@ def identifier_write_plan(
     # 0.8.x (unreleased): a path too long to keep is renamed to fit or skipped
     # (over_long_paths); an unsafe one is refused, this file only.
     try:
-        relative = kept_write_target(path, library_root, values, settings).relative
+        relative = kept_write_target(
+            path, library_root, values, settings, session_factory=session_factory
+        ).relative
     except KeptPathRefused as kept_refusal:
         return kept_refusal.document(path)
     backup_root = settings_backup_root(settings)

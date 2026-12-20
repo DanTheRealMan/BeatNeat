@@ -14,6 +14,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPaintE
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from beatneat.ui.genres_time_style import tokens_of
+from beatneat.ui.widget_paint import widget_painter
 
 
 class StyleBars(QWidget):
@@ -41,33 +42,34 @@ class StyleBars(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         tokens = tokens_of(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        metrics = QFontMetricsF(self.font())
-        line = metrics.height()
-        most = max((count for _name, count, _colour in self._rows), default=1) or 1
-        for index, (name, count, colour) in enumerate(self._rows):
-            top = index * (line + 12)
-            value = f"{count:,}"
-            value_width = metrics.horizontalAdvance(value)
-            painter.setPen(QColor(tokens["text2"]))
-            painter.drawText(
-                QRectF(0, top, self.width() - value_width - 8, line),
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                metrics.elidedText(
-                    name, Qt.TextElideMode.ElideRight, self.width() - value_width - 8
-                ),
-            )
-            painter.setPen(QColor(tokens["text"]))
-            painter.drawText(
-                QRectF(0, top, self.width(), line),
-                int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-                value,
-            )
-            track = QRectF(0, top + line + 3, self.width(), 5)
-            painter.fillRect(track, QColor(tokens["sunk"]))
-            bar = QRectF(track.left(), track.top(), track.width() * count / most, track.height())
-            path = QPainterPath()
-            path.addRoundedRect(bar, 2, 2)
-            painter.fillPath(path, colour)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            metrics = QFontMetricsF(self.font())
+            line = metrics.height()
+            most = max((count for _name, count, _colour in self._rows), default=1) or 1
+            for index, (name, count, colour) in enumerate(self._rows):
+                top = index * (line + 12)
+                value = f"{count:,}"
+                value_width = metrics.horizontalAdvance(value)
+                painter.setPen(QColor(tokens["text2"]))
+                painter.drawText(
+                    QRectF(0, top, self.width() - value_width - 8, line),
+                    int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                    metrics.elidedText(
+                        name, Qt.TextElideMode.ElideRight, self.width() - value_width - 8
+                    ),
+                )
+                painter.setPen(QColor(tokens["text"]))
+                painter.drawText(
+                    QRectF(0, top, self.width(), line),
+                    int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                    value,
+                )
+                track = QRectF(0, top + line + 3, self.width(), 5)
+                painter.fillRect(track, QColor(tokens["sunk"]))
+                bar = QRectF(
+                    track.left(), track.top(), track.width() * count / most, track.height()
+                )
+                path = QPainterPath()
+                path.addRoundedRect(bar, 2, 2)
+                painter.fillPath(path, colour)

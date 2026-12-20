@@ -3,10 +3,11 @@
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon, QPainter, QPaintEvent
+from PySide6.QtGui import QIcon, QPaintEvent
 from PySide6.QtWidgets import QLabel, QSizePolicy
 
 from beatneat import APP_NAME
+from beatneat.ui.widget_paint import widget_painter
 
 _ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
@@ -30,5 +31,5 @@ class Wordmark(QLabel):
         if art.isNull():
             super().paintEvent(event)
             return
-        with QPainter(self) as painter:
+        with widget_painter(self) as painter:
             art.paint(painter, self.rect(), Qt.AlignmentFlag.AlignCenter)

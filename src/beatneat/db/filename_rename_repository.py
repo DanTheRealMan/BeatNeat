@@ -11,6 +11,13 @@ from typing import Any, Final, Literal, cast
 from sqlalchemy import case, exists, func, select
 from sqlalchemy.orm import Session, aliased, sessionmaker
 
+from beatneat.db.filename_evidence import (
+    UnreadableEvidenceError,
+    plan_fits,
+    stored,
+    unpacked,
+    unpacked_plan,
+)
 from beatneat.db.home_overview_repository import HomeOverviewRepository
 from beatneat.db.models import (
     FilenamePlaylistCheckpointModel,
@@ -30,6 +37,8 @@ FilenameRenameEventType = Literal[
     "RECOVERY_REQUIRED",
 ]
 type PlaylistCheckpoint = Literal["PREPARED", "READY"]
+# What one checkpoint holds at most (migration 0131). The preview looks at it first.
+CHECKPOINT_LIMIT: Final = 262_144
 # 0.8.67: the Applies a rename finished, in its receipt (automation/move_after_tags).
 FOLLOWS_APPLY: Final = "follows_apply"
 # From here down: what was decided about a Rename that stopped for good (0181).
@@ -102,9 +111,7 @@ class FilenameRenameEventStore:
         _validate_operation_id(operation_id)
         if parent_operation_id is not None:
             _validate_operation_id(parent_operation_id)
-        document = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-        if not 2 <= len(document) <= 131_072:
-            raise ValueError("Filename transaction evidence is not bounded.")
+        document = stored(payload)
         previous = session.scalar(
             select(FilenameRenameEventModel)
             .where(FilenameRenameEventModel.operation_id == operation_id)
@@ -185,6 +192,18 @@ class FilenameRenameEventStore:
                 )
             )
         return tuple(_event(model) for model in models)
+
+    def undo_heads(self, operation_id: str) -> list[str]:
+        """0.9.2: the last event of every Undo of one Rename."""
+
+        event = FilenameRenameEventModel
+        with self._session_factory() as session:
+            rows = session.execute(
+                select(event.operation_id, event.event_type)
+                .where(event.parent_operation_id == operation_id)
+                .order_by(event.sequence.asc())
+            )
+            return list(dict(row.tuple() for row in rows).values())
 
     def that_followed(self, applies: Collection[str], since: datetime) -> tuple[str, ...]:
         """Committed renames, not undone, that moved files for these Applies; newest first."""
@@ -385,7 +404,10 @@ class FilenameRenameEventStore:
         )
         with self._session_factory() as session:
             for position, operation_id, document in session.execute(statement).yield_per(50):
-                plan = json.loads(json.loads(document)["plan_document"])
+                try:
+                    plan = json.loads(unpacked_plan(json.loads(document)["plan_document"]))
+                except UnreadableEvidenceError:
+                    continue  # It proves nothing about any file.
                 yield position, operation_id, plan["members"]
 
     def record_recovery(
@@ -487,10 +509,12 @@ def validate_filename_playlist_evidence(
     if not isinstance(operation_id, str) or not isinstance(plan_document, str):
         raise ValueError("Filename playlist evidence needs a bounded transaction and plan.")
     _validate_operation_id(operation_id)
-    if kind not in ("filename_apply", "filename_undo") or len(plan_document) > 131_072:
+    if kind not in ("filename_apply", "filename_undo"):
         raise ValueError("Filename playlist evidence needs an exact transaction kind.")
     try:
-        plan = _deserialize_plan(plan_document)
+        if not plan_fits(plan_document):
+            raise ValueError("Filename playlist evidence needs a bounded plan.")
+        plan = _deserialize_plan(unpacked_plan(plan_document))
     except FilenameRenameError as exc:
         raise ValueError("Filename playlist evidence needs a canonical plan.") from exc
     evidence = _checkpoint_document(document)
@@ -529,7 +553,7 @@ def validate_filename_playlist_evidence(
 
 
 def _checkpoint_document(document: object) -> dict[str, object]:
-    if not isinstance(document, str) or not 2 <= len(document) <= 262_144:
+    if not isinstance(document, str) or not 2 <= len(document) <= CHECKPOINT_LIMIT:
         raise ValueError("Playlist checkpoint evidence must be bounded.")
     value = json.loads(document)
     if not isinstance(value, dict):
@@ -545,7 +569,7 @@ def _event(model: FilenameRenameEventModel) -> FilenameRenameEvent:
         parent_operation_id=model.parent_operation_id,
         transaction_kind=cast(FilenameRenameKind, model.transaction_kind),
         event_type=cast(FilenameRenameEventType, model.event_type),
-        payload=cast(dict[str, object], json.loads(model.payload_document)),
+        payload=unpacked(cast(dict[str, object], json.loads(model.payload_document))),
         occurred_at=_utc(model.occurred_at),
     )
 

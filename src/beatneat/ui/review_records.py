@@ -24,6 +24,7 @@ from beatneat.application.artwork_service import ArtworkCandidate, ArtworkDiscov
 from beatneat.application.bulk_metadata_mutation import BulkMutationPlan
 from beatneat.application.cover_companions import CoverCompanion
 from beatneat.application.cover_originals import PreservedCover
+from beatneat.application.folder_rest_plan import FolderRest, StayingFiles
 from beatneat.application.mutation_plan import MutationManifest, SourceIdentity
 from beatneat.application.recovery_capacity import RecoveryCapacityAssessment
 from beatneat.application.write_readiness import WriteRefusal
@@ -43,6 +44,7 @@ from beatneat.ui.review_queue_index import (
 if TYPE_CHECKING:
     from PySide6.QtGui import QImage
 
+    from beatneat.application.album_name_parts import AlbumYear
     from beatneat.application.playlist_file_updates import PlaylistProblem
     from beatneat.application.saved_covers import SavedCover
     from beatneat.automation.apply_repairs import DamagePlan
@@ -94,6 +96,9 @@ class FileApplyPreflight:
     path_change_hold: str | None = None
     # 0.7.56: the write rehearsed in memory (Settings > Safety > Rehearse tag writes).
     write_refusal: WriteRefusal | None = None
+    # 0.9.2: what moves along after the album's last song, and what stays.
+    moving_along: tuple[FolderRest, ...] = ()
+    staying_files: tuple[StayingFiles, ...] = ()
     # 0.8.20: the cover chosen with the proposal at the click, its album cohort
     # (resolved in the preflight, off the GUI thread, only for a cover that will be written) and
     # whether a chosen cover is left out because embedding is off.
@@ -120,6 +125,8 @@ class FileApplyPreflight:
     # 0.8.67: where the file goes once Navidrome has read its new tags, and whether it goes
     # there too when Navidrome doesn't answer.
     moves_after: Path | None = None
+    # 0.9.2: its new folder holds a year that not all songs of the album carry.
+    album_year: AlbumYear | None = None
     navidrome_unread: WhenUnread = "leave"
     # 0.8.67: the songs whose plays a removed file with the same tags could take.
     removed_copies: int = 0

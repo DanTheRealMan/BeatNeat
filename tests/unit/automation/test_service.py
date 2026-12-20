@@ -3119,7 +3119,7 @@ def test_full_auto_batches_trusted_local_plex_fallback_research(
 ) -> None:
     service = AutomationService.open(AppPaths.from_base(tmp_path / "trusted-local-fallback-batch"))
     paths = [tmp_path / f"trusted-{index}.mp3" for index in range(3)]
-    records = [SimpleNamespace(path=path) for path in paths]
+    records = [SimpleNamespace(path=path, recording_check_pending=False) for path in paths]
     processing_calls: list[list[Path]] = []
     inventory_calls = 0
     cached_backup_events = (object(),)
@@ -5518,8 +5518,8 @@ def test_full_auto_binds_all_known_album_departures_before_carrying_shared_image
                 undo_method = "undo_review_apply" if metadata_route else "undo_filename_rename"
                 undo_track = getattr(service, undo_method)
 
-                def pause_after_first(operation_id: str):
-                    result = undo_track(operation_id)
+                def pause_after_first(operation_id: str, **options: Any):
+                    result = undo_track(operation_id, **options)
                     if operation_id == undo["moves"][0]["operation_id"]:
                         restored_one.set()
                         assert release.wait(20)
@@ -5845,7 +5845,7 @@ def test_full_auto_rechecks_source_health_after_bulk_integrity_audit(
 ) -> None:
     service = AutomationService.open(AppPaths.from_base(tmp_path / "full-auto-integrity-preflight"))
     source = (tmp_path / "became-unreadable.mp3").absolute()
-    record = SimpleNamespace(path=source)
+    record = SimpleNamespace(path=source, recording_check_pending=False)
     audit_completed = False
     events: list[dict[str, object]] = []
 
@@ -5913,7 +5913,7 @@ def test_full_auto_bulk_rechecks_source_health_after_preparation(
 ) -> None:
     service = AutomationService.open(AppPaths.from_base(tmp_path / "post-preparation-health"))
     source = (tmp_path / "became-unreadable-during-preparation.mp3").absolute()
-    record = SimpleNamespace(path=source)
+    record = SimpleNamespace(path=source, recording_check_pending=False)
     prepared = False
     events: list[dict[str, object]] = []
 
@@ -7778,6 +7778,7 @@ def test_full_auto_item_undo_runs_filename_metadata_then_artwork_in_reverse_orde
 ) -> None:
     service = AutomationService.open(AppPaths.from_base(tmp_path))
     calls: list[str] = []
+    plex_asked: list[bool] = []
     try:
         monkeypatch.setattr(
             service,
@@ -7787,7 +7788,11 @@ def test_full_auto_item_undo_runs_filename_metadata_then_artwork_in_reverse_orde
         monkeypatch.setattr(
             service,
             "undo_filename_rename",
-            lambda operation_id: calls.append(operation_id) or {"operation_id": "filename-undo"},
+            lambda operation_id, *, synchronize_plex: (
+                calls.append(operation_id)
+                or plex_asked.append(synchronize_plex)
+                or {"operation_id": "filename-undo"}
+            ),
         )
         monkeypatch.setattr(
             service,
@@ -7806,6 +7811,7 @@ def test_full_auto_item_undo_runs_filename_metadata_then_artwork_in_reverse_orde
             confirmation_id="confirmed",
         )
         assert calls == ["filename", "metadata", "artwork-2", "artwork-1"]
+        assert plex_asked == [False]
         assert result["operation_count"] == 4
     finally:
         service.close()
@@ -8201,6 +8207,65 @@ def test_full_auto_copies_confirmed_partial_album_images(
         service.close()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows opens a second handle for album copies")
+@pytest.mark.parametrize("changed", [False, True], ids=["same-bytes", "other-bytes"])
+def test_album_copy_checks_the_bytes_when_the_stage_id_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: bool
+) -> None:
+    """A replacement and a renumbered share both need a fresh check at the name."""
+    from beatneat.application import exact_files
+    from beatneat.application.metadata_mutation import MetadataMutationError
+
+    seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-album-stage")
+    source = seeded.source_path
+    shutil.copy2(source, source.with_name("Sibling.mp3"))
+    source.with_name("front.png").write_bytes(b"synthetic cover")
+    service = AutomationService.open(seeded.app_paths)
+    try:
+        service.approve(source, seeded.candidate_id, lock_album=True)
+        options = {"path_update_mode": "standardized", "naming_template": "{album}/{title}.mp3"}
+        preview = service.preview_review_apply(source, seeded.candidate_id, **options)
+        stage = Path(preview["manifest"]["staging_path"])
+        saved = tmp_path / "parked.mp3"
+        hold = exact_files.hold
+
+        def swap(path, *args, **kwargs):
+            if path == stage and kwargs.get("move") and not saved.exists():
+                stage.rename(saved)
+                shutil.copy2(saved, stage)
+                if changed:
+                    original = saved.read_bytes()
+                    stage.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+                    shutil.copystat(saved, stage)
+            return hold(path, *args, **kwargs)
+
+        monkeypatch.setattr(exact_files, "hold", swap)
+
+        def execute() -> None:
+            service.execute_review_apply(
+                source,
+                seeded.candidate_id,
+                confirmation_id=preview["confirmation_id"],
+                source_removal_confirmation_id=preview["source_removal_confirmation_id"],
+                **options,
+            )
+
+        target = Path(preview["manifest"]["target_path"])
+        if changed:
+            with pytest.raises(MetadataMutationError):
+                execute()
+            assert saved.is_file() and source.is_file()
+            assert not target.exists()
+            original = saved.read_bytes()
+            assert stage.read_bytes() == original[:-1] + bytes([original[-1] ^ 1])
+        else:
+            execute()
+            assert target.read_bytes() == saved.read_bytes()
+            assert not source.exists()
+    finally:
+        service.close()
+
+
 def test_apply_copies_only_shared_art_of_the_effective_album(tmp_path: Path) -> None:
     seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-partial-image-copy")
     source = seeded.source_path
@@ -8237,7 +8302,7 @@ def test_apply_copies_only_shared_art_of_the_effective_album(tmp_path: Path) -> 
 def test_recovery_preserves_an_ambiguous_published_album_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from beatneat.application import filename_rename
+    from beatneat.application import exact_files
     from beatneat.application.file_recovery import recover_file_transactions
     from beatneat.db.file_transaction_repository import FileTransactionEventStore
 
@@ -8258,15 +8323,15 @@ def test_recovery_preserves_an_ambiguous_published_album_copy(
         (copy,) = preview["companions"]
         target_cover = Path(copy["target_path"])
         target = Path(preview["manifest"]["target_path"])
-        retire = filename_rename._remove_verified_source
+        retire = exact_files.retire
 
-        def interrupt(path, identity, approved_stat, *, operation_id):
+        def interrupt(path, identity, **options):
             if path == source:
                 raise Interrupted("Synthetic interruption after image publication")
-            retire(path, identity, approved_stat, operation_id=operation_id)
+            retire(path, identity, **options)
 
         with monkeypatch.context() as patched:
-            patched.setattr(filename_rename, "_remove_verified_source", interrupt)
+            patched.setattr(exact_files, "retire", interrupt)
             with pytest.raises(Interrupted):
                 service.execute_review_apply(
                     source,
@@ -8370,19 +8435,12 @@ def test_apply_refuses_a_folder_companion_role_that_appears_during_publication(
 
 @pytest.mark.parametrize(
     "interruption",
-    [
-        "restart",
-        "retirement_failure",
-        pytest.param(
-            "restart_target_replaced",
-            marks=pytest.mark.skipif(os.name == "nt", reason="exercises POSIX retirement"),
-        ),
-    ],
+    ["restart", "retirement_failure", "restart_target_replaced"],
 )
 def test_apply_recovery_preserves_exact_companion_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interruption: str
 ) -> None:
-    from beatneat.application import filename_rename
+    from beatneat.application import exact_files, filesystem_safety, recovery_retirement
     from beatneat.application.file_recovery import recover_file_transactions
     from beatneat.application.metadata_mutation import MetadataMutationError
     from beatneat.db.file_transaction_repository import FileTransactionEventStore
@@ -8406,18 +8464,18 @@ def test_apply_recovery_preserves_exact_companion_bytes(
         preview = service.preview_review_apply(source, seeded.candidate_id, **options)
         target = Path(preview["manifest"]["target_path"])
         lyrics_target = target.with_suffix(".lrc")
-        finish_removal = filename_rename._remove_verified_source
+        finish_removal = exact_files.retire
         restarted = interruption != "retirement_failure"
 
-        def interrupt(path, identity, approved_stat, *, operation_id):
+        def interrupt(path, identity, **options):
             if restarted and path == source:
                 raise SimulatedCrash("Synthetic crash before audio retirement")
             if interruption == "retirement_failure" and path == lyrics:
                 raise PermissionError("Synthetic sharing refusal after companion publication")
-            finish_removal(path, identity, approved_stat, operation_id=operation_id)
+            finish_removal(path, identity, **options)
 
         with monkeypatch.context() as patched:
-            patched.setattr(filename_rename, "_remove_verified_source", interrupt)
+            patched.setattr(exact_files, "retire", interrupt)
             error = SimulatedCrash if restarted else MetadataMutationError
             with pytest.raises(error):
                 service.execute_review_apply(
@@ -8435,18 +8493,29 @@ def test_apply_recovery_preserves_exact_companion_bytes(
         displaced = tmp_path / "displaced-published-audio.mp3"
         replacement = b"synthetic unrelated destination"
         published = target.read_bytes()
-        real_rename = os.rename
+        # The last step that still finds the file by its name. Windows opens it there and then
+        # removes the open file. Linux and macOS take the name into a private folder.
+        retirement, step = (
+            (filesystem_safety, "_open_shared_delete_descriptor")
+            if os.name == "nt"
+            else (recovery_retirement, "_take")
+        )
+        take = getattr(retirement, step)
+        swapped = []
 
-        def swap_before_retirement(old: Path, new: Path) -> None:
-            if old == target:
-                real_rename(old, displaced)
-                old.write_bytes(replacement)
-            real_rename(old, new)
+        def swap_before_retirement(found: Any, *rest: Any) -> Any:
+            name = found if isinstance(found, Path) else target.parent / found.name
+            if name == target and not swapped:
+                os.rename(target, displaced)
+                target.write_bytes(replacement)
+                swapped.append(target)
+            return take(found, *rest)
 
         with monkeypatch.context() as patched:
             if interruption == "restart_target_replaced":
-                patched.setattr(filename_rename.os, "rename", swap_before_retirement)
+                patched.setattr(retirement, step, swap_before_retirement)
             summary = recover_file_transactions(store)
+        assert swapped == ([target] if interruption == "restart_target_replaced" else [])
         assert source.read_bytes() == original
         assert lyrics.read_bytes() == lyrics_bytes
         if interruption == "restart_target_replaced":
@@ -8454,6 +8523,12 @@ def test_apply_recovery_preserves_exact_companion_bytes(
             assert displaced.read_bytes() == published
             assert target.read_bytes() == replacement
             assert not lyrics_target.exists()
+            assert [
+                path.name for path in target.parent.iterdir() if path.name.startswith(".")
+            ] == []
+            (attention,) = service.recovery_attention()["items"]
+            assert attention["event_type"] == "RECOVERY_REQUIRED"
+            assert {str(source), str(target)} <= set(attention["affected_paths"])
         elif interruption == "restart":
             assert summary.recovered_not_promoted == 1
             assert not target.exists() and not lyrics_target.exists()

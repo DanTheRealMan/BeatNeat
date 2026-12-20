@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Iterator
 from unittest.mock import Mock
 
 import pytest
@@ -56,6 +57,17 @@ CASES = [
         "folder_art_refused",
     ),
 ]
+
+
+@pytest.fixture(autouse=True)
+def _forget_the_raised_cases() -> Iterator[None]:
+    """The CASES errors live as long as this module. Raised, each kept its traceback, whose
+    frames held that test's API app or MCP server: 8 of them stayed alive for the rest of an
+    xdist worker's run, with their 12,000 schema validators (0.9.2, L-SPLIT-AUTOMATION)."""
+    yield
+    for error, _operation, _code in CASES:
+        error.__traceback__ = None
+        error.__context__ = None
 
 
 def _service(error: Exception) -> Mock:

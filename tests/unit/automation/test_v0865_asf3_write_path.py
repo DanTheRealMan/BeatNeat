@@ -102,7 +102,9 @@ def _stop_while_away(
         elif where == "staged":
             # The staged copy is written; the promotion fails, and so does removing the copy.
             patch.setattr(mutation, "_replace_current_path_with_retry", _away)
-            patch.setattr(mutation, "_remove_operation_stage", lambda staged: False)
+            patch.setattr(
+                mutation, "_remove_operation_stage", lambda staged, created, expected: False
+            )
         else:
             # A move: the new name is published, then the share goes away.
             fsync = mutation._fsync_file
@@ -113,7 +115,9 @@ def _stop_while_away(
                 fsync(target)
 
             patch.setattr(mutation, "_fsync_file", fsync_target)
-            patch.setattr(mutation, "_remove_operation_stage", lambda staged: False)
+            patch.setattr(
+                mutation, "_remove_operation_stage", lambda staged, created, expected: False
+            )
         with pytest.raises(Exception) as raised:
             _apply_one(service, selection)
     with service.session_factory() as session:

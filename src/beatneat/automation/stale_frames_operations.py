@@ -247,6 +247,7 @@ class StaleFramesRewriteOperations:
         try:
             approval = service.approve_values(
                 source,
+                _individual_review=False,
                 evidence_note=note[:500],
                 title=values.get("title"),
                 artist=values.get("artist"),

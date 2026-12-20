@@ -212,8 +212,8 @@ it passes the isolated paths to the normal desktop bootstrap.
   plans. They verify the source and backup, stage the image and publish only to a vacant path.
   Undo retires the verified created file into managed recovery. If interrupted publication
   leaves ambiguous paths, recovery preserves the files for inspection.
-- Startup runs the packaged Alembic migrations to `0188_audio_trim_findings`
-  (156 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
+- Startup runs the packaged Alembic migrations to `0189_folder_rest_events`
+  (157 revisions). A process that holds the writer lease then marks stale scan jobs and research runs
   interrupted and recovers incomplete artwork, file, batch and lossless-conversion transactions
   and their projections before the writable main window is built. A desktop that starts read-only
   leaves recovery to the lease holder.

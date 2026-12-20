@@ -47,9 +47,9 @@ this check refuses fewer files there, it never trusts a file more.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO, Final, Literal
 
 from sqlalchemy import select
@@ -107,6 +107,7 @@ type WriteRefusalReason = Literal[
     # 0.8.37 (part RP): the write would change a field the field write policies keep.
     "field_policy",
     "review_date_reapproval",
+    "source_changed",
 ]
 
 WRITE_REFUSAL_REASONS: Final[tuple[str, ...]] = (
@@ -120,6 +121,7 @@ WRITE_REFUSAL_REASONS: Final[tuple[str, ...]] = (
     "unavailable",
     "field_policy",
     "review_date_reapproval",
+    "source_changed",
 )
 # The ID3 writer scans this much audio for an MPEG frame (``id3_writer._MPEG_HEADER_SCAN_LIMIT``);
 # the diagnosis looks this much further for a run of frames the writer could not reach.
@@ -178,13 +180,19 @@ class WriteRefusal:
     # 0.8.37 (part RP): ``field_policy``: the fields the policies keep (``Kept.document``).
     field_policy: tuple[dict[str, Any], ...] = ()
 
+    def message_for(self, path: Path | str) -> str:
+        """Keep the recording warning stable for Full Auto's one-time notice."""
+        if self.reason == "source_changed":
+            return f"{PureWindowsPath(path).name}: {self.message}"
+        return self.message
+
     def document(self, path: Path | str) -> dict[str, Any]:
         """A ``refused`` item: ``path``, ``reason`` and ``message`` plus the diagnosis."""
 
         document: dict[str, Any] = {
             "path": str(path),
             "reason": self.reason,
-            "message": self.message,
+            "message": self.message_for(path),
         }
         if self.media_format is not None:
             document["format"] = self.media_format
@@ -573,6 +581,21 @@ def write_refusal(
     )
 
 
+def recording_refusal_summary(refused: Sequence[Mapping[str, Any]]) -> str | None:
+    """A short reason for a refused plan. Individual rows keep their own guidance."""
+    recordings = [item for item in refused if item.get("reason") == "source_changed"]
+    if not recordings:
+        return None
+    message = str(recordings[0]["message"])
+    # The first refusal also supplies KeptPathRefused.reason. Do not replace its
+    # explanation when another member happens to need a recording check.
+    if refused[0] is not recordings[0]:
+        message = f"{refused[0]['message']} {message}"
+    if len(recordings) == 1:
+        return message
+    return f"{message} Check {len(recordings) - 1:,} more before applying."
+
+
 class WriteRefusedError(MetadataMutationError):
     """A write refused before it started: its rehearsal predicts the writer would refuse it.
 
@@ -583,7 +606,7 @@ class WriteRefusedError(MetadataMutationError):
     """
 
     def __init__(self, path: Path, refusal: WriteRefusal) -> None:
-        super().__init__(f"The write was refused before it started. {refusal.message}")
+        super().__init__(f"The write was refused before it started. {refusal.message_for(path)}")
         self.path = path
         self.refusal = refusal
 

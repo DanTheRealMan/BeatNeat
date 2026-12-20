@@ -252,20 +252,20 @@ def test_keep_current_recovery_removes_verified_stage_when_not_promoted(
     store = _store(tmp_path)
     executor = MetadataMutationExecutor(event_store=store)
     manifest = _manifest(tmp_path, source)
-    real_replace = mutation_module.os.replace
+    real_replace = mutation_module.exact_files.replace
 
-    def crash_before_promotion(source_path: Path | str, destination: Path | str) -> None:
+    def crash_before_promotion(source_path: Path | str, destination: Path | str, **proof) -> None:
         if Path(destination).resolve() == source.resolve():
             raise SystemExit("simulated crash before promotion")
-        real_replace(source_path, destination)
+        real_replace(source_path, destination, **proof)
 
-    monkeypatch.setattr(mutation_module.os, "replace", crash_before_promotion)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", crash_before_promotion)
     with pytest.raises(SystemExit, match="before promotion"):
         executor.apply(
             manifest=manifest,
             authorization=_authorization(store, manifest, moved=False),
         )
-    monkeypatch.setattr(mutation_module.os, "replace", real_replace)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", real_replace)
     incomplete = store.list_incomplete()[0]
     staged = Path(str(incomplete.payload["staged"]))
 
@@ -284,20 +284,20 @@ def test_legacy_recovery_required_can_be_rechecked_after_timestamp_normalization
     store = _store(tmp_path)
     executor = MetadataMutationExecutor(event_store=store)
     manifest = _manifest(tmp_path, source)
-    real_replace = mutation_module.os.replace
+    real_replace = mutation_module.exact_files.replace
 
-    def crash_before_promotion(source_path: Path | str, destination: Path | str) -> None:
+    def crash_before_promotion(source_path: Path | str, destination: Path | str, **proof) -> None:
         if Path(destination).resolve() == source.resolve():
             raise SystemExit("simulated legacy interruption")
-        real_replace(source_path, destination)
+        real_replace(source_path, destination, **proof)
 
-    monkeypatch.setattr(mutation_module.os, "replace", crash_before_promotion)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", crash_before_promotion)
     with pytest.raises(SystemExit, match="legacy interruption"):
         executor.apply(
             manifest=manifest,
             authorization=_authorization(store, manifest, moved=False),
         )
-    monkeypatch.setattr(mutation_module.os, "replace", real_replace)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", real_replace)
     interrupted = store.list_incomplete()[0]
     store.append(
         operation_id=interrupted.operation_id,
@@ -370,20 +370,20 @@ def test_keep_current_recovery_never_overwrites_or_deletes_ambiguous_bytes(
     store = _store(tmp_path)
     executor = MetadataMutationExecutor(event_store=store)
     manifest = _manifest(tmp_path, source)
-    real_replace = mutation_module.os.replace
+    real_replace = mutation_module.exact_files.replace
 
-    def crash_before_promotion(source_path: Path | str, destination: Path | str) -> None:
+    def crash_before_promotion(source_path: Path | str, destination: Path | str, **proof) -> None:
         if Path(destination).resolve() == source.resolve():
             raise SystemExit("simulated crash before promotion")
-        real_replace(source_path, destination)
+        real_replace(source_path, destination, **proof)
 
-    monkeypatch.setattr(mutation_module.os, "replace", crash_before_promotion)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", crash_before_promotion)
     with pytest.raises(SystemExit):
         executor.apply(
             manifest=manifest,
             authorization=_authorization(store, manifest, moved=False),
         )
-    monkeypatch.setattr(mutation_module.os, "replace", real_replace)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", real_replace)
     incomplete = store.list_incomplete()[0]
     staged = Path(str(incomplete.payload["staged"]))
     source.write_bytes(source.read_bytes() + b"unrelated-edit")

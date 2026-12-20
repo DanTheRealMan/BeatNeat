@@ -345,7 +345,8 @@ the entry count, percentage and time left. Activity gives you **Pause**, **Conti
 
 - **On request** (the default until the check on a real JRiver install passes): the changes
   wait. Home shows "JRiver: N changes waiting". Choose **Send waiting changes…** in the JRiver
-  row to see the exact preview, then choose **Start**.
+  row to preview just the waiting JRiver changes, then choose **Start**. If you continue a
+  paused batch that originally included Kodi, its Kodi changes go ahead too.
 - **With each Apply**: a verified JRiver build receives the changes after each verified write.
   A Duplicates removal never waits for JRiver: its changes join the waiting changes and go with
   the next send.
@@ -486,9 +487,8 @@ until they are given to a kept copy:
   gets a second copy.
 - **For past removals** (made while JRiver was off or not yet verified), open **Tools > JRiver
   playlists**. **Find** lists each place, the kept copy that takes it and the Smartlists.
-  **Repair…** starts right after the preview, without another question, and runs in Activity with
-  "X of Y playlists done", the time left, Pause, Continue and Cancel. **Undo the repair…** rebuilds each
-  playlist exactly.
+  **Repair…** shows one confirmation and runs in Activity with "X of Y playlists done", the time
+  left, Pause, Continue and Cancel. **Undo the repair…** rebuilds each playlist exactly.
 - **Find checks only the removals since the last repair** by default, so it stays quick. Choose
   **Removals to check: All past removals** and Find again to look at older ones too, for example
   a kept copy JRiver lacked at the last repair, or a playlist that was refused then.
@@ -805,9 +805,12 @@ Kodi's Clean removes every song whose file it can't find, with its ratings and p
 runs on its own.
 
 1. Open **Tools > Kodi library** and choose **Clean the library**.
-2. Choose **Audit**. The results list the exact songs Clean would remove, with their history.
-3. Choose **Preview** and read it, then **Run in Kodi**, which starts at once. Activity shows its
-   progress, with **Pause**, **Continue** and **Cancel**.
+2. Choose **Audit**. Review the songs and their history. A long list shows the first rows
+   and the number of additional songs. Clean applies to the whole library on that device.
+3. Choose **Preview**, then **Run in Kodi**. Check the device, the total number of songs
+   and the first rows in the confirmation. Removing the songs also removes their ratings
+   and plays in Kodi. There is no Undo. Cancel to leave Kodi unchanged.
+4. If you confirm, Activity shows progress with **Pause**, **Continue** and **Cancel**.
 
 Clean is refused, with the reason, while a mapped folder is not reachable on this computer,
 while a Kodi music source looks missing from it or Kodi's own library no longer knows one

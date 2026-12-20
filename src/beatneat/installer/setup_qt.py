@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from beatneat.installer import ai_app_texts
 from beatneat.installer.flows import install_summary_rows
 from beatneat.installer.options import (
+    FILE_UNDO_NOTE,
     SERVER_DETAIL,
     SERVER_USE,
     SHOW_ICON,
@@ -300,7 +301,7 @@ class InstallWizard(QDialog):
         group.addWidget(label("Recovery folder", style="heading"))
         group.addWidget(
             label(
-                "Originals kept here make each library change undoable. "
+                f"BeatNeat keeps removed songs here. {FILE_UNDO_NOTE} "
                 "Choose a location outside your music folders."
             )
         )

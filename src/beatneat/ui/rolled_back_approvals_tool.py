@@ -24,12 +24,15 @@ from pathlib import PureWindowsPath
 from typing import Any, Final
 
 from beatneat.automation.rolled_back_approval_operations import NOT_IN_LIBRARY, TOOL_NAME
+from beatneat.messages import load_catalog
+from beatneat.ui import review_messages as words
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_run import (
     ActionOutcome,
     ApplyOutcome,
     AuditOutcome,
     PreviewOutcome,
+    RowText,
     ToolFilter,
     ToolRow,
 )
@@ -38,9 +41,41 @@ from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 KEY: Final = "rolled_back_approvals"
 HELP_TOPIC: Final = "tool-rolled-back-approvals"
 STATE_LABELS: Final[dict[str, str]] = {
-    "give_back": "Approval can be given back",
-    "left_out": "Left out",
+    "give_back": words.TOOL_META_GIVE_BACK.text,
+    "left_out": words.TOOL_META_LEFT_OUT.text,
     "not_in_library": NOT_IN_LIBRARY,
+}
+
+
+_STATES: Final = {
+    "give_back": words.TOOL_META_GIVE_BACK,
+    "left_out": words.TOOL_META_LEFT_OUT,
+    "not_in_library": words.TOOL_META_NOT_IN_LIBRARY,
+}
+_REASONS: Final = {
+    message.text: message
+    for message in (
+        words.TOOL_META_REASON_NEWER_DECISION,
+        words.TOOL_META_REASON_UNDONE_ON_REQUEST,
+        words.TOOL_META_REASON_BATCH_UNFINISHED,
+        words.TOOL_META_REASON_KEPT_BY_CHECKPOINT,
+        words.TOOL_META_REASON_WRITTEN_SINCE,
+        words.TOOL_META_REASON_RESEARCHED_SINCE,
+        words.TOOL_META_REASON_FINGERPRINTED_SINCE,
+        words.TOOL_META_REASON_CANDIDATE_GONE,
+        words.TOOL_META_REASON_RESEARCH_GONE,
+        words.TOOL_META_REASON_EVIDENCE_MISSING,
+        words.TOOL_META_REASON_REPAIR_UNPROVED,
+        words.TOOL_META_REASON_FINGERPRINT_UNRESTORABLE,
+        words.TOOL_META_REASON_NOT_READABLE,
+        words.TOOL_META_REASON_FILE_CHANGED,
+        words.TOOL_META_REASON_FILE_CHANGED_SINCE_PREVIEW,
+        words.TOOL_META_REASON_CHANGED_SINCE_PREVIEW,
+        words.TOOL_META_REASON_MOVED,
+        words.TOOL_META_REASON_GONE,
+        words.TOOL_META_REASON_MISSING,
+        words.TOOL_META_REASON_RECORD_GONE,
+    )
 }
 
 
@@ -69,21 +104,46 @@ def _state_match(row: ToolRow, value: str) -> bool:
     return not value or _mapping(row.payload).get("state") == value
 
 
+def _reason(original: str) -> str:
+    """Keep journal evidence, including any extra service detail, verbatim."""
+    known = _REASONS.get(original)
+    return known() if known else original
+
+
+def _row_text(row: ToolRow) -> RowText:
+    item = _mapping(row.payload)
+    cells = (*row.cells[:3], _STATES[item["state"]]())
+    tip = str(item.get("path") or "") + "\n" + words.TOOL_META_APPROVED_TIP(value=row.cells[2])
+    return cells, _reason(row.why), tip
+
+
+def _give_status(original: str, count: int) -> str:
+    """Translate only the exact service summary for this count."""
+    if original == load_catalog("en").render(words.TOOL_META_GIVE_DONE, n=count):
+        return words.TOOL_META_GIVE_DONE(n=count)
+    for message in (words.TOOL_META_GIVE_UNCERTAIN, words.TOOL_META_GIVE_FAILED):
+        if original == message.text:
+            return message()
+    return original
+
+
 class RolledBackApprovalsTool:
     """The give-back's part of the five steps (see the module)."""
 
     key = KEY
+    apply_kind = "change"
+    apply_progress = "Putting back approvals…"
+    undo_progress = "Marking the approvals as used again…"
     name = TOOL_NAME
-    description = (
-        "In earlier versions, a Bulk Apply that stopped part-way put every file it had written "
-        "back from its verified backup, but left the files' approvals marked as used: Review "
-        "showed them as applied and no longer offered them to write. This tool finds those "
-        "files from the journal and gives their approvals back, in the database only. No file "
-        "is written; Undo marks them as used again."
-    )
+    description = words.TOOL_META_GIVE_INTRO.text
     help_topic = HELP_TOPIC
-    columns = ("File", "Artist", "What was approved", "State")
-    why_column = "Why"
+    columns = (
+        words.TOOL_ADAPTER_FILE.text,
+        words.FIELD_ARTIST.text,
+        words.TOOL_META_APPROVED_VALUE.text,
+        words.ACTIVITY_COLUMN_STATE.text,
+    )
+    why_column = words.TOOL_ADAPTER_WHY.text
     noun = "file"
     cancellable = False
     # No window of its own: the five steps are the whole tool.
@@ -91,19 +151,19 @@ class RolledBackApprovalsTool:
     filters = (
         ToolFilter(
             "state",
-            "Show",
+            words.LIBRARY_SHOW.text,
             kind="choice",
-            tooltip="Show the files of one state",
+            tooltip=words.TOOL_META_STATE_TIP.text,
             choices=(
-                ("Every file", ""),
+                (words.TOOL_META_EVERY_FILE.text, ""),
                 *((label, key) for key, label in STATE_LABELS.items()),
             ),
             live=True,
             match=_state_match,
         ),
     )
-    apply_text = "Give back…"
-    undo_text = "Undo…"
+    apply_text = words.TOOL_META_GIVE_BUTTON.text
+    undo_text = words.TOOL_RUN_UNDO_BUTTON.text
 
     def audit(
         self,
@@ -144,6 +204,10 @@ class RolledBackApprovalsTool:
             total=len(rows),
             read=len(rows),
             lines=tuple(lines),
+            display_summary=lambda: (
+                words.TOOL_META_GIVE_HEAD(n=len(items)) if items else words.TOOL_META_GIVE_EMPTY(),
+                words.TOOL_META_GIVE_READ(n=len(rows), left=len(left), gone=len(gone)),
+            ),
         )
 
     def _row(self, item: Mapping[str, Any], state: str) -> ToolRow:
@@ -161,6 +225,7 @@ class RolledBackApprovalsTool:
             why=str(item.get("reason_text") or ""),
             selectable=state == "give_back",
             tooltip=tooltip,
+            display_text=_row_text,
             payload={**dict(item), "state": state},
         )
 
@@ -174,45 +239,48 @@ class RolledBackApprovalsTool:
             if _mapping(row.payload).get("state") == "give_back"
         ]
         if not ids:
-            return PreviewOutcome(None, 0, "Nothing to give back: tick the files to give back.")
+            return PreviewOutcome(None, 0, words.TOOL_META_GIVE_TICK())
         preview = _mapping(service.preview_rolled_back_approvals(record_ids=ids))
         items = _entries(preview.get("items"))
         if not items or not preview.get("confirmation_id"):
             left = _entries(preview.get("left_out")) + _entries(preview.get("not_in_library"))
-            reason = str(left[0].get("reason_text")) if left else "nothing qualifies now"
-            return PreviewOutcome(None, 0, f"Nothing to give back · {reason}")
+            reason = (
+                _reason(str(left[0].get("reason_text"))) if left else words.TOOL_META_GIVE_NONE()
+            )
+            return PreviewOutcome(None, 0, words.TOOL_META_GIVE_REASON(reason=reason))
         count = len(items)
         spec = WriteConfirmationSpec(
-            title=f"Give back {_plural(count, 'approval')}",
-            summary=(
-                f"Each of {_plural(count, 'file')} gets back the approval a failed Apply marked "
-                "as used, and is approved and ready to write in Review again. Only the "
-                "database changes: no file is written, and Undo marks them as used again."
-            ),
+            kind="change",
+            eyebrow=words.EFFECT_BEATNEAT(),
+            title=words.TOOL_META_GIVE_TITLE(n=count),
+            summary=words.TOOL_META_GIVE_SUMMARY(n=count),
             rows=tuple(
                 ChangeRow(
                     str(item.get("title") or PureWindowsPath(str(item.get("path"))).name),
-                    "Approval",
-                    "Marked as used",
-                    "Approved, ready to write: " + approved_text(_mapping(item.get("approved"))),
+                    words.TOOL_META_APPROVAL(),
+                    words.TOOL_META_USED(),
+                    words.TOOL_META_READY(value=approved_text(_mapping(item.get("approved")))),
                     str(item.get("path") or ""),
                 )
                 for item in items
             ),
             steps=(
-                "Read each file again and check it still holds its bytes from before the write, "
-                "and that nothing newer was decided about it.",
-                "Select its approved proposal again and give the file its approved state.",
-                "Record what each file's record held in the journal, so Undo can put it back.",
+                words.TOOL_META_GIVE_CHECK(),
+                words.TOOL_META_GIVE_SELECT(),
+                words.TOOL_META_GIVE_RECORD(),
             ),
-            unchanged=("every file", "tags", "the approvals' values", "other files"),
-            confirm_label=f"Give back {_plural(count, 'approval')}",
+            unchanged=(
+                words.TOOL_META_UNCHANGED_ALL(),
+                words.TOOL_ADAPTER_TAGS(),
+                words.TOOL_META_UNCHANGED_VALUES(),
+                words.ACTIVITY_TRIM_OTHERS(),
+            ),
+            confirm_label=words.TOOL_META_GIVE_TITLE(n=count),
         )
         return PreviewOutcome(
             spec,
             count,
-            f"Preview ready: {_plural(count, 'approval')} would be given back. Give back… asks "
-            "once; no file is written.",
+            words.TOOL_META_GIVE_PREVIEW(n=count),
             context={"confirmation_id": str(preview["confirmation_id"]), "record_ids": ids},
         )
 
@@ -228,8 +296,8 @@ class RolledBackApprovalsTool:
         restored = _entries(result.get("restored"))
         left = _entries(result.get("left_out"))
         return ApplyOutcome(
-            message=str(result.get("message") or "")
-            + (f" · {len(left):,} left out" if left else ""),
+            message=_give_status(str(result.get("message") or ""), len(restored))
+            + (" · " + words.TOOL_META_GIVE_LEFT(n=len(left)) if left else ""),
             # Also when the journal could not tell whether an approval was given back.
             undo_operation_id=(
                 (str(result.get("run_id") or "") or None) if result.get("undo") else None
@@ -258,19 +326,17 @@ class RolledBackApprovalsTool:
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         count = max(1, outcome.count)
         return WriteConfirmationSpec(
-            title=f"Undo {_plural(count, 'approval')}",
-            summary=(
-                f"The {_plural(count, 'approval')} given back are marked as used again, and each "
-                "file's record gets back exactly what it held before. No file is written."
-            ),
+            kind="change",
+            eyebrow=words.EFFECT_BEATNEAT(),
+            title=words.TOOL_META_GIVE_UNDO(n=count),
+            summary=words.TOOL_META_GIVE_REVERSE(n=count),
             rows=(),
             steps=(
-                "Check each file, its record and its decisions are still as the give-back left "
-                "them; one that changed stays as it is.",
-                "Put back what the journal kept for each record.",
+                words.TOOL_META_GIVE_UNDO_CHECK(),
+                words.TOOL_META_GIVE_UNDO_PUT(),
             ),
-            confirm_label=f"Undo {_plural(count, 'approval')}",
-            unchanged=("every file", "tags"),
+            confirm_label=words.TOOL_META_GIVE_UNDO(n=count),
+            unchanged=(words.TOOL_META_UNCHANGED_ALL(), words.TOOL_ADAPTER_TAGS()),
         )
 
     def choose(self, service: Any, row: ToolRow, value: str) -> str:

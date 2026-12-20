@@ -94,23 +94,23 @@ DIAGRAMS: tuple[Diagram, ...] = (
     Diagram(
         name="review-states",
         title="From proposal to applied",
-        subtitle="Approving records a decision; only Apply writes, and Undo restores the backup.",
+        subtitle="Approve records a decision. Apply writes. Undo needs the backup.",
         description=(
             "A proposal (Ready) is approved with A, which freezes its values and writes nothing; "
-            "U undoes the decision. Approved changes, or Approve and apply now, go through one "
+            "U undoes the decision. By default, Apply and Approve and apply now show one "
             "confirmation that lists every change with problems first, then a verified write "
             "(backup, staged copy, verification, promotion). The track is then Applied, listed in "
-            "Activity, where Undo restores it from the backup. Keep as is leaves the track "
-            "Unresolved with its current tags."
+            "Activity, where Undo can restore it if the backup was kept. Keep as is leaves "
+            "the track Unresolved with its current tags."
         ),
         kind="flowchart",
         direction="LR",
         nodes=(
             Node("P", "Proposal", "Ready: waiting for your decision", 0, 1, "accent"),
             Node("A", "Approved", "Values frozen; nothing written yet", 0, 0, "accent"),
-            Node("C", "One confirmation", "Every change, problems first", 1, 1, "neutral"),
+            Node("C", "Confirm by default", "Problems first, then changes", 1, 1, "neutral"),
             Node("W", "Verified write", "Backup, stage, verify, promote", 2, 1, "write"),
-            Node("D", "Applied", "Listed in Activity, with Undo", 3, 1, "ok"),
+            Node("D", "Applied", "Listed in Activity", 3, 1, "ok"),
             Node("R", "Restored", "From the backup", 3, 2, "neutral"),
             Node("U", "Unresolved", "Current tags kept", 0, 2, "neutral"),
         ),
@@ -121,7 +121,7 @@ DIAGRAMS: tuple[Diagram, ...] = (
             Edge("A", "C", "Apply bar (Ctrl+Enter)"),
             Edge("C", "W"),
             Edge("W", "D"),
-            Edge("D", "R", "Undo"),
+            Edge("D", "R", "Undo if kept"),
             Edge("P", "U", "Keep as is"),
         ),
         pages=("docs/user-guide/review-and-apply.md",),
@@ -212,14 +212,14 @@ DIAGRAMS: tuple[Diagram, ...] = (
     Diagram(
         name="undo-recovery",
         title="Backups, Undo and recovery",
-        subtitle="Every write keeps a way back; the backup strategy decides how long.",
+        subtitle="File Undo depends on the backup BeatNeat keeps.",
         description=(
             "Every write (an Apply, Full Auto, a cover, a repair or a rename) first copies the "
             "original and verifies the copy, then records each step in the journal; Activity "
             "lists the change. Under Full file backup, the default, the backup is kept, and Undo "
             "in Activity checks that the file is still the one written, asks you to confirm and "
             "restores it, itself a verified, journaled write that marks the change Undone. Under "
-            "Database history only, the backup is released after the commit and the journal "
+            "Database history only, ordinary writes release the backup and the journal "
             "still records what changed, but the file cannot be undone. A write a crash "
             "interrupted is completed at the next start only when its bytes prove it finished; "
             "anything else waits in Recovery attention with its backup untouched."
@@ -239,18 +239,25 @@ DIAGRAMS: tuple[Diagram, ...] = (
             ),
             Node(
                 "S",
-                "Backup strategy?",
+                "Keep the backup?",
                 "Settings > Backups and recovery",
                 3,
                 0,
                 "accent",
                 "decision",
             ),
-            Node("F", "Backup kept", "Full file backup, the default", 4, 0, "ok"),
+            Node(
+                "F",
+                "Backup kept",
+                "Full file backup (default) or required by the write",
+                4,
+                0,
+                "ok",
+            ),
             Node(
                 "H",
                 "Backup released",
-                "Database history only: the journal keeps what changed; no file Undo",
+                "Ordinary write with Database history only. Activity keeps the record.",
                 3,
                 1,
                 "neutral",

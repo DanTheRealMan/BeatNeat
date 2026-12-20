@@ -41,7 +41,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import report_blocker, set_action_blocker
 from beatneat.ui.operation_run_job import OperationRunJob, ServerFactory
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.tool_catalog import tool_steps
@@ -55,28 +57,21 @@ if TYPE_CHECKING:
 OPERATION: Final = "library.integrity_recheck.run"
 JOB_KEY: Final = "integrity_recheck"
 JOB_LABEL: Final = "Checking files again"
-TITLE: Final = "Check files again"
+TITLE: Final = words.TOOLS_CATALOG_INTEGRITY_RECHECK_NAME.text
 WRITE_POLL_MS: Final = 1_000
 CLOSE_WAIT_SECONDS: Final = 5.0
 _FOLLOWED: Final = frozenset({"queued", "running", "paused", "interrupted"})
-WHAT_IS_CHECKED: Final = (
-    "An older version of the integrity audit checked these files. Today's audit judges some "
-    "files differently (for example MPEG Layer II audio under an .mp3 name, or an M4A whose "
-    "container still counts a removed video track), so their saved verdicts are not trusted "
-    "until they are checked again. Checking reads each file and saves today's verdict; nothing "
-    "in the files changes."
-)
+WHAT_IS_CHECKED: Final = words.INTEGRITY_RECHECK_ABOUT.text
 
 
 def count_text(count: int | None) -> str:
     """'1,204 files were checked by an older version of the integrity audit'."""
 
     if count is None:
-        return "Reading how many files were checked by an older version…"
+        return words.INTEGRITY_RECHECK_READING()
     if not count:
-        return "Every checked file was checked by today's integrity audit."
-    noun = "file was" if count == 1 else "files were"
-    return f"{count:,} {noun} checked by an older version of the integrity audit"
+        return words.INTEGRITY_RECHECK_CURRENT()
+    return words.INTEGRITY_RECHECK_OUTDATED(n=count)
 
 
 def result_text(result: Mapping[str, Any]) -> str:
@@ -86,15 +81,36 @@ def result_text(result: Mapping[str, Any]) -> str:
     outcomes = counts if isinstance(counts, Mapping) else {}
     checked = sum(int(outcomes.get(key) or 0) for key in ("pass", "attention", "fail"))
     if not int(result.get("selected") or 0):
-        return "Every checked file was checked by today's integrity audit. No file changed."
-    text = f"Checked {checked:,} files again; their verdicts are current."
+        return words.INTEGRITY_RECHECK_CURRENT() + words.INTEGRITY_RECHECK_UNCHANGED()
+    text = words.INTEGRITY_RECHECK_CHECKED(n=checked)
     later = int(outcomes.get("changed_since_scan") or 0)
     if later:
-        text += f" {later:,} changed since the last scan and are checked after the next scan."
+        text += " " + words.INTEGRITY_RECHECK_LATER(n=later)
     unreachable = int(outcomes.get("unreachable") or 0)
     if unreachable:
-        text += f" {unreachable:,} could not be reached and wait for the next check."
-    return text + " No file changed."
+        text += " " + words.INTEGRITY_RECHECK_UNREACHABLE(n=unreachable)
+    return text + words.INTEGRITY_RECHECK_UNCHANGED()
+
+
+def _check_line(job: OperationRunJob) -> str:
+    """Translate the audit's count notices only when the reported counts match."""
+    if not viewing_draft():
+        return job.line()
+    progress = job.run.get("progress") or {}
+    detail = progress.get("message")
+    line = job.job.line() or words.INTEGRITY_RECHECK_STARTING()
+    if not detail:
+        return line
+    done, total = progress.get("done"), progress.get("total")
+    display = detail
+    if detail == words.INTEGRITY_RECHECK_WRITING.text:
+        display = words.INTEGRITY_RECHECK_WRITING()
+    elif type(total) is int and total >= 0:
+        if detail == f"Checking {total:,} file(s) again with today's integrity audit.":
+            display = words.INTEGRITY_RECHECK_BEGIN(total=total)
+        elif type(done) is int and detail == f"Checked {done:,} of {total:,} files.":
+            display = words.INTEGRITY_RECHECK_DONE(done=done, total=total)
+    return f"{display} · {line}"
 
 
 class IntegrityRecheck(QObject):
@@ -219,7 +235,7 @@ class IntegrityRecheckDialog(QDialog):
         if embedded:
             self.setWindowFlags(Qt.WindowType.Widget)
         self.setObjectName("integrityRecheckDialog")
-        self.setWindowTitle(TITLE)
+        self.setWindowTitle(words.TOOLS_CATALOG_INTEGRITY_RECHECK_NAME())
         self.setModal(False)
         self._service_factory = service_factory
         self._owns_recheck = recheck is None
@@ -233,11 +249,11 @@ class IntegrityRecheckDialog(QDialog):
         self._count_runner.succeeded.connect(self._on_count)
         self._count_runner.failed.connect(self._on_count_failed)
 
-        heading = QLabel(TITLE)
+        heading = QLabel(words.TOOLS_CATALOG_INTEGRITY_RECHECK_NAME())
         heading.setProperty("typeStyle", "title")
         self.steps = StepIndicator(names=tool_steps("integrity_recheck"))
         self.steps.setObjectName("integrityRecheckSteps")
-        what = QLabel(WHAT_IS_CHECKED)
+        what = QLabel(words.INTEGRITY_RECHECK_ABOUT())
         what.setObjectName("integrityRecheckWhatLabel")
         what.setWordWrap(True)
         self.count_label = QLabel(count_text(None))
@@ -246,42 +262,32 @@ class IntegrityRecheckDialog(QDialog):
         self.count_label.setWordWrap(True)
         self.progress_bar = QProgressBar()
         self.progress_bar.setObjectName("integrityRecheckProgressBar")
-        self.progress_bar.setAccessibleName("Check files again progress")
+        self.progress_bar.setAccessibleName(words.INTEGRITY_RECHECK_PROGRESS())
         self.progress_bar.setVisible(False)
         self.status_label = QLabel("")
         self.status_label.setObjectName("integrityRecheckStatusLabel")
         self.status_label.setProperty("typeStyle", "caption")
         self.status_label.setWordWrap(True)
-        self.status_label.setAccessibleName("Check files again status")
+        self.status_label.setAccessibleName(words.INTEGRITY_RECHECK_STATUS())
 
-        self.start_button = QPushButton("Check again")
+        self.start_button = QPushButton(words.HOME_CHECK_AGAIN())
         self.start_button.setObjectName("integrityRecheckStartButton")
         self.start_button.setProperty("kind", "primary")
-        self.start_button.setToolTip(
-            "Audit again the files an older version of the integrity audit checked; nothing in "
-            "them changes. While a check is paused it asks: Continue from where it paused, or "
-            "Start over."
-        )
+        self.start_button.setToolTip(words.INTEGRITY_RECHECK_START_TIP())
         self.start_button.clicked.connect(self.start)
-        self.pause_button = QPushButton("Pause")
+        self.pause_button = QPushButton(words.TOOL_RUN_PAUSE())
         self.pause_button.setObjectName("integrityRecheckPauseButton")
-        self.pause_button.setToolTip(
-            "Pause after the files being read: their verdicts are saved, and Continue checks "
-            "the rest, also after a restart."
-        )
+        self.pause_button.setToolTip(words.INTEGRITY_RECHECK_PAUSE_TIP())
         self.pause_button.clicked.connect(self.toggle_pause)
-        self.cancel_button = QPushButton("Cancel…")
+        self.cancel_button = QPushButton(words.TOOL_RUN_CANCEL())
         self.cancel_button.setObjectName("integrityRecheckCancelButton")
-        self.cancel_button.setAccessibleName("Cancel: checking files again")
-        self.cancel_button.setToolTip(
-            "End the check and forget its place; it asks first. The verdicts saved so far stay "
-            "current, and a new start checks the rest."
-        )
+        self.cancel_button.setAccessibleName(words.INTEGRITY_RECHECK_CANCEL())
+        self.cancel_button.setToolTip(words.INTEGRITY_RECHECK_CANCEL_TIP())
         self.cancel_button.clicked.connect(self.cancel)
-        self.close_button = QPushButton("Close")
+        self.close_button = QPushButton(words.CLOSE())
         self.close_button.setObjectName("integrityRecheckCloseButton")
         self.close_button.setProperty("kind", "quiet")
-        self.close_button.setToolTip("Hide this window; a running check goes on.")
+        self.close_button.setToolTip(words.INTEGRITY_RECHECK_CLOSE_TIP())
         self.close_button.clicked.connect(self.close)
 
         buttons = QHBoxLayout()
@@ -336,18 +342,18 @@ class IntegrityRecheckDialog(QDialog):
         pending = self._job.command_pending
         set_action_blocker(self.start_button, self._start_blocker(), enabled=not self._closed)
         if paused:
-            self.pause_button.setText("Continue")
+            self.pause_button.setText(words.TOOL_RUN_CONTINUE())
             self.pause_button.setEnabled(not pending and bool(controls.get("resume")))
         else:
-            self.pause_button.setText("Pause")
+            self.pause_button.setText(words.TOOL_RUN_PAUSE())
             self.pause_button.setEnabled(running and not pending and bool(controls.get("pause")))
         self.cancel_button.setEnabled(not pending and bool(controls.get("cancel")))
         if running:
-            self.start_button.setText("Checking…")
+            self.start_button.setText(words.INTEGRITY_RECHECK_CHECKING())
         elif paused and self.outdated:
-            self.start_button.setText(f"Check the remaining {self.outdated:,}")
+            self.start_button.setText(words.INTEGRITY_RECHECK_REMAINING(n=self.outdated))
         else:
-            self.start_button.setText("Check again")
+            self.start_button.setText(words.HOME_CHECK_AGAIN())
 
     # -- the count -----------------------------------------------------------------------------
 
@@ -376,12 +382,12 @@ class IntegrityRecheckDialog(QDialog):
     @Slot(str, str)
     def _on_count_failed(self, _phase: str, message: str) -> None:
         if not self._closed:
-            self.count_label.setText(f"The count could not be read: {message}")
+            self.count_label.setText(words.INTEGRITY_RECHECK_ERROR(error=message))
 
     # -- the check -----------------------------------------------------------------------------
 
     def _start_blocker(self) -> str:
-        return waits_for("checking the files") if self.running else ""
+        return words.INTEGRITY_RECHECK_WAIT() if self.running else ""
 
     def start(self) -> bool:
         """Start the check (False while one runs or after shutdown). While one is paused it asks
@@ -394,7 +400,7 @@ class IntegrityRecheckDialog(QDialog):
         if started:
             self.progress_bar.setRange(0, 0)
             self.progress_bar.setVisible(True)
-            self.status_label.setText("Choosing the files to check…")
+            self.status_label.setText(words.INTEGRITY_RECHECK_CHOOSING())
         self._update_buttons()
         return started
 
@@ -405,13 +411,10 @@ class IntegrityRecheckDialog(QDialog):
             return
         if self.paused:
             if self._job.resume():
-                self.status_label.setText("Checking again…")
+                self.status_label.setText(words.INTEGRITY_RECHECK_RESUME())
         elif self.running:
             self._job.pause()
-            self.status_label.setText(
-                "Pausing after the files being read; their verdicts are saved, and Continue "
-                "checks the rest."
-            )
+            self.status_label.setText(words.INTEGRITY_RECHECK_PAUSING())
         self._update_buttons()
 
     def cancel(self) -> bool:
@@ -421,10 +424,10 @@ class IntegrityRecheckDialog(QDialog):
             return False
         from beatneat.ui.job_choices import confirm_run_cancel
 
-        if not confirm_run_cancel(self, JOB_LABEL, self._job.run, unit="files"):
+        if not confirm_run_cancel(self, words.INTEGRITY_RECHECK_JOB(), self._job.run, unit="files"):
             return False
         self._job.cancel()
-        self.status_label.setText("Cancelling after the files being read…")
+        self.status_label.setText(words.INTEGRITY_RECHECK_STOPPING())
         self._update_buttons()
         return True
 
@@ -445,13 +448,13 @@ class IntegrityRecheckDialog(QDialog):
         if self._job.error:
             self.status_label.setText(self._job.error)
         elif self.running:
-            self.status_label.setText(self._job.line())
+            self.status_label.setText(_check_line(self._job))
         elif self.paused:
             line = self._job.job.line()
             self.status_label.setText(
-                f"{line} · Continue checks the rest, also after a restart."
+                words.INTEGRITY_RECHECK_PAUSED_LINE(line=line)
                 if line
-                else "Paused. Continue checks the rest; the verdicts saved so far are kept."
+                else words.INTEGRITY_RECHECK_PAUSED()
             )
         self._update_buttons()
 
@@ -470,10 +473,7 @@ class IntegrityRecheckDialog(QDialog):
             if status == "cancelled":
                 progress = document.get("progress") or {}
                 done = int(progress.get("done") or 0)
-                self.status_label.setText(
-                    f"Cancelled after {done:,} files; their verdicts are current, and starting "
-                    "again checks the rest. No file changed."
-                )
+                self.status_label.setText(words.INTEGRITY_RECHECK_CANCELLED(n=done))
             else:
                 self.status_label.setText(result_text(result))
             self._finished = True

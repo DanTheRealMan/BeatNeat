@@ -249,7 +249,7 @@ def test_pause_ends_after_the_batch_and_continue_uses_its_confirmation(qtbot: An
 
 
 def test_cancel_asks_then_forgets_the_rest_and_keeps_what_was_written(qtbot: Any) -> None:
-    """0.8.61: Cancel asks first (the question says the written files stay, with Undo), ends
+    """0.8.61: Cancel asks first (the question points to available Undo actions), ends
     after the batch being written, and leaves nothing to continue."""
 
     service = _Service()
@@ -262,7 +262,7 @@ def test_cancel_asks_then_forgets_the_rest_and_keeps_what_was_written(qtbot: Any
     assert dialog.job.state == "running" and asked
     question = asked[-1]
     assert question.title == "Cancel: Repairing genres"
-    assert "Undo can still put them back" in question.detail
+    assert "Check Activity for available Undo actions." in question.detail
     with answer_with(cancel=True):
         dialog.cancel_button.click()
     assert dialog.job.state == "cancelling"
@@ -270,7 +270,10 @@ def test_cancel_asks_then_forgets_the_rest_and_keeps_what_was_written(qtbot: Any
     qtbot.waitUntil(lambda: not dialog.running, timeout=10_000)
     assert service.written == 1 and not dialog.continue_button.isEnabled()
     assert "Cancelled with 2 left" in dialog.status_label.text()
-    assert "stay written, with their Undo" in dialog.status_label.text()
+    assert (
+        "stay written. You can undo a batch in Activity while its verified backups are kept."
+        in dialog.status_label.text()
+    )
     dialog.shutdown()
 
 

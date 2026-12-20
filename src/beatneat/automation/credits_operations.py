@@ -504,7 +504,13 @@ class CreditsOperations:
         # 0.8.x (unreleased): a path too long to keep is renamed to fit or skipped
         # (over_long_paths); an unsafe one is refused, this file only.
         try:
-            relative = kept_write_target(path, library_root, values, settings).relative
+            relative = kept_write_target(
+                path,
+                library_root,
+                values,
+                settings,
+                session_factory=self._service.session_factory,
+            ).relative
         except KeptPathRefused as kept_refusal:
             return kept_refusal.document(path)
         # 0.7.60: every path the in-place write would create within the file-system limits.

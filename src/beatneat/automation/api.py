@@ -973,6 +973,8 @@ class FilenameRenamePreviewRequest(BaseModel):
     paths: list[Path] = Field(min_length=1, max_length=256)
     # 0.8.x (unreleased): rename only the files whose current path is too long to write.
     over_long_only: bool = False
+    # 0.9.2: whether an album's other files move along in this rename (None: as the setting says).
+    move_folder_rest: bool | Literal["own"] | None = None
 
 
 class FilenameRenameRequest(FilenameRenamePreviewRequest):
@@ -3449,7 +3451,7 @@ class PlexRenameUserDataUndoRequest(BaseModel):
 
 
 class LibraryPlayRequest(BaseModel):
-    """One library file (or Plex rating key) to play on this PC."""
+    """One library file by path, BeatNeat track number or Plex rating key."""
 
     model_config = ConfigDict(extra="forbid")
     path: str | None = Field(default=None, min_length=1, max_length=32_767)
@@ -3457,6 +3459,8 @@ class LibraryPlayRequest(BaseModel):
     start_seconds: float | None = Field(default=None, ge=0, le=86_400)
     preview_seconds: float | None = Field(default=None, ge=1, le=600)
     player: Literal["builtin", "default_app"] | None = None
+    track_id: int | None = Field(default=None, strict=True, ge=1, le=2**63 - 1)
+    follow_renames: bool = Field(default=False, strict=True)
 
 
 class PlexTrackLinksRequest(BaseModel):
@@ -4224,6 +4228,7 @@ def create_api_app(
 
     @app.get("/v1/library/inventory/item", tags=["library"], dependencies=[secured])
     def inventory_item(path: Path) -> dict[str, Any]:
+        """Read one inventory record, including ``recording_check_pending``."""
         return service.get_inventory(path)
 
     @app.post("/v1/library/paths/resolve", tags=["library"], dependencies=[secured])
@@ -5583,7 +5588,11 @@ def create_api_app(
         The preview normalizes legacy track positions.
         """
 
-        return service.preview_filename_rename(request.paths, over_long_only=request.over_long_only)
+        return service.preview_filename_rename(
+            request.paths,
+            over_long_only=request.over_long_only,
+            move_folder_rest=request.move_folder_rest,
+        )
 
     @app.post("/v1/library/rename/execute", tags=["library"], dependencies=[secured])
     def execute_filename_rename(request: FilenameRenameRequest) -> dict[str, Any]:
@@ -5595,6 +5604,7 @@ def create_api_app(
             request.paths,
             confirmation_id=request.confirmation_id,
             over_long_only=request.over_long_only,
+            move_folder_rest=request.move_folder_rest,
             playlist_exception_confirmation_id=request.playlist_exception_confirmation_id,
             navidrome_unread=request.navidrome_unread or "leave",
         )
@@ -5718,8 +5728,10 @@ def create_api_app(
         undecided_only: bool = False,
         include_why: bool = False,
     ) -> dict[str, Any]:
-        """Review rows (each names its reviewer decision; ``undecided_only``; ``include_why``
-        adds each row's structured why)."""
+        """Review rows with each reviewer decision and ``recording_check_pending``.
+
+        Use ``undecided_only`` to filter them and ``include_why`` for the structured why.
+        """
 
         return service.list_review(
             limit=limit,
@@ -5747,7 +5759,11 @@ def create_api_app(
 
     @app.post("/v1/review/decisions/record", tags=["review"], dependencies=[secured])
     def review_decisions_record(request: ReviewerDecisionRecordRequest) -> dict[str, Any]:
-        """Record a durable reviewer decision for a track; never writes media."""
+        """Record a durable reviewer decision without writing media.
+
+        A pending recording check requires a listener before a candidate or values decision.
+        The result and its approval include recording_accepted and a message in that case.
+        """
 
         return _refusals_as_400(
             lambda: service.record_reviewer_decision(
@@ -5980,7 +5996,11 @@ def create_api_app(
 
     @app.post("/v1/review/approve", tags=["review"], dependencies=[secured])
     def review_approve(request: ReviewDecisionRequest) -> dict[str, Any]:
-        """Approve current values or renew an existing approval; never write media."""
+        """Approve current values or renew an existing approval without writing media.
+
+        A person must have listened first if a recording check is pending. The response then
+        includes recording_accepted and a message explaining acceptance of the current file.
+        """
 
         return service.approve(
             request.path,
@@ -6026,7 +6046,11 @@ def create_api_app(
 
     @app.post("/v1/review/approve-values", tags=["review"], dependencies=[secured])
     def review_approve_values(request: ReviewApproveValuesRequest) -> dict[str, Any]:
-        """Approve explicit reviewer values with a required evidence note; never write media."""
+        """Approve explicit reviewer values with an evidence note without writing media.
+
+        A person must have listened first if a recording check is pending. The response then
+        includes recording_accepted and a message explaining acceptance of the current file.
+        """
 
         try:
             return service.approve_values(
@@ -6126,7 +6150,7 @@ def create_api_app(
 
     @app.post("/v1/review/queue/page", tags=["review"], dependencies=[secured])
     def review_queue_page(request: ReviewQueuePageRequest) -> dict[str, Any]:
-        """One keyset page of the Review queue (``review.queue.page``); read-only."""
+        """Read one keyset page of the Review queue with ``recording_check_pending`` per row."""
 
         return _refusals_as_400(
             lambda: service.review_queue_page(
@@ -6283,6 +6307,8 @@ def create_api_app(
     @app.post("/v1/review/apply/preview", tags=["review"], dependencies=[secured])
     def review_apply_preview(request: ApplyPreviewRequest) -> dict[str, Any]:
         """Preview album date; flat naming keeps the current folder; track zero is unknown.
+        A changed file must match its approved recording. A match refreshes its Library row.
+        Otherwise the preview returns a source_changed refusal before any media write.
 
         A standardized name another file holds is skipped and named in filename_collision.
         companions lists exact moves and album image copies. path_change_hold explains a refusal.
@@ -6357,7 +6383,10 @@ def create_api_app(
 
     @app.post("/v1/review/apply/bulk-preview", tags=["review"], dependencies=[secured])
     def review_apply_bulk_preview(request: BulkApplyRequest) -> dict[str, Any]:
-        """Preview a batch of approved changes, including exact companion moves."""
+        """Preview a batch of approved changes, including exact companion moves.
+
+        Check changed files, refresh matched Library rows and list source_changed refusals.
+        """
 
         return _refusals_as_400(
             lambda: service.invoke(
@@ -6367,6 +6396,7 @@ def create_api_app(
 
     @app.post("/v1/review/album/inspect", tags=["review"], dependencies=[secured])
     def review_album_inspect(request: AlbumReviewPathRequest) -> dict[str, Any]:
+        """Read the album with ``recording_check_pending`` on each proposal."""
         return _refusals_as_400(
             lambda: service.invoke("review.album.inspect", _operation_arguments(request))
         )
@@ -6379,6 +6409,8 @@ def create_api_app(
 
     @app.post("/v1/review/album/apply/preview", tags=["review"], dependencies=[secured])
     def review_album_apply_preview(request: AlbumApplyPreviewRequest) -> dict[str, Any]:
+        """Check the whole album, refreshing changed Library rows only on a recording match."""
+
         return _refusals_as_400(
             lambda: service.invoke("review.album.apply.preview", _operation_arguments(request))
         )
@@ -9019,7 +9051,7 @@ def create_api_app(
     # 0.7.47: play a library track on this PC; links that open a track in Plex.
     @app.post("/v1/library/play", tags=["library"], dependencies=[secured])
     def library_play(request: LibraryPlayRequest) -> dict[str, Any]:
-        """Play one library file (or rating key) on this PC; no media or database change."""
+        """Play by path, track_id or rating_key. Only follow a renamed path when requested."""
 
         try:
             return service.play_library_track(
@@ -9028,6 +9060,7 @@ def create_api_app(
                 start_seconds=request.start_seconds,
                 preview_seconds=request.preview_seconds,
                 player=request.player,
+                **request.model_dump(include={"track_id", "follow_renames"}, exclude_defaults=True),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

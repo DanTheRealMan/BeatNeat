@@ -8,8 +8,7 @@ from typing import TYPE_CHECKING, Any
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
 
-from beatneat.application.home_overview import plural
-from beatneat.ui.action_availability import waits_for
+from beatneat.ui import review_messages as msg
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.tool_adapters_duplicates import broken_albums_outcome, playlist_repair_preview
 from beatneat.ui.tool_common import mapping
@@ -30,7 +29,7 @@ class DuplicateMaintenanceDialog(QDialog):
         super().__init__(window)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setObjectName("duplicateMaintenanceDialog")
-        title = "Repair playlists" if repair_playlists else "Broken albums"
+        title = msg.DUP_MAINT_TITLE() if repair_playlists else msg.DUP_MAINT_ALBUMS()
         self.setWindowTitle(title)
         self.setAccessibleName(title)
         self.resize(760, 460)
@@ -41,24 +40,24 @@ class DuplicateMaintenanceDialog(QDialog):
         self._preview: tuple[WriteConfirmationSpec, str] | None = None
 
         layout = QVBoxLayout(self)
-        self.status = QLabel("Reading past removals…")
+        self.status = QLabel(msg.DUP_MAINT_READING())
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.details = QPlainTextEdit()
         self.details.setReadOnly(True)
-        self.details.setAccessibleName(f"{title} details")
+        self.details.setAccessibleName(msg.DUP_MAINT_DETAILS(title=title))
         layout.addWidget(self.details, 1)
         actions = QHBoxLayout()
         actions.addStretch(1)
-        self.apply_button = QPushButton("Apply playlist repair…")
+        self.apply_button = QPushButton(msg.DUP_MAINT_APPLY())
         self.apply_button.setProperty("kind", "write")
         self.apply_button.clicked.connect(self._confirm_repair)
         actions.addWidget(self.apply_button)
-        self.undo_button = QPushButton("Undo repair…")
+        self.undo_button = QPushButton(msg.DUP_MAINT_UNDO())
         self.undo_button.setProperty("kind", "write")
         self.undo_button.clicked.connect(self._undo)
         actions.addWidget(self.undo_button)
-        self.close_button = QPushButton("Close")
+        self.close_button = QPushButton(msg.DUP_SWAPS_CLOSE())
         self.close_button.clicked.connect(self.reject)
         actions.addWidget(self.close_button)
         layout.addLayout(actions)
@@ -81,8 +80,8 @@ class DuplicateMaintenanceDialog(QDialog):
     def _succeeded(self, phase: str, value: object) -> None:
         result = mapping(value)
         if phase == "albums":
-            presented = broken_albums_outcome(result)
-            self.status.setText(presented.message.replace("listed in Results", "listed below"))
+            presented = broken_albums_outcome(result, listed_below=True)
+            self.status.setText(presented.message)
             self.details.setPlainText("\n".join(presented.lines))
         elif phase == "preview":
             self._show_preview(result)
@@ -92,8 +91,7 @@ class DuplicateMaintenanceDialog(QDialog):
             removed_stale = int(counts.get("removed_stale") or 0)
             failed = int(counts.get("failed") or 0) + int(counts.get("changed") or 0)
             self.status.setText(
-                f"{plural(replaced, 'entry', 'entries')} pointed at the retained copy. "
-                f"{removed_stale:,} already present. {failed:,} left unchanged."
+                msg.DUP_MAINT_REPLACED(n=replaced, stale=removed_stale, failed=failed)
             )
             undo = mapping(result.get("undo"))
             self._undo_id = str(undo.get("operation_id") or "") if undo.get("available") else None
@@ -101,9 +99,7 @@ class DuplicateMaintenanceDialog(QDialog):
             counts = mapping(result.get("counts"))
             undone = int(counts.get("undone") or 0)
             failed = int(counts.get("undo_failed") or 0)
-            self.status.setText(
-                f"{plural(undone, 'entry', 'entries')} restored. {failed:,} failed."
-            )
+            self.status.setText(msg.DUP_MAINT_RESTORED(n=undone, failed=failed))
             if not failed:
                 self._undo_id = None
         self._update_buttons()
@@ -117,16 +113,16 @@ class DuplicateMaintenanceDialog(QDialog):
 
     def _confirm_repair(self) -> None:
         if self._runner.busy:
-            self.status.setText(waits_for("the playlist repair"))
+            self.status.setText(msg.DUP_MAINT_WAIT())
             return
         if self._preview is None:
-            self.status.setText("Preview the playlist repair first.")
+            self.status.setText(msg.DUP_MAINT_FIRST())
             return
         if self._refused():
             return
         spec, confirmation = self._preview
         if not confirm_write(self, spec):
-            self.status.setText("Cancelled. Playlists are unchanged.")
+            self.status.setText(msg.DUP_MAINT_CANCEL())
             return
         if self._refused():
             return
@@ -152,11 +148,12 @@ class DuplicateMaintenanceDialog(QDialog):
         if operation_id is None or self._refused():
             return
         spec = WriteConfirmationSpec(
-            title="Undo playlist repair",
-            eyebrow="Changes Plex",
-            summary="Restore the affected entries from this repair's verified receipt.",
+            title=msg.DUP_MAINT_UNDO_TITLE(),
+            kind="change",
+            eyebrow=msg.DUP_MAINT_PLEX(),
+            summary=msg.DUP_MAINT_RESTORE(),
             rows=(),
-            steps=("Check the affected playlists and restore the entries this repair changed.",),
+            steps=(msg.DUP_MAINT_STEP(),),
         )
         if not confirm_write(self, spec) or self._refused():
             return
@@ -168,7 +165,14 @@ class DuplicateMaintenanceDialog(QDialog):
         self._runner.start("undo", work)
 
     def _progress(self, _phase: str, done: int, total: int, message: str) -> None:
-        self.status.setText(f"{message} · {done:,} of {total:,}" if total else message)
+        text = (
+            msg.DUP_MAINT_PLAYLIST(name=message.removeprefix("Playlist "))
+            if message.startswith("Playlist ")
+            else message
+        )
+        self.status.setText(
+            msg.DUP_SWAPS_PROGRESS(text=text, done=done, total=total) if total else text
+        )
 
     def _update_buttons(self, _busy: bool = False) -> None:
         self.apply_button.setVisible(self._preview is not None)

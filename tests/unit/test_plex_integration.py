@@ -143,7 +143,7 @@ def test_client_pages_tracks_and_compares_expected_metadata() -> None:
     assert "file" in request_query["includeFields"][0].split(",")
     assert "X-Plex-Container-Start" not in request_query
     assert request_headers["X-Plex-Container-Start"] == "0"
-    assert request_headers["X-Plex-Container-Size"] == "2000"
+    assert request_headers["X-Plex-Container-Size"] == "1000"
 
 
 def test_client_reads_cached_rating_keys_in_one_fresh_bounded_request() -> None:
@@ -892,7 +892,7 @@ def test_client_lists_complete_album_membership_and_merges_exact_duplicate_paren
     client.merge_metadata_items("album-1", ["album-2", "album-3", "album-2"])
 
     assert [track.rating_key for track in tracks] == ["track-1", "track-2"]
-    assert transport.requests[0][2]["X-Plex-Container-Size"] == "10000"
+    assert transport.requests[0][2]["X-Plex-Container-Size"] == "1000"
     method, raw_url, _headers = transport.requests[1]
     parsed = urlparse(raw_url)
     assert method == "PUT"
@@ -901,25 +901,17 @@ def test_client_lists_complete_album_membership_and_merges_exact_duplicate_paren
 
 
 def test_client_refuses_partial_album_membership_before_merge_planning() -> None:
-    client = PlexClient(
-        "http://192.0.2.10:32400",
-        transport=FakeTransport(
-            [
-                {
-                    "MediaContainer": {
-                        "size": 1,
-                        "totalSize": 2,
-                        "Metadata": [
-                            {
-                                "ratingKey": "track-1",
-                                "Media": [{"Part": [{"file": "/music/First.mp3"}]}],
-                            }
-                        ],
-                    }
-                }
-            ]
-        ),
-    )
+    partial: dict[str, object] = {
+        "MediaContainer": {
+            "size": 1,
+            "totalSize": 2,
+            "Metadata": [
+                {"ratingKey": "track-1", "Media": [{"Part": [{"file": "/music/First.mp3"}]}]}
+            ],
+        }
+    }
+    # The second request asks for the rest, and Plex still doesn't send it.
+    client = PlexClient("http://192.0.2.10:32400", transport=FakeTransport([partial, partial]))
 
     with pytest.raises(PlexIntegrationError, match="complete bounded album membership"):
         client.list_album_tracks("album-1")

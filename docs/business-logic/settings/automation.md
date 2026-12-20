@@ -1134,7 +1134,7 @@ No item is failed, skipped as missing or called `source_recovery_required` for a
 <details>
 <summary><b>Playback token</b> · <code>automation_playback_token_enabled</code> · default: On</summary>
 
-**What it decides.** Whether the automation API server (`beatneat automation api`) issues a second, playback-only bearer token beside the full-access one and publishes it to its own user-only file. Only that process reads the setting, at start, so a change takes effect at its next start. The playback bridge (`beatneat automation mcp --client`, or the installed `beatneat_playback_bridge.py`) calls the server with this token.
+**What it decides.** Whether the automation API server (`beatneat automation api`) issues a second, playback-only bearer token beside the full-access one and publishes it to its own user-only file. Only that process reads the setting, at start, so a change takes effect at its next start. The playback bridge (`beatneat automation mcp --client`, the installed `beatneat_playback_bridge.py` or BeatNeat's extension in the Claude app) calls the server with this token.
 
 **Choices and their effect**
 

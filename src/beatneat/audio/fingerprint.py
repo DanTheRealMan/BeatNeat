@@ -10,6 +10,7 @@ import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -19,6 +20,9 @@ from typing import BinaryIO, Final, Literal, Protocol, TypedDict
 from beatneat.filesystem.executables import find_executable
 
 MAX_FINGERPRINT_PAYLOAD_CHARS = 1_000_000
+FPCALC_PREFIX_SECONDS: Final = 120
+# fpcalc -algorithm 2 emits 948 items for 120 s, also possible just below 120 s.
+FPCALC_PREFIX_ITEMS: Final = 948
 _MAX_FPCALC_STDOUT_BYTES = 2_000_000
 _MAX_FPCALC_STDERR_BYTES = 64_000
 _PIPE_CHUNK_BYTES = 64 * 1024
@@ -37,6 +41,10 @@ _FPCALC_UPGRADE_COMMANDS: Final = {
 
 class FingerprintGenerationError(RuntimeError):
     """A local fingerprint could not be generated or validated."""
+
+
+class FingerprintToolMissing(FingerprintGenerationError):
+    """The configured fpcalc program could not be found."""
 
 
 class FingerprintDecodeError(FingerprintGenerationError):
@@ -254,6 +262,8 @@ class ChromaprintAdapter:
         # 0.7.97 part A (P3-4, fingerprint_decode_fallback = decode_on_failure).
         self.decode_fallback = decode_fallback
         self.ffmpeg_executable = ffmpeg_executable
+        # Review compares the usual prefix, with the duration of the decoded audio.
+        self.measure_duration = False
         # The sources whose fingerprint this adapter computed from a decode (for reports).
         self.decoded_paths: set[str] = set()
 
@@ -335,19 +345,66 @@ class ChromaprintAdapter:
         """Generate a bounded fingerprint, optionally covering the entire track."""
         availability = self.availability()
         if not availability.available or availability.executable is None:
-            raise FingerprintGenerationError(availability.reason)
+            raise FingerprintToolMissing(availability.reason)
         command = [availability.executable, "-json", "-algorithm", "2"]
+        if self.measure_duration and not full_track:
+            return self._measured(command, path)
         if full_track:
             # fpcalc defaults to a 120-second prefix, even when it reports the full duration.
             command.extend(("-length", "0"))
         command.append(str(path))
+        return _parse_result(self._output(command))
+
+    def _measured(self, command: list[str], path: Path) -> FingerprintResult:
+        """Read the normal fingerprint and count the entire recording in the same decode.
+
+        fpcalc's plain duration can include trailing tags. In chunk mode it reports the
+        time actually decoded. Only the first print is comparable with the Library's.
+        """
+
+        deadline = time.monotonic() + self._timeout_seconds
+
+        def chunks(seconds: int) -> FingerprintResult:
+            args = [*command, "-length", "0", "-chunk", str(seconds), str(path)]
+            start = 0.0
+            first = None
+            for line in self._output(args, deadline=deadline).splitlines():
+                if start % seconds:
+                    raise FingerprintGenerationError("Unexpected audio after the last chunk.")
+                part = _parse_result(line, start=start)
+                if part.duration_seconds > seconds:
+                    raise FingerprintGenerationError("Chromaprint returned an invalid chunk.")
+                first = first or part
+                start += part.duration_seconds
+            if first is None:
+                raise FingerprintGenerationError("Chromaprint returned no audio.")
+            return FingerprintResult(first.fingerprint, start)
+
+        measured = chunks(FPCALC_PREFIX_SECONDS)
+        if measured.duration_seconds % FPCALC_PREFIX_SECONDS:
+            return measured
+        # fpcalc can omit a last chunk too short to print. At an exact boundary,
+        # move the boundary at least five seconds clear of the expected end. Keep
+        # individual chunks bounded even for long concerts and share the timeout.
+        for limit in range(FPCALC_PREFIX_SECONDS + 5, 2 * FPCALC_PREFIX_SECONDS):
+            if 5 <= measured.duration_seconds % limit <= limit - 5:
+                whole = chunks(limit)
+                if 0 <= whole.duration_seconds - measured.duration_seconds < 5:
+                    return FingerprintResult(measured.fingerprint, whole.duration_seconds)
+                break
+        raise FingerprintGenerationError("Chromaprint returned inconsistent lengths.")
+
+    def _output(self, command: list[str], *, deadline: float | None = None) -> str:
+        timeout = self._timeout_seconds if deadline is None else deadline - time.monotonic()
+        if timeout <= 0:
+            raise FingerprintGenerationError("Chromaprint timed out.")
         try:
             completed = self._runner(
                 command,
                 capture_output=True,
                 check=False,
                 text=True,
-                timeout=self._timeout_seconds,
+                timeout=timeout,
             )
         except subprocess.TimeoutExpired as exc:
             raise FingerprintGenerationError(
@@ -360,26 +417,30 @@ class ChromaprintAdapter:
             raise FingerprintDecodeError(detail)
         if len(completed.stdout) > _MAX_FPCALC_STDOUT_BYTES:
             raise FingerprintGenerationError("Chromaprint response is too large.")
-        try:
-            payload = json.loads(completed.stdout)
-        except (json.JSONDecodeError, TypeError) as exc:
-            raise FingerprintGenerationError("Chromaprint returned invalid JSON.") from exc
-        if not isinstance(payload, dict):
-            raise FingerprintGenerationError("Chromaprint returned invalid JSON content.")
-        fingerprint = payload.get("fingerprint")
-        duration = payload.get("duration")
-        if not isinstance(fingerprint, str) or not fingerprint.strip():
-            raise FingerprintGenerationError("Chromaprint response has no fingerprint.")
-        if len(fingerprint) > MAX_FINGERPRINT_PAYLOAD_CHARS:
-            raise FingerprintGenerationError("Chromaprint fingerprint is too large.")
-        if (
-            not isinstance(duration, (int, float))
-            or isinstance(duration, bool)
-            or not math.isfinite(duration)
-            or duration <= 0
-        ):
-            raise FingerprintGenerationError("Chromaprint response has an invalid duration.")
-        return FingerprintResult(
-            fingerprint=fingerprint,
-            duration_seconds=float(duration),
-        )
+        return completed.stdout
+
+
+def _parse_result(output: str, *, start: float | None = None) -> FingerprintResult:
+    try:
+        payload = json.loads(output)
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise FingerprintGenerationError("Chromaprint returned invalid JSON.") from exc
+    if not isinstance(payload, dict):
+        raise FingerprintGenerationError("Chromaprint returned invalid JSON content.")
+    timestamp = payload.get("timestamp")
+    if start is not None and (isinstance(timestamp, bool) or timestamp != start):
+        raise FingerprintGenerationError("Chromaprint returned an invalid chunk time.")
+    fingerprint = payload.get("fingerprint")
+    duration = payload.get("duration")
+    if not isinstance(fingerprint, str) or not fingerprint.strip():
+        raise FingerprintGenerationError("Chromaprint response has no fingerprint.")
+    if len(fingerprint) > MAX_FINGERPRINT_PAYLOAD_CHARS:
+        raise FingerprintGenerationError("Chromaprint fingerprint is too large.")
+    if (
+        not isinstance(duration, (int, float))
+        or isinstance(duration, bool)
+        or not math.isfinite(duration)
+        or duration <= 0
+    ):
+        raise FingerprintGenerationError("Chromaprint response has an invalid duration.")
+    return FingerprintResult(fingerprint=fingerprint, duration_seconds=float(duration))

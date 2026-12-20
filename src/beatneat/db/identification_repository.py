@@ -364,23 +364,17 @@ class IdentificationWorkRepository:
             inventory.pipeline_updated_at = timestamp
         self._session.flush()
 
-    def attach_fingerprint(
+    def fingerprint_row(
         self,
         *,
-        inventory_record_id: int,
         fingerprint_payload: str,
         duration_seconds: float,
         generated_at: datetime,
         algorithm: str = "chromaprint",
         algorithm_version: str = "2",
-        expected_size_bytes: int | None = None,
-        expected_modified_time_ns: int | None = None,
-        engine_version: int | None = None,
-    ) -> FingerprintRecord:
-        """Deduplicate and attach one fingerprint to an inventory projection.
+    ) -> FingerprintModel:
+        """Deduplicate a measurement without changing any research or Review decision."""
 
-        0.8.x (unreleased; part Y): a success clears an earlier failure's kind and decoded share
-        and records ``engine_version`` when given (migration 0090)."""
         payload = fingerprint_payload.strip()
         if not payload:
             raise ValueError("Fingerprint payload must not be blank.")
@@ -395,12 +389,6 @@ class IdentificationWorkRepository:
             or duration_seconds <= 0
         ):
             raise ValueError("Fingerprint duration must be a positive finite value.")
-        inventory = self._session.get(InventoryRecordModel, inventory_record_id)
-        if inventory is None:
-            raise LookupError(f"Inventory record {inventory_record_id} does not exist.")
-        if (expected_size_bytes is None) != (expected_modified_time_ns is None):
-            raise ValueError("Expected source size and mtime must be supplied together.")
-
         duration_ms = round(duration_seconds * 1000)
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         timestamp = _as_utc(generated_at)
@@ -433,6 +421,41 @@ class IdentificationWorkRepository:
         )
         if model is None:
             raise RuntimeError("Atomic fingerprint upsert did not retain its row.")
+        return model
+
+    def attach_fingerprint(
+        self,
+        *,
+        inventory_record_id: int,
+        fingerprint_payload: str,
+        duration_seconds: float,
+        generated_at: datetime,
+        algorithm: str = "chromaprint",
+        algorithm_version: str = "2",
+        expected_size_bytes: int | None = None,
+        expected_modified_time_ns: int | None = None,
+        engine_version: int | None = None,
+    ) -> FingerprintRecord:
+        """Deduplicate and attach one fingerprint to an inventory projection.
+
+        0.8.x (unreleased; part Y): a success clears an earlier failure's kind and decoded share
+        and records ``engine_version`` when given (migration 0090)."""
+        inventory = self._session.get(InventoryRecordModel, inventory_record_id)
+        if inventory is None:
+            raise LookupError(f"Inventory record {inventory_record_id} does not exist.")
+        if (expected_size_bytes is None) != (expected_modified_time_ns is None):
+            raise ValueError("Expected source size and mtime must be supplied together.")
+
+        timestamp = _as_utc(generated_at)
+        model = self.fingerprint_row(
+            fingerprint_payload=fingerprint_payload,
+            duration_seconds=duration_seconds,
+            generated_at=timestamp,
+            algorithm=algorithm,
+            algorithm_version=algorithm_version,
+        )
+        duration_ms = model.duration_ms
+        payload = fingerprint_payload.strip()
         # 0.8.x (unreleased; part Z, migration 0091): the payload is stored once, in the
         # fingerprint row, when ``database_compression`` is on and that row holds exactly it.
         shared = compression_enabled() and model.fingerprint_payload == payload

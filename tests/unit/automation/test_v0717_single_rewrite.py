@@ -234,7 +234,7 @@ def test_full_auto_stops_without_a_second_write_when_the_single_rewrite_is_ambig
     service = _service(seeded, monkeypatch)
     real_promote = metadata_mutation_module._promote_without_replace
 
-    def promote_then_fail(staged: Path, target: Path) -> None:
+    def promote_then_fail(staged, target: Path) -> None:
         real_promote(staged, target)
         raise OSError("synthetic failure after promotion")
 

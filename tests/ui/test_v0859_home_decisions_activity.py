@@ -108,7 +108,7 @@ def test_the_path_shows_to_review_approved_and_written_with_their_actions(qtbot:
     assert panel.approved_stage.number.text() == "37"
     assert panel.approved_stage.caption.text() == "changes ready to write\nnothing written yet"
     assert panel.written_stage.number.text() == "2,410"
-    assert panel.written_stage.caption.text() == "in the last 7 days\neach one can be undone"
+    assert panel.written_stage.caption.text() == "in the last 7 days\nsee what you can undo"
     # Amber only on the one stage that is waiting to write.
     assert panel.apply_button.text() == "Apply 37…"
     assert panel.apply_button.property("kind") == "write"

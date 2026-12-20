@@ -97,7 +97,8 @@ def test_only_the_unchanged_approved_swaps_are_previewed_confirmed_and_carried_o
     # A playlist only the changed swap would edit, with removals going to the Recycle Bin: it
     # needed a playlist choice and so blocked Roam's swap until 0.8.61.
     service.update_settings({"local_removal_destination": "windows_recycle_bin"})
-    recycled = music.parent / "Simulated recycle"
+    recycled = music.parent / "$Recycle.Bin" / "Recycled.mp3"
+    recycled.parent.mkdir()
     monkeypatch.setattr(duplicate_recycle, "is_network_path", lambda path: False)
     monkeypatch.setattr(duplicate_recycle, "send2trash", lambda path: Path(path).rename(recycled))
     playlist = music / "Shack.m3u8"

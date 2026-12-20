@@ -24,6 +24,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final
 
+from beatneat.ui import review_messages as words
+
 
 @dataclass(frozen=True, slots=True)
 class StepKey:
@@ -71,12 +73,7 @@ STEP_KEYS: Final[tuple[StepKey, ...]] = (
 )
 
 # The step bar's position line (its tooltip): every key in one sentence each.
-STEP_KEYS_HINT: Final = (
-    "A or Enter keeps the suggested copy, as Approve in Review. 1 to 9 keep another copy. "
-    "S skips. J opens the next group and P the previous one. U or Ctrl+Z undoes a choice. "
-    "N marks copies as not duplicates. Space plays and X switches copies. Esc returns to the "
-    "table."
-)
+STEP_KEYS_HINT: Final = words.DUP_PAGE_KEYS.text
 
 
 def step_sequences() -> tuple[tuple[str, str], ...]:

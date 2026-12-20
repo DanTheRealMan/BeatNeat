@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import QCoreApplication
-from PySide6.QtWidgets import QMessageBox, QWidget
+from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QWidget
 from sqlalchemy import Engine, text
 
 from beatneat.application.uat_seed import seed_synthetic_uat
@@ -81,7 +81,19 @@ def _banner_text(window: MainWindow) -> str:
     # 0.8.62 (Home header): a notice no longer stacks over the page; it waits in the Needs you
     # list of the title row (and Home's card), shown or not.
     assert banner is not None and banner in window.needs_you.panel.banners()
-    return " ".join(label.text() for label in banner.findChildren(type(window.status_label)))
+    summary = banner.findChild(QLabel, "shellBannerText")
+    details = banner.findChild(QLabel, "shellBannerMoreText")
+    toggle = banner.findChild(QPushButton, "shellBannerDetailsButton")
+    assert summary is not None and not summary.isHidden()
+    assert details is not None and toggle is not None
+    if not details.text():
+        return summary.text()
+    # A compact first line can leave the full reason behind Show details.
+    assert not toggle.isHidden()
+    if not toggle.isChecked():
+        toggle.click()
+    assert not details.isHidden()
+    return f"{summary.text()} {details.text()}"
 
 
 def _no_recovery() -> int:

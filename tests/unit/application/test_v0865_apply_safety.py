@@ -229,13 +229,13 @@ def test_a_rename_whose_original_is_still_there_fails_and_is_put_back(
     store, manifest, source = _move_manifest(tmp_path, "never-removed")
     original = source.read_bytes()
     monkeypatch.setattr(settling_module, "time", SimpleNamespace(sleep=lambda _delay: None))
-    real_unlink = Path.unlink
+    retire = mutation_module.exact_files.retire
 
-    def keep_the_source(self: Path, missing_ok: bool = False) -> None:
-        if self != source:
-            real_unlink(self, missing_ok=missing_ok)
+    def keep_the_source(path, *args, **kwargs):
+        if path != source:
+            retire(path, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "unlink", keep_the_source)
+    monkeypatch.setattr(mutation_module.exact_files, "retire", keep_the_source)
 
     with pytest.raises(MetadataMutationError, match="source removal did not complete"):
         _apply(store, manifest)
@@ -257,14 +257,14 @@ def test_a_file_another_program_saved_at_the_old_name_is_never_replaced_by_the_r
     original = source.read_bytes()
     another_programs_file = b"ID3 a new file another program saved under the old name"
     monkeypatch.setattr(settling_module, "time", SimpleNamespace(sleep=lambda _delay: None))
-    real_unlink = Path.unlink
+    retire = mutation_module.exact_files.retire
 
-    def another_program_saves_there(self: Path, missing_ok: bool = False) -> None:
-        real_unlink(self, missing_ok=missing_ok)
-        if self == source:
-            self.write_bytes(another_programs_file)
+    def another_program_saves_there(path, *args, **kwargs):
+        retire(path, *args, **kwargs)
+        if path == source:
+            path.write_bytes(another_programs_file)
 
-    monkeypatch.setattr(Path, "unlink", another_program_saves_there)
+    monkeypatch.setattr(mutation_module.exact_files, "retire", another_program_saves_there)
 
     with pytest.raises(MetadataMutationError, match="source removal did not complete"):
         _apply(store, manifest)
@@ -301,16 +301,6 @@ def test_an_apply_commits_while_another_program_still_holds_the_original_open(
 
     store, manifest, source = _move_manifest(tmp_path, "held-open")
     monkeypatch.setattr(settling_module, "SETTLE_DELAYS", (0.01, 0.01, 0.01))
-    real_unlink = Path.unlink
-
-    def delete_as_a_share_does(self: Path, missing_ok: bool = False) -> None:
-        if self == source:
-            assert remove_verified_file_by_handle(self, lambda _descriptor: True)
-        else:
-            real_unlink(self, missing_ok=missing_ok)
-
-    monkeypatch.setattr(Path, "unlink", delete_as_a_share_does)
-
     with _held_open_sharing_delete(source):
         receipt = _apply(store, manifest)
         events = store.load_transaction(receipt.operation_id)
@@ -420,7 +410,7 @@ def test_a_failed_rename_is_put_back_although_the_share_rounded_the_new_file_s_t
     real_promote = mutation_module._promote_without_replace
     real_copy = mutation_module._durable_copy
 
-    def promote_then_round(staged: Path, target: Path) -> None:
+    def promote_then_round(staged, target: Path) -> None:
         real_promote(staged, target)
         _round_to_the_whole_second(target)
 
@@ -485,7 +475,7 @@ def test_a_failed_undo_leaves_the_written_file_although_the_share_rounded_times(
     real_promote = mutation_module._promote_without_replace
     real_copy = mutation_module._durable_copy
 
-    def promote_then_round(staged: Path, target: Path) -> None:
+    def promote_then_round(staged, target: Path) -> None:
         real_promote(staged, target)
         _round_to_the_whole_second(target)
 
@@ -603,16 +593,16 @@ def test_an_undo_in_place_retries_a_replace_refused_while_the_file_is_in_use(
     receipt = _apply(store, manifest)
     _complete_projection(store, receipt.operation_id)
     monkeypatch.setattr(mutation_module, "time", SimpleNamespace(sleep=lambda _delay: None))
-    real_replace = os.replace
+    real_replace = mutation_module.exact_files.replace
     refusals = {"left": 2}
 
-    def busy_twice(staged: object, target: object) -> None:
+    def busy_twice(staged: object, target: object, **proof) -> None:
         if Path(str(target)) == source and ".undo-stage" in str(staged) and refusals["left"]:
             refusals["left"] -= 1
             raise PermissionError(13, "The process cannot access the file")
-        real_replace(staged, target)  # type: ignore[arg-type]
+        real_replace(staged, target, **proof)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(mutation_module.os, "replace", busy_twice)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", busy_twice)
 
     executor.undo(receipt)
 
@@ -628,16 +618,20 @@ def test_an_undo_in_place_stops_when_the_file_changed_while_it_waited(
     receipt = _apply(store, manifest)
     _complete_projection(store, receipt.operation_id)
     monkeypatch.setattr(mutation_module, "time", SimpleNamespace(sleep=lambda _delay: None))
-    real_replace = os.replace
+    real_replace = mutation_module.exact_files.replace
     someone_else_s_bytes = bytes([0xFF, 0xFB, 0x90, 0x64]) + b"written by another program"
 
-    def busy_then_changed(staged: object, target: object) -> None:
-        if Path(str(target)) == source and ".undo-stage" in str(staged):
+    def busy_then_changed(staged: object, target: object, **proof) -> None:
+        if (
+            Path(str(target)) == source
+            and ".undo-stage" in str(staged)
+            and source.read_bytes() != someone_else_s_bytes
+        ):
             source.write_bytes(someone_else_s_bytes)
             raise PermissionError(13, "The process cannot access the file")
-        real_replace(staged, target)  # type: ignore[arg-type]
+        real_replace(staged, target, **proof)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(mutation_module.os, "replace", busy_then_changed)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", busy_then_changed)
 
     with pytest.raises(MetadataMutationError, match="changed while Undo was waiting"):
         executor.undo(receipt)
@@ -661,22 +655,22 @@ def test_an_undo_in_place_reads_the_file_again_after_each_wait(
     staged.write_bytes(b"the original bytes")
     expected_current = mutation_module._identity(written)
     expected_staged = mutation_module._identity(staged)
-    real_replace = os.replace
+    real_replace = mutation_module.exact_files.replace
     refusals = {"left": 4}
     waits: list[float] = []
 
-    def in_use(source: object, destination: object) -> None:
+    def in_use(source: object, destination: object, **proof) -> None:
         if refusals["left"]:
             refusals["left"] -= 1
             raise PermissionError(13, "The process cannot access the file")
-        real_replace(source, destination)  # type: ignore[arg-type]
+        real_replace(source, destination, **proof)  # type: ignore[arg-type]
 
     def wait(delay: float) -> None:
         waits.append(delay)
         if len(waits) == 4:  # the last wait: the other program saves the file and lets go
             written.write_bytes(b"saved by another program while Undo waited")
 
-    monkeypatch.setattr(mutation_module.os, "replace", in_use)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", in_use)
     monkeypatch.setattr(mutation_module, "time", SimpleNamespace(sleep=wait))
 
     with pytest.raises(MetadataMutationError, match="changed while Undo was waiting"):
@@ -701,17 +695,17 @@ def test_an_undo_in_place_replaces_once_the_file_is_free_after_its_waits(
     staged.write_bytes(b"the original bytes")
     expected_current = mutation_module._identity(written)
     expected_staged = mutation_module._identity(staged)
-    real_replace = os.replace
+    real_replace = mutation_module.exact_files.replace
     refusals = {"left": 4}
     monkeypatch.setattr(mutation_module, "time", SimpleNamespace(sleep=lambda _delay: None))
 
-    def in_use(source: object, destination: object) -> None:
+    def in_use(source: object, destination: object, **proof) -> None:
         if refusals["left"]:
             refusals["left"] -= 1
             raise PermissionError(13, "The process cannot access the file")
-        real_replace(source, destination)  # type: ignore[arg-type]
+        real_replace(source, destination, **proof)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(mutation_module.os, "replace", in_use)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", in_use)
 
     mutation_module._replace_restored_path_with_retry(
         staged=staged,

@@ -84,6 +84,7 @@ from beatneat.db.engine import SessionFactory, database_path_of
 from beatneat.db.filename_rename_repository import FilenameRenameEventStore
 from beatneat.db.operation_run_repository import OperationRunRepository, RunCard
 from beatneat.db.repositories import RootRepository
+from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
 from beatneat.ui.albums_controller import home_counts, home_line
 from beatneat.ui.deferred_layout import DeferredSteps
@@ -979,13 +980,13 @@ class ShellWiring(QObject):
             rows += (
                 StatusRow(
                     "Dashboard check",
-                    "Refresh to read current status again.",
-                    "Could not read",
+                    msg.HOME_RETRY_STATUS(),
+                    msg.HOME_COULD_NOT_READ(),
                     "attention",
                     destination="refresh",
-                    need="Home could not read the current status",
-                    why="Refresh to read current status again.",
-                    action="Refresh",
+                    need=msg.HOME_STATUS_ERROR(),
+                    why=msg.HOME_RETRY_STATUS(),
+                    action=msg.HOME_REFRESH(),
                     failing=True,
                     icon="alert",
                 ),
@@ -1217,7 +1218,18 @@ class ShellWiring(QObject):
 
     def _on_home_read_progress(self, phase: str, done: int, total: int, text: str) -> None:
         if phase == "quality" and not self._home_wanted and self._home_visible():
-            self.home.set_quality_reading(f"{text} {done} of {total} checks read")
+            # A worker emits the English stage. Render its caption in the GUI's catalog.
+            stages = (
+                msg.HOME_READ_PATHS,
+                msg.HOME_READ_PRINTS,
+                msg.HOME_READ_PLEX,
+                msg.HOME_READ_DECODE,
+                msg.HOME_READ_LAST,
+            )
+            stage = next((item() for item in stages if item.text == text), text)
+            self.home.set_quality_reading(
+                msg.HOME_READ_PROGRESS(step=stage, done=done, total=total)
+            )
 
     def _on_home_read(self, phase: str, result: object) -> None:
         if not self._home_wanted:
@@ -1230,7 +1242,7 @@ class ShellWiring(QObject):
     def _on_home_read_failed(self, phase: str, message: str) -> None:
         if not self._home_wanted:
             if phase == "library":
-                self.home.status_label.setText("Home could not read the library · open Home again")
+                self.home.status_label.setText(msg.HOME_READ_ERROR())
                 self.home.status_label.setToolTip(message[:500])
                 self._home_stale = True
                 self._initial_library_read_done = True
@@ -1238,7 +1250,7 @@ class ShellWiring(QObject):
             elif phase == "activity":
                 self.home.set_activity_read_failed()
             elif phase == "quality":
-                self.home.set_quality_reading("Library checks could not be read.")
+                self.home.set_quality_reading(msg.HOME_CHECKS_ERROR())
         self._start_home_read()
 
     @Slot()
@@ -1467,7 +1479,7 @@ class ShellWiring(QObject):
             jobs.append(
                 RunningJob(
                     "Waiting to update Plex",
-                    f"{pending_plex:,} {'file' if pending_plex == 1 else 'files'} waiting",
+                    msg.ACTIVITY_JOB_PENDING(n=pending_plex),
                     key="plex_followup_waiting",
                 )
             )
@@ -1526,12 +1538,12 @@ class ShellWiring(QObject):
 
         window = self._window
         if getattr(window, "_safe_mode", False):
-            return "Undo is not available in Safe Mode."
+            return msg.ACTIVITY_BLOCK_UNDO_SAFE.text
         if window._has_active_job(ignore_identification=True, ignore_cover_discovery=True):
-            return "Undo waits for the running job to finish."
+            return msg.ACTIVITY_BLOCK_UNDO_JOB.text
         tools = getattr(window, "tools_workspace", None)
         if tools is not None and tools.writing:
-            return "Undo waits for the tool's write to finish."
+            return msg.ACTIVITY_BLOCK_UNDO_TOOL.text
         return ""
 
     def _walk_shortcut(self, *, back: bool) -> None:

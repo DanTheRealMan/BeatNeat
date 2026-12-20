@@ -5,15 +5,34 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from beatneat.application.artwork_mutation import ArtworkMutationReceipt
+    from beatneat.application.metadata_mutation import MetadataMutationReceipt
+    from beatneat.application.mutation_plan import MutationManifest
     from beatneat.db.engine import SessionFactory
 
 
 class BackupPolicyError(RuntimeError):
     """A committed temporary backup could not be released safely."""
+
+
+def requires_review_backup(manifest: MutationManifest) -> bool:
+    """Keep this verified original even under Database history only.
+
+    A removal is a per-file rule. A batch with companion or playlist changes, or one that takes
+    an album's other files along, additionally protects the whole batch, including members
+    without such changes.
+    """
+    return bool(
+        manifest.managed_values.cleared
+        or manifest.companions
+        or manifest.playlist_edits
+        or manifest.takes_files_along
+    )
 
 
 def backup_confirmation(write_id: str, retained: bool) -> str:
@@ -45,11 +64,60 @@ def full_backups_are_on(session_factory: SessionFactory) -> bool:
         return True
 
 
-def release_committed_backup(backup_path: Path, backup_root: Path) -> None:
+def is_still_there(song: Path, seen: os.stat_result | None) -> bool:
+    """Whether the name still shows the file of an earlier look. One look, and no read."""
+    from beatneat.application.exact_files import still_there
+
+    try:
+        return seen is not None and still_there(song, seen)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def release_after_write(
+    receipt: MetadataMutationReceipt | ArtworkMutationReceipt, backup_root: Path
+) -> str | None:
+    """Release the backup of a finished tag or cover write under Database history only.
+
+    The written song has to be there. One look at its name, right before the removal, has to show
+    the file that this write left: by its lasting number, otherwise by its size and times. Nothing
+    is read. If the look shows anything else, the backup stays, and the answer is the text for the
+    person, with its place.
+    """
+    from beatneat.application.exact_files import version
+
+    song = getattr(receipt, "target_path", receipt.source_path)
+    reason = f'Another program changed or moved "{song}" after the save'
+
+    def still() -> bool:
+        nonlocal reason
+        try:
+            if receipt.written is not None:
+                return is_still_there(song, receipt.written)
+            return version(song.lstat()) == (
+                receipt.after.size_bytes,
+                receipt.after.modified_time_ns,
+            )
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError:
+            reason = f'"{song}" can\'t be seen right now'
+            return False
+
+    if release_committed_backup(receipt.backup_path, backup_root, still=still):
+        return None
+    return f'{reason}, so BeatNeat keeps the original at "{receipt.backup_path}".'
+
+
+def release_committed_backup(
+    backup_path: Path, backup_root: Path, *, still: Callable[[], bool]
+) -> bool:
     """Delete one exact committed backup and empty operation folders beneath its root.
 
     Callers must invoke this only after the media transaction and durable inventory projection
-    have both committed. A missing file is an idempotent success.
+    have both committed. A missing file is an idempotent success. ``still`` is asked right before
+    the removal: is the file there that makes this backup an extra copy? If it says no, the backup
+    stays, and the answer is False. There is no default, so that every caller answers it.
     """
 
     root = backup_root.expanduser().resolve(strict=False)
@@ -59,9 +127,11 @@ def release_committed_backup(backup_path: Path, backup_root: Path) -> None:
     if root.is_symlink() or candidate.is_symlink():
         raise BackupPolicyError("Temporary backup cleanup refuses indirect paths.")
     if not candidate.exists():
-        return
+        return True
     if not candidate.is_file():
         raise BackupPolicyError("Temporary backup is not a regular file.")
+    if not still():
+        return False
     candidate.unlink()
     current = candidate.parent
     while current != root and current.is_relative_to(root):
@@ -75,10 +145,11 @@ def release_committed_backup(backup_path: Path, backup_root: Path) -> None:
     try:
         descriptor = os.open(root, os.O_RDONLY)
     except OSError:
-        return
+        return True
     try:
         os.fsync(descriptor)
     except OSError:
         pass
     finally:
         os.close(descriptor)
+    return True

@@ -16,12 +16,14 @@ figures that no longer held. Now the write's worker checks once more before it c
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 from mutagen.id3 import ID3, TIT2, TPE1
+from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QLabel, QListWidget, QMessageBox, QTableView
 from tests.ui.test_main_window import _approve_current_review_for_apply, _seed_review_candidate
 
@@ -30,7 +32,9 @@ from beatneat.application.recovery_capacity import recovery_root_key
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.repositories import RootRepository
+from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain.scope import ScanRoot
+from beatneat.ui import background_workers, review_apply_controller
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.recovery_recheck import (
@@ -179,6 +183,135 @@ def _assessment(window: MainWindow, root: Path, **options: Any) -> Any:
     return window.backup_controls.assess_recovery_capacity(
         root, planned_file_count=1, planned_bytes=10, **options
     )
+
+
+def test_refusals_leave_room_for_the_next_apply(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Three real backups and room for two more. Two refusals before intent must
+    # not fill the folder's last two places in this session.
+    window, song, backups = _library_window(qtbot, tmp_path, monkeypatch, maximum_files=5)
+    initial = song.read_bytes()
+    modified = song.stat()
+    changed = initial + b"synthetic outside edit"
+    questions = []
+    walks = _Walks(monkeypatch)
+
+    def unavailable(*_args: object, **_kwargs: object) -> None:
+        raise recovery_capacity.RecoveryCapacityError(
+            "The recovery location could not be inspected.", transient=True
+        )
+
+    def confirm(*_args: object) -> QMessageBox.StandardButton:
+        questions.append(True)
+        if len(questions) <= 2:
+            song.write_bytes(changed)
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+    window.findChild(QListWidget, "navigationRail").setCurrentRow(Workspace.REVIEW)
+    window.findChild(QTableView, "reviewQueueTable").selectRow(0)
+    button = _approve_current_review_for_apply(window)
+    for attempt in range(3):
+        assert button.isEnabled()
+        button.click()
+        qtbot.waitUntil(
+            lambda: window._file_preflight_thread is None and window._file_mutation_thread is None,
+            timeout=_WAIT_MS,
+        )
+        if attempt < 2:
+            assert song.read_bytes() == changed
+            assert not tuple(backups.glob("*/song.mp3"))
+            song.write_bytes(initial)
+            os.utime(song, ns=(modified.st_atime_ns, modified.st_mtime_ns))
+            if attempt == 1:
+                # A fresh walk could hide phantom usage. This still-current
+                # count already has room. No walk should be needed to find it.
+                monkeypatch.setattr(recovery_capacity, "_walk", unavailable)
+    status = window.findChild(QLabel, "reviewActionStatus")
+    assert _title(song) == ["Reviewed title"], (status.text(), status.toolTip())
+    assert len(questions) == 3
+    assert walks.count == 0
+    assert [files for _order, files, _bytes in _reservations(backups)] == [1]
+
+
+@pytest.mark.parametrize("cause", ["admission", "lost_role", "check_error", "cancel_then_refuse"])
+def test_a_worker_stopped_before_the_write_releases_only_its_own_reservation(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    window, song, backups = _library_window(qtbot, tmp_path, monkeypatch, maximum_files=5)
+    original = song.read_bytes()
+    other = ApplyReservation()
+    assert _assessment(window, backups, on_reserved=other.holder(backups)).allowed
+    kept = _reservations(backups)
+    assert len(kept) == 1
+    checked = []
+
+    def stop(*_args: object) -> None:
+        checked.append(len(_reservations(backups)))
+        if cause == "lost_role":
+            raise WriterLeaseUnavailableError("The writer changed after confirmation.")
+        if cause == "cancel_then_refuse":
+            # Cancel already returned this Apply's space while its check was running.
+            owner.give_back()
+        raise OSError("Synthetic recording check error")
+
+    admission = background_workers.check_installation_admission
+
+    def fail_admission() -> None:
+        if QThread.currentThread() is window._file_mutation_thread:
+            stop()
+        admission()
+
+    def confirm(*_args: object) -> QMessageBox.StandardButton:
+        if cause == "admission":
+            monkeypatch.setattr(background_workers, "check_installation_admission", fail_admission)
+        return QMessageBox.StandardButton.Yes
+
+    owner = ApplyReservation()
+    monkeypatch.setattr(review_apply_controller, "ApplyReservation", lambda: owner)
+    if cause != "admission":
+        monkeypatch.setattr(review_apply_controller, "recheck_confirmed_recordings", stop)
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+    _apply(qtbot, window)
+    assert checked == [2]
+    assert song.read_bytes() == original
+    assert _reservations(backups) == kept
+    assert owner.ended and not owner.held()
+    owner.give_back()  # An already cancelled Apply can be refused again when its worker ends.
+    assert _reservations(backups) == kept
+    other.give_back()
+    assert not _reservations(backups)
+
+
+def test_an_exception_starting_the_worker_still_ends_preflight(
+    qtbot: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, _song, backups = _library_window(qtbot, tmp_path, monkeypatch, maximum_files=4)
+    owner = ApplyReservation()
+    assert _assessment(window, backups, on_reserved=owner.holder(backups)).allowed
+    assert len(_reservations(backups)) == 1
+    controller = window.review_apply_controller
+    controller._preflight_reservation = owner
+
+    def failed_start() -> None:
+        raise RuntimeError("Worker setup failed")
+
+    def confirmed(_result: object) -> None:
+        controller._start_file_mutation(
+            lambda: pytest.fail("The write must never start"),
+            action="apply",
+            status="Applying",
+            reservation=owner,
+        )
+
+    monkeypatch.setattr(controller, "_present_preflight_result", confirmed)
+    monkeypatch.setattr(
+        window.plex_sync_controller.history_capture_fence, "start_capture", failed_start
+    )
+    with pytest.raises(RuntimeError, match="Worker setup failed"):
+        controller._on_file_preflight_finished(object())
+    assert not _reservations(backups)
 
 
 def test_backups_that_no_longer_fit_the_free_space_stop_the_write(

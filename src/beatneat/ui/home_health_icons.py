@@ -18,6 +18,8 @@ from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPalette, QPixmap
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
+from beatneat.ui.widget_paint import widget_painter
+
 # The strokes of each icon on a 16-unit square (stroke width 1.75, round caps and joins).
 ICON_SHAPES: Final[dict[str, str]] = {
     "database": (
@@ -167,9 +169,8 @@ class HealthIcon(QLabel):
         del event
         color = self.palette().color(QPalette.ColorRole.WindowText)
         pixmap = icon_pixmap(self._key, self._side, color, self.devicePixelRatioF())
-        painter = QPainter(self)
-        painter.drawPixmap(0, 0, pixmap)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.drawPixmap(0, 0, pixmap)
 
 
 class IconTile(QLabel):
@@ -204,7 +205,6 @@ class IconTile(QLabel):
         super().paintEvent(event)  # the QSS background and outline
         color = self.palette().color(QPalette.ColorRole.WindowText)
         pixmap = icon_pixmap(self._key, self._icon, color, self.devicePixelRatioF())
-        painter = QPainter(self)
-        offset = (self.width() - self._icon) // 2
-        painter.drawPixmap(offset, (self.height() - self._icon) // 2, pixmap)
-        painter.end()
+        with widget_painter(self) as painter:
+            offset = (self.width() - self._icon) // 2
+            painter.drawPixmap(offset, (self.height() - self._icon) // 2, pixmap)

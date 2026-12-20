@@ -20,13 +20,30 @@ Neither changes a media file, a database row or a Plex item; Plex is only read w
 
 ### `library.play`
 
+Give exactly one of `track_id`, `path` or `rating_key`. If you save a playlist for later,
+keep each song's BeatNeat ID. It stays with the song when BeatNeat renames the file.
+
 | Argument | Meaning |
 |---|---|
-| `path` | A library file: an absolute path inside the saved library roots (the saved scan roots plus the Plex Windows root when Plex is on, as for every write), a current regular file with a supported extension. Relative paths, `.`/`..` components, missing files, folders, symbolic links and files reached through a linked folder (symbolic link or junction) below the root are refused. |
-| `rating_key` | Instead of `path`: a Plex track's rating key. BeatNeat reads the item (`GET /library/metadata/<key>`), maps its file path back through the saved Windows-to-Plex mapping (QNAP volume aliases included) and prefers the inventoried spelling; the result is validated like `path`. |
+| `track_id` | BeatNeat's positive integer `inventory_record_id` for this song in this library. |
+| `path` | An absolute path inside the library roots. By default this plays the file at that path now, even if a different song used to have that name. |
+| `follow_renames` | Optional with `path` only. The default is `false`. Set it to `true` to follow a recorded rename in the same call. |
+| `rating_key` | A Plex track's rating key. BeatNeat reads the item (`GET /library/metadata/<key>`), maps its file path back through the saved Windows-to-Plex mapping (QNAP volume aliases included) and prefers the inventoried spelling. |
 | `start_seconds` | Optional, 0-86,400: where playback starts. |
 | `preview_seconds` | Optional, 1-600: play only this long. Without `start_seconds` a preview starts about one third into the track (earlier when the track is too short for the whole preview). |
 | `player` | `builtin` (default; the playback-only server defaults to `default_app`) or `default_app`. |
+
+**After Rename.** If the old file is missing and BeatNeat can verify exactly one song
+and its current file, the default call reports the current path without playing anything.
+With `follow_renames: true`, the same request plays the verified file and returns
+`renamed: true`, `played_path` and `track_id`. If several songs used the path or another
+song now occupies it, the request to follow it fails. Use the intended song's `track_id`.
+After Undo restores the original file to its old name, that path works again.
+
+Both the old and current paths must be inside the library roots (the saved scan roots
+plus the Plex Windows root when Plex is on). Only a regular file with a supported audio
+extension can play. BeatNeat refuses relative paths, `.`/`..` components, symbolic links
+and files reached through a linked folder or junction below the root.
 
 **Built-in player.** One engine per process (`audio/playback.py`, `PlaybackEngine`) plays one track
 at a time: a new `library.play` stops the current track first. It is Qt Multimedia (`QMediaPlayer` +
@@ -70,8 +87,15 @@ refused (HTTP 409).
 | MCP | `library_play` | `library_play_stop`, `library_play_pause`, `library_play_resume` | `library_play_status` |
 | CLI | `automation call library.play` | `automation call library.play.stop` (etc.) | `automation call library.play.status` |
 
+For example, while the original path still names the right song, use
+[`library.paths.resolve`](reference/library-and-inventory-operations.md#op-library-paths-resolve)
+on the full service to get its `inventory_record_id`. If it returns `42`, use that ID
+for a preview even after Rename. A caller holding only the old path can opt in to following it.
+
 ```bash
-uv run beatneat automation call library.play --input '{"path": "D:\\Music\\Main Library\\Toto - Africa.mp3", "preview_seconds": 30}'
+uv run beatneat automation call library.paths.resolve --input '{"paths": ["D:\\Music\\Album\\Song.mp3"]}'
+uv run beatneat automation call library.play --input '{"track_id": 42, "preview_seconds": 30}'
+uv run beatneat automation call library.play --input '{"path": "D:\\Music\\Album\\Song.mp3", "follow_renames": true}'
 uv run beatneat automation call library.play --input '{"rating_key": "275862", "player": "default_app"}'
 ```
 
@@ -114,9 +138,10 @@ mixed content because the LAN server speaks plain `http`. So no streaming URL is
 * For "open in Plex", call `plex.track.links` (Claude does this while building or refreshing the
   page) and render the `plex_web_url` of each track as a plain link (`target="_blank"`); offer
   `app_plex_url` only as a secondary link.
-* For "play here", ask Claude in the conversation to call `library.play` (`path` or `rating_key`,
-  `preview_seconds: 30`), or let the page call the playback-only MCP server through the Claude
-  desktop app (next section).
+* For "play here", ask Claude to call `library.play` with a `track_id`, `path` or `rating_key`.
+  In the Claude desktop app, a page can call
+  [BeatNeat's extension](servers-clients-and-runs.md#the-extension-for-the-claude-app) as
+  `host:BeatNeat` or use the playback-only MCP server below.
 
 ### Playback-only MCP server
 
@@ -127,7 +152,8 @@ mixed content because the LAN server speaks plain `http`. So no streaming URL is
 * it never constructs the database writer lease, never upgrades the schema, never runs startup
   recovery and does not import the automation service (it starts in about a second);
 * it opens the inventory database lazily and read-only (SQLite `mode=ro` plus
-  `PRAGMA query_only=ON`), and with `--library-root` not at all for a path-only play;
+  `PRAGMA query_only=ON`). With `--library-root`, a plain path to an existing file needs
+  no database. An ID, a missing old path or a request to follow renames needs the inventory.
 * `library_play` defaults to the registered Windows player (`default_app`); `--player builtin`
   makes the in-process player the default (a call may still pass `player`);
 * path validation is the same: a supported audio extension, a regular file, inside the saved
@@ -160,10 +186,11 @@ A page opened in the Claude desktop app reaches it as the host server `host:beat
 ```js
 const mcp = await claude.use("mcp");            // null outside the desktop app: hide Play
 const result = await mcp.callTool("host:beatneat-playback", "library_play", {
-  path: track.path,                               // or rating_key: "275862" (a string)
+  track_id: track.inventory_record_id,           // saved when the page was built
+  player: "builtin",
   preview_seconds: 30,
 });
-// result.payload: {"player": "default_app", "state": "opened", "title": ..., ...}
+// result.payload: {"player": "builtin", "state": "playing", "title": ..., ...}
 ```
 
 Outside the desktop app (a browser tab) the call fails with `server_not_connected`, so a page

@@ -28,6 +28,12 @@ from collections.abc import Callable, Sequence
 from pathlib import Path, PureWindowsPath
 from typing import Final, Literal
 
+from beatneat.application.album_name_parts import (
+    NamedSong,
+    SessionSource,
+    own_album_parts,
+    with_album_parts,
+)
 from beatneat.application.parallel_work import ordered_map, worker_processes
 from beatneat.application.path_readiness import filename_limits
 from beatneat.config import UserSettings
@@ -101,15 +107,24 @@ def review_item_proposed_relative_path(
     *,
     settings: UserSettings,
     available_roots: tuple[Path, ...],
+    session_factory: SessionSource | None = None,
 ) -> tuple[str, str] | None:
     """The row's current and proposed path below its Library folder, as Apply would render
     them under the naming settings (0.8.62, Review in a browser), or None when Apply keeps the
-    path or the path cannot be rendered. Folder-relative: no Library folder in it."""
+    path or the path cannot be rendered. Folder-relative: no Library folder in it.
+
+    ``session_factory`` (0.9.2): the Library, for a name that holds the album's year."""
 
     source = Path(item.path).absolute()
     if settings.path_update_mode == KEEP_CURRENT_PATH_MODE:
         return None
-    placed = _rendered_placement(item, source, settings=settings, available_roots=available_roots)
+    placed = _rendered_placement(
+        item,
+        source,
+        settings=settings,
+        available_roots=available_roots,
+        session_factory=session_factory,
+    )
     if placed is None:
         return None
     current_relative, target_relative = placed
@@ -124,8 +139,13 @@ def _rendered_placement(
     *,
     settings: UserSettings,
     available_roots: tuple[Path, ...],
+    session_factory: SessionSource | None = None,
 ) -> tuple[PureWindowsPath, PureWindowsPath] | None:
-    """The current and rendered relative paths of a row (None: the path cannot be rendered)."""
+    """The current and rendered relative paths of a row (None: the path cannot be rendered).
+
+    0.9.2: without ``session_factory`` the album's year and genre come from the row itself.
+    Whether the song stays in its folder is the same answer; only the name of a folder it would
+    move to may differ from Apply's."""
 
     track_number, track_total = normalize_position(
         item.current_track_number, item.current_track_total
@@ -137,8 +157,8 @@ def _rendered_placement(
         library_root = None if found is None else found[0]
         # 0.7.60: the renderer's limits of the settings, as Apply renders them.
         limits = filename_limits(settings, library_root)
-        rendered = render_relative_media_path(
-            settings.naming_template,
+        song = NamedSong(
+            source,
             NamingMetadata(
                 album_artist=item.current_album_artist or artist,
                 album=item.proposed_album or item.current_album,
@@ -149,6 +169,23 @@ def _rendered_placement(
                 track_total=track_total,
                 artist=artist,
             ),
+            item.proposed_date or item.current_date,
+            item.proposed_genre or item.current_genre,
+            # Before an approval the proposal's own date is what research found.
+            None if item.review_state == "approved" else bool(item.proposed_date),
+        )
+        named = functools.partial(
+            own_album_parts
+            if session_factory is None
+            else functools.partial(with_album_parts, session_factory),
+            song,
+            template=settings.naming_template,
+            library_root=library_root,
+            limits=limits,
+        )
+        rendered = render_relative_media_path(
+            settings.naming_template,
+            named(),
             source_suffix=source.suffix,
             include_disc_when_single=settings.include_disc_when_single,
             limits=limits,

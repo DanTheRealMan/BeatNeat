@@ -111,19 +111,19 @@ def test_track_membership_pages_until_a_short_page_and_fails_on_a_repeat() -> No
         PlexClient("http://127.0.0.1:32400", transport=repeating).list_track_membership(
             "1", page_size=2
         )
-    with pytest.raises(ValueError, match="between 1 and 2000"):
+    with pytest.raises(ValueError, match="between 1 and 1000"):
         client.list_track_membership("1", page_size=0)
 
 
 def test_artist_membership_is_complete_or_fails_closed() -> None:
-    full = [_track(str(index), "7") for index in range(2_000)]
+    full = [_track(str(index), "7") for index in range(1_000)]
     transport = Transport([full, [_track("x", "7")]])
     client = PlexClient("http://127.0.0.1:32400", transport=transport)
-    assert len(client.list_artist_membership("7")) == 2_001
+    assert len(client.list_artist_membership("7")) == 1_001
     with pytest.raises(PlexIntegrationError, match="complete bounded"):
         PlexClient(
             "http://127.0.0.1:32400", transport=Transport([full, full])
-        ).list_artist_membership("7", max_tracks=2_000)
+        ).list_artist_membership("7", max_tracks=1_000)
     pathless = Transport([[{"ratingKey": "1", "type": "track"}]])
     with pytest.raises(PlexIntegrationError, match="omitted a physical path"):
         PlexClient("http://127.0.0.1:32400", transport=pathless).list_artist_membership("7")

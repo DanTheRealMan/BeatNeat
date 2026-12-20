@@ -38,7 +38,7 @@ Back to the [documentation index](README.md).
 ```bash
 uv sync --frozen
 uv run pytest -q -p no:cacheprovider tests/test_bootstrap.py
-uv run python scripts/run_test_matrix.py --tier fast
+uv run --extra plugins python scripts/run_test_matrix.py --tier fast
 ```
 
 Then climb the ladder as far as the change needs. Only the last two rungs are release evidence.
@@ -46,9 +46,9 @@ Then climb the ladder as far as the change needs. Only the last two rungs are re
 | Rung | Command | What it proves |
 |---|---|---|
 | 1. Focused | `uv run pytest -q -p no:cacheprovider path/to/test_file.py::test_name` | The changed behavior; feedback, not evidence |
-| 2. Fast matrix | `uv run python scripts/run_test_matrix.py --tier fast` | The parallel-safe unit and integration lanes |
+| 2. Fast matrix | `uv run --extra plugins python scripts/run_test_matrix.py --tier fast` | The parallel-safe unit and integration lanes |
 | 3. Static gates | See [Static and dependency gates](#static-and-dependency-gates) | Format, lint, types, lock, compile, security |
-| 4. Full matrix | `uv run python scripts/run_test_matrix.py --tier full --jobs 8` | Every test once, branch coverage gates, next timing baseline |
+| 4. Full matrix | `uv run --extra plugins python scripts/run_test_matrix.py --tier full --jobs 2` | Every test once, branch coverage gates, next timing baseline |
 | 5. CI | Push, then a green run whose `headSha` is the candidate | The same plan on the Linux runners, plus artifact proof |
 
 ## Test and quality stack
@@ -56,11 +56,11 @@ Then climb the ladder as far as the change needs. Only the last two rungs are re
 | Concern | Tool and policy |
 |---|---|
 | Test runner | pytest 9.x (security floor 9.0.3), pytest-xdist parallel lanes, deterministic duration-balanced case sharding |
-| pytest options | `--strict-config --strict-markers -ra`, `testpaths = ["tests"]`, `pythonpath = ["."]`, `qt_api = "pyside6"` |
+| pytest options | `--strict-config --strict-markers -ra`, `testpaths = ["tests", "examples/plugins"]`, `pythonpath = ["."]`, `qt_api = "pyside6"` |
 | Coverage | pytest-cov 7 and Coverage.py in branch mode with the [subprocess patch](https://pytest-cov.readthedocs.io/en/latest/subprocess-support.html) over `beatneat` (migrations omitted); minimum 85.0 % statements, 67.0 % branches and 81.5 % combined |
-| Qt/UI | pytest-qt with `QT_QPA_PLATFORM=offscreen` in automation; stateful cases stay single-process |
+| Qt/UI | pytest-qt with `QT_QPA_PLATFORM=offscreen` in automation; stateful cases stay single-process. A drawing error caught by widget_painter fails the pytest phase that triggered it. |
 | Per-test timeouts | pytest-timeout: 180 s, passed as `--timeout=180` by CI and the matrix runner; 480 s for the million-entry discovery memory proof and for every test marked `migration_round_trip` |
-| Hang evidence | `faulthandler_timeout = 600`: a C-level watchdog dumps every thread's stack after 600 s; 90-minute shard ceilings |
+| Hang evidence | With `faulthandler_timeout = 600`, a C-level watchdog dumps every thread's stack after 600 s. Shards have a 90-minute ceiling locally and a 120-minute job limit in CI. |
 | Timing evidence | JUnit per-test durations, `--durations=50 --durations-min=0.10` slowest-test summaries |
 | Unit and integration | Temporary SQLite databases, synthetic media, provider doubles |
 | Performance | Bounded discovery, duplicate, inventory and cache-prune scale proofs (marker `performance`) |
@@ -158,17 +158,30 @@ run `uv run pytest tests/unit -n 6`, the affected UI test files, and the standin
 
 ```powershell
 # Parallel-safe unit and integration feedback only:
-uv run python scripts/run_test_matrix.py --tier fast
+uv run --extra plugins python scripts/run_test_matrix.py --tier fast
 
-# Every test exactly once across eight shards, combined branch coverage, and next timing baseline:
-uv run python scripts/run_test_matrix.py --tier full --jobs 8
+# Run every test once, combine branch coverage and prepare the next timing baseline.
+uv run --extra plugins python scripts/run_test_matrix.py --tier full --jobs 2
 ```
 
 | Flag | Values | Default | Effect |
 |---|---|---|---|
-| `--tier` | `fast`, `full` | `fast` | `fast` runs the `unit` and `integration` shards without coverage and is not release evidence; `full` runs all eight shards, the performance proofs, coverage and timings |
-| `--jobs` | 1 to 8 | the CPU count, at most 8 | How many shards run at once; it never adds xdist workers inside a serial shard |
+| `--tier` | `fast`, `full` | `fast` | `fast` runs the four unit shards and integration for feedback without coverage. `full` runs all eleven shards, the performance proofs, coverage and timings. |
+| `--jobs` | 1 to 8 | the CPU count, at most 2 | Limit concurrent shards. The separate performance process can run alongside them. |
 | `--output-dir` | a path | `dist/test-evidence` | Where the disposable evidence goes |
+
+With one or two slots, the runner starts at most one shard from each of two groups.
+The first group runs unit parts followed by stateful shards. The second runs integration
+followed by Qt shards.
+
+With `--jobs 3` through `--jobs 8`, any eligible shards can run together. The fast tier has
+five shards. A full run with `--jobs 8` starts eight of the nine shards that may begin: the four
+unit shards, integration and three Qt shards. The fourth Qt shard takes the first slot that
+frees. Each Qt or stateful shard still uses one process.
+
+When you specify `--jobs`, the runner prints a memory reminder. Allow several GiB for each
+concurrent shard including its pytest workers. Reduce `--jobs` if memory runs low. The
+[CI runners](#the-test-shards-matrix) keep their own limits.
 
 How a run works:
 
@@ -176,18 +189,20 @@ How a run works:
    `PYTHONHOME`, `VIRTUAL_ENV` and `PYTEST_DISABLE_PLUGIN_AUTOLOAD`, and sets
    `QT_QPA_PLATFORM=offscreen` and one `COVERAGE_FILE` per shard.
 2. Each shard runs `-m "not performance"` with `--timeout=180`, the duration summaries, its own
-   JUnit file, the shard plugin (`-p scripts.ci_shard_plugin`) and `-q -p no:cacheprovider`. The
-   `unit` and `integration` shards add `-n 6` or `-n 4` with `--dist worksteal`; migration,
-   stateful and Qt shards stay single-process. In the full tier both stateful shards wait for
-   `unit` to finish. They run even if `unit` failed.
+   JUnit file, the shard plugin (`-p scripts.ci_shard_plugin`) and `-q -p no:cacheprovider`.
+   Stateful shards always wait for every unit part to finish, even after a unit failure.
+   Only unit and integration use xdist, with the same
+   [file lists and worker counts as CI](#the-test-shards-matrix).
 3. In the full tier, the `performance` proofs (`-m performance`, their own JUnit and coverage files)
    start once every parallel shard has passed, beside the serial stateful and Qt tail, on one
    worker beyond `--jobs`. The proofs bound memory, not time, and each measures its peak in a
    fresh interpreter, so they run beside the tail instead of after it. They never compete with the
    xdist shards for CPU, and every test still runs exactly once.
-4. The full tier then combines coverage (`coverage combine --keep`), prints the report, writes
-   `coverage.json`, enforces the gates with `scripts/verify_coverage.py` and writes
-   `ci-test-durations-next.json`.
+4. The full tier checks for a fresh, nonempty JUnit and coverage pair from each of the ten
+   shards and the performance process. It passes those paths explicitly to the reporting tools
+   so files left by other runs cannot add cases. It combines coverage (`coverage combine --keep`),
+   prints the report and writes `coverage.json`. It then enforces the gates with
+   `scripts/verify_coverage.py` and writes `ci-test-durations-next.json`.
 
 The evidence folder holds, per shard, `test-files-<shard>.txt`, `junit-<shard>.xml`,
 `pytest-<shard>.log` and `.coverage.<shard>`, plus the combined `coverage.json` and
@@ -378,22 +393,42 @@ unintended lockfile changes, secrets or unrelated formatting.
 | `tests/ui` | Main-window workflows, accessibility and pointer targets, provider and artwork workers, cancellation, stale callbacks, dialogs, Apply/Undo and thread lifetime at shutdown |
 | `tests/performance` | Bounded discovery, duplicate paging and verification, inventory paging and cache-prune scale; every module carries the `performance` marker (`tests/unit/test_run_test_matrix.py` enforces it) |
 
-`scripts/ci_test_plan.py` assigns every `tests/**/test_*.py` file to exactly one lane, and
-`--check` fails on a duplicate, a missing file, an unexpected file or an empty lane:
+`scripts/ci_test_plan.py` assigns every `tests/**/test_*.py` and
+`examples/plugins/*/tests/test_*.py` file to exactly one lane. The `--check` option rejects
+duplicate, missing or unexpected files and empty lanes or unit parts.
 
 | Lane | Files | Runs as |
 |---|---|---|
 | `serial-qt` | everything under `tests/ui/` | 4 single-process shards |
 | `serial-stateful` | `tests/performance/` and every file whose name contains a stateful marker (`STATEFUL_MARKERS`: `migration`, `recovery_`, `database`, `file_transaction`, `release_artifact`, `uat_seed` and others) | 2 single-process shards |
-| `parallel-integration` | the rest of `tests/integration/` | 1 shard, 4 xdist workers |
-| `parallel-unit` | everything else | 1 shard, 6 xdist workers |
+| `parallel-integration` | the rest of `tests/integration/` | 1 shard, 2 xdist workers |
+| `parallel-unit` | everything else | 3 disjoint parts with 2, 2 and 3 xdist workers; the automation part runs as 2 case shards |
 
 ```bash
 uv run python scripts/ci_test_plan.py --check --summary
-uv run python scripts/ci_test_plan.py --lane parallel-unit
+uv run python scripts/ci_test_plan.py --lane parallel-unit --shard unit
+uv run python scripts/ci_test_plan.py --lane parallel-unit --shard unit-automation-1
+uv run python scripts/ci_test_plan.py --lane parallel-unit --shard unit-automation-2
+uv run python scripts/ci_test_plan.py --lane parallel-unit --shard unit-rest
 ```
 
-`--summary` prints the file count per lane; `--lane` prints one lane's files, one per line.
+`--summary` counts files per lane and unit shard. `--check` also requires that the shards
+of each file list (a unit part or a serial lane) carry case indices 0 to count - 1 exactly once,
+so every collected case runs in exactly one shard. Use `--lane` for a file list, one path per
+line. For `parallel-unit`, select exactly one `--shard`. The split happens after the serial
+rules and before pytest imports tests. Each worker collects only its part, in lane order.
+
+- `unit` contains the application and audio folders under `tests/unit/` and the example plugins.
+- `unit-automation` contains `tests/unit/automation/`, including its subfolders. It runs as
+  `unit-automation-1` and `unit-automation-2`. Both collect the whole list, and
+  `--ci-shard-index`/`--ci-shard-count` keep cases 1 and 2 of 2, balanced by the recorded times
+  as in the serial lanes. As one shard, its two Linux workers held 3.4 GiB of a 5 GiB slot,
+  and it took 64 of the local matrix's 82 minutes.
+- `unit-rest` contains every remaining unit file, including bootstrap and new folders.
+
+When changing the split, install the plugin extra and compare the file and pytest
+`--collect-only` node ID lists with the original `plan(root)["parallel-unit"]` list. Check
+both counts and identities, including parameter sets, and require empty intersections.
 
 ## Migration verification and SQLite portability
 
@@ -411,8 +446,8 @@ uv run python scripts/ci_test_plan.py --lane parallel-unit
    `trg_cover_facts_stale_identity`.
 6. Exercise repositories and direct malformed SQL for every safety invariant.
 7. Update the bookkeeping:
-   - the schema head and revision count in the guides and `AGENTS.md` (156 revisions to
-     `0188_audio_trim_findings`), plus `packaged_revision()` in `installer/native_backup.py`;
+   - the schema head and revision count in the guides and `AGENTS.md` (157 revisions to
+     `0189_folder_rest_events`), plus `packaged_revision()` in `installer/native_backup.py`;
    - `_SUPPORTED_SCHEMA_REVISIONS` in `src/beatneat/application/diagnostics.py`;
    - `_REAL_MIGRATION_MODULES` in `tests/conftest.py` for the new migration test module;
    - `REQUIRED_TRIGGERS` in `src/beatneat/db/required_triggers.py` for a trigger added,
@@ -601,7 +636,7 @@ The test job's userland:
 | Qt platform | `QT_QPA_PLATFORM=offscreen`; DejaVu fonts only (`fonts-dejavu-core`, a dependency of `libfontconfig1`) | | Windows |
 | libeatmydata | installed by the workflow when the image lacks it, preloaded into the test processes | | not used |
 
-**fsync on the runners (libeatmydata).** The eight shards share one disk image, so their flushes
+**fsync on the runners (libeatmydata).** The shards share one disk image, so their flushes
 queue behind each other: under full load a single `fsync` in a test can wait minutes, and tests
 then reach the 180 s timeout inside `os.fsync`.
 
@@ -614,6 +649,44 @@ then reach the 180 s timeout inside `os.fsync`.
 - The local Windows matrix keeps real flushes, so a Windows-only flush failure (a handle opened
   read-only) is still caught there.
 - Adding `eatmydata` to the image's apt list saves the install on a fresh container.
+
+### Private runner memory limits
+
+Configure and verify limits on each Linux runner host before enabling two simultaneous jobs.
+The workflow restricts concurrent jobs. The host must enforce the memory ceiling across each
+job's descendants and file cache.
+
+1. On a 16 GiB host, put the pool under one cgroup v2 parent with `memory.max` set to
+   12 GiB (12,884,901,888 bytes) and `memory.swap.max` set to 0. Include the runner helpers,
+   quality job and desktop smoke job in this budget.
+2. Leave two runner slots active and park the other six. Set each active slot's
+   `memory.max` to 5 GiB (5,368,709,120 bytes) and `memory.swap.max` to 0.
+   That leaves 2 GiB for shared overhead within the parent. Check the cgroup membership
+   of a job and its children and read back both levels of limits. Keep heavy jobs serial
+   if the host cannot enforce the limits.
+3. Test each shard separately on each pool first. Use a fresh job cgroup. Record memory in
+   use separately from `memory.peak`, which includes file cache the kernel can reclaim under
+   pressure. Sample `memory.current` and `memory.stat` together during the job. Record the
+   host's working-set measure and how it treats cache. Check changes in `memory.events`,
+   including `oom` and `oom_kill`, wall time, collected cases, JUnit and coverage.
+4. Use 5 GiB per slot where memory in use stays below 3 GiB. A peak with cache near the
+   limit alone does not mean the job ran out of memory. Require zero out-of-memory events,
+   zero worker restarts and no lost or repeated cases. Try two slots only after each shard
+   passes alone. Check both slot and pool measurements under overlap.
+5. If memory in use is too high, lower the worker count or split the shard into further
+   disjoint file lists and measure again. If automation exceeds the 120-minute CI or
+   90-minute local limit, measure the repair tests as a separate sequential part.
+
+The laptop's single-lane trials used the base17 runner image. The reported peak includes
+file cache. In both runs that reached the 6 GiB limit, reported memory in use was 2.4 GiB.
+No job was killed. These measurements precede the two-slot trial.
+
+| Lane | Result | Minutes | Peak with cache |
+| --- | --- | ---: | --- |
+| Integration | 690 passed | 1.3 | 5.2 GB |
+| Qt 1 / 2 / 3 / 4 | Passed | 48.5 / 47.7 / 44.3 / 39.4 | 4.9 / 4.3 / 4.6 / 4.5 GiB |
+| Stateful 1 / 2 | Passed | 7.0 / 8.0 | 3.6 / 6.0 GiB |
+| Unit part 1, two workers | 8,817 passed | 12.9 | 6.0 GiB |
 
 ### Portability rules
 
@@ -673,8 +746,8 @@ other services), without touching the runners' Docker host:
 3. Unpack the actions/python-versions build `python-3.12.10-linux-22.04-x64.tar.gz` to
    `/opt/hostedtoolcache/Python/3.12.10/x64` and set `LD_LIBRARY_PATH` to its `lib`.
 4. `pip install uv==0.12.1`, clone the branch (a `git bundle` of it works), then
-   `uv sync --frozen --all-groups`.
-5. Run each shard with the workflow's own command (`scripts/ci_test_plan.py --lane`,
+   `uv sync --frozen --all-groups --extra plugins`.
+5. Run each shard with the workflow's own command (`scripts/ci_test_plan.py --lane LANE --shard SHARD`,
    `-p scripts.ci_shard_plugin`, `--timeout=180`). Set `BEATNEAT_SQLITE_LIBRARY=bundled` as the
    test jobs do (the pysqlite3 wheel `uv sync` installed), or `python` for the fallback floor
    (3.37.2).
@@ -699,12 +772,11 @@ it consumes more runner time.
 ```mermaid
 flowchart LR
   T["branch push, pull request,<br/>workflow_dispatch"] --> S
-  subgraph S["8 test shards, 120 min each"]
-    U["unit<br/>parallel-unit, 6 workers"]
-    I["integration<br/>parallel-integration, 4 workers"]
+  subgraph S["11 test shards, 120 min each"]
+    U["unit, unit-automation-1 and -2, unit-rest<br/>2 / 2 / 2 / 3 workers"]
+    I["integration with 2 workers<br/>and qt-1 to qt-4"]
     ST["stateful-1, -2<br/>serial-stateful"]
-    U -->|finished| ST
-    QT["qt-1, -2, -3, -4<br/>serial-qt"]
+    U -->|all four finished| ST
   end
   S --> E["ci-evidence volume<br/>JUnit and .coverage per shard"]
   S --> M["Private Linux offscreen<br/>desktop and installer smoke"]
@@ -725,16 +797,23 @@ flowchart LR
 
 | Shard | Lane | xdist workers | Case shard |
 |---|---|---|---|
-| `unit` | `parallel-unit` | 6 | 1 of 1 |
-| `integration` | `parallel-integration` | 4 | 1 of 1 |
+| `unit` | `parallel-unit` | 2 | 1 of 1 |
+| `unit-automation-1`, `unit-automation-2` | `parallel-unit` | 2 | 1, 2 of 2 |
+| `unit-rest` | `parallel-unit` | 3 | 1 of 1 |
+| `integration` | `parallel-integration` | 2 | 1 of 1 |
 | `stateful-1`, `stateful-2` | `serial-stateful` | none | 1, 2 of 2 |
 | `qt-1`, `qt-2`, `qt-3`, `qt-4` | `serial-qt` | none | 1, 2, 3, 4 of 4 |
 
 - Every job runs on the [Linux CI runners](#linux-ci-runners) with
-  `timeout-minutes: 120` and `fail-fast: false`. Unit, integration and Qt can start together.
-  The two stateful shards start after unit finishes, including when it fails, so their timing
-  tests do not compete with its six workers. The tested-commit check skips all eight together.
-  Combined coverage and the private desktop smoke test still require all eight to pass.
+  `timeout-minutes: 120` and `fail-fast: false`. Each matrix uses the same condition as
+  `runs-on` to select its parallelism. Private pools run one job per matrix at a time
+  (`max-parallel: 1`). GitHub-hosted runners use `max-parallel: 8`, so every job in a
+  matrix can run on its own machine. Worker counts stay the same.
+  On both types of runner, `test-stateful` waits for all three `test-unit` parts to finish,
+  even on failure. The integration and Qt matrix can run alongside either group.
+  No step depends on the order of jobs within a matrix.
+  The tested-commit check skips all ten together. Combined coverage and the private desktop
+  smoke test require all ten to pass.
 - Each job sets `COVERAGE_FILE=.coverage.<shard>`, `QT_QPA_PLATFORM=offscreen` and
   `BEATNEAT_SQLITE_LIBRARY=bundled`.
 - The serial lanes distribute their cases by retained per-test timings into process-isolated
@@ -744,9 +823,10 @@ flowchart LR
 Steps of each test job:
 
 1. Check out the repository, install uv `0.12.1` and Python `3.12.10`.
-2. `uv sync --frozen --all-groups`.
+2. `uv sync --frozen --all-groups --extra plugins`.
 3. *Install libeatmydata (the test processes skip fsync)*: see
-   [Linux CI runners](#linux-ci-runners).
+   [Linux CI runners](#linux-ci-runners). The `unit` shard also installs MKVToolNix
+   for the independent Matroska checks.
 4. *Report the SQLite library*: Python's SQLite version and the active library, its version,
    module, package version and any fallback reason (the schema supports SQLite 3.37.2 and newer;
    see [SQLite portability](#sqlite-portability)).
@@ -754,10 +834,14 @@ Steps of each test job:
    with `BEATNEAT_SQLITE_LIBRARY=python` and `--timeout=480`.
 6. *Verify exhaustive test plan*: `uv run python scripts/ci_test_plan.py --check --summary`.
 7. *Run test lane with timings, timeout, and branch coverage*: the lane's files from
-   `scripts/ci_test_plan.py --lane`, `--timeout=180`, `--durations=50 --durations-min=0.10`, a
-   JUnit file, `--cov=beatneat --cov-branch --cov-report=`, the shard plugin with
+   `scripts/ci_test_plan.py --lane LANE --shard SHARD`, `--timeout=180`,
+   `--durations=50 --durations-min=0.10`, a JUnit file,
+   `--cov=beatneat --cov-branch --cov-report=`, the shard plugin with
    `--ci-shard-index`, `--ci-shard-count` and `--ci-shard-durations=.github/ci-test-durations.json`,
-   and `-n <workers> --dist worksteal` for the parallel lanes.
+   and `-n <workers> --dist worksteal --max-worker-restart=0` for the parallel lanes. A worker
+   that ends is not replaced, so the run stops and its queue never starts. The shard plugin
+   then ends the output with `Never ran: N files, and M more in part (...)` and names each file
+   not started; `scripts/run_test_matrix.py` repeats that line and fails the shard.
 8. *Keep per-test timings and shard coverage on the runners' shared volume* (always,
    `continue-on-error`): the JUnit file and `.coverage.<shard>` go to
    `/ci-evidence/<repository id>/<run id>/shards/<shard>`.
@@ -816,7 +900,7 @@ and only `contents: read` permission.
 | The bundled SQLite package is current | `uv run python scripts/check_sqlite_package.py --check --warn-only` |
 | Collect shard evidence from the runners' shared volume | each lane's files from `/ci-evidence/<repository id>/<run id>/shards`, into the runner's temporary folder outside the checkout so Hatchling cannot mistake JUnit files for release payload. The lanes are the workflow's own `- shard:` entries |
 | Download shard evidence | only when a lane is missing from the volume: every `test-evidence-*` artifact, into the same folder |
-| Every lane's evidence is here | fails unless every lane's `junit-<shard>.xml` and `.coverage.<shard>` are present (a missing lane would lower the combined coverage without failing its gate) |
+| Every lane's evidence is here | `ci_test_plan.py --check-shards` requires each planned shard name once. The job requires exactly ten nonempty `junit-<shard>.xml` and `.coverage.<shard>` pairs. |
 | Combine and enforce coverage | `coverage combine --keep`, `coverage report --show-missing`, `coverage json -o coverage.json`, `scripts/verify_coverage.py coverage.json` |
 | Produce the next timing-balanced shard baseline | `scripts/ci_test_timings.py` over every JUnit file, with `--previous .github/ci-test-durations.json` |
 | Keep combined coverage and timing evidence on the runners' shared volume | `coverage.json`, `ci-test-durations-next.json` and the JUnit files into `.../<run id>/combined`; runs older than 7 days are deleted |
@@ -835,17 +919,16 @@ Only the separate `attest` job has `id-token: write` and `attestations: write`. 
 sdist and evidence and uses `actions/attest` with the SBOM. It never checks out or runs
 the project's source.
 
-In short, the quality job adds: one exhaustive branch-enabled test execution whose eight coverage
-files are combined before enforcing the 85.0 % statement, 67.0 % branch and 81.5 % combined
-minimums; Ruff format and lint and strict mypy; the frozen runtime export plus pip-audit; Bandit;
-wheel and sdist build and verification on Linux; exact-commit release artifact verification; an
-isolated Python 3.12.10 wheel installation with dependencies; and the
-isolated wheel version/entry-point smoke (`python -m beatneat --version`).
+The quality job combines ten coverage files and enforces the 85.0 % statement, 67.0 % branch
+and 81.5 % combined minimums. It checks Ruff format and lint, strict mypy, the frozen runtime
+export with pip-audit and Bandit. It builds the wheel and sdist on Linux, verifies release
+artifacts against the exact commit and installs the wheel with dependencies on Python 3.12.10.
+The isolated wheel version/entry-point smoke runs `python -m beatneat --version`.
 
 | Action | Version | Pinning |
 |---|---|---|
 | `actions/checkout` | v7.0.1 | immutable Node.js 24-native commit revision |
-| `astral-sh/setup-uv` | v9.0.0 | immutable commit revision |
+| `astral-sh/setup-uv` | v10.4.2 | immutable commit revision |
 | `actions/setup-python` | v7.1.0 | immutable commit revision |
 | `actions/upload-artifact` | v7.0.2 | immutable commit revision |
 | `actions/download-artifact` | v8.0.2 | immutable commit revision |

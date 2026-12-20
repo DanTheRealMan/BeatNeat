@@ -16,6 +16,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Final, Literal
 
+from beatneat.messages import display_number
+from beatneat.ui import review_messages as words
+
 type Query = object
 type CombineQueries = Callable[[Sequence[Query]], Query]
 
@@ -31,11 +34,37 @@ UNIT_NOUNS: Final[dict[str, tuple[str, str]]] = {
 }
 
 
+_COUNTED = {
+    "tracks": words.GRELATIONS_COUNT_TRACKS,
+    "artists": words.GRELATIONS_COUNT_ARTISTS,
+    "albums": words.GRELATIONS_COUNT_ALBUMS,
+    "album artists": words.GRELATIONS_COUNT_ALBUM_ARTISTS,
+    "subgenres": words.GRELATIONS_COUNT_SUBGENRES,
+}
+
+
+def decade_name(value: str) -> str:
+    """Localize a full decade at display time. Ranges and mark IDs stay as supplied."""
+    if value == "Unknown year":
+        return words.GRELATIONS_UNKNOWN_YEAR()
+    if value.endswith("s") and value[:-1].isdigit():
+        return words.GRELATIONS_DECADE(year=value[:-1])
+    return value
+
+
+def unit_name(unit: str) -> str:
+    if unit == "album artists":
+        return words.GRELATIONS_FLOW_ALBUM_ARTIST_UNIT()
+    if unit == "albums":
+        return words.GRELATIONS_FLOW_ALBUM_UNIT()
+    return words.GRELATIONS_FLOW_ARTIST_UNIT()
+
+
 def counted(value: int, unit: str) -> str:
     """``1 track``, ``3,204 artists`` (plain words, thousands separated)."""
 
-    singular, plural = UNIT_NOUNS.get(unit, (unit, unit))
-    return f"{value:,} {singular if value == 1 else plural}"
+    message = _COUNTED.get(unit)
+    return message(n=value) if message is not None else f"{display_number(value)} {unit}"
 
 
 def combine_as_tuple(queries: Sequence[Query]) -> Query:
@@ -71,6 +100,8 @@ class RelationSelection:
     level: str = "tracks"
     # A few plain lines for the selection panel (where the members went, the largest ones).
     details: tuple[str, ...] = ()
+    # The Library drill consumes the original label. Only the UI reads this wording.
+    display_label: str = field(default="", compare=False)
 
     @property
     def marks(self) -> tuple[object, ...]:
@@ -210,4 +241,6 @@ __all__ = [
     "TreeLevel",
     "combine_as_tuple",
     "counted",
+    "decade_name",
+    "unit_name",
 ]

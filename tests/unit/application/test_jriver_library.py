@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from collections.abc import Iterator
@@ -408,7 +409,8 @@ def test_a_190000_entry_library_is_read_folder_by_folder_and_can_stop(
         assert progress[-1] == (190_000, 190_000)
         searches = [path for path, _ in fake.requests if path.endswith("Files/Search")]
         assert len(searches) == 950  # no paging: one bounded answer per folder
-        assert elapsed < 120
+        # Up to 125 s on GitHub's shared runners with coverage.
+        assert elapsed < (300 if os.environ.get("GITHUB_ACTIONS") == "true" else 120)
 
         stops = {"count": 0}
 

@@ -36,7 +36,7 @@ Close the desktop and stop the server. Update both together and restart them.
 - Some compatible queries can still work.
 - Changes and run submissions from a mismatched desktop are refused. An older desktop may
   show only a general refusal.
-- If an older desktop handed writing to a newer server, **Take over writing** can bring it
+- If an older desktop handed writing to a newer server, **Take over writing…** can bring it
   back. See
   [taking over writing](user-guide/automation-server.md#taking-over-writing-from-the-server).
 
@@ -85,9 +85,28 @@ Restoring it loses later changes to the library. Keep a separate backup of the c
 library before restoring anything.
 
 Close the desktop and stop the server. If you used guided setup, choose
-[Roll back](user-guide.md#update-modify-repair-roll-back-and-uninstall). It returns to the
+[Roll back…](user-guide.md#update-modify-repair-roll-back-and-uninstall). It returns to the
 previous version. When the update upgraded the database, it also restores the backup taken
 before the update.
+
+With the **Windows setup**, the first start after the update asks whether it should make that backup.
+It shows the place: `inventory-before-upgrade-….sqlite3` beside your library. The earlier version can't
+restore it from its own Settings, because it isn't made for the newer library. Put it back by hand:
+
+1. Close the desktop, the status icon, the server and your AI apps.
+2. **Uninstall BeatNeat** in Windows **Settings > Apps > Installed apps**. Your library and settings stay.
+   The setup of 0.9.1 doesn't remove the newer program's files. Without this step 0.9.1 would open a
+   library it doesn't know, or change your backup.
+3. Run the setup of the earlier version and don't start BeatNeat at its end.
+4. In the folder of your library, rename `inventory.sqlite3` to `inventory-newer.sqlite3`. If
+   `inventory.sqlite3-wal` or `inventory.sqlite3-shm` is there, rename it in the same way.
+5. Copy the backup in the same folder and name the copy `inventory.sqlite3`.
+6. Open BeatNeat and scan your library. If you use a start at sign-in, choose it again.
+
+Going back from 0.9.2 to 0.9.1: the update upgrades your library, and 0.9.1 isn't made for it. You
+need the database backup from before the update. That backup doesn't know what 0.9.2 wrote. First undo
+in 0.9.2 what you don't want to keep, such as a Rename. Files that 0.9.2 moved stay in their new place, so
+scan your library after you went back.
 
 Your keys work in the earlier version too, including a key you replaced since. It may ask again
 for one you first saved in the newer version. If you change a key while you use the earlier

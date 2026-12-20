@@ -94,6 +94,36 @@ def library(tmp_path: Path) -> Any:
         service.close()
 
 
+@pytest.mark.parametrize(
+    ("strategy", "frames", "kept"),
+    [
+        ("full_file", "retain", True),
+        ("full_file", "backup_strategy", True),
+        ("database_history", "retain", True),
+        ("database_history", "backup_strategy", False),
+    ],
+)
+def test_genre_repair_agrees_about_undo_from_preview_to_write(
+    library: Any, strategy: str, frames: str, kept: bool
+) -> None:
+    seeded, service = library
+    song = _copy(service, seeded, "Merged", "Rock Music")
+    service.update_settings({"backup_strategy": strategy, "frames_only_backup": frames})
+
+    plan = service.plan_genre_repair()
+    preview = service.preview_genre_repair(plan_id=plan["plan_id"], paths=[song])
+    result = service.execute_genre_repair(
+        confirmation_id=preview["confirmation_id"], synchronize_plex=False
+    )
+
+    assert result["written"] == 1 and _genre(song) == "Rock"
+    assert plan["recovery"]["backups_kept"] is kept
+    assert preview["recovery"]["backups_kept"] is kept
+    assert result["backup_retained"] is kept
+    assert result["undo"]["available"] is kept
+    assert preview["undo"]["available"] is kept
+
+
 def test_plan_preview_execute_and_undo_restore_the_real_genre(library: Any, tmp_path: Path) -> None:
     seeded, service = library
     junk = _copy(service, seeded, "Junk", "BadMusic")

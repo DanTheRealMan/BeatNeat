@@ -60,18 +60,18 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.application import exact_files
 from beatneat.application.companion_files import path_present
 from beatneat.application.duplicate_recycle import (
     DuplicateRecycleError,
     _copy_verified,
     _stable_identity,
+    restore_staging,
 )
-from beatneat.application.filename_rename import _publish_without_replace
 from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore, payload_path
 from beatneat.db.models import DuplicateRecoveryEventModel, InventoryRecordModel
 from beatneat.db.repositories import InventoryRepository, normalize_path
 from beatneat.domain.genre_restore import MirrorRoot, mirror_paths, parse_mirror_root
-from beatneat.domain.path_limits import bounded_operation_name
 
 if TYPE_CHECKING:
     from beatneat.application.file_checks import FileCheckMemory
@@ -598,26 +598,37 @@ def restore_from_backup(
         ),
         details=context,
     )
-    staging = target.parent / bounded_operation_name(
-        stem=target.name, token=uuid4().hex, marker="restore", parent=target.parent
-    )
+    staging = restore_staging(target, restore_id)
+    expected = copy.size_bytes, copy.sha256
+    created = None
     try:
         staged = _copy_verified(source, staging)
         if staged != copy.sha256:
             raise DuplicateRecycleError("The backup copy changed while it was copied.")
-        if copy.proof == "size_and_sha256" and recorded_mtime is not None:
+        created = staging.lstat()
+        if (
+            copy.proof == "size_and_sha256"
+            and recorded_mtime is not None
+            and created.st_mtime_ns != recorded_mtime
+        ):
             # The same bytes as the removed file: its modification time too, so the record's
-            # identity (and the evidence bound to it) holds again.
-            os.utime(staging, ns=(os.lstat(staging).st_atime_ns, recorded_mtime))
+            # identity (and the evidence bound to it) holds again. Use the descriptor on
+            # POSIX and keep Windows from exchanging the name during the update.
+            with exact_files.hold(staging, expected) as held:
+                os.utime(
+                    held.fd if os.utime in os.supports_fd else staging,
+                    ns=(held.info.st_atime_ns, recorded_mtime),
+                )
         if path_present(target):
             raise DuplicateRecycleError("The removed file's original path became occupied.")
-        _publish_without_replace(staging, target)
+        exact_files.move(staging, target, expected, approved=created)
         restored = _stable_identity(target)
         if restored[0] != copy.size_bytes or restored[2] != copy.sha256:
             raise DuplicateRecycleError("The restored file failed exact verification.")
     except Exception as exc:
-        with suppress(OSError):
-            staging.unlink(missing_ok=True)
+        if created is not None:
+            with suppress(OSError):
+                exact_files.retire(staging, expected, approved=created)
         message = (
             str(exc)
             if isinstance(exc, DuplicateRecycleError)
@@ -634,31 +645,7 @@ def restore_from_backup(
         if isinstance(exc, DuplicateRecycleError):
             raise
         raise DuplicateRecycleError(message) from exc
-    with session_factory.begin() as session:
-        model = session.scalar(
-            select(InventoryRecordModel).where(
-                InventoryRecordModel.normalized_path == normalize_path(target)
-            )
-        )
-        if model is None:
-            InventoryRepository(session).restore_retired_record(path=target)
-            model = session.scalar(
-                select(InventoryRecordModel).where(
-                    InventoryRecordModel.normalized_path == normalize_path(target)
-                )
-            )
-        if model is None:
-            raise DuplicateRecycleError("The restored file has no retained inventory record.")
-        prior = details.get("prior_status")
-        model.status = prior if isinstance(prior, str) and prior else "ok"
-        prior_error = details.get("prior_error_message")
-        model.error_message = prior_error if isinstance(prior_error, str) else None
-        record_identity = (int(model.size_bytes), int(model.modified_time_ns))
-        if original:
-            # 0.8.59: other bytes than the record's: its fingerprint, identification and Review
-            # row belong to the removed file. Reset, the file is identified and researched again
-            # (Library processing), and its tag proposals arrive in Review.
-            InventoryRepository(session).invalidate_current_identification(path=target)
+    record_identity = project_backup_restore(session_factory, target, details, original=original)
     needs_rescan = original or record_identity != (restored[0], restored[1])
     store.append(
         operation_id=restore_id,
@@ -684,6 +671,44 @@ def restore_from_backup(
         "byte_identical": not original,
         "identification": "reset" if original else "kept",
     }
+
+
+def project_backup_restore(
+    session_factory: sessionmaker[Session],
+    target: Path,
+    details: Mapping[str, Any],
+    *,
+    original: bool,
+) -> tuple[int, int]:
+    """The Library record of a file that is back from a backup copy. Returns the size and time
+    that the record knows. ``details``: the removal's."""
+
+    with session_factory.begin() as session:
+        model = session.scalar(
+            select(InventoryRecordModel).where(
+                InventoryRecordModel.normalized_path == normalize_path(target)
+            )
+        )
+        if model is None:
+            InventoryRepository(session).restore_retired_record(path=target)
+            model = session.scalar(
+                select(InventoryRecordModel).where(
+                    InventoryRecordModel.normalized_path == normalize_path(target)
+                )
+            )
+        if model is None:
+            raise DuplicateRecycleError("The restored file has no retained inventory record.")
+        prior = details.get("prior_status")
+        model.status = prior if isinstance(prior, str) and prior else "ok"
+        prior_error = details.get("prior_error_message")
+        model.error_message = prior_error if isinstance(prior_error, str) else None
+        record_identity = (int(model.size_bytes), int(model.modified_time_ns))
+        if original:
+            # 0.8.59: other bytes than the record's: its fingerprint, identification and Review
+            # row belong to the removed file. Reset, the file is identified and researched again
+            # (Library processing), and its tag proposals arrive in Review.
+            InventoryRepository(session).invalidate_current_identification(path=target)
+    return record_identity
 
 
 # -- Undo --------------------------------------------------------------------------------------

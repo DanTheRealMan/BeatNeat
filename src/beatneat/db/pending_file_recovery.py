@@ -12,7 +12,7 @@ from pathlib import Path
 from sqlalchemy import func, select, text, true
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import TextClause
 
 from beatneat.db.compressed_text import journal_document_sql
@@ -160,28 +160,83 @@ def mark_waiting(factory: SessionFactory, waiting: PendingRecovery, facts: str) 
     """Give a waiting change up. The trigger takes it out of the open ones in the same step."""
     if waiting.family not in {"rename", "file", "artwork", "bulk"}:
         raise ValueError("A sidecar requires its own recovery journal.")
+    batch = [waiting]
+    if waiting.family == "bulk":
+        with factory() as session:
+            group = session.get(BulkFileTransactionEventModel, waiting.event_sequence)
+            if (
+                group
+                and group.transaction_kind == "bulk_file_undo"
+                and group.operation_id == waiting.operation_id
+            ):
+                # Bind by the original Apply parent even if the retry has a new
+                # id. A planned id alone must never mark a foreign file.
+                intent = session.scalar(
+                    select(BulkFileTransactionEventModel).where(
+                        BulkFileTransactionEventModel.operation_id == waiting.operation_id,
+                        BulkFileTransactionEventModel.event_index == 1,
+                    )
+                )
+                if intent is None:
+                    raise ValueError("Missing Bulk Undo intent.")
+                applies = json.loads(intent.payload_document)["member_operation_ids"]
+                file = FileTransactionEventModel
+                members = set(
+                    session.scalars(
+                        select(file.operation_id).where(
+                            file.parent_operation_id.in_(applies),
+                            file.transaction_kind == "file_undo",
+                            file.event_index == 1,
+                        )
+                    )
+                )
+                batch.extend(
+                    item
+                    for item in pending_recoveries(factory, include_open=True)
+                    if item.family == "file" and item.operation_id in members
+                )
     with factory.begin() as session:
-        mark = WaitingChangeMarkModel
-        last = session.scalar(
-            select(func.max(mark.position)).where(
-                mark.family == waiting.family, mark.operation_id == waiting.operation_id
-            )
+        for item in batch:
+            # Pausing the batch must also pause any unfinished file it owns.
+            # Record its volumes before the mark, in this same transaction.
+            if not item.volumes:
+                for root in waiting.volumes:
+                    session.execute(
+                        insert(Pending).values(
+                            family=item.family,
+                            operation_id=item.operation_id,
+                            event_sequence=item.event_sequence,
+                            volume=root,
+                        )
+                    )
+                item = PendingRecovery(
+                    item.family, item.operation_id, item.event_sequence, waiting.volumes
+                )
+            _mark_one(session, item, facts)
+
+
+def _mark_one(session: Session, waiting: PendingRecovery, facts: str) -> None:
+    mark = WaitingChangeMarkModel
+    last = session.scalar(
+        select(func.max(mark.position)).where(
+            mark.family == waiting.family, mark.operation_id == waiting.operation_id
         )
-        session.add(
-            WaitingChangeMarkModel(
-                family=waiting.family,
-                operation_id=waiting.operation_id,
-                position=(last or 0) + 1,
-                event_sequence=waiting.event_sequence,
-                phase="MARKED",
-                evidence_document=json.dumps(
-                    {"volumes": waiting.volumes, "resolution_facts": facts, "at": _now()},
-                    sort_keys=True,
-                    separators=(",", ":"),
-                    ensure_ascii=False,
-                ),
-            )
+    )
+    session.add(
+        WaitingChangeMarkModel(
+            family=waiting.family,
+            operation_id=waiting.operation_id,
+            position=(last or 0) + 1,
+            event_sequence=waiting.event_sequence,
+            phase="MARKED",
+            evidence_document=json.dumps(
+                {"volumes": waiting.volumes, "resolution_facts": facts, "at": _now()},
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ),
         )
+    )
 
 
 def reopen_marked(factory: SessionFactory, marked: MarkedChange) -> None:

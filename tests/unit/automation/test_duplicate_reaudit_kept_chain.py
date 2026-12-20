@@ -142,10 +142,12 @@ def test_swap_samples_follow_the_measured_survivor_after_rename(library, monkeyp
     assert service.propose_duplicates_reaudit(run_ids=run_ids)["actionable"] == 1
     (proposal,) = service.duplicates_reaudit_proposals()["proposals"]
     played = []
-    player = SimpleNamespace(
-        needs_decoder=lambda _path: False,
-        play=lambda request: played.append(request.path),
-    )
+
+    def play(request):
+        played.append(request.path)
+        return {}
+
+    player = SimpleNamespace(needs_decoder=lambda _path: False, play=play)
     monkeypatch.setattr(service, "_playback_engine", lambda: player)
     loads = 0
     original_removals = DuplicateReaudit._removals

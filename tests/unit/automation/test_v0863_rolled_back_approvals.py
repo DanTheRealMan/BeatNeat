@@ -190,6 +190,15 @@ def test_a_failed_bulk_apply_s_put_back_files_get_their_approvals_back(
         assert [status for _state, status in stranded] == ["applied", "applied", "selected"]
         assert _approved_paths(service) == {selections[2]["path"]}
 
+        def song_snapshots() -> dict[Path, tuple[bytes, int, int]]:
+            snapshots = {}
+            for item in selections:
+                path = Path(item["path"])
+                stat = path.stat()
+                snapshots[path] = (path.read_bytes(), stat.st_size, stat.st_mtime_ns)
+            return snapshots
+
+        before_approval = song_snapshots()
         preview = service.invoke(PREVIEW, {})
         assert preview["read_only"] is True
         assert [item["path"] for item in preview["items"]] == [
@@ -217,6 +226,7 @@ def test_a_failed_bulk_apply_s_put_back_files_get_their_approvals_back(
         result = service.invoke(EXECUTE, {"confirmation_id": preview["confirmation_id"]})
         assert result["restored_count"] == 2 and result["left_out"] == []
         assert result["files_written"] == 0
+        assert song_snapshots() == before_approval
         assert {Path(item["path"]).read_bytes() for item in selections} == before_apply
         assert _approved_paths(service) == {item["path"] for item in selections}
         restored = _states(service, selections)
@@ -248,6 +258,7 @@ def test_a_failed_bulk_apply_s_put_back_files_get_their_approvals_back(
         # Undo puts back exactly what the records held; a second Undo changes nothing.
         undone = service.invoke(UNDO, {"run_id": result["run_id"]})
         assert undone["undone_count"] == 2 and undone["left_count"] == 0
+        assert song_snapshots() == before_approval
         assert _states(service, selections) == stranded
         twice = service.invoke(UNDO, {"run_id": result["run_id"]})
         assert [item["state"] for item in twice["results"]] == ["already_undone"] * 2

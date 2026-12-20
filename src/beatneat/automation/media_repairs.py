@@ -970,7 +970,9 @@ class MediaRepairs:
                 discard_old(swap, left)
                 entry, swap, begun = self._undo_begins(entry, forward, swap, on_disk(place), backup)
                 parked, (size, modified) = Path(begun["parked_path"]), begun["repaired_snapshot"]
-                stage_copy(swap.place, copy, original, staging=swap.incoming)
+                staged = stage_copy(swap.place, copy, original, staging=swap.incoming)
+                # Undo can be months later or on a different drive after a rename.
+                require_publication_without_replace(staged)
                 copy_to_backup(swap.place, parked, size=size, modified=modified, sha256=swap.old)
                 self._require_own(entry, swap, parked, size)
                 take_off(swap)
@@ -1312,6 +1314,14 @@ def up_to_date(started: Mapping[str, Any]) -> bool:
     """Whether the Library knew the very file this repair began with. If not, the file had changed
     since its scan, and what the Library has was given for other bytes."""
 
+    from beatneat.domain.pipeline import RECORDING_CHECK_REASONS
+
+    # A verified cover can have made size and time current without verifying
+    # that the recording is still the one the approval was given for.
+    before = started.get("library_before")
+    values = before.get("values") if isinstance(before, Mapping) else None
+    if isinstance(values, Mapping) and values.get("unresolved_reason") in RECORDING_CHECK_REASONS:
+        return False
     recorded = _recorded(started)
     return recorded is None or recorded == (
         int(started["size_bytes"]),

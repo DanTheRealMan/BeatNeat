@@ -953,3 +953,22 @@ def test_eight_bit_audio_is_stored_as_exactly_widened_16_bit_flac(harness: Harne
     assert refused["outcome"] == "verification_failed"
     assert "narrowed back to 8 bits" in refused["message"]
     assert not (harness.media / "clip2.flac").exists()
+
+
+def test_recovery_leaves_a_different_file_at_the_verified_stage(harness: Harness) -> None:
+    source = harness.media / "a.wav"
+    write_wav(source)
+    operation_id = "b" * 32
+    stage = _started(harness, source, operation_id)
+    stage.write_bytes(b"first")
+    harness.store.append(
+        operation_id=operation_id,
+        event_type="VERIFIED",
+        source_path=source,
+        message="verified",
+        details={"verification": {"flac_size_bytes": 5, "flac_sha256": _sha(stage)}},
+    )
+    stage.write_bytes(b"other")
+    assert harness.service().recover_interrupted().recovery_required == 1
+    assert stage.read_bytes() == b"other"
+    assert harness.events(operation_id)[-1] == "VERIFIED"

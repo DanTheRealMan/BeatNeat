@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, cast
 
-from PySide6.QtCore import QDate, QEvent, QLocale, Qt, QTime, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QPaintEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QBoxLayout,
@@ -46,7 +46,9 @@ from beatneat.application.review_pace import BulkReviewPace, ReviewPace
 from beatneat.config import HOME_SECTION_LABELS, HomeSection
 from beatneat.db.home_overview_repository import LibraryStatusCounts
 from beatneat.db.operation_run_repository import RunCard
+from beatneat.messages import display_date, display_time, viewing_draft
 from beatneat.platform_paths import library_location_notice
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.activity_workspace import InterruptedSummary, UndoState
 from beatneat.ui.charts import format_bytes
@@ -94,7 +96,11 @@ COMPANION_MIN_WIDTH = 430
 # characters beside the title; narrower, the controls go under the title.
 STATUS_MIN_CHARACTERS = 28
 # What an empty chip of Recent activity is out of ("No writes among the latest changes.").
-_CHIP_WORDS = (("writes", "writes"), ("removals", "removals"), ("undone", "undone changes"))
+_CHIP_WORDS = {
+    "writes": msg.HOME_NO_WRITES,
+    "removals": msg.HOME_NO_REMOVALS,
+    "undone": msg.HOME_NO_UNDO,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,45 +129,65 @@ def next_step_for(counts: PipelineCounts) -> NextStep:
 
     action, _ribbon_label, context = next_pipeline_action(counts)
     if action == "add_folder":
-        return NextStep(action, "Add your music folder", context, "Add folder")
-    if action == "scan" and counts.indexed == 0:
-        return NextStep(action, "Scan your library", context, "Scan")
-    if action == "filter_not_fingerprinted":
         return NextStep(
             action,
-            f"Fingerprint {plural(counts.not_fingerprinted, 'track')}",
-            context,
-            "Show tracks to fingerprint",
+            msg.HOME_ADD_MUSIC(),
+            msg.HOME_CHOOSE_SCOPE() if viewing_draft() else context,
+            msg.HOME_ADD(),
+        )
+    if action == "scan" and counts.indexed == 0:
+        return NextStep(
+            action,
+            msg.HOME_SCAN_LIBRARY(),
+            msg.HOME_INVENTORY() if viewing_draft() else context,
+            msg.HOME_SCAN(),
+        )
+    if action == "filter_not_fingerprinted":
+        count = counts.not_fingerprinted
+        return NextStep(
+            action,
+            msg.HOME_FINGERPRINT(n=count),
+            msg.HOME_NEED_FINGERPRINT(n=count) if viewing_draft() else context,
+            msg.HOME_SHOW_FINGERPRINT(),
         )
     if action == "filter_ready_to_identify":
+        count = counts.ready_to_identify
         return NextStep(
             action,
-            f"Identify {plural(counts.ready_to_identify, 'track')}",
-            context,
-            "Show tracks to identify",
+            msg.HOME_IDENTIFY(n=count),
+            msg.HOME_NEED_IDENTIFY(n=count) if viewing_draft() else context,
+            msg.HOME_SHOW_IDENTIFY(),
         )
     if action == "open_review" and counts.awaiting_review:
+        count = counts.awaiting_review
         return NextStep(
             action,
-            f"Review {plural(counts.awaiting_review, 'proposal')}",
-            context,
-            "Start review",
+            msg.HOME_REVIEW(n=count),
+            msg.HOME_AWAITING_REVIEW(n=count) if viewing_draft() else context,
+            msg.HOME_START_REVIEW(),
         )
     if action == "open_review":
+        count = counts.approved
         return NextStep(
             action,
-            f"Apply {plural(counts.approved, 'approved change')}",
-            context,
-            "Open approvals",
+            msg.HOME_APPLY(n=count),
+            msg.HOME_APPROVAL_NOTE(n=count) if viewing_draft() else context,
+            msg.HOME_OPEN_APPROVALS(),
         )
     if action == "open_applied":
+        count = counts.applied
         return NextStep(
             action,
-            f"{plural(counts.applied, 'file')} written",
-            context,
-            "View applied files",
+            msg.HOME_WRITTEN(n=count),
+            msg.HOME_APPLIED_NOTE(n=count) if viewing_draft() else context,
+            msg.HOME_VIEW_APPLIED(),
         )
-    return NextStep(action, "Your library is up to date", context, "Scan for changes")
+    return NextStep(
+        action,
+        msg.HOME_CURRENT(),
+        msg.HOME_NOTHING_PENDING() if viewing_draft() else context,
+        msg.HOME_SCAN_CHANGES(),
+    )
 
 
 # The next step button's icon (ui/action_icons.py) for each pipeline action.
@@ -185,18 +211,18 @@ def status_line(status: LibraryStatusCounts | None, now: datetime | None = None)
     """Tracks, albums, artists and the last scan, in local time."""
 
     if status is None:
-        return "Reading your library…"
+        return msg.HOME_READING_LIBRARY()
     if status.tracks == 0:
-        return "No tracks yet · add a music folder to begin"
+        return msg.HOME_NO_TRACKS()
     parts = [
-        plural(status.tracks, "track"),
-        plural(status.albums, "album"),
-        plural(status.artists, "artist"),
+        msg.HOME_TRACK_COUNT(n=status.tracks),
+        msg.HOME_ALBUM_COUNT(n=status.albums),
+        msg.HOME_ARTIST_COUNT(n=status.artists),
     ]
     if status.last_scan_at is None:
-        parts.append("not scanned yet")
+        parts.append(msg.HOME_NO_SCAN())
     else:
-        parts.append(f"last scan {format_when(status.last_scan_at, now)}")
+        parts.append(msg.HOME_LAST_SCAN(when=format_when(status.last_scan_at, now)))
     return " · ".join(parts)
 
 
@@ -209,13 +235,13 @@ def change_detail(change: RecentChange, now: datetime | None = None) -> str:
     parts.append(_when_span(change.first_at, change.last_at, now))
     if change.category == "tags" and not change.is_undo:
         if change.count == 1:
-            parts.append("tags and folder" if change.moved else "tags")
+            parts.append(msg.HOME_TAGS_FOLDER() if change.moved else msg.HOME_TAGS())
         elif change.moved:
-            parts.append(f"{change.moved:,} moved")
+            parts.append(msg.HOME_MOVED(n=change.moved))
     elif change.category == "batch":
-        parts.append("batch undone" if change.is_undo else "one reviewed batch")
+        parts.append(msg.HOME_BATCH_UNDO() if change.is_undo else msg.HOME_BATCH())
     elif change.is_undo:
-        parts.append("undone")
+        parts.append(msg.HOME_UNDONE())
     return " · ".join(parts)
 
 
@@ -224,18 +250,15 @@ def format_when(value: datetime, now: datetime | None = None, *, capital: bool =
 
     local = (value if value.tzinfo is not None else value.replace(tzinfo=UTC)).astimezone()
     current = (now or datetime.now(UTC)).astimezone()
-    locale = QLocale.system()
-    time_text = locale.toString(
-        QTime(local.hour, local.minute, local.second), QLocale.FormatType.ShortFormat
-    )
+    time_text = display_time(local)
     if local.date() == current.date():
-        day = "today"
+        day = msg.HOME_TODAY()
     elif local.date() == current.date() - timedelta(days=1):
-        day = "yesterday"
+        day = msg.HOME_YESTERDAY()
+    elif viewing_draft():
+        day = msg.HOME_DATE(date=local.date())
     else:
-        day = locale.toString(
-            QDate(local.year, local.month, local.day), QLocale.FormatType.ShortFormat
-        )
+        day = display_date(local.date())
     text = f"{day} {time_text}"
     return text[:1].upper() + text[1:] if capital else text
 
@@ -246,13 +269,9 @@ def _when_span(first: datetime, last: datetime, now: datetime | None) -> str:
         return newest
     oldest = format_when(first, now, capital=True)
     if first.astimezone().date() == last.astimezone().date():
-        last_local = last.astimezone()
-        until = QLocale.system().toString(
-            QTime(last_local.hour, last_local.minute, last_local.second),
-            QLocale.FormatType.ShortFormat,
-        )
-        return f"{oldest} to {until}"
-    return f"{oldest} to {format_when(last, now)}"
+        until = display_time(last.astimezone())
+        return msg.HOME_SPAN(start=oldest, end=until)
+    return msg.HOME_SPAN(start=oldest, end=format_when(last, now))
 
 
 class HomeWorkspace(QWidget):
@@ -310,7 +329,7 @@ class HomeWorkspace(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("homeWorkspace")
-        self.setAccessibleName("Home workspace")
+        self.setAccessibleName(msg.HOME_WORKSPACE())
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
@@ -342,14 +361,14 @@ class HomeWorkspace(QWidget):
         title_band = QHBoxLayout()
         title_band.setSpacing(12)
         self._title_band = title_band
-        self._title = QLabel("Home")
+        self._title = QLabel(msg.HOME_TITLE())
         self._title.setObjectName("homeTitle")
-        self._title.setAccessibleName("Home")
+        self._title.setAccessibleName(msg.HOME_TITLE())
         title_band.addWidget(self._title, 0, Qt.AlignmentFlag.AlignBaseline)
         self.status_label = QLabel(status_line(None))
         self.status_label.setObjectName("homeStatusLine")
         self.status_label.setWordWrap(True)
-        self.status_label.setAccessibleName("Library status")
+        self.status_label.setAccessibleName(msg.HOME_STATUS())
         title_band.addWidget(self.status_label, 1, Qt.AlignmentFlag.AlignBaseline)
         self._header.addLayout(title_band, 1)
         self.header_controls = QWidget(content)
@@ -362,29 +381,27 @@ class HomeWorkspace(QWidget):
         self.updated_label = QLabel("")
         self.updated_label.setObjectName("homeUpdatedNote")
         controls.addWidget(self.updated_label)
-        refresh = QPushButton("Refresh")
+        refresh = QPushButton(msg.HOME_REFRESH())
         refresh.setObjectName("homeRefreshButton")
         refresh.setProperty("kind", "quiet")
-        refresh.setAccessibleName("Refresh Home")
-        refresh.setToolTip("Read the latest library and system information.")
+        refresh.setAccessibleName(msg.HOME_REFRESH_NAME())
+        refresh.setToolTip(msg.HOME_REFRESH_TIP())
         refresh.clicked.connect(self.refresh_requested)
         controls.addWidget(refresh)
         # 0.8.59: the guided tour again from Home (Help keeps its own link).
-        self.tour_button = QPushButton("Take the tour")
+        self.tour_button = QPushButton(msg.HOME_TOUR())
         self.tour_button.setObjectName("homeTourButton")
         self.tour_button.setProperty("kind", "quiet")
         self.tour_button.setProperty("actionIcon", NO_ACTION_ICON)
-        self.tour_button.setAccessibleName("Take the guided tour")
-        self.tour_button.setToolTip(
-            "A short guided tour of the main controls; it can resume where you stopped."
-        )
+        self.tour_button.setAccessibleName(msg.HOME_TOUR_NAME())
+        self.tour_button.setToolTip(msg.HOME_TOUR_TIP())
         self.tour_button.clicked.connect(self.tour_requested)
         controls.addWidget(self.tour_button)
         self._header.addWidget(self.header_controls, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(self._header)
         self._location = QLabel(library_location_notice())
         self._location.setObjectName("homeLibraryLocationNotice")
-        self._location.setAccessibleName("Library location")
+        self._location.setAccessibleName(msg.HOME_LOCATION())
         self._location.setTextFormat(Qt.TextFormat.PlainText)
         self._location.setWordWrap(True)
         self._location.setVisible(bool(self._location.text()))
@@ -405,7 +422,7 @@ class HomeWorkspace(QWidget):
         # current writer's progress or put the line back after recovery has finished.
         self.recovery_line = QLabel(content)
         self.recovery_line.setObjectName("homeRecoveryProgress")
-        self.recovery_line.setAccessibleName("Checking interrupted changes")
+        self.recovery_line.setAccessibleName(msg.HOME_CHECKING())
         self.recovery_line.setTextFormat(Qt.TextFormat.PlainText)
         self.recovery_line.setWordWrap(True)
         self.recovery_line.hide()
@@ -487,18 +504,18 @@ class HomeWorkspace(QWidget):
 
     def _build_trend_switch(self) -> QWidget:
         switch = QWidget(self)
-        switch.setAccessibleName("Home trend period")
+        switch.setAccessibleName(msg.HOME_PERIOD())
         layout = QHBoxLayout(switch)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self._trend_period = QButtonGroup(switch)
         for days, segment in ((HOME_TREND_DAYS, "first"), (30, "last")):
-            button = QPushButton(f"Last {days} days", switch)
+            button = QPushButton(msg.HOME_LAST_DAYS(days=days), switch)
             button.setObjectName(f"homeTrend{days}Button")
             button.setProperty("segment", True)
             button.setProperty("segmentPosition", segment)
             button.setProperty("actionIcon", NO_ACTION_ICON)
-            button.setToolTip(f"Compare library figures over the last {days} days.")
+            button.setToolTip(msg.HOME_COMPARE(days=days))
             button.setCheckable(True)
             button.setChecked(days == HOME_TREND_DAYS)
             keep_room_for_checked_words(button, 28)  # bold when checked (padding 14 px a side)
@@ -930,13 +947,13 @@ class HomeWorkspace(QWidget):
     def _build_next_step_card(self) -> QFrame:
         card = QFrame()
         card.setObjectName("homeNextStepCard")
-        card.setAccessibleName("Next step")
+        card.setAccessibleName(msg.HOME_STEP())
         layout = QHBoxLayout(card)
         layout.setContentsMargins(20, 16, 20, 16)
         layout.setSpacing(16)
         words = QVBoxLayout()
         words.setSpacing(4)
-        caption = QLabel("NEXT STEP")
+        caption = QLabel(msg.HOME_STEP().upper())
         caption.setObjectName("homeNextStepCaption")
         words.addWidget(caption)
         self.next_step_title = QLabel()
@@ -981,7 +998,7 @@ class HomeWorkspace(QWidget):
         icon_key = next_step_icon(step)
         self.next_step_button.setProperty("actionIcon", icon_key)
         set_action_icon(self.next_step_button, icon_key)
-        self.next_step_button.setAccessibleName(f"Next step: {step.button}")
+        self.next_step_button.setAccessibleName(msg.HOME_STEP_NAME(button=step.button))
         self.next_step_button.setToolTip(step.detail)
         if self._pipeline_counts is not None:
             self._running_panel.set_next_step(step)
@@ -995,24 +1012,22 @@ class HomeWorkspace(QWidget):
         panel = QFrame()
         self._changes_panel = panel
         panel.setObjectName("homeRecentChanges")
-        panel.setAccessibleName("Recent activity")
+        panel.setAccessibleName(msg.HOME_RECENT())
         panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(20, 16, 20, 14)
         layout.setSpacing(6)
         header = QHBoxLayout()
-        heading = QLabel("Recent activity")
+        heading = QLabel(msg.HOME_RECENT())
         heading.setObjectName("homePanelHeading")
         header.addWidget(heading)
         header.addStretch(1)
-        self.all_history_button = QPushButton("All activity")
+        self.all_history_button = QPushButton(msg.HOME_ALL_ACTIVITY())
         self.all_history_button.setObjectName("homeAllHistoryButton")
         self.all_history_button.setProperty("kind", "quiet")
         set_action_icon(self.all_history_button, "history", size=16)
-        self.all_history_button.setAccessibleName("Open Activity")
-        self.all_history_button.setToolTip(
-            "Open Activity: one row per thing you did, with Undo and the full journal."
-        )
+        self.all_history_button.setAccessibleName(msg.HOME_OPEN_ACTIVITY())
+        self.all_history_button.setToolTip(msg.HOME_ACTIVITY_TIP())
         self.all_history_button.clicked.connect(self.history_requested)
         header.addWidget(self.all_history_button)
         layout.addLayout(header)
@@ -1043,12 +1058,12 @@ class HomeWorkspace(QWidget):
             "history", name="homeChangesEmptyMark", side=36, share=0.5, parent=panel
         )
         empty.addWidget(self._changes_empty_mark, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.changes_empty = QLabel("Reading recent activity…")
+        self.changes_empty = QLabel(msg.HOME_READING_ACTIVITY())
         self.changes_empty.setObjectName("homeChangesEmpty")
         self.changes_empty.setWordWrap(True)
         self.changes_empty.setAlignment(Qt.AlignmentFlag.AlignHCenter)
         empty.addWidget(self.changes_empty)
-        self._changes_empty_detail = QLabel("Changes you apply appear here, each with Undo.")
+        self._changes_empty_detail = QLabel(msg.HOME_EMPTY_DETAIL())
         self._changes_empty_detail.setObjectName("homeChangesEmptyDetail")
         self._changes_empty_detail.setWordWrap(True)
         self._changes_empty_detail.setAlignment(Qt.AlignmentFlag.AlignHCenter)
@@ -1084,13 +1099,13 @@ class HomeWorkspace(QWidget):
             self._figures.set_tracks(overview.status.tracks, overview.intake_count)
         if overview.intake_count != self._decision_queues.get("intake"):
             self._set_decision_queue("intake", overview.intake_count)
-        self.updated_label.setText(f"Updated {freshness(overview.read_at).lower()}")
+        self.updated_label.setText(msg.HOME_UPDATED(when=freshness(overview.read_at).lower()))
         self.updated_label.setToolTip(format_when(overview.read_at))
         status = status_line(overview.status)
         if overview.intake_count:
-            status += f" · {overview.intake_count:,} in intake inbox"
+            status += " · " + msg.HOME_INBOX(count=overview.intake_count)
         if overview.status is not None and overview.status.size_bytes:
-            status += f" · {format_bytes(overview.status.size_bytes)} on disk"
+            status += " · " + msg.HOME_DISK(amount=format_bytes(overview.status.size_bytes))
         self.status_label.setText(status)
         self.status_label.setToolTip("")
 
@@ -1256,17 +1271,16 @@ class HomeWorkspace(QWidget):
             style.unpolish(self.changes_empty)
             style.polish(self.changes_empty)
         if reading:
-            self.changes_empty.setText("Reading recent activity…")
+            self.changes_empty.setText(msg.HOME_READING_ACTIVITY())
         elif self._activity_read_failed:
-            self.changes_empty.setText("Could not read recent activity.")
-            self._changes_empty_detail.setText("Refresh Home to try again.")
+            self.changes_empty.setText(msg.HOME_ACTIVITY_ERROR())
+            self._changes_empty_detail.setText(msg.HOME_RETRY())
         elif not entries:
-            self.changes_empty.setText("Nothing changed yet.")
-            self._changes_empty_detail.setText("Changes you apply appear here, each with Undo.")
+            self.changes_empty.setText(msg.HOME_NO_CHANGES())
+            self._changes_empty_detail.setText(msg.HOME_EMPTY_DETAIL())
         else:
-            label = next((label for key, label in _CHIP_WORDS if key == chip), "changes")
-            self.changes_empty.setText(f"No {label} among the latest changes.")
-            self._changes_empty_detail.setText("All activity lists every change.")
+            self.changes_empty.setText(_CHIP_WORDS.get(chip, msg.HOME_NO_RECENT)())
+            self._changes_empty_detail.setText(msg.HOME_ACTIVITY_DETAIL())
         panel = self._changes_panel
         layout = cast(QVBoxLayout, panel.layout())
         margins = layout.contentsMargins()
@@ -1520,9 +1534,7 @@ class HomeWorkspace(QWidget):
         for key, job in self._local_jobs.items():
             view = local_view(job, operation=self._local_operations.get(key, ""))
             if key.startswith("continued_"):
-                view = replace(
-                    view, continue_opens=False, continue_tip="Go on from where it stopped."
-                )
+                view = replace(view, continue_opens=False, continue_tip=msg.HOME_CONTINUE_TIP())
             views.append(view)
         views.extend(
             other_view(job.key, job.label, job.detail, job.done, job.total) for job in self._jobs
@@ -1607,14 +1619,14 @@ class HomeWorkspace(QWidget):
     def _quality_loading() -> QFrame:
         panel = QFrame()
         panel.setObjectName("homeHealthPanel")
-        panel.setAccessibleName("Library quality")
+        panel.setAccessibleName(msg.HOME_QUALITY())
         panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(20, 16, 20, 16)
-        title = QLabel("Library quality")
+        title = QLabel(msg.HOME_QUALITY())
         title.setObjectName("homePanelHeading")
         layout.addWidget(title)
-        note = QLabel("Reading library quality…")
+        note = QLabel(msg.HOME_READING_QUALITY())
         note.setObjectName("homeHealthNote")
         layout.addWidget(note)
         return panel

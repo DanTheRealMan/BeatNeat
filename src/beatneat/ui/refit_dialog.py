@@ -34,8 +34,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.messages import display_date, display_number, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.accuracy_report_panel import interval_text, percent
-from beatneat.ui.action_availability import set_action_blocker, waits_for
+from beatneat.ui.action_availability import set_action_blocker
+from beatneat.ui.activity_jobs import job_progress
 from beatneat.ui.charts import prepare_table
 from beatneat.ui.operation_run_job import OperationCall, OperationRunJob
 from beatneat.ui.table_widgets import fit_table_contents, remember_table_layout
@@ -43,12 +46,48 @@ from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, con
 
 EXECUTE: Final = "library.evidence_confidence.refit.execute"
 UNDO: Final = "library.evidence_confidence.refit.undo"
-FIELD_NAMES: Final[dict[str, str]] = {
-    "song": "Song (title and artist)",
-    "album": "Album",
-    "date": "Date (the whole proposal)",
+_FIELDS: Final = {
+    "song": words.REFIT_SONG,
+    "album": words.ANALYTICS_LABEL_ALBUM,
+    "date": words.REFIT_DATE,
 }
-EYEBROW: Final = "Changes the confidence model"
+FIELD_NAMES: Final = {key: label.text for key, label in _FIELDS.items()}
+EYEBROW: Final = words.REFIT_EYEBROW.text
+_COLUMNS: Final = (words.ACCURACY_FIELD, words.REFIT_MEASURE, words.REFIT_NOW, words.REFIT_AFTER)
+_NOTICES: Final = {
+    notice.text: notice
+    for notice in (words.REFIT_READING, words.REFIT_CHECKPOINT, words.REFIT_CHANGED)
+}
+
+
+def _job_line(job: OperationRunJob) -> str:
+    """Localize known refit progress without altering the job or its recorded message."""
+    if not viewing_draft() or job.error:
+        return job.line()
+    unit = {"fits": words.REFIT_FITS, "candidates": words.REFIT_CANDIDATES}.get(job.job.unit)
+    if unit is None:
+        return job.line()
+    line = (
+        job_progress(job.job.progress, unit(), job.job.shown_state(), None)
+        or words.REFIT_STARTING()
+    )
+    progress = job.run.get("progress") or {}
+    detail = progress.get("message")
+    if not detail:
+        return line
+    done, total = progress.get("done"), progress.get("total")
+    notice = _NOTICES.get(str(detail))
+    display = notice() if notice is not None else detail
+    if type(total) is int and total >= 0:
+        if detail == f"Working out the evidence confidence of {total:,} candidates":
+            display = words.REFIT_BEGIN_REFRESH(total=total)
+        elif type(done) is int and 0 <= done <= total:
+            if detail == f"Worked out {done:,} of {total:,} candidates":
+                display = words.REFIT_REFRESH_PROGRESS(done=done, total=total)
+            # The preview's first step reads decisions. The rest are model fits.
+            elif done and detail == f"Fitted {done - 1:,} of {total - 1:,} models":
+                display = words.REFIT_FITTED_PROGRESS(done=done - 1, total=total - 1)
+    return f"{display} · {line}"
 
 
 def _date(value: object) -> str:
@@ -56,28 +95,27 @@ def _date(value: object) -> str:
         moment = datetime.fromisoformat(str(value)).astimezone()
     except (TypeError, ValueError):
         return ""
+    if viewing_draft():
+        return display_date(moment.date())
     return f"{moment.day} {moment:%b %Y}"
 
 
-def model_text(facts: object, fallback: str = "the model") -> str:
+def model_text(facts: object, fallback: str | None = None) -> str:
     """A model in plain words, from a result's ``model_facts``: "the model fitted on 3 Dec 2026
     from 2,500 decisions", or "the model that came with BeatNeat". ``fallback`` when the
     result has no facts (an older server); never the model's internal name."""
 
+    default = words.REFIT_MODEL() if fallback is None else fallback
     data = facts if isinstance(facts, Mapping) else {}
-    if not data:
-        return fallback
     decisions = int(data.get("decisions") or 0)
-    counted = f"{decisions:,} decision{'' if decisions == 1 else 's'}"
     if data.get("shipped"):
-        shipped = "the model that came with BeatNeat"
-        return f"{shipped}, fitted from {counted}" if decisions else shipped
+        return words.REFIT_SHIPPED_COUNT(n=decisions) if decisions else words.REFIT_SHIPPED()
     when = _date(data.get("fitted_at"))
     if when and decisions:
-        return f"the model fitted on {when} from {counted}"
+        return words.REFIT_FITTED(when=when, n=decisions)
     if when:
-        return f"the model fitted on {when}"
-    return f"the model fitted from {counted}" if decisions else fallback
+        return words.REFIT_FITTED_DATE(when=when)
+    return words.REFIT_FITTED_COUNT(n=decisions) if decisions else default
 
 
 def _sentence(text: str) -> str:
@@ -93,24 +131,23 @@ def comparison_rows(preview: Mapping[str, Any]) -> list[tuple[str, str, str, str
 
     before, after = preview.get("before") or {}, preview.get("after") or {}
     rows: list[tuple[str, str, str, str]] = []
-    for name, label in FIELD_NAMES.items():
+    for name, field in _FIELDS.items():
+        label = field()
         old, new = before.get(name) or {}, after.get(name) or {}
         rows.append(
             (
                 label,
-                "Confident proposals right",
+                words.REFIT_PRECISION(),
                 f"{percent(_confident(old).get('precision'))} ({interval_text(_confident(old))})",
                 f"{percent(_confident(new).get('precision'))} ({interval_text(_confident(new))})",
             )
         )
-        rows.append((label, "Called confident", _called(old), _called(new)))
-        rows.append(
-            (label, "Ranks right above wrong", _number(old.get("auc")), _number(new.get("auc")))
-        )
+        rows.append((label, words.REFIT_CONFIDENT(), _called(old), _called(new)))
+        rows.append((label, words.REFIT_RANK(), _number(old.get("auc")), _number(new.get("auc"))))
         rows.append(
             (
                 label,
-                "Calibration error",
+                words.REFIT_CALIBRATION(),
                 _number(old.get("calibration_error")),
                 _number(new.get("calibration_error")),
             )
@@ -120,11 +157,15 @@ def comparison_rows(preview: Mapping[str, Any]) -> list[tuple[str, str, str, str
 
 def _called(measure: Mapping[str, Any]) -> str:
     confident = _confident(measure)
-    return f"{int(confident.get('count') or 0):,} · {percent(confident.get('share'))}"
+    count = display_number(int(confident.get("count") or 0))
+    return f"{count} · {percent(confident.get('share'))}"
 
 
 def _number(value: object) -> str:
-    return "No value" if value is None else f"{float(str(value)):.3f}"
+    if value is None:
+        return words.ANALYTICS_CHART_NO_VALUE()
+    number = float(str(value))
+    return display_number(number, decimals=3) if viewing_draft() else f"{number:.3f}"
 
 
 def apply_spec(preview: Mapping[str, Any]) -> WriteConfirmationSpec:
@@ -133,29 +174,25 @@ def apply_spec(preview: Mapping[str, Any]) -> WriteConfirmationSpec:
     before, after = preview.get("before") or {}, preview.get("after") or {}
     rows = tuple(
         ChangeRow(
-            FIELD_NAMES[name],
-            "Confident proposals right",
+            field(),
+            words.REFIT_PRECISION(),
             percent(_confident(before.get(name) or {}).get("precision")),
             percent(_confident(after.get(name) or {}).get("precision")),
         )
-        for name in FIELD_NAMES
+        for name, field in _FIELDS.items()
     )
     return WriteConfirmationSpec(
-        title="Apply the refit",
-        summary=(
-            f"Use the model fitted on {int(preview.get('examples') or 0):,} of your decided "
-            "proposals for the evidence confidence of new proposals, and work the stored "
-            "confidence out again."
-        ),
+        title=words.REFIT_APPLY_TITLE(),
+        summary=words.REFIT_APPLY_SUMMARY(n=int(preview.get("examples") or 0)),
         rows=rows,
         steps=(
-            "Make the new model the one research uses.",
-            "Work out the stored confidence of the current proposals again.",
+            words.REFIT_APPLY_STEP(),
+            words.REFIT_RECALCULATE(),
         ),
-        confirm_label="Apply refit",
-        unchanged=("music files", "tags", "your decisions"),
-        reversibility="Undo refit brings the previous model back.",
-        eyebrow=EYEBROW,
+        confirm_label=words.REFIT_APPLY(),
+        unchanged=(words.REFIT_MUSIC(), words.REFIT_TAGS(), words.REFIT_DECISIONS()),
+        reversibility=words.REFIT_REVERSIBLE(),
+        eyebrow=words.REFIT_EYEBROW(),
         kind="change",
     )
 
@@ -165,19 +202,17 @@ def undo_spec(model: str) -> WriteConfirmationSpec:
     (:func:`model_text`)."""
 
     return WriteConfirmationSpec(
-        title="Undo the refit",
-        summary=(
-            "Use the model from before the refit again and work the stored confidence out with it."
-        ),
+        title=words.ACCURACY_UNDO_ACCESS(),
+        summary=words.REFIT_UNDO_SUMMARY(),
         rows=(),
         steps=(
-            "Make the previous model the one research uses.",
-            "Work out the stored confidence of the current proposals again.",
+            words.REFIT_UNDO_STEP(),
+            words.REFIT_RECALCULATE(),
         ),
-        confirm_label="Undo refit",
-        unchanged=("music files", "tags", "your decisions"),
-        reversibility="You can preview and apply a new refit at any time.",
-        eyebrow=EYEBROW,
+        confirm_label=words.REFIT_UNDO(),
+        unchanged=(words.REFIT_MUSIC(), words.REFIT_TAGS(), words.REFIT_DECISIONS()),
+        reversibility=words.REFIT_UNDO_REVERSIBLE(),
+        eyebrow=words.REFIT_EYEBROW(),
         kind="change",
         scope=_sentence(model) if model else "",
     )
@@ -198,7 +233,7 @@ class RefitDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("refitDialog")
-        self.setWindowTitle("Refit the confidence model")
+        self.setWindowTitle(words.REFIT_TITLE())
         self.setMinimumWidth(620)
         self._preview_job = preview_job
         self._refresh_job = refresh_job
@@ -213,14 +248,11 @@ class RefitDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 16)
         layout.setSpacing(10)
-        title = QLabel("Refit the confidence model on your decisions")
+        title = QLabel(words.REFIT_HEADING())
         title.setObjectName("chartCardTitle")
+        title.setWordWrap(viewing_draft())
         layout.addWidget(title)
-        self.intro = QLabel(
-            "The preview fits a new model on every proposal you decided and compares it with "
-            "the current one, each proposal scored by a model fitted without it. Nothing "
-            "changes until you apply it."
-        )
+        self.intro = QLabel(words.REFIT_INTRO())
         self.intro.setObjectName("chartCardSubtitle")
         self.intro.setWordWrap(True)
         layout.addWidget(self.intro)
@@ -233,14 +265,14 @@ class RefitDialog(QDialog):
         controls = QHBoxLayout()
         self._job_buttons: list[tuple[QPushButton, str]] = []
         # 0.8.61: Pause, Continue and Cancel (it asks first); no Stop.
-        for text, control, callback in (
-            ("Pause", "pause", preview_job.pause),
-            ("Continue", "resume", preview_job.resume),
-            ("Cancel…", "cancel", self._cancel_preview),
+        for text, spoken, control, callback in (
+            (words.ACCURACY_PAUSE, words.REFIT_PAUSE_NAME, "pause", preview_job.pause),
+            (words.ACCURACY_RESUME, words.REFIT_CONTINUE_NAME, "resume", preview_job.resume),
+            (words.ACCURACY_CANCEL, words.REFIT_CANCEL_NAME, "cancel", self._cancel_preview),
         ):
-            button = QPushButton(text)
+            button = QPushButton(text())
             button.setProperty("actionIcon", "none")
-            button.setAccessibleName(f"{text.rstrip('…')} the refit preview")
+            button.setAccessibleName(spoken())
             button.clicked.connect(callback)
             button.hide()
             controls.addWidget(button)
@@ -250,13 +282,18 @@ class RefitDialog(QDialog):
 
         self.table = QTableWidget(0, 4)
         self.table.setObjectName("chartTable")
-        self.table.setAccessibleName("The model before and after the refit")
-        self.table.setHorizontalHeaderLabels(["Field", "Measure", "Now", "After the refit"])
+        self.table.setAccessibleName(words.REFIT_COMPARISON())
+        self.table.setHorizontalHeaderLabels([heading() for heading in _COLUMNS])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
         prepare_table(self.table)
         factory = getattr(parent.window(), "_session_factory", None) if parent else None
-        remember_table_layout(self.table, factory, "confidence-refit-results")
+        remember_table_layout(
+            self.table,
+            factory,
+            "confidence-refit-results",
+            column_ids=tuple(heading.text for heading in _COLUMNS),
+        )
         self.table.hide()
         layout.addWidget(self.table, 1)
         self.verdict = QLabel("")
@@ -265,26 +302,26 @@ class RefitDialog(QDialog):
         layout.addWidget(self.verdict)
 
         buttons = QHBoxLayout()
-        self.preview_button = QPushButton("Preview refit")
+        self.preview_button = QPushButton(words.REFIT_PREVIEW())
         self.preview_button.setObjectName("refitPreviewButton")
         self.preview_button.setProperty("actionIcon", "none")
         self.preview_button.clicked.connect(self.start_preview)
         buttons.addWidget(self.preview_button)
         buttons.addStretch(1)
-        self.undo_button = QPushButton("Undo refit…")
+        self.undo_button = QPushButton(words.ACCURACY_UNDO())
         self.undo_button.setObjectName("refitUndoButton")
         self.undo_button.setProperty("actionIcon", "none")
         self.undo_button.clicked.connect(self.undo)
         self.undo_button.hide()
         buttons.addWidget(self.undo_button)
-        self.apply_button = QPushButton("Apply refit…")
+        self.apply_button = QPushButton(words.REFIT_APPLY_BUTTON())
         self.apply_button.setObjectName("refitApplyButton")
         self.apply_button.setProperty("kind", "primary")
         self.apply_button.setProperty("actionIcon", "none")
         self.apply_button.clicked.connect(self.apply)
         self.apply_button.setEnabled(False)
         buttons.addWidget(self.apply_button)
-        close = QPushButton("Close")
+        close = QPushButton(words.CLOSE())
         close.setProperty("actionIcon", "none")
         close.clicked.connect(self.close)
         buttons.addWidget(close)
@@ -302,9 +339,9 @@ class RefitDialog(QDialog):
 
     def _preview_blocker(self) -> str:
         if self._preview_job.active:
-            return waits_for("the confidence refit preview")
+            return words.REFIT_PREVIEW_WAIT()
         if self._call.busy:
-            return waits_for("the confidence refit job")
+            return words.REFIT_JOB_WAIT()
         return ""
 
     def start_preview(self) -> None:
@@ -331,7 +368,7 @@ class RefitDialog(QDialog):
         job = self._preview_job
         busy = job.active or job.can_continue
         if busy or job.error:
-            self.status.setText(job.line())
+            self.status.setText(_job_line(job))
         controls = job.run.get("controls") or {}
         for button, control in self._job_buttons:
             button.setVisible(busy and bool(controls.get(control)))
@@ -345,10 +382,7 @@ class RefitDialog(QDialog):
         if document.get("status") != "completed" or not isinstance(result, Mapping):
             return
         if not result.get("stored"):
-            self.status.setText(
-                "The preview paused before it finished. Continue goes on after the last "
-                "finished fit."
-            )
+            self.status.setText(words.REFIT_PAUSED())
             return
         self.show_preview(result)
 
@@ -367,17 +401,15 @@ class RefitDialog(QDialog):
         fit_table_contents(self.table)
         self.table.show()
         examples = int(preview.get("examples") or 0)
-        now = model_text(preview.get("current_model_facts"), "the current model")
-        after = model_text(preview.get("model_facts"), "the new model")
+        now = model_text(preview.get("current_model_facts"), words.REFIT_CURRENT_MODEL())
+        after = model_text(preview.get("model_facts"), words.REFIT_NEXT_MODEL())
         self.status.setText(
-            f"Fitted on {examples:,} decided proposals in {int(preview.get('folds') or 0)} folds. "
-            f"Now: {now}. After: {after}."
+            words.REFIT_SUMMARY(
+                n=examples, folds=str(int(preview.get("folds") or 0)), current=now, after=after
+            )
         )
         self.verdict.setText(
-            "The new model is right more often where it is confident."
-            if preview.get("improves")
-            else "The new model is not better where it is confident: keeping the current one "
-            "is safer."
+            words.REFIT_BETTER() if preview.get("improves") else words.REFIT_SAFER()
         )
         self._update_buttons()
 
@@ -386,15 +418,15 @@ class RefitDialog(QDialog):
     def apply(self) -> None:
         preview = self.preview
         if self._call.busy:
-            self.status.setText(waits_for("the confidence refit job"))
+            self.status.setText(words.REFIT_JOB_WAIT())
             return
         if preview is None:
-            self.status.setText("Preview the confidence refit before applying it.")
+            self.status.setText(words.REFIT_PREVIEW_FIRST())
             return
         if not self._confirm(self, apply_spec(preview)):
             return
         self._call.call(EXECUTE, {"confirmation_id": str(preview["confirmation_id"])})
-        self.status.setText("Applying the refit…")
+        self.status.setText(words.REFIT_APPLYING())
 
     def offer_undo(self, operation_id: str, model: str) -> None:
         """Show Undo for an applied refit (opened from Analytics' Undo refit…); ``model`` is
@@ -402,24 +434,21 @@ class RefitDialog(QDialog):
 
         self._undo_operation = operation_id
         self._undo_model = model
-        self.intro.setText(
-            "The confidence model was refitted on your decisions. Undo brings the model from "
-            "before back; nothing else changes."
-        )
+        self.intro.setText(words.REFIT_UNDO_INTRO())
         self._update_buttons()
 
     def undo(self) -> None:
         operation = self._undo_operation
         if self._call.busy:
-            self.status.setText(waits_for("the confidence refit job"))
+            self.status.setText(words.REFIT_JOB_WAIT())
             return
         if operation is None:
-            self.status.setText("There is no confidence refit to undo.")
+            self.status.setText(words.REFIT_NOTHING_TO_UNDO())
             return
         if not self._confirm(self, undo_spec(self._undo_model)):
             return
         self._call.call(UNDO, {"operation_id": operation})
-        self.status.setText("Undoing the refit…")
+        self.status.setText(words.REFIT_UNDOING())
 
     @Slot(str, object)
     def _call_done(self, phase: str, result: object) -> None:
@@ -430,18 +459,12 @@ class RefitDialog(QDialog):
             self.preview = None
             self._undo_operation = str(document.get("operation_id") or "") or None
             self._undo_model = model_text(document.get("model_facts"), "")
-            used = model_text(document.get("model_facts"), "the new model")
-            self.status.setText(
-                f"Applied: research now uses {used}. Working out the stored "
-                f"confidence of {selected:,} candidates again."
-            )
+            used = model_text(document.get("model_facts"), words.REFIT_NEXT_MODEL())
+            self.status.setText(words.REFIT_APPLIED(model=used, n=selected))
         else:
             self._undo_operation = None
-            used = model_text(document.get("model_facts"), "the previous model")
-            self.status.setText(
-                f"Undone: research uses {used} again. Working out the stored "
-                f"confidence of {selected:,} candidates again."
-            )
+            used = model_text(document.get("model_facts"), words.REFIT_PREVIOUS_MODEL())
+            self.status.setText(words.REFIT_UNDONE(model=used, n=selected))
         if selected and not self._refresh_job.active:
             self._refresh_job.start({})
         self._changed()
@@ -449,16 +472,16 @@ class RefitDialog(QDialog):
 
     @Slot(str, str)
     def _call_failed(self, _phase: str, message: str) -> None:
-        self.status.setText(message[:300] or "The refit could not be changed. Try again.")
+        self.status.setText(message[:300] or words.REFIT_FAILED())
         self._update_buttons()
 
     @Slot()
     def _show_refresh(self) -> None:
         job = self._refresh_job
         if job.active or job.error:
-            self.verdict.setText(job.line())
+            self.verdict.setText(_job_line(job))
         elif job.run.get("status") == "completed":
-            self.verdict.setText("The stored confidence follows the model now.")
+            self.verdict.setText(words.REFIT_REFRESHED())
 
     def _update_buttons(self) -> None:
         busy = self._preview_job.active or self._preview_job.can_continue or self._call.busy

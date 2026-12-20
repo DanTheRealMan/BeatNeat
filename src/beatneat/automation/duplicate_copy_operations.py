@@ -129,6 +129,7 @@ from beatneat.application.removal_playlists import (
     preview_playlist_removal,
     require_playlist_restore_order,
 )
+from beatneat.application.restored_file import restore_notice
 from beatneat.application.tool_run_activity import record_left_out
 from beatneat.application.video_tracks import VideoTrackIndex
 from beatneat.application.write_readiness import write_refusal
@@ -3147,6 +3148,7 @@ class DuplicateCopyOperations:
                     "path": details.get("path"),
                     "operation_id": operation_id,
                     "restore_operation_id": result.get("operation_id"),
+                    **restore_notice(result),
                 }
             )
         carry_undo: list[dict[str, Any]] = []

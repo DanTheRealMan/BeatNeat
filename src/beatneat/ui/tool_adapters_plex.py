@@ -41,6 +41,7 @@ from typing import Any, Final
 
 from beatneat.domain.plex_artist_merge import MAX_MERGE_ITEMS, MERGE_UNDO_NOTE
 from beatneat.domain.plex_artist_repair import CLASSES, MAX_REPAIR_ITEMS
+from beatneat.ui import review_messages as msg
 from beatneat.ui.audit_controls import AuditInterrupted
 from beatneat.ui.credit_details import code_text
 from beatneat.ui.plex_details import (
@@ -48,10 +49,13 @@ from beatneat.ui.plex_details import (
     ALBUM_OUTCOME_LABELS,
     CLASS_LABELS,
     RELATION_LABELS,
+    album_cause_text,
     album_group_details_text,
+    class_text,
     item_details_text,
     plan_text,
     proposal_text,
+    relation_text,
 )
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_common import AUDIT_PAGE, entries, mapping, plural, short_id
@@ -80,7 +84,22 @@ ARTIST_CLASS_FILTERS: Final[tuple[tuple[str, tuple[str, ...] | None], ...]] = (
 )
 # A confirmation lists at most this many items (the Results tab has them all).
 CONFIRMATION_ROWS: Final = 200
-PLEX_ONLY: Final = ("media files", "tags", "every other Plex item")
+
+
+def _unchanged() -> tuple[str, ...]:
+    return (msg.TOOL_PLEXPLAN_MEDIA(), msg.TOOL_PLEXPLAN_TAGS(), msg.TOOL_PLEXPLAN_OTHER())
+
+
+def _undo_note(preview: Mapping[str, Any], fallback: str = "") -> str:
+    """Translate only built-in notices. Leave custom server guidance verbatim."""
+    note = str(mapping(preview.get("undo")).get("note") or fallback)
+    if note == msg.TOOL_PLEXPLAN_REPAIR_REVERSIBLE.text:
+        return msg.TOOL_PLEXPLAN_REPAIR_REVERSIBLE()
+    if note == msg.TOOL_PLEXPLAN_MERGE_SEPARATE.text:
+        return msg.TOOL_PLEXPLAN_MERGE_SEPARATE()
+    if note == msg.TOOL_PLEXPLAN_ALBUM_UNDO.text:
+        return msg.TOOL_PLEXPLAN_ALBUM_UNDO(id="{id}")
+    return note
 
 
 def _title_contains(row: ToolRow, words: str) -> bool:
@@ -95,6 +114,29 @@ def _mergeable(row: ToolRow) -> bool:
 
 def _repairable(row: ToolRow) -> bool:
     return bool(mapping(row.payload).get("repairable"))
+
+
+def _artist_text(row: ToolRow) -> tuple[tuple[str, ...], str, str]:
+    item = mapping(row.payload)
+    count = int(item.get("track_count") or 0)
+    unknown = int(item.get("unknown_track_count") or 0)
+    relation = str(item.get("relation") or "")
+    cells = (
+        row.cells[0],
+        class_text(str(item.get("class"))),
+        relation_text(relation) if relation else "-",
+        msg.TOOL_SERVERAUDIT_UNKNOWN_TRACKS(count=count, missing=unknown)
+        if unknown
+        else row.cells[3],
+        msg.TOOL_SERVERAUDIT_AGENT() if item.get("agent_matched") else msg.TOOL_SERVERAUDIT_LOCAL(),
+    )
+    return cells, plan_text(item), msg.TOOL_PLEXPLAN_TOOLTIP(title=row.cells[0], key=row.key)
+
+
+def _album_text(row: ToolRow) -> tuple[tuple[str, ...], str, str]:
+    item = mapping(row.payload)
+    cause = album_cause_text(str(item.get("cause")))
+    return (*row.cells[:4], cause, row.cells[5]), proposal_text(item), row.tooltip
 
 
 class _PlexAudit:
@@ -119,6 +161,9 @@ class PlexArtistsTool(_PlexAudit):
     """Plex artist items that disagree with their tracks' tags, their repair and merge."""
 
     key = "plex_artists"
+    apply_kind = "change"
+    apply_progress = "Repairing artists in Plex…"
+    undo_progress = "Restoring artists in Plex…"
     name = "Plex artist items"
     description = (
         "Plex can show an artist under another spelling, file another act's tracks under it, "
@@ -163,7 +208,7 @@ class PlexArtistsTool(_PlexAudit):
             "reading Plex again, with no automatic Undo. It plans first and asks before Plex "
             "changes; media files never change.",
             progress_text="Reading the artists' Plex items again…",
-            writes="write",
+            writes="change",
             on_checked=True,
             applies=_mergeable,
         ),
@@ -192,6 +237,7 @@ class PlexArtistsTool(_PlexAudit):
             why=plan_text(item),
             selectable=repairable or mergeable,
             tooltip=f"{title} · rating key {item.get('rating_key')}",
+            display_text=_artist_text,
             payload=item,
         )
 
@@ -246,6 +292,7 @@ class PlexArtistsTool(_PlexAudit):
             f"{offset + 1:,}-{offset + len(rows):,} of {listed:,}"
         )
         disagree = items - int(counts.get("ok") or 0)
+        size = len(rows)
         return AuditOutcome(
             rows=rows,
             headline=(
@@ -262,6 +309,12 @@ class PlexArtistsTool(_PlexAudit):
             read=offset + len(rows),
             total=listed,
             lines=(line,),
+            display_summary=lambda: (
+                msg.TOOL_SERVERAUDIT_ARTISTS(n=size, repairable=repairable)
+                if size
+                else msg.TOOL_SERVERAUDIT_AGREE(),
+                msg.TOOL_SERVERAUDIT_ARTIST_READ(n=items, count=disagree),
+            ),
         )
 
     # -- repair -----------------------------------------------------------------------------------
@@ -277,8 +330,7 @@ class PlexArtistsTool(_PlexAudit):
             return PreviewOutcome(
                 None,
                 0,
-                "No checked artist item can be repaired here; duplicate items merge through "
-                "More > Merge duplicate items….",
+                msg.TOOL_PLEXPLAN_BLOCKED(),
             )
         if len(repairable) > len(keys):
             lines.append(
@@ -298,7 +350,7 @@ class PlexArtistsTool(_PlexAudit):
             return PreviewOutcome(
                 None,
                 0,
-                f"Nothing to repair · {plural(len(refused), 'item')} refused (see Results).",
+                msg.TOOL_PLEXPLAN_NOTHING(n=len(refused)),
                 lines=tuple(lines),
             )
         steps = mapping(preview.get("step_counts"))
@@ -311,51 +363,50 @@ class PlexArtistsTool(_PlexAudit):
             )
         )
         count = len(items)
-        title = f"Repair {plural(count, 'Plex artist item')}"
+        title = msg.TOOL_PLEXPLAN_REPAIR(n=count)
         spec = WriteConfirmationSpec(
             title=title,
-            eyebrow="Changes Plex",
-            summary=(
-                f"Titles set: {int(steps.get('retitle') or 0):,} · agent matches removed: "
-                f"{int(steps.get('unmatch') or 0):,} · tracks re-filed: "
-                f"{int(preview.get('refile_track_count') or 0):,}. Only Plex changes; each item "
-                "is checked by reading Plex again, and Undo puts back the titles, locks and "
-                "matches."
+            kind="change",
+            eyebrow=msg.TOOL_PLEXPLAN_CHANGES(),
+            summary=msg.TOOL_PLEXPLAN_SUMMARY(
+                titles=int(steps.get("retitle") or 0),
+                matches=int(steps.get("unmatch") or 0),
+                tracks=int(preview.get("refile_track_count") or 0),
             ),
             rows=tuple(
                 ChangeRow(
                     str(item.get("title") or item.get("rating_key")),
-                    "Repair",
+                    msg.TOOL_PLEXPLAN_FIELD(),
                     str(item.get("title") or "") or None,
                     plan_text(item),
-                    tooltip=f"{item.get('title')} · rating key {item.get('rating_key')}",
+                    tooltip=msg.TOOL_PLEXPLAN_TOOLTIP(
+                        title=str(item.get("title")), key=str(item.get("rating_key"))
+                    ),
                 )
                 for item in items[:CONFIRMATION_ROWS]
             ),
             steps=(
-                "Read each item again and check it is as the audit found it.",
-                "Remove an agent match that names another act, then set and lock the title.",
-                "Re-file other acts' tracks by their tags.",
-                "Read Plex again to verify each item, and record the repair so Undo can put it "
-                "back.",
+                msg.TOOL_PLEXPLAN_VERIFY(),
+                msg.TOOL_PLEXPLAN_UNLOCK(),
+                msg.TOOL_PLEXPLAN_REFILE(),
+                msg.TOOL_PLEXPLAN_JOURNAL(),
             ),
             problems=tuple(
-                f"{reason}: {plural(n, 'item')} refused" for reason, n in reasons.items()
+                msg.TOOL_PLEXPLAN_REASON(reason=reason, n=n) for reason, n in reasons.items()
             )
             + (
-                (f"The confirmation lists the first {CONFIRMATION_ROWS}; Results lists them all.",)
+                (msg.TOOL_PLEXPLAN_LIMIT(limit=CONFIRMATION_ROWS),)
                 if count > CONFIRMATION_ROWS
                 else ()
             ),
-            unchanged=PLEX_ONLY,
-            reversibility=str(mapping(preview.get("undo")).get("note") or ""),
+            unchanged=_unchanged(),
+            reversibility=_undo_note(preview),
             confirm_label=title,
         )
         return PreviewOutcome(
             spec,
             count,
-            f"Preview ready: {plural(count, 'artist item')} would change in Plex. Apply… asks "
-            "once first.",
+            msg.TOOL_PLEXPLAN_READY(n=count),
             context={"confirmation_id": str(preview["confirmation_id"]), "rating_keys": keys},
             lines=(
                 f"Repair preview: {plural(count, 'item')}; confirmation "
@@ -420,21 +471,19 @@ class PlexArtistsTool(_PlexAudit):
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         count = max(1, outcome.count)
-        title = f"Undo the repair of {plural(count, 'artist item')}"
+        title = msg.TOOL_PLEXPLAN_UNDO_TITLE(n=count)
         return WriteConfirmationSpec(
             title=title,
-            eyebrow="Changes Plex",
-            summary=(
-                "Every item of this repair gets its previous title, lock and agent match back. "
-                "Re-filed tracks stay where their tags file them."
-            ),
+            kind="change",
+            eyebrow=msg.TOOL_PLEXPLAN_CHANGES(),
+            summary=(msg.TOOL_PLEXPLAN_UNDO_SUMMARY()),
             rows=(),
             steps=(
-                "Read each item again and check it is as the repair left it.",
-                "Put back its title, lock and agent match, and verify it.",
-                "Record the Undo in the journal.",
+                msg.TOOL_PLEXPLAN_UNDO_VERIFY(),
+                msg.TOOL_PLEXPLAN_UNDO_RESTORE(),
+                msg.TOOL_PLEXPLAN_UNDO_JOURNAL(),
             ),
-            unchanged=PLEX_ONLY,
+            unchanged=_unchanged(),
             confirm_label=title,
         )
 
@@ -453,7 +502,7 @@ class PlexArtistsTool(_PlexAudit):
         mergeable = [row.key for row in rows if _mergeable(row)]
         keys = mergeable[:MAX_MERGE_ITEMS]
         if not keys:
-            return PreviewOutcome(None, 0, "No checked duplicate item can be merged here.")
+            return PreviewOutcome(None, 0, msg.TOOL_PLEXPLAN_MERGE_BLOCKED())
         lines: list[str] = []
         if len(mergeable) > len(keys):
             lines.append(
@@ -516,60 +565,55 @@ def merge_preview(
         return PreviewOutcome(
             None,
             0,
-            f"Nothing to merge · {plural(len(refused), 'item')} refused (see Results).",
+            msg.TOOL_PLEXPLAN_MERGE_NONE(n=len(refused)),
             lines=tuple(notes),
         )
     rows: list[ChangeRow] = []
     for group in groups[:CONFIRMATION_ROWS]:
         primary = mapping(group.get("primary"))
         retitle = mapping(group.get("retitle"))
+        target = f"{primary.get('title')} ({primary.get('rating_key')})"
+        if retitle:
+            target = msg.TOOL_PLEXPLAN_TITLED(primary=target, title=str(retitle.get("title")))
         for duplicate in entries(group.get("duplicates")):
             rows.append(
                 ChangeRow(
                     str(group.get("canonical") or primary.get("title") or ""),
-                    "Merged into",
+                    msg.TOOL_PLEXPLAN_MERGED(),
                     f"{duplicate.get('title')} ({duplicate.get('rating_key')})",
-                    f"{primary.get('title')} ({primary.get('rating_key')})"
-                    + (f", titled {retitle.get('title')}" if retitle else ""),
+                    target,
                 )
             )
-    title = f"Merge the duplicate items of {plural(len(groups), 'artist')}"
+    title = msg.TOOL_PLEXPLAN_MERGE_TITLE(n=len(groups))
     spec = WriteConfirmationSpec(
         title=title,
-        eyebrow="Changes Plex",
-        summary=(
-            f"Items merged: {int(preview.get('duplicate_count') or 0):,} · tracks kept: "
-            f"{int(preview.get('track_count') or 0):,} · titles set: "
-            f"{int(preview.get('retitle_count') or 0):,}. Only Plex changes: tracks keep their "
-            "play counts, ratings and playlist entries."
+        kind="change",
+        eyebrow=msg.TOOL_PLEXPLAN_CHANGES(),
+        summary=msg.TOOL_PLEXPLAN_MERGE_SUMMARY(
+            items=int(preview.get("duplicate_count") or 0),
+            tracks=int(preview.get("track_count") or 0),
+            titles=int(preview.get("retitle_count") or 0),
         ),
         rows=tuple(rows),
         steps=(
-            "Read each artist's items again and check they are as the plan found them.",
-            "Merge the duplicate items into the primary item, then set its title where planned.",
-            "Read Plex again to verify each merge, and record it in the journal.",
+            msg.TOOL_PLEXPLAN_MERGE_READ(),
+            msg.TOOL_PLEXPLAN_MERGE(),
+            msg.TOOL_PLEXPLAN_MERGE_CHECK(),
         ),
-        problems=(
-            (
-                f"{plural(len(refused), 'artist or item', 'artists or items')} refused and "
-                "unchanged.",
-            )
-            if refused
-            else ()
-        )
+        problems=((msg.TOOL_PLEXPLAN_MERGE_REFUSED(n=len(refused)),) if refused else ())
         + (
-            (f"The confirmation lists the first {CONFIRMATION_ROWS}; Results lists them all.",)
+            (msg.TOOL_PLEXPLAN_LIMIT(limit=CONFIRMATION_ROWS),)
             if len(groups) > CONFIRMATION_ROWS
             else ()
         ),
-        unchanged=PLEX_ONLY,
-        reversibility=str(mapping(preview.get("undo")).get("note") or MERGE_UNDO_NOTE),
+        unchanged=_unchanged(),
+        reversibility=_undo_note(preview, MERGE_UNDO_NOTE),
         confirm_label=title,
     )
     return PreviewOutcome(
         spec,
         len(groups),
-        f"Merge planned: {plural(len(groups), 'artist')}.",
+        msg.TOOL_PLEXPLAN_MERGE_READY(n=len(groups)),
         context={"confirmation_id": str(preview["confirmation_id"]), "rating_keys": list(keys)},
         lines=(
             f"Merge preview: {plural(len(groups), 'artist')}; confirmation "
@@ -614,6 +658,8 @@ class AlbumDuplicatesTool:
     """The same album listed more than once under one Plex artist, merged into one."""
 
     key = "album_duplicates"
+    apply_kind = "change"
+    apply_progress = "Merging albums in Plex…"
     name = "Duplicate albums"
     description = (
         "Plex keeps one album per folder, so the same album in several folders, or with tags "
@@ -671,7 +717,7 @@ class AlbumDuplicatesTool:
             "File whole folder albums of up to 50 tracks under Various Artists in Plex. It plans "
             "first and asks before Plex changes; media files never change.",
             progress_text="Planning the pilot repair of Various Artists splits…",
-            writes="write",
+            writes="change",
         ),
         ToolAction(
             "va_all",
@@ -679,7 +725,7 @@ class AlbumDuplicatesTool:
             "File every split Various Artists album under Various Artists in Plex, in batches. It "
             "plans first and asks before Plex changes; media files never change.",
             progress_text="Planning the repair of every Various Artists split…",
-            writes="write",
+            writes="change",
         ),
     )
 
@@ -704,6 +750,7 @@ class AlbumDuplicatesTool:
             why=proposal_text(item),
             selectable=item.get("status") == "consolidate",
             tooltip=f"{artist.get('title')} — {title}",
+            display_text=_album_text,
             payload=item,
         )
 
@@ -750,6 +797,8 @@ class AlbumDuplicatesTool:
             f"{int(result.get('total') or len(rows)):,}"
         )
         mergeable = sum(row.selectable for row in rows)
+        size = len(rows)
+        albums = int(result.get("albums_total") or 0)
         return AuditOutcome(
             rows=rows,
             headline=(
@@ -759,6 +808,12 @@ class AlbumDuplicatesTool:
             ),
             read_note=f"{plural(int(result.get('albums_total') or 0), 'Plex album')} read",
             found=mergeable,
+            display_summary=lambda: (
+                msg.TOOL_SERVERAUDIT_GROUPS(n=size, count=mergeable)
+                if size
+                else msg.TOOL_SERVERAUDIT_NO_DUPLICATES(),
+                msg.TOOL_SERVERAUDIT_ALBUM_READ(n=albums),
+            ),
             more_available=next_offset is not None,
             next_offset=next_offset if isinstance(next_offset, int) else None,
             lines=(line,),
@@ -770,7 +825,7 @@ class AlbumDuplicatesTool:
         del query
         group_ids = [row.key for row in rows if row.selectable][:MAX_ALBUM_GROUPS]
         if not group_ids:
-            return PreviewOutcome(None, 0, "No checked group can be consolidated.")
+            return PreviewOutcome(None, 0, msg.TOOL_PLEXPLAN_UNCHECKED())
         preview = mapping(service.preview_plex_album_consolidation(group_ids))
         groups = entries(preview.get("groups"))
         refused = entries(preview.get("refused"))
@@ -781,49 +836,43 @@ class AlbumDuplicatesTool:
             return PreviewOutcome(
                 None,
                 0,
-                f"Nothing to merge · {plural(len(refused), 'group')} refused (see Results).",
+                msg.TOOL_PLEXPLAN_NO_GROUPS(n=len(refused)),
                 lines=tuple(lines),
             )
         duplicates = int(preview.get("duplicate_count") or 0)
-        title = f"Merge {plural(duplicates, 'duplicate album')}"
+        title = msg.TOOL_PLEXPLAN_ALBUM_TITLE(n=duplicates)
         spec = WriteConfirmationSpec(
             title=title,
-            eyebrow="Changes Plex",
-            summary=(
-                f"{plural(duplicates, 'duplicate album')} of {plural(len(groups), 'group')} join "
-                "their primary albums in Plex "
-                f"({plural(int(preview.get('track_count') or 0), 'track')}"
-                "). Tracks keep their play counts, ratings and playlist entries; the duplicate "
-                "albums' own ratings and edits are not carried over."
+            kind="change",
+            eyebrow=msg.TOOL_PLEXPLAN_CHANGES(),
+            summary=msg.TOOL_PLEXPLAN_ALBUM_SUMMARY(
+                duplicates=msg.TOOL_PLEXPLAN_DUPLICATES(n=duplicates),
+                groups=msg.TOOL_PLEXPLAN_GROUPS(n=len(groups)),
+                tracks=msg.TOOL_PLEXPLAN_TRACKS(n=int(preview.get("track_count") or 0)),
             ),
             rows=tuple(
                 ChangeRow(
                     f"{mapping(group.get('artist')).get('title')} — {group.get('title')}",
-                    "Merged into",
-                    plural(len(group.get("duplicates") or []), "album"),
+                    msg.TOOL_PLEXPLAN_MERGED(),
+                    msg.TOOL_PLEXPLAN_ALBUMS(n=len(group.get("duplicates") or [])),
                     str(mapping(group.get("primary")).get("rating_key") or ""),
                 )
                 for group in groups[:CONFIRMATION_ROWS]
             ),
             steps=(
-                "Read each group again from Plex and check it is as the preview found it.",
-                "Merge the duplicate albums into the primary album in Plex.",
-                "Read Plex again to verify each merge, and record it in the journal.",
+                msg.TOOL_PLEXPLAN_ALBUM_READ(),
+                msg.TOOL_PLEXPLAN_ALBUM_MERGE(),
+                msg.TOOL_PLEXPLAN_MERGE_CHECK(),
             ),
-            problems=(
-                (f"{plural(len(refused), 'group')} not merged (see Results).",) if refused else ()
-            ),
-            unchanged=PLEX_ONLY,
-            reversibility=str(
-                mapping(preview.get("undo")).get("note") or "A Plex merge has no automatic Undo."
-            ),
+            problems=((msg.TOOL_PLEXPLAN_ALBUM_SKIPPED(n=len(refused)),) if refused else ()),
+            unchanged=_unchanged(),
+            reversibility=_undo_note(preview, msg.TOOL_PLEXPLAN_NO_UNDO()),
             confirm_label=title,
         )
         return PreviewOutcome(
             spec,
             len(groups),
-            f"Preview ready: {plural(len(groups), 'group')} would merge in Plex. Apply… asks once "
-            "first.",
+            msg.TOOL_PLEXPLAN_ALBUM_READY(n=len(groups)),
             context={
                 "confirmation_id": str(preview["confirmation_id"]),
                 "group_ids": [str(group.get("group_id")) for group in groups],
@@ -961,41 +1010,46 @@ def va_repair_preview(preview: Mapping[str, Any]) -> PreviewOutcome:
     paths = [str(path) for path in preview.get("paths") or []]
     confirmation = preview.get("confirmation_id")
     if not paths or not confirmation:
-        return PreviewOutcome(None, 0, "No Various Artists split to repair.")
+        return PreviewOutcome(None, 0, msg.TOOL_PLEXPLAN_VA_NONE())
     folders = entries(preview.get("folders"))
     batches = int(preview.get("batch_count") or 0)
-    title = f"File {plural(len(paths), 'track')} under Various Artists"
+    title = msg.TOOL_PLEXPLAN_VA_TITLE(n=len(paths))
+    track_count = msg.TOOL_PLEXPLAN_TRACKS(n=len(paths))
+    batch_count = msg.TOOL_PLEXPLAN_BATCHES(n=batches)
     spec = WriteConfirmationSpec(
         title=title,
-        eyebrow="Changes Plex",
-        summary=(
-            f"{plural(len(paths), 'track')} of {plural(len(folders), 'folder album')} are filed "
-            f"under Various Artists in Plex, in {plural(batches, 'batch', 'batches')} with "
-            f"{preview.get('pause_seconds', 0)} s between them. {preview.get('note') or ''}"
+        kind="change",
+        eyebrow=msg.TOOL_PLEXPLAN_CHANGES(),
+        summary=msg.TOOL_PLEXPLAN_VA_SUMMARY(
+            tracks=track_count,
+            albums=msg.TOOL_PLEXPLAN_FOLDERS(n=len(folders)),
+            batches=batch_count,
+            pause=str(preview.get("pause_seconds", 0)),
+            note=str(preview.get("note") or ""),
         ).strip(),
         rows=tuple(
             ChangeRow(
                 str(item.get("album") or ""),
-                "Album artist in Plex",
+                msg.TOOL_PLEXPLAN_ARTIST(),
                 None,
                 "Various Artists",
-                tooltip=(
-                    f"{plural(int(item.get('track_count') or 0), 'track')} in {item.get('folder')}"
+                tooltip=msg.TOOL_PLEXPLAN_VA_FOLDER(
+                    n=int(item.get("track_count") or 0), folder=str(item.get("folder"))
                 ),
             )
             for item in folders[:CONFIRMATION_ROWS]
         ),
         steps=(
-            "File each batch's tracks under Various Artists through the Plex sync.",
-            "Read Plex again to verify each track, and record each one in the journal.",
+            msg.TOOL_PLEXPLAN_VA_FILE(),
+            msg.TOOL_PLEXPLAN_VA_READ(),
         ),
-        unchanged=PLEX_ONLY,
+        unchanged=_unchanged(),
         confirm_label=title,
     )
     return PreviewOutcome(
         spec,
         len(paths),
-        f"Repair planned: {plural(len(paths), 'track')} in {plural(batches, 'batch', 'batches')}.",
+        msg.TOOL_PLEXPLAN_VA_READY(tracks=track_count, batches=batch_count),
         context={"confirmation_id": str(confirmation), "paths": paths},
         lines=(
             f"Various Artists repair preview: {plural(len(paths), 'track')}, "

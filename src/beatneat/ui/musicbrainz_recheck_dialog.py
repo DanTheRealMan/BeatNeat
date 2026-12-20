@@ -44,48 +44,40 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.job_progress import duration_left_text, eta_text
 from beatneat.automation.musicbrainz_recheck_runs import RECHECK_STATUS
-from beatneat.ui.audit_controls import CANCEL_TEXT, CONTINUE_TEXT, PAUSE_TEXT
+from beatneat.messages import Message, display_number, viewing_draft
+from beatneat.ui import review_messages as msg
+from beatneat.ui.home_decisions import duration_text
+from beatneat.ui.home_running import eta_words
 from beatneat.ui.tool_catalog import tool_steps
 from beatneat.ui.tool_run import STEP_CHOOSE, STEP_RESULTS, STEP_RUN, StepIndicator
 
 if TYPE_CHECKING:
     from beatneat.ui.operation_run_job import OperationCall, OperationRunJob
 
-TOOL_NAME: Final = "Check matched tracks against MusicBrainz"
-WHAT_IT_DOES: Final = (
-    "MusicBrainz's editors keep correcting titles, artist credits, albums and release dates. "
-    "This check reads each matched track's recording from MusicBrainz as it is today and sends "
-    "what changed since the track was matched to Review as a normal proposal. No file changes "
-    "here: you approve and apply each proposal in Review, with its preview, backup and Undo. "
-    "The check keeps running when you close this window."
-)
+TOOL_NAME: Final = msg.TOOLS_CATALOG_MUSICBRAINZ_RECHECK_NAME.text
+WHAT_IT_DOES: Final = msg.RECHECK_WHAT.text
 # How often Review is refreshed with new proposals while a check runs.
 REVIEW_REFRESH_MS: Final = 30_000
 _ACTIVE: Final = frozenset({"queued", "running"})
 _PAGE: Final = 256
-_AGE_TEXT: Final[Mapping[str, str]] = {
-    "every_match": "every match",
-    "30_days": "matches older than 30 days",
-    "90_days": "matches older than 90 days",
-    "180_days": "matches older than 180 days",
-    "365_days": "matches older than a year",
+_AGE_TEXT: Final[Mapping[str, Message]] = {
+    "every_match": msg.RECHECK_EVERY_MATCH,
+    "30_days": msg.RECHECK_30_DAYS,
+    "90_days": msg.RECHECK_90_DAYS,
+    "180_days": msg.RECHECK_180_DAYS,
+    "365_days": msg.RECHECK_365_DAYS,
 }
-_STATES: Final[Mapping[str, str]] = {
-    "queued": "Waiting to start.",
-    "running": "Checking matched tracks.",
-    "completed": "The check finished.",
-    "paused": "The check is paused. Continue checks the tracks left.",
-    "cancelled": "The check was stopped. Continue checks the tracks left.",
-    "stopped": "The check was stopped. Continue checks the tracks left.",
-    "interrupted": "The check was interrupted. Continue goes on from what it saved.",
-    "failed": "The check stopped with an error.",
-    "musicbrainz_unavailable": (
-        "MusicBrainz is not answering, so the check paused. Continue when it answers again."
-    ),
-    "writer_unavailable": (
-        "The check paused because the Library's writer changed. Continue goes on with the "
-        "tracks left."
-    ),
+_STATES: Final[Mapping[str, Message]] = {
+    "queued": msg.RECHECK_QUEUED,
+    "running": msg.RECHECK_RUNNING,
+    "completed": msg.RECHECK_COMPLETED,
+    "paused": msg.RECHECK_PAUSED,
+    "cancelled": msg.RECHECK_STOPPED,
+    "stopped": msg.RECHECK_STOPPED,
+    "interrupted": msg.RECHECK_INTERRUPTED,
+    "failed": msg.RECHECK_FAILED,
+    "musicbrainz_unavailable": msg.RECHECK_MUSICBRAINZ_UNAVAILABLE,
+    "writer_unavailable": msg.RECHECK_WRITER_UNAVAILABLE,
 }
 
 
@@ -96,25 +88,25 @@ def overview_text(status: Mapping[str, Any]) -> str:
     library = status.get("library") or {}
     matched = int(library.get("matched_count") or 0)
     due = int(library.get("due_count") or 0)
-    age = _AGE_TEXT.get(str(status.get("match_age") or ""), "matches")
+    age = _AGE_TEXT.get(str(status.get("match_age") or ""), msg.RECHECK_MATCHES)
     where = status.get("destination") or {}
     rate = where.get("requests_per_second")
-    target = "your MusicBrainz mirror" if where.get("service") == "mirror" else "musicbrainz.org"
-    text = (
-        f"{matched:,} tracks are matched to MusicBrainz; {due:,} are due ({age}). "
-        f"Requests go to {target}"
-    )
+    target = msg.RECHECK_DESTINATION() if where.get("service") == "mirror" else "musicbrainz.org"
+    text = msg.RECHECK_SUMMARY(n=matched, due=display_number(due), age=age(), target=target)
     if isinstance(rate, int | float) and not isinstance(rate, bool) and rate > 0:
-        text += f" at {rate:g} request{'s' if rate != 1 else ''} per second"
+        requests = msg.RECHECK_RATE_ONE if rate == 1 else msg.RECHECK_RATE_MANY
+        text += requests(rate=display_number(rate) if viewing_draft() else f"{rate:g}")
         if due:
             # One request a track (a recording with many releases takes a few more).
-            text += f": {duration_left_text(due / rate).removesuffix(' left')}"
+            seconds = due / rate
+            if viewing_draft():
+                estimate = msg.HOME_UNDER_MINUTE() if seconds < 60 else duration_text(seconds)
+            else:
+                estimate = duration_left_text(seconds).removesuffix(" left")
+            text += f": {estimate}"
     text += "."
     if not status.get("lookups_enabled", True):
-        text += (
-            " Turn on online lookups and MusicBrainz in Settings > Identification and research "
-            "> Online sources first."
-        )
+        text += " " + msg.RECHECK_ENABLE()
     return text
 
 
@@ -123,18 +115,16 @@ def run_text(run: Mapping[str, Any]) -> str:
 
     state = str(run.get("status") or "")
     if not state:
-        return "No check has run yet."
+        return msg.RECHECK_IDLE()
     reason = str(run.get("stop_reason") or "")
-    text = _STATES.get(reason) or _STATES.get(state, "")
+    caption = _STATES.get(reason) or _STATES.get(state)
+    text = caption() if caption else ""
     result = run.get("result") or run.get("counts") or {}
     if isinstance(result, Mapping) and "checked_count" in result:
         checked = int(result.get("checked_count") or 0)
         proposed = int(result.get("proposed_count") or 0)
         due = int(result.get("due_count") or 0)
-        text += (
-            f" Checked {checked:,} of {due:,}; {proposed:,} "
-            f"{'proposal waits' if proposed == 1 else 'proposals wait'} in Review."
-        )
+        text += " " + msg.RECHECK_COUNTS(done=checked, total=due, n=proposed)
     return text.strip()
 
 
@@ -154,7 +144,7 @@ class MusicBrainzRecheckDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("musicbrainzRecheckDialog")
-        self.setWindowTitle(TOOL_NAME)
+        self.setWindowTitle(msg.TOOLS_CATALOG_MUSICBRAINZ_RECHECK_NAME())
         self.setModal(False)
         self.setMinimumWidth(520)
         self._job = job
@@ -177,71 +167,74 @@ class MusicBrainzRecheckDialog(QDialog):
         self._review_timer = QTimer(self, interval=REVIEW_REFRESH_MS)
         self._review_timer.timeout.connect(self._read_proposals)
 
-        heading = QLabel(TOOL_NAME, self)
+        heading = QLabel(self.windowTitle(), self)
+        heading.setWordWrap(viewing_draft())
         heading.setProperty("typeStyle", "title")
         self.steps = StepIndicator(names=tool_steps("musicbrainz_recheck"))
         self.steps.setObjectName("musicbrainzRecheckSteps")
-        what = QLabel(WHAT_IT_DOES, self)
+        what = QLabel(msg.RECHECK_WHAT(), self)
         what.setWordWrap(True)
-        self.overview = QLabel("Reading the matched tracks…", self)
+        self.overview = QLabel(msg.RECHECK_READING(), self)
         self.overview.setObjectName("musicbrainzRecheckOverviewLabel")
         self.overview.setProperty("typeStyle", "bodyStrong")
         self.overview.setWordWrap(True)
         self.progress = QProgressBar(self)
         self.progress.setObjectName("musicbrainzRecheckProgressBar")
-        self.progress.setAccessibleName("MusicBrainz check progress")
+        self.progress.setAccessibleName(msg.RECHECK_PROGRESS())
         self.progress.setRange(0, 100)
         self.status = QLabel("", self)
         self.status.setObjectName("musicbrainzRecheckStatusLabel")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.status.setAccessibleName("MusicBrainz check status")
+        self.status.setAccessibleName(msg.RECHECK_STATUS())
         self.status.setWordWrap(True)
 
         actions = QHBoxLayout()
         self.start_button = self._button(
             actions,
-            "Check matched tracks",
+            msg.RECHECK_START(),
             "musicbrainzRecheckStartButton",
-            "Compare the due matched tracks with MusicBrainz; differences go to Review.",
+            msg.RECHECK_START_HINT(),
             self._start,
         )
         self.start_button.setProperty("kind", "primary")
         self.pause_button = self._button(
             actions,
-            PAUSE_TEXT,
+            msg.HOME_PAUSE(),
             "musicbrainzRecheckPauseButton",
-            "Hold the check before the next track; Continue goes on.",
+            msg.RECHECK_PAUSE(),
             job.pause,
         )
         # 0.8.61 (job controls): Cancel, not Stop; it asks first.
         self.cancel_button = self._button(
             actions,
-            f"{CANCEL_TEXT}…",
+            msg.CANCEL() + "…",
             "musicbrainzRecheckCancelButton",
-            "End the check before the next track and discard its place; the proposals already "
-            "made stay in Review. It asks first.",
+            msg.RECHECK_CANCEL(),
             self._cancel,
         )
         self.continue_button = self._button(
             actions,
-            CONTINUE_TEXT,
+            msg.HOME_CONTINUE(),
             "musicbrainzRecheckContinueButton",
-            "Go on with the tracks the check has not checked yet.",
+            msg.RECHECK_RESUME(),
             self._continue,
         )
         actions.addStretch(1)
+        navigation = QHBoxLayout() if viewing_draft() else actions
+        if navigation is not actions:
+            navigation.addStretch(1)
         self.review_button = self._button(
-            actions,
-            "Open Review",
+            navigation,
+            msg.RECHECK_REVIEW(),
             "musicbrainzRecheckReviewButton",
-            "Show the proposals in Review.",
+            msg.RECHECK_REVIEW_HINT(),
             self._open_review,
         )
         self.close_button = self._button(
-            actions,
-            "Close",
+            navigation,
+            msg.CLOSE(),
             "musicbrainzRecheckCloseButton",
-            "Close this window; a running check goes on, and Home lists it.",
+            msg.RECHECK_CLOSE(),
             self.close,
         )
         self.close_button.setProperty("kind", "quiet")
@@ -255,6 +248,8 @@ class MusicBrainzRecheckDialog(QDialog):
         layout.addWidget(self.status)
         layout.addStretch(1)
         layout.addLayout(actions)
+        if navigation is not actions:
+            layout.addLayout(navigation)
         self._show_job()
 
     def _button(
@@ -357,12 +352,12 @@ class MusicBrainzRecheckDialog(QDialog):
     def _on_failed(self, _phase: str, message: str) -> None:
         self._counts_follow_up()
         if not self._closed:
-            self.overview.setText(f"The matched tracks could not be counted: {message}")
+            self.overview.setText(msg.RECHECK_ERROR(error=message))
 
     # -- the check -----------------------------------------------------------------------------
 
     def _start(self) -> None:
-        self.status.setText("Starting the check…")
+        self.status.setText(msg.RECHECK_STARTING())
         self._job.start({"scope": {"library": True}})
         self._show_job()
 
@@ -394,7 +389,7 @@ class MusicBrainzRecheckDialog(QDialog):
             self.progress.setValue(0)
         text = job.error or run_text(run or self._status)
         if state in _ACTIVE:
-            left = eta_text(progress.get("eta_seconds"))
+            left = (eta_words if viewing_draft() else eta_text)(progress.get("eta_seconds"))
             if left:
                 text += f" {left}."
             if not self._review_timer.isActive():

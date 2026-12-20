@@ -13,12 +13,14 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from beatneat.application.artwork_mutation import ArtworkProvenance
 from beatneat.application.artwork_service import ArtworkCandidate
+from beatneat.application.backup_policy import requires_review_backup
+from beatneat.application.home_overview import plural
 from beatneat.application.mutation_plan import MutationManifest, mutation_path_change_kind
 from beatneat.application.review_queue_paths import (
     KEEP_CURRENT_PATH_MODE as KEEP_CURRENT_PATH_MODE,
@@ -62,7 +64,9 @@ from beatneat.domain.scope import ScanRoot
 from beatneat.providers.artwork import ArtworkImageBytes
 from beatneat.providers.artwork_policy import REVIEWER_FILE_PROVIDER
 from beatneat.providers.reviewer_artwork import file_url_path, read_reviewer_image_file
+from beatneat.ui import review_messages as words
 from beatneat.ui.review_confidence import review_confidence
+from beatneat.ui.review_removals import removed as removal_label
 from beatneat.ui.write_confirmation import ChangeRow
 
 # 0.7.74: the settings a Review queue row is read with (IdentificationReviewRepository reads
@@ -127,9 +131,7 @@ def require_reviewer_artwork_file_unchanged(
 # 0.8.58: where the proposal's cover search stands (the proposed cover's caption while no cover is
 # chosen): nothing searched yet, searching, searched, or a search that stopped or failed.
 type CoverSearchState = Literal["none", "searching", "searched", "stopped"]
-NO_COVER_PROPOSED_TEXT: Final = (
-    "No other cover proposed. Find cover art, under Covers in the evidence (E), looks for one."
-)
+NO_COVER_PROPOSED_TEXT: Final = words.DETAIL_NO_ART.text
 
 
 def proposed_cover_status_text(
@@ -140,27 +142,18 @@ def proposed_cover_status_text(
     moved to the evidence drawer in 0.8.5)."""
 
     if found == 1:
-        return "Choose the cover found below to propose it."
+        return words.DETAIL_CHOOSE_COVER()
     if found > 1:
-        return f"Choose one of the {found:,} covers found below."
+        return words.DETAIL_CHOOSE_COVERS(count=found)
     if state == "searching":
-        return "Looking for other covers…"
+        return words.DETAIL_LOOKING()
     if state == "searched":
-        return (
-            "No other covers were found. Under Covers in the evidence (E) you can choose an "
-            "image file or an image URL instead."
-        )
+        return words.DETAIL_NO_MORE()
     if state == "stopped":
-        return (
-            "The cover search did not finish. Find cover art, under Covers in the evidence (E), "
-            "tries again."
-        )
+        return words.DETAIL_STOPPED()
     if not online_lookups:
-        return (
-            "No other cover proposed. Online lookups are off; under Covers in the evidence (E) "
-            "you can choose an image file instead."
-        )
-    return NO_COVER_PROPOSED_TEXT
+        return words.NO_ONLINE()
+    return words.DETAIL_NO_ART()
 
 
 def artwork_candidate_list_text(
@@ -169,7 +162,7 @@ def artwork_candidate_list_text(
     """Return one honest candidate label for preview and available source dimensions."""
 
     image = candidate.image
-    label = "/".join(image.types) or f"Image {image.image_id}"
+    label = "/".join(image.types) or words.DETAIL_IMG_ID(code=str(image.image_id))
     measured = payload or candidate.thumbnail
     available = _artwork_available_dimensions(image.image_url)
     if (
@@ -177,19 +170,19 @@ def artwork_candidate_list_text(
         and available is not None
         and available != (measured.width, measured.height)
     ):
-        dimensions = (
-            f"{available[0]} x {available[1]} px available · "
-            f"{measured.width} x {measured.height} px preview"
+        dimensions = words.DETAIL_DIMS(
+            available=f"{available[0]} x {available[1]}",
+            preview=f"{measured.width} x {measured.height}",
         )
     elif measured is not None:
         dimensions = f"{measured.width} x {measured.height} px"
     elif available is not None:
-        dimensions = f"{available[0]} x {available[1]} px available"
+        dimensions = words.DETAIL_PIXELS(available=f"{available[0]} x {available[1]}")
     else:
-        dimensions = "dimension unavailable"
+        dimensions = words.DETAIL_UNAVAILABLE()
     # 0.7.24: another act's album of the same title is offered but never recommended.
     source = (
-        f"{image.provider_name} · another act's album"
+        words.DETAIL_ANOTHER(provider=image.provider_name)
         if candidate.another_act
         else image.provider_name
     )
@@ -216,6 +209,15 @@ def candidate_choice_presentations(
 
     if not candidates:
         return ()
+    # Compare stable field keys. Translated fields may share a caption.
+    captions = {
+        "Album": words.FIELD_ALBUM,
+        "Date": words.WHY_DATE,
+        "Edition": words.DETAIL_EDITION,
+        "Provider": words.DETAIL_PROVIDER,
+        "Recording": words.DETAIL_RECORDING,
+        "Release": words.RELEASE_PICKER,
+    }
     comparisons: tuple[tuple[str, Callable[[CandidateRecord], object]], ...] = (
         ("Album", lambda value: value.album or "—"),
         (
@@ -237,35 +239,36 @@ def candidate_choice_presentations(
     for index, candidate in enumerate(candidates):
         meter, mode = review_confidence(candidate, settings)
         rank_label = (
-            f"Recommended · provider rank {candidate.rank}"
+            words.DETAIL_RECOMMENDED(number=candidate.rank)
             if index == 0 and candidate.rank != 1
-            else f"Rank {candidate.rank}"
+            else words.RANK(rank=candidate.rank)
         )
         discriminators: list[str] = []
         tooltip_rows: list[str] = []
         for label, accessor in comparisons:
             value = str(accessor(candidate))
-            tooltip_rows.append(f"{label}: {value}")
+            caption = captions[label]()
+            tooltip_rows.append(f"{caption}: {value}")
             if label not in varying_labels or label == "Album":
                 continue
             compact_value = value
             if label in {"Recording", "Release"} and value != "—":
                 compact_value = value[:12]
-            discriminators.append(f"{label}: {compact_value}")
+            discriminators.append(f"{caption}: {compact_value}")
         if not discriminators:
             recording_id = candidate.provider_recording_id or candidate.id
-            discriminators.append(f"Alternate recording: {recording_id[:12]}")
+            discriminators.append(words.RECORDING(code=recording_id[:12]))
         label = " · ".join(
             (candidate.album or candidate.title, meter.value, rank_label, *discriminators)
         )
         tooltip = "\n".join(
             (
-                f"Rank {candidate.rank} · {meter.value} · {meter.word}",
+                f"{words.RANK(rank=candidate.rank)} · {meter.value} · {meter.word}",
                 mode,
-                f"Title: {candidate.title}",
-                f"Artist: {candidate.artist}",
+                f"{words.FIELD_TITLE()}: {candidate.title}",
+                f"{words.FIELD_ARTIST()}: {candidate.artist}",
                 *tooltip_rows,
-                "Only fields that differ between choices are appended to the menu label.",
+                words.DETAIL_TIP(),
             )
         )
         presentations.append((label, tooltip))
@@ -324,28 +327,98 @@ def review_flag_inputs(settings: UserSettings) -> tuple[object, ...]:
     return tuple(getattr(settings, name) for name in sorted(REVIEW_ROW_SETTINGS))
 
 
+def _managed_fields(
+    current: ID3Metadata, manifest: MutationManifest
+) -> tuple[tuple[str, str, str | None, str | None], ...]:
+    """Keep field identity and real tag values separate from the translated labels."""
+
+    values = manifest.managed_values
+    pairs: list[tuple[str, str, str | None, str | None]] = [
+        ("title", words.FIELD_TITLE(), current.title, values.title),
+        ("artist", words.FIELD_ARTIST(), "; ".join(current.artists) or None, values.artist),
+        ("album_artist", words.FIELD_ALBUM_ARTIST(), current.album_artist, values.album_artist),
+        ("album", words.FIELD_ALBUM(), current.album, values.album),
+        ("date", words.FIELD_DATE(), current.date, values.date),
+        ("genre", words.FIELD_GENRE(), current.genre, values.genre),
+    ]
+
+    def position(number: int | None, total: int | None) -> str | None:
+        if total is not None:
+            return f"{number or ''}/{total}"
+        return str(number) if number is not None else None
+
+    if "track" in values.cleared:
+        track = position(current.track_number, current.track_total)
+        pairs.append(("track", words.FIELD_TRACK(), track, None))
+    if "disc" in values.cleared:
+        disc = position(current.disc_number, current.disc_total)
+        pairs.append(("disc", words.FIELD_DISC(), disc, None))
+    classical = values.classical_tags
+    if classical is None:
+        return tuple(pairs)
+    return (
+        *pairs,
+        ("work", "Work", current.work, classical.work),
+        ("movement_name", "Movement name", current.movement_name, classical.movement_name),
+        (
+            "movement_number",
+            "Movement number",
+            current.movement_number,
+            str(classical.movement_number),
+        ),
+    )
+
+
 def managed_field_pairs(
     current: ID3Metadata, manifest: MutationManifest
 ) -> tuple[tuple[str, str | None, str | None], ...]:
-    """Each managed tag an Apply writes: its label, the file's value and the written value."""
+    """Pairs for the unchanged list. Explicit removals always belong in the change table."""
 
-    values = manifest.managed_values
-    pairs = (
-        ("Title", current.title, values.title),
-        ("Artist", "; ".join(current.artists) or None, values.artist),
-        ("Album artist", current.album_artist, values.album_artist),
-        ("Album", current.album, values.album),
-        ("Album date", current.date, values.date),
-        ("Genre", current.genre, values.genre),
+    return tuple(
+        (label, before, after)
+        for name, label, before, after in _managed_fields(current, manifest)
+        if name not in manifest.managed_values.cleared
     )
-    classical = values.classical_tags
-    if classical is None:
-        return pairs
-    return (
-        *pairs,
-        ("Work", current.work, classical.work),
-        ("Movement name", current.movement_name, classical.movement_name),
-        ("Movement number", current.movement_number, str(classical.movement_number)),
+
+
+def folder_rest_rows(folders: Iterable[Mapping[str, Any]]) -> tuple[ChangeRow, ...]:
+    """0.9.2: one row for each album whose other files move along (a preview's documents)."""
+
+    return tuple(
+        ChangeRow(
+            Path(str(folder["folder"])).name,
+            plural(int(folder["count"]), "other file") if folder["count"] else "Old folder",
+            str(folder["folder"]),
+            str(folder["target"]) if folder["count"] else "Removed once it is empty",
+            tooltip=str(folder["message"]),
+            kind="companions",
+        )
+        for folder in folders
+    )
+
+
+def other_files_text(
+    moving: Iterable[Mapping[str, Any]], staying: Iterable[Mapping[str, Any]]
+) -> str:
+    """0.9.2: every file that moves along with an album or stays, by its folder."""
+
+    def part(title: str, folder: Mapping[str, Any]) -> str:
+        names = [str(name) for name in folder["names"]]
+        more = int(folder["count"]) - len(names)
+        return "\n".join((title, *names, *((f"and {more:,} more",) if more > 0 else ())))
+
+    return "\n\n".join(
+        (
+            *(
+                part(f"Move along from {folder['folder']} to {folder['target']}:", folder)
+                for folder in moving
+                if folder["count"]
+            ),
+            *(
+                part(" ".join((f"Stay in {folder['folder']}:", str(folder["reason"]))), folder)
+                for folder in staying
+            ),
+        )
     )
 
 
@@ -374,12 +447,12 @@ def apply_change_rows(
             track,
             label,
             before,
-            after,
-            kind="genres" if label == "Genre" else "tags",
+            removal_label() if name in values.cleared else after,
+            kind="genres" if name == "genre" else "tags",
             **group,
         )
-        for label, before, after in managed_field_pairs(current, manifest)
-        if review_values_differ(before, after)
+        for name, label, before, after in _managed_fields(current, manifest)
+        if name in values.cleared or review_values_differ(before, after)
     ]
     musicbrainz = manifest.managed_values.musicbrainz
     if musicbrainz is not None:
@@ -510,20 +583,42 @@ def cover_size_provider(
     return " · ".join(details)
 
 
-def saved_cover_backup_words(retained: bool) -> str:
+def saved_cover_backup_words(kept: int, count: int) -> str:
     """The promise made for a saved cover in Review or Activity."""
-    return (
-        "Each cover write has its own Undo in Activity."
-        if retained
-        else "The old picture is not kept. These cover writes cannot be undone."
-    )
+    if 0 < kept < count:
+        return words.APPLY_MIXED_COVERS(kept=kept, count=count)
+    return words.ACTIVITY_COVERS_WITH_BACKUP() if kept else words.ACTIVITY_COVERS_NO_BACKUP()
+
+
+def apply_backup_count(manifests: Sequence[MutationManifest], retain_backup: bool) -> int:
+    """How many members will have a verified original after Apply."""
+    return len(manifests) if retain_backup else sum(map(requires_review_backup, manifests))
+
+
+def mixed_backup_note(kept: int, count: int) -> str:
+    """Avoid offering Undo for a batch whose ordinary members release their backups."""
+    return words.APPLY_MIXED_ORIGINALS(kept=kept, count=count)
 
 
 def apply_summary(
-    count: int, *, renames: int, moves: int, retain_backup: bool, covers: int = 0
+    manifests: Sequence[MutationManifest],
+    *,
+    renames: int,
+    moves: int,
+    retain_backup: bool,
+    cover_paths: Collection[Path] = (),
 ) -> str:
     """The write summary of an Apply confirmation: what changes, and how it is kept safe."""
 
+    count = len(manifests)
+    kept = apply_backup_count(manifests, retain_backup)
+    covers = len(cover_paths)
+    kept_covers = apply_backup_count(
+        tuple(m for m in manifests if m.source.path in cover_paths), retain_backup
+    )
+    cleared = {name for manifest in manifests for name in manifest.managed_values.cleared}
+    if count == 1 and not (renames or moves or covers or cleared) and retain_backup:
+        return words.APPLY_SUMMARY()
     files = f"{count:,} file{'' if count == 1 else 's'}"
     parts = [f"Tags change in {files}"]
     if renames:
@@ -535,42 +630,56 @@ def apply_summary(
             else f"{moves:,} files move to their album folders"
         )
     what = ", ".join(parts[:-1]) + " and " + parts[-1] if len(parts) > 1 else parts[0]
+    if cleared:
+        fields = (
+            ("date", words.FIELD_DATE()),
+            ("genre", words.FIELD_GENRE()),
+            ("track", words.APPLY_REMOVE_TRACK()),
+            ("disc", words.APPLY_REMOVE_DISC()),
+        )
+        what += ". " + words.APPLY_REMOVE_FIELDS(
+            fields=", ".join(label for name, label in fields if name in cleared)
+        )
     safety = (
-        "Each file is backed up and verified first, and Activity can undo "
-        + ("the change." if count == 1 else "the whole batch.")
-        if retain_backup
+        (words.APPLY_RETAINED_ONE() if count == 1 else words.APPLY_RETAINED_ALL())
+        if kept == count
+        else mixed_backup_note(kept, count)
+        if kept
         else "Each file is verified first; Activity keeps the record, but backups are not kept "
         "(Settings > Backups and recovery), so file Undo is unavailable."
     )
     artwork = (
         f" {covers:,} cover{'s' if covers != 1 else ''} to embed. "
-        + saved_cover_backup_words(retain_backup)
+        + saved_cover_backup_words(kept_covers, covers)
         if covers
         else ""
     )
     return f"{what}.{artwork} {safety}"
 
 
-def apply_steps(backup_root: Path, *, retain_backup: bool, batch: bool) -> tuple[str, ...]:
+def apply_steps(
+    backup_root: Path, *, retain_backup: bool, batch: bool, mixed: bool = False
+) -> tuple[str, ...]:
     """The transaction steps of an Apply, folded under "How this is done"."""
 
     return (
         "Check each file is exactly as it was when you approved it."
         if batch
-        else "Check the file is exactly as it was when you approved it.",
+        else words.CHECK_FIRST(),
         f"Back up each file under {backup_root} and verify the copy."
         if batch
-        else f"Back up the file under {backup_root} and verify the copy.",
-        "Write only the listed tag and path changes into a staged copy and verify it.",
-        "Put the verified copy in place without replacing any other file; for a rename or a move, "
-        "retire the old path only after the new one is verified.",
+        else words.BACK_UP(folder=str(backup_root)),
+        words.STAGE(),
+        words.PROMOTE(),
         *(
             ("If any file fails, restore every file already written, in reverse order.",)
             if batch
             else ()
         ),
-        "Keep the verified backups and record the change in Activity so Undo can restore it."
+        words.KEEP_BACKUP()
         if retain_backup
+        else words.APPLY_MIXED_STEPS()
+        if mixed
         else "Record the change in Activity, then release the temporary backups.",
     )
 

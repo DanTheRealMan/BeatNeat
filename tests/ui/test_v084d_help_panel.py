@@ -109,6 +109,7 @@ def test_f1_opens_help_beside_the_workspace_on_the_workspace_topic(
     # 0.8.59: the answer, then three things to know.
     points = [label.text() for label in panel.findChildren(QLabel, "helpTopicPoint")]
     assert "Approving writes nothing." in points
+    assert any("listen to the song and approve it again" in point for point in points)
 
     # Escape closes it and returns to the control that had the focus.
     _press(qtbot, panel.search_box, Qt.Key.Key_Escape)

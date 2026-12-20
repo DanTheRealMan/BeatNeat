@@ -88,11 +88,14 @@ class FileProjectionService:
             )
 
     def recover_pending(self, *, limit: int = 100) -> FileProjectionRecoverySummary:
+        from beatneat.application.bulk_undo_recovery import in_open_undo
+
         pending = tuple(
             event
             for event in self._event_store.list_incomplete(limit=limit)
             if event.event_type
             in {"FILESYSTEM_COMMITTED", "PROJECTION_INTENT", "PROJECTION_UPDATED"}
+            and not in_open_undo(event, self._event_store)
         )
         completed = failed = 0
         for event in pending:
@@ -129,6 +132,14 @@ class FileProjectionService:
             inspect_path = receipt.source_path
             source_path = receipt.target_path
             target_path = receipt.source_path
+            if not inspect_path.exists():
+                from beatneat.application.bulk_undo_recovery import in_open_undo, restored_path
+
+                if not in_open_undo(event, self._event_store):
+                    raise FileProjectionError("The restored song is missing.")
+                # A later inventory move already relocated this very record.
+                inspect_path = restored_path(receipt, self._event_store)
+                source_path = target_path = inspect_path
             expected_identity = receipt.before
             previous_identity = receipt.after
         identity = capture_source_identity(inspect_path)
@@ -147,7 +158,10 @@ class FileProjectionService:
             inventory = InventoryRepository(session)
             # 0.8.13 (part X): the identification the write keeps (db.identification_carry):
             # identified after the Apply of an approval, otherwise the state before the write.
-            before = inventory.identification_of(source_path)
+            before = inventory.identification_of(
+                source_path,
+                previous=(previous_identity.size_bytes, previous_identity.modified_time_ns),
+            )
             carried: tuple[str, datetime | None] | None = (
                 before
                 if before is not None and before[0] in SETTLED_IDENTIFICATION_STATES
@@ -155,14 +169,17 @@ class FileProjectionService:
             )
             if event.transaction_kind == "file_apply":
                 try:
-                    if IdentificationReviewRepository(session).mark_decision_applied(
-                        source_path,
-                        decision_id=receipt.manifest.decision_id,
+                    if (
+                        IdentificationReviewRepository(session).mark_decision_applied(
+                            source_path,
+                            decision_id=receipt.manifest.decision_id,
+                        )
+                        and before is not None
                     ):
                         carried = (
                             "identified",
                             before[1]
-                            if before is not None and before[0] == "identified" and before[1]
+                            if before[0] == "identified" and before[1]
                             else datetime.now(UTC),
                         )
                 except ValueError:

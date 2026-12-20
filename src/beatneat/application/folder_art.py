@@ -19,7 +19,6 @@ still visible with the planned recovery path of every image.
 
 from __future__ import annotations
 
-import ctypes
 import hashlib
 import json
 import os
@@ -36,18 +35,21 @@ from uuid import uuid4
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from beatneat.application import exact_files
 from beatneat.application.duplicate_recycle import (
     DuplicateRecycleError,
     RemovalDestination,
     _copy_verified,
     _stable_identity,
     is_network_path,
+    restore_staging,
 )
 from beatneat.application.intake_inbox import is_manual_lane
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
     _assert_no_reparse_components,
 )
+from beatneat.application.restored_file import release_recovery_copy, shown_notices
 from beatneat.audio.media import inspect_media, is_library_media_path
 from beatneat.db.duplicate_recovery_repository import (
     DuplicateRecoveryEvent,
@@ -64,7 +66,6 @@ from beatneat.domain.folder_art import (
     folder_art_kind,
     summarize_albums,
 )
-from beatneat.domain.path_limits import bounded_operation_name
 
 
 def send2trash(path: object) -> None:
@@ -85,7 +86,6 @@ _FILE_ATTRIBUTE_READONLY: Final = 0x1
 _FILE_ATTRIBUTE_HIDDEN: Final = 0x2
 _FILE_ATTRIBUTE_SYSTEM: Final = 0x4
 _FILE_ATTRIBUTE_ARCHIVE: Final = 0x20
-_FILE_ATTRIBUTE_NORMAL: Final = 0x80
 _FILE_ATTRIBUTE_REPARSE_POINT: Final = 0x400
 _FILE_ATTRIBUTE_NOT_CONTENT_INDEXED: Final = 0x2000
 _RESTORABLE_ATTRIBUTES: Final = (
@@ -679,23 +679,29 @@ class FolderArtQuarantine:
                 / f"{index:03d}"
                 / source.name
             )
-            _move_to_recovery(source, recovery_path, member=member, expected_sha256=sha256)
+            _move_to_recovery(
+                source, recovery_path, member=member, expected_sha256=sha256, approved=identity
+            )
             receipt.update(destination="managed_recovery", recovery_path=str(recovery_path))
             return receipt
         try:
-            self._recycle(str(source))
+            exact_files.recycle(
+                source, self._recycle, expected=(member.size_bytes, sha256), approved=identity
+            )
+        except exact_files.Changed as exc:
+            raise FolderArtError(str(exc)) from exc
         except OSError as exc:
             raise FolderArtError(
-                "Windows could not move this image to the Recycle Bin; it was not deleted."
+                f'Windows could not move "{source}" safely. Check the folder and the Recycle Bin.'
             ) from exc
-        if source.exists():
-            raise FolderArtError("Windows did not confirm removal of the image; audit again.")
         receipt.update(destination="windows_recycle_bin", recovery_path=None)
         return receipt
 
     @staticmethod
-    def restore(receipt: dict[str, Any]) -> dict[str, object]:
-        """Restore one managed-recovery image to its exact path and attributes."""
+    def restore(receipt: dict[str, Any], *, operation_id: str | None = None) -> dict[str, object]:
+        """Restore one managed-recovery image to its exact path and attributes.
+
+        ``operation_id``: the journaled restore, for the name of its hidden copy."""
 
         if receipt.get("destination") != "managed_recovery":
             raise FolderArtError(
@@ -728,37 +734,49 @@ class FolderArtQuarantine:
             raise FolderArtError("The recovery copy no longer matches its verified receipt.")
         if not target.parent.is_dir():
             raise FolderArtError("The original folder no longer exists.")
-        staging = target.parent / bounded_operation_name(
-            stem=target.name, token=uuid4().hex, marker="restore", parent=target.parent
-        )
+        staging = restore_staging(target, operation_id or uuid4().hex)
+        created = None
+        proof = size, expected
         try:
             _copy_verified(recovery, staging)
+            created = staging.lstat()
             if target.exists():
                 raise FolderArtError(
                     "Restore refused: the original name became occupied; the recovery copy "
                     "was kept."
                 )
-            os.rename(staging, target)
+            attributes = receipt.get("file_attributes")
+            exact_files.move(
+                staging,
+                target,
+                proof,
+                approved=created,
+                picture_attributes=attributes & _RESTORABLE_ATTRIBUTES
+                if isinstance(attributes, int)
+                else 0,
+            )
             restored = _stable_identity(target)
             if restored[0] != size or restored[2] != expected:
                 raise FolderArtError("The restored image failed exact verification.")
         except Exception as exc:
-            with suppress(OSError):
-                staging.unlink(missing_ok=True)
+            if created is not None:
+                with suppress(OSError):
+                    exact_files.retire(staging, proof, approved=created)
             if isinstance(exc, FolderArtError):
                 raise
             raise FolderArtError(
                 "The image could not be restored; its verified recovery copy was kept."
             ) from exc
-        attributes = receipt.get("file_attributes")
-        if isinstance(attributes, int) and attributes & _RESTORABLE_ATTRIBUTES:
-            _set_file_attributes(target, attributes & _RESTORABLE_ATTRIBUTES)
-        with suppress(OSError):
-            recovery.unlink()
+        notice = release_recovery_copy(target, proof, recovery)
         for directory in (recovery.parent, recovery.parent.parent, recovery.parent.parent.parent):
             with suppress(OSError):
                 directory.rmdir()
-        return {"path": str(target), "size_bytes": size, "sha256": expected}
+        return {
+            "path": str(target),
+            "size_bytes": size,
+            "sha256": expected,
+            **({} if notice is None else {"notice": notice}),
+        }
 
 
 def _read_bounded(path: Path) -> bytes | None:
@@ -778,60 +796,52 @@ def _sha256_path(path: Path) -> str:
 
 
 def _move_to_recovery(
-    source: Path, recovery_path: Path, *, member: QuarantineMember, expected_sha256: str
+    source: Path,
+    recovery_path: Path,
+    *,
+    member: QuarantineMember,
+    expected_sha256: str,
+    approved: os.stat_result,
 ) -> None:
+    proof = member.size_bytes, expected_sha256
+    if os.name == "nt":
+        # Reject a reader that denies DELETE before making recovery copies.
+        # Retirement still reopens and verifies the files after the copy.
+        from beatneat.application.filesystem_safety import open_for_change
+
+        try:
+            fd = open_for_change(source, delete=True, share_delete=False)
+            os.close(fd)
+        except PermissionError as error:
+            raise FolderArtError(f'Close the program using "{source}" and try again.') from error
+        except OSError as error:
+            raise FolderArtError(f'Check "{source}". The picture could not be opened.') from error
     recovery_path.parent.mkdir(parents=True, exist_ok=False)
-    cleared_readonly = False
     try:
         digest = _copy_verified(source, recovery_path)
         if digest != expected_sha256:
             raise FolderArtError("The image changed while its recovery copy was made.")
-        current = source.lstat()
-        if (current.st_size, current.st_mtime_ns) != (
-            member.size_bytes,
-            member.modified_time_ns,
-        ):
-            raise FolderArtError("The image changed while its recovery copy was made.")
-        attributes = int(getattr(current, "st_file_attributes", 0) or 0)
-        if attributes & _FILE_ATTRIBUTE_READONLY:
-            # Windows refuses to delete a read-only file; hidden and system do not block it.
-            os.chmod(source, stat.S_IREAD | stat.S_IWRITE)
-            cleared_readonly = True
-        source.unlink()
+        with exact_files.hold(recovery_path, proof) as recovery:
+            exact_files.retire(
+                source,
+                proof,
+                approved=approved,
+                modified=member.modified_time_ns,
+                keep=recovery,
+                readonly_picture=bool(
+                    getattr(approved, "st_file_attributes", 0) & _FILE_ATTRIBUTE_READONLY
+                ),
+            )
         if source.exists():
             raise FolderArtError(
                 "Removal from the network folder was not confirmed; the recovery copy was kept."
             )
-    except Exception as exc:
-        if source.exists():
-            if cleared_readonly:
-                with suppress(OSError):
-                    _set_file_attributes(source, member.file_attributes & _RESTORABLE_ATTRIBUTES)
-            with suppress(OSError):
-                recovery_path.unlink(missing_ok=True)
-            with suppress(OSError):
-                recovery_path.parent.rmdir()
-        if isinstance(exc, FolderArtError):
-            raise
-        if isinstance(exc, DuplicateRecycleError):
-            raise FolderArtError(str(exc)) from exc
+    except (DuplicateRecycleError, FolderArtError, OSError) as exc:
+        # A new file at the old name says nothing about whether the original survived.
         raise FolderArtError(
-            "The image could not be moved to managed recovery; the source was kept."
+            f'Check "{source}" and the recovery folder at "{recovery_path.parent}". '
+            "The image move could not be confirmed."
         ) from exc
-
-
-def _set_file_attributes(path: Path, attributes: int) -> None:
-    """Set Windows file attributes (no-op elsewhere)."""
-
-    if os.name != "nt":
-        return
-    win_dll = vars(ctypes)["WinDLL"]
-    set_attributes = win_dll("kernel32", use_last_error=True).SetFileAttributesW
-    set_attributes.argtypes = (ctypes.c_wchar_p, ctypes.c_uint32)
-    set_attributes.restype = ctypes.c_int
-    value = attributes or _FILE_ATTRIBUTE_NORMAL
-    if not set_attributes(str(path), value):
-        raise OSError(ctypes.get_last_error(), "SetFileAttributesW failed", str(path))
 
 
 # -- journal -------------------------------------------------------------------------------------
@@ -950,6 +960,7 @@ class FolderArtJournal:
         parent: QuarantineOperation,
         restored: Sequence[str],
         blocked: Sequence[dict[str, str]],
+        notices: Sequence[str] = (),
     ) -> None:
         event_type: Literal["COMPLETED", "FAILED"] = "COMPLETED" if restored else "FAILED"
         self._store.append(
@@ -958,10 +969,20 @@ class FolderArtJournal:
             event_type=event_type,
             source_path=parent.folder,
             message=(
-                f"Folder artwork restored: {len(restored)} image(s) verified; "
-                f"{len(blocked)} not restored."
+                " ".join(
+                    (
+                        f"Folder artwork restored: {len(restored)} image(s) verified; "
+                        f"{len(blocked)} not restored.",
+                        *shown_notices(notices),
+                    )
+                )
                 if restored
-                else f"Folder artwork restore refused for {len(blocked)} image(s)."
+                else " ".join(
+                    (
+                        f"Folder artwork restore refused for {len(blocked)} image(s).",
+                        *shown_notices(notices),
+                    )
+                )
             ),
             details={
                 "artifact": FOLDER_ART_ARTIFACT,
@@ -969,6 +990,8 @@ class FolderArtJournal:
                 "batch_operation_id": parent.batch_operation_id,
                 "restored_paths": list(restored),
                 "blocked": list(blocked),
+                # The removal's own entry lists the place of every copy. This one has a size limit.
+                **({"notices": shown_notices(notices)} if notices else {}),
             },
         )
 

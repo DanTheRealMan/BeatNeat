@@ -23,9 +23,10 @@ from __future__ import annotations
 
 import html
 import math
+import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Final, Protocol
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
@@ -52,8 +53,9 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.domain.genre_marks import NO_GENRE_FAMILY, OTHER_FAMILY, UNKNOWN_PERIOD
-from beatneat.domain.measurement_notes import RETAINED_NOTE
-from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
+from beatneat.messages import display_date, display_number, viewing_draft
+from beatneat.ui import review_messages as msg
+from beatneat.ui.action_availability import report_blocker, set_action_blocker
 from beatneat.ui.documentation_rendering import FlowLayout
 from beatneat.ui.genre_palette import MIN_PATTERN_SIDE
 from beatneat.ui.genres_release_strip import (
@@ -81,6 +83,56 @@ type Drill = dict[str, Any]
 NEUTRAL_FAMILIES: Final = frozenset({NO_GENRE_FAMILY, OTHER_FAMILY})
 # Qt's own "no widest width" of a widget (``QWIDGETSIZE_MAX``).
 _NO_LIMIT: Final = 16_777_215
+
+
+_MOODS: Final = {
+    word.text: word
+    for word in (
+        msg.RECIPE_PREVIEW_UPBEAT,
+        msg.RECIPE_PREVIEW_TENSE,
+        msg.RECIPE_PREVIEW_CALM,
+        msg.RECIPE_PREVIEW_MELANCHOLY,
+        msg.GPLAYED_HAPPY,
+        msg.GPLAYED_ENERGETIC,
+        msg.GPLAYED_SAD,
+        msg.GPLAYED_DREAMY,
+    )
+}
+
+
+def display_mood(label: str) -> str:
+    """Translate known mood labels in both the grid and the artist comparison."""
+    return _MOODS[label]() if label in _MOODS else label
+
+
+def display_tempo_band(key: str, label: str = "") -> str:
+    """The grid and band comparison also have a five-band demonstration scale."""
+    if not viewing_draft():
+        return label or key
+    if key == "unknown":
+        return msg.ANALYTICS_LABEL_UNKNOWN()
+    if key == "Under 80 BPM":
+        return msg.GMOOD_FIRST_BIN(number=80)
+    if key == "140 BPM and over":
+        return msg.GMOOD_LAST_BIN(number=140)
+    # The wheel imports this module for the grid's figure and colour ramp.
+    from beatneat.ui.genre_key_wheel import tempo_band
+
+    return tempo_band(key, label)
+
+
+def _draw_caption(painter: QPainter, rect: QRectF, alignment: Qt.AlignmentFlag, text: str) -> None:
+    """Use up to two lines, then elide. Hovering still gives the full caption."""
+    if not viewing_draft():
+        painter.drawText(rect, int(alignment), text)
+        return
+    metrics = QFontMetricsF(painter.font())
+    flags = int(alignment) | int(Qt.TextFlag.TextWordWrap)
+    needed = metrics.boundingRect(rect, flags, text)
+    if needed.width() > rect.width() or needed.height() > rect.height():
+        text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, max(0.0, rect.width()))
+        flags = int(alignment)
+    painter.drawText(rect, flags, text)
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +166,23 @@ class FactGridFigure:
 
     def label(self, key: str, axis: str = "row") -> str:
         return self.labels.get(f"{axis}:{key}", self.labels.get(key, key))
+
+    def display_label(self, key: str, axis: str = "row") -> str:
+        """Translate known axes alone. A family can have the same name as a mood."""
+        label = self.label(key, axis)
+        if not viewing_draft():
+            return label
+        dimension = self.rows_by if axis == "row" else self.columns_by
+        if key == "unknown":
+            return msg.ANALYTICS_LABEL_UNKNOWN()
+        if dimension == "tempo":
+            return display_tempo_band(key, label)
+        if dimension == "mood":
+            return display_mood(label)
+        return label
+
+    def cell_label(self, row: str, column: str) -> str:
+        return f"{self.display_label(row)}, {self.display_label(column, 'column')}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +234,13 @@ class PlayedByYearFigure:
 
 
 def _pick(
-    key: tuple[str, ...], label: str, tracks: int, mark: object | None, drill: Drill | None
+    key: tuple[str, ...],
+    label: str,
+    tracks: int,
+    mark: object | None,
+    drill: Drill | None,
+    *,
+    display_label: str = "",
 ) -> Pick | None:
     if not tracks or (mark is None and drill is None):
         return None
@@ -178,6 +253,7 @@ def _pick(
         drill,
         marks=() if mark is None else (mark,),
         track_ids=tracks_drawn,
+        display_label=display_label if viewing_draft() else "",
     )
 
 
@@ -190,10 +266,12 @@ def heat(tokens: Mapping[str, str], fraction: float) -> QColor:
 class FactGridChart(GenreChart):
     """A grid of moods by tempo band."""
 
-    title = "Mood and tempo"
+    title = msg.GMOOD_MAP_TITLE.text
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.title = msg.GMOOD_MAP_TITLE()
+        self.setAccessibleName(self.title)
         self._figure: FactGridFigure | None = None
         self._largest = 1
         self._cells: dict[tuple[str, str], FactCellView] = {}
@@ -240,7 +318,11 @@ class FactGridChart(GenreChart):
         line = metrics.height()
         self._label_width = min(
             self.width() * 0.25,
-            max((metrics.horizontalAdvance(figure.label(r)) for r in figure.rows), default=60) + 16,
+            max(
+                (metrics.horizontalAdvance(figure.display_label(r)) for r in figure.rows),
+                default=60,
+            )
+            + 16,
         )
         width = (self.width() - self._label_width - 4) / max(1, len(figure.columns))
         height = self._row_height()
@@ -262,6 +344,7 @@ class FactGridChart(GenreChart):
                         tracks,
                         cell.mark,
                         cell.drill,
+                        display_label=figure.cell_label(row, column),
                     )
                 )
                 self._targets.append(Target(pick, rect, row=i, column=j, centre=rect.center()))
@@ -278,12 +361,16 @@ class FactGridChart(GenreChart):
             first = self._targets[j] if j < len(self._targets) else None
             if first is not None:
                 painter.setPen(QColor(tokens["muted"]))
-                painter.drawText(
-                    QRectF(first.rect.left(), 0, first.rect.width(), line * 1.9),
-                    # In a narrow window a tempo band's name takes two lines.
-                    int(Qt.AlignmentFlag.AlignCenter) | int(Qt.TextFlag.TextWordWrap),
-                    figure.label(column, "column"),
-                )
+                rect = QRectF(first.rect.left(), 0, first.rect.width(), line * 1.9)
+                caption = figure.display_label(column, "column")
+                if viewing_draft():
+                    _draw_caption(painter, rect, Qt.AlignmentFlag.AlignCenter, caption)
+                else:
+                    painter.drawText(
+                        rect,
+                        int(Qt.AlignmentFlag.AlignCenter) | int(Qt.TextFlag.TextWordWrap),
+                        caption,
+                    )
         painter.setFont(self.font())
         for target in self._targets:
             row, column = figure.rows[target.row], figure.columns[target.column]
@@ -293,7 +380,9 @@ class FactGridChart(GenreChart):
                     QRectF(0, target.rect.top(), self._label_width - 10, target.rect.height()),
                     int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
                     metrics.elidedText(
-                        figure.label(row), Qt.TextElideMode.ElideRight, self._label_width - 12
+                        figure.display_label(row),
+                        Qt.TextElideMode.ElideRight,
+                        self._label_width - 12,
                     ),
                 )
             cell = self._cells.get((row, column))
@@ -305,9 +394,12 @@ class FactGridChart(GenreChart):
             painter.fillPath(path, colour)
             if tracks:
                 painter.setPen(label_ink(colour))
-                painter.drawText(
-                    target.rect, int(Qt.AlignmentFlag.AlignCenter), short_count(tracks)
-                )
+                text = short_count(tracks)
+                if viewing_draft():
+                    text = metrics.elidedText(
+                        text, Qt.TextElideMode.ElideRight, target.rect.width() - 2
+                    )
+                painter.drawText(target.rect, int(Qt.AlignmentFlag.AlignCenter), text)
             if cell is not None and cell.families:
                 family = cell.families[0][0]
                 chip = QPainterPath()
@@ -331,6 +423,20 @@ class FactGridChart(GenreChart):
             if self._is_selected(target):
                 self._paint_selected(painter, tokens, target.rect)
 
+    def _caption_tooltip(self, position: QPointF) -> str:
+        figure = self._figure
+        if figure is None or not self._targets:
+            return ""
+        if position.y() < self._targets[0].rect.top():
+            for target in self._targets[: len(figure.columns)]:
+                if target.rect.left() <= position.x() <= target.rect.right():
+                    return figure.display_label(figure.columns[target.column], "column")
+        elif position.x() < self._label_width:
+            for target in self._targets[:: len(figure.columns)]:
+                if target.rect.top() <= position.y() <= target.rect.bottom():
+                    return figure.display_label(figure.rows[target.row])
+        return ""
+
     def _focus_rect(self, target: Target) -> QRectF:
         return target.rect
 
@@ -342,14 +448,21 @@ class FactGridChart(GenreChart):
         row, column = figure.rows[target.row], figure.columns[target.column]
         cell = self._cells.get((row, column))
         tracks = cell.tracks if cell else 0
+        count = _tracks_text(tracks)
         lines = [
-            f"<b>{tracks:,} tracks · "
+            f"<b>{html.escape(count)} · "
             f"{share_text(tracks / figure.tracks if figure.tracks else 0)}</b>",
-            html.escape(f"{figure.label(row)}, {figure.label(column, 'column')}"),
+            html.escape(figure.cell_label(row, column)),
         ]
         if cell is not None:
             if cell.retained:
-                lines.append(f"Unconfirmed on {cell.retained:,}. {html.escape(RETAINED_NOTE)}")
+                lines.append(
+                    html.escape(
+                        msg.GPLAYED_RETAINED(
+                            count=cell.retained, reason=msg.RECIPE_PREVIEW_RETAINED()
+                        )
+                    )
+                )
             lines.extend(
                 html.escape(f"{share_text(share)} {label}")
                 for _family, label, share in cell.families[:4]
@@ -362,10 +475,22 @@ class FactGridChart(GenreChart):
         if figure is None or figure.empty:
             return self.empty_text()
         biggest = sorted(figure.cells, key=lambda cell: -cell.tracks)[:6]
+        dimensions = {
+            "mood": msg.GTIME_MOOD_FACT,
+            "key": msg.GTIME_KEY_FACT,
+            "tempo": msg.GPLAYED_TEMPO,
+        }
+
+        def dimension(key: str) -> str:
+            return dimensions[key]() if key in dimensions else key
+
+        summary = msg.GPLAYED_GRID(
+            n=figure.tracks, rows=dimension(figure.rows_by), columns=dimension(figure.columns_by)
+        )
         return " ".join(
-            [f"{figure.tracks:,} tracks by {figure.rows_by} and {figure.columns_by}."]
+            [summary]
             + [
-                f"{figure.label(c.row)}, {figure.label(c.column, 'column')}: {c.tracks:,}."
+                f"{figure.cell_label(c.row, c.column)}: {display_number(c.tracks)}."
                 for c in biggest
             ]
         )
@@ -377,19 +502,19 @@ class FactGridChart(GenreChart):
         rows: list[tuple[tuple[str, float | str], ...]] = []
         picks: list[tuple[Pick | None, ...]] = []
         for i, row in enumerate(figure.rows):
-            cells: list[tuple[str, float | str]] = [(figure.label(row), float(i))]
+            cells: list[tuple[str, float | str]] = [(figure.display_label(row), float(i))]
             row_picks: list[Pick | None] = [None]
             for j, column in enumerate(figure.columns):
                 cell = self._cells.get((row, column))
                 tracks = cell.tracks if cell else 0
-                cells.append((f"{tracks:,}", float(tracks)))
+                cells.append((display_number(tracks), float(tracks)))
                 target = self._targets[i * len(figure.columns) + j] if self._targets else None
                 row_picks.append(None if target is None else target.pick)
             rows.append(tuple(cells))
             picks.append(tuple(row_picks))
         headings = (
-            figure.rows_by.capitalize(),
-            *(figure.label(c, "column") for c in figure.columns),
+            msg.GPLAYED_MOOD() if figure.rows_by == "mood" else figure.rows_by.capitalize(),
+            *(figure.display_label(c, "column") for c in figure.columns),
         )
         return TableModel(headings, tuple(rows), tuple(picks))
 
@@ -405,18 +530,45 @@ class _Slope:
     right: QRectF
 
 
+def display_play_period(note: str) -> str:
+    """Only adapt the exact calendar sentence produced by genre_history.plays.period_note."""
+    if not viewing_draft() or not note.startswith("Plays since "):
+        return note
+    try:
+        start = datetime.strptime(note, "Plays since %d %B %Y.").date()
+    except ValueError:
+        return note
+    if note != f"Plays since {start.day} {start:%B %Y}.":
+        return note
+    return msg.GPLAYED_SINCE(day=display_date(start))
+
+
+def _tracks_text(count: int) -> str:
+    return msg.GTIME_N_TRACKS(n=count) if viewing_draft() else msg.GTIME_TOOLTIP_TRACKS(count=count)
+
+
+def _plays_text(plays: float, *, compact: bool = False) -> str:
+    if viewing_draft() and (not compact or plays < 10_000):
+        return msg.GTIME_N_PLAYS(n=round(plays))
+    amount = short_count(plays) if compact else display_number(plays, decimals=0)
+    return msg.GTIME_FRACTION_PLAYS(amount=amount)
+
+
 class OwnedPlayedChart(GenreChart):
     """Each family's share of what you own, joined to its share of what you play."""
 
-    title = "What you own and what you play"
+    title = msg.GPLAYED_TITLE.text
     # The table gives the shares, or (``years``) the counts of every release year.
     TABLES: Final = (("shares", "Shares"), ("years", "Release years"))
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.title = msg.GPLAYED_TITLE()
+        self.setAccessibleName(self.title)
         self._figure: OwnedPlayedFigure | None = None
         # 0.8.64: By year played draws a PlayedByYearFigure instead (``_years_*``).
         self._years: PlayedByYearFigure | None = None
+        self._years_left = self._years_right = 0.0
         self._slopes: list[_Slope] = []
         self._table_kind = "shares"
 
@@ -428,10 +580,12 @@ class OwnedPlayedChart(GenreChart):
     def _difference(cls, row: OwnedPlayedRowView) -> str:
         gap = cls._difference_points(row)
         if not gap:
-            return "Equal shares"
-        direction = "more" if gap > 0 else "less"
-        point = "point" if abs(gap) == 1 else "points"
-        return f"{abs(gap):.1f} {point} {direction} played"
+            return msg.GPLAYED_EQUAL()
+        if gap > 0:
+            words = msg.GPLAYED_ONE_MORE if gap == 1 else msg.GPLAYED_MORE
+        else:
+            words = msg.GPLAYED_ONE_LESS if gap == -1 else msg.GPLAYED_LESS
+        return words(gap=display_number(abs(gap), decimals=1))
 
     @classmethod
     def _rises(cls, row: OwnedPlayedRowView) -> bool:
@@ -514,6 +668,9 @@ class OwnedPlayedChart(GenreChart):
         left_width, right_width = self._label_widths()
         width = min(float(self.width()), self.slope_width() * 1.8)
         start, end = left_width + 22, max(left_width + 62, width - right_width - 22)
+        if viewing_draft():
+            # A long family name must not move the label's hit area off the chart.
+            right_width = min(right_width, max(0.0, width - end - 22))
         step = self._label_step()
         top, bottom = self._line() * 2.2 + step / 2, self.height() - 8 - step / 2
         highest = max(max(r.track_share, r.play_share) for r in rows) or 1.0
@@ -556,7 +713,7 @@ class OwnedPlayedChart(GenreChart):
             return pick
         return replace(
             pick,
-            detail=f"{row.played_tracks:,} played at least once",
+            detail=msg.GPLAYED_ONCE(count=row.played_tracks),
             played_ids=row.played_ids,
             facts=row.totals().lines(),
         )
@@ -594,10 +751,15 @@ class OwnedPlayedChart(GenreChart):
         painter.setFont(self._small_font())
         metrics = QFontMetricsF(painter.font())
         painter.setPen(QColor(tokens["muted"]))
-        heads = ((start, "Share of tracks"), (end, "Share of plays"))
-        for x, text in heads:
+        heads = ((start, msg.GTIME_TRACK_SHARE()), (end, msg.GTIME_PLAY_SHARE()))
+        for index, (x, text) in enumerate(heads):
+            first, last = 0.0, float(self.width())
+            if viewing_draft():
+                middle_x = self._slope_divider()
+                first, last = (middle_x + 4, last) if index else (first, middle_x - 4)
+                text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, last - first)
             wide = metrics.horizontalAdvance(text)
-            left = min(max(x - wide / 2, 0.0), self.width() - wide)
+            left = min(max(x - wide / 2, first), last - wide)
             painter.drawText(QPointF(left, metrics.ascent() + 2), text)
         painter.setPen(QPen(QColor(tokens["line"]), 1))
         for x, _text in heads:
@@ -645,13 +807,41 @@ class OwnedPlayedChart(GenreChart):
             if strong:
                 painter.setPen(QColor(tokens["text"]))
                 painter.setFont(self._bold_font())
-            painter.drawText(
-                slope.right, int(Qt.AlignmentFlag.AlignLeft) | middle, self._value_text(slope.row)
-            )
+            label = self._value_text(slope.row)
+            if viewing_draft():
+                label = QFontMetricsF(painter.font()).elidedText(
+                    label, Qt.TextElideMode.ElideRight, slope.right.width()
+                )
+            painter.drawText(slope.right, int(Qt.AlignmentFlag.AlignLeft) | middle, label)
             painter.setOpacity(1.0)
             if selected:
                 self._paint_selected(painter, tokens, slope.right.adjusted(-2, 2, 2, -2))
         painter.setFont(self.font())
+
+    def _slope_divider(self) -> float:
+        """Give each heading space near its axis, even when the two axes are close."""
+        slope = self._slopes[0]
+        centre = (slope.start.x() + slope.end.x()) / 2
+        return min(max(centre, self.width() * 0.4), self.width() * 0.6)
+
+    def _caption_tooltip(self, position: QPointF) -> str:
+        if self._years is not None:
+            offset = position.y() - self._line() * 2
+            if offset < 0:
+                return msg.GPLAYED_YEARS()
+            lines = self._years_lines(self._years)
+            line = int(offset / self._row())
+            if line < len(lines):
+                kind, year = lines[line]
+                if position.x() < self._years_left:
+                    return self._years_label(kind, year)
+                if position.x() >= self.width() - self._years_right and kind != "owned":
+                    return _plays_text(self._years_total(self._years, kind, year))
+        if self._slopes and position.y() < self._line() * 1.5:
+            if position.x() < self._slope_divider():
+                return msg.GTIME_TRACK_SHARE()
+            return msg.GTIME_PLAY_SHARE()
+        return ""
 
     def tooltip_html(self, index: int) -> str:
         if self._years is not None:
@@ -660,23 +850,27 @@ class OwnedPlayedChart(GenreChart):
         if figure is None or not 0 <= index < len(self._slopes):
             return ""
         row = self._slopes[index].row
+        summary = msg.GPLAYED_SHARES(
+            tracks=share_text(row.track_share), plays=share_text(row.play_share)
+        )
         lines = [
-            f"<b>{share_text(row.track_share)} of the tracks · "
-            f"{share_text(row.play_share)} of the plays</b>",
+            f"<b>{html.escape(summary)}</b>",
             html.escape(f"{row.label}: {self._difference(row)}"),
         ]
         if figure.release_years:
             lines.extend(html.escape(text) for text in row.totals().lines())
         else:
-            lines.append(html.escape(f"{row.track_count:,} tracks, {row.plays:,.0f} plays"))
-        lines.extend(html.escape(f"{label}: {plays:,.0f} plays") for label, plays in row.by_source)
+            lines.append(html.escape(f"{_tracks_text(row.track_count)}, {_plays_text(row.plays)}"))
+        lines.extend(
+            html.escape(f"{label}: {_plays_text(plays)}") for label, plays in row.by_source
+        )
         lines.extend(html.escape(text) for text in self._actions_text(self._targets[index].pick))
         return "<br>".join(lines)
 
     def legend_entries(self) -> list[tuple[str, QColor, bool]]:
         if self._years is not None or not any(self._rises(row) for row in self.slope_rows()):
             return []
-        return [("Thick line · Played more than owned", QColor(tokens_of(self)["text"]), True)]
+        return [(msg.GPLAYED_LEGEND(), QColor(tokens_of(self)["text"]), True)]
 
     def describe(self) -> str:
         if self._years is not None:
@@ -685,8 +879,9 @@ class OwnedPlayedChart(GenreChart):
         if figure is None or figure.empty:
             return self.empty_text()
         return " ".join(
-            f"{r.label}: {share_text(r.track_share)} of the tracks, "
-            f"{share_text(r.play_share)} of the plays."
+            msg.GPLAYED_SPOKEN(
+                name=r.label, tracks=share_text(r.track_share), plays=share_text(r.play_share)
+            )
             for r in figure.slope_rows
         )
 
@@ -704,9 +899,10 @@ class OwnedPlayedChart(GenreChart):
         when = self.figure.period_note if self.figure is not None else ""
         if not when or not model.rows:
             return model
+        shown = display_play_period(when)
         return TableModel(
             (*model.headings, "Play period"),
-            tuple((*row, (when, when)) for row in model.rows),
+            tuple((*row, (shown, when)) for row in model.rows),
             tuple((*picks, None) for picks in model.picks),
         )
 
@@ -727,16 +923,19 @@ class OwnedPlayedChart(GenreChart):
             rows.append(
                 (
                     (row.label, row.label.casefold()),
-                    (f"{row.track_count:,}", float(row.track_count)),
+                    (display_number(row.track_count), float(row.track_count)),
                     (share_text(row.track_share), row.track_share),
-                    (f"{row.plays:,.0f}", row.plays),
+                    (display_number(row.plays, decimals=0), row.plays),
                     (share_text(row.play_share), row.play_share),
                     (self._difference(row), self._difference_points(row)),
                     (
-                        f"{row.played_tracks:,}" if figure.release_years else "",
+                        display_number(row.played_tracks) if figure.release_years else "",
                         float(row.played_tracks),
                     ),
-                    *((f"{per.get(s, 0):,.0f}", per.get(s, 0.0)) for s in sources),
+                    *(
+                        (display_number(per.get(s, 0), decimals=0), per.get(s, 0.0))
+                        for s in sources
+                    ),
                 )
             )
             picks.append((pick, pick, None, None, None, None, None, *(None for _s in sources)))
@@ -759,13 +958,16 @@ class OwnedPlayedChart(GenreChart):
         labels = {row.key: row.label for row in figure.rows}
         rows = tuple(
             (
-                (str(item.year) if item.year is not None else "No year", float(item.year or 0)),
+                (
+                    str(item.year) if item.year is not None else msg.GPLAYED_NO_YEAR(),
+                    float(item.year or 0),
+                ),
                 (labels[item.key], labels[item.key].casefold()),
-                (f"{item.track_count:,}", float(item.track_count)),
-                (f"{item.played_tracks:,}", float(item.played_tracks)),
-                (f"{item.plays:,.1f}", item.plays),
-                (f"{item.owned:,.1f}", item.owned),
-                (f"{item.played:,.1f}", item.played),
+                (display_number(item.track_count), float(item.track_count)),
+                (display_number(item.played_tracks), float(item.played_tracks)),
+                (display_number(item.plays, decimals=1), item.plays),
+                (display_number(item.owned, decimals=1), item.owned),
+                (display_number(item.played, decimals=1), item.played),
             )
             for item in figure.release_years
         )
@@ -822,9 +1024,9 @@ class OwnedPlayedChart(GenreChart):
 
     def _years_label(self, kind: str, year: int | None) -> str:
         if kind == "owned":
-            return "You own"
+            return msg.GPLAYED_OWNED()
         if kind == "undated":
-            return "No dates"
+            return msg.GPLAYED_NO_DATES()
         return str(year)
 
     def _years_pick(
@@ -842,20 +1044,44 @@ class OwnedPlayedChart(GenreChart):
                 row.undated_count,
                 row.undated_mark,
                 row.undated_drill,
+                display_label=msg.GPLAYED_UNDATED_PICK(name=row.label),
             )
         mark, drill, count = figure.cell_picks.get((year or 0, row.key), (None, None, 0))
         return _pick(
-            ("played", str(year), row.key), f"{row.label}, played {year}", count, mark, drill
+            ("played", str(year), row.key),
+            f"{row.label}, played {year}",
+            count,
+            mark,
+            drill,
+            display_label=msg.GPLAYED_YEAR_PICK(name=row.label, year=str(year)),
         )
+
+    @staticmethod
+    def _years_total(figure: PlayedByYearFigure, kind: str, year: int | None) -> float:
+        if kind == "owned":
+            return 0.0
+        return figure.undated if kind == "undated" else figure.year_totals.get(year or 0, 0.0)
 
     def _years_relayout(self, figure: PlayedByYearFigure) -> None:
         if self.width() <= 0:
             return
+        lines = self._years_lines(figure)
         label = min(max(self.width() * 0.12, 64.0), 110.0)
         right = 72.0
+        if viewing_draft():
+            # The left labels and right totals share the width with the plotted bars.
+            measure = self._metrics().horizontalAdvance
+            labels = (measure(self._years_label(*item)) for item in lines)
+            totals = (
+                measure(_plays_text(self._years_total(figure, *item), compact=True))
+                for item in lines[1:]
+            )
+            label = min(max(labels) + 10, self.width() * 0.30)
+            right = min(max(totals, default=0.0) + 8, self.width() * 0.35)
+        self._years_left, self._years_right = label, right
         width = max(40.0, self.width() - label - right)
         top = self._line() * 2.0
-        for line, (kind, year) in enumerate(self._years_lines(figure)):
+        for line, (kind, year) in enumerate(lines):
             y = top + line * self._row()
             x = label
             for column, (row, _value, share) in enumerate(self._years_parts(figure, kind, year)):
@@ -887,13 +1113,17 @@ class OwnedPlayedChart(GenreChart):
         self, figure: PlayedByYearFigure, painter: QPainter, tokens: dict[str, str]
     ) -> None:
         colours = self.colours(figure.families)
-        label = min(max(self.width() * 0.12, 64.0), 110.0)
+        label, right = self._years_left, self._years_right
         painter.setFont(self._small_font())
         painter.setPen(QColor(tokens["muted"]))
-        painter.drawText(
-            QRectF(label, 0, self.width() - label, self._line() * 1.6),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            "Share of the tracks you own, then of each year's plays",
+        heading = QRectF(0, 0, self.width(), self._line() * 2)
+        if not viewing_draft():
+            heading = QRectF(label, 0, self.width() - label, self._line() * 1.6)
+        _draw_caption(
+            painter,
+            heading,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            msg.GPLAYED_YEARS(),
         )
         painter.setFont(self.font())
         dimmed = self._dimmed()
@@ -901,19 +1131,20 @@ class OwnedPlayedChart(GenreChart):
         for line, (kind, year) in enumerate(self._years_lines(figure)):
             y = top + line * self._row()
             painter.setPen(QColor(tokens["text2"]))
-            painter.drawText(
+            _draw_caption(
+                painter,
                 QRectF(0, y, label - 8, self._row()),
-                int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                 self._years_label(kind, year),
             )
-            plays = figure.undated if kind == "undated" else figure.year_totals.get(year or 0, 0.0)
-            total = "" if kind == "owned" else f"{short_count(plays)} plays"
-            painter.setPen(QColor(tokens["muted"]))
-            painter.drawText(
-                QRectF(self.width() - 68, y, 68, self._row()),
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                total,
-            )
+            if kind != "owned":
+                painter.setPen(QColor(tokens["muted"]))
+                _draw_caption(
+                    painter,
+                    QRectF(self.width() - right + 4, y, right - 4, self._row()),
+                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    _plays_text(self._years_total(figure, kind, year), compact=True),
+                )
         height = max(MIN_PATTERN_SIDE, self._row() * 0.5)
         for index, target in enumerate(self._targets):
             found = self._years_target(figure, index)
@@ -944,14 +1175,14 @@ class OwnedPlayedChart(GenreChart):
             return ""
         kind, year, row, value, share = found
         if kind == "owned":
-            head = f"{share_text(share)} of the tracks you own"
-            detail = f"{row.track_count:,} tracks"
+            head = msg.GPLAYED_OWNED_SHARE(share=share_text(share))
+            detail = _tracks_text(row.track_count)
         elif kind == "undated":
-            head = f"{share_text(share)} of the plays without a date"
-            detail = f"{value:,.0f} plays"
+            head = msg.GPLAYED_UNDATED_SHARE(share=share_text(share))
+            detail = _plays_text(value)
         else:
-            head = f"{share_text(share)} of the plays in {year}"
-            detail = f"{value:,.0f} plays"
+            head = msg.GPLAYED_YEAR_SHARE(share=share_text(share), year=str(year))
+            detail = _plays_text(value)
         lines = [f"<b>{html.escape(head)}</b>", html.escape(row.label), html.escape(detail)]
         lines.extend(html.escape(text) for text in self._actions_text(self._targets[index].pick))
         return "<br>".join(lines)
@@ -975,13 +1206,7 @@ class OwnedPlayedChart(GenreChart):
         for kind, year in self._years_lines(figure):
             parts = {row.key: share for row, _value, share in self._years_parts(figure, kind, year)}
             shown = {row.key for row, _value, _share in self._years_parts(figure, kind, year)}
-            total = (
-                0.0
-                if kind == "owned"
-                else figure.undated
-                if kind == "undated"
-                else figure.year_totals.get(year or 0, 0.0)
-            )
+            total = self._years_total(figure, kind, year)
             label = self._years_label(kind, year)
             rows.append(
                 (
@@ -989,7 +1214,7 @@ class OwnedPlayedChart(GenreChart):
                         label,
                         float(year) if year is not None else (-1.0 if kind == "owned" else 0.0),
                     ),
-                    ("" if kind == "owned" else f"{total:,.0f}", total),
+                    ("" if kind == "owned" else display_number(total, decimals=0), total),
                     *(
                         (share_text(parts.get(row.key, 0.0)), parts.get(row.key, 0.0))
                         for row in keys
@@ -1054,6 +1279,24 @@ _MONTHS: Final = (
 IDLE_POLL_MS: Final = 30_000
 
 
+def _play_age(value: object) -> str:
+    """Translate known Plex age_text forms at display time. Preserve other service wording."""
+    text = str(value or "")
+    if not viewing_draft():
+        return text
+    if text == "just now":
+        return msg.GCARDS_NOW()
+    if text == "never":
+        return msg.GCARDS_NEVER()
+    match = re.fullmatch(r"([0-9]{1,9}) (min|h|days) ago", text)
+    if not match:
+        return text
+    count = int(match[1])
+    if match[2] == "days":
+        return msg.HOME_DAYS_AGO(n=count)
+    return (msg.HOME_MINUTES_AGO if match[2] == "min" else msg.HOME_HOURS_AGO)(count=count)
+
+
 def read_all_again_text(status: Mapping[str, Any], *, today: date | None = None) -> str:
     """0.8.64: the line beside Read all plays again, from
     ``plex.plays.status``'s ``read_all_again``: when Plex's whole play history was last read
@@ -1065,66 +1308,64 @@ def read_all_again_text(status: Mapping[str, Any], *, today: date | None = None)
     be read says that (``record_unreadable``)."""
 
     if status.get("paused"):
-        return "Full re-read paused. Continue starts from the beginning."
+        return msg.GCARDS_PAUSED()
     if not status.get("schedule"):
         return ""
     if status.get("record_unreadable"):
-        words = "The record of full re-reads couldn't be read."
-        return f"{words} Only when you choose it." if status.get("schedule") == "manual" else words
+        words = msg.GCARDS_RECORD()
+        return msg.GCARDS_MANUAL(words=words) if status.get("schedule") == "manual" else words
     last = status.get("last")
     retry = False
     if isinstance(last, Mapping) and last.get("result"):
-        when = f"Full re-read {last.get('ago') or ''}".rstrip()
+        when = msg.GCARDS_WHEN(ago=_play_age(last.get("ago"))).rstrip()
         result = str(last.get("result"))
         message = str(last.get("message") or "").strip()
         if result == "replaced":
             dropped = int(last.get("dropped") or 0)
-            gone = f"{dropped:,} deleted in Plex dropped" if dropped else "none to drop"
-            words = f"{when}: plays replaced, {gone}."
+            gone = msg.GCARDS_DROPPED(n=dropped) if dropped else msg.GCARDS_NONE_DROP()
+            words = msg.GCARDS_REPLACED(when=when, gone=gone)
         elif result == "kept":
-            reason = message.removeprefix(_KEPT_PREFIX).strip() or "the two reads differed."
+            raw_reason = message.removeprefix(_KEPT_PREFIX).strip()
+            if raw_reason:
+                reason = raw_reason if raw_reason.endswith(".") else raw_reason + "."
+            else:
+                reason = msg.GCARDS_DIFFERED()
             retry = bool(last.get("cannot_finish"))
             if retry:
-                words = f"{when} can't finish on this server: {reason}"
+                words = msg.GCARDS_CANNOT(when=when, reason=reason)
             else:
-                words = f"{when} kept the plays already read: {reason}"
-            words += "" if words.endswith(".") else "."
+                words = msg.GCARDS_KEPT(when=when, reason=reason)
         elif result == "failed":
-            words = f"{when} could not finish: {message.rstrip('.') or 'Plex did not answer'}."
+            words = msg.GCARDS_FAILED(when=when, reason=message.rstrip(".") or msg.GCARDS_SILENT())
         elif result == "cancelled":
-            words = f"{when} was cancelled."
+            words = msg.GCARDS_CANCELLED(when=when)
         else:
-            words = f"{when} was interrupted."
+            words = msg.GCARDS_INTERRUPTED(when=when)
     else:
-        words = "No full re-read yet."
+        words = msg.GCARDS_NEVER_READ()
     if status.get("schedule") == "manual":
-        return f"{words} Only when you choose it."
+        return msg.GCARDS_MANUAL(words=words)
     try:
         night = date.fromisoformat(str(status.get("next_night") or ""))
     except ValueError:
         return words
-    lead = "It tries again early" if retry else "Next: early"
     if night == (today or date.today()):
-        return f"{words} {lead} today."
-    return f"{words} {lead} on {_MONTHS[night.month - 1]} {night.day}."
+        next_read = msg.GCARDS_TODAY_RETRY() if retry else msg.GCARDS_TODAY()
+    else:
+        day = display_date(night) if viewing_draft() else f"{_MONTHS[night.month - 1]} {night.day}"
+        next_read = (msg.GCARDS_RETRY_NIGHT if retry else msg.GCARDS_NEXT_NIGHT)(day=day)
+    return f"{words} {next_read}"
 
 
 # 0.8.64 (review T1011g): Cancel of Read all plays again asks first.
-CANCEL_READ_ALL_AGAIN_QUESTION: Final = CancelQuestion(
-    title="Cancel Read all plays again?",
-    text="The published plays stay.",
-    detail="A read in progress ends after the current page. The next full re-read begins with "
-    "the first page.",
-    confirm="Cancel Read all plays again",
-    keep="Keep reading",
-)
-# Review T1011g: the one wording for a plays cache that can't be read just now (as the
-# played-in figures say it), and for a damaged cache set aside.
-UNREAD_WORDS: Final = "Plex's plays couldn't be read just now."
-SET_ASIDE_WORDS: Final = (
-    "The Plex plays cache was damaged, so it was set aside. Plex's plays will be read again at "
-    "the next read."
-)
+def _cancel_question() -> CancelQuestion:
+    return CancelQuestion(
+        title=msg.GCARDS_CANCEL_ASK(),
+        text=msg.GCARDS_CANCEL_KEPT(),
+        detail=msg.GCARDS_CANCEL_DETAILS(),
+        confirm=msg.GCARDS_CANCEL_ALL(),
+        keep=msg.GCARDS_KEEP_READING(),
+    )
 
 
 def _attempt_text(last: object) -> str:
@@ -1136,12 +1377,12 @@ def _attempt_text(last: object) -> str:
     state = last.get("status")
     message = str(last.get("message") or "").strip()
     if state == "failed":
-        return f" The last read failed: {message.rstrip('.') or 'Plex did not answer'}."
+        return msg.GCARDS_LAST_FAILED(reason=message.rstrip(".") or msg.GCARDS_SILENT())
     if state == "kept":
-        return f" {message or 'Read all plays again changed nothing.'}"
+        return f" {message or msg.GCARDS_UNCHANGED()}"
     if state == "cancelled":
         # 0.8.64 (review T1011f): the owner's Cancel of Read all plays again.
-        return f" {message or 'Read all plays again was cancelled.'}"
+        return f" {message or msg.GCARDS_STOPPED()}"
     return ""
 
 
@@ -1207,68 +1448,52 @@ class OwnedPlayedView(QWidget):
         whose, whose_row = _bare_row("genresPlaysWhose")
         self.controls, row = _bare_row("genresPlaysControls")
         self.lines, lines_row = _bare_row("genresPlaysLines")
-        caption = QLabel("Whose plays")
+        caption = QLabel(msg.GCARDS_WHOSE())
         caption.setObjectName("genresTimeControlLabel")
         self.account_box = QComboBox()
         self.account_box.setObjectName("genresPlaysAccount")
-        self.account_box.setAccessibleName("Whose plays")
-        self.account_box.setToolTip(
-            "Count everyone's Plex plays, or one account's. JRiver's and Kodi's plays are not "
-            "per account and always count."
-        )
-        self.account_box.addItem(EVERYONE_TEXT, "")
+        self.account_box.setAccessibleName(msg.GCARDS_WHOSE())
+        self.account_box.setToolTip(msg.GCARDS_WHOSE_HELP())
+        self.account_box.addItem(msg.GCARDS_EVERYONE(), "")
         caption.setBuddy(self.account_box)
-        self.read_button = QPushButton("Read plays from Plex now")
+        self.read_button = QPushButton(msg.GCARDS_READ_NOW())
         self.read_button.setObjectName("genresPlexReadButton")
-        self.read_button.setAccessibleName("Read plays from Plex now")
-        self.read_button.setToolTip(
-            "Read every track's plays from Plex again (Plex is only read). BeatNeat also "
-            "reads them once a day."
-        )
+        self.read_button.setAccessibleName(msg.GCARDS_READ_NOW())
+        self.read_button.setToolTip(msg.GCARDS_READ_HELP())
         self.read_button.setMinimumHeight(24)
         # 0.8.64 (review T1011d): a read only adds plays; this one may drop plays deleted in
         # Plex, only when two full reads of the history agree.
-        self.again_button = QPushButton("Read all plays again")
+        self.again_button = QPushButton(msg.GCARDS_REREAD())
         self.again_button.setObjectName("genresPlexReadAllButton")
-        self.again_button.setAccessibleName("Read all plays again")
-        self.again_button.setToolTip(
-            "Read Plex's whole play history twice and replace the plays read so far only when "
-            "both reads agree. A play you delete in Plex stays counted until you do this. "
-            "BeatNeat also does it early in the morning, every month unless you change "
-            "Read all Plex plays again in Settings."
-        )
+        self.again_button.setAccessibleName(msg.GCARDS_REREAD())
+        self.again_button.setToolTip(msg.GCARDS_REREAD_HELP())
         self.again_button.setMinimumHeight(24)
         # 0.8.64 (review T1011f): Cancel while a Read all plays again runs here.
-        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button = QPushButton(msg.GCARDS_CANCEL())
         self.cancel_button.setObjectName("genresPlexReadAllCancelButton")
-        self.cancel_button.setAccessibleName("Cancel Read all plays again")
-        self.cancel_button.setToolTip(
-            "Cancel Read all plays again. It ends after the page it is reading; nothing "
-            "changes, and the plays already read stay."
-        )
+        self.cancel_button.setAccessibleName(msg.GCARDS_CANCEL_ALL())
+        self.cancel_button.setToolTip(msg.GCARDS_CANCEL_HELP())
         self.cancel_button.setMinimumHeight(24)
         self.cancel_button.setVisible(False)
-        self.pause_button = QPushButton("Pause")
+        self.pause_button = QPushButton(msg.GCARDS_PAUSE())
         self.pause_button.setObjectName("genresPlexReadAllPauseButton")
-        self.pause_button.setAccessibleName("Pause Read all plays again")
-        self.pause_button.setToolTip(
-            "Pause after the current page. Published plays stay available."
-        )
+        self.pause_button.setAccessibleName(msg.GCARDS_PAUSE_ALL())
+        self.pause_button.setToolTip(msg.GCARDS_PAUSE_HELP())
         self.pause_button.setMinimumHeight(24)
         self.pause_button.hide()
-        self.continue_button = QPushButton("Continue")
+        self.continue_button = QPushButton(msg.GCARDS_CONTINUE())
         self.continue_button.setObjectName("genresPlexReadAllContinueButton")
-        self.continue_button.setAccessibleName("Continue Read all plays again")
-        self.continue_button.setToolTip("Read all plays again from the first page.")
+        self.continue_button.setAccessibleName(msg.GCARDS_CONTINUE_ALL())
+        self.continue_button.setToolTip(msg.GCARDS_CONTINUE_HELP())
         self.continue_button.setMinimumHeight(24)
         self.continue_button.hide()
         self.again_status = QLabel("")
         self.again_status.setObjectName("genresPlexReadAllStatus")
-        self.again_status.setAccessibleName("Last full re-read of Plex's plays")
+        self.again_status.setAccessibleName(msg.GCARDS_LAST_FULL())
         self.again_status.setWordWrap(True)
         self.freshness = QLabel("")
         self.freshness.setObjectName("genresPlexFreshness")
-        self.freshness.setAccessibleName("When Plex plays were read")
+        self.freshness.setAccessibleName(msg.GCARDS_WHEN_READ())
         self.freshness.setWordWrap(True)
         whose_row.addWidget(caption)
         whose_row.addWidget(self.account_box)
@@ -1288,11 +1513,15 @@ class OwnedPlayedView(QWidget):
         choices_layout = FlowLayout(choices, fit_width=True)
         self.period_box = Segmented(
             "genresPlayedPeriod",
-            "Play history period",
-            (("all_time", "All time"), ("last_12_months", "Last 12 months")),
+            msg.GCARDS_PERIOD(),
+            (("all_time", msg.GCARDS_ALL_TIME()), ("last_12_months", msg.GCARDS_RECENT())),
         )
         # The table gives one figure at a time (its switch shows with it).
-        self.table_switch = Segmented("genresPlayedTable", "Table of", OwnedPlayedChart.TABLES)
+        self.table_switch = Segmented(
+            "genresPlayedTable",
+            msg.GCARDS_TABLE_OF(),
+            (("shares", msg.GCARDS_SHARES()), ("years", msg.GCARDS_YEARS())),
+        )
         choices_layout.addWidget(self.period_box)
         choices_layout.addWidget(self.table_switch)
         self.table_switch.hide()
@@ -1314,7 +1543,9 @@ class OwnedPlayedView(QWidget):
         self.release_title.setObjectName("genresReleaseTitle")
         self.release_title.setWordWrap(True)
         self.release_switch = Segmented(
-            "genresReleaseStrip", "Release years of", (("owned", "Owned"), ("played", "Played"))
+            "genresReleaseStrip",
+            msg.GCARDS_RELEASED(),
+            (("owned", msg.GCARDS_OWNED()), ("played", msg.GCARDS_PLAYED())),
         )
         head.addWidget(self.release_title, 1)
         head.addWidget(self.release_switch)
@@ -1390,8 +1621,7 @@ class OwnedPlayedView(QWidget):
 
     def _name_release_panel(self) -> None:
         mode: StripMode = "owned" if self.release_switch.value() == "owned" else "played"
-        verb = "own" if mode == "owned" else "play"
-        title = f"When the music you {verb} was released"
+        title = msg.GCARDS_OWN_TITLE() if mode == "owned" else msg.GCARDS_PLAY_TITLE()
         self.release_title.setText(title)
         self.strip.title = title
         self.strip.set_mode(mode)
@@ -1462,14 +1692,14 @@ class OwnedPlayedView(QWidget):
         if status is not None:
             self._apply(status)
         elif self.control is not None and unreadable:
-            self._read_availability = UNREAD_WORDS
+            self._read_availability = msg.GCARDS_UNREAD()
             self._set_read_enabled(False)
-            self.freshness.setText(UNREAD_WORDS)
+            self.freshness.setText(msg.GCARDS_UNREAD())
 
     def _unread_words(self) -> str:
         if self._unreadable:
-            return "Plex's plays couldn't be read just now."
-        return "Plex plays have not been read yet."
+            return msg.GCARDS_UNREAD()
+        return msg.GCARDS_NOT_YET()
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -1538,7 +1768,7 @@ class OwnedPlayedView(QWidget):
             self._run(self._status_runner, "status", control.status)
 
     def _request_blocker(self) -> str:
-        return waits_for("the Plex plays request") if self._read_runner.busy else ""
+        return msg.GCARDS_WAIT_REQUEST() if self._read_runner.busy else ""
 
     def _read_blocker(self) -> str:
         return self._request_blocker() or self._read_availability
@@ -1547,11 +1777,11 @@ class OwnedPlayedView(QWidget):
         control = self.control
         reason = self._read_blocker()
         if control is None and not reason:
-            reason = "Connect Plex before reading plays."
+            reason = msg.GCARDS_CONNECT()
         if report_blocker(reason, self.freshness.setText) or control is None:
             return
         self._set_read_enabled(False)
-        self.freshness.setText("Asking Plex…")
+        self.freshness.setText(msg.GCARDS_ASKING())
         self._run(self._read_runner, "read", control.read_now)
 
     def read_all_again(self) -> None:
@@ -1560,37 +1790,37 @@ class OwnedPlayedView(QWidget):
         control = self.control
         reason = self._read_blocker()
         if control is None and not reason:
-            reason = "Connect Plex before reading plays."
+            reason = msg.GCARDS_CONNECT()
         if report_blocker(reason, self.freshness.setText) or control is None:
             return
         self._set_read_enabled(False)
-        self.freshness.setText("Asking Plex…")
+        self.freshness.setText(msg.GCARDS_ASKING())
         self._run(self._read_runner, "read", control.read_all_again)
 
     def pause_read_all_again(self) -> None:
-        self._control_read("pause", "Pausing Read all plays again…")
+        self._control_read("pause", msg.GCARDS_PAUSING())
 
     def continue_read_all_again(self) -> None:
-        self._control_read("continue_read", "Continuing Read all plays again…")
+        self._control_read("continue_read", msg.GCARDS_CONTINUING())
 
     def cancel_read_all_again(self) -> None:
         reason = self._request_blocker()
         if not callable(getattr(self.control, "cancel", None)) and not reason:
-            reason = "There is no Plex play read to cancel."
+            reason = msg.GCARDS_NO_READ()
         if report_blocker(reason, self.freshness.setText):
             return
-        if ask_cancel(self, CANCEL_READ_ALL_AGAIN_QUESTION):
-            self._control_read("cancel", "Cancelling Read all plays again…")
+        if ask_cancel(self, _cancel_question()):
+            self._control_read("cancel", msg.GCARDS_CANCELLING())
 
     def _control_read(self, action: str, message: str) -> None:
         work = getattr(self.control, action, None)
         reason = self._request_blocker()
         if not callable(work) and not reason:
-            reason = "This control is unavailable for the current Plex play read."
+            reason = msg.GCARDS_UNAVAILABLE()
         if report_blocker(reason, self.freshness.setText) or not callable(work):
             return
         for button in (self.pause_button, self.continue_button, self.cancel_button):
-            set_action_blocker(button, waits_for("the Plex plays request"))
+            set_action_blocker(button, msg.GCARDS_WAIT_REQUEST())
         self.freshness.setText(message)
         self._run(self._read_runner, action, work)
 
@@ -1601,7 +1831,7 @@ class OwnedPlayedView(QWidget):
 
     def _failed(self, _phase: str, message: str) -> None:
         self._set_read_enabled(self.control is not None)
-        self.freshness.setText(f"Plex plays could not be read: {message}")
+        self.freshness.setText(msg.GCARDS_READ_FAILED(reason=message))
 
     def _finished(self, phase: str, result: object) -> None:
         document = result if isinstance(result, Mapping) else {}
@@ -1633,11 +1863,7 @@ class OwnedPlayedView(QWidget):
         reading = bool(status.get("reading") or status.get("reading_elsewhere"))
         configured = bool(status.get("configured"))
         self._read_availability = (
-            waits_for("the current Plex plays read")
-            if reading
-            else ""
-            if configured
-            else "Connect Plex before reading plays."
+            msg.GCARDS_WAIT_READ() if reading else "" if configured else msg.GCARDS_CONNECT()
         )
         self._set_read_enabled(configured and not reading)
         progress_here = status.get("progress") or {}
@@ -1663,7 +1889,7 @@ class OwnedPlayedView(QWidget):
             button.setVisible(visible)
             reason = self._request_blocker()
             if not enabled and not reason:
-                reason = waits_for("the current Plex plays read")
+                reason = msg.GCARDS_WAIT_READ()
             set_action_blocker(button, reason, enabled=enabled)
         self.again_button.setVisible(not paused and not again_here)
         read_at = status.get("read_at")
@@ -1671,34 +1897,30 @@ class OwnedPlayedView(QWidget):
             progress = status.get("progress") or {}
             progress = progress if isinstance(progress, Mapping) else {}
             tracks = int(progress.get("tracks") or 0)
-            what = (
-                "Reading all plays from Plex again…"
-                if progress.get("again")
-                else "Reading plays from Plex…"
-            )
+            what = msg.GCARDS_READING_ALL() if progress.get("again") else msg.GCARDS_READING()
             if on_server:
-                what = f"The automation server is {what[0].lower()}{what[1:]}"
+                what = msg.GCARDS_SERVER_ALL() if progress.get("again") else msg.GCARDS_SERVER()
             if tracks:
-                what = f"{what} {tracks:,} tracks so far."
+                what = msg.GCARDS_SO_FAR(what=what, n=tracks)
             connection = str(status.get("reader_connection_error") or "")
             self.freshness.setText(
                 " ".join(filter(None, (what, self._read_availability, connection)))
             )
             self._keep_polling(POLL_MS)
         elif not configured:
-            self.freshness.setText("Plex is not set up, so no Plex plays are read.")
+            self.freshness.setText(msg.GCARDS_NOT_SETUP())
             self._keep_polling(IDLE_POLL_MS)
         else:
             self._keep_polling(IDLE_POLL_MS)
             if self._unreadable or status.get("cache_unreadable"):
                 # Review T1011f: not "not read yet": the plays cache can't be read just now
                 # (review T1011g: the played-in figures' wording).
-                words = UNREAD_WORDS
+                words = msg.GCARDS_UNREAD()
             elif status.get("cache_set_aside") and not read_at:
                 # Review T1011g: a damaged cache was set aside; the next read builds a new one.
-                words = SET_ASIDE_WORDS
+                words = msg.GCARDS_SET_ASIDE()
             elif read_at:
-                words = f"Plex plays read {status.get('read_ago') or 'just now'}."
+                words = msg.GCARDS_FRESH(ago=_play_age(status.get("read_ago") or "just now"))
             else:
                 # Review T1016f: the Genre explorer's own check couldn't read them either.
                 words = self._unread_words()
@@ -1722,7 +1944,7 @@ class OwnedPlayedView(QWidget):
         if current[1:] != names:
             self.account_box.blockSignals(True)
             self.account_box.clear()
-            self.account_box.addItem(EVERYONE_TEXT, "")
+            self.account_box.addItem(msg.GCARDS_EVERYONE(), "")
             for name in names:
                 self.account_box.addItem(name, name)
             self.account_box.blockSignals(False)

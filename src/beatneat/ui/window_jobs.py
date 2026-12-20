@@ -49,7 +49,10 @@ from typing import Any, Final, Literal, cast
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from beatneat.application.job_progress import ScopeProgress, job_line
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
+from beatneat.ui.activity_jobs import job_progress
 from beatneat.ui.background_workers import ScanCancellationToken
 from beatneat.ui.window_controller import WindowController
 
@@ -67,19 +70,25 @@ CANCEL_TEXT: Final = "Cancel"
 START_OVER_TEXT: Final = "Start over"
 
 # Why a job cannot do one of them, in the words its tooltips use.
-NOTE_ONE_WRITE: Final = (
-    "This step is one verified write (backup, verification and journal): it can't pause or be "
-    "cancelled part-way, and Undo reverses it."
-)
-NOTE_ONE_ITEM: Final = (
-    "This job works on one item and finishes it in a few seconds: there is no point between "
-    "items to pause at."
-)
-NOTE_NO_PAUSE_REQUEST: Final = (
-    "This job can't hold part-way: each request runs to its end. Cancel ends it at the next "
-    "item, and Start goes over the whole scope again."
-)
-NOTE_FRESH_RUN: Final = "Start goes over the whole scope again."
+NOTE_ONE_WRITE: Final = msg.ACTIVITY_CONTROL_WRITE.text
+NOTE_ONE_ITEM: Final = msg.ACTIVITY_CONTROL_SINGLE.text
+NOTE_NO_PAUSE_REQUEST: Final = msg.ACTIVITY_CONTROL_REQUEST.text
+NOTE_FRESH_RUN: Final = msg.ACTIVITY_CONTROL_FRESH.text
+
+
+def _job_note(note: str) -> str:
+    known = {
+        NOTE_ONE_WRITE: msg.ACTIVITY_CONTROL_WRITE,
+        NOTE_ONE_ITEM: msg.ACTIVITY_CONTROL_SINGLE,
+        NOTE_NO_PAUSE_REQUEST: msg.ACTIVITY_CONTROL_REQUEST,
+        NOTE_FRESH_RUN: msg.ACTIVITY_CONTROL_FRESH,
+        msg.ACTIVITY_CONTROL_UNDO_PAUSE.text: msg.ACTIVITY_CONTROL_UNDO_PAUSE,
+        msg.ACTIVITY_CONTROL_UNDO_STOP.text: msg.ACTIVITY_CONTROL_UNDO_STOP,
+        msg.ACTIVITY_CONTROL_BATCH_PAUSE.text: msg.ACTIVITY_CONTROL_BATCH_PAUSE,
+        msg.ACTIVITY_CONTROL_BATCH_STOP.text: msg.ACTIVITY_CONTROL_BATCH_STOP,
+        msg.ACTIVITY_CONTROL_BATCH_RESUME.text: msg.ACTIVITY_CONTROL_BATCH_RESUME,
+    }
+    return known[note]() if note in known else note
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,33 +126,33 @@ class JobControls:
         return self.stop
 
     def pause_tooltip(self) -> str:
+        if self.pause_note:
+            return _job_note(self.pause_note)
         if self.keeps_on_pause:
-            return self.pause_note or (
-                "Pause at the next safe point: what is done is kept, the job lets go of the "
-                "database and its workers, and Continue picks it up."
-            )
-        if self.pause:
-            return self.pause_note or "Hold the job before its next item; what is done stays done."
-        return self.pause_note or NOTE_NO_PAUSE_REQUEST
+            return msg.ACTIVITY_CONTROL_HOLD()
+        return msg.ACTIVITY_CONTROL_HOLD_ITEM() if self.pause else msg.ACTIVITY_CONTROL_REQUEST()
 
     def cancel_tooltip(self) -> str:
         if self.stop:
-            words = self.stop_note or (
-                "End the job at its next safe point and discard its progress, so the next Start "
-                "begins fresh. It asks first."
+            words = (
+                _job_note(self.stop_note) if self.stop_note else msg.ACTIVITY_CONTROL_CANCEL_TIP()
             )
-            if self.writes_files and "Undo" not in words:
-                words += " Files already written stay written, with their Undo."
+            # The original job specification, never its translation, identifies a custom
+            # explanation which already describes Undo.
+            if self.writes_files and "Undo" not in self.stop_note:
+                return msg.ACTIVITY_CONTROL_KEPT(reason=words)
             return words
-        return self.stop_note or NOTE_ONE_WRITE
+        return _job_note(self.stop_note) if self.stop_note else msg.ACTIVITY_CONTROL_WRITE()
 
     # Before 0.8.61 the second control was Stop; its tooltip is now Cancel's.
     stop_tooltip = cancel_tooltip
 
     def continue_tooltip(self) -> str:
-        if self.can_pause:
-            return self.continue_note or "Go on from where the job was paused."
-        return self.continue_note or f"This job doesn't pause. {NOTE_FRESH_RUN}"
+        if self.continue_note:
+            return _job_note(self.continue_note)
+        return (
+            msg.ACTIVITY_CONTROL_RESUME_TIP() if self.can_pause else msg.ACTIVITY_CONTROL_NO_PAUSE()
+        )
 
 
 # A job that pauses at a safe point, keeps what is done and continues from there.
@@ -299,6 +308,8 @@ class WindowJob[W: QObject]:
     def line(self, *, now: datetime | None = None) -> str:
         """ "37 % · 54,321 of 147,907 files · about 1 h 20 min left · done around 15:40"."""
 
+        if viewing_draft():
+            return job_progress(self.progress, self.unit, self.shown_state(), now)
         return job_line(self.progress, unit=self.unit, state=self.shown_state(), now=now)
 
     def shown_state(self) -> JobState:

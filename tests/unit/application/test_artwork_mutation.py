@@ -42,18 +42,18 @@ def test_artwork_promotion_retries_one_transient_windows_sharing_violation(
     staged.write_bytes(b"after")
     before = module._identity(source)
     after = module._identity(staged)
-    real_replace = module.os.replace
+    real_replace = module.exact_files.replace
     calls = 0
     delays: list[float] = []
 
-    def transient_replace(source_path: Path | str, target_path: Path | str) -> None:
+    def transient_replace(source_path: Path | str, target_path: Path | str, **proof) -> None:
         nonlocal calls
         calls += 1
         if calls == 1:
             raise PermissionError("synthetic sharing violation")
-        real_replace(source_path, target_path)
+        real_replace(source_path, target_path, **proof)
 
-    monkeypatch.setattr(module.os, "replace", transient_replace)
+    monkeypatch.setattr(module.exact_files, "replace", transient_replace)
     real_sleep = time.sleep
     monkeypatch.setattr(module, "time", clock_with_sleep(delays.append))
     # Other threads must still wait, even while this test records retry delays.
@@ -441,14 +441,14 @@ def test_apply_promotion_failure_records_abort_without_changing_source(
     store = ArtworkTransactionEventStore(
         create_session_factory(create_database(tmp_path / "events.sqlite3"))
     )
-    real_replace = module.os.replace
+    real_replace = module.exact_files.replace
 
-    def fail_promotion(source_path: Path | str, destination: Path | str) -> None:
+    def fail_promotion(source_path: Path | str, destination: Path | str, **proof) -> None:
         if Path(destination).resolve() == source:
             raise OSError("injected promotion failure")
-        real_replace(source_path, destination)
+        real_replace(source_path, destination, **proof)
 
-    monkeypatch.setattr(module.os, "replace", fail_promotion)
+    monkeypatch.setattr(module.exact_files, "replace", fail_promotion)
     executor, provenance, authorization, _ = _authorized_executor(tmp_path, source, store=store)
 
     with pytest.raises(ArtworkMutationError, match="before commit"):
@@ -600,18 +600,18 @@ def test_undo_retries_one_transient_windows_sharing_violation(
         authorization=authorization,
     )
     _finalize_projection(store, receipt.operation_id)
-    real_replace = module.os.replace
+    real_replace = module.exact_files.replace
     calls = 0
     delays: list[float] = []
 
-    def transient_replace(source_path: Path | str, target_path: Path | str) -> None:
+    def transient_replace(source_path: Path | str, target_path: Path | str, **proof) -> None:
         nonlocal calls
         calls += 1
         if calls == 1:
             raise PermissionError("synthetic sharing violation")
-        real_replace(source_path, target_path)
+        real_replace(source_path, target_path, **proof)
 
-    monkeypatch.setattr(module.os, "replace", transient_replace)
+    monkeypatch.setattr(module.exact_files, "replace", transient_replace)
     monkeypatch.setattr(module, "time", clock_with_sleep(delays.append))
 
     executor.undo(receipt.operation_id)

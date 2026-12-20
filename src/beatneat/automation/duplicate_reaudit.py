@@ -173,6 +173,7 @@ from beatneat.application.removal_playlists import (
     PlaylistRemovalPlan,
     preview_playlist_removal,
 )
+from beatneat.application.restored_file import restore_notice
 from beatneat.application.video_tracks import VideoTrackIndex
 from beatneat.audio.fingerprint import ChromaprintAdapter
 from beatneat.audio.playback import PlaybackError, PlaybackRequest, audio_file_problem
@@ -188,6 +189,7 @@ from beatneat.db.duplicate_swap_repository import (
     SwapProposal,
     SwapProposalStore,
 )
+from beatneat.db.filename_evidence import unpacked_plan
 from beatneat.db.inventory_path_history import inventory_path_history
 from beatneat.db.models import (
     ArtworkTransactionEventModel,
@@ -595,7 +597,7 @@ def _filename_moves(session: Session) -> dict[str, list[_PathMove]]:
     ):
         try:
             payload = json.loads(document)
-            plan = json.loads(payload["plan_document"])
+            plan = json.loads(unpacked_plan(payload["plan_document"]))
             members = plan["members"] if payload["plan_id"] == plan["plan_id"] else None
         except (KeyError, RecursionError, TypeError, ValueError):
             continue
@@ -3077,6 +3079,7 @@ class DuplicateReaudit:
                             "path": removal.path,
                             "restore_operation_id": result.get("operation_id"),
                             "source": "managed_recovery",
+                            **restore_notice(result),
                         }
                     )
                 done += 1

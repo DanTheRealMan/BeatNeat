@@ -233,9 +233,9 @@ def test_the_repaired_file_is_held_while_the_backup_is_released(
     release = receipts.release_committed_backup
     refused: list[str] = []
 
-    def change_then_release(backup: Path, root: Path) -> Any:
+    def change_then_release(backup: Path, root: Path, **options: Any) -> Any:
         refused.extend(_try_to_change(source))
-        return release(backup, root)
+        return release(backup, root, **options)
 
     with closing(service):
         _truncate_seeded(service, seeded)
@@ -257,9 +257,9 @@ def test_the_repaired_file_is_held_while_the_moved_aside_original_goes(
     release = receipts.release_moved_aside
     refused: list[str] = []
 
-    def change_then_release(path: Path, operation_id: str, digest: str) -> bool:
+    def change_then_release(path: Path, operation_id: str, digest: str, **options: Any) -> bool:
         refused.extend(_try_to_change(source))
-        return release(path, operation_id, digest)
+        return release(path, operation_id, digest, **options)
 
     with closing(service):
         _truncate_seeded(service, seeded)

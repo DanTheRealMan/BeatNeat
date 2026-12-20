@@ -39,7 +39,10 @@ from beatneat.application.settings_presets import (
     preset_value,
 )
 from beatneat.config import UserSettings
+from beatneat.domain.naming import NamingError
+from beatneat.messages import viewing_draft
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
+from beatneat.ui.naming_errors import naming_error_text
 from beatneat.ui.settings_marks import PendingChange, checkbox_value_text
 from beatneat.ui.settings_workspace import SettingsWorkspace
 
@@ -83,7 +86,11 @@ def problem_text(error: ValueError) -> str:
             return f"{label}: {message}" if label else message
     field = error.field if isinstance(error, SettingsInputError) else None
     reference = SETTINGS_BY_FIELD.get(field or "")
-    message = " ".join(str(source).split())
+    if field == "naming_template" and isinstance(source, NamingError) and viewing_draft():
+        # Spaces inside a template token belong to the user's input.
+        message = naming_error_text(str(source))
+    else:
+        message = " ".join(str(source).split())
     return f"{reference.topic}: {message}" if reference is not None else message
 
 

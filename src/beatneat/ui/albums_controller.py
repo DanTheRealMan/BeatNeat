@@ -78,20 +78,21 @@ from beatneat.application.album_index import (
     album_tracks,
     read_album_facts,
     read_album_index,
-    why_flagged,
 )
 from beatneat.application.gui_yield import pause_for_gui
 from beatneat.audio.media import read_media_embedded_front_cover
 from beatneat.db.repositories import InventoryRecord
 from beatneat.db.ui_state_repository import AlbumsViewState, AlbumsViewStateRepository
 from beatneat.domain.saved_views import AlbumViewLayout
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.albums_view import (
     ALBUM_ROLE,
     SINGLES_KEY,
     SORT_COLUMNS,
-    VIEW_FILTER_LABELS,
     AlbumsView,
     DetailsFacts,
+    album_filter_label,
     local_day,
     plural,
 )
@@ -129,13 +130,15 @@ class CoverMeta:
     mime: str
 
     def text(self) -> str:
-        kind = self.mime.rpartition("/")[2].upper() or "image"
-        size = (
-            f"{self.byte_count / 1_000_000:.1f} MB"
-            if self.byte_count >= 1_000_000
-            else f"{max(1, round(self.byte_count / 1000)):,} KB"
-        )
-        return f"{self.width:,} \u00d7 {self.height:,} · {size} · {kind}"
+        kind = self.mime.rpartition("/")[2].upper() or words.LIBRARY_ALBUM_IMAGE()
+        if self.byte_count >= 1_000_000:
+            megabytes = self.byte_count / 1_000_000
+            value = display_number(megabytes, decimals=1) if viewing_draft() else f"{megabytes:.1f}"
+            size = f"{value} MB"
+        else:
+            size = f"{display_number(max(1, round(self.byte_count / 1000)))} KB"
+        dimensions = f"{display_number(self.width)} \u00d7 {display_number(self.height)}"
+        return f"{dimensions} · {size} · {kind}"
 
     def encode(self) -> str:
         return f"{self.width};{self.height};{self.byte_count};{self.mime}"
@@ -278,7 +281,9 @@ def read_thumbnails(
             results.append(ThumbnailResult(token, key, None, None))
             continue
         image, width, height = decoded
-        meta = CoverMeta(width, height, len(cover.data), cover.mime_type or "image")
+        meta = CoverMeta(
+            width, height, len(cover.data), cover.mime_type or words.LIBRARY_ALBUM_IMAGE()
+        )
         if base is not None:
             # The cache is a convenience: the thumbnail still shows when it cannot be kept.
             with contextlib.suppress(OSError):
@@ -609,8 +614,8 @@ def singles_entry(count: int) -> AlbumEntry:
 
     return AlbumEntry(
         key=SINGLES_KEY,
-        title="Singles",
-        owner=plural(count, "one-track album"),
+        title=words.LIBRARY_SINGLES(),
+        owner=words.LIBRARY_ALBUM_SINGLE_COUNT(n=count),
         tracks=count,
         with_cover=count,
         discs=1,
@@ -645,6 +650,46 @@ def home_line(counts: tuple[int, int, int] | None) -> str:
     return f"Every album has a cover ({plural(total, 'album')})"
 
 
+def _album_explanation(
+    entry: AlbumEntry, states: AlbumStates, rules: AlbumRules, facts: AlbumFacts
+) -> str:
+    """Display album_index.why_flagged from the same facts, without parsing operation output."""
+
+    lines: list[str] = []
+    if states.no_cover:
+        lines.append(
+            words.LIBRARY_WHY_NO_COVER()
+            if entry.tracks == 1
+            else words.LIBRARY_WHY_NO_COVERS(count=entry.tracks)
+        )
+    elif states.some_missing:
+        lines.append(words.LIBRARY_WHY_MISSING(n=entry.tracks_without_cover, total=entry.tracks))
+    check = facts.check.get(entry.key)
+    if check and check.stand_in:
+        lines.append(words.LIBRARY_WHY_STANDIN())
+    if check and check.waiting:
+        lines.append(words.LIBRARY_WHY_WAITING(n=check.waiting))
+    if states.mixed_covers:
+        lines.append(words.LIBRARY_WHY_MIXED())
+    if states.small_cover and states.short_side is not None:
+        lines.append(
+            words.LIBRARY_WHY_SMALL(size=states.short_side, limit=rules.small_cover_min_pixels)
+        )
+    if states.approved:
+        lines.append(words.LIBRARY_WHY_APPROVED())
+    if states.ready and not lines:
+        lines.append(words.LIBRARY_WHY_READY(n=states.in_review))
+    if states.applied:
+        lines.insert(0, words.LIBRARY_WHY_APPLIED())
+    if not lines:
+        lines.append(
+            words.LIBRARY_WHY_OK() if facts.facts_available else words.LIBRARY_WHY_UNREAD()
+        )
+    if states.live_show:
+        lines.append(words.LIBRARY_WHY_LIVE())
+    return " ".join(lines)
+
+
 def details_facts(
     entry: AlbumEntry,
     states: AlbumStates,
@@ -654,108 +699,116 @@ def details_facts(
 ) -> DetailsFacts:
     """The details panel's words for one album."""
 
-    subtitle = [entry.owner or "Unknown artist"]
+    subtitle = [entry.owner or words.LIBRARY_UNKNOWN_ARTIST()]
     if entry.year_text:
         subtitle.append(entry.year_text)
-    subtitle.append(plural(entry.tracks, "track"))
+    subtitle.append(words.LIBRARY_ALBUM_TRACKS(n=entry.tracks))
     if entry.discs > 1:
-        subtitle.append(f"{entry.discs} discs")
+        subtitle.append(
+            words.LIBRARY_ALBUM_DISCS(
+                count=display_number(entry.discs) if viewing_draft() else str(entry.discs)
+            )
+        )
     rows: list[tuple[str, str]] = []
     if entry.with_cover == 0:
         in_files = (
-            "Its one track embeds no cover"
+            words.LIBRARY_ALBUM_NONE_EMBEDDED()
             if entry.tracks == 1
-            else f"None of its {entry.tracks:,} tracks embeds a cover"
+            else words.LIBRARY_ALBUM_NOT_EMBEDDED(count=entry.tracks)
         )
     elif entry.with_cover < entry.tracks:
-        in_files = f"Embedded in {entry.with_cover:,} of {entry.tracks:,} tracks"
+        in_files = words.LIBRARY_ALBUM_PARTIAL(present=entry.with_cover, total=entry.tracks)
     else:
         in_files = (
-            "Embedded in its one track"
+            words.LIBRARY_ALBUM_ONE_EMBEDDED()
             if entry.tracks == 1
-            else "Embedded in both tracks"
+            else words.LIBRARY_ALBUM_BOTH_EMBEDDED()
             if entry.tracks == 2
-            else f"Embedded in all {entry.tracks:,} tracks"
+            else words.LIBRARY_ALBUM_ALL_EMBEDDED(count=entry.tracks)
         )
-    rows.append(("Cover in files", in_files))
+    rows.append((words.LIBRARY_ALBUM_COVER_FILES(), in_files))
     check = facts.check.get(entry.key)
     if check is not None and check.stand_in:
-        source = (
-            "A stand-in, written when no original cover was found "
-            f"({plural(check.stand_in, 'track')})"
+        source = words.LIBRARY_ALBUM_STANDIN_SOURCE(
+            tracks=words.LIBRARY_ALBUM_TRACKS(n=check.stand_in)
         )
     elif check is not None and check.waiting:
-        source = (
-            "A cover chosen in Review waits to be written "
-            f"({plural(check.waiting, 'track')}); the files keep their previous cover"
+        source = words.LIBRARY_ALBUM_WAITING_SOURCE(
+            tracks=words.LIBRARY_ALBUM_TRACKS(n=check.waiting)
         )
     elif entry.with_cover == 0:
-        source = "None"
+        source = words.LIBRARY_ALBUM_NOTHING()
     else:
-        source = "Embedded in the files"
+        source = words.LIBRARY_ALBUM_EMBEDDED_SOURCE()
     if not facts.loaded:
-        source += " · the journals are being read"
-    rows.append(("Source", source))
+        source += words.LIBRARY_ALBUM_JOURNALS_READING()
+    rows.append((words.LIBRARY_ALBUM_SOURCE(), source))
     summary = facts.summaries.get(entry.key) if facts.facts_available else None
     if meta is not None:
         size = meta.text()
     elif entry.with_cover == 0:
         size = "\u2014"
     else:
-        size = "Read when the cover shows"
+        size = words.LIBRARY_ALBUM_READ_WHEN_SHOWN()
     if summary is not None and summary.short_side is not None:
-        size += f" · the tracks' cover is {summary.short_side:,} px on its shorter side"
-    rows.append(("Size", size))
+        size += words.LIBRARY_ALBUM_COVER_PIXELS(size=summary.short_side)
+    rows.append((words.LIBRARY_ALBUM_SIZE(), size))
     if summary is not None:
         agree = (
-            "No: more than one picture, as a compilation's tracks may (Mixed covers: "
-            "compilation albums leaves them alone)"
+            words.LIBRARY_ALBUM_COMPILATION()
             if states.mixed_compilation
-            else "No: more than one picture"
+            else words.LIBRARY_ALBUM_DIFFER()
             if summary.mixed
-            else "Yes: one picture"
+            else words.LIBRARY_ALBUM_AGREE()
             if summary.tracks_with_facts
-            else "Not read yet for this album"
+            else words.LIBRARY_ALBUM_NO_READ()
         )
-        rows.append(("Tracks agree", agree))
+        rows.append((words.LIBRARY_ALBUM_COMPARE(), agree))
         rows.append(
             (
-                "Covers read",
-                f"{summary.tracks_with_facts:,} of {summary.tracks_total:,} tracks",
+                words.LIBRARY_ALBUM_PICTURES(),
+                words.LIBRARY_ALBUM_COMPLETE_COUNT(
+                    present=summary.tracks_with_facts, n=summary.tracks_total
+                ),
             )
         )
     else:
-        rows.append(("Tracks agree", "Known once the cover facts are read"))
+        rows.append((words.LIBRARY_ALBUM_COMPARE(), words.LIBRARY_ALBUM_AFTER_READ()))
     rows.append(
         (
-            "Chosen in Review",
-            "A cover was chosen and is not written yet" if states.approved else "No cover chosen",
+            words.LIBRARY_ALBUM_CHOSEN(),
+            words.LIBRARY_ALBUM_CHOSEN_WAITING()
+            if states.approved
+            else words.LIBRARY_ALBUM_UNCHOSEN(),
         )
     )
     rows.append(
         (
-            "In Review",
-            f"{plural(states.in_review, 'track')} waiting"
+            words.LIBRARY_ALBUM_IN_REVIEW(),
+            words.LIBRARY_ALBUM_WAITING_COUNT(n=states.in_review)
             if states.in_review
-            else "None waiting"
+            else words.LIBRARY_ALBUM_NONE_WAITING()
             if facts.loaded
-            else "Reading…",
+            else words.LIBRARY_READING_ALBUM(),
         )
     )
     if entry.formats:
-        rows.append(("Formats", ", ".join(value.upper() for value in entry.formats)))
-    rows.append(("Genre", entry.genre or "\u2014"))
+        rows.append(
+            (words.LIBRARY_ALBUM_FORMATS(), ", ".join(value.upper() for value in entry.formats))
+        )
+    rows.append((words.LIBRARY_GENRE(), entry.genre or "\u2014"))
     added = local_day(entry.added_at)
     if added:
-        rows.append(("Added", added))
+        rows.append((words.LIBRARY_ALBUM_ADDED(), added))
     if states.live_show:
-        rows.append(("Live show", "Yes: its poster is never flagged for its shape"))
+        rows.append((words.LIBRARY_ALBUM_LIVE_TITLE(), words.LIBRARY_ALBUM_LIVE_SHAPE()))
     # 0.8.61: Add to MusicBrainz… only for an album research looked for and found nothing for,
     # by the operation's own rule (application/musicbrainz_add_release.py).
+    can_add_release = False
     if entry.key == SINGLES_KEY:
-        add_release = "Add to MusicBrainz adds one album at a time, not the singles."
+        add_release = words.LIBRARY_ALBUM_NO_MB()
     elif not facts.loaded:
-        add_release = "Known once the album's identification is read."
+        add_release = words.LIBRARY_ALBUM_MB_WAIT()
     else:
         from beatneat.application.musicbrainz_add_release import add_release_refusal
 
@@ -764,23 +817,22 @@ def details_facts(
             known=entry.tracks - states.not_identified_tracks,
             unresolved=states.unresolved_tracks,
         )
+        # Only the operation's refusal determines availability, never a translated label.
+        can_add_release = not add_release
     reason = ""
     if entry.tracks > COHORT_LIMIT:
-        reason = (
-            f"Write a cover reviews up to {COHORT_LIMIT} tracks at a time. "
-            "Show the tracks in Library and choose a smaller selection."
-        )
+        reason = words.LIBRARY_ALBUM_OVERSIZED(max=COHORT_LIMIT)
     return DetailsFacts(
-        title=entry.title or "Untitled album",
+        title=entry.title or words.LIBRARY_UNTITLED_ALBUM(),
         subtitle=" · ".join(subtitle),
         badge=states.badge,
         rows=tuple(rows),
-        why=why_flagged(entry, states, rules, facts),
+        why=_album_explanation(entry, states, rules, facts),
         choose_enabled=True,
         choose_reason=reason,
         in_review=states.in_review > 0,
         main_cover="reading" if states.mixed_covers else None,
-        add_to_musicbrainz=not add_release,
+        add_to_musicbrainz=can_add_release,
         add_to_musicbrainz_reason=add_release,
     )
 
@@ -1020,7 +1072,7 @@ class AlbumsController(QObject):
         self._stale = False
         self._wanted = False
         factory = self.host.session_factory()
-        self.view.set_reading("Reading albums…")
+        self.view.set_reading(words.LIBRARY_ALBUM_LOADING())
         inputs = self._selection_inputs()
 
         def read(_progress: Progress) -> _Prepared:
@@ -1038,7 +1090,7 @@ class AlbumsController(QObject):
         self._facts_wanted = False
         factory = self.host.session_factory()
         index = self.index
-        self.view.set_reading("Reading the cover journals…")
+        self.view.set_reading(words.LIBRARY_ALBUM_JOURNALS())
         _facts, rules, applied, state, text, mode = self._selection_inputs()
 
         def read(_progress: Progress) -> _Prepared:
@@ -1194,9 +1246,9 @@ class AlbumsController(QObject):
                 self.refresh()
             return
         self.view.set_count_line(
-            "Albums could not be read · open Albums again to retry"
+            words.LIBRARY_ALBUM_READ_FAILED()
             if phase == "index"
-            else "The cover journals could not be read; Check cover stays empty for now"
+            else words.LIBRARY_ALBUM_JOURNAL_FAILED()
         )
         self.view.count_line.setToolTip(message[:500])
         self._stale = phase == "index"
@@ -1257,7 +1309,7 @@ class AlbumsController(QObject):
         if selection is None:
             view.model.set_rows([], {})
             view.set_counts({}, facts_available=False, facts_loaded=False)
-            view.set_count_line("Reading albums…" if self.index is None else "")
+            view.set_count_line(words.LIBRARY_ALBUM_LOADING() if self.index is None else "")
             view.set_empty(None)
             view.set_singles(None)
             view.set_facts_offer(False)
@@ -1295,7 +1347,11 @@ class AlbumsController(QObject):
         view.set_filter_choice(album_filter)
         singles_count = selection.one_track_count(text_filter=self.text)
         view.set_singles(
-            f"In Singles: {plural(singles_count, 'one-track album')}" if self.in_singles else None
+            words.LIBRARY_ALBUM_SINGLES_COUNT(
+                albums=words.LIBRARY_ALBUM_SINGLE_COUNT(n=singles_count)
+            )
+            if self.in_singles
+            else None
         )
         shown = len(rows) - (1 if rows and rows[0].key == SINGLES_KEY else 0)
         view.set_count_line(self._count_line(shown, album_filter))
@@ -1303,34 +1359,28 @@ class AlbumsController(QObject):
         if index is not None and not index.albums:
             view.set_empty(
                 "no_albums",
-                title="No albums yet",
-                body=(
-                    "Albums appear once a scan has read tracks with an album tag. Scanning never "
-                    "changes a file."
-                ),
-                button="Scan now",
+                title=words.LIBRARY_ALBUM_EMPTY(),
+                body=words.LIBRARY_ALBUM_EMPTY_HINT(),
+                button=words.LIBRARY_ALBUM_SCAN(),
             )
         elif for_edition and self._completeness is None:
             view.set_count_line(
-                "Cached release tracklists could not be read."
+                words.LIBRARY_ALBUM_CACHE_FAILED()
                 if self._completeness_failed
-                else "Reading cached release tracklists…"
+                else words.LIBRARY_ALBUM_READ_CACHE()
             )
             view.set_empty(None)
         elif not rows:
-            label = VIEW_FILTER_LABELS.get(album_filter, "").lower()
+            label = album_filter_label(album_filter, lower=True)
             view.set_empty(
                 "filtered",
                 title=(
-                    f"No albums match {label}"
+                    words.LIBRARY_ALBUM_NO_FILTERED(filter=label)
                     if label and album_filter != "all"
-                    else "No albums match"
+                    else words.LIBRARY_ALBUM_NO_MATCH()
                 ),
-                body=(
-                    "No album matches the filter and the words typed. Show all albums lists "
-                    "every album."
-                ),
-                button="Show all albums",
+                body=words.LIBRARY_ALBUM_MATCH_HINT(),
+                button=words.LIBRARY_ALBUM_MATCH_ALL(),
             )
         else:
             view.set_empty(None)
@@ -1348,34 +1398,31 @@ class AlbumsController(QObject):
     def _count_line(self, shown: int, album_filter: str) -> str:
         index = self.index
         if index is None:
-            return "Reading albums…"
+            return words.LIBRARY_ALBUM_LOADING()
         total = len(index.albums)
         if album_filter == "needs_attention":
-            head = f"{plural(shown, 'album needs', 'albums need')} attention"
+            head = words.LIBRARY_ALBUM_NEED_ATTENTION(n=shown)
         elif album_filter == "all":
-            head = plural(shown, "album")
+            head = words.HOME_ALBUM_COUNT(n=shown)
         else:
-            head = f"{plural(shown, 'album')} · {VIEW_FILTER_LABELS[album_filter]}"
+            head = f"{words.HOME_ALBUM_COUNT(n=shown)} · {album_filter_label(album_filter)}"
         parts = [head]
         if album_filter != "all" or self.text or self.in_singles:
-            parts.append(f"of {total:,}")
+            parts.append(words.LIBRARY_ALBUM_OF_TOTAL(total=total))
         if index.tracks_without_album:
-            parts.append(
-                f"{plural(index.tracks_without_album, 'track')} without an album tag "
-                f"{'is' if index.tracks_without_album == 1 else 'are'} only in Tracks"
-            )
+            parts.append(words.LIBRARY_ALBUM_TAG_MISSING(n=index.tracks_without_album))
         coverage = self.facts.coverage
         if self.facts.facts_available:
             parts.append(
-                f"covers read for {coverage.tracks_with_facts:,} of "
-                f"{coverage.tracks_in_scope:,} tracks"
+                words.LIBRARY_ALBUM_FACTS_COUNT(
+                    coverage=words.LIBRARY_ALBUM_COMPLETE_COUNT(
+                        present=coverage.tracks_with_facts, n=coverage.tracks_in_scope
+                    )
+                )
             )
         if coverage.tracks_stale:
             # 0.8.15: stale facts, counted apart (Read cover facts reads them again).
-            parts.append(
-                f"{plural(coverage.tracks_stale, 'track')} changed since "
-                f"{'its' if coverage.tracks_stale == 1 else 'their'} cover facts were read"
-            )
+            parts.append(words.LIBRARY_ALBUM_STALE(n=coverage.tracks_stale))
         return " · ".join(parts)
 
     def _why(self, entry: AlbumEntry) -> str:
@@ -1383,7 +1430,7 @@ class AlbumsController(QObject):
         if selection is None or entry.key == SINGLES_KEY:
             return ""
         states = selection.states.get(entry.key)
-        return "" if states is None else why_flagged(entry, states, self.rules, self.facts)
+        return "" if states is None else _album_explanation(entry, states, self.rules, self.facts)
 
     # -- the user's choices --------------------------------------------------------------------
 
@@ -1551,7 +1598,7 @@ class AlbumsController(QObject):
         self._reveal_record = None
         entry = next((album for album in self.index.albums if record in album.record_ids), None)
         if entry is None:
-            self.view.set_count_line("The track is on no album (it has no album tag)")
+            self.view.set_count_line(words.LIBRARY_ALBUM_NOT_FOUND())
             return
         if self.in_singles:
             self.leave_singles()
@@ -1572,15 +1619,15 @@ class AlbumsController(QObject):
         tracks = sum(entry.tracks for entry in entries)
         view = self.view
         view.set_selection_summary(count, tracks)
-        none = "Select an album first."
-        one = "Select one album to look for a stand-in."
+        none = words.LIBRARY_ALBUM_FIRST()
+        one = words.LIBRARY_ALBUM_ONE_STANDIN()
         view.set_action_state("research", count > 0, none)
         mixed = [entry for entry in entries if self._mixed(entry)]
         flow = self.main_covers
         if flow is None:
-            view.set_action_state("main_cover", False, "Not available here.")
+            view.set_action_state("main_cover", False, words.LIBRARY_ALBUM_UNAVAILABLE())
         elif flow.busy:
-            view.set_action_state("main_cover", False, "Wait for the album covers being written.")
+            view.set_action_state("main_cover", False, words.LIBRARY_ALBUM_WAIT_WRITES())
         elif self.host.media_blocker() is not None:
             view.set_action_state("main_cover", False, str(self.host.media_blocker()))
         else:
@@ -1589,17 +1636,19 @@ class AlbumsController(QObject):
                 bool(mixed) and len(mixed) <= mixed_covers_limit(),
                 none
                 if count == 0
-                else "None of the selected albums is Mixed covers."
+                else words.LIBRARY_ALBUM_NONE_MIXED()
                 if not mixed
-                else f"Select at most {mixed_covers_limit()} Mixed covers albums at a time.",
+                else words.LIBRARY_ALBUM_MIXED_LIMIT(max=mixed_covers_limit()),
             )
         view.set_action_state("choose_cover", count > 0, none if count == 0 else "")
         view.set_action_state("stand_in", count == 1, none if count == 0 else one)
         view.set_action_state(
-            "folder_posters", count == 1, none if count == 0 else "Select one album."
+            "folder_posters", count == 1, none if count == 0 else words.LIBRARY_ALBUM_JUST_ONE()
         )
-        view.set_action_state("play", count == 1, none if count == 0 else "Select one album.")
-        too_many = f"Select albums with at most {MAX_SHOWN_TRACKS} tracks in all."
+        view.set_action_state(
+            "play", count == 1, none if count == 0 else words.LIBRARY_ALBUM_JUST_ONE()
+        )
+        too_many = words.LIBRARY_ALBUM_SELECTION_LIMIT(max=MAX_SHOWN_TRACKS)
         for name in ("identify", "show_tracks", "sync_plex"):
             view.set_action_state(
                 name, count > 0 and tracks <= MAX_SHOWN_TRACKS, none if count == 0 else too_many
@@ -1608,7 +1657,7 @@ class AlbumsController(QObject):
         view.set_action_state(
             "show_in_review",
             any(self._in_review(entry) for entry in entries),
-            none if count == 0 else "None of the selected albums has a track waiting in Review.",
+            none if count == 0 else words.LIBRARY_ALBUM_NO_REVIEW(),
         )
         blocker = self.host.media_blocker()
         if count == 0:
@@ -1617,8 +1666,7 @@ class AlbumsController(QObject):
             view.set_action_state(
                 "recycle",
                 False,
-                f"At most {MAX_RECYCLED_FILES} files move to the Recycle Bin at a time; these "
-                f"albums hold {tracks:,}.",
+                words.LIBRARY_ALBUM_REMOVAL_LIMIT(max=MAX_RECYCLED_FILES, count=tracks),
             )
         elif blocker is not None:
             view.set_action_state("recycle", False, blocker)
@@ -1665,7 +1713,7 @@ class AlbumsController(QObject):
             )
             view.details.set_cover(self.thumbnails.pixmap(entry), empty=entry.with_cover == 0)
         if self._details_key != entry.key:
-            loading = ("Reading the tracks…",)
+            loading = (words.LIBRARY_ALBUM_TRACKS_LOADING(),)
             view.details.set_tracks(loading)
             view.show_album_tracks(entry, loading)
             if self.details_runner.busy:
@@ -1719,14 +1767,17 @@ class AlbumsController(QObject):
             self._details_key = None
             self._current_changed()
             return
-        lines = [
-            f"{number}. {track.title or Path(track.path).name} · "
-            f"{'cover' if track.artwork_count else 'no cover'}"
-            for number, track in enumerate(tracks, start=1)
-        ]
+        lines = []
+        for number, track in enumerate(tracks, start=1):
+            cover = (
+                words.LIBRARY_ALBUM_HAS_COVER()
+                if track.artwork_count
+                else words.LIBRARY_ALBUM_MISSING_COVER()
+            )
+            lines.append(f"{number}. {track.title or Path(track.path).name} · {cover}")
         if entry.tracks > len(tracks):
-            lines.append(f"… {plural(entry.tracks - len(tracks), 'more track')}")
-        shown = lines or ["No tracks"]
+            lines.append(words.LIBRARY_ALBUM_MORE_TRACKS(n=entry.tracks - len(tracks)))
+        shown = lines or [words.LIBRARY_ALBUM_NO_TRACKS()]
         self.view.details.set_tracks(shown)
         self.view.show_album_tracks(entry, shown)
         plan = self._details_plan

@@ -23,7 +23,7 @@ import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QContextMenuEvent, QImage, QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 from sqlalchemy import func, select
 from tests.unit.application.analytics_qc_support import qc_library
 
@@ -31,7 +31,7 @@ from beatneat.application.library_analytics import TABS
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.repositories import _inventory_filter_expression
-from beatneat.ui.charts import ChartCard, ChartView
+from beatneat.ui.charts import SELECT_MODIFIER, ChartCard, ChartView
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.navigation_map import Workspace
 
@@ -427,8 +427,9 @@ def test_the_duplicate_tiles_open_the_duplicates_workspace(window: MainWindow) -
 
 def test_the_caption_names_the_platform_modifier(window: MainWindow) -> None:
     _analytics(window, "overview")
-    caption = window.analytics_workspace.findChild(type(window.status_label), "analyticsCaption")
+    caption = window.analytics_workspace.findChild(QLabel, "analyticsCaption")
     assert caption is not None and "+click selects several marks" in caption.text()
+    assert f"{SELECT_MODIFIER}+click" in caption.text()
     assert window.findChild(QPushButton, "chartOpenSelectionButton") is not None
 
 

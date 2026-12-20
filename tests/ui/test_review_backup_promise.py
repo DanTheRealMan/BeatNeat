@@ -14,6 +14,7 @@ from pytestqt.qtbot import QtBot
 from tests.ui.test_main_window import _ONE_PIXEL_PNG
 from tests.ui.test_v0865_review_saved_covers import _embedded, _row_of, _select
 from tests.ui.test_v0865_saved_cover_review_fixes import _approve_with_covers
+from tests.unit.application.wsl_drive import save_over
 
 from beatneat.application.saved_cover_writes import SavedCoverOutcome
 from beatneat.application.saved_covers import SavedCover, covers_waiting_after_apply
@@ -55,7 +56,7 @@ def test_local_review_and_cover_keep_the_choice_shown_during_confirmation(
     _strategy(window, keep)
     _select(window, tuple(_row_of(window, song) for song in songs))
     specs: list[WriteConfirmationSpec] = []
-    release = review_apply_controller.release_committed_backup
+    release = review_apply_controller.release_after_write
     released: list[Path] = []
     writes: list[bool] = []
     promises: list[tuple[bool, bool | None]] = []
@@ -67,9 +68,9 @@ def test_local_review_and_cover_keep_the_choice_shown_during_confirmation(
         _strategy(window, later)
         return True
 
-    def release_tags(path: Path, root: Path) -> None:
-        released.append(path)
-        release(path, root)
+    def release_tags(receipt: Any, root: Path) -> str | None:
+        released.append(receipt.backup_path)
+        return release(receipt, root)
 
     def embed(**options: Any) -> Any:
         writes.append(options["retain_backup"])
@@ -80,7 +81,7 @@ def test_local_review_and_cover_keep_the_choice_shown_during_confirmation(
         return execute(**options)
 
     monkeypatch.setattr(review_apply_controller, "confirm_write", confirm)
-    monkeypatch.setattr(review_apply_controller, "release_committed_backup", release_tags)
+    monkeypatch.setattr(review_apply_controller, "release_after_write", release_tags)
     monkeypatch.setattr(artwork, "_execute_authorized_artwork_cohort", embed)
     monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_k: QMessageBox.StandardButton.Yes)
     if kind == "queued":
@@ -184,6 +185,8 @@ def test_activity_confirms_current_writer_retention_and_never_rechecks_the_setti
     assert ("Each cover write has its own Undo" in words) is keep
     if not keep:
         assert "old picture" in words and "cannot be undone" in words
+        if not server:
+            assert "2 of 4 cover" in words
     window.close()
 
 
@@ -191,6 +194,7 @@ def test_automatic_cover_catch_up_keeps_individual_promises_in_one_batch(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     controller = Mock()
+    controller._execute_authorized_artwork_cohort.return_value.backup_notices = ()
     settings = controller._window._user_settings
     settings.backup_directory = str(tmp_path / "backups")
     settings.backup_strategy = "database_history"
@@ -326,3 +330,48 @@ def test_desktop_folder_picture_rechecks_everything_except_the_promised_backup(
         service.update_settings({"artwork_preserve_capped_originals": False})
         with pytest.raises(ValueError, match="album image settings"):
             check()
+
+
+@pytest.mark.parametrize("kind", ["single", "bulk", "cover"])
+def test_the_window_names_the_original_it_keeps_after_another_save(
+    qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    """Database history only. Another program saves right after the write."""
+    names = ("one", "two") if kind == "bulk" else ("one",)
+    _factory, songs, window = _approve_with_covers(qtbot, tmp_path, names)
+    _strategy(window, False)
+    _select(window, tuple(_row_of(window, song) for song in songs))
+    module = artwork_apply_controller if kind == "cover" else review_apply_controller
+    release, kept, warnings = module.release_after_write, list[Path](), list[str]()
+
+    def after_another_save(receipt: Any, root: Path) -> str | None:
+        song = getattr(receipt, "target_path", receipt.source_path)
+        save_over(song, song.read_bytes() + b"somebody's edit")
+        kept.append(receipt.backup_path)
+        return release(receipt, root)
+
+    monkeypatch.setattr(module, "release_after_write", after_another_save)
+    monkeypatch.setattr(review_apply_controller, "confirm_write", lambda *_a, **_k: True)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_k: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(
+        window, "_show_operation_warning", lambda _title, text: warnings.append(text)
+    )
+    try:
+        window.review_apply_controller.apply_review_selection()
+        qtbot.waitUntil(
+            lambda: any("keeps the original" in text for text in warnings), timeout=30000
+        )
+        (text,) = (text for text in warnings if "keeps the original" in text)
+        assert len(kept) == len(songs)
+        for backup in kept:
+            assert backup.is_file() and f'the original at "{backup}"' in text
+        if kind == "single":
+            assert window._last_file_receipt is not None  # its Undo is still there
+        qtbot.waitUntil(
+            lambda: (
+                window._file_mutation_thread is None and window._artwork_mutation_thread is None
+            ),
+            timeout=30000,
+        )
+    finally:
+        window.close()

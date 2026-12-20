@@ -270,13 +270,13 @@ def test_individual_file_and_picture_interruption(tmp_path, monkeypatch, undo, c
             raise SystemExit("intent")
         return event
 
-    def copy(source, destination, identity):
+    def copy(source, destination, identity, **proof):
         stage = "rename-stage" in destination.name
         if (cut == "backup" and (not stage or undo)) or (cut == "stage" and stage):
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(source.read_bytes()[:3])
             raise SystemExit("partial")
-        original_copy(source, destination, identity)
+        original_copy(source, destination, identity, **proof)
 
     def remove(*args, **kwargs):
         original_remove(*args, **kwargs)
@@ -334,8 +334,8 @@ def test_case_change_recovers_the_real_staging_name(tmp_path, monkeypatch, undo)
         source, target = target, source
     publish = rename._publish_without_replace
 
-    def interrupt(old, new):
-        publish(old, new)
+    def interrupt(old, new, **proof):
+        publish(old, new, **proof)
         if "rename-stage" in new.name:
             raise SystemExit("stage only")
 

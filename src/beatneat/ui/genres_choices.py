@@ -21,6 +21,8 @@ from PySide6.QtCore import QEvent, QObject, QPoint, Qt, Signal
 from PySide6.QtGui import QHelpEvent, QMouseEvent
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QToolTip, QWidget
 
+from beatneat.ui import review_messages as msg
+
 
 class DisabledClicks(QObject):
     """Calls ``clicked(global point)`` when a left press lands on a disabled part of the watched
@@ -97,7 +99,7 @@ class SharedChoice(QWidget):
     def set_applies(self, applies: bool, reason: str = "") -> None:
         """Enable the control, or disable it and say why (``reason``, a short sentence)."""
 
-        self._reason = "" if applies else reason or "This view does not follow this choice."
+        self._reason = "" if applies else reason or msg.GCARDS_UNUSED()
         self.control.setEnabled(applies)
         self.caption.setEnabled(applies)
         tip = self._tooltip if applies else self._reason

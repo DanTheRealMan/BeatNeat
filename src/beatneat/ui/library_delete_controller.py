@@ -37,6 +37,7 @@ from beatneat.application.job_checkpoints import JobCheckpoint
 from beatneat.application.removal_playlists import (
     PlaylistRemovalChoice,
 )
+from beatneat.application.restored_file import shown_notices
 from beatneat.automation.desktop_server import (
     LONG_PREVIEW_TIMEOUT_SECONDS,
     SERVER_MODE_LABEL,
@@ -44,6 +45,7 @@ from beatneat.automation.desktop_server import (
     DesktopServerUnavailable,
 )
 from beatneat.db.duplicate_recovery_repository import DuplicateRecoveryEventStore
+from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
 from beatneat.ui.background_workers import FilePreflightWorker, ScanCancellationToken
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
@@ -527,6 +529,7 @@ class LibraryDeleteController(JobController):
                     summary=(
                         f"{noun} ({format_bytes(byte_count)}) leave the Library for the "
                         "destinations listed below."
+                        f" {msg.SCOPE_RESCAN()}"
                     ),
                     rows=tuple(
                         ChangeRow(
@@ -887,6 +890,12 @@ class LibraryDeleteController(JobController):
                 "Restore completed with issues",
                 f"{count:,} file(s) restored; {len(failed):,} were not.\n\n"
                 + safe_status_error("; ".join(str(item.get("message", "")) for item in failed[:5])),
+            )
+        # A recovery copy had to stay. Each text says why, and where it is.
+        notices = [str(item["notice"]) for item in restored if item.get("notice")]
+        if notices:
+            window._show_operation_warning(
+                "Recovery copies were kept", "\n\n".join(shown_notices(notices))
             )
 
     def _confirm_restore(self, preview: dict[str, Any]) -> None:

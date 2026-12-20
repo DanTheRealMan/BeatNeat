@@ -100,7 +100,7 @@ def test_every_settings_group_scrolls_and_gives_each_row_its_full_height(
 def test_the_naming_write_policy_wraps_instead_of_widening_the_group(window: MainWindow) -> None:
     label = window.findChild(QLabel, "namingWritePolicyNote")
     assert isinstance(label, QLabel)
-    assert label.text().startswith("Flat formats rename in the current folder.")
+    assert label.text().startswith("A pattern without folders renames a file where it is.")
     assert label.wordWrap()
     assert window.settings_workspace.group_page("names").isAncestorOf(label)
 

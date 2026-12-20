@@ -954,7 +954,7 @@ class ContentMismatchRename:
                 "Use Undo rename for this earlier rename. This undo is for a file renamed "
                 "to match its format."
             )
-        undone = service.undo_filename_rename(operation_id)
+        undone = service.undo_filename_rename(operation_id, synchronize_plex=False)
         restored = [Path(path) for path in undone.get("restored_paths", [])]
         undone["registration"] = self._register(restored) if restored else {}
         plex_sync = service._automatic_plex_after_apply(restored, scan_required=True)

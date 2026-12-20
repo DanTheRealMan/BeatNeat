@@ -52,14 +52,16 @@ from beatneat.application.assistant_setup import (
 from beatneat.application.assistant_trial import AssistantChoice, choice_updates
 from beatneat.config import UserSettings
 from beatneat.domain.assistant import AssistantPrivacy, provider_label
+from beatneat.domain.naming_parts import NamingError, parse_naming_pattern
+from beatneat.messages import viewing_draft
 from beatneat.providers.acoustid_keys import (
-    ACOUSTID_APPLICATION_KEY_LABEL,
-    ACOUSTID_APPLICATION_KEY_LINK,
     ACOUSTID_APPLICATION_KEY_URL,
     packaged_application_key_state,
 )
+from beatneat.ui import review_messages as words
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
 from beatneat.ui.first_run_assistant import AssistantStep, AssistantStepCallbacks
+from beatneat.ui.first_run_text import BODY_MAXIMUM_WIDTH, callback_text, setup_count
 from beatneat.ui.first_run_text import guide_label as _label
 from beatneat.ui.first_run_text import set_tone as _set_tone
 from beatneat.ui.removal_recovery import (
@@ -74,17 +76,63 @@ PLEX_REFERENCE = "keyring:beatneat/plex"
 CHROMAPRINT_URL = "https://acoustid.org/chromaprint"
 ACOUSTID_KEY_URL = ACOUSTID_APPLICATION_KEY_URL
 
-STEP_TITLES: tuple[str, ...] = (
-    "Welcome",
-    "Music folders",
-    "Identification",
-    "Plex",
-    "Assistant",
-    "Summary",
+_STEP_NAMES = (
+    words.STEP_WELCOME,
+    words.STEP_MUSIC,
+    words.STEP_IDENTIFY,
+    None,
+    words.STEP_ASSISTANT,
+    words.STEP_SUMMARY,
 )
-IDENTIFICATION_STEP = STEP_TITLES.index("Identification")
-PLEX_STEP = STEP_TITLES.index("Plex")
-ASSISTANT_STEP = STEP_TITLES.index("Assistant")
+# Keep the English names for callers. Navigation always uses the page index.
+STEP_TITLES = tuple(name.text if name else "Plex" for name in _STEP_NAMES)
+IDENTIFICATION_STEP, PLEX_STEP, ASSISTANT_STEP = 2, 3, 4
+_STEP_STATES = {
+    "current": words.CURRENT,
+    "done": words.DONE,
+    "todo": words.TODO,
+    "optional": words.OPTIONAL,
+}
+
+# Shared services report diagnostics in English. Only localize them for display.
+_CONNECTION_PROBLEMS = (
+    words.SETUP_CONNECT_DISABLED,
+    words.SETUP_CONNECT_FIRST,
+    words.SETUP_CONNECT_KEY,
+    words.SETUP_CONNECT_KEY_LONG,
+    words.SETUP_CONNECT_KEYS_MATCH,
+    words.SETUP_CONNECT_CONFLICT,
+    words.SETUP_CONNECT_OPEN,
+    words.SETUP_CONNECT_FAILED,
+    words.SETUP_CONNECT_CHECK,
+    words.SETUP_CONNECT_UNSAVED,
+    words.SETUP_PERMISSION_FAILED,
+    words.SETUP_PERMISSION_KEY_SAVED,
+    words.SETUP_INSTALL_CHANGED,
+    words.SETUP_RECOVERING,
+    words.SETUP_RECOVERY_FAILED,
+    words.SETUP_HANDOVER,
+    words.SETUP_SERVER_WRITING,
+    words.SETUP_HELPER_WRITING,
+    words.SETUP_WINDOW_WRITING,
+    words.SETUP_PROCESS_WRITING,
+)
+
+
+def names_note(settings: UserSettings) -> str:
+    """One sentence about the names and folders Apply gives songs; empty when it gives none."""
+
+    if settings.path_update_mode == "keep_current":
+        return ""
+    try:
+        fields = parse_naming_pattern(settings.naming_template).folder_fields
+    except NamingError:
+        return ""
+    if "album" in fields and fields & {"album_artist", "artist"}:
+        return words.NAMING_SETUP_ALBUM()
+    if fields:
+        return words.NAMING_SETUP_OWN()
+    return words.NAMING_SETUP_FLAT()
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +162,8 @@ class FirstRunEnvironment:
     fresh: bool = False
     account_connected: bool = False
     data_dir: Path | None = None
+    # 0.9.2: what Apply does with file and folder names under the saved settings.
+    names_note: str = ""
 
     @classmethod
     def from_settings(
@@ -143,6 +193,7 @@ class FirstRunEnvironment:
             fresh=fresh,
             account_connected=account_connected,
             data_dir=data_dir,
+            names_note=names_note(settings),
             plex_enabled=settings.plex_enabled,
             plex_server_url=settings.plex_server_url,
             plex_token_stored=bool(settings.plex_credential_ref),
@@ -193,8 +244,8 @@ def _validation_message(exc: ValidationError) -> str:
     messages = []
     for error in exc.errors():
         message = str(error.get("msg", "")).removeprefix("Value error, ")
-        messages.append(message)
-    return " ".join(messages) or "A value is not valid."
+        messages.append(callback_text(message, words.SETUP_PLEX_URL_ERROR))
+    return " ".join(messages) or words.SETUP_VALUE_INVALID()
 
 
 def _persist(settings: UserSettings, persist: Callable[[UserSettings], bool]) -> bool:
@@ -221,30 +272,21 @@ def _finish_assistant(
             # Credential backends can include a secret in their exception text. Leave
             # unrelated settings alone when putting the earlier Assistant choice back.
             old = {name: getattr(previous, name) for name in choice_updates(choice)}
-            problem = f"The {provider_label(choice.provider)} key was not stored. "
+            problem = words.SETUP_KEY_FAILED(provider=provider_label(choice.provider))
             try:
                 restored = UserSettings.model_validate({**saved.model_dump(), **old})
             except ValidationError:
                 restored = None
             if restored is not None and (saved == restored or _persist(restored, persist)):
-                return (
-                    restored,
-                    problem + "The previous Assistant settings were restored. Try again.",
-                )
-            return saved, problem + (
-                "The new Assistant settings were kept. Check the key in Settings > AI providers."
-            )
-    kept = (
-        "The Assistant settings and key were kept."
-        if choice.key
-        else "The Assistant settings were kept. No key was changed."
-    )
+                return restored, f"{problem} {words.SETUP_RESTORED()}"
+            return saved, f"{problem} {words.SETUP_NOT_RESTORED()}"
+    kept = words.SETUP_KEY_KEPT() if choice.key else words.SETUP_NO_KEY_CHANGED()
     try:
         confirmed = confirm(Consent(choice.provider, effective_privacy(saved)))
     except Exception:
-        return saved, f"{kept} The privacy choice wasn't saved. Confirm it again in the Assistant."
+        return saved, f"{kept} {words.SETUP_PRIVACY_UNSAVED()}"
     if confirmed is False:
-        return saved, f"{kept} The privacy choice lasts only for this session. Try saving again."
+        return saved, f"{kept} {words.SETUP_PRIVACY_SESSION()}"
     return saved, ""
 
 
@@ -277,15 +319,15 @@ def apply_first_run_plan(
             updates["local_removal_destination"] = "managed_recovery"
             updates["backup_directory"] = str(plan.recovery.folder)
         else:
-            problems.append("Choose a recovery folder outside the Library.")
-    for secret, field_name, default_reference, name in (
+            problems.append(words.SETUP_RECOVERY_OUTSIDE())
+    for secret, field_name, default_reference, failure in (
         (
             plan.acoustid_key,
             "acoustid_credential_ref",
             ACOUSTID_REFERENCE,
-            f"The {ACOUSTID_APPLICATION_KEY_LABEL}",
+            words.SETUP_ACOUSTID_UNSAVED,
         ),
-        (plan.plex_token, "plex_credential_ref", PLEX_REFERENCE, "The Plex token"),
+        (plan.plex_token, "plex_credential_ref", PLEX_REFERENCE, words.SETUP_PLEX_UNSAVED),
     ):
         if not secret.strip():
             continue
@@ -294,7 +336,7 @@ def apply_first_run_plan(
         try:
             store_secret(reference, secret.strip())
         except Exception:
-            problems.append(f"{name} was not stored. Check the credential store and try again.")
+            problems.append(failure())
         else:
             updates[field_name] = reference
     assistant = plan.assistant
@@ -306,12 +348,10 @@ def apply_first_run_plan(
         try:
             candidate = UserSettings.model_validate({**settings.model_dump(), **updates})
         except ValidationError as exc:
-            problems.append(f"Settings were not saved: {_validation_message(exc)}")
+            problems.append(words.SETUP_INVALID(detail=_validation_message(exc)))
         else:
             if not _persist(candidate, persist):
-                problems.append(
-                    "Settings were not saved: this window cannot write to the database now."
-                )
+                problems.append(words.SETUP_UNSAVED())
             else:
                 saved_settings = candidate
                 if assistant is not None:
@@ -329,7 +369,7 @@ def apply_first_run_plan(
             add_root(folder, plan.recursive)
         # A refused root (read-only window, unreadable path) is reported, never fatal.
         except (OSError, ValueError, RuntimeError, SQLAlchemyError) as exc:
-            problems.append(f"{folder} was not added: {exc}")
+            problems.append(words.SETUP_FOLDER_FAILED(path=str(folder), reason=str(exc)))
         else:
             added.append(folder)
     return FirstRunResult(
@@ -371,13 +411,16 @@ class FirstRunCallbacks:
 
 
 def choose_folder_dialog(parent: QWidget, start: str) -> Path | None:
-    selected = QFileDialog.getExistingDirectory(parent, "Choose a music folder", start)
+    selected = QFileDialog.getExistingDirectory(parent, words.SETUP_FOLDER_PICKER(), start)
     return Path(selected) if selected else None
 
 
 def choose_fpcalc_dialog(parent: QWidget, start: str) -> str | None:
     selected, _filter = QFileDialog.getOpenFileName(
-        parent, "Choose fpcalc", start, "fpcalc (fpcalc.exe fpcalc);;Programs (*.exe)"
+        parent,
+        words.SETUP_FPCALC_PICKER(),
+        start,
+        f"fpcalc (fpcalc.exe fpcalc);;{words.SETUP_PROGRAMS()} (*.exe)",
     )
     return selected or None
 
@@ -400,8 +443,8 @@ class FirstRunDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("firstRunDialog")
-        self.setWindowTitle("Set up BeatNeat")
-        self.setAccessibleName("Set up BeatNeat")
+        self.setWindowTitle(words.SETUP_TITLE())
+        self.setAccessibleName(words.SETUP_TITLE())
         self.setModal(True)
         self.resize(820, 600)
         self._environment = environment
@@ -423,10 +466,11 @@ class FirstRunDialog(QDialog):
         steps_layout = QVBoxLayout(steps_frame)
         steps_layout.setContentsMargins(12, 16, 12, 16)
         steps_layout.setSpacing(4)
-        steps_layout.addWidget(_label("SETUP", "firstRunStepsLabel", wrap=False))
+        steps_layout.addWidget(_label(words.SETUP(), "firstRunStepsLabel", wrap=False))
         self.step_items: list[QLabel] = []
-        for number, title in enumerate(STEP_TITLES, start=1):
-            item = _label(f"{number}  {title}", "firstRunStepItem", wrap=False)
+        self._step_names = tuple(name() if name else "Plex" for name in _STEP_NAMES)
+        for number, title in enumerate(self._step_names, start=1):
+            item = _label(f"{number}  {title}", "firstRunStepItem", wrap=viewing_draft())
             self.step_items.append(item)
             steps_layout.addWidget(item)
         steps_layout.addStretch(1)
@@ -447,43 +491,38 @@ class FirstRunDialog(QDialog):
         column.addWidget(self.pages, 1)
 
         actions = QHBoxLayout()
-        self.close_button = QPushButton("Close")
+        self.close_button = QPushButton(words.CLOSE())
         self.close_button.setObjectName("firstRunCloseButton")
         self.close_button.setProperty("kind", "quiet")
-        self.close_button.setToolTip(
-            "Close setup. Downloads and account connection choices are kept. "
-            "Help > Set up BeatNeat opens it again."
-        )
+        self.close_button.setToolTip(words.CLOSE_TIP())
         self.close_button.clicked.connect(self.reject)
         actions.addWidget(self.close_button)
         actions.addStretch(1)
-        self.back_button = QPushButton("Back")
+        self.back_button = QPushButton(words.SETUP_BACK())
         self.back_button.setObjectName("firstRunBackButton")
         self.back_button.clicked.connect(self.go_back)
         actions.addWidget(self.back_button)
-        self.next_button = QPushButton("Next")
+        self.next_button = QPushButton(words.SETUP_NEXT())
         self.next_button.setObjectName("firstRunNextButton")
         self.next_button.setProperty("kind", "primary")
         self.next_button.setDefault(True)
         self.next_button.clicked.connect(self.go_next)
         actions.addWidget(self.next_button)
-        self.summary_button = QPushButton("Review setup")
+        self.summary_button = QPushButton(words.SETUP_REVIEW())
         self.summary_button.setObjectName("firstRunToSummaryButton")
         self.summary_button.setProperty("kind", "primary")
-        self.summary_button.setToolTip("Go straight to the summary and choose whether to scan.")
+        self.summary_button.setToolTip(words.SETUP_REVIEW_TIP())
         self.summary_button.clicked.connect(self._review_setup)
         actions.addWidget(self.summary_button)
-        self.finish_button = QPushButton("Finish")
+        self.finish_button = QPushButton(words.SETUP_FINISH())
         self.finish_button.setObjectName("firstRunFinishButton")
-        self.finish_button.setToolTip("Save the choices and close setup.")
+        self.finish_button.setToolTip(words.SETUP_FINISH_TIP())
         self.finish_button.clicked.connect(lambda: self.finish(start_tour=False))
         actions.addWidget(self.finish_button)
-        self.finish_tour_button = QPushButton("Finish and take the tour")
+        self.finish_tour_button = QPushButton(words.SETUP_TOUR())
         self.finish_tour_button.setObjectName("firstRunFinishTourButton")
         self.finish_tour_button.setProperty("kind", "primary")
-        self.finish_tour_button.setToolTip(
-            "Save the choices, then a short tour of the main controls (about a minute)."
-        )
+        self.finish_tour_button.setToolTip(words.SETUP_TOUR_TIP())
         self.finish_tour_button.clicked.connect(lambda: self.finish(start_tour=True))
         actions.addWidget(self.finish_tour_button)
         column.addLayout(actions)
@@ -511,19 +550,15 @@ class FirstRunDialog(QDialog):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        layout.addWidget(_label("Welcome to BeatNeat", "firstRunWelcomeTitle"))
+        layout.addWidget(_label(words.WELCOME(), "firstRunWelcomeTitle"))
         for text in (
-            "BeatNeat reads your music files, proposes corrections to their tags, covers and "
-            "names, and changes nothing until you approve and apply them. Every change is "
-            "backed up and can be undone.",
-            "Setup takes a few minutes. Every step is optional, and you can change everything "
-            "later in Settings.",
+            words.PROMISE(),
+            words.OPTIONAL_STEPS(),
         ):
             layout.addWidget(_label(text, "firstRunBody"))
         layout.addWidget(
             _label(
-                "Setup never changes your music files. Scanning only reads them, and starts only "
-                "when you choose it.",
+                words.SCAN_PROMISE(),
                 "firstRunCaption",
             )
         )
@@ -533,42 +568,42 @@ class FirstRunDialog(QDialog):
     def _folders_page(self) -> QWidget:
         page, layout = self._page(
             "firstRunFoldersPage",
-            "Choose your music folders",
-            "Add each folder that holds music. BeatNeat remembers the folders and reads them "
-            "only when you scan.",
+            words.SETUP_FOLDERS_TITLE(),
+            words.SETUP_FOLDERS_INTRO(),
         )
+        if self._environment.names_note:
+            layout.addWidget(_label(self._environment.names_note, "firstRunNamesNote"))
         self.folder_list = QListWidget()
         self.folder_list.setObjectName("firstRunFolderList")
-        self.folder_list.setAccessibleName("Music folders")
+        self.folder_list.setAccessibleName(words.STEP_MUSIC())
         for root in self._environment.roots:
-            item = QListWidgetItem(f"{root}  (already added)")
+            item = QListWidgetItem(words.SETUP_FOLDER_SAVED(path=str(root)))
             item.setData(Qt.ItemDataRole.UserRole, "")
-            item.setToolTip("Added before; Library manages it.")
+            item.setToolTip(words.SETUP_FOLDER_SAVED_TIP())
             self.folder_list.addItem(item)
         self.folder_list.currentRowChanged.connect(lambda _row: self._update_folder_actions())
         layout.addWidget(self.folder_list, 1)
         row = QHBoxLayout()
-        self.add_folder_button = QPushButton("Add folder")
+        self.add_folder_button = QPushButton(words.SETUP_FOLDER_ADD())
         self.add_folder_button.setObjectName("firstRunAddFolderButton")
-        self.add_folder_button.setToolTip("Choose a folder that holds music.")
+        self.add_folder_button.setToolTip(words.SETUP_FOLDER_ADD_TIP())
         self.add_folder_button.clicked.connect(self._add_folder)
         row.addWidget(self.add_folder_button)
-        self.remove_folder_button = QPushButton("Remove")
+        self.remove_folder_button = QPushButton(words.SETUP_FOLDER_REMOVE())
         self.remove_folder_button.setObjectName("firstRunRemoveFolderButton")
-        self.remove_folder_button.setToolTip("Leave the selected new folder out.")
+        self.remove_folder_button.setToolTip(words.SETUP_FOLDER_REMOVE_TIP())
         self.remove_folder_button.clicked.connect(self._remove_folder)
         row.addWidget(self.remove_folder_button)
         row.addStretch(1)
         layout.addLayout(row)
-        self.recursive_checkbox = QCheckBox("Include subfolders")
+        self.recursive_checkbox = QCheckBox(words.SETUP_RECURSIVE())
         self.recursive_checkbox.setObjectName("firstRunRecursiveCheckBox")
         self.recursive_checkbox.setChecked(self._environment.default_recursive)
-        self.recursive_checkbox.setToolTip("Scan every folder below the ones you add.")
+        self.recursive_checkbox.setToolTip(words.SETUP_RECURSIVE_TIP())
         layout.addWidget(self.recursive_checkbox)
         layout.addWidget(
             _label(
-                "Folders on a network share work too, for example \\\\server\\music. You can "
-                "skip this step and add folders in Library later.",
+                words.SETUP_SHARES(path=r"\\server\music"),
                 "firstRunCaption",
             )
         )
@@ -580,31 +615,31 @@ class FirstRunDialog(QDialog):
 
         page, layout = self._page(
             "firstRunIdentificationPage",
-            "Identify your music",
-            "To scan tags offline, skip straight to Review setup.",
+            words.SETUP_IDENTIFY_TITLE(),
+            words.SETUP_IDENTIFY_INTRO(),
         )
         layout.setSpacing(7)
-        layout.addWidget(_label("FINGERPRINTING TOOL", "firstRunStepsLabel", wrap=False))
+        layout.addWidget(_label(words.SETUP_FINGERPRINT(), "firstRunStepsLabel", wrap=False))
         self.fpcalc_status = _label("", "firstRunStatus")
-        self.fpcalc_status.setAccessibleName("Fingerprinting tool status")
+        self.fpcalc_status.setAccessibleName(words.SETUP_FINGERPRINT_STATUS())
         layout.addWidget(self.fpcalc_status)
         fpcalc_row = QHBoxLayout()
-        get_fpcalc = QPushButton("Get Chromaprint")
+        get_fpcalc = QPushButton(words.SETUP_GET_CHROMAPRINT())
         get_fpcalc.setObjectName("firstRunGetFpcalcButton")
-        get_fpcalc.setToolTip("Review the download details before getting fpcalc.")
+        get_fpcalc.setToolTip(words.SETUP_GET_CHROMAPRINT_TIP())
         get_fpcalc.clicked.connect(self._get_fpcalc)
         get_fpcalc.setVisible(can_download("fpcalc"))
         fpcalc_row.addWidget(get_fpcalc)
-        self.choose_fpcalc_button = QPushButton("Choose fpcalc…")
+        self.choose_fpcalc_button = QPushButton(words.SETUP_CHOOSE_FPCALC())
         self.choose_fpcalc_button.setObjectName("firstRunChooseFpcalcButton")
-        self.choose_fpcalc_button.setToolTip("Point BeatNeat at fpcalc.exe on this PC.")
+        self.choose_fpcalc_button.setToolTip(words.SETUP_CHOOSE_FPCALC_TIP())
         self.choose_fpcalc_button.clicked.connect(self._choose_fpcalc)
         fpcalc_row.addWidget(self.choose_fpcalc_button)
-        website = QPushButton("Website")
+        website = QPushButton(words.SETUP_WEBSITE())
         website.setObjectName("firstRunOpenChromaprintButton")
-        website.setAccessibleName("Open the Chromaprint website")
+        website.setAccessibleName(words.SETUP_WEBSITE_A11Y())
         website.setProperty("kind", "quiet")
-        website.setToolTip(f"Open {CHROMAPRINT_URL} in your browser.")
+        website.setToolTip(words.SETUP_OPEN_URL(url=CHROMAPRINT_URL))
         website.clicked.connect(lambda: self._callbacks.open_url(CHROMAPRINT_URL))
         fpcalc_row.addWidget(website)
         for button in (get_fpcalc, self.choose_fpcalc_button, website):
@@ -612,43 +647,41 @@ class FirstRunDialog(QDialog):
         fpcalc_row.addStretch(1)
         layout.addLayout(fpcalc_row)
         layout.addSpacing(6)
-        layout.addWidget(_label("ONLINE LOOKUPS", "firstRunStepsLabel", wrap=False))
-        self.online_checkbox = QCheckBox("Allow online lookups")
+        layout.addWidget(_label(words.SETUP_ONLINE(), "firstRunStepsLabel", wrap=False))
+        self.online_checkbox = QCheckBox(words.SETUP_ALLOW_ONLINE())
         self.online_checkbox.setObjectName("firstRunOnlineLookupCheckBox")
         self.online_checkbox.setChecked(self._environment.online_lookup_enabled)
-        self.online_checkbox.setToolTip(
-            "Sends fingerprints and tags, never audio, to the services below."
-        )
+        self.online_checkbox.setToolTip(words.SETUP_ALLOW_ONLINE_TIP())
         layout.addWidget(self.online_checkbox)
         layout.addWidget(
             _label(
-                "Sends fingerprints and tags to the services you choose. Your audio stays here.",
+                words.SETUP_ALLOW_ONLINE_NOTE(),
                 "firstRunCaption",
             )
         )
-        self.acoustid_checkbox = QCheckBox("Use AcoustID to recognise songs by sound")
+        self.acoustid_checkbox = QCheckBox(words.SETUP_ACOUSTID())
         self.acoustid_checkbox.setObjectName("firstRunAcoustidCheckBox")
         self.acoustid_checkbox.setChecked(self._environment.acoustid_enabled)
         layout.addWidget(self.acoustid_checkbox)
-        self.musicbrainz_checkbox = QCheckBox("Use MusicBrainz for releases and albums")
+        self.musicbrainz_checkbox = QCheckBox(words.SETUP_MUSICBRAINZ())
         self.musicbrainz_checkbox.setObjectName("firstRunMusicBrainzCheckBox")
         self.musicbrainz_checkbox.setChecked(self._environment.musicbrainz_enabled)
         layout.addWidget(self.musicbrainz_checkbox)
-        key_row = QHBoxLayout()
+        key_row = QVBoxLayout() if viewing_draft() else QHBoxLayout()
         self.acoustid_key_edit = QLineEdit()
         self.acoustid_key_edit.setObjectName("firstRunAcoustidKeyEdit")
-        self.acoustid_key_edit.setAccessibleName(ACOUSTID_APPLICATION_KEY_LABEL)
+        self.acoustid_key_edit.setAccessibleName(words.SETUP_ACOUSTID_KEY())
         self.acoustid_key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.acoustid_key_edit.setPlaceholderText(
-            "A key is stored. Type a new one to replace it."
+            words.SETUP_ACOUSTID_STORED()
             if self._environment.acoustid_key_stored
-            else ACOUSTID_APPLICATION_KEY_LABEL
+            else words.SETUP_ACOUSTID_KEY()
         )
         key_row.addWidget(self.acoustid_key_edit, 1)
-        get_key = QPushButton(ACOUSTID_APPLICATION_KEY_LINK)
+        get_key = QPushButton(words.SETUP_REGISTER())
         get_key.setObjectName("firstRunGetAcoustidKeyButton")
         get_key.setProperty("kind", "quiet")
-        get_key.setToolTip(f"Open {ACOUSTID_KEY_URL} in your browser.")
+        get_key.setToolTip(words.SETUP_OPEN_URL(url=ACOUSTID_KEY_URL))
         get_key.clicked.connect(lambda: self._callbacks.open_url(ACOUSTID_KEY_URL))
         key_row.addWidget(get_key)
         layout.addLayout(key_row)
@@ -657,27 +690,24 @@ class FirstRunDialog(QDialog):
         if not self._environment.built_in:
             layout.addWidget(
                 _label(
-                    "Register your own application for a key. Connect account saves any "
-                    "key you enter in Windows Credential Manager now.",
+                    words.SETUP_REGISTER_NOTE(),
                     "firstRunCaption",
                 )
             )
         layout.addWidget(
             _label(
-                "AcoustID needs your free account to look up fingerprints. "
-                "This saves your permission for online identification now, "
-                "even if you close setup.",
+                words.SETUP_CONNECT_NOTE(),
                 "firstRunCaption",
             )
         )
-        self.connect_button = QPushButton("Connect account…")
+        self.connect_button = QPushButton(words.SETUP_CONNECT())
         self.connect_button.setObjectName("firstRunConnectAcoustidButton")
-        self.connect_button.setAccessibleName("Connect your AcoustID account")
+        self.connect_button.setAccessibleName(words.SETUP_CONNECT_A11Y())
         self.connect_button.setMinimumHeight(24)
         self.connect_button.clicked.connect(self._connect_account)
         layout.addWidget(self.connect_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.connection_status = _label("", "firstRunStatus")
-        self.connection_status.setAccessibleName("AcoustID connection")
+        self.connection_status.setAccessibleName(words.SETUP_CONNECTION())
         self.connection_status.hide()
         layout.addWidget(self.connection_status)
         if self._environment.account_connected:
@@ -699,35 +729,31 @@ class FirstRunDialog(QDialog):
     def _plex_page(self) -> QWidget:
         page, layout = self._page(
             "firstRunPlexPage",
-            "Connect Plex (optional)",
-            "If Plex serves this music, BeatNeat can tell it about the files it changes, so "
-            "Plex shows the new tags and covers. Skip this step if you do not use Plex.",
+            words.SETUP_PLEX_TITLE(),
+            words.SETUP_PLEX_INTRO(),
         )
-        self.plex_checkbox = QCheckBox("Use Plex")
+        self.plex_checkbox = QCheckBox(words.SETUP_USE_PLEX())
         self.plex_checkbox.setObjectName("firstRunPlexEnabledCheckBox")
         self.plex_checkbox.setChecked(self._environment.plex_enabled)
         layout.addWidget(self.plex_checkbox)
         self.plex_url_edit = QLineEdit(self._environment.plex_server_url)
         self.plex_url_edit.setObjectName("firstRunPlexUrlEdit")
-        self.plex_url_edit.setAccessibleName("Plex server address")
+        self.plex_url_edit.setAccessibleName(words.SETUP_PLEX_ADDRESS())
         self.plex_url_edit.setPlaceholderText("http://localhost:32400")
         layout.addWidget(self.plex_url_edit)
         self.plex_token_edit = QLineEdit()
         self.plex_token_edit.setObjectName("firstRunPlexTokenEdit")
-        self.plex_token_edit.setAccessibleName("Plex token")
+        self.plex_token_edit.setAccessibleName(words.SETUP_PLEX_TOKEN())
         self.plex_token_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.plex_token_edit.setPlaceholderText(
-            "A token is stored. Type a new one to replace it."
+            words.SETUP_PLEX_STORED()
             if self._environment.plex_token_stored
-            else "Plex token"
+            else words.SETUP_PLEX_TOKEN()
         )
         layout.addWidget(self.plex_token_edit)
         layout.addWidget(
             _label(
-                "The token is stored in Windows Credential Manager. After setup, Test & Discover "
-                "in Settings > Plex and media servers chooses the Plex music library and "
-                "matches its "
-                "folders.",
+                words.SETUP_PLEX_NOTE(),
                 "firstRunCaption",
             )
         )
@@ -742,9 +768,8 @@ class FirstRunDialog(QDialog):
     def _assistant_page(self) -> QWidget:
         page, layout = self._page(
             "firstRunAssistantPage",
-            "Set up the Assistant (optional)",
-            "The Assistant answers questions about your library and prepares changes for you to "
-            "review. Where should its AI run?",
+            words.SETUP_ASSISTANT_TITLE(),
+            words.SETUP_ASSISTANT_INTRO(),
         )
         self.assistant_step = AssistantStep(
             self._callbacks.assistant,
@@ -760,6 +785,10 @@ class FirstRunDialog(QDialog):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.assistant_step)
+        if viewing_draft():
+            # Leave room for both radio captions and keep the privacy rows together.
+            scroll.setMinimumWidth(460)
+            self.assistant_step.setMaximumWidth(BODY_MAXIMUM_WIDTH)
         self.assistant_step.answered.connect(
             lambda: QTimer.singleShot(0, self, lambda: self._show_answer(scroll))
         )
@@ -774,8 +803,8 @@ class FirstRunDialog(QDialog):
     def _summary_page(self) -> QWidget:
         page, layout = self._page(
             "firstRunSummaryPage",
-            "Ready to finish",
-            "Finishing saves these choices. You can change each of them later in Settings.",
+            words.SETUP_SUMMARY_TITLE(),
+            words.SETUP_SUMMARY_INTRO(),
         )
         frame = QFrame()
         frame.setObjectName("firstRunSummary")
@@ -785,20 +814,17 @@ class FirstRunDialog(QDialog):
         self.summary_text.setObjectName("firstRunSummaryText")
         frame_layout.addWidget(self.summary_text)
         layout.addWidget(frame)
-        self.choose_recovery_button = QPushButton("Choose where removed files go…")
+        self.choose_recovery_button = QPushButton(words.SETUP_RECOVERY_CHOOSE())
         self.choose_recovery_button.setObjectName("firstRunChooseRecoveryButton")
         self.choose_recovery_button.clicked.connect(self._choose_recovery)
         layout.addWidget(self.choose_recovery_button)
-        self.scan_checkbox = QCheckBox("Scan the music folders now")
+        self.scan_checkbox = QCheckBox(words.SETUP_SCAN())
         self.scan_checkbox.setObjectName("firstRunScanNowCheckBox")
-        self.scan_checkbox.setToolTip(
-            "Scanning reads tags and technical facts; it changes no file."
-        )
+        self.scan_checkbox.setToolTip(words.SETUP_SCAN_TIP())
         layout.addWidget(self.scan_checkbox)
         layout.addWidget(
             _label(
-                "Setup changes no music file. Scanning only reads them. Help > Set up "
-                "BeatNeat opens this guide again.",
+                words.SETUP_SUMMARY_NOTE(),
                 "firstRunCaption",
             )
         )
@@ -806,6 +832,13 @@ class FirstRunDialog(QDialog):
         self.finish_status.hide()
         layout.addWidget(self.finish_status)
         layout.addStretch(1)
+        if viewing_draft():
+            scroll = QScrollArea()
+            scroll.setObjectName("firstRunSummaryScroll")
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(page)
+            return scroll
         return page
 
     # -- navigation ---------------------------------------------------------------------------
@@ -840,13 +873,15 @@ class FirstRunDialog(QDialog):
         if index == ASSISTANT_STEP:
             self.assistant_step.begin()
         total = self.pages.count()
-        self.step_count.setText(f"Step {index + 1} of {total}")
+        self.step_count.setText(words.STEP_COUNT(step=index + 1, total=total))
         for number, item in enumerate(self.step_items):
             state = "current" if number == index else "done" if number < index else "todo"
             if self._direct_summary and number in (PLEX_STEP, ASSISTANT_STEP):
                 state = "optional"
             item.setProperty("stepState", state)
-            item.setAccessibleName(f"{STEP_TITLES[number]}: {state.replace('todo', 'to do')}")
+            item.setAccessibleName(
+                words.STEP_A11Y(name=self._step_names[number], state=_STEP_STATES[state]())
+            )
             style = item.style()
             if style is not None:
                 style.unpolish(item)
@@ -874,13 +909,13 @@ class FirstRunDialog(QDialog):
         skips = index == ASSISTANT_STEP and not step.ready and not self._environment.assistant_now
         optional = index == IDENTIFICATION_STEP
         self.next_button.setText(
-            "Get started"
+            words.START()
             if index == 0
-            else "Plex and Assistant…"
+            else words.SETUP_MORE()
             if optional
-            else "Skip this step"
+            else words.SETUP_SKIP()
             if skips
-            else "Next"
+            else words.SETUP_NEXT()
         )
         kind = "" if skips or optional else "primary"
         if self.next_button.property("kind") != kind:
@@ -904,7 +939,7 @@ class FirstRunDialog(QDialog):
         self._new_folders.append(chosen)
         item = QListWidgetItem(str(chosen))
         item.setData(Qt.ItemDataRole.UserRole, str(chosen))
-        item.setToolTip("Added when you finish setup.")
+        item.setToolTip(words.SETUP_FOLDER_NEW_TIP())
         self.folder_list.addItem(item)
         self.folder_list.setCurrentItem(item)
         self._update_folder_actions()
@@ -937,7 +972,14 @@ class FirstRunDialog(QDialog):
         from beatneat.ui.program_download import get_program, program_blocker
 
         if problem := program_blocker(self):
-            self.fpcalc_status.setText(problem)
+            self.fpcalc_status.setText(
+                callback_text(
+                    problem,
+                    words.SETUP_DOWNLOAD_DISABLED,
+                    words.SETUP_DOWNLOAD_WAIT,
+                    words.SETUP_CLOSING,
+                )
+            )
             _set_tone(self.fpcalc_status, "danger")
             return
         chosen = get_program(self, "fpcalc", data_dir=self._environment.data_dir)
@@ -959,12 +1001,12 @@ class FirstRunDialog(QDialog):
 
     def _show_fpcalc_status(self) -> None:
         if self._fpcalc_available:
-            self.fpcalc_status.setText(f"Found: {self._environment.fpcalc_detail}")
+            self.fpcalc_status.setText(
+                words.SETUP_FPCALC_FOUND(detail=self._environment.fpcalc_detail)
+            )
             _set_tone(self.fpcalc_status, "ok")
         else:
-            self.fpcalc_status.setText(
-                "Not found. Get Chromaprint or choose fpcalc to make fingerprints on this PC."
-            )
+            self.fpcalc_status.setText(words.SETUP_FPCALC_MISSING())
             _set_tone(self.fpcalc_status, "neutral")
 
     def _update_online_options(self) -> None:
@@ -996,19 +1038,19 @@ class FirstRunDialog(QDialog):
             return
         self.connection_status.hide()
         if problem := self._callbacks.connect_account(self):
-            self.connection_status.setText(problem)
+            self.connection_status.setText(callback_text(problem, *_CONNECTION_PROBLEMS))
             _set_tone(self.connection_status, "danger")
             self.connection_status.show()
 
     def application_key_saved(self) -> None:
         self._environment = replace(self._environment, acoustid_key_stored=True)
         self.acoustid_key_edit.clear()
-        self.acoustid_key_edit.setPlaceholderText("A key is stored. Type a new one to replace it.")
+        self.acoustid_key_edit.setPlaceholderText(words.SETUP_ACOUSTID_STORED())
 
     def account_connected(self) -> None:
         self._environment = replace(self._environment, account_connected=True)
         self.connect_button.hide()
-        self.connection_status.setText("Connected to AcoustID.")
+        self.connection_status.setText(words.SETUP_CONNECTED())
         _set_tone(self.connection_status, "ok")
         self.connection_status.show()
         self._update_connection()
@@ -1026,9 +1068,7 @@ class FirstRunDialog(QDialog):
         if address.startswith(("http://", "https://")) and len(address) <= 512:
             self.plex_status.hide()
             return True
-        self.plex_status.setText(
-            "Enter the Plex server's address, starting with http:// or https://, or clear Use Plex."
-        )
+        self.plex_status.setText(words.SETUP_PLEX_INVALID())
         _set_tone(self.plex_status, "danger")
         self.plex_status.show()
         return False
@@ -1062,15 +1102,15 @@ class FirstRunDialog(QDialog):
         folders = len(environment.roots) + len(plan.folders)
         if plan.folders:
             names = ", ".join(str(folder) for folder in plan.folders)
-            folder_line = f"Music folders: {len(plan.folders)} to add ({names})."
+            folder_line = setup_count(words.SETUP_FOLDERS_NEW, len(plan.folders), names=names)
         elif folders:
-            folder_line = f"Music folders: {folders} already added."
+            folder_line = setup_count(words.SETUP_FOLDERS_OLD, folders)
         else:
-            folder_line = "Music folders: none yet. Add them in Library when you are ready."
+            folder_line = words.SETUP_FOLDERS_EMPTY()
         fpcalc_line = (
-            "Fingerprinting: fpcalc found."
+            words.SETUP_FINGERPRINT_READY()
             if self._fpcalc_available
-            else "Fingerprinting: fpcalc not found; identification waits for it."
+            else words.SETUP_FINGERPRINT_WAIT()
         )
         if plan.online_lookup_enabled:
             services = [
@@ -1081,31 +1121,27 @@ class FirstRunDialog(QDialog):
                 )
                 if used
             ]
-            online_line = f"Online lookups: on ({', '.join(services) or 'no service chosen'})."
+            online_line = words.SETUP_ONLINE_ON(
+                services=", ".join(services) or words.SETUP_ONLINE_NONE()
+            )
             if plan.acoustid_enabled:
                 if plan.acoustid_key:
-                    online_line += (
-                        f" The {ACOUSTID_APPLICATION_KEY_LABEL} will be stored in Credential "
-                        "Manager."
-                    )
+                    online_line += " " + words.SETUP_ACOUSTID_SAVE()
                 elif not environment.acoustid_key_stored and not environment.built_in:
-                    online_line += (
-                        f" AcoustID needs the {ACOUSTID_APPLICATION_KEY_LABEL} before it can "
-                        "identify."
-                    )
+                    online_line += " " + words.SETUP_ACOUSTID_MISSING()
                 if environment.account_connected:
-                    online_line += " Connected to AcoustID."
+                    online_line += " " + words.SETUP_CONNECTED()
                 else:
-                    online_line += " Connect your free account for fingerprint lookups."
+                    online_line += " " + words.SETUP_ACOUSTID_LINK()
         else:
-            online_line = "Online lookups: off. Everything stays on this PC."
+            online_line = words.SETUP_ONLINE_OFF()
         if plan.plex_enabled:
-            plex_line = f"Plex: on, {plan.plex_server_url}."
+            plex_line = words.SETUP_PLEX_ON(url=plan.plex_server_url)
             if plan.plex_token:
-                plex_line += " The token will be stored in Credential Manager."
-            plex_line += " Finish with Test & Discover in Settings > Plex and media servers."
+                plex_line += " " + words.SETUP_PLEX_SAVE()
+            plex_line += " " + words.SETUP_PLEX_LATER()
         else:
-            plex_line = "Plex: not used."
+            plex_line = words.SETUP_PLEX_OFF()
         recovery = plan.recovery
         if recovery is not None:
             folder = recovery.folder
@@ -1114,11 +1150,11 @@ class FirstRunDialog(QDialog):
             folder = Path(environment.recovery_folder) if environment.recovery_folder else None
             recycle = environment.use_recycle_bin
         if recycle:
-            recovery_line = "Local removals go to the Windows Recycle Bin (no app Undo)."
+            recovery_line = words.SETUP_RECYCLE()
         elif folder is not None:
-            recovery_line = f"Recovery folder: {folder}."
+            recovery_line = words.SETUP_RECOVERY_FOLDER(path=str(folder))
         else:
-            recovery_line = "You can choose a recovery folder now or before your first removal."
+            recovery_line = words.SETUP_RECOVERY_LATER()
         return (
             folder_line,
             fpcalc_line,
@@ -1144,9 +1180,7 @@ class FirstRunDialog(QDialog):
         if not has_folders:
             self.scan_checkbox.setChecked(False)
         self.scan_checkbox.setToolTip(
-            "Scanning reads tags and technical facts; it changes no file."
-            if has_folders
-            else "Add a music folder first."
+            words.SETUP_SCAN_TIP() if has_folders else words.SETUP_SCAN_DISABLED()
         )
 
     def finish(self, *, start_tour: bool) -> None:
@@ -1160,7 +1194,7 @@ class FirstRunDialog(QDialog):
             and plan.recovery.folder is not None
             and not recovery_folder_outside_library(plan.recovery.folder, roots)
         ):
-            self.finish_status.setText("Choose a recovery folder outside the Library.")
+            self.finish_status.setText(words.SETUP_RECOVERY_OUTSIDE())
             self.finish_status.show()
             return
         result = self._callbacks.apply(plan)

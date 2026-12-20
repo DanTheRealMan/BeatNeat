@@ -58,7 +58,9 @@ def license_data() -> list[tuple[str, str]]:
 
 
 datas = [
+    # The sources that bridge_export.py joins into the standalone playback bridge.
     (str(SOURCE_ROOT / "beatneat" / "file_locations.py"), "beatneat"),
+    (str(SOURCE_ROOT / "beatneat" / "loopback_http.py"), "beatneat"),
     (
         str(SOURCE_ROOT / "beatneat" / "automation" / "playback_bridge.py"),
         "beatneat/automation",

@@ -25,11 +25,13 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from PySide6.QtWidgets import QWidget
 
 from beatneat.application.job_checkpoints import JobCheckpoint, make_checkpoint
+from beatneat.ui import review_messages as msg
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
 from beatneat.ui.window_jobs import JobControls, WindowJob
 
@@ -298,7 +300,12 @@ def duplicate_swaps_job(
         DUPLICATE_SWAPS_KEY,
         label="Carrying out swaps",
         unit="swaps",
-        controls=DUPLICATE_SWAPS_CONTROLS,
+        controls=replace(
+            DUPLICATE_SWAPS_CONTROLS,
+            pause_note=msg.DUP_HISTORY_PAUSE(),
+            stop_note=msg.DUP_HISTORY_STOP(),
+            continue_note=msg.DUP_HISTORY_CONTINUE(),
+        ),
         continue_saved=continue_saved,
     )
 

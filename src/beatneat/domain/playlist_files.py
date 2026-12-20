@@ -202,6 +202,48 @@ def rewrite_playlist(
         ) from exc
 
 
+def relocate_playlist(playlist: Path, data: bytes, target: Path, *, folder: Path) -> bytes:
+    """0.9.2: ``data`` as it reads once ``playlist`` is ``target``, with what is left of ``folder``.
+
+    What the playlist names inside ``folder`` moves with it, so a relative entry stays as written.
+    A relative entry that names a file elsewhere gets the way there from the new place, and a full
+    path into ``folder`` its new one. Every other byte is the same."""
+
+    decoded = _decode(playlist, data)
+    if decoded is None or "\x00" in decoded[2]:
+        raise PlaylistFormatError("The playlist needs a supported text encoding.")
+    bom, encoding, text = decoded
+    moved = target.parent
+    for part in playlist.parent.relative_to(folder).parts:
+        if moved.name.casefold() != part.casefold():
+            raise PlaylistFormatError("The playlist doesn't move with its folder.")
+        moved = moved.parent
+    rewritten: list[str] = []
+    for line, ending in _RECORD.findall(text):
+        path = None if not line or line.startswith("#") else _local_path(playlist.parent, line)
+        if line.upper().startswith("#EXT-X-"):
+            raise PlaylistFormatError("HLS playlist entries need manual review.")
+        if path is not None:
+            named = Path(os.path.normpath(path))
+            inside = _path_key(named).startswith(_path_key(folder) + os.sep)
+            relative = not Path(line.replace("\\", os.sep)).is_absolute()
+            if inside != relative:
+                place = moved / os.path.relpath(named, folder) if inside else named
+                line = _spell_destination(line, place, parent=target.parent)
+        rewritten.append(line + ending)
+    try:
+        if text.encode(encoding) != data[len(bom) :]:
+            raise PlaylistFormatError("The existing playlist bytes cannot be preserved.")
+        updated = "".join(rewritten).encode(encoding)
+    except UnicodeEncodeError as exc:
+        raise PlaylistFormatError(
+            "The new path cannot use the existing playlist encoding."
+        ) from exc
+    if updated.decode(encoding) != "".join(rewritten):
+        raise PlaylistFormatError("The new path cannot use the existing playlist encoding.")
+    return bom + updated
+
+
 def mapped_playlist_entries(
     playlist: Path, data: bytes, form: EntryForm, *, limit: int
 ) -> tuple[tuple[int, Path | None], ...]:

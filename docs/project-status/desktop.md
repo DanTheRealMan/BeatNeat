@@ -133,7 +133,7 @@
   `ui/settings_layout.py`; Always show advanced is sticky); starting profiles (Recommended, Careful,
   Hands-off, Tags only) with "Changed from profile" marks and Reset; a save bar that lists every
   unsaved change old → new with Discard and Save, and asks before leaving with unsaved changes;
-  seven safe naming rows and immutable Required rules; a persisted default local or UNC library
+  ten naming rows, ten parts for an own pattern and immutable Required rules; a persisted default local or UNC library
   location; accessible numeric controls; a structured always-on
   safety-policy panel with enforced-state badges; directory pickers; secure AcoustID and GitHub
   token storage through the keyring; the guided first-run setup (Open setup guide).

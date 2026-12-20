@@ -512,7 +512,9 @@ def test_removal_preview_binds_each_destination_and_counts_only_recovery_writes(
     recycled: list[str] = []
 
     def recycle(raw: str) -> None:
-        Path(raw).rename(music.parent / "synthetic-recycle-bin.mp3")
+        bin_dir = music.parent / "$Recycle.Bin"
+        bin_dir.mkdir()
+        Path(raw).rename(bin_dir / "song.mp3")
         recycled.append(raw)
 
     monkeypatch.setattr("beatneat.application.duplicate_recycle.send2trash", recycle)
@@ -579,7 +581,9 @@ def test_duplicate_removal_binds_explicit_playlist_choice(
     recycled: list[str] = []
 
     def recycle(raw: str) -> None:
-        Path(raw).rename(music.parent / "synthetic-recycle-bin.mp3")
+        bin_dir = music.parent / "$Recycle.Bin"
+        bin_dir.mkdir()
+        Path(raw).rename(bin_dir / "song.mp3")
         recycled.append(raw)
 
     monkeypatch.setattr("beatneat.application.duplicate_recycle.send2trash", recycle)
@@ -779,7 +783,7 @@ def test_removal_carries_reviewed_metadata_removes_the_copy_and_restore_returns_
         removed_member = group["members"][1]
         assert kept_member["tag_status"] == "none" and removed_member["tag_status"] == "written"
 
-        bin_path = tmp_path / "Synthetic Recycle Bin"
+        bin_path = tmp_path / "$Recycle.Bin"
         if network:
             _network(monkeypatch)
         else:

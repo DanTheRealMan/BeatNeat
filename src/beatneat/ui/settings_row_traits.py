@@ -208,7 +208,7 @@ GATED_BY: Final[Mapping[str, Gate]] = {
     "@namingPatternPreview": Gate(
         "path_update_mode", "A naming preset or Custom template", unless=("keep_current",)
     ),
-    "@namingClosedFieldList": Gate(
+    "@namingPartsPicker": Gate(
         "path_update_mode", "A naming preset or Custom template", unless=("keep_current",)
     ),
     "include_disc_when_single": Gate(

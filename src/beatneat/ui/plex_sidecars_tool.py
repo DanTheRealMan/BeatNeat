@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from beatneat.domain.plex_music_nfo import PLEX_NFO_SUPPORT_NOTE
+from beatneat.ui import review_messages as msg
 from beatneat.ui.plex_nfo_dialog import sidecar_fields, sidecar_preview_spec, sidecar_undo_spec
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_run import (
@@ -70,18 +71,46 @@ class PlexSidecarsTool:
         tracks = "track" if count == 1 else "tracks"
         scope = f"{count:,} scanned {tracks} in the {kind} folder."
         progress(1, 1, "Read the sidecar fields")
+
+        def display_scope() -> str:
+            label = {
+                "artist": msg.TOOL_SERVERAUDIT_IN_ARTIST,
+                "album": msg.TOOL_SERVERAUDIT_IN_ALBUM,
+            }.get(kind)
+            return label(n=count) if label is not None else scope
+
         if proposal["action"] == "unchanged":
-            return AuditOutcome((), "The sidecar is up to date", scope, 0, read=1, total=1)
+            return AuditOutcome(
+                (),
+                "The sidecar is up to date",
+                scope,
+                0,
+                read=1,
+                total=1,
+                display_summary=lambda: (msg.TOOL_SERVERAUDIT_CURRENT(), display_scope()),
+            )
         replaces = proposal["action"] == "replace"
         selectable = not replaces or bool(chosen.get("replace_existing"))
         change = "Replace existing" if replaces else "New file"
-        fields = sidecar_fields(str(proposal["xml"]))
+        xml = str(proposal["xml"])
+        fields = sidecar_fields(xml)
         details = "\n".join(f"{row.field}: {row.after}" for row in fields)
         details += f"\n{scope}"
         if not selectable:
             details += (
                 "\nChoose Include an existing sidecar and audit again to preview replacement."
             )
+
+        def display_text(row: ToolRow) -> tuple[tuple[str, ...], str, str]:
+            label = {"album": msg.TOOL_SERVER_ALBUM, "artist": msg.TOOL_SERVER_ARTIST}.get(kind)
+            name = label() if label is not None else row.cells[1]
+            action = msg.TOOL_SERVERAUDIT_REPLACE() if replaces else msg.TOOL_SERVERAUDIT_CREATE()
+            values = [f"{field.field}: {field.after}" for field in sidecar_fields(xml)]
+            values.append(display_scope())
+            if not selectable:
+                values.append(msg.TOOL_SERVERAUDIT_INCLUDE())
+            return (target, name, action), "\n".join(values), row.tooltip
+
         return AuditOutcome(
             (
                 ToolRow(
@@ -89,6 +118,7 @@ class PlexSidecarsTool:
                     (target, kind.capitalize(), change),
                     details,
                     selectable=selectable,
+                    display_text=display_text,
                 ),
             ),
             "One sidecar to review",
@@ -96,6 +126,10 @@ class PlexSidecarsTool:
             int(selectable),
             read=1,
             total=1,
+            display_summary=lambda: (
+                msg.TOOL_SERVERAUDIT_ONE(),
+                display_scope() + " " + msg.TOOL_SERVERAUDIT_REVIEW(),
+            ),
         )
 
     def row_paths(self, _row: ToolRow) -> tuple[Path, ...]:
@@ -110,9 +144,9 @@ class PlexSidecarsTool:
             not getattr(service, "writes_via_server", False)
             and not service.derived_writes_allowed()
         ):
-            return PreviewOutcome(None, 0, "Preview when this window can write to the database.")
+            return PreviewOutcome(None, 0, msg.TOOL_NFO_WRITE_READY())
         if len(rows) != 1:
-            return PreviewOutcome(None, 0, "Select one sidecar.")
+            return PreviewOutcome(None, 0, msg.TOOL_NFO_SELECT())
         chosen = query or {}
         result = service.invoke(
             "plex.nfo.preview",
@@ -126,7 +160,7 @@ class PlexSidecarsTool:
         return PreviewOutcome(
             spec,
             1,
-            "Review the destination and exact fields before writing.",
+            msg.TOOL_NFO_REVIEW(),
             context=str(result["confirmation_id"]),
         )
 

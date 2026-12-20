@@ -54,7 +54,6 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.duplicate_patterns import PAST_PATTERNS
-from beatneat.application.home_overview import plural
 from beatneat.application.job_checkpoints import JobCheckpoint
 from beatneat.automation.duplicate_reaudit import (
     MAX_EXECUTE_ITEMS,
@@ -62,9 +61,11 @@ from beatneat.automation.duplicate_reaudit import (
     SAMPLE_STATES,
     SAMPLE_VERDICTS,
 )
+from beatneat.messages import load_catalog, using_catalog, viewing_draft
 from beatneat.ui import duplicate_swaps_flow as flow
-from beatneat.ui.action_availability import waits_for
+from beatneat.ui import review_messages as msg
 from beatneat.ui.dialog_write_job import DialogWriteJob, duplicate_swaps_job
+from beatneat.ui.duplicate_patterns_view import pattern_text
 from beatneat.ui.job_choices import confirm_cancel
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.playlist_file_confirmation import choose_playlist_removal
@@ -79,6 +80,28 @@ from beatneat.ui.write_confirmation import confirm_write
 
 PAGE: Final = 250
 WAITING: Final = ("proposed", "approved", "failed")
+
+
+class _ProposalCell(QTableWidgetItem):
+    """Keep the same sort order for saved columns, selection and playback samples."""
+
+    def __init__(self, text: str, key: str) -> None:
+        super().__init__(text)
+        self._key = QTableWidgetItem(key)
+
+    def __lt__(self, other: QTableWidgetItem) -> bool:
+        return self._key < (other._key if isinstance(other, _ProposalCell) else other)
+
+
+def _reason(identity: str, label: str) -> str:
+    extra = {
+        "repairable_bitrate": msg.DUP_SWAPS_REPAIRABLE,
+        "unclassified": msg.DUP_SWAPS_UNCLASSIFIED,
+        "different_recording": msg.DUP_SWAPS_DIFFERENT,
+    }.get(identity)
+    if extra is not None and label == extra.text:
+        return extra()
+    return pattern_text(identity, label, "")[0]
 
 
 class DuplicateSwapsDialog(QDialog):
@@ -98,8 +121,8 @@ class DuplicateSwapsDialog(QDialog):
         if embedded:
             self.setWindowFlags(Qt.WindowType.Widget)
         self.setObjectName("duplicateSwapsDialog")
-        self.setWindowTitle("Past removals to review")
-        self.setAccessibleName("Past removals to review")
+        self.setWindowTitle(msg.DUP_SWAPS_TITLE())
+        self.setAccessibleName(msg.DUP_SWAPS_TITLE())
         self.resize(1080, 600)
         self._proposals: list[dict[str, Any]] = []
         self._service: Any = None
@@ -129,47 +152,40 @@ class DuplicateSwapsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 14)
         layout.setSpacing(10)
-        heading = QLabel("Past removals to review")
+        heading = QLabel(msg.DUP_SWAPS_TITLE())
         heading.setObjectName("duplicateSwapsTitle")
         heading.setProperty("typeStyle", "title")
         if not embedded:
             layout.addWidget(heading)
         else:
             heading.hide()
-        intro = QLabel(
-            "Compare earlier removals with today's ranking and inspect the copies that would "
-            "come back from recovery."
-            if embedded
-            else flow.INTRO
-        )
+        intro = QLabel(msg.DUP_SWAPS_INTRO() if embedded else msg.DUP_PAST_INTRO())
         intro.setObjectName("duplicateSwapsIntro")
         intro.setWordWrap(True)
         layout.addWidget(intro)
         filters = QHBoxLayout()
-        label = QLabel("Show")
+        label = QLabel(msg.DUP_SWAPS_SHOW())
         filters.addWidget(label)
         self.filter = QComboBox()
         self.filter.setObjectName("duplicateSwapsFilterComboBox")
-        self.filter.setAccessibleName("Which swap proposals to show")
-        for text, states in flow.FILTERS:
+        self.filter.setAccessibleName(msg.DUP_SWAPS_FILTER())
+        for text, states in flow.filters():
             self.filter.addItem(text, list(states))
         label.setBuddy(self.filter)
         filters.addWidget(self.filter)
         self.verdict_filter = QComboBox()
         self.verdict_filter.setObjectName("duplicateSwapsVerdictFilter")
-        self.verdict_filter.setAccessibleName("What today's ranking found")
-        self.verdict_filter.addItem("All outcomes", ())
-        self.verdict_filter.addItem(
-            "Today's ranking prefers the removed copy", ("swap", "album_swap")
-        )
-        self.verdict_filter.addItem("Bring back, keep both", ("restore_keep_both",))
-        self.verdict_filter.addItem("Bring back another recording", ("different_recording",))
+        self.verdict_filter.setAccessibleName(msg.DUP_SWAPS_VERDICT())
+        self.verdict_filter.addItem(msg.DUP_SWAPS_ALL(), ())
+        self.verdict_filter.addItem(msg.DUP_SWAPS_BETTER(), ("swap", "album_swap"))
+        self.verdict_filter.addItem(msg.DUP_SWAPS_BOTH(), ("restore_keep_both",))
+        self.verdict_filter.addItem(msg.DUP_SWAPS_RECORDING(), ("different_recording",))
         self.reason_filter = QComboBox()
         self.reason_filter.setObjectName("duplicateSwapsReasonFilter")
-        self.reason_filter.setAccessibleName("Show proposals by ranking reason")
-        self.reason_filter.addItem("All ranking reasons", "")
+        self.reason_filter.setAccessibleName(msg.DUP_SWAPS_BY_REASON())
+        self.reason_filter.addItem(msg.DUP_SWAPS_REASONS(), "")
         if embedded:
-            self.filter.insertItem(0, "All waiting", ["proposed", "approved", "failed"])
+            self.filter.insertItem(0, msg.DUP_SWAPS_WAITING(), ["proposed", "approved", "failed"])
             self.filter.setCurrentIndex(0)
             filters.addWidget(self.verdict_filter)
             filters.addWidget(self.reason_filter)
@@ -180,13 +196,13 @@ class DuplicateSwapsDialog(QDialog):
         layout.addLayout(filters)
         pattern_actions = QHBoxLayout()
         self.play_samples_button = self._button(
-            "Play 5 samples, then and now",
+            msg.DUP_SWAPS_SAMPLES(),
             "duplicateSwapsPlaySamples",
             "quiet",
-            "Play up to five visible swaps, 30 seconds of the former kept and preferred copies.",
+            msg.DUP_SWAPS_SAMPLES_TIP(),
         )
         self.stop_samples_button = self._button(
-            "Stop samples", "duplicateSwapsStopSamples", "quiet", "Stop listening to swap samples."
+            msg.DUP_SWAPS_STOP(), "duplicateSwapsStopSamples", "quiet", msg.DUP_SWAPS_STOP_TIP()
         )
         self.play_samples_button.clicked.connect(self.play_samples)
         self.stop_samples_button.clicked.connect(lambda: self._window._desktop_playback().stop())
@@ -201,10 +217,10 @@ class DuplicateSwapsDialog(QDialog):
         self.pilot.setChecked(True)
         self.pilot.toggled.connect(lambda _checked: self._update_buttons())
         self.pattern_apply_button = self._button(
-            "Swap pattern…",
+            msg.DUP_SWAPS_PATTERN(),
             "duplicateSwapsPatternApply",
             "write",
-            "Preview the matching swaps and see which copies move to the recovery folder.",
+            msg.DUP_SWAPS_PATTERN_TIP(),
         )
         self.pattern_apply_button.clicked.connect(self.carry_out_pattern)
         pattern_actions.addStretch(1)
@@ -213,8 +229,8 @@ class DuplicateSwapsDialog(QDialog):
         layout.addLayout(pattern_actions)
         self.table = QTableWidget(0, len(flow.HEADERS))
         self.table.setObjectName("duplicateSwapsTable")
-        self.table.setAccessibleName("Swap proposals")
-        self.table.setHorizontalHeaderLabels(flow.HEADERS)
+        self.table.setAccessibleName(msg.DUP_SWAPS_PROPOSALS())
+        self.table.setHorizontalHeaderLabels(flow.headers())
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -256,10 +272,10 @@ class DuplicateSwapsDialog(QDialog):
         self.empty_state = attach_empty_state(
             self.table,
             self._empty_text,
-            action_text=flow.EMPTY_ACTION,
+            action_text=msg.DUP_SWAPS_FIND(),
             action=self.find_swaps,
         )
-        self.status = QLabel("Reading the swap proposals…")
+        self.status = QLabel(msg.DUP_SWAPS_READ())
         self.status.setObjectName("duplicateSwapsStatusLabel")
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
@@ -269,49 +285,51 @@ class DuplicateSwapsDialog(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         self.find_button = self._button(
-            "Find swaps",
+            msg.DUP_SWAPS_FIND(),
             "duplicateSwapsFindButton",
             "quiet",
-            "Compare every past removal again and list the swaps for review (changes no file; "
-            "can take minutes on a large library).",
+            msg.DUP_SWAPS_FIND_TIP(),
         )
         self.find_button.clicked.connect(self.find_swaps)
         buttons.addWidget(self.find_button)
         if embedded:
-            self.find_button.setText("Compare again")
+            self.find_button.setText(msg.DUP_SWAPS_COMPARE())
         buttons.addStretch(1)
         self.cancel_button = self._button(
-            "Cancel…",
+            msg.DUP_SWAPS_CANCEL(),
             "duplicateSwapsCancelButton",
             "quiet",
-            "End Find swaps or the checks at the next page (it asks first); what is done stays "
-            "done. Carrying out swaps has its own Pause, Continue and Cancel.",
+            msg.DUP_SWAPS_CANCEL_TIP(),
         )
         self.cancel_button.clicked.connect(self._request_cancel)
         buttons.addWidget(self.cancel_button)
         self.reject_button = self._button(
-            "Reject", "duplicateSwapsRejectButton", "quiet", "Reject the selected swaps."
+            msg.DUP_SWAPS_REJECT(),
+            "duplicateSwapsRejectButton",
+            "quiet",
+            msg.DUP_SWAPS_REJECT_TIP(),
         )
         self.reject_button.clicked.connect(lambda: self.decide("reject"))
         buttons.addWidget(self.reject_button)
         self.approve_button = self._button(
-            "Approve",
+            msg.DUP_SWAPS_APPROVE(),
             "duplicateSwapsApproveButton",
             "primary",
-            "Approve the selected swaps (changes no file until you carry them out).",
+            msg.DUP_SWAPS_APPROVE_TIP(),
         )
         self.approve_button.clicked.connect(lambda: self.decide("approve"))
         buttons.addWidget(self.approve_button)
         self.apply_button = self._button(
-            "Carry out approved…",
+            msg.DUP_SWAPS_CARRY(),
             "duplicateSwapsApplyButton",
             "write",
-            "Preview approved swaps and see which copies return or leave the Library. "
-            "Activity shows how to bring back the copies that were removed.",
+            msg.DUP_SWAPS_CARRY_TIP(),
         )
         self.apply_button.clicked.connect(self.carry_out)
         buttons.addWidget(self.apply_button)
-        close = self._button("Close", "duplicateSwapsCloseButton", "quiet", "Close this list.")
+        close = self._button(
+            msg.DUP_SWAPS_CLOSE(), "duplicateSwapsCloseButton", "quiet", msg.DUP_SWAPS_CLOSE_TIP()
+        )
         if embedded:
             close.hide()
         else:
@@ -349,7 +367,7 @@ class DuplicateSwapsDialog(QDialog):
         if self._closed:
             return False
         if self._runner.busy:
-            self.status.setText(waits_for("the swap job"))
+            self.status.setText(msg.DUP_SWAPS_WAIT())
             return False
         self._stop.clear()
         started = self._runner.start(phase, work)
@@ -385,7 +403,7 @@ class DuplicateSwapsDialog(QDialog):
         pattern = self.reason_filter.currentData() or None
         offset, limit = self._offset, self._limit
         service = self._automation()
-        self.status.setText("Reading the swap proposals…")
+        self.status.setText(msg.DUP_SWAPS_READ())
         self._start(
             "list",
             lambda _progress: service.duplicates_reaudit_proposals(
@@ -398,7 +416,7 @@ class DuplicateSwapsDialog(QDialog):
         )
 
     def _empty_text(self) -> str:
-        return flow.empty_text(self.filter.currentText()) if self._listed else ""
+        return flow.empty_for_states(self.filter.currentData() or ()) if self._listed else ""
 
     def show_proposals(self, proposals: list[dict[str, Any]]) -> None:
         # The user's selection stays when its proposals are still listed; else none is selected.
@@ -411,13 +429,23 @@ class DuplicateSwapsDialog(QDialog):
         one_step = self._one_confirmation()
         to_recovery = one_step and all(proposal.get("state") in WAITING for proposal in proposals)
         if (destination_header := self.table.horizontalHeaderItem(3)) is not None:
-            destination_header.setText(flow.RECOVERY_COLUMN if to_recovery else flow.HEADERS[3])
+            destination_header.setText(
+                msg.DUP_PAST_RECOVERY() if to_recovery else msg.DUP_PAST_REMOVE()
+            )
         for row, proposal in enumerate(proposals):
             tooltip = flow.row_tooltip(
                 proposal, recovery_folder=one_step and proposal.get("state") in WAITING
             )
-            for column, text in enumerate(flow.row_words(proposal)):
-                cell = QTableWidgetItem(text)
+            displayed = flow.row_words(proposal)
+            if viewing_draft():
+                with using_catalog(load_catalog("en")):
+                    keys = flow.row_words(proposal)
+            else:
+                keys = displayed
+            for column, text in enumerate(displayed):
+                cell = (
+                    _ProposalCell(text, keys[column]) if viewing_draft() else QTableWidgetItem(text)
+                )
                 cell.setToolTip(tooltip)
                 cell.setData(Qt.ItemDataRole.UserRole, row)
                 self.table.setItem(row, column, cell)
@@ -457,10 +485,10 @@ class DuplicateSwapsDialog(QDialog):
     def play_samples(self) -> None:
         keys = self._sample_keys()
         if self._runner.busy:
-            self.status.setText(waits_for("the swap job"))
+            self.status.setText(msg.DUP_SWAPS_WAIT())
             return
         if not keys:
-            self.status.setText("Choose a swap proposal to hear its samples.")
+            self.status.setText(msg.DUP_SWAPS_SELECT())
             return
         player = self._window._desktop_playback()
         if not self._sample_status_hooked:
@@ -496,14 +524,14 @@ class DuplicateSwapsDialog(QDialog):
                 progress=lambda done, total, text: progress(done, total, text),
             )
 
-        self.status.setText("Comparing the past removals again…")
+        self.status.setText(msg.DUP_SWAPS_COMPARING())
         self._start("propose", work)
 
     def decide(self, decision: str) -> None:
         keys = [str(item["key"]) for item in self.selected_proposals() if item.get("key")]
         if not keys or self._refused():
             if not keys:
-                self.status.setText("Select the swaps to decide first.")
+                self.status.setText(msg.DUP_SWAPS_SELECT_FIRST())
             return
         service = self._automation()
         self._start(
@@ -517,9 +545,7 @@ class DuplicateSwapsDialog(QDialog):
     def _managed_recovery(self) -> bool:
         if self._window._user_settings.local_removal_destination == "managed_recovery":
             return True
-        self.status.setText(
-            "Choose the recovery folder for local removals before confirming a swap."
-        )
+        self.status.setText(msg.DUP_SWAPS_CHOOSE())
         return False
 
     def _pilot_size(self) -> int:
@@ -548,6 +574,9 @@ class DuplicateSwapsDialog(QDialog):
         verdicts = list(self.verdict_filter.currentData() or [])
         pilot = self.pilot.isChecked()
         limit = self._pilot_size() if pilot else MAX_EXECUTE_ITEMS
+        # Render before dispatch. Worker threads do not inherit the viewer's catalog.
+        batch_limit = msg.DUP_SWAPS_LIMIT(limit=limit)
+        no_matches = msg.DUP_SWAPS_NO_WAITING()
         service = self._automation()
 
         stop = self._stop
@@ -561,17 +590,15 @@ class DuplicateSwapsDialog(QDialog):
                 offset=0,
             )
             if not pilot and int(listing["total"]) > limit:
-                raise ValueError(
-                    f"A swap batch can hold {limit:,} proposals. Start with a pilot or select rows."
-                )
+                raise ValueError(batch_limit)
             keys = [str(item["key"]) for item in listing["proposals"]]
             if not keys:
-                raise ValueError("There are no waiting proposals in this pattern. Compare again.")
+                raise ValueError(no_matches)
             return service.preview_duplicates_reaudit(
                 group_keys=keys, progress=progress, is_cancelled=stop.is_set
             )
 
-        self.status.setText("Checking the swaps in this pattern.")
+        self.status.setText(msg.DUP_SWAPS_CHECK_PATTERN())
         self._start("preview_confirmed", work)
 
     def carry_out(self) -> None:
@@ -592,7 +619,7 @@ class DuplicateSwapsDialog(QDialog):
             ]
             if not keys:
                 return
-            self.status.setText("Checking the selected swaps.")
+            self.status.setText(msg.DUP_SWAPS_CHECK_SELECTED())
             self._start(
                 "preview_confirmed",
                 lambda progress: service.preview_duplicates_reaudit(
@@ -600,7 +627,7 @@ class DuplicateSwapsDialog(QDialog):
                 ),
             )
             return
-        self.status.setText("Checking the approved swaps\u2026")
+        self.status.setText(msg.DUP_SWAPS_CHECK_APPROVED())
         self._start(
             "preview",
             lambda progress: service.preview_duplicates_reaudit(
@@ -649,9 +676,7 @@ class DuplicateSwapsDialog(QDialog):
             return {**preview, "group_keys": preview.get("group_keys") or keys}
 
         self._continuing = saved
-        self.status.setText(
-            f"Continuing the paused swaps · checking the {plural(saved.left, 'swap')} left…"
-        )
+        self.status.setText(msg.DUP_SWAPS_CONTINUING(n=saved.left))
         if not self._start("preview_confirmed" if review else "preview", work):
             self._continuing = None
         return False
@@ -660,7 +685,7 @@ class DuplicateSwapsDialog(QDialog):
         saved, self._continuing = self._continuing, None
         if saved is not None:
             self._writes.durable.hold(saved)
-            self.status.setText(f"{words} · the swaps stay paused with {saved.left:,} left")
+            self.status.setText(msg.DUP_SWAPS_HOLD(words=words, n=saved.left))
 
     def confirm_preview(
         self,
@@ -681,7 +706,7 @@ class DuplicateSwapsDialog(QDialog):
             if choice is None or self._closed or self._refused():
                 return False
             service = self._automation()
-            self.status.setText("Checking the exact swap and playlist changes.")
+            self.status.setText(msg.DUP_SWAPS_CHECKING())
             return self._start(
                 "preview_confirmed" if confirm_review else "preview",
                 lambda _progress: service.preview_duplicates_reaudit(
@@ -689,9 +714,7 @@ class DuplicateSwapsDialog(QDialog):
                 ),
             )
         if not confirmation or not keys:
-            self.status.setText(
-                "Nothing to carry out: no approved swap still applies (find swaps again)."
-            )
+            self.status.setText(msg.DUP_SWAPS_NONE())
             if self._continuing is not None:
                 # 0.8.62: none of the swaps a Pause left still waits: nothing is left.
                 self._continuing = None
@@ -699,11 +722,11 @@ class DuplicateSwapsDialog(QDialog):
                 self._writes.job.forget()
             return False
         if not confirm_write(self, flow.confirmation(preview, confirm_review=confirm_review)):
-            self.status.setText("Cancelled · nothing changed")
-            self._hold_continuing("Not confirmed")
+            self.status.setText(msg.DUP_SWAPS_CANCELLED())
+            self._hold_continuing(msg.DUP_SWAPS_NOT_CONFIRMED())
             return False
         if self._refused():
-            self._hold_continuing("Not started")
+            self._hold_continuing(msg.DUP_SWAPS_NOT_STARTED())
             return False
         if reason := write_blocker():
             self.status.setText(reason)
@@ -735,7 +758,7 @@ class DuplicateSwapsDialog(QDialog):
                 )
             return result
 
-        self.status.setText(f"Carrying out {plural(len(keys), 'swap', 'swaps')}…")
+        self.status.setText(msg.DUP_SWAPS_SWAPPING(n=len(keys)))
         self._restore_paths = {
             str(item.get("key")): tuple(
                 str(copy.get("path")).casefold()
@@ -758,15 +781,17 @@ class DuplicateSwapsDialog(QDialog):
         if self._runner.phase == "execute":
             self.swap_controls.cancel()
             return
-        if not confirm_cancel(self, "Finding swaps", unit="pages"):
+        if not confirm_cancel(self, msg.DUP_SWAPS_FINDING(), unit=msg.DUP_SWAPS_PAGES()):
             return
         self._stop.set()
-        self.status.setText("Cancelling at the next page…")
+        self.status.setText(msg.DUP_SWAPS_CANCELLING())
 
     # -- outcomes --------------------------------------------------------------------------------
 
     def _on_progress(self, phase: str, done: int, total: int, text: str) -> None:
-        self.status.setText(f"{text} · {done:,} of {total:,}" if total else text)
+        self.status.setText(
+            msg.DUP_SWAPS_PROGRESS(text=text, done=done, total=total) if total else text
+        )
         # 0.8.62: the swaps whose copies are all restored so far, of the whole batch.
         if phase == "execute":
             self._restored.add(text.casefold())
@@ -781,18 +806,18 @@ class DuplicateSwapsDialog(QDialog):
         if phase == "execute":
             self._writes.failed()
         elif phase in {"preview", "preview_confirmed"}:
-            self._hold_continuing("The check ended")
+            self._hold_continuing(msg.DUP_SWAPS_END())
         if self._closed:
             return
         words = {
-            "list": "The list could not be read",
-            "propose": "Finding swaps ended",
-            "decide": "The decision was not saved",
-            "preview_confirmed": "The swap preview ended",
-            "preview": "The check ended safely · nothing changed",
-            "execute": "Carrying out ended",
-        }.get(phase, "Ended")
-        self.status.setText(f"{words}: {message[:300]}")
+            "list": msg.DUP_SWAPS_READ_ERROR(),
+            "propose": msg.DUP_SWAPS_FIND_ERROR(),
+            "decide": msg.DUP_SWAPS_SAVE_ERROR(),
+            "preview_confirmed": msg.DUP_SWAPS_PREVIEW_ERROR(),
+            "preview": msg.DUP_SWAPS_CHECK_ERROR(),
+            "execute": msg.DUP_SWAPS_EXECUTE_ERROR(),
+        }.get(phase, msg.DUP_SWAPS_ENDED())
+        self.status.setText(msg.DUP_SWAPS_ERROR(words=words, detail=message[:300]))
         self._update_buttons()
 
     def _on_succeeded(self, phase: str, result: object) -> None:
@@ -814,11 +839,16 @@ class DuplicateSwapsDialog(QDialog):
                 chosen_reason = self.reason_filter.currentData()
                 with QSignalBlocker(self.reason_filter):
                     self.reason_filter.clear()
-                    self.reason_filter.addItem("All ranking reasons", "")
+                    self.reason_filter.addItem(msg.DUP_SWAPS_REASONS(), "")
                     for item in PAST_PATTERNS:
                         count = int(reason_counts.get(item.id) or 0)
                         if count or item.id == chosen_reason:
-                            self.reason_filter.addItem(f"{item.label} ({count:,})", item.id)
+                            self.reason_filter.addItem(
+                                msg.DUP_SWAPS_REASON(
+                                    label=_reason(item.id, item.label), count=count
+                                ),
+                                item.id,
+                            )
                     self.reason_filter.setCurrentIndex(
                         max(0, self.reason_filter.findData(chosen_reason))
                     )
@@ -844,10 +874,7 @@ class DuplicateSwapsDialog(QDialog):
             self._writes.ended(left)
             text = flow.execute_outcome(value)
             if self._writes.saved is not None:
-                text += (
-                    f" · paused with {plural(len(left), 'swap')} left; Continue checks them "
-                    "again and asks you to confirm them"
-                )
+                text += " · " + msg.DUP_SWAPS_PAUSED(n=len(left))
             self.status.setText(text)
             shell = getattr(self._window, "shell", None)
             if shell is not None:
@@ -855,12 +882,12 @@ class DuplicateSwapsDialog(QDialog):
                 if self._embedded and isinstance(run_id, str):
                     controller = self._window.duplicates_controller
                     shell.announce(
-                        "Swaps carried out", text, undo=lambda: controller.restore(run_id)
+                        msg.DUP_SWAPS_DONE(), text, undo=lambda: controller.restore(run_id)
                     )
                     self._window.tools_wiring.refresh_duplicates_menu()
                     controller.refresh_after_scan()
                 else:
-                    shell.announce("Swaps carried out", text)
+                    shell.announce(msg.DUP_SWAPS_DONE(), text)
             self.refresh()
         self._update_buttons()
 
@@ -888,11 +915,13 @@ class DuplicateSwapsDialog(QDialog):
         self.pattern_apply_button.setVisible(pattern_actions)
         self.pilot.setEnabled(not busy and bool(self._pattern_states()))
         size = self._pilot_size()
-        self.pilot.setText(f"Start with a pilot of {size:,}")
+        self.pilot.setText(msg.DUP_SWAPS_PILOT(size=size))
         self.pattern_apply_button.setEnabled(
             pattern_actions and not busy and bool(self._matching and self._pattern_states())
         )
-        pattern_text = "Swap the pilot…" if self.pilot.isChecked() else "Swap pattern…"
+        pattern_text = (
+            msg.DUP_SWAPS_PILOT_BUTTON() if self.pilot.isChecked() else msg.DUP_SWAPS_PATTERN()
+        )
         self.pattern_apply_button.setText(pattern_text)
         self.pattern_apply_button.setAccessibleName(pattern_text.rstrip("…"))
         self.approve_button.setVisible(not one_step)
@@ -904,7 +933,7 @@ class DuplicateSwapsDialog(QDialog):
                 item.get("state") in {"proposed", "approved", "failed"} for item in selected
             )
             self.apply_button.setText(
-                f"Swap {plural(first, 'proposal')}\u2026" if first else "Swap selected\u2026"
+                msg.DUP_SWAPS_PROPOSALS_BUTTON(n=first) if first else msg.DUP_SWAPS_SELECTED()
             )
         self.pager.set_state(self._offset // self._limit, self._limit, self._matching)
         self.pager.setEnabled(not busy)
@@ -913,9 +942,9 @@ class DuplicateSwapsDialog(QDialog):
         self.cancel_button.setVisible(busy and phase in {"propose", "preview", "preview_confirmed"})
         self.swap_controls.refresh()
         if selected:
-            self.approve_button.setText(f"Approve {plural(len(selected), 'swap', 'swaps')}")
+            self.approve_button.setText(msg.DUP_SWAPS_APPROVE_BUTTON(n=len(selected)))
         else:
-            self.approve_button.setText("Approve")
+            self.approve_button.setText(msg.DUP_SWAPS_APPROVE())
 
     def shutdown(self) -> None:
         """The main window is closing: end the running step at its next page or swap; later

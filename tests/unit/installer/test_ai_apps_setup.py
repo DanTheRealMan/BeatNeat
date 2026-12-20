@@ -287,6 +287,9 @@ def test_setup_asks_about_ai_apps_before_its_review(
     assert button is not None and button.text() == "Skip this step"
     _box(wizard.ai_apps, "claude_code").click()
     assert button.text() == "Next: Review"
+    hint = wizard.ai_apps.switch.accessibleDescription()
+    assert "preview and confirmation" in hint
+    assert "Full file backup (the default) keeps the originals for Undo." in hint
     assert wizard.ai_apps.width() <= wizard.width()
     button.click()
     qtbot.waitUntil(lambda: button.isEnabled() and button.text() == "Install")

@@ -107,6 +107,7 @@ class _Service:
     journal: list[dict[str, Any]] = field(default_factory=list)
     find_runs: list[dict[str, Any]] = field(default_factory=list)
     trim_runs: list[dict[str, Any]] = field(default_factory=list)
+    allow_trim_finish: Event | None = None
     list_error: str = ""
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     operation_runs: SimpleNamespace = field(
@@ -176,6 +177,12 @@ class _Service:
         return self.find_runs.pop(0)
 
     def get_operation_run(self, run_id: str) -> dict[str, Any]:
+        if (
+            run_id == TRIM_RUN
+            and self.allow_trim_finish is not None
+            and not self.allow_trim_finish.is_set()
+        ):
+            return _run(TRIM_RUN, "running", progress={"done": 0, "total": 1, "percent": 0})
         return (self.find_runs if run_id == FIND_RUN else self.trim_runs).pop(0)
 
     def pause_operation_run(self, run_id: str) -> dict[str, Any]:
@@ -1013,28 +1020,33 @@ def test_trimming_shows_the_preview_asks_and_can_be_undone(
     assert page.trim_button.text() == "Trim 2 selected…"
     wrote: list[bool] = []
     page.wrote.connect(lambda: wrote.append(True))
-    page.trim_button.click()
-    qtbot.waitUntil(lambda: bool(trimmer.trims))
+    # Keep the polled run active until the window's in-progress state has been observed.
+    desk.service.allow_trim_finish = Event()
+    try:
+        page.trim_button.click()
+        qtbot.waitUntil(lambda: bool(trimmer.trims) and page.writing)
 
-    # The song with nothing to cut is never asked for.
-    assert [Path(request["path"]).name for request in trimmer.previews[0]] == [
-        "Synthetic 1.mp3",
-        "Synthetic 2.mp3",
-    ]
-    spec = desk.asked[0]
-    assert spec.title == "Trim 1 song?" and spec.button_label == "Trim 1 song"
-    assert spec.problems == ("Synthetic 2.mp3: The file has changed. Look again first.",)
-    assert [(row.field, row.before, row.after) for row in spec.rows] == [
-        ("Length", "2:00.0", "1:47.5"),
-        (
-            "Start",
-            "12.5 s, maybe of the previous song",
-            "removed, and 3.2 s of it may be this song's own start",
-        ),
-    ]
-    assert trimmer.trims == [(trimmer.previews[0], CONFIRMATION)]
-    assert page.writing
-    assert not page.trim_button.isEnabled()
+        # The song with nothing to cut is never asked for.
+        assert [Path(request["path"]).name for request in trimmer.previews[0]] == [
+            "Synthetic 1.mp3",
+            "Synthetic 2.mp3",
+        ]
+        spec = desk.asked[0]
+        assert spec.title == "Trim 1 song?" and spec.button_label == "Trim 1 song"
+        assert spec.problems == ("Synthetic 2.mp3: The file has changed. Look again first.",)
+        assert [(row.field, row.before, row.after) for row in spec.rows] == [
+            ("Length", "2:00.0", "1:47.5"),
+            (
+                "Start",
+                "12.5 s, maybe of the previous song",
+                "removed, and 3.2 s of it may be this song's own start",
+            ),
+        ]
+        assert trimmer.trims == [(trimmer.previews[0], CONFIRMATION)]
+        assert page.writing
+        assert not page.trim_button.isEnabled()
+    finally:
+        desk.service.allow_trim_finish.set()
 
     qtbot.waitUntil(lambda: page.undo_button.isVisible(), timeout=10_000)
     assert page.status.text() == "1 song trimmed. 1 left out."

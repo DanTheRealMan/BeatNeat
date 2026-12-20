@@ -38,6 +38,7 @@ from functools import lru_cache
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, Final, Literal
 
+from beatneat.domain.naming_parts import names_a_year
 from beatneat.domain.plex_album_duplicates import unify_punctuation
 from beatneat.domain.various_artists import is_various_artists_name
 
@@ -90,7 +91,6 @@ TAG_FIELDS: Final[tuple[str, ...]] = ("title", "artist", "album", "album_artist"
 _WORDS: Final = re.compile(r"[^\W_]+", re.UNICODE)
 _TRACK_STYLE: Final = re.compile(r"^(?:audio )?(?:track|untitled|piste|titel) ?\d{1,3}$")
 _DISC_FOLDER: Final = re.compile(r"^(?:cd|disc|disk) ?\d{1,2}$")
-_YEAR: Final = re.compile(r"^\d{4}$")
 # Words that say an album folder is a compilation's, not part of its title.
 _COMPILATION_WORDS: Final = frozenset({"va", "various", "artists", "v", "a"})
 
@@ -300,19 +300,29 @@ def folder_artists(
 ) -> tuple[FolderArtist, ...]:
     """The artists a file's folders name (see the module): the artist folder, then the "Artist"
     of an album folder named "Artist - Album" (a leading year is not an artist). ``containers``:
-    the library container folder names (``None``: the generic defaults)."""
+    the library container folder names (``None``: the generic defaults).
+
+    0.9.2: in "Artist\\1969\\Album" the artist folder is the one above the year."""
 
     names = None if containers is None else tuple(containers)
     album = album_folder(path)
     base = None if root is None else _pure(root)
     found: list[FolderArtist] = []
     parent = album.parent
+    above = parent.parent
+    if (
+        names_a_year(parent.name)
+        and above != parent
+        and _within(above, base)
+        and not is_library_container(above.name, names)
+    ):
+        parent = above
     if parent != album and _within(parent, base) and not is_library_container(parent.name, names):
         found.append(FolderArtist(parent.name.strip(), str(parent), "artist_folder"))
     if _within(album, base) and not is_library_container(album.name, names):
         left, separator, right = album.name.partition(" - ")
         left = left.strip()
-        if separator and left and right.strip() and not _YEAR.match(left):
+        if separator and left and right.strip() and not names_a_year(left):
             found.append(FolderArtist(left, str(album), "album_folder_prefix"))
     return tuple(found)
 
@@ -411,7 +421,11 @@ def misidentified_reasons(
         names = _names(members)
         if not candidates or not names:
             continue
-        if not any(names_agree(item.name, name) for item in candidates for name in names):
+        if any(names_agree(item.name, name) for item in candidates for name in names):
+            continue
+        # 0.9.2: a folder named with a year only names an act when the tags say so.
+        candidates = tuple(item for item in candidates if not names_a_year(item.name))
+        if candidates:
             found = candidates[0]
             reasons.append(
                 {

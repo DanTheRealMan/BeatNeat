@@ -91,7 +91,7 @@ def _matches(path: Path, digest: str, size: int) -> bool:
             return (
                 len(data) == size == after.st_size
                 and after.st_mtime_ns == before.st_mtime_ns
-                and os.path.samestat(path.lstat(), after)
+                and os.path.samestat(path.lstat(), descriptor.info)
                 and hashlib.sha256(data).hexdigest() == digest
             )
     except (ArtworkMutationError, OSError):

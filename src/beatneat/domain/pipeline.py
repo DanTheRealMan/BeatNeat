@@ -66,6 +66,84 @@ class ReviewState(StrEnum):
     REJECTED = "rejected"
 
 
+# Stored in the Library's unresolved_reason. A later write can update the file
+# facts without settling whether the recording is still the one reviewed.
+RECORDING_CHECK_PENDING = "The file changed outside BeatNeat since approval. Check the recording."
+RECORDING_LENGTH_RETAINED = (
+    "The file changed outside BeatNeat since approval. "
+    "Its length is unchanged. Check the recording."
+)
+_LISTEN = "Listen to it and approve it again."
+RECORDING_UNKNOWN = (
+    "This file changed outside BeatNeat after you approved it, and its sound can't be compared. "
+    + _LISTEN
+)
+RECORDING_DIFFERENT = "This file sounds different from the one you approved. " + _LISTEN
+# A cover or Rename may also follow an outside edit before the first approval.
+PROPOSAL_CHECK_PENDING = (
+    "The file changed outside BeatNeat after this proposal. Check the recording."
+)
+PROPOSAL_LENGTH_RETAINED = (
+    "The file changed outside BeatNeat after this proposal. "
+    "Its length is unchanged. Check the recording."
+)
+_CHECK_PROPOSAL = "Listen to it before approving this proposal."
+_PROPOSAL_UNKNOWN = (
+    "The file changed outside BeatNeat and its sound can't be compared. " + _CHECK_PROPOSAL
+)
+_PROPOSAL_DIFFERENT = (
+    "This file sounds different from the one this proposal describes. " + _CHECK_PROPOSAL
+)
+# A Full Auto hold is still a pending check. Preserve the same length evidence
+# for a later manual preview, and remember that the listener was already told.
+_SAME_LENGTH = " Its length is unchanged."
+_PROPOSAL_HOLDS = (_PROPOSAL_UNKNOWN, _PROPOSAL_DIFFERENT)
+RECORDING_HOLDS = (RECORDING_UNKNOWN, RECORDING_DIFFERENT, *_PROPOSAL_HOLDS)
+RECORDING_RETAINED = (
+    RECORDING_LENGTH_RETAINED,
+    PROPOSAL_LENGTH_RETAINED,
+    *(s + _SAME_LENGTH for s in RECORDING_HOLDS),
+)
+RECORDING_CHECK_REASONS = (
+    RECORDING_CHECK_PENDING,
+    PROPOSAL_CHECK_PENDING,
+    *RECORDING_RETAINED,
+    *RECORDING_HOLDS,
+)
+PROPOSAL_CHECK_REASONS = (
+    PROPOSAL_CHECK_PENDING,
+    PROPOSAL_LENGTH_RETAINED,
+    *_PROPOSAL_HOLDS,
+    *(s + _SAME_LENGTH for s in _PROPOSAL_HOLDS),
+)
+
+
+def recording_messages(reason: str | None) -> tuple[str, str]:
+    """The inconclusive and different outcomes for this comparison."""
+    if reason in PROPOSAL_CHECK_REASONS:
+        return _PROPOSAL_HOLDS
+    return RECORDING_UNKNOWN, RECORDING_DIFFERENT
+
+
+def recording_hold(message: str, previous: str | None) -> str:
+    return message + _SAME_LENGTH if previous in RECORDING_RETAINED else message
+
+
+def recording_check_after_write(
+    previous: str | None, *, approved: bool, changed: bool, retained: bool
+) -> str:
+    """Keep one warning through audio-preserving writes until the source changes again."""
+    if not changed:
+        for message in recording_messages(previous):
+            if previous == recording_hold(message, previous):
+                return message + _SAME_LENGTH if retained else message
+    if previous in PROPOSAL_CHECK_REASONS or (
+        not approved and previous not in RECORDING_CHECK_REASONS
+    ):
+        return PROPOSAL_LENGTH_RETAINED if retained else PROPOSAL_CHECK_PENDING
+    return RECORDING_LENGTH_RETAINED if retained else RECORDING_CHECK_PENDING
+
+
 class ConfidenceBand(StrEnum):
     """User-facing confidence category derived from calibrated evidence."""
 

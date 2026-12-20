@@ -217,6 +217,7 @@ _SUPPORTED_SCHEMA_REVISIONS = frozenset(
         "0186_album_cover_groups",
         "0187_usual_tempo",
         "0188_audio_trim_findings",
+        "0189_folder_rest_events",
     }
 )
 

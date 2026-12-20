@@ -8,7 +8,7 @@ Every change BeatNeat makes to a file is a transaction in a journal. A journal r
 
 An Apply records its intent first, then that the backup and the staged copy were verified, then that the file was promoted and the Library updated, and finally that it committed. Undo is a separate operation that names the Apply as its parent and restores the verified backup. At the next start, startup recovery reads the latest event of every operation that did not finish and either completes it, rolls it back or marks it for your attention.
 
-This page describes 19 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
+This page describes 20 tables. Each column's type, whether it is required, its allowed values, its default and its keys come from the database itself; the [conventions](conventions.md) explain the shared patterns.
 
 ## Contents
 
@@ -19,6 +19,7 @@ This page describes 19 tables. Each column's type, whether it is required, its a
 - [`bulk_write_runs`](#bulk_write_runs)
 - [`artwork_transaction_events`](#artwork_transaction_events)
 - [`filename_rename_events`](#filename_rename_events)
+- [`folder_rest_events`](#folder_rest_events)
 - [`pending_file_recovery`](#pending_file_recovery)
 - [`filename_recovery_events`](#filename_recovery_events)
 - [`waiting_change_marks`](#waiting_change_marks)
@@ -51,7 +52,7 @@ erDiagram
 
 A solid line is a foreign key, labelled with its column; a dashed line is a link the code keeps without one (a path, an operation or a run). The ends say how many rows meet: a bar is one, a circle allows none, and a crow's foot allows many.
 
-Not drawn, because they stand alone: [`approval_restore_events`](#approval_restore_events), [`pending_file_recovery`](#pending_file_recovery), [`waiting_change_marks`](#waiting_change_marks), [`reviewed_sidecar_settlement_events`](#reviewed_sidecar_settlement_events), [`album_cover_group_events`](#album_cover_group_events), [`artist_image_events`](#artist_image_events).
+Not drawn, because they stand alone: [`approval_restore_events`](#approval_restore_events), [`folder_rest_events`](#folder_rest_events), [`pending_file_recovery`](#pending_file_recovery), [`waiting_change_marks`](#waiting_change_marks), [`reviewed_sidecar_settlement_events`](#reviewed_sidecar_settlement_events), [`album_cover_group_events`](#album_cover_group_events), [`artist_image_events`](#artist_image_events).
 
 ## `file_transaction_events`
 
@@ -347,6 +348,54 @@ The journal of renames and moves that change no file content: one row per event 
 - Referred to by [`filename_playlist_checkpoints`](apply-and-journals.md#filename_playlist_checkpoints).`filename_event_sequence` (on delete: no action).
 - Referred to by [`filename_recovery_events`](apply-and-journals.md#filename_recovery_events).`filename_event_sequence` (on delete: no action).
 - Triggers (4): `filename_playlist_rename_event_insert_guard`, `filename_rename_events_delete_guard`, `filename_rename_events_update_guard`, `pending_rename_track`.
+
+## `folder_rest_events`
+
+What else was in an album's folder when all its songs got one new folder: scans, logs, cue sheets and playlists, and what became of each file. One operation belongs to one rename, or to the write of the album's last song. It is recorded before the songs move, so the next start can finish it after a crash.
+
+- Append-only: guards refuse an update, a deletion and a step that can't follow the one before.
+- The files themselves are never copied; only a playlist whose entries must change is written again, and its old text is kept here for Undo.
+
+| | |
+|---|---|
+| **Written by** | [Apply](how-data-is-used.md#apply), [Renames and moves](how-data-is-used.md#renames-and-moves), [Full Auto](how-data-is-used.md#full-auto), [Undo](how-data-is-used.md#undo), [Startup recovery](how-data-is-used.md#startup-recovery) |
+| **Read by** | [History and Activity](how-data-is-used.md#history-and-activity), [Undo](how-data-is-used.md#undo), [Startup recovery](how-data-is-used.md#startup-recovery) |
+| **Kept** | Kept for good: the journal is append-only, and Undo needs it. A downgrade stops while a row exists. |
+
+**Columns**
+
+| Column | Type | Required | Meaning |
+|---|---|---|---|
+| `sequence` | `INTEGER` | yes | The event's position in the whole journal, increasing with every event recorded. *Primary key.* |
+| `operation_id` | `VARCHAR(32)` | yes | The move of one album's other files: 32 lowercase hexadecimal characters. |
+| `event_index` | `INTEGER` | yes | The event's number within its operation, from 1. |
+| `parent_operation_id` | `VARCHAR(32)` | yes | The rename, or the write of the album's last song, that the files follow. |
+| `phase` | `VARCHAR(16)` | yes | The step reached: `PLANNED` fixes the list, `MOVING` is recorded before the first file moves, `PLAYLISTS` keeps a playlist's old text, `MOVED` says which files stayed and why, `KEPT` means the folder had changed and everything stayed, `ABANDONED` means the songs didn't move, `UNDO_PLANNED` and `UNDONE` bring the files back. *Allowed: `PLANNED`, `MOVING`, `PLAYLISTS`, `MOVED`, `KEPT`, `ABANDONED`, `UNDO_PLANNED`, `UNDONE`.* |
+| `plan_document` | `TEXT` (JSON) | yes | The exact list, as JSON, in the first event; an empty object in the others. *Allowed: `{}`.* |
+| `details_document` | `TEXT` (JSON) | yes | What the step did, as JSON. |
+| `occurred_at` | `INTEGER` | yes | When the event was recorded, in nanoseconds since 1970. |
+
+**JSON fields of `plan_document`**
+
+| Field | Meaning |
+|---|---|
+| `rewrite_playlists` | Whether playlist entries get the way from the new folder to the same songs. |
+| `folders` | The folders the album leaves, each with its `source`, its `target` and its `files`: name, size and modification time. |
+
+**JSON fields of `details_document`**
+
+| Field | Meaning |
+|---|---|
+| `moved` | How many files moved. |
+| `stayed` | The files that stayed, each with its folder's number, its name and the reason in plain words. |
+| `reason` | Only for `KEPT`: why everything stayed. |
+
+**Keys, indexes and triggers**
+
+- Primary key: `sequence`.
+- Index `ix_folder_rest_parent` on `parent_operation_id, sequence`.
+- Unique constraint on `operation_id, event_index`.
+- Triggers (3): `folder_rest_events_delete_guard`, `folder_rest_events_insert_guard`, `folder_rest_events_update_guard`.
 
 ## `pending_file_recovery`
 

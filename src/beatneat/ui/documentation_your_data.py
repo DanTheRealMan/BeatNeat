@@ -28,9 +28,8 @@ YOUR_DATA_SECTION: Final = DocumentationSection(
     "Your data and where it is kept",
     "backup",
     (
-        "BeatNeat keeps what it learns about your music in its own database on this computer, "
-        "keeps keys in your system's secure credential store, and changes a music file only "
-        "through a backed-up write that can be undone."
+        "BeatNeat keeps your library data on this computer and keys in your system's secure "
+        "credential store. Full file backup (the default) keeps originals for Undo."
     ),
     (),
     blocks=(
@@ -51,8 +50,8 @@ YOUR_DATA_SECTION: Final = DocumentationSection(
                 ),
                 (
                     "<b>The backup folder</b>",
-                    "The verified backup of each write and every file moved to managed "
-                    "recovery, in the folder you choose under Backups and recovery.",
+                    "Kept backups and files moved to managed recovery, in the folder you choose "
+                    "under Backups and recovery.",
                 ),
                 (
                     "<b>Caches and logs</b>",
@@ -76,8 +75,8 @@ YOUR_DATA_SECTION: Final = DocumentationSection(
             "what you approved.",
             "Apply copies and verifies the original, writes, checks the result and journals "
             "every step.",
-            "Undo restores the verified backup; after a crash, the next start finishes or rolls "
-            "back an interrupted write.",
+            "Undo restores a kept backup. After a crash, BeatNeat checks interrupted writes at "
+            "the next start.",
         ),
         DocHeading("What is never stored", anchor="your-data/never"),
         bullets(

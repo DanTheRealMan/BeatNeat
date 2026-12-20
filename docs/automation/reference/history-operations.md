@@ -13,7 +13,7 @@ The 13 operations of this area, generated from the code like the rest of the [op
 | [`history.activity`](#op-history-activity) | read-only |  | — | List what the desktop's Activity shows, newest first: one row per thing done. |
 | [`history.activity.detail`](#op-history-activity-detail) | read-only |  | — | Read one Activity row's tracks and the verified steps of its journal. |
 | [`history.recovery_attention`](#op-history-recovery_attention) | read-only |  | — | List the transaction heads that need recovery or an inventory projection: the same report the desktop's banner after a start and Activity's interrupted-changes banner show. |
-| [`history.file_recovery.retry`](#op-history-file_recovery-retry) | writes media and database |  | `operation_id` | Retry one interrupted Rename, tag change, Bulk Apply, cover change, album cover, artist picture, NFO, folder file settlement or Undo. |
+| [`history.file_recovery.retry`](#op-history-file_recovery-retry) | writes media and database |  | `operation_id` | Retry one interrupted Rename, tag change, Bulk Apply, cover change, album cover, artist picture, NFO, folder file settlement, restore or Undo. |
 | [`history.sidecar_settlement.preview`](#op-history-sidecar_settlement-preview) | writes database |  | `preview_id` | Compare an interrupted local NFO, artist picture or album cover with the folder now. |
 | [`history.sidecar_settlement.execute`](#op-history-sidecar_settlement-execute) | writes media and database |  | `preview_id` | Settle one local file conflict. |
 | [`history.sidecar_settlement.undo`](#op-history-sidecar_settlement-undo) | writes media and database |  | `operation_id` | Undo a sidecar restoration. |
@@ -130,7 +130,9 @@ stage Waiting.
   plain-language explanation; an Apply interrupted at its intent shows Interrupted before promotion
   (`interrupted_stage_path`) or Superseded by a later write (`superseded_by_operation_id`) when
   reconcile can close it (`reconcile_inventory`); `marked_resolved` lists the entries the user
-  marked as resolved, which count in no total; `media_changed: false`.
+  marked as resolved, which count in no total; `media_changed: false`. `waiting_restores` appears if
+  an interrupted restore waits for a file or drive, with its `operation_id`, `target` and `reason`.
+  Retry it with `history.file_recovery.retry`.
 - **Safety:** read-only and idempotent; never retries recovery.
 - **Effect:** read-only.
 - **Interfaces:** MCP `history_recovery_attention` · HTTP `GET /v1/history/recovery-attention` ·
@@ -140,7 +142,7 @@ stage Waiting.
 
 <a id="op-history-file_recovery-retry"></a>
 <details>
-<summary><code>history.file_recovery.retry</code>: Retry one interrupted Rename, tag change, Bulk Apply, cover change, album cover, artist picture, NFO, folder file settlement or Undo.</summary>
+<summary><code>history.file_recovery.retry</code>: Retry one interrupted Rename, tag change, Bulk Apply, cover change, album cover, artist picture, NFO, folder file settlement, restore or Undo.</summary>
 
 - **Arguments:** `operation_id`. `operation_id` from a waiting entry in `history.activity`.
 - **Result:** `operation_id`, `outcome` (waiting, committed, rolled_back or recovery_required) and

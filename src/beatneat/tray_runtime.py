@@ -17,7 +17,13 @@ from typing import Final
 
 from beatneat import __version__
 from beatneat.application.local_peer import Channel, Peer, birth_of, exchange
-from beatneat.application.service_control import Command, Instance, ServiceControl, View
+from beatneat.application.service_control import (
+    Command,
+    Instance,
+    ServiceControl,
+    StartWaitsError,
+    View,
+)
 from beatneat.automation.status_channel import Client
 from beatneat.installation_guard import InstallationGuard
 from beatneat.process_alive import process_is_running
@@ -136,6 +142,10 @@ class LocalProgram(Client):
         with Channel(self.lock_name):
             if self.read() is not None or not self.port_free():
                 raise OSError("The server address is already in use.")
+            from beatneat.installer.native_backup import OPEN_DESKTOP, upgrade_waits
+
+            if upgrade_waits():
+                raise StartWaitsError(OPEN_DESKTOP)
             self._guard.check_entrypoint(force=True)
             self.open("server")
             # Serialize competing starts only until the new process claims its local
@@ -305,6 +315,9 @@ def run(arguments: Sequence[str], guard: InstallationGuard) -> int:
                     view = control.refresh()
         _report(view, args.port, structured=args.json)
         return 1 if view.state in {"unreachable", "occupied", "down"} else 0
+    except StartWaitsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     except (OSError, RuntimeError, ValueError):
         print("Check the server in BeatNeat status. No second request was sent.", file=sys.stderr)
         return 1

@@ -28,6 +28,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.messages import current_catalog, using_catalog, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.genre_relations.models import GenreGraph, RelationSelection, SankeyData
 from beatneat.ui.genre_relations.panels import (
     NetworkPanel,
@@ -39,7 +41,12 @@ from beatneat.ui.genre_relations.panels import (
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.thread_lifetime import DestructionGuard, release_threads_before_destruction
 
-TABS: Final = (("sankey", "Decades"), ("wheel", "Wheel"), ("network", "Network"), ("tree", "Tree"))
+TABS: Final = (
+    ("sankey", words.GRELATIONS_TAB_SANKEY),
+    ("wheel", words.GRELATIONS_TAB_WHEEL),
+    ("network", words.GRELATIONS_TAB_NETWORK),
+    ("tree", words.GRELATIONS_TAB_TREE),
+)
 # The reads' sizes for these views: more than the defaults, folded by the views themselves.
 TAXONOMY_GENRES: Final = 40
 TAXONOMY_ARTISTS: Final = 6
@@ -125,10 +132,11 @@ class RelationsPage(QWidget):
         self.tabs.setObjectName("analyticsTabBar")
         self.tabs.setExpanding(False)
         for _name, label in TABS:
-            self.tabs.addTab(label)
+            self.tabs.addTab(label())
         layout.addWidget(self.tabs)
         self.status = QLabel("")
         self.status.setObjectName("analyticsStatus")
+        self.status.setWordWrap(viewing_draft())
         self.status.hide()
         layout.addWidget(self.status)
         self.stack = QStackedWidget()
@@ -148,21 +156,22 @@ class RelationsPage(QWidget):
         self.selection_bar.setObjectName("libraryAnalyticsFilter")
         bar = QHBoxLayout(self.selection_bar)
         bar.setContentsMargins(10, 6, 10, 6)
-        words = QVBoxLayout()
-        words.setSpacing(2)
+        selection_words = QVBoxLayout()
+        selection_words.setSpacing(2)
         self.selection_label = QLabel("")
-        words.addWidget(self.selection_label)
+        self.selection_label.setWordWrap(viewing_draft())
+        selection_words.addWidget(self.selection_label)
         self.selection_details = QLabel("")
         self.selection_details.setObjectName("analyticsCaption")
         self.selection_details.setWordWrap(True)
-        words.addWidget(self.selection_details)
-        bar.addLayout(words, 1)
-        self.show_button = QPushButton("Show tracks")
+        selection_words.addWidget(self.selection_details)
+        bar.addLayout(selection_words, 1)
+        self.show_button = QPushButton(words.GRELATIONS_SHOW())
         self.show_button.setObjectName("genreShowTracks")
         self.show_button.setProperty("kind", "primary")
         self.show_button.clicked.connect(self.show_tracks)
         bar.addWidget(self.show_button)
-        self.clear_button = QPushButton("Clear")
+        self.clear_button = QPushButton(words.GRELATIONS_CLEAR())
         self.clear_button.setProperty("kind", "quiet")
         self.clear_button.clicked.connect(self.clear_selection)
         bar.addWidget(self.clear_button)
@@ -191,11 +200,17 @@ class RelationsPage(QWidget):
         factory, filters = self._factory, self._filters
         if factory is None:
             return
-        self.status.setText("Reading your library's genres…")
+        self.status.setText(words.GRELATIONS_LOADING())
         self.status.show()
 
+        catalog = current_catalog()
+
+        def work(_progress: object) -> RelationFigures:
+            with using_catalog(catalog):
+                return read_figures(factory, filters)
+
         def start() -> None:
-            self._runner.start("figures", lambda _progress: read_figures(factory, filters))
+            self._runner.start("figures", work)
 
         self._runner.replace_when_idle(start)
 
@@ -225,9 +240,9 @@ class RelationsPage(QWidget):
 
     def _failed(self, phase: str, message: str) -> None:
         self.status.setText(
-            "The genres could not be read: " + message
+            words.GRELATIONS_READ_ERROR(reason=message)
             if phase == "figures"
-            else "The tracks could not be opened: " + message
+            else words.GRELATIONS_OPEN_ERROR(reason=message)
         )
         self.status.show()
 
@@ -252,11 +267,15 @@ class RelationsPage(QWidget):
         if self._selection is None:
             self.selection_bar.hide()
         else:
-            approximate = "up to " if self._selection.approximate else ""
-            self.selection_label.setText(self._selection.label)
+            show = (
+                words.GRELATIONS_SHOW_APPROX
+                if self._selection.approximate
+                else words.GRELATIONS_SHOW_EXACT
+            )
+            self.selection_label.setText(self._selection.display_label or self._selection.label)
             self.selection_details.setText("\n".join(self._selection.details[1:4]))
             self.selection_details.setVisible(len(self._selection.details) > 1)
-            self.show_button.setText(f"Show {approximate}{self._selection.count:,} tracks")
+            self.show_button.setText(show(n=self._selection.count))
             self.selection_bar.show()
         self.selection_changed.emit(self._selection)
 

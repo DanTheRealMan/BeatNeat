@@ -35,6 +35,8 @@ from beatneat.application.genre_history.mood_map import (
     MoodMapSelection,
 )
 from beatneat.domain.mood_map import MIDPOINTS, MoodBox
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.genres_extras import FactGridChart, FactGridFigure
 from beatneat.ui.genres_time_charts import Pick, PickKey, TableModel, Target
 from beatneat.ui.genres_time_data import colour_order, mark_drill
@@ -58,7 +60,61 @@ def shade_of(share: float) -> tuple[int, float]:
 
 
 # What a box says of the tracks whose energy or brightness is too close to call.
-NO_MOOD_WORD: Final = "No clear mood"
+NO_MOOD_WORD: Final = msg.GMOOD_UNCLEAR.text
+_MOODS: Final = {
+    word.text: word
+    for word in (
+        msg.RECIPE_PREVIEW_UPBEAT,
+        msg.RECIPE_PREVIEW_TENSE,
+        msg.RECIPE_PREVIEW_CALM,
+        msg.RECIPE_PREVIEW_MELANCHOLY,
+    )
+}
+_SIDES: Final = {
+    "bright": msg.GMOOD_BRIGHT,
+    "dark": msg.GMOOD_DARK,
+    "dark to bright": msg.GMOOD_DARK_BRIGHT,
+    "intense": msg.GMOOD_INTENSE,
+    "calm": msg.GMOOD_CALM,
+    "calm to intense": msg.GMOOD_CALM_INTENSE,
+}
+
+
+def map_note(figure: MoodMapFigure) -> str:
+    """Explain the measured coverage without changing the figure returned by the worker."""
+    if not viewing_draft():
+        return figure.note
+    if not figure.tracks:
+        return {
+            "tempo": msg.GMOOD_SHOW_ENERGY,
+            "tempo, not energy": msg.GMOOD_MEASURE_TEMPO,
+            "a reading": msg.GMOOD_SHOW_TEMPO,
+        }.get(figure._lacks, msg.GMOOD_MEASURE)()
+    message = msg.GMOOD_TEMPO_NOTE if figure.across == "tempo" else msg.GMOOD_ENERGY_NOTE
+    return message(n=figure.tracks, share=f"{figure.tracks / figure.total:.0%}", total=figure.total)
+
+
+def _bpm(value: float) -> str:
+    """Use the same precision as MoodBox. A cell's upper edge can be a float just below it."""
+    return display_number(float(f"{value:g}"))
+
+
+def box_words(box: MoodBox) -> str:
+    """Display a selection without changing the encoded limits or Library drill label."""
+    if not viewing_draft():
+        return box.words()
+    if box.across == "energy":
+        across = _SIDES[box.across_words().lower()]()
+        across = across[:1].upper() + across[1:]
+    elif box.bpm_min == 0 and box.bpm_max == 999:
+        across = msg.GMOOD_ALL_TEMPOS()
+    elif box.bpm_max == 999:
+        across = msg.GMOOD_ABOVE(value=_bpm(box.bpm_min))
+    elif box.bpm_min == 0:
+        across = msg.GMOOD_BELOW(value=_bpm(box.bpm_max))
+    else:
+        across = msg.GMOOD_SPAN(first=_bpm(box.bpm_min), last=_bpm(box.bpm_max))
+    return f"{across}, {_SIDES[box.mood_words()]().lower()}"
 
 
 def percent(share: float) -> str:
@@ -76,10 +132,14 @@ def box_key(box: MoodBox, family: str | None = None) -> PickKey:
 def box_facts(selection: MoodMapSelection) -> str:
     """The box's artists, and the years the middle half of its tracks is from."""
 
-    words = f"{selection.artists:,} " + ("artist" if selection.artists == 1 else "artists")
+    words = msg.GMOOD_ARTISTS(n=selection.artists)
     if selection.middle_years:
         first, last = selection.middle_years
-        words += f" · mostly {first}" + (f" to {last}" if last != first else "")
+        words += " · " + (
+            msg.GMOOD_YEARS(first=str(first), last=str(last))
+            if last != first
+            else msg.GMOOD_YEAR(year=str(first))
+        )
     return words
 
 
@@ -87,9 +147,12 @@ def mood_shares(selection: MoodMapSelection) -> list[tuple[str, float]]:
     """Each mood word's share of the box's tracks, the most frequent first, then the tracks
     whose readings are too close to the middle for a word."""
 
-    shares = [(label, count / selection.tracks) for label, count in selection.moods]
+    shares = [
+        (_MOODS[label]() if label in _MOODS else label, count / selection.tracks)
+        for label, count in selection.moods
+    ]
     unnamed = selection.tracks - sum(count for _label, count in selection.moods)
-    return [*shares, (NO_MOOD_WORD, unnamed / selection.tracks)] if unnamed > 0 else shares
+    return [*shares, (msg.GMOOD_UNCLEAR(), unnamed / selection.tracks)] if unnamed > 0 else shares
 
 
 def box_mix(selection: MoodMapSelection) -> str:
@@ -97,7 +160,7 @@ def box_mix(selection: MoodMapSelection) -> str:
 
     families = ", ".join(f"{label} {percent(s)}" for _key, label, s in selection.families[:4])
     moods = ", ".join(f"{label} {percent(share)}" for label, share in mood_shares(selection)[:4])
-    return " · ".join(filter(None, (families, f"Moods: {moods}" if moods else "")))
+    return " · ".join(filter(None, (families, msg.GMOOD_MIX(moods=moods) if moods else "")))
 
 
 def selection_pick(selection: MoodMapSelection) -> Pick:
@@ -109,6 +172,7 @@ def selection_pick(selection: MoodMapSelection) -> Pick:
         mark_drill(selection.mark, title),
         marks=(selection.mark,),
         detail=box_facts(selection),
+        display_label=box_words(selection.box) if viewing_draft() else "",
     )
 
 
@@ -128,7 +192,8 @@ def family_picks(selection: MoodMapSelection) -> list[Pick]:
                 tracks,
                 mark_drill(mark, title),
                 marks=(mark,),
-                detail=f"{percent(share)} of the box",
+                detail=msg.GMOOD_PART(share=percent(share)),
+                display_label=f"{label}, {box_words(selection.box)}" if viewing_draft() else "",
             )
         )
     return picks
@@ -138,8 +203,8 @@ def centre_words(centre: MoodFamilyCentre) -> str:
     """Where a dot stands ("centre at 121.7 BPM")."""
 
     if centre.bpm is None:
-        return "centre by energy and brightness"
-    return f"centre at {centre.bpm:.1f} BPM"
+        return msg.GMOOD_BY_ENERGY()
+    return msg.GMOOD_BY_TEMPO(bpm=display_number(centre.bpm, decimals=1))
 
 
 def haloed(
@@ -178,7 +243,8 @@ class MoodTempoChart(FactGridChart):
         self._cursor_cell = (0, 0)
         self._on_dot = False
         self._counts: dict[tuple[int, int], int] = {}
-        self.setAccessibleName("Mood and tempo")
+        self.title = msg.GMOOD_MAP_TITLE()
+        self.setAccessibleName(self.title)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def set_figure(self, figure: FactGridFigure | MoodMapFigure | None) -> None:
@@ -255,8 +321,8 @@ class MoodTempoChart(FactGridChart):
         if self.map_figure is None:
             return super().empty_text()
         if self.map_figure.across == "energy":
-            return "No tracks here have both an energy and a brightness reading."
-        return "No tracks here have both a tempo and a mood reading."
+            return msg.GMOOD_NO_ENERGY()
+        return msg.GMOOD_NO_TEMPO()
 
     def preferred_height(self) -> int:
         if self.map_figure is None:
@@ -269,13 +335,21 @@ class MoodTempoChart(FactGridChart):
 
         figure = self.map_figure
         bright = figure is None or figure.axis == "brightness"
-        return ("Bright", "Dark") if bright else ("Intense", "Calm")
+        return (
+            (msg.GMOOD_BRIGHT(), msg.GMOOD_DARK())
+            if bright
+            else (msg.GMOOD_INTENSE(), msg.GMOOD_CALM())
+        )
 
     def _sides(self) -> tuple[str, str]:
         """The words for its left and its right half."""
 
         energy = self.map_figure is not None and self.map_figure.across == "energy"
-        return ("Calm", "Intense") if energy else ("Slow", "Fast")
+        return (
+            (msg.GMOOD_CALM(), msg.GMOOD_INTENSE())
+            if energy
+            else (msg.GMOOD_SLOW(), msg.GMOOD_FAST())
+        )
 
     def _position(self, extent: MoodBox, across: float, value: float) -> QPointF:
         def fraction(value: float, low: float, high: float, count: int) -> float:
@@ -366,7 +440,7 @@ class MoodTempoChart(FactGridChart):
         found = []
         for across, side in ((left, 0), (right, 1)):
             for up, below in ((top, 0), (foot, 1)):
-                words = f"{across} and {up}"
+                words = msg.GMOOD_CORNER(across=across, up=up)
                 width = metrics.horizontalAdvance(words) + 2
                 if width * 2 + 40 > plot.width() or metrics.height() * 8 > plot.height():
                     return []
@@ -537,8 +611,15 @@ class MoodTempoChart(FactGridChart):
         top = plot.bottom() + 4
         low, high = figure.extent.across_limits
         tempo = figure.across == "tempo"
-        first, last = (f"Under {low:g}", f"{high:g}+") if tempo else self._sides()
+        first, last = (msg.GMOOD_UNDER(number=low), f"{high:g}+") if tempo else self._sides()
         width = metrics.horizontalAdvance(last) + 2
+        if viewing_draft() and metrics.horizontalAdvance(first) + width + 8 > plot.width():
+            if tempo:
+                first = f"<{low:g}"
+            room = max(0.0, plot.width() / 2 - 4)
+            first = metrics.elidedText(first, Qt.TextElideMode.ElideRight, room)
+            last = metrics.elidedText(last, Qt.TextElideMode.ElideRight, room)
+            width = metrics.horizontalAdvance(last) + 2
         found = [
             (first, QRectF(plot.left(), top, metrics.horizontalAdvance(first) + 2, line)),
             (last, QRectF(plot.right() - width, top, width, line)),
@@ -550,6 +631,10 @@ class MoodTempoChart(FactGridChart):
             if not any(box.adjusted(-12, 0, 12, 0).intersects(other) for _words, other in found):
                 found.append((str(bpm), box))
         return found
+
+    @staticmethod
+    def _axis_caption(figure: MoodMapFigure) -> str:
+        return msg.GMOOD_TEMPO_AXIS() if figure.across == "tempo" else msg.GMOOD_ENERGY_AXIS()
 
     def _paint_axes(self, painter: QPainter, tokens: dict[str, str], figure: MoodMapFigure) -> None:
         plot = self._plot
@@ -571,10 +656,21 @@ class MoodTempoChart(FactGridChart):
         for words, box in self.ticks():
             painter.drawText(box, int(Qt.AlignmentFlag.AlignCenter), words)
         right = int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        caption = self._axis_caption(figure)
+        if (
+            viewing_draft()
+            and QFontMetricsF(painter.font()).horizontalAdvance(caption) > plot.width()
+        ):
+            caption = (
+                msg.GMOOD_TEMPO_SHORT() if figure.across == "tempo" else msg.RECIPE_FIELD_ENERGY()
+            )
+            caption = QFontMetricsF(painter.font()).elidedText(
+                caption, Qt.TextElideMode.ElideRight, plot.width()
+            )
         painter.drawText(
             QRectF(plot.left(), plot.bottom() + line + 6, plot.width(), line),
             right,
-            "tempo, beats per minute" if figure.across == "tempo" else "energy, as measured",
+            caption,
         )
         high, low = self._ends()
         painter.drawText(QRectF(0, plot.top(), plot.left() - 8, line), right, high)
@@ -594,15 +690,14 @@ class MoodTempoChart(FactGridChart):
         if self.map_figure is None:
             return ""
         n = self._counts.get(cell, 0)
-        words = self.map_figure.extent.cells(cell, cell).words()
-        return f"{words}, {n:,} " + ("track" if n == 1 else "tracks")
+        words = box_words(self.map_figure.extent.cells(cell, cell))
+        return f"{words}, {msg.GMOOD_TRACKS(n=n)}"
 
     def _location(self) -> str:
         if self._on_dot and self._focus < len(self._dots):
             centre = self._dots[self._focus]
-            tracks = "track" if centre.tracks == 1 else "tracks"
             name = short_name(centre.label)
-            return f"{name}, {centre_words(centre)}, {centre.tracks:,} {tracks}"
+            return f"{name}, {centre_words(centre)}, {msg.GMOOD_TRACKS(n=centre.tracks)}"
         return self._cell_words(self._cursor_cell)
 
     def _show_focus_tip(self) -> None:
@@ -666,6 +761,9 @@ class MoodTempoChart(FactGridChart):
         super().mouseMoveEvent(event)
         if self.map_figure and self._plot.contains(event.position()) and self._hover is None:
             words = self._cell_words(self._cell_of(event.position()))
+            QToolTip.showText(event.globalPosition().toPoint(), words, self)
+        elif viewing_draft() and self.map_figure and event.position().y() > self._plot.bottom():
+            words = self._axis_caption(self.map_figure)
             QToolTip.showText(event.globalPosition().toPoint(), words, self)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -740,13 +838,8 @@ class MoodTempoChart(FactGridChart):
             return super().describe()
         left, right = self._sides()
         high, low = self._ends()
-        return (
-            f"{self.map_figure.note} {left} is on the left and {right.lower()} on the right, "
-            f"{high.lower()} at the top and {low.lower()} at the foot. "
-            "Use arrow keys to move, Space to start or finish a box, "
-            "and Escape to cancel. Home reaches the first family dot. Use Ctrl and an arrow "
-            f"to visit another dot. {self._location()}."
-        )
+        axes = msg.GMOOD_AXES(left=left, right=right.lower(), high=high.lower(), low=low.lower())
+        return f"{map_note(self.map_figure)} {axes} {msg.GMOOD_KEYS()} {self._location()}."
 
     def tooltip_html(self, index: int) -> str:
         if self.map_figure is None:
@@ -755,9 +848,9 @@ class MoodTempoChart(FactGridChart):
         where = centre_words(centre)
         lines = [
             f"<b>{html.escape(short_name(centre.label))}</b>",
-            f"{centre.tracks:,} {'track' if centre.tracks == 1 else 'tracks'} · {where}",
+            html.escape(f"{msg.GMOOD_TRACKS(n=centre.tracks)} · {where}"),
             *map(html.escape, self._actions_text(self._targets[index].pick)),
-            *([] if centre.mark else ["This style's name is too long to open its tracks."]),
+            *([] if centre.mark else [html.escape(msg.GMOOD_STYLE_TOO_LONG())]),
         ]
         return "<br>".join(lines)
 
@@ -785,25 +878,26 @@ class MoodTempoChart(FactGridChart):
             selection = figure.selection
             selected = selection_pick(selection)
             facts = " · ".join(filter(None, (selected.detail, box_mix(selection))))
-            boxed = [("Selected box", selected, facts)]
+            boxed = [(msg.GMOOD_SELECTED(), selected, facts)]
             boxed += [
-                (f"{label}, in the box", pick, pick.detail)
+                (msg.GMOOD_IN_BOX(name=label), pick, pick.detail)
                 for (_key, label, _share), pick in zip(
                     selection.families, family_picks(selection), strict=True
                 )
             ]
             for name, pick, words in boxed:
-                tracks = (f"{pick.tracks:,}", float(pick.tracks))
-                rows.append(((name, ""), (selected.label, ""), (words, ""), tracks))
+                tracks = (display_number(pick.tracks), float(pick.tracks))
+                label = selected.display_label or selected.label
+                rows.append(((name, ""), (label, ""), (words, ""), tracks))
                 picks.append((pick,) * 4)
         tempo = figure.across == "tempo"
         for centre in self._dots:
             rows.append(
                 (
                     (short_name(centre.label), centre.label),
-                    (f"{centre.across:.{1 if tempo else 2}f}", centre.across),
-                    (f"{centre.value:.2f}", centre.value),
-                    (f"{centre.tracks:,}", float(centre.tracks)),
+                    (display_number(centre.across, decimals=1 if tempo else 2), centre.across),
+                    (display_number(centre.value, decimals=2), centre.value),
+                    (display_number(centre.tracks), float(centre.tracks)),
                 )
             )
             picks.append((self._centre_pick(centre),) * 4)
@@ -818,8 +912,10 @@ __all__ = [
     "box_facts",
     "box_key",
     "box_mix",
+    "box_words",
     "centre_words",
     "family_picks",
+    "map_note",
     "mood_shares",
     "percent",
     "selection_pick",

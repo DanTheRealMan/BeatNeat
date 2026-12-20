@@ -39,17 +39,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.application.job_progress import run_line, time_left_text
 from beatneat.audio.mood_signal import ADDON_REQUIRED, mood_addon_available
-from beatneat.automation.desktop_server import SERVER_MODE_LABEL
 from beatneat.automation.format_conversion_operations import MAX_EXPLICIT_SCOPE_TRACKS
-from beatneat.automation.mood_operations import mood_tool_name
 from beatneat.db.engine import SessionFactory
 from beatneat.domain.measurement_notes import RETAINED_NOTE
+from beatneat.messages import current_catalog, display_number, using_catalog, viewing_draft
 from beatneat.optional_addons import addon_available
-from beatneat.ui.action_availability import waits_for
+from beatneat.ui import review_messages as words
 from beatneat.ui.addon_setup import open_addon_setup
-from beatneat.ui.audit_controls import CANCEL_TEXT, CONTINUE_TEXT, PAUSE_TEXT
+from beatneat.ui.audio_progress import run_line, time_left_text
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.job_controls import OperationRunJob
 from beatneat.ui.page_controls import PageControls
@@ -83,30 +81,34 @@ _PILOT_SIZE: Final = 50
 _ACTIVE: Final = frozenset({"queued", "running", "pausing", "cancelling"})
 _RESUMABLE: Final = frozenset({"paused", "interrupted"})
 _RUN_TEXT: Final = {
-    "queued": "Waiting to start.",
-    "running": "Measuring tracks.",
-    "pausing": "Pausing.",
-    "cancelling": "Cancelling at the next safe point.",
-    "paused": "Paused.",
-    "cancelled": "Cancelled. The next measurement starts from the beginning.",
-    "interrupted": "Interrupted.",
-    "completed": "Measurement finished. Review the results.",
-    "failed": "Measurement failed.",
-    "refused": "Not started; nothing changed.",
+    "queued": words.AUDIO_TEMPO_WAITING,
+    "running": words.AUDIO_TEMPO_RUNNING,
+    "pausing": words.AUDIO_TEMPO_PAUSING,
+    "cancelling": words.AUDIO_TEMPO_CANCELLING,
+    "paused": words.AUDIO_TEMPO_PAUSED,
+    "cancelled": words.AUDIO_TEMPO_CANCELLED,
+    "interrupted": words.AUDIO_TEMPO_INTERRUPTED,
+    "completed": words.AUDIO_TEMPO_MEASURED,
+    "failed": words.AUDIO_TEMPO_FAILED,
+    "refused": words.AUDIO_TEMPO_REFUSED,
 }
 _RESULT_TEXT: Final = {
-    "unavailable": "Measurement unavailable",
-    "held_by_policy": "Kept by field policies",
-    "source_changed": "File changed",
-    "unsupported_format": "Unsupported tag format",
-    "read_failed": "Could not read the file",
-    "decode_failed": "Could not decode the file",
-    "insufficient_signal": "Too little signal",
-    "existing_mood": "Kept the existing mood",
-    "abstained": "Estimate below the confidence cutoff",
-    "too_short_or_unknown": "Track is too short or its duration is unknown",
+    "unavailable": words.AUDIO_TEMPO_UNAVAILABLE,
+    "held_by_policy": words.AUDIO_TEMPO_POLICY,
+    "source_changed": words.AUDIO_TEMPO_CHANGED,
+    "unsupported_format": words.AUDIO_TEMPO_UNSUPPORTED,
+    "read_failed": words.AUDIO_TEMPO_UNREADABLE,
+    "decode_failed": words.AUDIO_TEMPO_DECODE,
+    "insufficient_signal": words.AUDIO_TEMPO_SIGNAL,
+    "existing_mood": words.AUDIO_TEMPO_EXISTING,
+    "abstained": words.AUDIO_TEMPO_ABSTAINED,
+    "too_short_or_unknown": words.AUDIO_TEMPO_TOO_SHORT,
 }
-_FIELD_LABELS: Final = {"bpm": "BPM", "initial_key": "Initial key", "mood": "Mood"}
+_FIELD_LABELS: Final = {
+    "bpm": words.AUDIO_TEMPO_BPM,
+    "initial_key": words.AUDIO_TEMPO_INITIAL,
+    "mood": words.HOME_MOOD,
+}
 
 type _Document = dict[str, Any]
 type _Task = Callable[[ToolService], _Document]
@@ -191,7 +193,7 @@ def _fill(table: QTableWidget, rows: Sequence[Sequence[str]], *, tracks: bool = 
 
 def _write_service(service: ToolService) -> ToolService:
     if not isinstance(service, ToolServerService) and not service.derived_writes_allowed():
-        raise ValueError("The Library writer must be ready to preview or write tags.")
+        raise ValueError(words.AUDIO_TEMPO_WRITER.text)
     return service
 
 
@@ -203,9 +205,41 @@ def _has_measured_tags(comparison: _Document, *, mood: bool) -> bool:
     )
 
 
+_NOTICES = {
+    item.text: item
+    for item in (
+        words.AUDIO_TEMPO_WRITER,
+        words.AUDIO_TEMPO_EARLIER,
+        words.AUDIO_TEMPO_ADDON,
+        words.AUDIO_TEMPO_EVIDENCE_SUMMARY,
+    )
+}
+
+
+def _display(value: str) -> str:
+    """Only localize exact built-in notices. Keep any service details intact."""
+    label = _NOTICES.get(value)
+    return label() if label else value
+
+
+def _tempo(value: int | float) -> str:
+    raw = f"{value:g}"
+    return display_number(float(raw)) if viewing_draft() else raw
+
+
+def _count(value: int) -> str:
+    return display_number(value) if viewing_draft() else str(value)
+
+
+def _percent(value: float, decimals: int) -> str:
+    if not viewing_draft():
+        return f"{value:.{decimals}%}"
+    return display_number(value * 100, decimals=decimals) + "\u00a0%"
+
+
 def _with_window_agreement(value: str, agreeing: object, measured: object) -> str:
     if value and type(agreeing) is int and type(measured) is int and 0 < agreeing <= measured <= 3:
-        return f"{value} ({agreeing} of {measured})"
+        return words.AUDIO_TEMPO_AGREEMENT(value=value, agreeing=agreeing, measured=measured)
     return value
 
 
@@ -214,7 +248,7 @@ def _last_measurement_text(measurement: _Document) -> str:
     windows = measurement.get("windows_read")
     values = [
         _with_window_agreement(
-            f"{bpm:g} BPM" if isinstance(bpm, (int, float)) else "",
+            f"{_tempo(bpm)} BPM" if isinstance(bpm, (int, float)) else "",
             measurement.get("bpm_agreements"),
             windows,
         ),
@@ -223,13 +257,13 @@ def _last_measurement_text(measurement: _Document) -> str:
         ),
     ]
     if isinstance(earlier := measurement.get("retained_bpm"), (int, float)):
-        values.append(f"{earlier:g} BPM (unconfirmed)")
+        values.append(words.AUDIO_TEMPO_OLD_BPM(bpm=_tempo(earlier)))
     if key := measurement.get("retained_initial_key"):
-        values.append(f"{key} (unconfirmed)")
-    details = " and ".join(value for value in values if value)
+        values.append(words.AUDIO_TEMPO_RETAINED(value=str(key)))
+    details = words.AUDIO_TEMPO_AND().join(value for value in values if value)
     if details:
-        return f"Last measurement found {details}."
-    return "The last measurement found no tempo or key."
+        return words.AUDIO_TEMPO_LAST(details=details)
+    return words.AUDIO_TEMPO_NOT_FOUND()
 
 
 def _result_row(item: _Document, *, mood: bool) -> tuple[str, ...]:
@@ -237,27 +271,27 @@ def _result_row(item: _Document, *, mood: bool) -> tuple[str, ...]:
     bpm = item.get("bpm")
     status = str(item.get("status") or "")
     if comparison.get("proposed"):
-        note = "Tags available to preview"
+        note = words.AUDIO_TEMPO_SUGGESTIONS()
     elif status == "measured":
-        note = "No eligible tag changes"
+        note = words.AUDIO_TEMPO_NO_CHANGES()
     else:
-        note = str(item.get("reason") or _RESULT_TEXT.get(status, "No estimate"))
+        note = str(item.get("reason") or _RESULT_TEXT.get(status, words.AUDIO_TEMPO_NO_ESTIMATE)())
     if item.get("decoder_note"):
         note += f" · {item['decoder_note']}"
     if mood:
-        return str(item["path"]), str(item.get("mood") or "Unknown"), note
+        return str(item["path"]), str(item.get("mood") or words.AUDIO_TEMPO_UNKNOWN()), note
     measured = item.get("windows_read")
-    bpm_text = f"{bpm:g}" if isinstance(bpm, (int, float)) else ""
+    bpm_text = _tempo(bpm) if isinstance(bpm, (int, float)) else ""
     if bpm_text and item.get("bpm_confidence") == "lower":
-        note += " · Lower tempo confidence"
+        note += words.AUDIO_TEMPO_LOWER()
     tempo = _with_window_agreement(bpm_text, item.get("bpm_agreements"), measured)
     key = _with_window_agreement(
         str(item.get("initial_key") or ""), item.get("key_agreements"), measured
     )
     if not tempo and isinstance(earlier := item.get("retained_bpm"), (int, float)):
-        tempo = f"{earlier:g} (unconfirmed)"
+        tempo = words.AUDIO_TEMPO_RETAINED(value=_tempo(earlier))
     if not key and item.get("retained_initial_key"):
-        key = f"{item['retained_initial_key']} (unconfirmed)"
+        key = words.AUDIO_TEMPO_RETAINED(value=str(item["retained_initial_key"]))
     return str(item["path"]), tempo, key, note
 
 
@@ -267,7 +301,7 @@ def _change_rows(preview: _Document) -> tuple[ChangeRow, ...]:
     return tuple(
         ChangeRow(
             Path(path).name,
-            label,
+            label(),
             ", ".join(map(str, current.get(field, ()))) or None,
             str(proposed[field]),
             tooltip=path,
@@ -279,14 +313,19 @@ def _change_rows(preview: _Document) -> tuple[ChangeRow, ...]:
 
 def _evaluation_text(document: _Document) -> str:
     accuracy = document.get("accuracy")
-    accuracy_text = f"{accuracy:.1%}" if accuracy is not None else "Unavailable"
-    details = (
-        f"Held-out DEAM accuracy {accuracy_text} ({document['correct']} of {document['accepted']} "
-        f"suggestions). Coverage {document['coverage']:.1%} "
-        f"({document['accepted']} of {document['held_out']} excerpts)."
+    accuracy_text = (
+        _percent(accuracy, 1) if accuracy is not None else words.AUDIO_TEMPO_NO_ACCURACY()
+    )
+    details = words.AUDIO_TEMPO_ACCURACY(
+        accuracy=accuracy_text,
+        correct=_count(document["correct"]),
+        accepted=_count(document["accepted"]),
+        coverage=_percent(document["coverage"], 1),
+        suggestions=_count(document["accepted"]),
+        held_out=_count(document["held_out"]),
     )
     summary = document.get("summary")
-    return f"{summary}\n{details}" if summary else details
+    return f"{_display(summary)}\n{details}" if summary else details
 
 
 class _BatchRows(TextTableModel):
@@ -342,7 +381,13 @@ def _batch_preview_entries(items: Sequence[_Document]) -> list[tuple[str, ...]]:
     for item in items:
         if item["status"] == "ready":
             rows.extend(
-                (row.track, row.field, row.before or "Empty", row.after or "", "Ready")
+                (
+                    row.track,
+                    row.field,
+                    row.before or words.AUDIO_TEMPO_EMPTY(),
+                    row.after or "",
+                    words.AUDIO_LEVEL_READY(),
+                )
                 for row in _change_rows(item)
             )
         else:
@@ -368,7 +413,7 @@ class TempoKeyPage(QWidget):
         self._mood = mood
         self._session_factory = session_factory
         self._list_prefix = "mood" if mood else "tempo-key"
-        self._title = mood_tool_name() if mood else "BPM and key"
+        self._title = words.HOME_MOOD() if mood else words.AUDIO_TEMPO_TITLE()
         self._operation_prefix = "library.mood." if mood else "library.tempo_key."
         self._batch = self._operation_prefix + "batch."
         self._blocked_reason = ADDON_REQUIRED if mood and not mood_addon_available() else ""
@@ -407,18 +452,18 @@ class TempoKeyPage(QWidget):
         self.heading.setProperty("typeStyle", "heading")
         header = QHBoxLayout()
         header.addWidget(self.heading, 1)
-        self.help_button = _button("Help", self._help) if self._mood else None
+        self.help_button = _button(words.AUDIO_TEMPO_HELP(), self._help) if self._mood else None
         if self.help_button is not None:
             header.addWidget(self.help_button)
         if self._blocked_reason or (not self._mood and not addon_available("audio-analysis")):
-            header.addWidget(_button("Add or remove add-ons\u2026", open_addon_setup))
+            header.addWidget(_button(words.AUDIO_TEMPO_ADDONS(), open_addon_setup))
         layout.addLayout(header)
-        self.help_text = _label("", "Mood analysis help")
+        self.help_text = _label("", words.AUDIO_TEMPO_HELP_NAME())
         self.help_text.hide()
         layout.addWidget(self.help_text)
         self.steps = StepIndicator(write_step="Apply")
         layout.addWidget(self.steps)
-        self.status = _label("", f"{self._title} status")
+        self.status = _label("", words.AUDIO_TEMPO_STATUS(title=self._title))
         layout.addWidget(self.status)
         self.pages = QStackedWidget()
         layout.addWidget(self.pages, 1)
@@ -429,7 +474,7 @@ class TempoKeyPage(QWidget):
         self._build_apply()
         layout.addWidget(self.run_controls)
         footer = QHBoxLayout()
-        self.back_button = _button("Back", self._back)
+        self.back_button = _button(words.AUDIO_LEVEL_BACK(), self._back)
         self.back_button.setProperty("kind", "quiet")
         footer.addWidget(self.back_button)
         footer.addWidget(self.latest_button)
@@ -448,9 +493,7 @@ class TempoKeyPage(QWidget):
             cancel=self.cancel_button,
             send_cancel=self._send_cancel,
         )
-        self._show_step(
-            _SCOPE, self._blocked_reason or "Choose tracks, an album, a folder tree or the Library."
-        )
+        self._show_step(_SCOPE, self._blocked_reason or words.AUDIO_LEVEL_CHOOSE_SCOPE())
 
     def _new_page(self) -> QVBoxLayout:
         page = QWidget()
@@ -462,20 +505,20 @@ class TempoKeyPage(QWidget):
     def _build_scope(self) -> None:
         layout = self._new_page()
         self.scope_kind = QComboBox()
-        self.scope_kind.setAccessibleName("Measurement scope")
+        self.scope_kind.setAccessibleName(words.AUDIO_TEMPO_SCOPE())
         for key, label in (
-            ("paths", "Selected tracks"),
-            ("album", "Album"),
-            ("folder", "Folder tree"),
-            ("library", "Entire Library"),
+            ("paths", words.AUDIO_LEVEL_SELECTED_TRACKS()),
+            ("album", words.AUDIO_LEVEL_ALBUM()),
+            ("folder", words.AUDIO_LEVEL_TREE()),
+            ("library", words.AUDIO_LEVEL_LIBRARY()),
         ):
             self.scope_kind.addItem(label, key)
-        self.selected_count = _label("", "Selected track count")
+        self.selected_count = _label("", words.AUDIO_LEVEL_SELECTED_COUNT())
         self.album, self.album_artist, self.folder = QLineEdit(), QLineEdit(), QLineEdit()
         for widget, name in (
-            (self.album, "Album title"),
-            (self.album_artist, "Album artist, optional"),
-            (self.folder, "Library folder"),
+            (self.album, words.AUDIO_LEVEL_ALBUM_TITLE()),
+            (self.album_artist, words.AUDIO_LEVEL_ARTIST_OPTIONAL()),
+            (self.folder, words.AUDIO_TEMPO_LIBRARY_FOLDER()),
         ):
             widget.setAccessibleName(name)
             widget.setClearButtonEnabled(True)
@@ -483,19 +526,19 @@ class TempoKeyPage(QWidget):
         folder_layout = QHBoxLayout(self._folder_row)
         folder_layout.setContentsMargins(0, 0, 0, 0)
         folder_layout.addWidget(self.folder, 1)
-        browse = _button("Browse…", self._browse)
-        browse.setAccessibleName("Browse for a Library folder")
+        browse = _button(words.AUDIO_LEVEL_BROWSE(), self._browse)
+        browse.setAccessibleName(words.AUDIO_TEMPO_BROWSE())
         folder_layout.addWidget(browse)
         self._scope_form = QFormLayout()
         self._scope_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self._scope_form.addRow("Scope", self.scope_kind)
+        self._scope_form.addRow(words.AUDIO_LEVEL_SCOPE(), self.scope_kind)
         self._scope_form.addRow(self.selected_count)
-        self._scope_form.addRow("Album title", self.album)
-        self._scope_form.addRow("Album artist", self.album_artist)
-        self._scope_form.addRow("Folder", self._folder_row)
+        self._scope_form.addRow(words.AUDIO_LEVEL_ALBUM_TITLE(), self.album)
+        self._scope_form.addRow(words.AUDIO_LEVEL_ARTIST(), self.album_artist)
+        self._scope_form.addRow(words.AUDIO_LEVEL_FOLDER(), self._folder_row)
         layout.addLayout(self._scope_form)
-        self.latest_button = _button("Open latest run", self._latest)
-        self.count_button = _button("Count tracks", self._count)
+        self.latest_button = _button(words.AUDIO_TEMPO_LATEST(), self._latest)
+        self.count_button = _button(words.AUDIO_LEVEL_COUNT(), self._count)
         layout.addStretch(1)
         self.scope_kind.currentIndexChanged.connect(self._update_scope)
         self._update_scope()
@@ -503,37 +546,42 @@ class TempoKeyPage(QWidget):
     def _build_measure(self) -> None:
         layout = self._new_page()
         explanation = _label(
-            "Measure mood locally. Suggestions below the confidence cutoff stay blank."
-            if self._mood
-            else "Measure tempo and opening key locally. Weak or ambiguous estimates stay blank.",
-            "What measurement reads",
+            words.AUDIO_TEMPO_MOOD_HELP() if self._mood else words.AUDIO_TEMPO_TEMPO_HELP(),
+            words.AUDIO_TEMPO_EXPLANATION(),
         )
         layout.addWidget(explanation)
         self.run_controls = QWidget()
         actions = QHBoxLayout(self.run_controls)
         actions.setContentsMargins(0, 0, 0, 0)
         self.progress = QProgressBar()
-        self.progress.setAccessibleName(f"{self._title} measurement progress")
+        self.progress.setAccessibleName(words.AUDIO_TEMPO_PROGRESS(title=self._title))
         actions.addWidget(self.progress, 1)
-        self.pause_button = _button(PAUSE_TEXT, self._pause)
-        self.continue_button = _button(CONTINUE_TEXT, self._continue)
+        self.pause_button = _button(words.AUDIO_GAIN_PAUSE(), self._pause)
+        self.continue_button = _button(words.AUDIO_GAIN_RESUME(), self._continue)
         # 0.8.61: Cancel (it asks first) instead of Stop; a Pause keeps the work.
-        self.cancel_button = _button(f"{CANCEL_TEXT}…", self._cancel)
+        self.cancel_button = _button(words.AUDIO_GAIN_CANCEL(), self._cancel)
         self.cancel_button.setObjectName(
             "moodCancelButton" if self._mood else "tempoKeyCancelButton"
         )
-        self.cancel_button.setAccessibleName(f"Cancel: {self._title}")
+        self.cancel_button.setAccessibleName(words.AUDIO_TEMPO_CANCEL(title=self._title))
         for button in (self.pause_button, self.continue_button, self.cancel_button):
             actions.addWidget(button)
-        self.measure_button = _button("Measure tracks", self._measure_or_review)
+        self.measure_button = _button(words.AUDIO_LEVEL_MEASURE(), self._measure_or_review)
         layout.addStretch(1)
 
     def _build_results(self) -> None:
         layout = self._new_page()
         headings = (
-            ("Track", "Mood", "Result") if self._mood else ("Track", "BPM", "Opening key", "Result")
+            (words.AUDIO_LEVEL_TRACK(), words.HOME_MOOD(), words.AUDIO_LEVEL_RESULT())
+            if self._mood
+            else (
+                words.AUDIO_LEVEL_TRACK(),
+                words.AUDIO_TEMPO_BPM(),
+                words.AUDIO_TEMPO_OPENING(),
+                words.AUDIO_LEVEL_RESULT(),
+            )
         )
-        self.results = _table(f"{self._title} results", headings, select=True)
+        self.results = _table(words.AUDIO_TEMPO_RESULTS(title=self._title), headings, select=True)
         self.results.setItemDelegateForColumn(0, _ResultTrackDelegate(self.results))
         self.results.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for column in range(1, len(headings) - 1):
@@ -551,18 +599,15 @@ class TempoKeyPage(QWidget):
         ) or _PAGE_SIZE
         self.results.itemSelectionChanged.connect(self._update)
         self.results.itemChanged.connect(self._check_changed)
-        self.suggestions_only = QCheckBox("Tracks with suggested changes")
-        self.suggestions_only.setAccessibleName("Show only tracks with suggested changes")
+        self.suggestions_only = QCheckBox(words.AUDIO_TEMPO_WITH_CHANGES())
+        self.suggestions_only.setAccessibleName(words.AUDIO_TEMPO_ONLY_SUGGESTIONS())
         self.suggestions_only.setMinimumHeight(24)
         self.suggestions_only.toggled.connect(lambda _active: self._load_results(0))
         layout.addWidget(self.suggestions_only)
-        self.pilot_first = QCheckBox("Write the first 50 tracks as a pilot")
-        self.pilot_first.setAccessibleName("Write the first 50 checked tracks as a pilot")
+        self.pilot_first = QCheckBox(words.AUDIO_TEMPO_PILOT())
+        self.pilot_first.setAccessibleName(words.AUDIO_TEMPO_PILOT_CHECKED())
         self.pilot_first.setMinimumHeight(24)
-        self.pilot_first.setToolTip(
-            "Preview and confirm the first 50 checked tracks together. "
-            "Preview the remaining tracks separately after the pilot."
-        )
+        self.pilot_first.setToolTip(words.AUDIO_TEMPO_PILOT_HINT())
         self.pilot_first.toggled.connect(self._update)
         layout.addWidget(self.pilot_first)
         layout.addWidget(tool_results_with_detail(self.results))
@@ -573,8 +618,8 @@ class TempoKeyPage(QWidget):
         self.results_pager.page_size_changed.connect(self._change_page_size)
         layout.addWidget(self.results_pager)
         actions = QHBoxLayout()
-        self.preview_button = _button("Preview selected track", self._preview_choices)
-        self.check_page_button = _button("Check visible suggestions", self._check_page)
+        self.preview_button = _button(words.AUDIO_TEMPO_PREVIEW(), self._preview_choices)
+        self.check_page_button = _button(words.AUDIO_TEMPO_CHECK(), self._check_page)
         actions.addStretch(1)
         actions.addWidget(self.check_page_button)
         layout.addLayout(actions)
@@ -595,44 +640,62 @@ class TempoKeyPage(QWidget):
             table,
             self._session_factory,
             f"{self._list_prefix}-{name}",
+            column_ids={
+                "results": ("Track", "Mood", "Result")
+                if self._mood
+                else ("Track", "BPM", "Opening key", "Result"),
+                "tag-changes": ("Field", "Current", "Proposed"),
+                "batch-preview": ("Track", "Field", "Current", "Proposed", "Result"),
+                "batch-receipts": ("Track", "Result", "Details"),
+            }[name],
             default_page_size=default_page_size,
         )
 
     def _build_preview(self) -> None:
         layout = self._new_page()
-        self.backup = _label("", "Recovery copy location")
+        self.backup = _label("", words.AUDIO_TEMPO_RECOVERY())
         self.backup.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.backup)
-        self.evaluation = _label("", "Held-out mood accuracy and coverage")
+        self.evaluation = _label("", words.AUDIO_TEMPO_MOOD_ACCURACY())
         self.evaluation.hide()
         layout.addWidget(self.evaluation)
         self.changes = _table(
-            f"{self._title} tag changes", ("Field", "Current", "Proposed"), select=False
+            words.AUDIO_TEMPO_TAGS(title=self._title),
+            (words.AUDIO_TEMPO_FIELD(), words.AUDIO_GAIN_CURRENT(), words.AUDIO_GAIN_PROPOSED()),
+            select=False,
         )
         self._remember_table(self.changes, "tag-changes")
         layout.addWidget(self.changes)
         self.batch_preview_table, self._batch_preview_rows, self.batch_details = _batch_table(
-            "Batch tag preview", ("Track", "Field", "Current", "Proposed", "Result")
+            words.AUDIO_TEMPO_BATCH_PREVIEW(),
+            (
+                words.AUDIO_LEVEL_TRACK(),
+                words.AUDIO_TEMPO_FIELD(),
+                words.AUDIO_GAIN_CURRENT(),
+                words.AUDIO_GAIN_PROPOSED(),
+                words.AUDIO_LEVEL_RESULT(),
+            ),
         )
         self._remember_table(self.batch_preview_table, "batch-preview")
         self.batch_details.hide()
         layout.addWidget(self.batch_details)
-        self.apply_button = _button("Apply tags…", self._apply, writes=True)
+        self.apply_button = _button(words.AUDIO_TEMPO_APPLY(), self._apply, writes=True)
 
     def _build_apply(self) -> None:
         layout = self._new_page()
-        self.receipt_text = _label("", "Track and applied tags")
+        self.receipt_text = _label("", words.AUDIO_TEMPO_RECEIPT())
         self.receipt_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.receipt_text)
-        self.undo_button = _button("Undo tag changes…", self._undo, writes=True)
+        self.undo_button = _button(words.AUDIO_TEMPO_UNDO(), self._undo, writes=True)
         self.batch_results, self._batch_result_rows, self.batch_results_splitter = _batch_table(
-            "Batch tag results", ("Track", "Result", "Details")
+            words.AUDIO_TEMPO_BATCH_RESULTS(),
+            (words.AUDIO_LEVEL_TRACK(), words.AUDIO_LEVEL_RESULT(), words.AUDIO_LEVEL_DETAILS()),
         )
         self._remember_table(self.batch_results, "batch-receipts")
         self.batch_results.selectionModel().selectionChanged.connect(self._update)
         layout.addWidget(self.batch_results_splitter, 1)
         self.batch_results_splitter.hide()
-        self.review_remaining_button = _button("Review remaining tracks", self._return_to_review)
+        self.review_remaining_button = _button(words.AUDIO_TEMPO_REST(), self._return_to_review)
         self.review_remaining_button.setProperty("kind", "quiet")
         layout.addWidget(self.review_remaining_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
@@ -673,9 +736,7 @@ class TempoKeyPage(QWidget):
         if same_selection and (screen != _SCOPE or self._runner.busy):
             return
         if self.writing:
-            self.status.setText(
-                "The confirmed write is finishing. Choose another scope when it completes."
-            )
+            self.status.setText(words.AUDIO_TEMPO_FINISHING())
             return
         state = self._run.get("status")
         if state in _ACTIVE or self._runner.phase == "run":
@@ -687,8 +748,7 @@ class TempoKeyPage(QWidget):
         self._selected = paths
         self._service = None
         self._selection_count = count
-        tracks = "track" if count == 1 else "tracks"
-        self.selected_count.setText(f"{count:,} {tracks} selected in Library.")
+        self.selected_count.setText(words.AUDIO_LEVEL_SELECTED(n=count))
         index = self.scope_kind.findData("paths" if count else "folder")
         self.scope_kind.setCurrentIndex(index)
         if not self.folder.text() and settings.default_library_location:
@@ -706,9 +766,7 @@ class TempoKeyPage(QWidget):
         self._pending_remainder = frozenset()
         self._pilot_remainder = frozenset()
         self.pilot_first.setChecked(getattr(settings, "tools_write_pilot_first", True))
-        self._show_step(
-            _SCOPE, self._blocked_reason or "Choose tracks, an album, a folder tree or the Library."
-        )
+        self._show_step(_SCOPE, self._blocked_reason or words.AUDIO_LEVEL_CHOOSE_SCOPE())
         if paths and audit_on_open and not self._blocked_reason and not self._runner.busy:
             self._count()
 
@@ -721,7 +779,7 @@ class TempoKeyPage(QWidget):
 
     def _browse(self) -> None:
         folder = QFileDialog.getExistingDirectory(
-            self, "Choose a Library folder", self.folder.text()
+            self, words.AUDIO_TEMPO_CHOOSE_FOLDER(), self.folder.text()
         )
         if folder:
             self.folder.setText(folder)
@@ -729,10 +787,7 @@ class TempoKeyPage(QWidget):
     def _count(self) -> None:
         kind = str(self.scope_kind.currentData())
         if kind == "paths" and self._selection_count > MAX_EXPLICIT_SCOPE_TRACKS:
-            self.status.setText(
-                f"Select up to {MAX_EXPLICIT_SCOPE_TRACKS:,} tracks, "
-                "or choose an album or folder tree."
-            )
+            self.status.setText(words.AUDIO_TEMPO_LIMIT(n=MAX_EXPLICIT_SCOPE_TRACKS))
             return
         album_artist = self.album_artist.text().strip()
         scopes: dict[str, _Document] = {
@@ -743,12 +798,12 @@ class TempoKeyPage(QWidget):
         }
         scope = scopes[kind]
         if not scope[kind]:
-            self.status.setText("Choose the tracks, album or folder to measure.")
+            self.status.setText(words.AUDIO_TEMPO_CHOOSE())
             return
         if kind == "album" and album_artist:
             scope["album_artist"] = album_artist
         self._request = {"scope": scope}
-        self.status.setText("Counting tracks.")
+        self.status.setText(words.AUDIO_TEMPO_COUNTING())
         self._operation("plan", self._batch + "plan", self._request)
 
     def open_run_results(self, run_id: str) -> None:
@@ -761,7 +816,7 @@ class TempoKeyPage(QWidget):
         def load(service: ToolService) -> _Document:
             return service.get_operation_run(run_id)
 
-        self.status.setText("Opening the measurement.")
+        self.status.setText(words.AUDIO_TEMPO_LOADING())
         self._task("open_run", load)
 
     def _latest(self) -> None:
@@ -806,7 +861,7 @@ class TempoKeyPage(QWidget):
                 self._batch + "measure", request, transport="desktop"
             )
 
-        self.status.setText("Starting measurement.")
+        self.status.setText(words.AUDIO_TEMPO_STARTING())
         self._task("run", submit)
 
     def _run_action(self, action: Callable[[ToolService, str], _Document]) -> None:
@@ -881,7 +936,7 @@ class TempoKeyPage(QWidget):
             if len(self._checked) >= MAX_EXPLICIT_SCOPE_TRACKS and path not in self._checked:
                 with QSignalBlocker(self.results):
                     item.setCheckState(Qt.CheckState.Unchecked)
-                self.status.setText(f"Check up to {MAX_EXPLICIT_SCOPE_TRACKS:,} tracks.")
+                self.status.setText(words.AUDIO_TEMPO_MAX_CHECKED(n=MAX_EXPLICIT_SCOPE_TRACKS))
             else:
                 self._checked[path] = None
         else:
@@ -922,13 +977,17 @@ class TempoKeyPage(QWidget):
         self, paths: list[str], remainder: frozenset[str] = frozenset()
     ) -> None:
         arguments = {"run_id": self._run.get("run_id"), "paths": paths}
-        self.status.setText("Preparing the exact preview for the selected tracks.")
+        self.status.setText(words.AUDIO_TEMPO_EXACT())
+
+        catalog = current_catalog()
 
         def preview(service: ToolService) -> _Document:
             document = _write_service(service).invoke(_BATCH_PREVIEW, arguments)
+            with using_catalog(catalog):
+                rows = _batch_preview_entries(document["items"])
             return {
                 **document,
-                "rows": _batch_preview_entries(document["items"]),
+                "rows": rows,
                 "selected_paths": tuple(paths),
                 "pilot_remainder": remainder,
             }
@@ -940,10 +999,10 @@ class TempoKeyPage(QWidget):
         if not self._mood or self._closed or self._blocked_reason:
             return
         if self._runner.busy or self.writing or self._run.get("status") in _ACTIVE | _RESUMABLE:
-            self.status.setText("Finish the current Mood step before opening another preview.")
+            self.status.setText(words.AUDIO_TEMPO_FINISH_MOOD())
             return
         self._preview = {}
-        self.status.setText("Preparing the exact mood tag preview.")
+        self.status.setText(words.AUDIO_TEMPO_MOOD_PREVIEW())
         self._operation(
             "preview",
             "library.mood.preview",
@@ -960,7 +1019,7 @@ class TempoKeyPage(QWidget):
             self._preview_tempo_paths([selected["path"]])
             return
         digest = (comparison.get("source_identity") or {}).get("sha256_hex")
-        self.status.setText("Preparing a fresh preview for the selected track.")
+        self.status.setText(words.AUDIO_TEMPO_FRESH())
         self._operation(
             "preview",
             self._operation_prefix + "preview",
@@ -971,26 +1030,26 @@ class TempoKeyPage(QWidget):
     def _apply(self) -> None:
         preview = self._preview
         if self._runner.busy:
-            self.status.setText(waits_for("the tag request"))
+            self.status.setText(words.AUDIO_TEMPO_WAIT())
             return
         if not preview.get("confirmation_id"):
-            self.status.setText("Preview the tag changes before applying them.")
+            self.status.setText(words.AUDIO_TEMPO_PREVIEW_FIRST())
             return
         if "items" in preview:
             self._apply_batch(preview)
             return
         spec = WriteConfirmationSpec(
-            "Apply this mood tag?" if self._mood else "Apply these BPM and key tags?",
-            "Write the previewed tags to this track.",
+            words.AUDIO_TEMPO_CONFIRM_MOOD() if self._mood else words.AUDIO_TEMPO_CONFIRM_TEMPO(),
+            words.AUDIO_TEMPO_WRITE_ONE(),
             _change_rows(preview),
-            ("Keep a verified recovery copy.", "Verify the tags and audio before saving the file."),
-            confirm_label="Apply tags",
-            reversibility="Undo restores the exact original file.",
+            (words.AUDIO_TEMPO_BACKUP(), words.AUDIO_TEMPO_VERIFY()),
+            confirm_label=words.AUDIO_TEMPO_WRITE(),
+            reversibility=words.AUDIO_LEVEL_UNDO_HELP(),
             scope=str(preview["path"]),
         )
         if self._confirm(self, spec) and not self._closed and self._preview is preview:
             self._preview = {}
-            self.status.setText("Writing the confirmed tags.")
+            self.status.setText(words.AUDIO_TEMPO_WRITING())
             self._operation(
                 "apply",
                 self._operation_prefix + "execute",
@@ -1008,19 +1067,17 @@ class TempoKeyPage(QWidget):
             if item["status"] == "ready"
             for row in _change_rows(item)
         )
-        summary = f"Write the reviewed tags to {ready:,} tracks. {left_out:,} left out."
+        summary = words.AUDIO_TEMPO_CONFIRM_COUNT(n=ready, omitted=left_out)
         if remainder:
-            summary += f" The remaining {len(remainder):,} tracks need a separate preview."
+            summary += words.AUDIO_TEMPO_REMAINDER(n=len(remainder))
         paths = preview["selected_paths"]
         spec = WriteConfirmationSpec(
-            "Apply the BPM and key pilot?"
-            if remainder
-            else "Apply the previewed BPM and key changes?",
+            words.AUDIO_TEMPO_CONFIRM_PILOT() if remainder else words.AUDIO_TEMPO_CONFIRM_BATCH(),
             summary,
             samples,
-            ("Back up each original.", "Verify the tags and audio before saving each file."),
-            confirm_label="Apply tags",
-            reversibility="Each committed file has its own Undo.",
+            (words.AUDIO_TEMPO_BACKUP_ALL(), words.AUDIO_TEMPO_VERIFY_ALL()),
+            confirm_label=words.AUDIO_TEMPO_WRITE(),
+            reversibility=words.AUDIO_TEMPO_UNDO_EACH(),
             scope=paths[0] if len(paths) == 1 else "",
         )
         if (
@@ -1039,7 +1096,7 @@ class TempoKeyPage(QWidget):
         self._batch_result_rows.replace([])
         self.receipt_text.clear()
         self.batch_results_splitter.show()
-        self._show_step(_APPLY, "Starting the confirmed batch.")
+        self._show_step(_APPLY, words.AUDIO_TEMPO_START_BATCH())
 
         def submit(service: ToolService) -> _Document:
             service = _write_service(service)
@@ -1060,19 +1117,19 @@ class TempoKeyPage(QWidget):
     def _undo(self) -> None:
         receipt = self._selected_receipt()
         if self._runner.busy or self.writing:
-            self.status.setText(waits_for("the tag request"))
+            self.status.setText(words.AUDIO_TEMPO_WAIT())
             return
         if not receipt.get("operation_id") or receipt.get("status") == "undone":
-            self.status.setText("Select an applied tag change to undo.")
+            self.status.setText(words.AUDIO_TEMPO_SELECT())
             return
         confirmed = self._confirm(
             self,
             WriteConfirmationSpec(
-                "Undo these tag changes?",
-                "Restore the selected track from its verified recovery copy.",
+                words.AUDIO_TEMPO_UNDO_TITLE(),
+                words.AUDIO_TEMPO_RESTORE(),
                 (),
-                ("Verify the current track and its recovery copy before restoring.",),
-                confirm_label="Undo tag changes",
+                (words.AUDIO_TEMPO_GUARD(),),
+                confirm_label=words.AUDIO_TEMPO_UNDO_LABEL(),
                 scope=str(receipt["path"]),
             ),
         )
@@ -1124,8 +1181,11 @@ class TempoKeyPage(QWidget):
             summary = _evaluation_text(document)
             labels = ", ".join(document["labels"])
             self.help_text.setText(
-                f"{summary} Labels are {labels}. Mood stays Unknown below the "
-                f"{document['confidence_bar']:.0%} confidence bar. Audio stays on this computer."
+                words.AUDIO_TEMPO_EVIDENCE(
+                    summary=summary,
+                    labels=labels,
+                    threshold=_percent(document["confidence_bar"], 0),
+                )
             )
             self.help_text.show()
         elif phase == "plan":
@@ -1136,14 +1196,12 @@ class TempoKeyPage(QWidget):
             self.progress.setValue(0)
             with QSignalBlocker(self.suggestions_only):
                 self.suggestions_only.setChecked(False)
-            message = (
-                f"{self._potential:,} of {document['total']:,} tracks are eligible to measure."
-            )
+            message = words.AUDIO_TEMPO_ELIGIBLE(measured=self._potential, n=document["total"])
             self.status.setToolTip("")
             if not self._mood and (measurement := document.get("current_measurement")):
                 message += f" {_last_measurement_text(measurement)}"
                 if measurement.get("retained_note"):
-                    self.status.setToolTip(RETAINED_NOTE)
+                    self.status.setToolTip(_display(RETAINED_NOTE))
             self._show_step(_MEASURE, message)
         elif phase == "open_run":
             self._request = {}
@@ -1165,7 +1223,7 @@ class TempoKeyPage(QWidget):
                 self._show_step(_MEASURE, "")
                 self._show_run(document)
             else:
-                self.status.setText(f"There is no {self._title} measurement run yet.")
+                self.status.setText(words.AUDIO_TEMPO_NONE(title=self._title))
         elif phase in {"run", "batch_start"}:
             self._show_run(document)
         elif phase == "results":
@@ -1184,7 +1242,7 @@ class TempoKeyPage(QWidget):
                 self._receipt = {}
                 self.receipt_text.clear()
             self._undoing = None
-            self.status.setText(self._warnings("Restored the original file.", document))
+            self.status.setText(self._warnings(words.AUDIO_TEMPO_RESTORED(), document))
             self.wrote.emit()
         self._update()
 
@@ -1200,33 +1258,29 @@ class TempoKeyPage(QWidget):
         if state in _ACTIVE and control in {"pause", "cancel"}:
             shown = "pausing" if control == "pause" else "cancelling"
         error = (document.get("error") or {}).get("message")
-        message = error or _RUN_TEXT.get(shown, "Measurement")
+        message = error or _RUN_TEXT.get(shown, words.AUDIO_TEMPO_MEASUREMENT)()
         for note_key in ("unreadable_note", "left_out_note"):
             if note := (document.get("result") or {}).get(note_key):
                 message = f"{message} {note}"
         if self._batch_source is not None:
             if shown == "running":
-                message = "Writing the confirmed BPM and key tags."
+                message = words.AUDIO_TEMPO_WRITE_BATCH()
             elif shown == "completed":
                 result = document.get("result") or {}
-                message = (
-                    f"{result.get('written_count', 0):,} written · "
-                    f"{result.get('left_out_count', 0):,} left out."
+                message = words.AUDIO_TEMPO_REPORT(
+                    written=result.get("written_count", 0), omitted=result.get("left_out_count", 0)
                 )
                 for path in self._batch_paths:
                     self._checked.pop(path, None)
                 self._pilot_remainder = self._pending_remainder
                 if self._pilot_remainder:
-                    message += f" {len(self._checked):,} tracks still need a preview."
+                    message += words.AUDIO_TEMPO_PENDING(n=len(self._checked))
             elif error:
                 message = error
             elif shown == "failed":
-                message = "The batch could not finish."
+                message = words.AUDIO_TEMPO_BATCH_FAILED()
             elif shown == "cancelled":
-                message = (
-                    "Cancelled. Nothing more was written; the files already written stay "
-                    "written, with their Undo."
-                )
+                message = words.AUDIO_TEMPO_STOPPED()
             if state not in _ACTIVE:
                 result = document.get("result") or {}
                 self._batch_receipts = list(result.get("items") or ())
@@ -1243,7 +1297,7 @@ class TempoKeyPage(QWidget):
             if not line and isinstance(eta, int | float):
                 line = time_left_text(float(eta))
         if state in _ACTIVE and isinstance(self._service, ToolServerService):
-            message = f"{SERVER_MODE_LABEL} · {message}"
+            message = f"{words.HOME_RUNNING_SERVER()} · {message}"
         self.status.setText(f"{message} {line}" if line else message)
         if state in _ACTIVE:
             self._timer.start()
@@ -1269,7 +1323,7 @@ class TempoKeyPage(QWidget):
                     continue
                 for column, key in ((1, "retained_bpm"), (2, "retained_initial_key")):
                     if item.get(key) is not None and (field := self.results.item(row, column)):
-                        field.setToolTip(RETAINED_NOTE)
+                        field.setToolTip(_display(RETAINED_NOTE))
                 comparison = item.get("tag_comparison") or {}
                 if _has_measured_tags(comparison, mood=False):
                     cell.setFlags(cell.flags() | Qt.ItemFlag.ItemIsUserCheckable)
@@ -1282,19 +1336,19 @@ class TempoKeyPage(QWidget):
             self.results.setSortingEnabled(self._results_layout is not None)
         suggested = int(document["suggestion_count"])
         position = (
-            f"Tracks {self._offset + 1:,} to {self._offset + len(items):,} of {total:,}."
+            words.AUDIO_TEMPO_RANGE(
+                start=self._offset + 1, end=self._offset + len(items), total=total
+            )
             if items
-            else "No tracks in this view."
+            else words.AUDIO_TEMPO_NO_RESULTS()
         )
-        summary = f"{position} {suggested:,} tracks have suggested tag changes."
+        summary = words.AUDIO_TEMPO_SUGGESTED(position=position, n=suggested)
         if unreadable := document.get("unreadable_count"):
-            noun = "file" if unreadable == 1 else "files"
-            summary += f" {unreadable:,} {noun} had measurement failures."
+            summary += words.AUDIO_TEMPO_FAILURES(n=unreadable)
         saved_summary = self._run.get("result") or {}
         retained = document.get("retained_count", saved_summary.get("retained_count"))
         if retained:
-            noun = "track" if retained == 1 else "tracks"
-            summary += f" Earlier estimates on {retained:,} {noun} remain unconfirmed."
+            summary += words.AUDIO_TEMPO_RETAINED_COUNT(n=retained)
         self._show_step(_REVIEW, summary)
 
     def _show_preview(self, document: _Document) -> None:
@@ -1309,15 +1363,18 @@ class TempoKeyPage(QWidget):
             changes = _change_rows(document)
             _fill(
                 self.changes,
-                [(row.field, row.before or "Empty", row.after or "") for row in changes],
+                [
+                    (row.field, row.before or words.AUDIO_TEMPO_EMPTY(), row.after or "")
+                    for row in changes
+                ],
             )
             self.backup.setText(str(document["backup_path"]))
-            message = f"Preview the tag changes for {Path(document['path']).name}."
+            message = words.AUDIO_TEMPO_PREVIEW_TAG(name=Path(document["path"]).name)
         else:
             _fill(self.changes, [])
             self.backup.clear()
             status = str(document.get("measurement_status") or "")
-            message = _RESULT_TEXT.get(status, "There are no eligible tag changes for this track.")
+            message = _RESULT_TEXT.get(status, words.AUDIO_TEMPO_NO_TAGS)()
             message = f"{message.rstrip('.')}."
         self._show_step(_PREVIEW, message)
 
@@ -1331,10 +1388,10 @@ class TempoKeyPage(QWidget):
         ready = int(document["ready_count"])
         items = document["items"]
         backup_path = items[0].get("backup_path") if len(items) == ready == 1 else None
-        self.backup.setText(backup_path or "Each ready track has its own verified recovery copy.")
-        message = f"{ready:,} ready · {int(document['total']) - ready:,} left out."
+        self.backup.setText(backup_path or words.AUDIO_TEMPO_BACKUPS())
+        message = words.AUDIO_TEMPO_READY(ready=ready, omitted=int(document["total"]) - ready)
         if remainder := document["pilot_remainder"]:
-            message = f"Pilot · {message} {len(remainder):,} tracks are outside this preview."
+            message = words.AUDIO_TEMPO_PILOT_SUMMARY(summary=message, n=len(remainder))
         self._show_step(_PREVIEW, message)
 
     def _show_batch_results(self, receipts: Sequence[_Document]) -> None:
@@ -1342,9 +1399,11 @@ class TempoKeyPage(QWidget):
             [
                 (
                     Path(item["path"]).name,
-                    {"written": "Written", "blocked": "Left out", "undone": "Undone"}[
-                        item["status"]
-                    ],
+                    {
+                        "written": words.AUDIO_GAIN_WRITTEN(),
+                        "blocked": words.AUDIO_TEMPO_LEFT_OUT(),
+                        "undone": words.AUDIO_LEVEL_UNDONE(),
+                    }[item["status"]],
                     item.get("message") or item["path"],
                 )
                 for item in receipts
@@ -1355,16 +1414,16 @@ class TempoKeyPage(QWidget):
 
     def _show_receipt(self, document: _Document) -> None:
         if document.get("status") != "written" or not document.get("operation_id"):
-            self.status.setText("No tag change was recorded.")
+            self.status.setText(words.AUDIO_TEMPO_NOTHING())
             return
         self._receipt = document
         self.batch_results_splitter.hide()
         written = document.get("written") or {}
         values = [
-            f"{label} {written[key]}" for key, label in _FIELD_LABELS.items() if key in written
+            f"{label()} {written[key]}" for key, label in _FIELD_LABELS.items() if key in written
         ]
         self.receipt_text.setText("\n".join((str(document["path"]), *values)))
-        self._show_step(_APPLY, self._warnings("Saved the verified tag changes.", document))
+        self._show_step(_APPLY, self._warnings(words.AUDIO_TEMPO_SAVED(), document))
         self.wrote.emit()
 
     @staticmethod
@@ -1381,7 +1440,7 @@ class TempoKeyPage(QWidget):
                 self._return_to_review()
             elif phase == "undo":
                 self._undoing = None
-            self.status.setText(message)
+            self.status.setText(_display(message))
             self._update()
 
     def _back(self) -> None:
@@ -1396,11 +1455,10 @@ class TempoKeyPage(QWidget):
             else:
                 self._show_step(
                     _SCOPE,
-                    self._blocked_reason
-                    or "Choose tracks, an album, a folder tree or the Library.",
+                    self._blocked_reason or words.AUDIO_LEVEL_CHOOSE_SCOPE(),
                 )
         elif step == _REVIEW:
-            self._show_step(_MEASURE, "Measurement finished. Review the results.")
+            self._show_step(_MEASURE, words.AUDIO_TEMPO_MEASURED())
         elif step == _APPLY and self.writing:
             self.back_requested.emit()
         else:
@@ -1417,11 +1475,11 @@ class TempoKeyPage(QWidget):
         if self._results:
             self._show_results(self._results)
         else:
-            self._show_step(_REVIEW, "Check the tracks you want to preview.")
+            self._show_step(_REVIEW, words.AUDIO_TEMPO_SELECT_PREVIEW())
 
     def _show_step(self, step: int, status: str) -> None:
         self.pages.setCurrentIndex(step)
-        self.status.setText(status)
+        self.status.setText(_display(status))
         self._update()
 
     def _update(self, *_args: object) -> None:
@@ -1455,7 +1513,11 @@ class TempoKeyPage(QWidget):
         self.run_controls.setVisible(
             screen == _MEASURE or (screen == _APPLY and self._batch_source is not None)
         )
-        self.job.label = f"{self._title} writes" if self._batch_source is not None else self._title
+        self.job.label = (
+            words.AUDIO_TEMPO_WRITES(title=self._title)
+            if self._batch_source is not None
+            else self._title
+        )
         writes = self._batch_source is not None
         if self.job.controls.writes_files != writes:
             # 0.8.61: the strip's Cancel says that written tags stay, with their Undo.
@@ -1471,7 +1533,13 @@ class TempoKeyPage(QWidget):
             and not can_continue
             and bool(self._request or self._run.get("arguments"))
         )
-        text = "Review results" if completed else "Start over" if restart else "Measure tracks"
+        text = (
+            words.AUDIO_TEMPO_REVIEW()
+            if completed
+            else words.AUDIO_TEMPO_RESTART()
+            if restart
+            else words.AUDIO_LEVEL_MEASURE()
+        )
         self.measure_button.setText(text)
         self.measure_button.setAccessibleName(text)
         self.measure_button.setEnabled(
@@ -1521,12 +1589,11 @@ class TempoKeyPage(QWidget):
             screen == _APPLY and bool(self._checked) and bool(self._pilot_remainder)
         )
         self.review_remaining_button.setEnabled(not busy and not self.writing)
-        preview_text = "Preview selected track"
+        preview_text = words.AUDIO_TEMPO_PREVIEW()
         if count:
-            noun = "track" if count == 1 else "tracks"
-            preview_text = f"Preview {count:,} checked {noun}"
+            preview_text = words.AUDIO_TEMPO_PREVIEW_CHECKED(n=count)
             if offer_pilot and self.pilot_first.isChecked():
-                preview_text = f"Preview {_PILOT_SIZE} pilot tracks"
+                preview_text = words.AUDIO_TEMPO_PREVIEW_PILOT(n=_PILOT_SIZE)
         self.preview_button.setText(preview_text)
         self.preview_button.setAccessibleName(preview_text)
         self.preview_button.setEnabled(

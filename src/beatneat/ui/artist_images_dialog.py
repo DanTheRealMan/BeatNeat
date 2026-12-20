@@ -378,6 +378,7 @@ class ArtistImagesDialog(QDialog):
             (),
             ("Verify the current image.", "Save a recovery copy and restore the previous state."),
             scope=str(receipt["target"]),
+            kind="change" if receipt["destination"] == "plex" else "write",
             eyebrow="Changes Plex" if receipt["destination"] == "plex" else "Changes files",
         )
         if confirm_write(self, spec):
@@ -857,6 +858,7 @@ def _save_confirmation(preview: dict[str, Any]) -> WriteConfirmationSpec:
             "Read back the result.",
         ),
         scope=target,
+        kind="change" if preview["destination"] == "plex" else "write",
         eyebrow="Changes Plex" if preview["destination"] == "plex" else "Changes files",
         reversibility="Undo is available from the artist image receipt in Activity.",
         extra_details=_credit_text(source),

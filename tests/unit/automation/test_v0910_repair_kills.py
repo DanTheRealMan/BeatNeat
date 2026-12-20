@@ -1,9 +1,9 @@
 """A hard stop at every step of every repair and of its Undo, and whatever comes next (0.9.1).
 
-The working thread is frozen for good at one step, and the marks that it left in the program are
-taken away: nothing after that step runs, no ``finally`` either, as after a power cut. Then comes
-what a person and BeatNeat can do: a start, Undo, both, or the song is renamed (by BeatNeat or by
-the person) or deleted first, or a cleanup removes one of the hidden files.
+The working thread stays frozen until every recovery check has finished. We clear the marks
+it left in the program. Even its finally blocks stay suspended, as after a power cut. We then
+test startup, Undo, both, a rename by BeatNeat or by the person, deletion and the removal of
+a hidden file during cleanup.
 
 After each of them the question is the same: is the song where a person finds it, once? All songs
 are generated here.
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -70,15 +71,23 @@ _POINTS: dict[str, tuple[Any, str, bool, Callable[..., bool]]] = {
 }
 
 
-def _kill(patch: pytest.MonkeyPatch, point: str, work: Callable[[], object]) -> None:
-    """Run ``work`` in a thread that stops for good at ``point``."""
+class _PowerCut(BaseException):
+    """Leave the interrupted operation without continuing the write."""
+
+
+@contextmanager
+def _kill(patch: pytest.MonkeyPatch, point: str, work: Callable[[], object]) -> Iterator[None]:
+    """Keep even finally blocks suspended until the last assertion, then retire the worker."""
 
     where, name, before, when = _POINTS[point]
     real, reached, problems = getattr(where, name), threading.Event(), []
 
+    release = threading.Event()
+
     def freeze() -> None:
         reached.set()
-        threading.Event().wait()
+        release.wait()
+        raise _PowerCut
 
     def hook(*arguments: Any, **options: Any) -> Any:
         mine = threading.current_thread().name == "victim" and when(*arguments, **options)
@@ -92,18 +101,69 @@ def _kill(patch: pytest.MonkeyPatch, point: str, work: Callable[[], object]) -> 
     def run() -> None:
         try:
             work()
+        except _PowerCut:
+            return
         except BaseException as error:
             problems.append(error)
+        else:
+            problems.append(AssertionError(f"Worker returned despite the stop at {point}"))
 
-    with patch.context() as hooked:
-        hooked.setattr(where, name, hook)
-        victim = threading.Thread(target=run, name="victim", daemon=True)
-        victim.start()
-        while not reached.wait(0.05):
-            assert victim.is_alive(), f"{point} was never reached: {problems}"
-    recovery_availability._running.clear()
-    media_repairs._TURNS.clear()
-    media_repairs._RUNNING.clear()
+    victim = threading.Thread(target=run, name="victim", daemon=True)
+    try:
+        with patch.context() as hooked:
+            hooked.setattr(where, name, hook)
+            victim.start()
+            while not reached.wait(0.05):
+                assert victim.is_alive(), f"{point} was never reached: {problems}"
+        recovery_availability._running.clear()
+        media_repairs._TURNS.clear()
+        media_repairs._RUNNING.clear()
+        yield
+    finally:
+        release.set()
+        if victim.ident is not None:
+            victim.join(timeout=30)
+            assert not victim.is_alive(), f"Worker still running after {point}"
+            assert not problems, problems
+
+
+@pytest.mark.parametrize("leave_early", [False, True])
+def test_power_cut_holds_through_recovery_and_releases_the_thread(
+    monkeypatch: pytest.MonkeyPatch, leave_early: bool
+) -> None:
+    class LeaveRecovery(Exception):
+        pass
+
+    class Write:
+        def publish(self) -> None:
+            events.append("published")
+
+    write = Write()
+    events: list[str] = []
+    workers: list[threading.Thread] = []
+
+    def work() -> None:
+        workers.append(threading.current_thread())
+        try:
+            write.publish()
+            events.append("continued")
+        finally:
+            events.append("unwound")
+
+    monkeypatch.setitem(_POINTS, "test stop", (write, "publish", False, _always))
+    try:
+        with _kill(monkeypatch, "test stop", work):
+            assert events == ["published"]
+            assert workers[0].is_alive()
+            if leave_early:
+                raise LeaveRecovery
+            events.append("recovered")
+    except LeaveRecovery:
+        assert leave_early
+    assert not workers[0].is_alive()
+    assert events == (
+        ["published", "unwound"] if leave_early else ["published", "recovered", "unwound"]
+    )
 
 
 def _start(bench: Bench) -> None:
@@ -168,7 +228,11 @@ def test_the_song_is_found_once_after_a_kill(
     in_undo = point.startswith("Undo")
     if in_undo:
         assert bench.repair()["state"] in DONE
-    _kill(monkeypatch, point, bench.undo if in_undo else bench.repair)
+    with _kill(monkeypatch, point, bench.undo if in_undo else bench.repair):
+        _check_recovery(bench, point, then, in_undo)
+
+
+def _check_recovery(bench: Bench, point: str, then: str, in_undo: bool) -> None:
     _, *followed = steps = _NEXT[then]
     if steps[0] not in {_start, _undo, *_CLEANUPS} and not bench.song.exists():
         pytest.skip("the song is not at its place at this step")

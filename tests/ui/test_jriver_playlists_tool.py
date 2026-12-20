@@ -109,3 +109,39 @@ def test_all_past_removals_can_be_checked_again() -> None:
     tool.apply(service, preview, _progress)
     assert service.runs[-1][1] == {"confirmation_id": "a" * 32, "all_removals": True}
     assert [choice for _label, choice in tool.filters[0].choices] == ["since_last_repair", "all"]
+
+
+def test_repair_click_requires_consent_for_the_exact_preview(qtbot: Any) -> None:
+    from beatneat.ui.tool_run import ToolRunPage
+
+    service = Service(_preview("ready", "a" * 32))
+    asked: list[Any] = []
+
+    def confirm(_parent: Any, spec: Any) -> bool:
+        asked.append(spec)
+        if len(asked) == 2:
+            # A replacement preview while the modal question is open invalidates consent.
+            page._preview = None
+        return len(asked) > 1
+
+    page = ToolRunPage(lambda: service, confirm=confirm)
+    qtbot.addWidget(page)
+    page.open_tool(JRiverPlaylistsTool(), last_audit=None)
+    for button in (page.audit_button, page.preview_button, page.apply_button):
+        assert button.isEnabled()
+        button.click()
+        qtbot.waitUntil(lambda: not page.busy)
+    assert service.runs == [] and len(asked) == 1
+    assert asked[0].eyebrow == "Changes JRiver's playlists"
+    assert "nothing changed" in page.message_label.text()
+    page.apply_button.click()
+    qtbot.waitUntil(lambda: not page.busy)
+    assert len(asked) == 2 and service.runs == []
+    assert "preview changed" in page.message_label.text()
+    for button in (page.preview_button, page.apply_button):
+        button.click()
+        qtbot.waitUntil(lambda: not page.busy)
+    assert len(asked) == 3
+    assert service.runs == [
+        (EXECUTE, {"confirmation_id": "a" * 32, "all_removals": False}, "desktop")
+    ]

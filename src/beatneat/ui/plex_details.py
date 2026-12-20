@@ -19,39 +19,57 @@ from collections.abc import Mapping
 from typing import Any, Final
 
 from beatneat.domain.plex_artist_repair import BLOCKER_MESSAGES, CLASS_MESSAGES
+from beatneat.messages import Message
+from beatneat.ui import review_messages as msg
 from beatneat.ui.credit_details import code_text
 from beatneat.ui.tool_common import entries as _entries
 from beatneat.ui.tool_common import mapping as _mapping
 
-CLASS_LABELS: Final[Mapping[str, str]] = {
-    "ok": "Agrees with the tags",
-    "title_differs": "Title differs",
-    "unrelated": "Another act's tracks",
-    "mixed": "Several acts",
-    "duplicate_items": "Duplicate items",
-    "unknown_tracks": "No inventory tracks",
-    "empty": "Empty",
-    "repaired": "Repaired",
-    "merged": "Merged",
+_CLASS_WORDS: Final[Mapping[str, Message]] = {
+    "ok": msg.TOOL_PLEXDETAIL_CODE_OK,
+    "title_differs": msg.TOOL_PLEXDETAIL_CODE_TITLE_DIFFERS,
+    "unrelated": msg.TOOL_PLEXDETAIL_CODE_UNRELATED,
+    "mixed": msg.TOOL_PLEXDETAIL_CODE_MIXED,
+    "duplicate_items": msg.TOOL_PLEXDETAIL_CODE_DUPLICATE_ITEMS,
+    "unknown_tracks": msg.TOOL_PLEXDETAIL_CODE_UNKNOWN_TRACKS,
+    "empty": msg.TOOL_PLEXDETAIL_CODE_EMPTY,
+    "repaired": msg.TOOL_PLEXDETAIL_CODE_REPAIRED,
+    "merged": msg.TOOL_PLEXDETAIL_CODE_MERGED,
+}
+CLASS_LABELS: Final[Mapping[str, str]] = {code: word.text for code, word in _CLASS_WORDS.items()}
+
+
+def class_text(code: str) -> str:
+    word = _CLASS_WORDS.get(code)
+    return word() if word is not None else code
+
+
+_RELATION_WORDS: Final[Mapping[str, Message]] = {
+    "exact": msg.TOOL_PLEXDETAIL_CODE_EXACT,
+    "spelling": msg.TOOL_PLEXDETAIL_CODE_SPELLING,
+    "inverted": msg.TOOL_PLEXDETAIL_CODE_INVERTED,
+    "diacritics": msg.TOOL_PLEXDETAIL_CODE_DIACRITICS,
+    "tag_spelling": msg.TOOL_PLEXDETAIL_CODE_TAG_SPELLING,
+    "featured": msg.TOOL_PLEXDETAIL_CODE_FEATURED,
+    "alias": msg.TOOL_PLEXDETAIL_CODE_ALIAS,
+    "joint": msg.TOOL_PLEXDETAIL_CODE_JOINT,
+    "partial": msg.TOOL_PLEXDETAIL_CODE_PARTIAL,
+    "tags_inverted": msg.TOOL_PLEXDETAIL_CODE_TAGS_INVERTED,
+    "none": msg.TOOL_PLEXDETAIL_CODE_NONE,
 }
 RELATION_LABELS: Final[Mapping[str, str]] = {
-    "exact": "canonical",
-    "spelling": "another spelling",
-    "inverted": "Last, First",
-    "diacritics": "diacritics",
-    "tag_spelling": "the tags' spelling",
-    "featured": "featured credit",
-    "alias": "MusicBrainz alias",
-    "joint": "joint credit",
-    "partial": "partial name",
-    "tags_inverted": "tags 'Last, First'",
-    "none": "another act",
+    code: word.text for code, word in _RELATION_WORDS.items()
 }
+
+
+def relation_text(code: str) -> str:
+    word = _RELATION_WORDS.get(code)
+    return word() if word is not None else code
 
 
 def _tracks(count: object) -> str:
     number = int(count) if isinstance(count, int | float) and not isinstance(count, bool) else 0
-    return f"{number:,} track" + ("" if number == 1 else "s")
+    return msg.TOOL_PLEXPLAN_TRACKS(n=number)
 
 
 def merge_text(item: Mapping[str, Any]) -> str | None:
@@ -66,19 +84,26 @@ def merge_text(item: Mapping[str, Any]) -> str | None:
         if key == primary:
             count = len(merge.get("duplicate_rating_keys") or [])
             retitle = _mapping(merge.get("retitle"))
-            return f"keep; merge {count} {'duplicate' if count == 1 else 'duplicates'} into it" + (
-                f", title -> {retitle.get('title')}" if retitle else ""
+            keep = msg.TOOL_PLEXDETAIL_KEEP(n=count)
+            return keep + (
+                ", " + msg.TOOL_PLEXDETAIL_NEW_TITLE(title=str(retitle.get("title")))
+                if retitle
+                else ""
             )
         if key in [str(value) for value in merge.get("duplicate_rating_keys") or []]:
-            return f"merge into {primary}"
+            return msg.TOOL_PLEXDETAIL_INTO(key=primary)
     refused = next(
         (entry for entry in _entries(merge.get("refused")) if str(entry.get("rating_key")) == key),
         None,
     )
     if refused is not None:
-        return "not merged: " + code_text(refused.get("code"))
+        return msg.TOOL_PLEXDETAIL_NOT_MERGED(why=code_text(refused.get("code")))
     codes = [str(entry.get("code")) for entry in _entries(merge.get("blockers"))]
-    return "not merged: " + ", ".join(code_text(code) for code in codes) if codes else None
+    return (
+        msg.TOOL_PLEXDETAIL_NOT_MERGED(why=", ".join(code_text(code) for code in codes))
+        if codes
+        else None
+    )
 
 
 def plan_text(item: Mapping[str, Any]) -> str:
@@ -93,32 +118,38 @@ def plan_text(item: Mapping[str, Any]) -> str:
         words: list[str] = []
         for step in steps:
             if step.get("kind") == "unmatch":
-                words.append("remove the agent match")
+                words.append(msg.TOOL_PLEXDETAIL_REMOVE())
             elif step.get("kind") == "retitle":
-                words.append(
-                    f"title -> {step.get('title')}" + (" (locked)" if step.get("lock") else "")
-                )
+                title = msg.TOOL_PLEXDETAIL_NEW_TITLE(title=str(step.get("title")))
+                words.append(msg.TOOL_PLEXDETAIL_LOCKED(value=title) if step.get("lock") else title)
             elif step.get("kind") == "refile":
-                words.append(f"re-file {_tracks(step.get('track_count'))} by their tags")
+                words.append(msg.TOOL_PLEXDETAIL_REFILE(tracks=_tracks(step.get("track_count"))))
         return "; ".join(words)
     codes = [str(entry.get("code")) for entry in _entries(plan.get("blockers"))]
-    return "not repaired: " + ", ".join(code_text(code) for code in codes) if codes else "-"
+    return (
+        msg.TOOL_PLEXDETAIL_NOT_REPAIRED(why=", ".join(code_text(code) for code in codes))
+        if codes
+        else "-"
+    )
 
 
 def item_details_text(item: Mapping[str, Any]) -> str:
     """A readable account of one artist item: its identities, the plan and the reasons."""
 
     item_class = str(item.get("class"))
+    match = (
+        msg.TOOL_PLEXDETAIL_MATCH if item.get("agent_matched") else msg.TOOL_PLEXDETAIL_MATCH_LOCAL
+    )
+    key = msg.TOOL_PLEXPLAN_TOOLTIP(title=str(item.get("title")), key=str(item.get("rating_key")))
     lines = [
-        f"{item.get('title')} · rating key {item.get('rating_key')} · "
-        f"{CLASS_LABELS.get(item_class, item_class)}",
+        f"{key} · {class_text(item_class)}",
         str(item.get("class_message") or CLASS_MESSAGES.get(item_class, "")),
-        f"Agent match: {item.get('guid') or 'none'}"
-        + (" (online agent)" if item.get("agent_matched") else " (local)"),
-        f"Tracks: {item.get('track_count', 0)} ({item.get('unknown_track_count', 0)} not "
-        "inventory files)",
+        match(guid=str(item.get("guid") or msg.TOOL_PLEXDETAIL_NONE())),
+        msg.TOOL_PLEXDETAIL_TRACKS(
+            value=str(item.get("track_count", 0)), missing=str(item.get("unknown_track_count", 0))
+        ),
         "",
-        "Artists of its tracks (by their tags):",
+        msg.TOOL_PLEXDETAIL_IDENTITY(),
     ]
     for group in _entries(item.get("identities")):
         relation = str(group.get("relation"))
@@ -128,35 +159,38 @@ def item_details_text(item: Mapping[str, Any]) -> str:
         )
         lines.append(
             f"  {group.get('canonical') or group.get('key')} · {_tracks(group.get('track_count'))}"
-            f" · the title is {RELATION_LABELS.get(relation, relation)}"
-            + (f" · tags: {spellings}" if spellings else "")
+            f" · {msg.TOOL_PLEXDETAIL_RELATION(value=relation_text(relation))}"
+            + (" · " + msg.TOOL_PLEXDETAIL_SPELLINGS(values=spellings) if spellings else "")
         )
     others = _entries(item.get("other_items"))
     if others:
         lines.append(
-            "Other Plex items for this artist: "
-            + ", ".join(f"{other.get('title')} ({other.get('rating_key')})" for other in others)
+            msg.TOOL_PLEXDETAIL_OTHERS(
+                values=", ".join(
+                    f"{other.get('title')} ({other.get('rating_key')})" for other in others
+                )
+            )
         )
     plan = _mapping(item.get("plan"))
     lines.append("")
     if plan.get("repairable"):
-        lines.append("Repair:")
+        lines.append(msg.TOOL_PLEXDETAIL_REPAIR())
         for step in _entries(plan.get("steps")):
             kind = step.get("kind")
             if kind == "unmatch":
-                lines.append("  1. remove the online agent match (it names another act)")
+                lines.append("  " + msg.TOOL_PLEXDETAIL_UNMATCH())
             elif kind == "retitle":
-                lines.append(
-                    f"  set the title to {step.get('title')!r}"
-                    + (
-                        f", the sort title to {step.get('title_sort')!r}"
-                        if step.get("title_sort")
-                        else ""
-                    )
-                    + (", locked" if step.get("lock") else ", unlocked")
+                title = msg.TOOL_PLEXDETAIL_SET(title=repr(step.get("title")))
+                if step.get("title_sort"):
+                    title += ", " + msg.TOOL_PLEXDETAIL_SORT(title=repr(step.get("title_sort")))
+                lock = (
+                    msg.TOOL_PLEXDETAIL_LOCK() if step.get("lock") else msg.TOOL_PLEXDETAIL_UNLOCK()
                 )
+                lines.append(f"  {title}, {lock}")
             elif kind == "refile":
-                lines.append(f"  re-file {_tracks(step.get('track_count'))} by their tags:")
+                lines.append(
+                    "  " + msg.TOOL_PLEXDETAIL_REFILE(tracks=_tracks(step.get("track_count"))) + ":"
+                )
                 for track in _entries(step.get("tracks"))[:20]:
                     lines.append(
                         f"    {track.get('path')} -> {track.get('album_artist')} / "
@@ -164,14 +198,22 @@ def item_details_text(item: Mapping[str, Any]) -> str:
                     )
     for entry in _entries(plan.get("blockers")):
         code = str(entry.get("code"))
-        lines.append(f"Not repaired ({code_text(code)}): {BLOCKER_MESSAGES.get(code, '')}")
+        lines.append(
+            msg.TOOL_PLEXDETAIL_REPAIR_BLOCKED(
+                code=code_text(code), detail=BLOCKER_MESSAGES.get(code, "")
+            )
+        )
     for note in plan.get("notes") or []:
-        lines.append(f"Note: {note}")
+        lines.append(msg.TOOL_PLEXDETAIL_NOTE(note=str(note)))
     for entry in _entries(plan.get("skipped_tracks")):
-        lines.append(f"Skipped: {entry.get('path')} ({code_text(entry.get('reason'))})")
+        lines.append(
+            msg.TOOL_PLEXDETAIL_SKIPPED(
+                path=str(entry.get("path")), reason=code_text(entry.get("reason"))
+            )
+        )
     lines.extend(_merge_lines(item))
     if item.get("next_action") and not plan.get("repairable"):
-        lines.append(f"Next: {item.get('next_action')}")
+        lines.append(msg.TOOL_PLEXDETAIL_NEXT(action=str(item.get("next_action"))))
     return "\n".join(lines)
 
 
@@ -179,75 +221,108 @@ def _merge_lines(item: Mapping[str, Any]) -> list[str]:
     merge = _mapping(item.get("merge"))
     if not merge:
         return []
-    lines = ["", f"Merge of the artist {merge.get('canonical') or merge.get('identity_id')}:"]
+    lines = [
+        "",
+        msg.TOOL_PLEXDETAIL_MERGE(artist=str(merge.get("canonical") or merge.get("identity_id"))),
+    ]
     source = merge.get("canonical_source")
     if source == "agent_matched_item":
         # 0.7.65: no artist-name decision; the only agent-matched item's title is the spelling.
-        lines.append("  spelling: the only agent-matched item's title (the Plex name)")
+        lines.append("  " + msg.TOOL_PLEXDETAIL_AGENT_SPELLING())
     elif source == "musicbrainz_name":
         # 0.7.68: two or more agent matches; the title that is the artist's MusicBrainz name.
-        lines.append(
-            "  spelling: the agent-matched item whose title is the artist's MusicBrainz name "
-            "(several agent matches; MusicBrainz spelling)"
-        )
+        lines.append("  " + msg.TOOL_PLEXDETAIL_BRAINZ_SPELLING())
     elif source == "most_tracks":
-        lines.append(
-            "  spelling: the agent-matched item holding the most of the artist's tracks "
-            "(several agent matches; spelling of the item with more tracks)"
-        )
+        lines.append("  " + msg.TOOL_PLEXDETAIL_TRACKS_SPELLING())
     review = _mapping(merge.get("spelling_review"))
     if review:
         lines.append(
-            f"  spelling left for review ({code_text(review.get('code'))}): {review.get('message')}"
+            "  "
+            + msg.TOOL_PLEXDETAIL_REVIEW(
+                code=code_text(review.get("code")), detail=str(review.get("message"))
+            )
         )
     if merge.get("mergeable"):
         lines.append(
-            f"  primary {merge.get('primary_rating_key')} ({merge.get('primary_reason_text')}); "
-            "merged into it: "
-            + ", ".join(str(key) for key in merge.get("duplicate_rating_keys") or [])
+            "  "
+            + msg.TOOL_PLEXDETAIL_PRIMARY(
+                key=str(merge.get("primary_rating_key")),
+                reason=str(merge.get("primary_reason_text")),
+                values=", ".join(str(key) for key in merge.get("duplicate_rating_keys") or []),
+            )
         )
         retitle = _mapping(merge.get("retitle"))
         if retitle:
             lines.append(
-                f"  then the title is set to {retitle.get('title')!r}"
-                + (", locked" if retitle.get("lock") else "")
+                "  "
+                + msg.TOOL_PLEXDETAIL_RETITLE(title=repr(retitle.get("title")))
+                + (", " + msg.TOOL_PLEXDETAIL_LOCK() if retitle.get("lock") else "")
             )
     for entry in _entries(merge.get("blockers")):
-        lines.append(f"  Not merged ({code_text(entry.get('code'))}): {entry.get('message')}")
+        lines.append(
+            "  "
+            + msg.TOOL_PLEXDETAIL_MERGE_BLOCKED(
+                code=code_text(entry.get("code")), detail=str(entry.get("message"))
+            )
+        )
     for entry in _entries(merge.get("refused")):
         lines.append(
-            f"  {entry.get('title')} ({entry.get('rating_key')}) stays: "
-            f"{code_text(entry.get('code'))}"
+            "  "
+            + msg.TOOL_PLEXDETAIL_STAYS(
+                title=str(entry.get("title")),
+                key=str(entry.get("rating_key")),
+                code=code_text(entry.get("code")),
+            )
         )
     for note in merge.get("notes") or []:
-        lines.append(f"  Note: {note}")
+        lines.append("  " + msg.TOOL_PLEXDETAIL_NOTE(note=str(note)))
     return lines
 
 
 # -- Duplicate albums (0.7.44; 0.8.37: on the five-step page) ----------------------------------
 
+_ALBUM_CAUSE_WORDS: Final[Mapping[str, Message]] = {
+    "album_artist_tag_differs": msg.TOOL_PLEXDETAIL_CODE_ALBUM_ARTIST_TAG_DIFFERS,
+    "title_spelling_differs": msg.TOOL_PLEXDETAIL_CODE_TITLE_SPELLING_DIFFERS,
+    "disc_suffix_differs": msg.TOOL_PLEXDETAIL_CODE_DISC_SUFFIX_DIFFERS,
+    "edition_differs": msg.TOOL_PLEXDETAIL_CODE_EDITION_DIFFERS,
+    "year_differs": msg.TOOL_PLEXDETAIL_CODE_YEAR_DIFFERS,
+    "year_missing": msg.TOOL_PLEXDETAIL_CODE_YEAR_MISSING,
+    "same_agent_match_folders_only": msg.TOOL_PLEXDETAIL_CODE_SAME_AGENT_MATCH_FOLDERS_ONLY,
+    "folders_only_no_agent_match": msg.TOOL_PLEXDETAIL_CODE_FOLDERS_ONLY_NO_AGENT_MATCH,
+    "no_visible_difference": msg.TOOL_PLEXDETAIL_CODE_NO_VISIBLE_DIFFERENCE,
+}
 ALBUM_CAUSE_LABELS: Final[Mapping[str, str]] = {
-    "album_artist_tag_differs": "Album artist tag differs",
-    "title_spelling_differs": "Title spelling differs",
-    "disc_suffix_differs": "Disc suffix (CD1, Disc 2)",
-    "edition_differs": "Edition words differ",
-    "year_differs": "Year differs",
-    "year_missing": "Year missing on some",
-    "same_agent_match_folders_only": "Same Plex match, other folders",
-    "folders_only_no_agent_match": "Other folders, no Plex match",
-    "no_visible_difference": "No visible difference",
+    code: word.text for code, word in _ALBUM_CAUSE_WORDS.items()
+}
+
+
+def album_cause_text(code: str) -> str:
+    word = _ALBUM_CAUSE_WORDS.get(code)
+    return word() if word is not None else code
+
+
+_ALBUM_REASON_WORDS: Final[Mapping[str, Message]] = {
+    "placeholder_title": msg.TOOL_PLEXDETAIL_CODE_PLACEHOLDER_TITLE,
+    "different_agent_releases": msg.TOOL_PLEXDETAIL_CODE_DIFFERENT_AGENT_RELEASES,
+    "album_artist_conflict": msg.TOOL_PLEXDETAIL_CODE_ALBUM_ARTIST_CONFLICT,
+    "edition_conflict": msg.TOOL_PLEXDETAIL_CODE_EDITION_CONFLICT,
+    "release_group_conflict": msg.TOOL_PLEXDETAIL_CODE_RELEASE_GROUP_CONFLICT,
+    "year_conflict_unproven": msg.TOOL_PLEXDETAIL_CODE_YEAR_CONFLICT_UNPROVEN,
+    "various_artists_unproven": msg.TOOL_PLEXDETAIL_CODE_VARIOUS_ARTISTS_UNPROVEN,
+    "too_many_containers": msg.TOOL_PLEXDETAIL_CODE_TOO_MANY_CONTAINERS,
+    "container_unreadable": msg.TOOL_PLEXDETAIL_CODE_CONTAINER_UNREADABLE,
 }
 ALBUM_REASON_LABELS: Final[Mapping[str, str]] = {
-    "placeholder_title": "no album title",
-    "different_agent_releases": "different Plex releases",
-    "album_artist_conflict": "different album artists",
-    "edition_conflict": "different editions",
-    "release_group_conflict": "different MusicBrainz release groups",
-    "year_conflict_unproven": "years differ, unproven",
-    "various_artists_unproven": "Various Artists title only",
-    "too_many_containers": "too many albums",
-    "container_unreadable": "an album could not be read",
+    code: word.text for code, word in _ALBUM_REASON_WORDS.items()
 }
+
+
+def _album_reason_text(code: str) -> str:
+    word = _ALBUM_REASON_WORDS.get(code)
+    return word() if word is not None else code
+
+
 ALBUM_OUTCOME_LABELS: Final[Mapping[str, str]] = {
     "verified": "merged and verified",
     "unverified": "merged, not verified (see the journal)",
@@ -256,27 +331,26 @@ ALBUM_OUTCOME_LABELS: Final[Mapping[str, str]] = {
 
 
 def _tracks_or_unknown(count: object) -> str:
-    return "? tracks" if count is None or count == "" else _tracks(count)
+    return msg.TOOL_PLEXDETAIL_UNKNOWN_TRACKS() if count is None or count == "" else _tracks(count)
 
 
 def _files(count: object) -> str:
     number = int(count) if isinstance(count, int | float) and not isinstance(count, bool) else 0
-    return f"{number:,} file" + ("" if number == 1 else "s")
+    return msg.TOOL_PLEXDETAIL_FILES(n=number)
 
 
 def proposal_text(item: Mapping[str, Any]) -> str:
     """ "Merge into 36895" or "Keep separate: different Plex releases"."""
 
     if item.get("status") == "merged":
-        return f"Merged in Plex into {item.get('primary_rating_key')}"
+        return msg.TOOL_PLEXDETAIL_MERGED(key=str(item.get("primary_rating_key")))
     if item.get("status") == "consolidate":
         duplicates = item.get("duplicate_rating_keys") or []
-        return f"Merge {len(duplicates)} into {item.get('primary_rating_key')}"
-    reasons = [
-        ALBUM_REASON_LABELS.get(str(code), str(code))
-        for code in item.get("keep_separate_reasons") or []
-    ]
-    return "Keep separate: " + (", ".join(reasons) or "unknown")
+        return msg.TOOL_PLEXDETAIL_CONSOLIDATE(
+            quantity=str(len(duplicates)), key=str(item.get("primary_rating_key"))
+        )
+    reasons = [_album_reason_text(str(code)) for code in item.get("keep_separate_reasons") or []]
+    return msg.TOOL_PLEXDETAIL_SEPARATE(reasons=", ".join(reasons) or msg.TOOL_PLEXDETAIL_UNKNOWN())
 
 
 def album_group_details_text(item: Mapping[str, Any]) -> str:
@@ -285,11 +359,11 @@ def album_group_details_text(item: Mapping[str, Any]) -> str:
     artist = item.get("artist") if isinstance(item.get("artist"), Mapping) else {}
     lines = [
         f"{artist.get('title') if isinstance(artist, Mapping) else '?'} — {item.get('title')}",
-        f"Group {item.get('group_id')} · cause: "
-        + ", ".join(
-            ALBUM_CAUSE_LABELS.get(str(cause), str(cause)) for cause in item.get("causes", [])
-        )
-        + f" · Plex match: {str(item.get('agent_identity', '')).replace('_', ' ')}",
+        msg.TOOL_PLEXDETAIL_GROUP(
+            key=str(item.get("group_id")),
+            causes=", ".join(album_cause_text(str(cause)) for cause in item.get("causes", [])),
+            match=str(item.get("agent_identity", "")).replace("_", " "),
+        ),
         proposal_text(item),
     ]
     for message in item.get("keep_separate_messages") or []:
@@ -300,7 +374,13 @@ def album_group_details_text(item: Mapping[str, Any]) -> str:
         if not isinstance(container, Mapping):
             continue
         role = container.get("role")
-        marker = " (primary)" if role == "primary" else " (duplicate)" if role else ""
+        marker = (
+            f" ({msg.TOOL_PLEXDETAIL_PRIMARY_LABEL()})"
+            if role == "primary"
+            else f" ({msg.TOOL_PLEXDETAIL_DUPLICATE()})"
+            if role
+            else ""
+        )
         formats = container.get("formats")
         format_text = (
             ", ".join(f"{count} {name}" for name, count in formats.items())
@@ -308,23 +388,26 @@ def album_group_details_text(item: Mapping[str, Any]) -> str:
             else ""
         )
         lines.append(
-            f"Album {container.get('rating_key')}{marker}: {container.get('title')!r} · year "
-            f"{container.get('year') or '—'} · {_tracks_or_unknown(container.get('track_count'))}"
+            msg.TOOL_PLEXDETAIL_CONTAINER(
+                key=str(container.get("rating_key")),
+                marker=marker,
+                title=repr(container.get("title")),
+                year=str(container.get("year") or "—"),
+                tracks=_tracks_or_unknown(container.get("track_count")),
+            )
             + (f" · {format_text}" if format_text else "")
-            + f" · {container.get('guid') or 'no guid'}"
+            + f" · {container.get('guid') or msg.TOOL_PLEXDETAIL_MISSING_GUID()}"
         )
         for folder in container.get("folders") or []:
             lines.append(f"    {folder}")
         if container.get("error"):
-            lines.append(f"    could not be read: {container.get('error')}")
+            lines.append("    " + msg.TOOL_PLEXDETAIL_ERROR(detail=str(container.get("error"))))
     disagreements = item.get("tag_disagreements")
     if isinstance(disagreements, Mapping):
         fields = disagreements.get("fields")
         if isinstance(fields, Mapping) and fields:
             lines.append("")
-            lines.append(
-                "Tags that differ among the files (a later tag write would set the target):"
-            )
+            lines.append(msg.TOOL_PLEXDETAIL_DIFFERENT())
             for name, field in fields.items():
                 if not isinstance(field, Mapping):
                     continue
@@ -335,8 +418,15 @@ def album_group_details_text(item: Mapping[str, Any]) -> str:
                 )
                 lines.append(
                     f"  {name}: {values}"
-                    + (f", missing ({field.get('missing')})" if field.get("missing") else "")
-                    + f" → target {field.get('target')!r} ({_files(field.get('files_to_change'))})"
+                    + (
+                        ", " + msg.TOOL_PLEXDETAIL_MISSING(quantity=str(field.get("missing")))
+                        if field.get("missing")
+                        else ""
+                    )
+                    + " → "
+                    + msg.TOOL_PLEXDETAIL_TARGET(
+                        value=repr(field.get("target")), files=_files(field.get("files_to_change"))
+                    )
                 )
     return "\n".join(lines)
 
@@ -347,9 +437,12 @@ __all__ = [
     "ALBUM_REASON_LABELS",
     "CLASS_LABELS",
     "RELATION_LABELS",
+    "album_cause_text",
     "album_group_details_text",
+    "class_text",
     "item_details_text",
     "merge_text",
     "plan_text",
     "proposal_text",
+    "relation_text",
 ]

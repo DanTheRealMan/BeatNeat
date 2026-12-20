@@ -26,7 +26,9 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final
 
-from beatneat.ui.home_workspace import plural
+from beatneat.messages import Message
+from beatneat.ui import review_messages as words
+from beatneat.ui.audio_progress import number_text
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 
@@ -41,90 +43,95 @@ class RepairAction:
     nothing: str
 
 
-ACTIONS: Final[dict[str, RepairAction]] = {
-    "duration_header": RepairAction(
-        "duration_header",
+_ACTION_LABELS: Final[dict[str, tuple[str, Message, Message, Message]]] = {
+    "duration_header": (
         "header",
-        "Repair duration headers",
-        "Repairing duration headers",
-        "No selected MP3 is ready for repair.",
+        words.AUDIO_REPAIR_DURATION,
+        words.AUDIO_REPAIR_DURATION_RUNNING,
+        words.AUDIO_REPAIR_DURATION_EMPTY,
     ),
-    "flac_rebuild": RepairAction(
-        "flac_rebuild",
+    "flac_rebuild": (
         "FLAC file",
-        "Repair FLAC files",
-        "Repairing FLAC files",
-        "None of the selected FLAC files needs a repair.",
+        words.AUDIO_REPAIR_FLAC,
+        words.AUDIO_REPAIR_FLAC_RUNNING,
+        words.AUDIO_REPAIR_FLAC_EMPTY,
     ),
-    "backup_replacement": RepairAction(
-        "backup_replacement",
+    "backup_replacement": (
         "file",
-        "Take audio from backup copies",
-        "Taking audio from backup copies",
-        "No selected file has a backup copy that decodes better.",
+        words.AUDIO_REPAIR_BACKUP,
+        words.AUDIO_REPAIR_BACKUP_RUNNING,
+        words.AUDIO_REPAIR_BACKUP_EMPTY,
     ),
     # 0.8.63: the MP4 container's media-data size.
-    "mp4_container": RepairAction(
-        "mp4_container",
+    "mp4_container": (
         "MP4 file",
-        "Repair MP4 containers",
-        "Repairing MP4 containers",
-        "None of the selected files has an MP4 container size to correct.",
+        words.AUDIO_REPAIR_MP4,
+        words.AUDIO_REPAIR_MP4_RUNNING,
+        words.AUDIO_REPAIR_MP4_EMPTY,
     ),
 }
+
+# Keep the public source labels independent of the language active at import.
+ACTIONS: Final[dict[str, RepairAction]] = {
+    key: RepairAction(key, noun, title.text, running.text, nothing.text)
+    for key, (noun, title, running, nothing) in _ACTION_LABELS.items()
+}
+
+
+def display_action(kind: str) -> RepairAction:
+    """Render the preview and progress labels at the point of use."""
+
+    noun, title, running, nothing = _ACTION_LABELS[kind]
+    return RepairAction(kind, noun, title(), running(), nothing())
+
+
 # Why a file was left out of a preview, in plain words.
-REASONS: Final[dict[str, str]] = {
-    "header_matches_audio": "its header already gives the right playing time",
-    "not_an_mp3": "not an MP3",
-    "not_a_flac": "not a FLAC file",
-    "frames_verify": "its frames verify",
-    "no_copy_found": "no copy in the mirror folders",
-    "copies_not_cleaner": "the backup copies decode no better",
-    "identical_to_library": "the backup copy holds the same bytes",
-    "other_recording": "the backup copy is another recording",
-    "no_mirror_folders": (
-        "no mirror folder is set (Settings > Tags and names > Genres > Genre repair: mirror "
-        "folders)"
-    ),
-    "no_backup_directory": "no backup folder is set (Settings > Backups and recovery)",
-    "ffmpeg_unavailable": "ffmpeg is not available",
-    "write_protected": "it is write-protected. Remove the protection, then repair it",
-    "header_claims_longer_stream": "its header describes a longer file: it may be cut short",
-    "header_claims_shorter_stream": "its header describes a shorter file: listen to it first",
-    "gapless_frame_count": "its gapless information would change",
-    "vbri_layout": "the VBRI header or its seek table cannot be rebuilt safely",
-    "vbri_incomplete_stream": "the VBRI repair needs complete, consecutive audio frames",
-    "damaged_audio_frames": "the damaged frames may contain sound. Use a complete copy",
-    "gap_borrowed_start": "gap removal cannot be verified because the first frames need data "
-    "from before the start of this recording",
-    "gap_trailing_data": "extra bytes after the last frame prevent verification of gap removal",
-    "leading_audio_unverified": "removing the first frame could change what you hear",
-    "audio_missing": "audio appears to be missing. Replace this file with a complete copy",
-    "length_unverified": "its length information could not be verified",
-    "decode_length_unverified": "the decoder could not play the expected audio cleanly",
-    "may_be_missing_audio": (
-        "May be missing audio. Choose this file in Tools > Audio files > "
-        "Repair MP3 duration headers to review the proposed changes."
-    ),
-    "decode_unavailable": "the decoder could not verify the audio",
-    "rebuild_unverified": "the proposed repair did not pass verification",
-    "vbr_header_layout": "the header lacks fields needed to keep the gapless information",
-    "mpeg_crc_incomplete_stream": "the checksum repair needs complete, consecutive audio frames",
-    "tag_block_before_audio": "a tag block sits before its audio",
-    "no_frame_stream": "no MPEG audio found",
-    "unsupported_format": "only MP3 and FLAC files are repaired",
-    "unreadable": "the file could not be read",
+_REASON_LABELS: Final[dict[str, Message]] = {
+    "header_matches_audio": words.AUDIO_REPAIR_DURATION_OK,
+    "not_an_mp3": words.AUDIO_REPAIR_NOT_MP3,
+    "not_a_flac": words.AUDIO_REPAIR_NOT_FLAC,
+    "frames_verify": words.AUDIO_REPAIR_FRAMES_OK,
+    "no_copy_found": words.AUDIO_REPAIR_NO_COPY,
+    "copies_not_cleaner": words.AUDIO_REPAIR_NOT_BETTER,
+    "identical_to_library": words.AUDIO_REPAIR_IDENTICAL,
+    "other_recording": words.AUDIO_REPAIR_DIFFERENT,
+    "no_mirror_folders": (words.AUDIO_REPAIR_NO_MIRROR),
+    "no_backup_directory": words.AUDIO_REPAIR_NO_BACKUP,
+    "ffmpeg_unavailable": words.AUDIO_REPAIR_DECODER,
+    "write_protected": words.AUDIO_REPAIR_PROTECTED,
+    "header_claims_longer_stream": words.AUDIO_REPAIR_LONGER,
+    "header_claims_shorter_stream": words.AUDIO_REPAIR_SHORTER,
+    "gapless_frame_count": words.AUDIO_REPAIR_GAPLESS,
+    "vbri_layout": words.AUDIO_REPAIR_VBRI_UNSAFE,
+    "vbri_incomplete_stream": words.AUDIO_REPAIR_VBRI_NEEDS,
+    "damaged_audio_frames": words.AUDIO_REPAIR_DAMAGED,
+    "gap_borrowed_start": words.AUDIO_REPAIR_BEFORE,
+    "gap_trailing_data": words.AUDIO_REPAIR_TRAILING,
+    "leading_audio_unverified": words.AUDIO_REPAIR_HEARD,
+    "audio_missing": words.AUDIO_REPAIR_MISSING,
+    "length_unverified": words.AUDIO_REPAIR_UNVERIFIED,
+    "decode_length_unverified": words.AUDIO_REPAIR_DECODING,
+    "may_be_missing_audio": (words.AUDIO_REPAIR_INSPECT),
+    "decode_unavailable": words.AUDIO_REPAIR_DECODE,
+    "rebuild_unverified": words.AUDIO_REPAIR_FAILED,
+    "vbr_header_layout": words.AUDIO_REPAIR_FIELDS,
+    "mpeg_crc_incomplete_stream": words.AUDIO_REPAIR_CHECKSUM_NEEDS,
+    "tag_block_before_audio": words.AUDIO_REPAIR_BLOCK,
+    "no_frame_stream": words.AUDIO_REPAIR_NO_MPEG,
+    "unsupported_format": words.AUDIO_REPAIR_SUPPORTED,
+    "unreadable": words.AUDIO_REPAIR_UNREADABLE,
     # 0.8.63: the MP4 container repair's.
-    "not_an_mp4": "not an M4A or MP4 file",
-    "not_mp4": "the file is not an MP4 container",
-    "sizes_match": "its container size already matches the file",
-    "samples_missing": (
-        "audio samples lie past the end of the file: the copy is cut short and its audio is lost"
-    ),
-    "samples_not_counted": "its audio samples could not be counted",
-    "box_truncated": "a container box other than the media data is cut short",
-    "changed_while_read": "the file changed while it was read",
+    "not_an_mp4": words.AUDIO_REPAIR_NOT_MP4,
+    "not_mp4": words.AUDIO_REPAIR_CONTAINER,
+    "sizes_match": words.AUDIO_REPAIR_CORRECT,
+    "samples_missing": (words.AUDIO_REPAIR_CUT_SHORT),
+    "samples_not_counted": words.AUDIO_REPAIR_SAMPLES,
+    "box_truncated": words.AUDIO_REPAIR_BOX,
+    "changed_while_read": words.AUDIO_REPAIR_CHANGED,
 }
+
+
+REASONS: Final = {key: message.text for key, message in _REASON_LABELS.items()}
 
 
 def _name(path: str) -> str:
@@ -154,7 +161,8 @@ def left_out(items: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
         reason = str(item.get("reason"))
         places = (item.get("layout") or item.get("plan") or {}).get("damage") or ()
         locations = "".join(f"{hit['message']} " for hit in places)
-        note = REASONS.get(reason, reason)
+        label = _REASON_LABELS.get(reason)
+        note = label() if label else reason
         if reason in {
             "audio_missing",
             "header_claims_longer_stream",
@@ -162,9 +170,7 @@ def left_out(items: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
         } and item.get("messages"):
             note = item["messages"][-1]
         if reason == "may_be_missing_audio" and (item.get("plan") or {}).get("tlen_warning"):
-            note = (
-                item["plan"]["tlen_warning"] + " Choose this file in Repair MP3 duration headers."
-            )
+            note = item["plan"]["tlen_warning"] + words.AUDIO_REPAIR_HEADER_HINT()
         found.append(f"{_name(str(item['path']))}: {locations}{note}")
     return tuple(found)
 
@@ -188,18 +194,20 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                 rows.append(
                     _mp3_change(
                         str(item["path"]),
-                        "Length tag (TLEN)",
+                        words.AUDIO_REPAIR_TLEN(),
                         warning,
-                        "Keep the original length tag.",
+                        words.AUDIO_REPAIR_KEEP_TLEN(),
                     )
                 )
             if old_length != new_length and isinstance(new_length, int):
                 rows.append(
                     _mp3_change(
                         str(item["path"]),
-                        "Length tag (TLEN)",
-                        f"{old_length:,} ms" if isinstance(old_length, int) else "Unreadable",
-                        f"{new_length:,} ms",
+                        words.AUDIO_REPAIR_TLEN(),
+                        words.AUDIO_REPAIR_MS(value=old_length)
+                        if isinstance(old_length, int)
+                        else words.AUDIO_REPAIR_UNREADABLE_TAG(),
+                        words.AUDIO_REPAIR_MS(value=new_length),
                     )
                 )
             if plan.get("action") != "unchanged":
@@ -207,7 +215,7 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                 rows.append(
                     ChangeRow(
                         name,
-                        "Playing time",
+                        words.AUDIO_REPAIR_TIME(),
                         _seconds(before.get("seconds")),
                         _seconds(after.get("seconds")),
                         str(item["path"]),
@@ -217,9 +225,9 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                     rows.append(
                         _mp3_change(
                             str(item["path"]),
-                            "First frame",
+                            words.AUDIO_REPAIR_FIRST(),
                             plan["damage"][0]["message"],
-                            f"Remove the unplayed first frame and add {plan['header']}.",
+                            words.AUDIO_REPAIR_REMOVE(header=str(plan["header"])),
                         )
                     )
                 elif plan.get("manual_repair") == "replace_vbri" or (
@@ -228,20 +236,18 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                     rows.append(
                         _mp3_change(
                             str(item["path"]),
-                            "VBRI header",
-                            "Unusable seek table, VBRI delay and quality fields",
-                            f"Replace with {plan['header']} and a new seek table. "
-                            "The VBRI fields are removed.",
+                            words.AUDIO_REPAIR_VBRI(),
+                            words.AUDIO_REPAIR_BROKEN(),
+                            words.AUDIO_REPAIR_REPLACE(header=str(plan["header"])),
                         )
                     )
                 elif plan.get("header") == "VBRI":
                     rows.append(
                         ChangeRow(
                             name,
-                            "VBRI header",
-                            "Existing counts and seek table",
-                            f"{plan['frames']:,} frames, {plan['bytes']:,} bytes "
-                            "and rebuilt seek table",
+                            words.AUDIO_REPAIR_VBRI(),
+                            words.AUDIO_REPAIR_EXISTING(),
+                            words.AUDIO_REPAIR_COUNTS(frames=plan["frames"], size=plan["bytes"]),
                             str(item["path"]),
                         )
                     )
@@ -249,31 +255,33 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                     rows.append(
                         _mp3_change(
                             str(item["path"]),
-                            "Duration header",
-                            str(prior_header or "No header"),
-                            f"{plan['header']} with updated counts and seek positions",
+                            words.AUDIO_REPAIR_HEADER(),
+                            str(prior_header or words.AUDIO_REPAIR_ABSENT()),
+                            words.AUDIO_REPAIR_UPDATED(header=str(plan["header"])),
                         )
                     )
             if plan.get("manual_repair") == "remove_zero_gaps":
-                warning = "May be missing audio. " if plan["length_evidence"] == "unknown" else ""
+                warning = (
+                    words.AUDIO_REPAIR_WARNING() if plan["length_evidence"] == "unknown" else ""
+                )
                 for hit in plan["damage"]:
                     rows.append(
                         _mp3_change(
                             str(item["path"]),
-                            "Gap before the first frame"
+                            words.AUDIO_REPAIR_LEADING()
                             if hit.get("kind") == "leading_zeros"
-                            else "Gap between frames",
+                            else words.AUDIO_REPAIR_GAP(),
                             warning + hit["message"],
-                            "Remove the zero bytes. This cannot restore missing audio.",
+                            words.AUDIO_REPAIR_ZEROS(),
                         )
                     )
             if checksums := int(plan.get("mpeg_checksums_repaired") or 0):
                 rows.append(
                     ChangeRow(
                         name,
-                        "Frame checksums",
-                        plural(checksums, "mismatch", "mismatches"),
-                        plural(checksums, "checksum recalculated", "checksums recalculated"),
+                        words.AUDIO_REPAIR_CHECKSUMS(),
+                        words.AUDIO_REPAIR_MISMATCHES(n=checksums),
+                        words.AUDIO_REPAIR_RECALCULATED(n=checksums),
                         str(item["path"]),
                     )
                 )
@@ -283,10 +291,10 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
                 ChangeRow(
                     name,
                     "FLAC",
-                    "frames don't verify",
-                    "padding joined to the tags"
+                    words.AUDIO_REPAIR_BAD_FRAMES(),
+                    words.AUDIO_REPAIR_PADDING()
                     if method == "metadata_block_repair"
-                    else f"encoded again · {int(plan.get('dropped_samples') or 0):,} samples lost",
+                    else words.AUDIO_REPAIR_ENCODED(n=int(plan.get("dropped_samples") or 0)),
                     str(item["path"]),
                 )
             )
@@ -294,9 +302,9 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
             rows.append(
                 ChangeRow(
                     name,
-                    "MP4 container size",
-                    f"{int(plan.get('declared_bytes') or 0):,} bytes declared",
-                    f"{int(plan.get('corrected_bytes') or 0):,} bytes, what the file holds",
+                    words.AUDIO_REPAIR_SIZE(),
+                    words.AUDIO_REPAIR_DECLARED(n=int(plan.get("declared_bytes") or 0)),
+                    words.AUDIO_REPAIR_ACTUAL(n=int(plan.get("corrected_bytes") or 0)),
                     str(item["path"]),
                 )
             )
@@ -304,9 +312,9 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
             rows.append(
                 ChangeRow(
                     name,
-                    "Audio",
-                    f"{plan.get('errors_before')} decode errors",
-                    f"the backup copy's audio · {plan.get('errors_after')} errors",
+                    words.AUDIO_REPAIR_AUDIO(),
+                    words.AUDIO_REPAIR_ERRORS(count=number_text(plan.get("errors_before"))),
+                    words.AUDIO_REPAIR_COPY_ERRORS(count=number_text(plan.get("errors_after"))),
                     str(plan.get("copy") or item["path"]),
                 )
             )
@@ -315,7 +323,7 @@ def _rows(kind: str, items: Sequence[Mapping[str, Any]]) -> tuple[ChangeRow, ...
 
 def _seconds(value: object) -> str:
     if not isinstance(value, (int, float)) or value <= 0:
-        return "none"
+        return words.AUDIO_REPAIR_NONE()
     minutes, seconds = divmod(round(float(value)), 60)
     return f"{minutes}:{seconds:02d}"
 
@@ -332,84 +340,65 @@ def confirmation(kind: str, preview: Mapping[str, Any]) -> WriteConfirmationSpec
             in {"drop_leading_frame", "remove_zero_gaps"}
             for item in ready
         ):
-            title = f"Repair {plural(count, 'MP3 file', 'MP3 files')}"
-            summary = (
-                "Remove only the listed unplayed first frames or zero bytes and make any listed "
-                "header and checksum changes. Both files must decode to identical audio."
-            )
+            title = words.AUDIO_REPAIR_MP3_TITLE(n=count)
+            summary = words.AUDIO_REPAIR_MP3_SUMMARY()
         elif any((item.get("plan") or {}).get("mpeg_checksums_repaired") for item in ready):
-            title = f"Repair {plural(count, 'MP3 file', 'MP3 files')}"
-            summary = (
-                "Recalculate the listed frame checksums and apply any listed playing-time "
-                "repairs. Encoded audio is preserved and both files must decode to identical sound."
-            )
+            title = words.AUDIO_REPAIR_MP3_TITLE(n=count)
+            summary = words.AUDIO_REPAIR_CHECKSUM_SUMMARY()
         else:
-            title = f"Repair {plural(count, 'duration header', 'duration headers')}"
-            summary = (
-                f"{plural(count, 'file gets', 'files get')} a header that gives the right playing "
-                "time. Every audio frame stays byte for byte and both files must decode to "
-                "identical audio."
-            )
-        unchanged: tuple[str, ...] = ("the audio", "tags", "file names")
+            title = words.AUDIO_REPAIR_DURATION_TITLE(n=count)
+            summary = words.AUDIO_REPAIR_SUMMARY(n=count)
+        unchanged: tuple[str, ...] = (
+            words.AUDIO_REPAIR_KEEP_AUDIO(),
+            words.AUDIO_TRIM_TAGS(),
+            words.AUDIO_TRIM_NAMES(),
+        )
         if any(
             plan.get("tlen_before_ms") != plan.get("tlen_after_ms")
             for plan in (item.get("plan") or {} for item in ready)
         ):
-            summary += " Only the listed length tags (TLEN) change."
-            unchanged = ("the audio", "file names")
+            summary += words.AUDIO_REPAIR_ONLY_LENGTH()
+            unchanged = (words.AUDIO_REPAIR_KEEP_AUDIO(), words.AUDIO_TRIM_NAMES())
     elif kind == "flac_rebuild":
         joined = sum(
             1 for item in ready if (item.get("plan") or {}).get("method") == "metadata_block_repair"
         )
-        title = f"Repair {plural(count, 'FLAC file', 'FLAC files')}"
+        title = words.AUDIO_REPAIR_FLAC_TITLE(n=count)
         summary = (
-            (
-                f"{plural(joined, 'file has', 'files have')} a forgotten padding block between "
-                "the tags and the audio: it is joined to the tags, nothing is re-encoded and no "
-                "sample is lost. "
-                if joined
-                else ""
-            )
-            + (
-                f"{plural(count - joined, 'file is', 'files are')} encoded again with the same "
-                "sample rate, bit depth and channels; the decoded audio is checked to match. "
-                if count - joined
-                else ""
-            )
-            + "Vorbis comments and pictures stay."
+            (words.AUDIO_REPAIR_JOINED(n=joined) if joined else "")
+            + (words.AUDIO_REPAIR_REENCODED(n=count - joined) if count - joined else "")
+            + words.AUDIO_REPAIR_COMMENTS()
         )
-        unchanged = ("tags and pictures", "file names")
+        unchanged = (words.AUDIO_REPAIR_PICTURES(), words.AUDIO_TRIM_NAMES())
     elif kind == "mp4_container":
-        title = f"Repair {plural(count, 'MP4 container', 'MP4 containers')}"
-        summary = (
-            f"{plural(count, 'file declares', 'files declare')} more media data than "
-            f"{'it holds' if count == 1 else 'they hold'}, often the size of a video track a "
-            "downloader removed. Only that size field is corrected: every audio sample, tag "
-            "and cover stays byte for byte, and both files must decode to identical audio."
+        title = words.AUDIO_REPAIR_MP4_TITLE(n=count)
+        summary = words.AUDIO_REPAIR_MP4_SUMMARY(n=count)
+        unchanged = (
+            words.AUDIO_REPAIR_EVERY_SAMPLE(),
+            words.AUDIO_REPAIR_COVERS(),
+            words.AUDIO_TRIM_NAMES(),
         )
-        unchanged = ("every audio sample", "tags and covers", "file names")
     else:
-        title = f"Take audio from {plural(count, 'backup copy', 'backup copies')}"
-        summary = (
-            f"{plural(count, 'file gets', 'files get')} the audio of a backup copy that is the "
-            "same recording and decodes with fewer errors; each file keeps its own tags and "
-            "cover. The backup copies are only read."
+        title = words.AUDIO_REPAIR_BACKUP_TITLE(n=count)
+        summary = words.AUDIO_REPAIR_BACKUP_SUMMARY(n=count)
+        unchanged = (
+            words.AUDIO_REPAIR_COVERS(),
+            words.AUDIO_TRIM_NAMES(),
+            words.AUDIO_REPAIR_COPIES(),
         )
-        unchanged = ("tags and covers", "file names", "the backup copies")
     return WriteConfirmationSpec(
         title=title,
         summary=summary,
         rows=_rows(kind, ready),
         steps=(
-            "Check each file is exactly as it was in the preview.",
-            "Write the repaired file beside it and verify it (decoding both files).",
-            "Move the original to managed recovery, byte-verified, then give the repaired file "
-            "its name.",
-            "Record the repair so Activity can undo it, and audit the file again.",
+            words.AUDIO_REPAIR_COMPARE(),
+            words.AUDIO_REPAIR_VERIFY(),
+            words.AUDIO_REPAIR_RECOVERY(),
+            words.AUDIO_REPAIR_RECORD(),
         ),
         problems=left_out(items),
         unchanged=unchanged,
-        reversibility="Undo in Activity puts the original back from managed recovery.",
+        reversibility=words.AUDIO_REPAIR_UNDO(),
         confirm_label=title,
     )
 
@@ -419,22 +408,22 @@ def outcome_text(kind: str, result: Mapping[str, Any]) -> str:
 
     repaired = int(result.get("repaired_count") or 0)
     failed = int(result.get("failed_count") or 0)
-    words = {
-        "duration_header": "Duration header repair complete",
-        "flac_rebuild": "FLAC repair complete",
-        "backup_replacement": "Audio from backup copies complete",
-        "mp4_container": "MP4 container repair complete",
+    status = {
+        "duration_header": words.AUDIO_REPAIR_DURATION_DONE(),
+        "flac_rebuild": words.AUDIO_REPAIR_FLAC_DONE(),
+        "backup_replacement": words.AUDIO_REPAIR_BACKUP_DONE(),
+        "mp4_container": words.AUDIO_REPAIR_MP4_DONE(),
     }[kind]
     if kind == "duration_header" and _applied_mp3_changes(result):
-        words = "MP3 repair complete"
-    text = f"{words} · {repaired} repaired"
+        status = words.AUDIO_REPAIR_MP3_DONE()
+    text = words.AUDIO_REPAIR_OUTCOME(status=status, count=number_text(repaired))
     if failed:
-        text += f", {failed} refused (unchanged)"
+        text += words.AUDIO_REPAIR_REFUSED(count=number_text(failed))
     # 0.9.1: a repair that stopped and could not be settled yet.
     kept = int(result.get("kept_in_recovery_count") or 0)
     if kept:
-        text += f", {kept} not finished (the reason is in Activity)"
-    return text + " · Undo is in Activity" if repaired or kept else text
+        text += words.AUDIO_REPAIR_UNFINISHED(count=number_text(kept))
+    return text + words.AUDIO_REPAIR_AVAILABLE() if repaired or kept else text
 
 
 def completion(kind: str, result: Mapping[str, Any]) -> tuple[str, str]:
@@ -445,23 +434,19 @@ def completion(kind: str, result: Mapping[str, Any]) -> tuple[str, str]:
         return "", ""
     failed = int(result.get("failed_count") or 0)
     title = {
-        "duration_header": f"Repaired {plural(repaired, 'duration header', 'duration headers')}.",
-        "flac_rebuild": f"Repaired {plural(repaired, 'FLAC file', 'FLAC files')}.",
-        "backup_replacement": f"Took the audio of {plural(repaired, 'file', 'files')} from "
-        "backup copies.",
-        "mp4_container": f"Repaired {plural(repaired, 'MP4 container', 'MP4 containers')}.",
+        "duration_header": words.AUDIO_REPAIR_DURATION_SAVED(n=repaired),
+        "flac_rebuild": words.AUDIO_REPAIR_FLAC_SAVED(n=repaired),
+        "backup_replacement": words.AUDIO_REPAIR_BACKUP_SAVED(n=repaired),
+        "mp4_container": words.AUDIO_REPAIR_MP4_SAVED(n=repaired),
     }[kind]
     if kind == "duration_header" and _applied_mp3_changes(result):
-        title = f"Repaired {plural(repaired, 'MP3 file', 'MP3 files')}."
-    detail = "Every file verified; the originals are in managed recovery and Undo is in Activity."
+        title = words.AUDIO_REPAIR_MP3_SAVED(n=repaired)
+    detail = words.AUDIO_REPAIR_SAVED()
     if failed:
-        detail += f" {plural(failed, 'file was', 'files were')} refused and left unchanged."
+        detail += words.AUDIO_REPAIR_EXCLUDED(n=failed)
     kept = int(result.get("kept_in_recovery_count") or 0)
     if kept:
-        detail += (
-            f" {plural(kept, 'repair is', 'repairs are')} not finished. Activity gives the reason "
-            "and the place of the original's copy in the backup folder."
-        )
+        detail += words.AUDIO_REPAIR_PENDING(n=kept)
     return title, detail
 
 
@@ -480,6 +465,7 @@ __all__ = [
     "RepairAction",
     "completion",
     "confirmation",
+    "display_action",
     "left_out",
     "manual_options",
     "outcome_text",

@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.application.job_progress import run_line, time_left_text
 from beatneat.domain.loudness import (
     ALBUM_GAIN,
     ALBUM_MEMBERSHIP,
@@ -32,6 +31,8 @@ from beatneat.domain.loudness import (
     TRACK_GAIN,
     TRACK_PEAK,
 )
+from beatneat.ui import review_messages as words
+from beatneat.ui.audio_progress import run_line, time_left_text
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
 from beatneat.ui.service_task import TaskRunner
 
@@ -41,12 +42,43 @@ if TYPE_CHECKING:
 _ACTIVE: Final = frozenset({"queued", "running"})
 _PREFIX: Final = "library.loudness_tags."
 _TAG_LABELS: Final = {
-    TRACK_GAIN: "Track gain",
-    TRACK_PEAK: "Track peak",
-    ALBUM_GAIN: "Album gain",
-    ALBUM_PEAK: "Album peak",
-    ALBUM_MEMBERSHIP: "Album membership fingerprint",
+    TRACK_GAIN: words.AUDIO_GAIN_TRACK_GAIN,
+    TRACK_PEAK: words.AUDIO_GAIN_TRACK_PEAK,
+    ALBUM_GAIN: words.AUDIO_GAIN_ALBUM_GAIN,
+    ALBUM_PEAK: words.AUDIO_GAIN_ALBUM_PEAK,
+    ALBUM_MEMBERSHIP: words.AUDIO_GAIN_MEMBERSHIP,
 }
+
+
+_FINDINGS = {
+    message.text: message
+    for message in (
+        words.AUDIO_GAIN_CLOSED,
+        words.AUDIO_GAIN_WRITER,
+        words.AUDIO_GAIN_MISSING_TRACK,
+        words.AUDIO_GAIN_INVALID,
+        words.AUDIO_GAIN_MISSING_ALBUM,
+        words.AUDIO_GAIN_DIFFERS,
+        words.AUDIO_GAIN_CHANGED,
+        words.AUDIO_GAIN_TOO_MANY,
+        words.AUDIO_GAIN_DISABLED,
+        words.AUDIO_GAIN_FFMPEG,
+        words.AUDIO_GAIN_STALE,
+        words.AUDIO_GAIN_COMPLETE,
+        words.AUDIO_GAIN_POSITIONS,
+        words.AUDIO_GAIN_READABLE,
+        words.AUDIO_GAIN_MEASURABLE,
+        words.AUDIO_GAIN_FOLDER,
+        words.AUDIO_GAIN_RESCAN,
+        words.AUDIO_GAIN_QUIET,
+    )
+}
+
+
+def _finding(value: str) -> str:
+    """Only exact built-in findings have translations. Keep service details intact."""
+    label = _FINDINGS.get(value)
+    return label() if label else value
 
 
 class LoudnessDialog(QDialog):
@@ -60,8 +92,8 @@ class LoudnessDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("loudnessTagsDialog")
-        self.setWindowTitle("Loudness tags")
-        self.setAccessibleName("Loudness tags")
+        self.setWindowTitle(words.AUDIO_GAIN_TITLE())
+        self.setAccessibleName(words.AUDIO_GAIN_TITLE())
         self.resize(920, 570)
         self._service_factory = service_factory
         self._on_change = on_change
@@ -83,26 +115,31 @@ class LoudnessDialog(QDialog):
         self._timer.timeout.connect(self._poll)
 
         layout = QVBoxLayout(self)
-        self.status = QLabel(
-            "Audit the selected Library files for missing or stale ReplayGain tags."
-        )
-        self.status.setAccessibleName("Loudness tag status")
+        self.status = QLabel(words.AUDIO_GAIN_INTRODUCTION())
+        self.status.setAccessibleName(words.AUDIO_GAIN_STATUS())
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.bar = QProgressBar()
-        self.bar.setAccessibleName("Loudness tag progress")
+        self.bar.setAccessibleName(words.AUDIO_GAIN_PROGRESS())
         self.bar.hide()
         layout.addWidget(self.bar)
         controls = QHBoxLayout()
-        self.audit_button = self._add_button(controls, "Audit tags", self._audit)
-        self.preview_button = self._add_button(controls, "Preview changes", self._measure)
-        self.write_button = self._add_button(controls, "Write tags…", self._write)
+        self.audit_button = self._add_button(controls, words.AUDIO_GAIN_AUDIT(), self._audit)
+        self.preview_button = self._add_button(controls, words.AUDIO_GAIN_PREVIEW(), self._measure)
+        self.write_button = self._add_button(controls, words.AUDIO_GAIN_WRITE(), self._write)
         controls.addStretch(1)
         layout.addLayout(controls)
         self.table = QTableWidget(0, 4)
         self.table.setObjectName("loudnessTagsTable")
-        self.table.setAccessibleName("Loudness audit and proposed tag changes")
-        self.table.setHorizontalHeaderLabels(["File", "Finding or field", "Current", "Proposed"])
+        self.table.setAccessibleName(words.AUDIO_GAIN_TABLE())
+        self.table.setHorizontalHeaderLabels(
+            [
+                words.AUDIO_GAIN_FILE(),
+                words.AUDIO_GAIN_FINDING(),
+                words.AUDIO_GAIN_CURRENT(),
+                words.AUDIO_GAIN_PROPOSED(),
+            ]
+        )
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.verticalHeader().hide()
@@ -110,15 +147,15 @@ class LoudnessDialog(QDialog):
             self.table.setColumnWidth(column, width)
         layout.addWidget(self.table, 1)
         footer = QHBoxLayout()
-        self.pause_button = self._add_button(footer, "Pause", self._pause)
-        self.continue_button = self._add_button(footer, "Continue", self._continue)
+        self.pause_button = self._add_button(footer, words.AUDIO_GAIN_PAUSE(), self._pause)
+        self.continue_button = self._add_button(footer, words.AUDIO_GAIN_RESUME(), self._continue)
         # 0.8.61: Cancel (it asks first) instead of Stop; a Pause keeps the run for Continue.
-        self.cancel_button = self._add_button(footer, "Cancel…", self._cancel)
+        self.cancel_button = self._add_button(footer, words.AUDIO_GAIN_CANCEL(), self._cancel)
         self.cancel_button.setObjectName("loudnessTagsCancelButton")
-        self.cancel_button.setAccessibleName("Cancel: the loudness run")
+        self.cancel_button.setAccessibleName(words.AUDIO_GAIN_CANCEL_NAME())
         footer.addStretch(1)
-        self.undo_button = self._add_button(footer, "Undo last write…", self._undo)
-        self._add_button(footer, "Close", self.close)
+        self.undo_button = self._add_button(footer, words.AUDIO_GAIN_UNDO(), self._undo)
+        self._add_button(footer, words.AUDIO_GAIN_CLOSE(), self.close)
         layout.addLayout(footer)
         self._update_buttons()
 
@@ -143,9 +180,9 @@ class LoudnessDialog(QDialog):
         self._preview = {}
         self.table.setRowCount(0)
         if len(new) > 256:
-            self.status.setText("Choose up to 256 tracks in Library to audit.")
+            self.status.setText(words.AUDIO_GAIN_LIMIT())
         else:
-            self.status.setText(f"Audit {len(new):,} selected Library files.")
+            self.status.setText(words.AUDIO_GAIN_SELECTED(n=len(new)))
         self._update_buttons()
 
     def _submit(
@@ -162,7 +199,7 @@ class LoudnessDialog(QDialog):
             active_service = service or service_factory()
             active_service.operation_runs.background = True
             if shutdown.is_set():
-                raise ValueError("Loudness tags closed before the operation started.")
+                raise ValueError(words.AUDIO_GAIN_CLOSED.text)
             if cancel_first is not None:
                 # 0.8.61, Start over: the paused run's progress is discarded first.
                 active_service.cancel_operation_run(cancel_first)
@@ -174,7 +211,7 @@ class LoudnessDialog(QDialog):
                         "status": "completed",
                         "result": result,
                     }
-                raise ValueError("The Library writer must be available for this operation.")
+                raise ValueError(words.AUDIO_GAIN_WRITER.text)
             if resume_id is None:
                 run = active_service.submit_operation_run(operation, arguments, transport="desktop")
             else:
@@ -184,7 +221,7 @@ class LoudnessDialog(QDialog):
         if self._runner.start("submit", work):
             self.bar.setRange(0, 0)
             self.bar.show()
-            self.status.setText("Preparing the operation…")
+            self.status.setText(words.AUDIO_GAIN_PREPARING())
 
     def _start_choice(self, operation: str, name: str) -> tuple[bool, str | None]:
         """0.8.61: Start on a paused run of ``operation`` asks Continue or Start over: (start a
@@ -206,7 +243,7 @@ class LoudnessDialog(QDialog):
         return False, None
 
     def _audit(self) -> None:
-        fresh, paused = self._start_choice(_PREFIX + "audit", "Checking loudness tags")
+        fresh, paused = self._start_choice(_PREFIX + "audit", words.AUDIO_GAIN_CHECKING())
         if not fresh:
             return
         self._audit_ready = False
@@ -214,7 +251,7 @@ class LoudnessDialog(QDialog):
         self._submit(_PREFIX + "audit", {"paths": list(self._scope)}, cancel_first=paused)
 
     def _measure(self) -> None:
-        fresh, paused = self._start_choice(_PREFIX + "preview", "Previewing loudness tags")
+        fresh, paused = self._start_choice(_PREFIX + "preview", words.AUDIO_GAIN_PREVIEWING())
         if not fresh:
             return
         self._preview = {}
@@ -227,9 +264,8 @@ class LoudnessDialog(QDialog):
         count = len(self._preview.get("items") or [])
         answer = QMessageBox.question(
             self,
-            "Write the previewed ReplayGain tags?",
-            f"Write the displayed tag changes for {count:,} files? "
-            "A verified backup is kept for each file.",
+            words.AUDIO_GAIN_WRITE_TITLE(),
+            words.AUDIO_GAIN_WRITE_CONFIRM(n=count),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -248,8 +284,8 @@ class LoudnessDialog(QDialog):
         operation, operation_id = self._receipts[-1]
         answer = QMessageBox.question(
             self,
-            "Undo the last loudness write?",
-            "Restore the verified backup for the last written track or album?",
+            words.AUDIO_GAIN_UNDO_TITLE(),
+            words.AUDIO_GAIN_UNDO_CONFIRM(),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -275,7 +311,7 @@ class LoudnessDialog(QDialog):
         with their Undo)."""
 
         writes = self._run.get("operation") == _PREFIX + "execute"
-        name = "Writing loudness tags" if writes else "The loudness run"
+        name = words.AUDIO_GAIN_WRITING() if writes else words.AUDIO_GAIN_RUN()
         if confirm_run_cancel(self, name, self._run, unit="files", writes_files=writes):
             self._change_run(lambda service, run_id: service.cancel_operation_run(run_id))
 
@@ -289,7 +325,7 @@ class LoudnessDialog(QDialog):
                 if item.get("state") in {"pending", "running", "skipped"}
             )
             if not remaining:
-                self.status.setText("Every file in this write was already processed.")
+                self.status.setText(words.AUDIO_GAIN_PROCESSED())
                 return
             self._scope = remaining
             self._write_to_resume = run_id
@@ -320,9 +356,9 @@ class LoudnessDialog(QDialog):
                 running=status == "running",
             )
             if progress.get("stop_requested") == "cancel":
-                self.status.setText("Cancelling after the current track or album…")
+                self.status.setText(words.AUDIO_GAIN_CANCELLING())
             elif progress.get("stop_requested"):
-                self.status.setText("Pausing after the current track or album…")
+                self.status.setText(words.AUDIO_GAIN_PAUSING())
             elif line:
                 self.status.setText(line)
             elif isinstance(eta, int | float):
@@ -334,17 +370,17 @@ class LoudnessDialog(QDialog):
         result = self._run.get("result") or {}
         message = self._show_result(operation, result) if result else ""
         if status == "paused":
-            message = f"Paused. {message}".strip()
+            message = words.AUDIO_GAIN_PAUSED(message=message).strip()
         elif status == "cancelled":
             note = (
-                "Nothing more was written; the files already written stay written, with their Undo."
+                words.AUDIO_GAIN_WRITES_KEPT()
                 if operation == _PREFIX + "execute"
-                else "The next run starts from the beginning."
+                else words.AUDIO_GAIN_RESTART()
             )
-            message = f"Cancelled. {note} {message}".strip()
+            message = words.AUDIO_GAIN_CANCELLED(note=note, message=message).strip()
         elif status != "completed":
             error = self._run.get("error") or {}
-            message = str(error.get("message") or "The operation could not finish.")
+            message = _finding(str(error.get("message") or words.AUDIO_GAIN_FAILED()))
         self.status.setText(message)
         self._update_buttons()
 
@@ -352,28 +388,31 @@ class LoudnessDialog(QDialog):
         if operation == _PREFIX + "audit":
             self._audit_ready = True
             findings = self._show_audit(result.get("items") or [])
-            return f"{findings:,} findings. Preview changes to see proposed ReplayGain tags."
+            return words.AUDIO_GAIN_FINDINGS(n=findings)
         if operation == _PREFIX + "preview":
             self._preview = result
             changes: list[tuple[str, ...]] = []
             for item in result.get("items") or []:
                 for name, proposed in item["after"].items():
                     old = ", ".join(item["before"].get(name) or [])
-                    changes.append((item["path"], _TAG_LABELS[name], old, proposed))
+                    field = _TAG_LABELS.get(name)
+                    changes.append((item["path"], field() if field else name, old, proposed))
             for hold in result.get("album_holds") or []:
-                changes.append((hold["paths"][0], hold["reason"], "", ""))
+                changes.append((hold["paths"][0], _finding(hold["reason"]), "", ""))
             for skipped in result.get("skipped") or []:
-                changes.append((skipped["path"], skipped["reason"], "", ""))
+                changes.append((skipped["path"], _finding(skipped["reason"]), "", ""))
             if changes:
                 self._show_rows(changes)
             else:
                 self._show_audit(result.get("audit") or [])
-            return str(
-                result.get("message")
-                or (
-                    f"{len(result.get('items') or []):,} files ready. Review the proposed values."
-                    if result.get("executable")
-                    else "No eligible tag changes in this selection."
+            return _finding(
+                str(
+                    result.get("message")
+                    or (
+                        words.AUDIO_GAIN_READY(n=len(result.get("items") or []))
+                        if result.get("executable")
+                        else words.AUDIO_GAIN_NONE()
+                    )
                 )
             )
         if operation == _PREFIX + "execute":
@@ -386,9 +425,9 @@ class LoudnessDialog(QDialog):
                 [
                     (
                         entry["path"],
-                        "Written"
+                        words.AUDIO_GAIN_WRITTEN()
                         if entry["status"] == "written"
-                        else entry.get("message", "Unchanged"),
+                        else entry.get("message", words.AUDIO_GAIN_UNCHANGED()),
                         "",
                         "",
                     )
@@ -397,22 +436,22 @@ class LoudnessDialog(QDialog):
             )
             if result["written_files"]:
                 self._on_change()
-            return f"{result['written_files']:,} files written."
+            return words.AUDIO_GAIN_WRITTEN_COUNT(n=result["written_files"])
         if operation in {"review.undo", "review.bulk_undo"}:
             self._receipts.pop()
             self._preview = {}
             self._audit_ready = False
             self._on_change()
-            return "Restored the verified backup."
+            return words.AUDIO_GAIN_RESTORED()
         return ""
 
     def _show_audit(self, items: list[dict[str, Any]]) -> int:
         total = sum(len(item["findings"]) for item in items)
         self._show_rows(
             [
-                (item["path"], finding, "", "")
+                (item["path"], _finding(finding), "", "")
                 for item in items
-                for finding in (item["findings"] or ["Tags present"])
+                for finding in (item["findings"] or [words.AUDIO_GAIN_PRESENT()])
             ]
         )
         return total
@@ -429,7 +468,7 @@ class LoudnessDialog(QDialog):
     @Slot(str, str)
     def _show_error(self, _phase: str, message: str) -> None:
         self.bar.hide()
-        self.status.setText(message)
+        self.status.setText(_finding(message))
         self._update_buttons()
 
     @Slot()

@@ -23,7 +23,14 @@ from string import Template
 from typing import Final
 
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QFontMetricsF, QIcon, QPainter, QPaintEvent, QPixmap, QResizeEvent
+from PySide6.QtGui import (
+    QFontMetricsF,
+    QIcon,
+    QPainter,
+    QPaintEvent,
+    QPixmap,
+    QResizeEvent,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -43,6 +50,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.charts import SortItem
 from beatneat.ui.genre_palette import OTHER_SLOT, family_slots
 from beatneat.ui.genre_relations.base import RelationView
@@ -52,6 +61,7 @@ from beatneat.ui.genre_relations.models import (
     SHARED_KINDS,
     GenreGraph,
     SankeyData,
+    decade_name,
 )
 from beatneat.ui.genre_relations.network_view import GenreNetworkView
 from beatneat.ui.genre_relations.sankey_layout import OTHER_FAMILIES
@@ -63,10 +73,12 @@ from beatneat.ui.genre_relations.style import (
     tokens,
 )
 from beatneat.ui.genre_relations.tree_view import TaxonomyTreeView
-from beatneat.ui.genre_relations.wheel_view import GenreWheelView
+from beatneat.ui.genre_relations.wheel_view import GenreWheelView, spoke_name
 from beatneat.ui.segment_width import keep_room_for_checked_words
 from beatneat.ui.table_widgets import PersistentTableBehavior, remember_table_layout
 from beatneat.ui.thread_lifetime import DestructionGuard
+from beatneat.ui.widget_paint import widget_painter
+from beatneat.ui.wrapping_row import WrappingRowLayout
 
 _PANEL_RULES: Final = Template(
     """
@@ -128,7 +140,11 @@ class FamilyLegend(QWidget):
 
     def set_entries(self, entries: Sequence[tuple[str, int]]) -> None:
         self._entries = list(entries)
-        self.setAccessibleName("Families: " + ", ".join(name for name, _slot in self._entries))
+        self.setAccessibleName(
+            words.GRELATIONS_FAMILIES(names=", ".join(name for name, _slot in self._entries))
+        )
+        if viewing_draft():
+            self.setToolTip(self.accessibleName())
         self.updateGeometry()
         self.update()
 
@@ -151,6 +167,8 @@ class FamilyLegend(QWidget):
         rows: list[list[tuple[str, int, float]]] = [[]]
         used = 0.0
         for name, slot in self._entries:
+            if viewing_draft():
+                name = metrics.elidedText(name, Qt.TextElideMode.ElideRight, max(0.0, width - 32))
             item = 16 + metrics.horizontalAdvance(name) + 16
             if rows[-1] and used + item > width:
                 rows.append([])
@@ -174,26 +192,31 @@ class FamilyLegend(QWidget):
         self.setMinimumHeight(self.heightForWidth(self.width()))
 
     def paintEvent(self, event: QPaintEvent) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        theme = self._theme_name()
-        font = caption_font(self.font())
-        painter.setFont(font)
-        line = QFontMetricsF(font).height() + 6
-        for row_index, row in enumerate(self._rows(float(self.width()))):
-            x = 0.0
-            y = row_index * line
-            for name, slot, width in row:
-                # The swatch carries the family's pattern too (never colour alone).
-                family_fill(painter, QRectF(x, y + line / 2 - 6, 12, 12), theme, slot, radius=2)
-                painter.setPen(colour(theme, "text2"))
-                painter.drawText(
-                    QRectF(x + 16, y, width - 16, line),
-                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                    name,
-                )
-                x += width
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            theme = self._theme_name()
+            font = caption_font(self.font())
+            painter.setFont(font)
+            line = QFontMetricsF(font).height() + 6
+            for row_index, row in enumerate(self._rows(float(self.width()))):
+                x = 0.0
+                y = row_index * line
+                for name, slot, width in row:
+                    # The swatch carries the family's pattern too (never colour alone).
+                    family_fill(
+                        painter,
+                        QRectF(x, y + line / 2 - 6, 12, 12),
+                        theme,
+                        slot,
+                        radius=2,
+                    )
+                    painter.setPen(colour(theme, "text2"))
+                    painter.drawText(
+                        QRectF(x + 16, y, width - 16, line),
+                        Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                        name,
+                    )
+                    x += width
 
 
 _CHIPS: dict[tuple[str, int, float], QIcon] = {}
@@ -215,6 +238,38 @@ def family_chip(theme: str, slot: int, ratio: float = 2.0) -> QIcon:
         icon = QIcon(pixmap)
         _CHIPS[key] = icon
     return icon
+
+
+# These are the original saved column IDs. Only the header displays a translation.
+_HEADERS = {
+    field.text: field
+    for field in (
+        words.GRELATIONS_ARTISTS,
+        words.GRELATIONS_ALBUMS,
+        words.GRELATIONS_HEADER_FAMILY,
+        words.GRELATIONS_HEADER_SUBGENRE,
+        words.GRELATIONS_HEADER_ARTIST,
+        words.GRELATIONS_HEADER_TRACKS,
+        words.GRELATIONS_HEADER_LINKS,
+        words.GRELATIONS_HEADER_STRONGEST,
+        words.GRELATIONS_HEADER_LINKED,
+        words.GRELATIONS_HEADER_TOP,
+        words.GRELATIONS_HEADER_ROW,
+        words.GRELATIONS_HEADER_FROM_DECADE,
+        words.GRELATIONS_HEADER_FROM_FAMILY,
+        words.GRELATIONS_HEADER_TO_DECADE,
+        words.GRELATIONS_HEADER_TO_FAMILY,
+        words.GRELATIONS_HEADER_MEMBERS,
+    )
+}
+_MOVEMENTS = {
+    field.text: field
+    for field in (
+        words.GRELATIONS_ROW_TOTAL,
+        words.GRELATIONS_ROW_MOVED,
+        words.GRELATIONS_ROW_STAYED,
+    )
+}
 
 
 class RelationTable(QTableWidget):
@@ -244,6 +299,7 @@ class RelationTable(QTableWidget):
         keys: Sequence[str],
         *,
         chips: Mapping[str, int] | None = None,
+        folded: Mapping[str, int] | None = None,
         theme: str = "midnight",
     ) -> None:
         """The rows; a family named in a family column gets its colour chip, with its pattern
@@ -258,19 +314,29 @@ class RelationTable(QTableWidget):
         self._keys = list(keys)
         self.setColumnCount(len(headers))
         self.setRowCount(len(rows))
-        self.setHorizontalHeaderLabels(list(headers))
+        self.setHorizontalHeaderLabels(
+            [_HEADERS[key]() if key in _HEADERS else key for key in headers]
+        )
         family_columns = {
             index for index, title in enumerate(headers) if title.lower().endswith("family")
         }
         for row_index, row in enumerate(rows):
             for column, value in enumerate(row):
                 if isinstance(value, int | float) and not isinstance(value, bool):
-                    item: QTableWidgetItem = SortItem(f"{value:,}", float(value), row_index)
+                    number = display_number(value) if viewing_draft() else f"{value:,}"
+                    item: QTableWidgetItem = SortItem(number, float(value), row_index)
                     item.setTextAlignment(
                         Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
                     )
                 else:
-                    item = SortItem(str(value), str(value).casefold(), row_index)
+                    text = str(value)
+                    if headers[column] == "Subgenre" and folded and keys[row_index] in folded:
+                        text = words.GRELATIONS_MORE(n=folded[keys[row_index]])
+                    elif headers[column] in {"From decade", "To decade"}:
+                        text = decade_name(text)
+                    elif headers[column] == "Row" and text in _MOVEMENTS:
+                        text = _MOVEMENTS[text]()
+                    item = SortItem(text, str(value).casefold(), row_index)
                     slot = (chips or {}).get(str(value)) if column in family_columns else None
                     if slot is not None:
                         item.setIcon(family_chip(theme, slot))
@@ -284,7 +350,10 @@ class RelationTable(QTableWidget):
             header.setStretchLastSection(True)
             if self._list_id and headers:
                 self._list_layout = remember_table_layout(
-                    self, getattr(self.window(), "_session_factory", None), self._list_id
+                    self,
+                    getattr(self.window(), "_session_factory", None),
+                    self._list_id,
+                    column_ids=tuple(headers),
                 )
         self.blockSignals(False)
 
@@ -314,6 +383,22 @@ class RelationTable(QTableWidget):
                 self.row_chosen.emit(key)
 
 
+class _HelpLabel(QLabel):
+    """Keep expanded paragraphs readable when the plot and its help share a short card."""
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if self.isVisible() and (
+            event.type() in (QEvent.Type.Show, QEvent.Type.FontChange, QEvent.Type.StyleChange)
+            or (isinstance(event, QResizeEvent) and event.oldSize().width() != self.width())
+        ):
+            # QLabel clamps heightForWidth to its previous minimum. Release that before
+            # measuring at the allocated width so a wider card gives space back to the plot.
+            self.setMinimumHeight(0)
+            self.setMinimumHeight(max(0, self.heightForWidth(self.width())))
+        return handled
+
+
 class RelationPanel(QFrame):
     """A card around one view (see the module)."""
 
@@ -328,32 +413,33 @@ class RelationPanel(QFrame):
         self._styled_theme = ""
         self.setObjectName("chartCard")
         self.setProperty("genreView", name)
-        self.setAccessibleName(TITLES[name])
+        self.setAccessibleName(TITLES[name]())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 12)
         layout.setSpacing(8)
         header = QHBoxLayout()
         header.setSpacing(8)
-        self.title_label = QLabel(TITLES[name])
+        self.title_label = QLabel(TITLES[name]())
         self.title_label.setObjectName("chartCardTitle")
+        self.title_label.setWordWrap(viewing_draft())
         header.addWidget(self.title_label, 1)
-        self.toolbar = QHBoxLayout()
+        self.toolbar = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
         self.toolbar.setSpacing(6)
         header.addLayout(self.toolbar)
         # Without its title (inside the explorer) the room goes here, so the toolbar's buttons
         # keep their own widths instead of spreading across the card (see set_framed).
         header.addStretch(0)
         self._header = header
-        self.table_button = QPushButton("Table")
+        self.table_button = QPushButton(words.GRELATIONS_TABLE())
         self.table_button.setObjectName("chartTableButton")
         self.table_button.setProperty("kind", "quiet")
         self.table_button.setCheckable(True)
-        self.table_button.setAccessibleName(f"Show {TITLES[name]} as a table")
-        self.table_button.setToolTip("Show every figure as a table; select again for the chart.")
+        self.table_button.setAccessibleName(words.GRELATIONS_TABLE_NAME(view=TITLES[name]()))
+        self.table_button.setToolTip(words.GRELATIONS_TABLE_TIP())
         self.table_button.toggled.connect(self.show_table)
         header.addWidget(self.table_button)
         layout.addLayout(header)
-        self.subtitle_label = QLabel(SUBTITLES[name])
+        self.subtitle_label = QLabel(SUBTITLES[name]())
         self.subtitle_label.setObjectName("chartCardSubtitle")
         self.subtitle_label.setWordWrap(True)
         layout.addWidget(self.subtitle_label)
@@ -376,11 +462,11 @@ class RelationPanel(QFrame):
         self.note_label.setWordWrap(True)
         self.note_label.hide()
         layout.addWidget(self.note_label)
-        self.help_button = QPushButton("About this view")
+        self.help_button = QPushButton(words.GRELATIONS_ABOUT())
         self.help_button.setObjectName("genreRelationsHelpButton")
         self.help_button.setProperty("kind", "quiet")
         self.help_button.setCheckable(True)
-        self.help_label = QLabel("\n\n".join(HELP[name]))
+        self.help_label = _HelpLabel("\n\n".join(paragraph() for paragraph in HELP[name]))
         self.help_label.setObjectName("genreRelationsHelp")
         self.help_label.setWordWrap(True)
         self.help_label.hide()
@@ -458,8 +544,14 @@ class RelationPanel(QFrame):
 
     def refresh_table(self) -> None:
         headers, rows, keys = self.view.table()
+        folded = self.view.folded_counts() if isinstance(self.view, TaxonomyTreeView) else {}
         self.table.set_rows(
-            headers, rows, keys, chips=dict(self.legend_entries()), theme=self.theme()
+            headers,
+            rows,
+            keys,
+            chips=dict(self.legend_entries()),
+            folded=folded,
+            theme=self.theme(),
         )
         self.table.select_key(self.view.selected_key())
 
@@ -499,19 +591,19 @@ class SankeyPanel(RelationPanel):
         self._artists: SankeyData | None = None
         self._albums: SankeyData | None = None
         self.artists_button, self.albums_button = self.segment(
-            ("Artists", "Albums"),
+            (words.GRELATIONS_ARTISTS(), words.GRELATIONS_ALBUMS()),
             (
-                "Ribbons count artists whose main family changed (or stayed) between decades.",
-                "Ribbons count albums by the same artist, decade to decade.",
+                words.GRELATIONS_ARTISTS_TIP(),
+                words.GRELATIONS_ALBUMS_TIP(),
             ),
         )
         self.artists_button.toggled.connect(self._unit_toggled)
         self.albums_button.toggled.connect(self._unit_toggled)
         self.all_button, self.changes_button = self.segment(
-            ("All", "Changes only"),
+            (words.GRELATIONS_ALL(), words.GRELATIONS_CHANGES()),
             (
-                "Every ribbon: members who kept their family and those who moved.",
-                "Only the ribbons of members who moved to another family.",
+                words.GRELATIONS_ALL_TIP(),
+                words.GRELATIONS_CHANGES_TIP(),
             ),
         )
         self.changes_button.toggled.connect(self._changes_toggled)
@@ -544,8 +636,8 @@ class SankeyPanel(RelationPanel):
         slots = family_slots(plan.families, plan.neutral)
         present = {node.family for node in plan.nodes.values()}
         entries = [(family, slots[family]) for family in plan.families if family in present]
-        if OTHER_FAMILIES in present:
-            entries.append((OTHER_FAMILIES, OTHER_SLOT))
+        if OTHER_FAMILIES in present and any(node.other for node in plan.nodes.values()):
+            entries.append((words.GRELATIONS_OTHER(), OTHER_SLOT))
         return entries
 
 
@@ -554,10 +646,10 @@ class WheelPanel(RelationPanel):
         super().__init__(GenreWheelView(), "wheel", parent)
         self.wheel: GenreWheelView = self.view  # type: ignore[assignment]
         self.shared_button, self.related_button = self.segment(
-            ("Shared tracks", "Related genres"),
+            (words.GRELATIONS_SHARED(), words.GRELATIONS_RELATED()),
             (
-                "Lines join subgenres that share tracks; thicker lines share more.",
-                "Lines join subgenres MusicBrainz relates: subgenre of, influenced by, fusion of.",
+                words.GRELATIONS_SHARED_TIP(),
+                words.GRELATIONS_RELATED_TIP(),
             ),
         )
         self.related_button.toggled.connect(self._links)
@@ -568,7 +660,7 @@ class WheelPanel(RelationPanel):
         self.side_list.setMouseTracking(True)
         self.side_list.setMinimumWidth(240)
         self.side_list.setMaximumWidth(340)
-        self.side_list.setAccessibleName("Subgenres and their top artists")
+        self.side_list.setAccessibleName(words.GRELATIONS_WHEEL_LIST())
         self.side_list.setWordWrap(True)
         self.body_layout.addWidget(self.side_list)
         self._items: dict[str, QTreeWidgetItem] = {}
@@ -585,7 +677,10 @@ class WheelPanel(RelationPanel):
             self.related_button.isChecked() or not kinds & SHARED_KINDS
         )
         # The checked button always says which lines are drawn (only relations: Related).
-        for button, checked in ((self.related_button, related), (self.shared_button, not related)):
+        for button, checked in (
+            (self.related_button, related),
+            (self.shared_button, not related),
+        ):
             button.blockSignals(True)
             button.setChecked(checked)
             button.blockSignals(False)
@@ -615,7 +710,10 @@ class WheelPanel(RelationPanel):
             return
         spokes = {spoke.key: spoke for spoke in plan.spokes}
         for arc in plan.families:
-            family_item = QTreeWidgetItem([f"{arc.family}  ·  {arc.tracks:,} tracks"])
+            family_item = QTreeWidgetItem(
+                [words.GRELATIONS_WHEEL_FAMILY(family=arc.family, n=arc.tracks)]
+            )
+            family_item.setToolTip(0, family_item.text(0))
             family_item.setData(0, Qt.ItemDataRole.UserRole, family_key(arc.family))
             font = family_item.font(0)
             font.setWeight(font.Weight.DemiBold)
@@ -625,7 +723,7 @@ class WheelPanel(RelationPanel):
             for spoke_id in arc.spokes:
                 spoke = spokes[spoke_id]
                 artists = ", ".join(spoke.top_artists[:3])
-                text = spoke.label + (f" — {artists}" if artists else "")
+                text = spoke_name(spoke) + (f" — {artists}" if artists else "")
                 child = QTreeWidgetItem([text])
                 child.setToolTip(0, text)
                 child.setData(0, Qt.ItemDataRole.UserRole, spoke.key)
@@ -665,19 +763,20 @@ class NetworkPanel(RelationPanel):
         self.network: GenreNetworkView = self.view  # type: ignore[assignment]
         self.find_edit = QLineEdit()
         self.find_edit.setObjectName("genreNetworkFind")
-        self.find_edit.setPlaceholderText("Find a subgenre")
+        self.find_edit.setPlaceholderText(words.GRELATIONS_FIND())
         self.find_edit.setClearButtonEnabled(True)
-        self.find_edit.setAccessibleName("Find a subgenre in the network")
-        self.find_edit.setMaximumWidth(220)
+        self.find_edit.setAccessibleName(words.GRELATIONS_FIND_NAME())
+        self.find_edit.setToolTip(words.GRELATIONS_FIND_NAME())
+        self.find_edit.setMaximumWidth(320 if viewing_draft() else 220)
         self.find_edit.textChanged.connect(self._find)
         self.find_edit.returnPressed.connect(self._find_select)
         self.toolbar.addWidget(self.find_edit)
         self.matches_label = QLabel("")
         self.matches_label.setObjectName("chartCardNote")
         self.toolbar.addWidget(self.matches_label)
-        self.fit_button = QPushButton("Fit")
+        self.fit_button = QPushButton(words.GRELATIONS_FIT())
         self.fit_button.setProperty("kind", "quiet")
-        self.fit_button.setToolTip("Show the whole network (0)")
+        self.fit_button.setToolTip(words.GRELATIONS_NETWORK_FIT())
         self.fit_button.clicked.connect(self.network.fit)
         self.toolbar.addWidget(self.fit_button)
 
@@ -689,9 +788,9 @@ class NetworkPanel(RelationPanel):
         if not text.strip():
             self.matches_label.setText("")
         elif matches:
-            self.matches_label.setText(f"{len(matches):,} found")
+            self.matches_label.setText(words.GRELATIONS_FOUND(n=len(matches)))
         else:
-            self.matches_label.setText("None found")
+            self.matches_label.setText(words.GRELATIONS_NONE())
 
     def _find_select(self) -> None:
         matches = self.network.matches()
@@ -713,22 +812,22 @@ class TreePanel(RelationPanel):
         super().__init__(TaxonomyTreeView(), "tree", parent)
         self.tree: TaxonomyTreeView = self.view  # type: ignore[assignment]
         self.tidy_button, self.radial_button = self.segment(
-            ("Tidy", "Radial"),
-            ("The tree from left to right.", "The tree round a circle, like a genre poster."),
+            (words.GRELATIONS_TIDY(), words.GRELATIONS_RADIAL()),
+            (words.GRELATIONS_TIDY_TIP(), words.GRELATIONS_RADIAL_TIP()),
         )
         self.tidy_button.toggled.connect(self._mode_toggled)
         self.radial_button.toggled.connect(self._mode_toggled)
-        self.expand_button = QPushButton("Expand all")
+        self.expand_button = QPushButton(words.GRELATIONS_EXPAND())
         self.expand_button.setProperty("kind", "quiet")
         self.expand_button.clicked.connect(self.tree.expand_all)
         self.toolbar.addWidget(self.expand_button)
-        self.collapse_button = QPushButton("Collapse all")
+        self.collapse_button = QPushButton(words.GRELATIONS_COLLAPSE())
         self.collapse_button.setProperty("kind", "quiet")
         self.collapse_button.clicked.connect(self.tree.collapse_all)
         self.toolbar.addWidget(self.collapse_button)
-        self.fit_button = QPushButton("Fit")
+        self.fit_button = QPushButton(words.GRELATIONS_FIT())
         self.fit_button.setProperty("kind", "quiet")
-        self.fit_button.setToolTip("Show the whole circle (0)")
+        self.fit_button.setToolTip(words.GRELATIONS_TREE_FIT())
         self.fit_button.clicked.connect(self.tree.fit)
         self.fit_button.setVisible(False)
         self.toolbar.addWidget(self.fit_button)

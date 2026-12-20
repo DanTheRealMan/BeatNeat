@@ -7,6 +7,8 @@ import errno
 import os
 from pathlib import Path
 
+NO_EXCLUSIVE_MOVE = frozenset({errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL})
+
 
 def move_posix(
     staged: Path,

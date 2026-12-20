@@ -57,6 +57,7 @@ from beatneat.db.review_repository import ReviewDecisionTarget
 from beatneat.domain.identification import CandidateRecord, ReviewQueueItem, carries_exact_values
 from beatneat.domain.pipeline import ReviewState
 from beatneat.installation_guard import check_installation_admission
+from beatneat.messages import display_number
 from beatneat.providers.artwork import ArtworkImageBytes
 from beatneat.providers.artwork_policy import REVIEWER_FILE_PROVIDER
 from beatneat.providers.coverartarchive import CoverArtRelease
@@ -65,6 +66,7 @@ from beatneat.providers.reviewer_artwork import (
     ReviewerImageChoice,
     read_reviewer_image_file,
 )
+from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.artwork_search_indicator import CoverSearchIndicator
 from beatneat.ui.background_workers import (
@@ -112,7 +114,7 @@ def cover_size_text(byte_count: int) -> str:
     """A cover's file size as every cover caption in Review states it (0.8.65): whole kB of
     1,024 bytes, at least 1. The current cover and the proposed cover share it."""
 
-    return f"{max(1, round(byte_count / 1024)):,} kB"
+    return f"{display_number(max(1, round(byte_count / 1024)))} kB"
 
 
 def proposed_cover_measure_text(
@@ -125,8 +127,8 @@ def proposed_cover_measure_text(
     if payload is not None:
         return f"{payload.width} x {payload.height} px · {cover_size_text(len(payload.data))}"
     if thumbnail is not None:
-        return f"{thumbnail.width} x {thumbnail.height} px preview · full size after download"
-    return "Full size after download"
+        return words.DETAIL_SIZE(dimensions=f"{thumbnail.width} x {thumbnail.height}")
+    return words.DETAIL_AFTER()
 
 
 class ArtworkLookupController(JobController):
@@ -1081,7 +1083,7 @@ class ArtworkLookupController(JobController):
             return
         pixmap = QPixmap.fromImage(decode_image(artwork.data))
         if pixmap.isNull():
-            page.current_cover_art_status.setText("Embedded image is not decodable")
+            page.current_cover_art_status.setText(words.INVALID_ART())
             return
         self.show_artwork_pixmap_dialog(
             pixmap,
@@ -1998,21 +2000,19 @@ class ArtworkLookupController(JobController):
         page.current_cover_art_preview.setEnabled(False)
         page.current_cover_art_preview.unsetCursor()
         if cover.error is not None:
-            page.current_cover_art_preview.setText("Preview unavailable")
-            page.current_cover_art_status.setText("Embedded art could not be read")
+            page.current_cover_art_preview.setText(words.NO_PREVIEW())
+            page.current_cover_art_status.setText(words.DETAIL_UNREADABLE())
             page.current_cover_art_preview.setToolTip(safe_status_error(cover.error))
             return
         artwork = cover.artwork
         if artwork is None:
-            page.current_cover_art_preview.setText("No embedded cover")
-            page.current_cover_art_status.setText("Nothing will be replaced")
-            page.current_cover_art_preview.setToolTip(
-                "This file has no embedded artwork in its current tags."
-            )
+            page.current_cover_art_preview.setText(words.DETAIL_MISSING())
+            page.current_cover_art_status.setText(words.DETAIL_UNCHANGED())
+            page.current_cover_art_preview.setToolTip(words.DETAIL_MISSING_TIP())
             return
         if cover.image is None or cover.scaled is None:
-            page.current_cover_art_preview.setText("Preview unavailable")
-            page.current_cover_art_status.setText("Embedded image is not decodable")
+            page.current_cover_art_preview.setText(words.NO_PREVIEW())
+            page.current_cover_art_status.setText(words.INVALID_ART())
             return
         page.current_cover_art_preview.setPixmap(QPixmap.fromImage(cover.scaled))
         page.current_cover_art_preview.setEnabled(True)
@@ -2021,8 +2021,9 @@ class ArtworkLookupController(JobController):
             f"{cover.image.width()} x {cover.image.height()} · {cover_size_text(len(artwork.data))}"
         )
         page.current_cover_art_preview.setToolTip(
-            f"{artwork.description} · {artwork.mime_type} · currently embedded in {path.name}. "
-            "Double-click or press Enter to inspect it in a larger viewer."
+            words.DETAIL_EMBEDDED(
+                description=artwork.description, mime=artwork.mime_type, file=path.name
+            )
         )
 
     def render_proposed_cover_art(
@@ -2055,7 +2056,7 @@ class ArtworkLookupController(JobController):
         )
         if candidate is None:
             state = "none"
-            preview.setText("No artwork proposed")
+            preview.setText(words.NO_COVER())
             preview.setEnabled(False)
             preview.unsetCursor()
             page.proposed_cover_art_status.setText(self._no_cover_status_text())
@@ -2063,14 +2064,9 @@ class ArtworkLookupController(JobController):
             preview.setEnabled(True)
             preview.setCursor(Qt.CursorShape.PointingHandCursor)
             preview.setToolTip(
-                (
-                    "Artwork search is still running. Double-click or press Enter to inspect "
-                    "this available preview now; full-resolution retrieval is available after "
-                    "the search completes."
-                )
+                (words.DETAIL_LOADING())
                 if self._window._cover_art_operation == "discovery"
-                else "Double-click or press Enter to inspect the full-resolution image. The "
-                "status below the preview says whether the cover is included in the approval."
+                else words.DETAIL_INSPECT()
             )
             image_bytes = payload or candidate.thumbnail
             # 0.8.65: the full picture's dimensions and size in kB, as the current cover's
@@ -2090,19 +2086,13 @@ class ArtworkLookupController(JobController):
                     )
                 )
             else:
-                preview.setText("Selected cover\nPreview loads on demand")
+                preview.setText(words.DETAIL_CHOSEN() + "\n" + words.DETAIL_DEMAND())
             if keep_current:
-                page.proposed_cover_art_status.setText(
-                    f"{dimensions} · Current artwork kept; proposed cover excluded"
-                )
+                page.proposed_cover_art_status.setText(words.DETAIL_EXCLUDED(dimensions=dimensions))
             elif approved:
-                page.proposed_cover_art_status.setText(
-                    f"{dimensions} · Approved; included with Apply"
-                )
+                page.proposed_cover_art_status.setText(words.DETAIL_INCLUDED(dimensions=dimensions))
             else:
-                page.proposed_cover_art_status.setText(
-                    f"{dimensions} · Selected; approve to include with Apply"
-                )
+                page.proposed_cover_art_status.setText(words.DETAIL_PENDING(dimensions=dimensions))
         preview.setProperty("approvalState", state)
         style = preview.style()
         style.unpolish(preview)

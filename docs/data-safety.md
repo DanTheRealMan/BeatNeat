@@ -258,6 +258,12 @@ Use **Undo** in History to restore a verified managed batch, including after reo
 Undo verifies the recovery copy and refuses a path that another file now occupies. Files already
 in the Windows Recycle Bin stay there and are restored using Windows.
 
+Windows needs the original name so **Restore** can put a song or folder picture back in its
+folder. BeatNeat holds the file open while Windows moves it and checks the result. If another
+program changes the name during that call, Windows could take a different file. If BeatNeat
+cannot confirm removal, check the named file in both the folder and the Recycle Bin before
+trying again.
+
 A confirmed duplicate-member removal in the Duplicates workspace's fingerprint look-alikes view
 (Duplicates › More) revalidates the current
 regular-file size, nanosecond mtime, algorithm-2 fingerprint-group membership and the presence of
@@ -391,10 +397,82 @@ flowchart TD
 Promoted content and restart-safe projection and Undo eligibility are verified by exact size and
 SHA-256. A destination filesystem may normalize mtime (common on SMB) without falsely failing a
 byte-identical Apply, rename or Undo. Sequential artwork and metadata Undo therefore accepts a
-timestamp or file-object change only when size and SHA-256 remain exact; byte drift still fails
-closed. Cover writes and their recovery compare files by size and SHA-256 only, so a share that
-gives the renamed file another file ID or time does not turn an exact write into
-`RECOVERY_REQUIRED`.
+timestamp or file-object change only when size and SHA-256 remain exact. Some network drives
+change file IDs or supply none. When the ID cannot confirm which file is at a name, BeatNeat
+reads the file again and compares its size and SHA-256. Different bytes stop the change.
+It does so right before a step that replaces or removes a file, and after a replacement. On
+such a drive some changes read a song about one and a half times as often as elsewhere.
+That BeatNeat holds a song open proves nothing on such a drive. A program on the server, or in
+Linux behind a WSL folder, can replace it even where Windows refuses that to other programs.
+If Rename has to roll back a shared picture it just copied, a change to the picture's
+modification time or its Windows creation time leaves it in place for recovery.
+
+### When a recovery copy stays
+
+A recovery copy can be the last full original. So BeatNeat removes it only if a lasting file
+number proves, right before that, that the restored file is still there. This applies to:
+
+- the restore of a removed song or folder picture;
+- Undo of a lossless conversion;
+- a final frame repair and its Undo.
+
+Otherwise the copy stays, also with **Database history only**. The result, Activity and the
+window say why and where:
+
+- this drive can't prove that the file stays unchanged;
+- another program changed the file;
+- the file is open in another program, or can't be read right now.
+
+BeatNeat never removes such a copy later on its own. Once the restored file is right, you can
+delete the copy yourself.
+
+If BeatNeat stops during a restore, the next start looks at the files. It finishes the restore if
+the file is back. Otherwise Activity says what to do. The recovery copy stays in both cases.
+
+- If the file can't be read, or its folder or drive is away, the restore waits. Home says why.
+  Solve that, then choose **Try again now**.
+- If the recovery copy is missing or damaged, the text says where a whole hidden copy still is.
+
+### When another program saves the file
+
+Finish saving in other editors before you start a change. This is what can still happen:
+
+| Drive | What can be lost |
+|---|---|
+| Gives lasting file numbers | Another program's save in the instant in which BeatNeat exchanges the files. The original as well, if a program on the server, Linux or macOS saves over the restored file in the very instant in which its recovery copy goes. |
+| Gives none | Another program's save while BeatNeat reads the song for the last time. On a slow drive that can take seconds. No restore or repair loses an original, because the recovery copy stays. |
+
+BeatNeat looks at the name once more after it has read the file, right before it removes, moves or
+replaces anything. If another program has saved there by then, its file stays. The message says so,
+and says where the version from before is.
+
+With **Full file backup**, the backup folder has the version from before a tag or cover change.
+With **Database history only**, BeatNeat keeps no copy after such a change. There is one exception:
+right before it removes the copy, it looks once whether the song it wrote is still there. If
+another program has saved over it by then, the original stays, and the result says where.
+When that save comes even before BeatNeat has updated the Library, the original stays too, but
+the message only says that the file changed. Look in your backup folder.
+
+If a tag or cover change has to wait for a file, BeatNeat checks both the song and the prepared
+copy again before replacing anything. When a song moves or a folder picture goes to managed
+recovery, BeatNeat holds the verified copy open while removing the original.
+
+For Rename and other moves of a verified file, Windows uses the open file handle. On Linux and
+macOS BeatNeat first tries a rename that refuses an occupied name. If the drive lacks that
+feature, BeatNeat tries a hard link. It verifies both names against the file it opened and checks
+the bytes and the new name again while retiring the old name in a private folder. A drive that
+supports neither method keeps the original in place. If another program changes a file between
+these checks, both names may remain. Check both files before trying again.
+
+For an in-place write, BeatNeat replaces the song in one step. Its name stays in place
+throughout the change. Windows blocks writes while BeatNeat checks the open files. It may
+need to close them just before replacement. A save in those last milliseconds can still
+be lost, even on Windows. Finish saving in other editors before starting Apply or Undo.
+
+If another file appears immediately after replacement, BeatNeat reports the conflict.
+Check the song and its backup before trying again. On Windows, BeatNeat keeps the
+creation date when the drive allows it. The new file can inherit the folder's access rules.
+Extra data streams, including a download mark, may be lost.
 
 ### Format-specific verification
 
@@ -701,12 +779,12 @@ A metadata write manages the MusicBrainz identifiers only as part of its manifes
 
 ### The journal's record of the source tags
 
-With `journal_tag_before_state` (on by default) every Apply's PREPARED event records the source's
-tags: every value as the snapshot reads it, credits and multi-valued keys first, pictures and values
-over 2,048 characters by their SHA-256, at most 16 KB (typically 1-3 KB). Under "Database history
-only" the backup is released after the write, and this record is what lets a later audit restore
-data a write should not have changed. The tags of your files are already in the database, so it adds
-no new kind of data.
+**Tag history** (`journal_tag_before_state`, on by default) lets Apply record the source tags
+it can read in its PREPARED event. Credits and fields with several values come first. The
+record keeps only the SHA-256 of pictures and values longer than 2,048 characters. Its budget
+is 16,384 characters of tag entries. It counts entries that do not fit as omitted.
+A later audit can use old values recorded in full as evidence. For file Undo, keep
+**Full file backup** (the default).
 
 <a id="cleared-fields-0796"></a>
 
@@ -719,7 +797,11 @@ no new kind of data.
   record.
 - The write lists the cleared frames early in the journal's before-state and keeps its verified
   recovery backup even when `backup_strategy` is `database_history` (journaled values cannot bring
-  removed frames back), so `review.undo` restores every byte.
+  removed frames back), so `review.undo` restores every byte. A later saved cover write
+  on that file keeps its intermediate backup for the same Undo. In a mixed batch this
+  protection follows the affected files, including files committed before a stop.
+- A renewed approval carries the original removals unless the reviewer explicitly replaces
+  a choice for that field. Apply stops if the new decision cannot record the removals.
 - A clear never comes with a value or a lock of the same field, and `reviewer_values_clear` =
   `refuse` turns clearing off.
 
@@ -828,9 +910,9 @@ flowchart LR
   W["A write<br/>Apply, Full Auto, a cover, a repair, a rename"]
   B["Verified backup<br/>The original copied and checked first"]
   J["Journal<br/>Every step recorded; Activity lists the change"]
-  S{"Backup strategy?<br/>Settings > Backups and recovery"}
-  F["Backup kept<br/>Full file backup, the default"]
-  H["Backup released<br/>Database history only: the journal keeps what changed; no file Undo"]
+  S{"Keep the backup?<br/>Settings > Backups and recovery"}
+  F["Backup kept<br/>Full file backup (default) or required by the write"]
+  H["Backup released<br/>Ordinary write with Database history only. Activity keeps the record."]
   U["Undo in Activity<br/>Checks the file is still the one written"]
   R["Restored<br/>A verified, journaled write; marked Undone"]
   C["Interrupted by a crash<br/>Completed at the next start only if its bytes prove it; else Recovery attention"]
@@ -853,13 +935,15 @@ flowchart LR
   restart-safe (`review.undo`, `review.bulk_undo`, `artwork.undo`, each repair's `.undo`,
   `audio.repair.undo`), and the credits and comment-frame audits can use it as exact evidence. Under
   **Database history only** (`database_history`) the backup is still made and verified for crash
-  safety, then deleted once the media transaction and the inventory projection have both committed:
-  History keeps the transaction, its hashes, the values it wrote and, with
-  `journal_tag_before_state`, the file's original tags, but the write cannot be undone.
+  safety. Unless the write requires a retained backup, BeatNeat releases it after the write
+  and inventory update both succeed. If another program
+  [has saved over the song](#when-another-program-saves-the-file) by then, the original stays.
+  Activity keeps the record and its hashes. **Tag history**
+  can also keep a limited record of old values. File Undo needs the retained backup.
 - Neither value skips the backup, and both count it against the recovery limit, because the
-  temporary copy needs the room during the write. The value is read when each write commits and is
-  not bound into a preview: a change applies to the next write, never deletes a backup already kept
-  and never brings back one already released.
+  temporary copy needs the room during the write. A confirmed plan can already require a kept
+  backup. Changing this setting never deletes a backup already kept or brings back one already
+  released.
 - Writes that remove frames keep their backup whatever the strategy says: [cleared
   fields](#cleared-fields) and frames-only writes (`frames_only_backup` = `retain`).
 - `backup_retention_days` (30 by default) is persisted as policy metadata and used only by the
@@ -884,8 +968,8 @@ flowchart LR
   [Interrupted Applies](#interrupted-applies)).
 
 > [!WARNING]
-> Clearing backups, or writing under **Database history only**, removes the byte-exact Undo of the
-> writes concerned. The journal still records what each write changed.
+> Once a write's backup is released, Activity still records the change. For ordinary tag writes,
+> the record alone cannot restore the file. Keep **Full file backup** for file Undo.
 
 ### Recovery capacity
 
@@ -1126,6 +1210,7 @@ enforces its transitions. Plex journals are written before the request to Plex.
 | `duplicate_user_data_events` | user-data carries of removed duplicates | `STARTED`, then `CARRIED`, `PARTIAL` or `FAILED` (`db/plex_repair_journal.USER_DATA_CARRY_SPEC`) | `0079_duplicate_user_data_carries`; nothing backfilled; the downgrade refuses a journal that holds entries |
 | `rename_user_data_events` | Plex user data of renamed files | `STARTED > MOVED \| ABANDONED`; `MOVED > CARRIED \| PARTIAL \| FAILED \| NOT_NEEDED` (`FAILED` retried); `CARRIED`/`PARTIAL > UNDONE \| UNDO_FAILED` (`db/plex_repair_journal.RENAME_USER_DATA_SPEC`) | `0088_rename_user_data_carries`; nothing backfilled; the downgrade refuses a journal that holds entries and drops an empty one |
 | `plex_poster_repair_events` | Plex poster repairs | `STARTED > REPAIRED \| UNVERIFIED \| FAILED`, then `UNDONE` or `UNDO_FAILED` (`db/plex_repair_journal.PLEX_POSTER_REPAIR_SPEC`) | `0081_poster_riff_repairs`; the downgrade refuses to discard entries |
+| `folder_rest_events` | the other files of an album that gets a new folder | `PLANNED > MOVING > PLAYLISTS* > MOVED`, `PLANNED > ABANDONED`, or `KEPT` alone; `MOVING` again after a stop; `MOVED > UNDO_PLANNED > UNDONE`, and `PLANNED` again when the songs' Undo failed | `0189_folder_rest_events`; the downgrade refuses a journal that holds entries |
 | `riff_mp3_repair_events` | RIFF-wrapped MP3 remuxes | `STARTED > STAGED > ORIGINAL_RECOVERED > REPAIRED`, or `FAILED`; then `UNDONE` or `UNDO_FAILED` (`db/media_repair_journal.RIFF_MP3_REPAIR_SPEC`) | `0081_poster_riff_repairs` |
 | `audio_repair_events` | duration header repairs, FLAC repairs, audio from backup copies, MP4 container repairs, trims of a song's start and end (the kind in the first event) | the RIFF repair's states (`db/media_repair_journal.AUDIO_REPAIR_SPEC`) | `0089_audio_repair_journal`; nothing backfilled; the downgrade refuses a journal that holds entries and drops an empty one |
 

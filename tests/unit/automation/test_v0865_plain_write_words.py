@@ -154,10 +154,10 @@ def test_a_stale_bulk_confirmation_names_the_files_that_changed(
     with pytest.raises(ValueError, match="Nothing was written") as refused:
         _execute(service, selections, str(preview["confirmation_id"]))
 
-    assert str(refused.value) == (
-        f"Nothing was written: {', '.join(names[:3])} and 1 more changed since the preview. "
-        "Preview again."
-    )
+    message = str(refused.value)
+    assert message.startswith(f"Nothing was written: {names[0]} and 3 more changed")
+    assert "Scan it, then check it again." in message
+    assert not any(name in message for name in names[1:])
     assert [Path(selection["path"]).read_bytes() for selection in selections] == changed
     assert changed[4:] == before[4:]
 

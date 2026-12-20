@@ -46,12 +46,18 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QToolTip, QWidget
 
+from beatneat.messages import Message
+from beatneat.ui import review_messages as words
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_rendering import documentation_theme
 from beatneat.ui.genre_relations.models import RelationSelection
 from beatneat.ui.genre_relations.style import STYLE, caption_font, colour
 from beatneat.ui.service_task import TaskRunner
-from beatneat.ui.thread_lifetime import DestructionGuard, release_threads_before_destruction
+from beatneat.ui.thread_lifetime import (
+    DestructionGuard,
+    release_threads_before_destruction,
+)
+from beatneat.ui.widget_paint import widget_painter
 
 type LayoutKey = tuple[Hashable, ...]
 type LayoutWork = Callable[[], object]
@@ -122,8 +128,8 @@ class RelationView(QWidget):
     layout_ready = Signal()
 
     VIEW: str = "relation"
-    TITLE: str = ""
-    EMPTY_TEXT: str = "Nothing to show yet."
+    TITLE: Message | None = None
+    EMPTY_TEXT: Message = words.GRELATIONS_EMPTY
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -133,7 +139,7 @@ class RelationView(QWidget):
         self.setObjectName("genreRelationView")
         self.setProperty("genreView", self.VIEW)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
-        self.setAccessibleName(self.TITLE or self.VIEW)
+        self.setAccessibleName(self.TITLE() if self.TITLE is not None else self.VIEW)
         self._theme: str | None = None
         self._runner = TaskRunner(self)
         self._runner.succeeded.connect(self._layout_done)
@@ -316,7 +322,7 @@ class RelationView(QWidget):
 
     def _layout_failed(self, _phase: str, message: str) -> None:
         self._arranging = False
-        self._error = f"This view could not be drawn: {message}"
+        self._error = words.GRELATIONS_DRAW_FAILED(reason=message)
         self.update()
 
     def _accept(self, plan: object) -> None:
@@ -624,27 +630,31 @@ class RelationView(QWidget):
         text = self.describe()
         selection = self.selection()
         if selection is not None:
-            text = f"{text} Selected: {selection.label}, {selection.count:,} tracks.".strip()
+            selected = words.GRELATIONS_SELECTED(
+                label=selection.display_label or selection.label, n=selection.count
+            )
+            text = f"{text} {selected}".strip()
         self.setAccessibleDescription(text)
 
     # ---- painting -------------------------------------------------------------------------------
     def paintEvent(self, event: QPaintEvent) -> None:
         started = time.perf_counter()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        theme = self.theme()
-        if self._error:
-            self._paint_message(painter, theme, self._error)
-        elif self._plan is None:
-            self._paint_message(
-                painter, theme, "Arranging the view…" if self._arranging else self.EMPTY_TEXT
-            )
-        else:
-            self._paint(painter, theme)
-            if self._focus_key is not None and self.hasFocus():
-                self._paint_focus(painter, theme, self._focus_key)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            theme = self.theme()
+            if self._error:
+                self._paint_message(painter, theme, self._error)
+            elif self._plan is None:
+                self._paint_message(
+                    painter,
+                    theme,
+                    words.GRELATIONS_ARRANGING() if self._arranging else self.EMPTY_TEXT(),
+                )
+            else:
+                self._paint(painter, theme)
+                if self._focus_key is not None and self.hasFocus():
+                    self._paint_focus(painter, theme, self._focus_key)
         self.timings["paint_ms"] = (time.perf_counter() - started) * 1000
 
     def _paint(self, painter: QPainter, theme: str) -> None:

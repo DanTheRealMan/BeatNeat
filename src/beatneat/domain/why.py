@@ -35,6 +35,7 @@ import json
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any, Final, Literal
 
 WHY_SCHEMA: Final = 1
@@ -130,6 +131,14 @@ class WhySource:
     name: str
     detail: str
     verdict: SourceVerdict
+    # Presentation hints from the winning detail only. None marks supplied text, even when
+    # a note or a file name happens to read exactly like a built-in description.
+    detail_kind: str | None = field(
+        default="", kw_only=True, compare=False, repr=False, metadata={"serialize": False}
+    )
+    detail_value: str = field(
+        default="", kw_only=True, compare=False, repr=False, metadata={"serialize": False}
+    )
 
     @property
     def disagrees(self) -> bool:
@@ -143,6 +152,10 @@ class WhyReviewReason:
     text: str
     rule: WhyRuleRef | None = None
     listen: bool = False
+    # The recorded basename for the reader's sentence. Never recover it by parsing prose.
+    file_name: str | None = field(
+        default=None, repr=False, compare=False, kw_only=True, metadata={"serialize": False}
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +210,38 @@ class WhySegment:
 
 
 @dataclass(frozen=True, slots=True)
+class WhyConfidence:
+    """Display inputs for one explanation, kept out of the saved Why and API documents."""
+
+    text: str
+    name: str
+    percent: int
+    supports: tuple[str, ...]
+    contradicts: tuple[str, ...]
+    reason: str
+    threshold: int
+    before: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class WhyWording:
+    """Inputs retained while rendering a current record, outside the stored and API formats."""
+
+    sentences: tuple[str, ...]
+    catalogs: str | None
+    edition: str | None
+    disc: int | None
+    discs: int | None
+    track: int | None
+    tracks: int | None
+    file_date: str | None
+    written: str | None
+    supplied: date | None
+    fields: int
+    cleared: int
+
+
+@dataclass(frozen=True, slots=True)
 class WhyDocument:
     """The structured why of one proposal (see the module docstring)."""
 
@@ -217,6 +262,12 @@ class WhyDocument:
     # 0.8.37 part AC2: the evidence confidence in plain words, one sentence per field (its
     # value, the independent kinds of evidence behind it, why it is or is not confident).
     confidence: tuple[str, ...] = ()
+    confidence_details: tuple[WhyConfidence, ...] = field(
+        default=(), repr=False, compare=False, metadata={"serialize": False}
+    )
+    wording: WhyWording | None = field(
+        default=None, repr=False, compare=False, metadata={"serialize": False}
+    )
 
     @property
     def verdict_text(self) -> str:
@@ -254,6 +305,8 @@ class WhyDocument:
             versions=self.versions,
             # 0.8.37 (part AC2): the evidence confidence stays with the document.
             confidence=self.confidence,
+            confidence_details=self.confidence_details,
+            wording=self.wording,
         )
 
     # -- JSON -------------------------------------------------------------------------------

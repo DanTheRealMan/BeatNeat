@@ -176,16 +176,20 @@ class AudioRepairRepository:
             now=datetime.now(UTC).isoformat(),
         )
 
-    def begin_undo(self, operation_id: str, *, after_modified_time_ns: int) -> bool:
+    def begin_undo(
+        self, operation_id: str, *, after_modified_time_ns: int, backup_path: Path | None = None
+    ) -> bool:
         """0.8.64: an Undo's swap begins. False when the repair is not in effect (already undone,
-        or another Undo began)."""
+        or another Undo began). ``backup_path``: the backup that this Undo made first."""
 
         return self._move(
             operation_id,
             DONE,
-            "state = 'undo_pending', after_modified_time_ns = :time",
+            "state = 'undo_pending', after_modified_time_ns = :time, "
+            "backup_path = COALESCE(:backup, backup_path)",
             condition="undone_at IS NULL",
             time=after_modified_time_ns,
+            backup=None if backup_path is None else str(backup_path),
         )
 
     def finish_undo(self, operation_id: str) -> bool:

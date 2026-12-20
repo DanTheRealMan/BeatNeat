@@ -95,18 +95,18 @@ def test_keep_current_promotion_retries_one_transient_windows_sharing_violation(
     staged.write_bytes(b"after")
     before = mutation_module._identity(source)
     after = mutation_module._identity(staged)
-    real_replace = mutation_module.os.replace
+    real_replace = mutation_module.exact_files.replace
     calls = 0
     delays: list[float] = []
 
-    def transient_replace(source_path: Path | str, target_path: Path | str) -> None:
+    def transient_replace(source_path: Path | str, target_path: Path | str, **proof) -> None:
         nonlocal calls
         calls += 1
         if calls == 1:
             raise PermissionError("synthetic sharing violation")
-        real_replace(source_path, target_path)
+        real_replace(source_path, target_path, **proof)
 
-    monkeypatch.setattr(mutation_module.os, "replace", transient_replace)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", transient_replace)
     monkeypatch.setattr(mutation_module, "time", clock_with_sleep(delays.append))
 
     mutation_module._replace_current_path_with_retry(
@@ -846,7 +846,7 @@ def test_renamed_apply_accepts_destination_timestamp_normalization(
     _approve_manifest(store, manifest)
     real_promote = mutation_module._promote_without_replace
 
-    def promote_with_normalized_timestamp(staged: Path, target: Path) -> None:
+    def promote_with_normalized_timestamp(staged, target: Path) -> None:
         real_promote(staged, target)
         current = target.stat().st_mtime_ns
         os.utime(target, ns=(target.stat().st_atime_ns, current + 1_000_000_000))
@@ -1017,7 +1017,14 @@ def test_promotion_keeps_published_target_when_staging_link_cleanup_fails(
 
     monkeypatch.setattr(Path, "unlink", fail_staging_unlink)
 
-    mutation_module._promote_without_replace(staged, target)
+    def refuse_disposition(_fd: int) -> None:
+        raise PermissionError("synthetic staging-link cleanup failure")
+
+    monkeypatch.setattr(
+        mutation_module.exact_files.safety, "_mark_descriptor_for_deletion", refuse_disposition
+    )
+    with mutation_module.exact_files.hold(staged, move=True) as checked:
+        mutation_module._promote_without_replace(checked, target)
 
     assert target.read_bytes() == b"approved staged bytes"
     assert staged.read_bytes() == b"approved staged bytes"

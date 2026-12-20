@@ -27,10 +27,10 @@ without finding it in this tree.
 
 | Item | Value | Check it in |
 |---|---|---|
-| Version | `0.9.0` | `pyproject.toml` |
+| Version | `0.9.2` | `pyproject.toml` |
 | Platform | Windows desktop; Python 3.12 or newer (CI uses 3.12.10) | `pyproject.toml`, `ci.yml` |
 | Tooling | `uv` 0.12.1 with the committed `uv.lock` | `ci.yml` |
-| Schema head | `0188_audio_trim_findings` (156 revisions) | `src/beatneat/db/migrations/versions/` |
+| Schema head | `0189_folder_rest_events` (157 revisions) | `src/beatneat/db/migrations/versions/` |
 | Interfaces | PySide6 desktop, CLI, HTTP API and MCP server over one `AutomationService` | `src/beatneat/automation/` |
 | External tools | Chromaprint `fpcalc` (fingerprints), `ffmpeg` (conversions and audio checks) | Settings > Identification and research > Fingerprints; Settings > Audio and formats > Formats and conversion |
 
@@ -139,13 +139,14 @@ files, and the standing checks below. Report any platform skip with its reason.
 - `tests/integration/test_installer_end_to_end.py`
 - `tests/ui/test_v08xl_library_refresh.py`
 
-CI runs every test once across eight shards (unit and integration in parallel lanes; stateful and
-Qt tests serially), then combines branch coverage and enforces 85.0 % statements, 67.0 % branches
+CI runs every test once across eleven shards (four unit shards and integration use xdist, while
+stateful and Qt stay serial), then combines coverage and enforces 85.0 % statements, 67.0 % branches
 and 81.5 % combined (`scripts/verify_coverage.py`), followed by Ruff, mypy, pip-audit, Bandit, the
 wheel and sdist build, exact-tree artifact verification and an isolated wheel smoke test. Run the
-full sharded matrix (`uv run python scripts/run_test_matrix.py --tier full`) only when a change
-warrants it. Qt tests use `QT_QPA_PLATFORM=offscreen`. Clear inherited `PYTHONPATH`, `PYTHONHOME`,
-`VIRTUAL_ENV` and `PYTEST_DISABLE_PLUGIN_AUTOLOAD` when proving an isolated run.
+full sharded matrix (`uv run --extra plugins python scripts/run_test_matrix.py --tier full`) only
+when a change warrants it. Qt tests use `QT_QPA_PLATFORM=offscreen`. Clear inherited
+`PYTHONPATH`, `PYTHONHOME`, `VIRTUAL_ENV` and `PYTEST_DISABLE_PLUGIN_AUTOLOAD` when proving
+an isolated run.
 
 Regenerate generated content after changing its source, and never hand-edit it:
 

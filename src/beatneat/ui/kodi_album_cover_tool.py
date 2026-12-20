@@ -8,8 +8,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from beatneat.application.kodi_cover_guidance import SAVED_GUIDANCE, UNDO_GUIDANCE
+from beatneat.application.kodi_cover_guidance import SAVED_GUIDANCE
 from beatneat.application.plex_poster_state import image_size
+from beatneat.ui import review_messages as msg
 from beatneat.ui.album_picture_undo import (
     GROUP,
     REVIEW,
@@ -73,16 +74,21 @@ class _Cover:
         )
 
     def change(self) -> ChangeRow:
-        before = "No picture" if self.existing_size is None else f"{self.existing_size:,} bytes"
+        before = (
+            msg.TOOL_KODI_NO_PICTURE()
+            if self.existing_size is None
+            else msg.TOOL_KODI_BYTES(size=self.existing_size)
+        )
         if self.ignored_names:
-            kept = f"Keep {', '.join(self.ignored_names)}"
+            kept = msg.TOOL_KODI_KEEP(names=", ".join(self.ignored_names))
             before = kept if self.existing_size is None else f"{before} · {kept}"
+        size = msg.TOOL_KODI_BYTES(size=self.size)
         return ChangeRow(
             self.album,
-            "Album cover",
+            msg.TOOL_KODI_COVER(),
             before,
-            f"{self.target} · {self.size:,} bytes",
-            tooltip=f"{self.path} → {self.target} · {before} → {self.size:,} bytes",
+            f"{self.target} · {size}",
+            tooltip=f"{self.path} → {self.target} · {before} → {size}",
         )
 
 
@@ -112,6 +118,17 @@ def _picture(encoded: object, caption: str) -> CoverPicture | None:
     return CoverPicture(data, caption)
 
 
+def _cover_text(row: ToolRow) -> tuple[tuple[str, ...], str, str]:
+    action = {
+        "new": msg.TOOL_SERVERAUDIT_SAVE_NEW,
+        "replace": msg.TOOL_SERVERAUDIT_REPLACE_COVER,
+        "unchanged": msg.TOOL_SERVERAUDIT_UNCHANGED,
+        "held": msg.TOOL_SERVERAUDIT_HELD,
+    }[row.payload.state]
+    album, target, _, source = row.cells
+    return (album, target, action(), source), row.why, row.tooltip
+
+
 class KodiAlbumCoverTool:
     key = "kodi_album_covers"
     name = "Kodi album covers"
@@ -139,6 +156,7 @@ class KodiAlbumCoverTool:
             "Scan saved folders in Kodi…",
             "Preview the folders with new pictures from the last save on this device.",
             progress_text="Checking the saved folders…",
+            writes="change",
         ),
     )
     _saved: tuple[_Plan, ...] = ()
@@ -165,7 +183,16 @@ class KodiAlbumCoverTool:
             raise ValueError("Check the whole device again.")
         device = _device(query)
         if not device:
-            return AuditOutcome((), "Choose a Kodi device", "Enter its saved device name.", 0)
+            return AuditOutcome(
+                (),
+                "Choose a Kodi device",
+                "Enter its saved device name.",
+                0,
+                display_summary=lambda: (
+                    msg.TOOL_SERVERAUDIT_DEVICE(),
+                    msg.TOOL_SERVERAUDIT_DEVICE_NOTE(),
+                ),
+            )
         result = service.check_kodi_album_covers(
             device, progress=progress, is_cancelled=is_cancelled
         )
@@ -180,6 +207,7 @@ class KodiAlbumCoverTool:
                     selectable=cover.selectable,
                     needs_choice=cover.selectable,
                     payload=cover,
+                    display_text=_cover_text,
                 )
             )
         count = sum(row.selectable for row in rows)
@@ -192,6 +220,10 @@ class KodiAlbumCoverTool:
             read=len(rows),
             total=result.get("total", len(rows)),
             lines=(SAVED_GUIDANCE,),
+            display_summary=lambda: (
+                msg.TOOL_SERVERAUDIT_AVAILABLE(n=count),
+                msg.TOOL_SERVERAUDIT_SELECT_COVERS(),
+            ),
         )
 
     def preview(
@@ -203,7 +235,7 @@ class KodiAlbumCoverTool:
         progress: Progress | None = None,
     ) -> PreviewOutcome:
         if not rows or not all(row.selectable for row in rows):
-            return PreviewOutcome(None, 0, "Select a cover available to save.")
+            return PreviewOutcome(None, 0, msg.TOOL_KODI_AVAILABLE())
         covers: list[_Cover] = [row.payload for row in rows]
         device = _device(query) if query is not None else covers[0].device
         if (
@@ -211,10 +243,10 @@ class KodiAlbumCoverTool:
             or len({cover.target for cover in covers}) != len(covers)
             or len({cover.path for cover in covers}) != len(covers)
         ):
-            return PreviewOutcome(None, 0, "The selection changed. Check the device again.")
+            return PreviewOutcome(None, 0, msg.TOOL_KODI_CHANGED())
         replace = any(cover.state == "replace" for cover in covers)
         if replace and len(covers) != 1:
-            return PreviewOutcome(None, 0, "Select one replacement at a time, on its own.")
+            return PreviewOutcome(None, 0, msg.TOOL_KODI_SINGLE())
 
         plans: list[_Plan] = []
         pictures = None
@@ -239,7 +271,7 @@ class KodiAlbumCoverTool:
                 or not isinstance(selected, list)
                 or len(selected) != len(covers)
             ):
-                return PreviewOutcome(None, 0, "The selection changed. Check the device again.")
+                return PreviewOutcome(None, 0, msg.TOOL_KODI_CHANGED())
         for index, cover in enumerate(covers):
             if selected is not None:
                 result = selected[index]
@@ -255,45 +287,42 @@ class KodiAlbumCoverTool:
                 or not confirmation.strip()
                 or _Cover.read(device, result) != cover
             ):
-                return PreviewOutcome(None, 0, "A cover or folder changed. Check the device again.")
+                return PreviewOutcome(None, 0, msg.TOOL_KODI_FOLDER_CHANGED())
             if cover.existing_size is not None:
                 current = _picture(
                     result.get("current_picture"),
-                    f"Current picture · {cover.existing_size:,} bytes",
+                    msg.TOOL_KODI_CURRENT(size=cover.existing_size),
                 )
-                new = _picture(result.get("new_picture"), f"New picture · {cover.size:,} bytes")
+                new = _picture(result.get("new_picture"), msg.TOOL_KODI_NEW(size=cover.size))
                 if current is None or new is None:
-                    return PreviewOutcome(None, 0, "Both pictures are needed. Preview again.")
+                    return PreviewOutcome(None, 0, msg.TOOL_KODI_BOTH())
                 pictures = (current, new)
             plans.append(_Plan(cover, confirmation, group))
 
         if len({plan.confirmation_id for plan in plans}) != len(plans):
-            return PreviewOutcome(None, 0, "The cover confirmations are not unique. Preview again.")
+            return PreviewOutcome(None, 0, msg.TOOL_KODI_UNIQUE())
         summary = (
-            "Replace this folder's shared picture with the saved album cover."
-            if replace
-            else f"Save {plural(len(covers), 'new cover')} in the listed folders."
+            msg.TOOL_KODI_REPLACE_NOTE() if replace else msg.TOOL_KODI_SAVE_NOTE(n=len(covers))
         )
         spec = WriteConfirmationSpec(
-            title="Replace album cover" if replace else "Save album covers",
+            title=msg.TOOL_KODI_REPLACE_TITLE() if replace else msg.TOOL_KODI_SAVE_TITLE(),
             scope=f"{device} · {covers[0].path}" if len(covers) == 1 else device,
             summary=summary,
             rows=tuple(cover.change() for cover in covers),
             steps=(
-                "Check each source and folder again. Back up any replaced picture.",
-                SAVED_GUIDANCE,
+                msg.TOOL_KODI_BACKUP(),
+                msg.TOOL_KODI_SAVED_HELP(),
             ),
-            unchanged=("music files", "artist pictures", "Kodi's cache"),
+            unchanged=(msg.TOOL_KODI_MUSIC(), msg.TOOL_KODI_ARTIST_IMAGES(), msg.TOOL_KODI_CACHE()),
             reversibility=(
-                "Undo restores the verified original picture."
+                msg.TOOL_KODI_RESTORE()
                 if replace
-                else "Undo the saved pictures together or one at a time in Activity. "
-                "Undo moves matching pictures into managed recovery."
+                else msg.TOOL_KODI_RECOVER_TOGETHER()
                 if group
-                else "Undo moves the picture into managed recovery."
+                else msg.TOOL_KODI_RECOVER()
             ),
-            confirm_label="Replace cover" if replace else "Save covers",
-            required_acknowledgement="Replace the existing shared cover" if replace else "",
+            confirm_label=msg.TOOL_KODI_REPLACE_COVER() if replace else msg.TOOL_KODI_SAVE_COVERS(),
+            required_acknowledgement=msg.TOOL_KODI_ACKNOWLEDGE() if replace else "",
             picture_comparison=pictures,
         )
         return PreviewOutcome(spec, len(plans), summary, context=tuple(plans))
@@ -394,7 +423,7 @@ class KodiAlbumCoverTool:
             return PreviewOutcome(
                 None,
                 0,
-                "Save new pictures here first. For earlier saves, use Kodi's Update library.",
+                msg.TOOL_KODI_SAVE_FIRST(),
             )
         receipts = [plan.confirmation_id for plan in plans]
         folders = [str(Path(plan.cover.target).parent) for plan in plans]
@@ -408,22 +437,28 @@ class KodiAlbumCoverTool:
             or not isinstance(confirmation, str)
             or not confirmation.strip()
         ):
-            return PreviewOutcome(None, 0, "The saved folders changed. Check the device again.")
-        summary = f"Ask {device} to scan {plural(len(plans), 'folder')} for new album pictures."
+            return PreviewOutcome(None, 0, msg.TOOL_KODI_SAVED_CHANGED())
+        summary = msg.TOOL_KODI_SCAN_SUMMARY(n=len(plans), device=device)
         spec = WriteConfirmationSpec(
-            title="Scan saved folders in Kodi",
+            title=msg.TOOL_KODI_SCAN_TITLE(),
             kind="change",
-            eyebrow="Updates Kodi's library",
+            eyebrow=msg.TOOL_KODI_UPDATES(),
             summary=summary,
             scope=device,
             rows=tuple(
-                ChangeRow(plan.cover.album, "Folder", folder, "Scan in Kodi", tooltip=folder)
+                ChangeRow(
+                    plan.cover.album,
+                    msg.TOOL_KODI_FOLDER(),
+                    folder,
+                    msg.TOOL_KODI_SCAN(),
+                    tooltip=folder,
+                )
                 for plan, folder in zip(plans, folders, strict=True)
             ),
-            steps=("Wait for Kodi to finish any current scan. Scan one folder at a time.",),
-            unchanged=("music files", "saved pictures"),
-            reversibility="The pictures keep their own Undo in Activity. Kodi scans have no Undo.",
-            confirm_label="Scan folders",
+            steps=(msg.TOOL_KODI_WAIT(),),
+            unchanged=(msg.TOOL_KODI_MUSIC(), msg.TOOL_KODI_PICTURES()),
+            reversibility=msg.TOOL_KODI_SCAN_UNDO(),
+            confirm_label=msg.TOOL_KODI_SCAN_CONFIRM(),
         )
         return PreviewOutcome(spec, len(plans), summary, context=confirmation)
 
@@ -476,18 +511,18 @@ class KodiAlbumCoverTool:
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         cover: _Cover = outcome.context[0].cover
         action = (
-            "Restore the original picture from its verified backup."
+            msg.TOOL_KODI_RESTORE_BACKUP()
             if cover.state == "replace"
-            else "Move the new picture into managed recovery."
+            else msg.TOOL_KODI_MOVE_PICTURE()
         )
         return WriteConfirmationSpec(
-            title="Undo album cover file",
+            title=msg.TOOL_KODI_UNDO_TITLE(),
             summary=action,
             scope=cover.target,
-            rows=(ChangeRow(cover.album, "Cover file", cover.target, action),),
-            steps=("Verify the picture still matches the one written.", UNDO_GUIDANCE),
-            unchanged=("music files", "Kodi's cache"),
-            confirm_label="Undo cover file",
+            rows=(ChangeRow(cover.album, msg.TOOL_KODI_COVER_FILE(), cover.target, action),),
+            steps=(msg.TOOL_KODI_VERIFY_PICTURE(), msg.TOOL_KODI_UNDO_HELP()),
+            unchanged=(msg.TOOL_KODI_MUSIC(), msg.TOOL_KODI_CACHE()),
+            confirm_label=msg.TOOL_KODI_UNDO_COVER(),
         )
 
     def undo(self, service: Any, operation_id: str) -> str:

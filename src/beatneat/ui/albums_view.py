@@ -97,13 +97,14 @@ from PySide6.QtWidgets import (
 from beatneat.application.album_completeness import INCOMPLETE_FILTER, AlbumCompleteness
 from beatneat.application.album_index import (
     FACT_FILTERS,
-    FILTER_LABELS,
-    SORT_LABELS,
     SORTS,
     AlbumEntry,
     AlbumRows,
     AlbumStates,
 )
+from beatneat.messages import Message, display_date, display_number, viewing_draft
+from beatneat.ui import library_labels
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import NO_ACTION_ICON, STATE_GLYPH_SHAPES, paint_state_glyph
 from beatneat.ui.design_system import (
     ALL_STATES_BY_KEY,
@@ -118,11 +119,16 @@ from beatneat.ui.library_workspace import SelectionActionBar
 from beatneat.ui.removal_wording import albums_removal_tooltip
 from beatneat.ui.segment_width import keep_room_for_checked_words
 from beatneat.ui.table_fit import TableFit, add_fit_action, fit_table, fitter_for
+from beatneat.ui.wrapping_row import WrappingRowLayout
 
 # The cover's side at each tile size, at Medium text (the Text size factor scales it).
 TILE_SIZES: Final[dict[str, int]] = {"small": 120, "medium": 160, "large": 224}
 TILE_SIZE_ORDER: Final = ("small", "medium", "large")
-TILE_SIZE_LABELS: Final[dict[str, str]] = {"small": "Small", "medium": "Medium", "large": "Large"}
+TILE_SIZE_LABELS: Final[dict[str, Message]] = {
+    "small": words.LIBRARY_TILE_SMALL,
+    "medium": words.LIBRARY_TILE_MEDIUM,
+    "large": words.LIBRARY_TILE_LARGE,
+}
 # The details panel's width (the design system's size-side-panel) at every Text size.
 DETAILS_WIDTH: Final = 400
 DETAILS_COVER: Final = 232
@@ -143,27 +149,59 @@ MORE_FILTERS: Final = (
     "not_identified",
     INCOMPLETE_FILTER,
 )
-VIEW_FILTER_LABELS: Final = {**FILTER_LABELS, INCOMPLETE_FILTER: "Incomplete"}
+_FILTERS: Final[dict[str, Message]] = {
+    "needs_attention": words.LIBRARY_ALBUM_ATTENTION,
+    "no_cover": words.LIBRARY_BADGE_NO_COVER,
+    "some_missing": words.LIBRARY_BADGE_SOME_MISSING,
+    "check_cover": words.LIBRARY_BADGE_CHECK_COVER,
+    "small_cover": words.LIBRARY_BADGE_SMALL_COVER,
+    "mixed_covers": words.LIBRARY_BADGE_MIXED_COVERS,
+    "not_identified": words.LIBRARY_ALBUM_NOT_IDENTIFIED,
+    "all": words.LIBRARY_ALBUM_ALL,
+    INCOMPLETE_FILTER: words.LIBRARY_ALBUM_INCOMPLETE,
+}
+
+
+def album_filter_label(key: str, *, lower: bool = False) -> str:
+    message = _FILTERS.get(key)
+    if message is None:
+        return ""
+    return message.text.lower() if lower and not viewing_draft() else message()
+
+
 ONE_TRACK_LABELS: Final = (
-    ("show", "Show one-track albums"),
-    ("hide", "Hide one-track albums"),
-    ("singles", "Group as Singles"),
+    ("show", words.LIBRARY_SINGLES_SHOW),
+    ("hide", words.LIBRARY_SINGLES_HIDE),
+    ("singles", words.LIBRARY_SINGLES_GROUP),
 )
 # The list's columns: key, title. The first six show; the others are in the column menu.
-COLUMNS: Final = (
-    ("cover", "Cover"),
-    ("album", "Album"),
-    ("album_artist", "Album artist"),
-    ("year", "Year"),
-    ("tracks", "Tracks"),
-    ("cover_state", "Cover state"),
-    ("genre", "Genre"),
-    ("formats", "Formats"),
-    ("added", "Added"),
-    ("missing", "Tracks without a cover"),
-    ("in_review", "Waiting in Review"),
-    ("completeness", "Completeness"),
+_COLUMN_MESSAGES: Final = (
+    ("cover", words.LIBRARY_COVER),
+    ("album", words.LIBRARY_ALBUM),
+    ("album_artist", words.LIBRARY_ALBUM_ARTIST),
+    ("year", words.LIBRARY_YEAR),
+    ("tracks", words.LIBRARY_TRACKS),
+    ("cover_state", words.LIBRARY_COVER_STATE),
+    ("genre", words.LIBRARY_GENRE),
+    ("formats", words.LIBRARY_ALBUM_FORMATS),
+    ("added", words.LIBRARY_ALBUM_ADDED),
+    ("missing", words.LIBRARY_ALBUM_UNCOVERED),
+    ("in_review", words.LIBRARY_ALBUM_QUEUED),
+    ("completeness", words.LIBRARY_ALBUM_COMPLETENESS),
 )
+# Keep stable English column titles for existing layout and non-display consumers.
+COLUMNS: Final = tuple((key, title.text) for key, title in _COLUMN_MESSAGES)
+_SORTS: Final[dict[str, Message]] = {
+    "album_artist": words.LIBRARY_ALBUM_ARTIST,
+    "album": words.LIBRARY_ALBUM,
+    "year": words.LIBRARY_YEAR,
+    "tracks": words.LIBRARY_TRACKS,
+    "genre": words.LIBRARY_GENRE,
+    "cover_state": words.LIBRARY_COVER_STATE,
+    "missing_covers": words.LIBRARY_ALBUM_SORT_UNCOVERED,
+    "recently_added": words.LIBRARY_ALBUM_SORT_ADDED,
+    "in_review": words.LIBRARY_ALBUM_SORT_QUEUED,
+}
 VISIBLE_COLUMNS: Final = 6
 COVER_COLUMN: Final = 0
 STATE_COLUMN: Final = 5
@@ -191,7 +229,13 @@ LIST_COLUMN_WIDTHS: Final = (52, 260, 200, 72, 72, 150, 140, 110, 110, 90, 90, 1
 def cover_state_column_width(font: QFont) -> int:
     """The widest cover-state badge at ``font`` (the Cover state column's content width)."""
 
-    return max(state_badge_width(font, state.word) for state in ALL_STATES_BY_KEY.values()) + 12
+    return (
+        max(
+            state_badge_width(font, library_labels.badge_word(state.key))
+            for state in ALL_STATES_BY_KEY.values()
+        )
+        + 12
+    )
 
 
 # 0.8.15: the list's columns fit the width (ui/table_fit.py): Album, Album artist and
@@ -219,40 +263,50 @@ def tracks_line(entry: AlbumEntry) -> str:
     """ "2019 · 11 tracks", "2 discs · 24 tracks", "1 track: <song>" (the tile's third line)."""
 
     if entry.key == SINGLES_KEY:
-        return "Open to see them"
+        return words.LIBRARY_SINGLES_OPEN()
     parts: list[str] = []
     if entry.year_text:
         parts.append(entry.year_text)
     if entry.tracks == 1:
         song = (entry.first_title or "").strip()
-        parts.append(f"1 track: {song}" if song else "1 track")
+        parts.append(
+            words.LIBRARY_ALBUM_SINGLE_NAME(title=song) if song else words.LIBRARY_SINGLE_TRACK()
+        )
     elif entry.discs > 1:
-        parts.append(f"{entry.discs} discs · {entry.tracks:,} tracks")
+        parts.append(
+            words.LIBRARY_ALBUM_DISCS(
+                count=display_number(entry.discs) if viewing_draft() else str(entry.discs)
+            )
+        )
+        parts.append(words.LIBRARY_ALBUM_TRACKS(n=entry.tracks))
     else:
-        parts.append(f"{entry.tracks:,} tracks")
+        parts.append(words.LIBRARY_ALBUM_TRACKS(n=entry.tracks))
     return " · ".join(parts)
 
 
 def badge_word(states: AlbumStates | None) -> str:
     key = None if states is None else states.badge
     state = ALL_STATES_BY_KEY.get(key) if key else None
-    return "" if state is None else state.word
+    return "" if state is None else library_labels.badge_word(state.key)
 
 
 def accessible_tile_name(entry: AlbumEntry, states: AlbumStates | None) -> str:
     """ "Glasshouse, Juniper Vale, 2019, 11 tracks, No cover" (a tile's accessible name)."""
 
     if entry.key == SINGLES_KEY:
-        return f"Singles, {entry.owner}"
-    parts = [entry.title or "Untitled album", entry.owner or "Unknown artist"]
+        return words.LIBRARY_ALBUM_SINGLES_NAME(owner=entry.owner)
+    parts = [
+        entry.title or words.LIBRARY_UNTITLED_ALBUM(),
+        entry.owner or words.LIBRARY_UNKNOWN_ARTIST(),
+    ]
     if entry.year_text:
         parts.append(entry.year_text)
-    parts.append(plural(entry.tracks, "track"))
+    parts.append(words.LIBRARY_ALBUM_TRACKS(n=entry.tracks))
     word = badge_word(states)
     if word:
         parts.append(word)
     if states is not None and states.live_show:
-        parts.append("live show")
+        parts.append(words.LIBRARY_ALBUM_LIVE())
     return ", ".join(parts)
 
 
@@ -269,7 +323,8 @@ def local_day(stored: str) -> str:
         from datetime import UTC
 
         value = value.replace(tzinfo=UTC)
-    return value.astimezone().date().isoformat()
+    local = value.astimezone().date()
+    return display_date(local) if viewing_draft() else local.isoformat()
 
 
 # -- the model -----------------------------------------------------------------------------
@@ -348,9 +403,12 @@ class AlbumsModel(QAbstractTableModel):
     ) -> object:
         if orientation == Qt.Orientation.Horizontal and 0 <= section < len(COLUMNS):
             if role == Qt.ItemDataRole.DisplayRole:
-                return COLUMNS[section][1]
+                return _COLUMN_MESSAGES[section][1]()
             if role == Qt.ItemDataRole.ToolTipRole and COLUMNS[section][0] in COLUMN_SORTS:
-                return f"Sort by {COLUMNS[section][1].lower()}"
+                title = _COLUMN_MESSAGES[section][1]()
+                return words.LIBRARY_ALBUM_SORT_BY(
+                    column=title if viewing_draft() else title.lower()
+                )
         return None
 
     def flags(self, index: QModelIndex | QPersistentModelIndex) -> Qt.ItemFlag:
@@ -373,10 +431,12 @@ class AlbumsModel(QAbstractTableModel):
         evidence = None if self._completeness is None else self._completeness.get(entry.key)
         if role == COMPLETENESS_LABEL_ROLE:
             if evidence is not None:
-                return f"{evidence.label} tracks"
+                return words.LIBRARY_ALBUM_COMPLETE_COUNT(
+                    present=evidence.present, n=evidence.expected
+                )
             if entry.tagged_completeness is not None:
                 present, expected = entry.tagged_completeness
-                return f"{present:,} of {expected:,} tracks"
+                return words.LIBRARY_ALBUM_COMPLETE_COUNT(present=present, n=expected)
             return ""
         if column == "completeness" and role in (
             Qt.ItemDataRole.DisplayRole,
@@ -386,8 +446,12 @@ class AlbumsModel(QAbstractTableModel):
             if entry.key == SINGLES_KEY:
                 return ""
             if self._completeness is None:
-                return "Reading…"
-            return "Unknown" if evidence is None else evidence.label
+                return words.LIBRARY_READING_ALBUM()
+            return (
+                words.LIBRARY_UNKNOWN_ALBUM()
+                if evidence is None
+                else words.LIBRARY_ALBUM_COVERAGE(present=evidence.present, total=evidence.expected)
+            )
         if role == Qt.ItemDataRole.DisplayRole:
             return self._display(entry, states, column)
         if role == Qt.ItemDataRole.DecorationRole and column == "cover":
@@ -401,7 +465,11 @@ class AlbumsModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.AccessibleTextRole:
             accessible = accessible_tile_name(entry, states)
             label = self.data(index, COMPLETENESS_LABEL_ROLE)
-            review = f"{states.in_review:,} to review" if states and states.in_review else ""
+            review = (
+                words.LIBRARY_ALBUM_REVIEW_COUNT(count=states.in_review)
+                if states and states.in_review
+                else ""
+            )
             return ", ".join(
                 value for value in (accessible, label, review) if isinstance(value, str) and value
             )
@@ -420,7 +488,7 @@ class AlbumsModel(QAbstractTableModel):
         if column == "year":
             return entry.year_text
         if column == "tracks":
-            return f"{entry.tracks:,}"
+            return display_number(entry.tracks)
         if column == "cover_state":
             return badge_word(states)
         if column == "genre":
@@ -430,10 +498,10 @@ class AlbumsModel(QAbstractTableModel):
         if column == "added":
             return local_day(entry.added_at)
         if column == "missing":
-            return f"{entry.tracks_without_cover:,}"
+            return display_number(entry.tracks_without_cover)
         if column == "in_review":
             count = 0 if states is None else states.in_review
-            return f"{count:,}" if count else ""
+            return display_number(count) if count else ""
         if column == "cover":
             return ""
         return None
@@ -525,7 +593,11 @@ def paint_cover(
         painter.setPen(pen)
         painter.drawPath(_rounded(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius))
         _paint_caption(
-            painter, rect, caption or "No cover", QColor(tokens.get("text2", "#a0a0a0")), font
+            painter,
+            rect,
+            caption or words.LIBRARY_BADGE_NO_COVER(),
+            QColor(tokens.get("text2", "#a0a0a0")),
+            font,
         )
     else:
         painter.fillPath(clip, QColor(tokens.get("sunk", "#101010")))
@@ -642,9 +714,9 @@ class AlbumTileDelegate(QStyledItemDelegate):
                 small,
                 empty=entry.with_cover == 0,
                 caption=(
-                    "No cover"
+                    words.LIBRARY_BADGE_NO_COVER()
                     if entry.with_cover == 0
-                    else f"{entry.with_cover:,} of {entry.tracks:,}"
+                    else words.LIBRARY_ALBUM_COVERAGE(present=entry.with_cover, total=entry.tracks)
                     if entry.with_cover < entry.tracks
                     else ""
                 ),
@@ -665,7 +737,7 @@ class AlbumTileDelegate(QStyledItemDelegate):
             QRect(text_left, y, width, geometry.title_height),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
             title_metrics.elidedText(
-                entry.title or "Untitled album", Qt.TextElideMode.ElideRight, width
+                entry.title or words.LIBRARY_UNTITLED_ALBUM(), Qt.TextElideMode.ElideRight, width
             ),
         )
         y += geometry.title_height
@@ -675,13 +747,15 @@ class AlbumTileDelegate(QStyledItemDelegate):
         painter.drawText(
             QRect(text_left, y, width, geometry.line_height),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            metrics.elidedText(entry.owner or "Unknown artist", Qt.TextElideMode.ElideRight, width),
+            metrics.elidedText(
+                entry.owner or words.LIBRARY_UNKNOWN_ARTIST(), Qt.TextElideMode.ElideRight, width
+            ),
         )
         y += geometry.line_height
         painter.setPen(QColor(tokens.get("muted", "#8c97ac")))
         line = tracks_line(entry)
         if states is not None and states.live_show:
-            line += " · live show"
+            line += words.LIBRARY_LIVE_SUFFIX()
         painter.drawText(
             QRect(text_left, y, width, geometry.line_height),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
@@ -690,7 +764,11 @@ class AlbumTileDelegate(QStyledItemDelegate):
         y += geometry.line_height
         complete = index.data(COMPLETENESS_LABEL_ROLE)
         completeness = complete if isinstance(complete, str) else ""
-        review = f"{states.in_review:,} to review" if states and states.in_review else ""
+        review = (
+            words.LIBRARY_ALBUM_REVIEW_COUNT(count=states.in_review)
+            if states and states.in_review
+            else ""
+        )
         counts = " · ".join(value for value in (completeness, review) if value)
         painter.drawText(
             QRect(text_left, y, width, geometry.line_height),
@@ -708,6 +786,7 @@ class AlbumTileDelegate(QStyledItemDelegate):
                 state,
                 tokens,
                 option.font,
+                word=library_labels.badge_word(state.key),
             )
 
     @staticmethod
@@ -751,7 +830,7 @@ class AlbumTileDelegate(QStyledItemDelegate):
             painter.drawRoundedRect(card, 6, 6)
         painter.setPen(QColor(tokens.get("text2", "#aaa")))
         painter.setFont(font)
-        painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), "Singles")
+        painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), words.LIBRARY_SINGLES())
         painter.restore()
 
     def editorEvent(
@@ -833,7 +912,7 @@ class AlbumsGridView(QListView):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("albumsGrid")
-        self.setAccessibleName("Albums")
+        self.setAccessibleName(words.LIBRARY_ALBUMS())
         self.setViewMode(QListView.ViewMode.ListMode)
         self.setFlow(QListView.Flow.LeftToRight)
         self.setWrapping(True)
@@ -849,10 +928,7 @@ class AlbumsGridView(QListView):
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.verticalScrollBar().setSingleStep(24)
-        self.setToolTip(
-            "Click an album to select it; Ctrl or Shift adds more. Space adds the focused album "
-            "to the selection, Enter shows its details, Esc clears the selection."
-        )
+        self.setToolTip(words.LIBRARY_ALBUM_SELECT_TIP())
         self.tile_delegate = AlbumTileDelegate(self)
         self.setItemDelegate(self.tile_delegate)
 
@@ -917,7 +993,7 @@ class AlbumsTableView(QTableView):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("albumsList")
-        self.setAccessibleName("Albums")
+        self.setAccessibleName(words.LIBRARY_ALBUMS())
         # The window's Row height applies its default row size only (22,269 rows would each be
         # resized otherwise: MainWindow._apply_display_scale).
         self.setProperty("uniformRows", True)
@@ -936,10 +1012,7 @@ class AlbumsTableView(QTableView):
         # The list fills the width: its columns fit it (``LIST_FIT``, set with the model; no
         # stretched last section, which would count a hidden column's width).
         header.setSortIndicatorShown(True)
-        header.setToolTip(
-            "Click a column title to sort; drag a boundary to resize. Right-click to choose the "
-            "columns."
-        )
+        header.setToolTip(words.LIBRARY_ALBUM_SORT_TIP())
         header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         header.customContextMenuRequested.connect(self._show_column_menu)
         self.setItemDelegateForColumn(COVER_COLUMN, CoverCellDelegate(self))
@@ -960,10 +1033,10 @@ class AlbumsTableView(QTableView):
     def column_menu(self) -> QMenu:
         menu = QMenu(self)
         menu.setObjectName("albumsColumnMenu")
-        for column, (key, title) in enumerate(COLUMNS):
+        for column, (key, title) in enumerate(_COLUMN_MESSAGES):
             if column == VISIBLE_COLUMNS:
-                menu.addSection("More columns")
-            action = menu.addAction(title)
+                menu.addSection(words.LIBRARY_ALBUM_MORE_COLUMNS())
+            action = menu.addAction(title())
             action.setObjectName(f"albumsColumnAction_{key}")
             action.setCheckable(True)
             action.setChecked(not self.isColumnHidden(column))
@@ -997,11 +1070,7 @@ class AlbumsTableView(QTableView):
 # -- the details panel ---------------------------------------------------------------------
 
 # 0.8.61: More > Add to MusicBrainz…'s tooltip while it is offered (disabled, it says why not).
-ADD_TO_MUSICBRAINZ_TIP: Final = (
-    "Open a page in your browser that fills in MusicBrainz's Add Release form from this album's "
-    "reviewed tags. You check it, sign in and submit it on the website; nothing is sent until "
-    "you do. Only for an album research looked for and found no MusicBrainz release for."
-)
+ADD_TO_MUSICBRAINZ_TIP: Final = words.LIBRARY_MB_RELEASE_TIP.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -1039,7 +1108,7 @@ class AlbumDetailsPanel(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("albumDetailsPanel")
-        self.setAccessibleName("Album details")
+        self.setAccessibleName(words.LIBRARY_ALBUM_DETAILS())
         self.setFixedWidth(DETAILS_WIDTH)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -1059,8 +1128,8 @@ class AlbumDetailsPanel(QFrame):
         self.cover.setObjectName("albumDetailsCover")
         self.cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.cover.setFixedSize(DETAILS_COVER, DETAILS_COVER)
-        self.cover.setToolTip("Double-click to open the cover at full size.")
-        self.cover.setAccessibleName("The album's cover")
+        self.cover.setToolTip(words.LIBRARY_ALBUM_FULL_COVER())
+        self.cover.setAccessibleName(words.LIBRARY_ALBUM_PICTURE())
         self.cover.installEventFilter(self)
         layout.addWidget(self.cover, 0, Qt.AlignmentFlag.AlignHCenter)
         self.title = QLabel(body)
@@ -1086,7 +1155,7 @@ class AlbumDetailsPanel(QFrame):
         self.grid.setVerticalSpacing(6)
         self.grid.setColumnStretch(1, 1)
         layout.addWidget(self.grid_host)
-        caption = QLabel("WHY IT'S FLAGGED", body)
+        caption = QLabel(words.LIBRARY_ALBUM_WHY_TITLE(), body)
         caption.setObjectName("albumDetailsCaption")
         layout.addWidget(caption)
         self.why = QLabel(body)
@@ -1095,7 +1164,7 @@ class AlbumDetailsPanel(QFrame):
         self.why.setTextFormat(Qt.TextFormat.PlainText)
         self.why.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.why)
-        actions_caption = QLabel("ACTIONS", body)
+        actions_caption = QLabel(words.LIBRARY_ALBUM_ACTIONS(), body)
         actions_caption.setObjectName("albumDetailsCaption")
         layout.addWidget(actions_caption)
         actions = QGridLayout()
@@ -1103,60 +1172,57 @@ class AlbumDetailsPanel(QFrame):
         actions.setVerticalSpacing(8)
         self.choose_cover_button = self._button(
             body,
-            "Choose a cover…",
+            words.LIBRARY_CHOOSE_ALBUM_COVER(),
             "albumDetailsChooseCoverButton",
             "choose_cover",
-            "Open Write a cover for this album's files: search, an image file or address, a "
-            "stored cover or a stand-in. Nothing is written until you confirm.",
+            words.LIBRARY_CHOOSE_ALBUM_COVER_TIP(),
         )
         # 0.8.36 (V-01): it opens Write a cover, which changes files: a write.
         self.choose_cover_button.setProperty("kind", "write")
         self.research_button = self._button(
             body,
-            "Research album",
+            words.LIBRARY_RESEARCH(),
             "albumDetailsResearchButton",
             "research",
-            "Research this album's tracks; the ranked album and cover evidence waits in Review. "
-            "Nothing is written.",
+            words.LIBRARY_RESEARCH_ONE_TIP(),
         )
         self.show_tracks_button = self._button(
             body,
-            "Show tracks",
+            words.LIBRARY_ALBUM_SHOW_TRACKS(),
             "albumDetailsShowTracksButton",
             "show_tracks",
-            "List this album's tracks in Tracks.",
+            words.LIBRARY_ALBUM_SHOW_TRACKS_TIP(),
         )
         # 0.8.21: a push button with a menu, the size of the buttons beside it.
-        self.more_button = QPushButton("More", body)
+        self.more_button = QPushButton(words.LIBRARY_MORE(), body)
         self.more_button.setObjectName("albumDetailsMoreButton")
         self.more_button.setProperty("actionIcon", NO_ACTION_ICON)
         self.more_button.setProperty("menuButton", True)
-        self.more_button.setAccessibleName("More actions for this album")
+        self.more_button.setAccessibleName(words.LIBRARY_ALBUM_MORE_TIP())
         self.more_menu = QMenu(self.more_button)
         self.more_menu.setObjectName("albumDetailsMoreMenu")
         self.more_menu.setToolTipsVisible(True)
         self.more_actions: dict[str, QAction] = {}
         for key, text, tooltip in (
-            ("show_in_review", "Show in Review", "Open Review with this album's proposals."),
-            ("identify", "Identify", "Identify this album's tracks (proposals only)."),
+            ("show_in_review", words.LIBRARY_SHOW_REVIEW(), words.LIBRARY_ALBUM_REVIEW_TIP()),
+            ("identify", words.LIBRARY_IDENTIFY(), words.LIBRARY_ALBUM_IDENTIFY_TIP()),
             (
                 "stand_in",
-                "Find a stand-in image…",
-                "Open Write a cover on its stand-in search: the act's closest album, a photo or "
-                "a generated cover, each marked as a stand-in.",
+                words.LIBRARY_FIND_STANDIN(),
+                words.LIBRARY_FIND_STANDIN_TIP(),
             ),
             (
                 "folder_posters",
-                "Folder artwork",
-                "Audit the folder images Plex shows as this album's poster.",
+                words.LIBRARY_FOLDER_ART(),
+                words.LIBRARY_ALBUM_FOLDER_TIP_SHORT(),
             ),
-            ("sync_plex", "Sync with Plex", "Compare and sync this album's tracks with Plex."),
+            ("sync_plex", words.LIBRARY_ALBUM_PLEX(), words.LIBRARY_ALBUM_PLEX_TIP()),
             (
                 "play",
-                "Play the first track",
-                "Play the album's first track in the built-in player.",
+                words.LIBRARY_ALBUM_PLAY(),
+                words.LIBRARY_ALBUM_PLAY_TIP(),
             ),
-            ("add_to_musicbrainz", "Add to MusicBrainz…", ADD_TO_MUSICBRAINZ_TIP),
+            ("add_to_musicbrainz", words.LIBRARY_MB_ADD(), words.LIBRARY_MB_RELEASE_TIP()),
         ):
             action = self.more_menu.addAction(text)
             action.setObjectName(f"albumDetailsMore_{key}")
@@ -1172,11 +1238,10 @@ class AlbumDetailsPanel(QFrame):
         # for a Mixed covers album. Its words count the odd tracks once the plan is read.
         self.main_cover_button = self._button(
             body,
-            "Use the album's main cover…",
+            words.LIBRARY_ALBUM_MAIN(),
             "albumDetailsMainCoverButton",
             "main_cover_album",
-            "Write the album's main cover (the picture most of its tracks carry) to its odd "
-            "tracks, after you look at it in the write confirmation.",
+            words.LIBRARY_ALBUM_MAIN_TIP(),
         )
         self.main_cover_button.setProperty("kind", "write")
         self.main_cover_button.setProperty("actionIcon", "artwork")
@@ -1193,7 +1258,7 @@ class AlbumDetailsPanel(QFrame):
         actions.addWidget(self.show_tracks_button, 3, 0)
         actions.addWidget(self.more_button, 3, 1)
         layout.addLayout(actions)
-        tracks_caption = QLabel("TRACKS AND THEIR COVERS", body)
+        tracks_caption = QLabel(words.LIBRARY_ALBUM_TRACKS_TITLE(), body)
         tracks_caption.setObjectName("albumDetailsCaption")
         layout.addWidget(tracks_caption)
         self.tracks_host = QWidget(body)
@@ -1210,10 +1275,10 @@ class AlbumDetailsPanel(QFrame):
         layout.addWidget(self.completeness_note)
         self.copy_completeness = self._button(
             body,
-            "Copy completeness as CSV",
+            words.LIBRARY_ALBUM_CSV(),
             "albumDetailsCompletenessCSV",
             "copy_completeness",
-            "Copy the chosen edition and missing tracks for this album.",
+            words.LIBRARY_ALBUM_CSV_TIP(),
         )
         layout.addWidget(self.copy_completeness)
         layout.addStretch(1)
@@ -1244,9 +1309,9 @@ class AlbumDetailsPanel(QFrame):
 
     def show_empty(self) -> None:
         self.cover.clear()
-        self.cover.setText("Select an album")
-        self.title.setText("No album selected")
-        self.subtitle.setText("Select an album to see its cover, its facts and why it is flagged.")
+        self.cover.setText(words.LIBRARY_ALBUM_SELECT())
+        self.title.setText(words.LIBRARY_ALBUM_NONE())
+        self.subtitle.setText(words.LIBRARY_ALBUM_SELECT_HINT())
         self._set_badge(None)
         self._set_rows(())
         self.why.setText("\u2014")
@@ -1259,23 +1324,34 @@ class AlbumDetailsPanel(QFrame):
         self.copy_completeness.hide()
 
     def set_completeness(self, report: AlbumCompleteness | None, *, loaded: bool) -> None:
-        lines = ["Reading cached release tracklists…"]
+        lines = [words.LIBRARY_ALBUM_READ_CACHE()]
         if loaded:
-            lines = ["Completeness unknown. A single chosen edition needs a cached tracklist."]
+            lines = [words.LIBRARY_ALBUM_UNKNOWN_COMPLETE()]
         if report is not None:
-            lines = [f"Completeness: {report.label} tracks"]
+            lines = [
+                words.LIBRARY_ALBUM_COMPLETE(
+                    coverage=words.LIBRARY_ALBUM_COMPLETE_COUNT(
+                        present=report.present, n=report.expected
+                    )
+                )
+            ]
             if report.missing_discs:
                 discs = ", ".join(str(disc) for disc in report.missing_discs)
-                lines.append(f"Missing discs: {discs}")
+                lines.append(words.LIBRARY_ALBUM_DISCS_MISSING(discs=discs))
             lines.extend(
-                f"Missing disc {track.disc}, track {track.position} · {track.title}"
+                words.LIBRARY_ALBUM_TRACK_MISSING(
+                    disc=str(track.disc), track=str(track.position), title=track.title
+                )
                 for track in report.missing
             )
             if report.extra:
-                lines.append(f"Extra tracks: {len(report.extra):,}")
-                lines.extend(f"Extra · {track.title or track.path}" for track in report.extra)
+                lines.append(words.LIBRARY_ALBUM_TRACKS_EXTRA(count=len(report.extra)))
+                lines.extend(
+                    words.LIBRARY_ALBUM_TRACK_EXTRA(title=track.title or track.path)
+                    for track in report.extra
+                )
             if report.folders > 1:
-                lines.append(f"Tracks are in {report.folders:,} folders.")
+                lines.append(words.LIBRARY_ALBUM_FOLDERS(folders=report.folders))
         self.completeness_note.setText("\n".join(lines))
         self.completeness_note.show()
         self.copy_completeness.setVisible(report is not None)
@@ -1286,12 +1362,10 @@ class AlbumDetailsPanel(QFrame):
         self._set_badge(facts.badge)
         self._set_rows(facts.rows)
         self.why.setText(facts.why)
-        self.why.setAccessibleName(f"Why it's flagged: {facts.why}")
+        self.why.setAccessibleName(words.LIBRARY_ALBUM_WHY(reason=facts.why))
         self.choose_cover_button.setEnabled(facts.choose_enabled)
         self.choose_cover_button.setToolTip(
-            facts.choose_reason
-            or "Open Write a cover for this album's files: search, an image file or address, a "
-            "stored cover or a stand-in. Nothing is written until you confirm."
+            facts.choose_reason or words.LIBRARY_CHOOSE_ALBUM_COVER_TIP()
         )
         for button in (self.research_button, self.show_tracks_button):
             button.setEnabled(True)
@@ -1301,9 +1375,9 @@ class AlbumDetailsPanel(QFrame):
         add_release = self.more_actions["add_to_musicbrainz"]
         add_release.setEnabled(facts.add_to_musicbrainz)
         add_release.setToolTip(
-            ADD_TO_MUSICBRAINZ_TIP
+            words.LIBRARY_MB_RELEASE_TIP()
             if facts.add_to_musicbrainz
-            else facts.add_to_musicbrainz_reason or ADD_TO_MUSICBRAINZ_TIP
+            else facts.add_to_musicbrainz_reason or words.LIBRARY_MB_RELEASE_TIP()
         )
         self.set_main_cover(facts.main_cover, facts.main_cover_tracks, facts.main_cover_reason)
 
@@ -1317,39 +1391,30 @@ class AlbumDetailsPanel(QFrame):
         if state is None:
             return
         if state == "choose":
-            button.setText("Choose the album's main cover…")
+            button.setText(words.LIBRARY_ALBUM_CHOOSE_MAIN())
             button.setProperty("kind", "write")
             button.setProperty("mainCoverAction", "main_cover_album")
             button.setEnabled(True)
-            button.setToolTip(
-                "Its most common pictures tie: the write confirmation shows them side by side "
-                "and writes the one you pick to the tracks that do not carry it."
-            )
+            button.setToolTip(words.LIBRARY_ALBUM_TIE())
         elif state == "better":
-            button.setText("Find a better cover…")
+            button.setText(words.LIBRARY_ALBUM_BETTER())
             button.setProperty("kind", "primary")
             button.setProperty("mainCoverAction", "choose_cover")
-            button.setToolTip(
-                "Its main cover is small: search for a larger one with Write a cover. Nothing is "
-                "written until you confirm."
-            )
+            button.setToolTip(words.LIBRARY_ALBUM_BETTER_TIP())
             button.setEnabled(True)
         else:
-            count = f"{tracks:,} track{'' if tracks == 1 else 's'}"
             button.setText(
-                f"Use the album's main cover on {count}…"
+                words.LIBRARY_ALBUM_USE_COVER(n=tracks)
                 if state == "offer"
-                else "Use the album's main cover…"
+                else words.LIBRARY_ALBUM_MAIN()
             )
             button.setProperty("kind", "write")
             button.setProperty("mainCoverAction", "main_cover_album")
             button.setEnabled(state == "offer" and tracks > 0)
             button.setToolTip(
-                "Reading which tracks carry another picture…"
+                words.LIBRARY_ALBUM_READ_OTHERS()
                 if state == "reading"
-                else reason
-                or "Write the album's main cover (the picture most of its tracks carry) to its "
-                "odd tracks, after you look at it in the write confirmation."
+                else reason or words.LIBRARY_ALBUM_MAIN_TIP()
             )
         button.setAccessibleName(button.text().rstrip("…"))
         style = button.style()
@@ -1359,7 +1424,9 @@ class AlbumDetailsPanel(QFrame):
     def set_cover(self, pixmap: QPixmap | None, *, empty: bool) -> None:
         if pixmap is None or pixmap.isNull():
             self.cover.clear()
-            self.cover.setText("No cover" if empty else "Reading the cover…")
+            self.cover.setText(
+                words.LIBRARY_BADGE_NO_COVER() if empty else words.LIBRARY_ALBUM_READ_COVER()
+            )
             return
         ratio = max(1.0, self.devicePixelRatioF())
         target = round(DETAILS_COVER * ratio)
@@ -1394,6 +1461,10 @@ class AlbumDetailsPanel(QFrame):
         if key is not None and key in ALL_STATES_BY_KEY:
             self.badge = StateBadge(key, self.grid_host.parentWidget())
             self.badge.setObjectName("albumDetailsBadge")
+            self.badge.setText(library_labels.badge_word(key))
+            self.badge.setAccessibleName(self.badge.text())
+            self.badge.setAccessibleDescription(library_labels.badge_meaning(key))
+            self.badge.setToolTip(self.badge.accessibleDescription())
             self.badge_row.insertWidget(0, self.badge)
 
     def _set_rows(self, rows: Sequence[tuple[str, str]]) -> None:
@@ -1412,7 +1483,7 @@ class AlbumDetailsPanel(QFrame):
             text.setWordWrap(True)
             text.setTextFormat(Qt.TextFormat.PlainText)
             text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            text.setAccessibleName(f"{label}: {value or 'none'}")
+            text.setAccessibleName(f"{label}: {value or words.LIBRARY_ALBUM_NO_VALUE()}")
             self.grid.addWidget(name, row, 0)
             self.grid.addWidget(text, row, 1)
 
@@ -1439,7 +1510,7 @@ class AlbumsView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("libraryAlbumsView")
-        self.setAccessibleName("Albums")
+        self.setAccessibleName(words.LIBRARY_ALBUMS())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
@@ -1456,7 +1527,7 @@ class AlbumsView(QWidget):
         self.count_line = QLabel(self)
         self.count_line.setObjectName("albumsCountLine")
         self.count_line.setWordWrap(True)
-        self.count_line.setAccessibleName("Album count")
+        self.count_line.setAccessibleName(words.LIBRARY_ALBUM_COUNT())
         count_row.addWidget(self.count_line, 1)
         self.reading_label = QLabel(self)
         self.reading_label.setObjectName("albumsReadingLabel")
@@ -1500,7 +1571,7 @@ class AlbumsView(QWidget):
         tracks_layout.addWidget(self.album_tracks_title)
         self.album_track_list = QListWidget()
         self.album_track_list.setObjectName("albumTrackList")
-        self.album_track_list.setAccessibleName("Tracks in the selected album")
+        self.album_track_list.setAccessibleName(words.LIBRARY_ALBUM_TRACKS_NAME())
         self.album_track_list.setMaximumHeight(128)
         self.album_track_list.setUniformItemSizes(True)
         tracks_layout.addWidget(self.album_track_list)
@@ -1520,28 +1591,28 @@ class AlbumsView(QWidget):
     def _build_filter_row(self) -> QWidget:
         row = QWidget(self)
         row.setObjectName("albumsFilterRow")
-        layout = QHBoxLayout(row)
+        layout = QVBoxLayout(row) if viewing_draft() else QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         self.search_box = QLineEdit(row)
         self.search_box.setObjectName("albumsSearchBox")
-        self.search_box.setAccessibleName("Filter albums")
-        self.search_box.setPlaceholderText("Filter by album or album artist")
+        self.search_box.setAccessibleName(words.LIBRARY_ALBUM_FILTER())
+        self.search_box.setPlaceholderText(words.LIBRARY_ALBUM_FILTER_BY())
         self.search_box.setClearButtonEnabled(True)
         self.search_box.setMinimumWidth(180)
         self.search_box.textChanged.connect(self.text_changed)
-        layout.addWidget(self.search_box, 1)
+        layout.addWidget(self.search_box, 0 if viewing_draft() else 1)
         chips = QWidget(row)
         chips.setObjectName("albumsCoverFilter")
-        chips.setAccessibleName("Cover filter")
-        chips_layout = QHBoxLayout(chips)
+        chips.setAccessibleName(words.LIBRARY_ALBUM_FILTER_COVER())
+        chips_layout = WrappingRowLayout(chips) if viewing_draft() else QHBoxLayout(chips)
         chips_layout.setContentsMargins(0, 0, 0, 0)
         chips_layout.setSpacing(6)
         self.chip_group = QButtonGroup(chips)
         self.chip_group.setExclusive(True)
         self.chips: dict[str, QPushButton] = {}
         for key in CHIP_FILTERS:
-            chip = QPushButton(VIEW_FILTER_LABELS[key], chips)
+            chip = QPushButton(album_filter_label(key), chips)
             chip.setObjectName(f"albumsChip_{key}")
             chip.setProperty("reviewChip", True)
             chip.setProperty("actionIcon", NO_ACTION_ICON)
@@ -1553,18 +1624,18 @@ class AlbumsView(QWidget):
             self.chips[key] = chip
         self.more_filters_button = QToolButton(chips)
         self.more_filters_button.setObjectName("albumsMoreFiltersButton")
-        self.more_filters_button.setText("More filters")
+        self.more_filters_button.setText(words.LIBRARY_ALBUM_MORE_FILTERS())
         self.more_filters_button.setProperty("reviewChip", True)
         self.more_filters_button.setProperty("actionIcon", NO_ACTION_ICON)
         self.more_filters_button.setCheckable(True)
-        self.more_filters_button.setAccessibleName("More filters")
+        self.more_filters_button.setAccessibleName(words.LIBRARY_ALBUM_MORE_FILTERS())
         self.more_filters_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.more_filters_menu = QMenu(self.more_filters_button)
         self.more_filters_menu.setObjectName("albumsMoreFiltersMenu")
         self.more_filters_menu.setToolTipsVisible(True)
         self.more_filters_actions: dict[str, QAction] = {}
         for key in MORE_FILTERS:
-            action = self.more_filters_menu.addAction(VIEW_FILTER_LABELS[key])
+            action = self.more_filters_menu.addAction(album_filter_label(key))
             action.setObjectName(f"albumsFilterAction_{key}")
             action.setCheckable(True)
             action.triggered.connect(
@@ -1572,12 +1643,9 @@ class AlbumsView(QWidget):
             )
             self.more_filters_actions[key] = action
         self.more_filters_menu.addSeparator()
-        self.read_facts_action = self.more_filters_menu.addAction("Read cover facts…")
+        self.read_facts_action = self.more_filters_menu.addAction(words.LIBRARY_ALBUM_READ())
         self.read_facts_action.setObjectName("albumsReadFactsAction")
-        self.read_facts_action.setToolTip(
-            "Read each track's embedded cover once, in the background: its size and picture. "
-            "Small cover and Mixed covers need them. Nothing is written."
-        )
+        self.read_facts_action.setToolTip(words.LIBRARY_ALBUM_READ_TIP())
         self.read_facts_action.triggered.connect(lambda: self.facts_offer.emit("read"))
         self.more_filters_button.setMenu(self.more_filters_menu)
         chips_layout.addWidget(self.more_filters_button)
@@ -1588,9 +1656,8 @@ class AlbumsView(QWidget):
         self.album_tracks.setVisible(entry is not None)
         if entry is None:
             return
-        self.album_tracks_title.setText(
-            f"{entry.title or 'Untitled album'} · {plural(entry.tracks, 'track')}"
-        )
+        title = entry.title or words.LIBRARY_UNTITLED_ALBUM()
+        self.album_tracks_title.setText(f"{title} · {words.LIBRARY_ALBUM_TRACKS(n=entry.tracks)}")
         self.album_track_list.clear()
         self.album_track_list.addItems(lines)
 
@@ -1609,20 +1676,23 @@ class AlbumsView(QWidget):
     def _build_options_row(self) -> QWidget:
         row = QWidget(self)
         row.setObjectName("albumsOptionsRow")
-        layout = QHBoxLayout(row)
+        layout = WrappingRowLayout(row) if viewing_draft() else QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         self.sort_combo = QComboBox(row)
-        # Bounded widths: the row holds at Large text in a 1280 px window.
-        self.sort_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        # The English row has bounded widths. Draft captions can use a second line.
+        policy = (
+            QComboBox.SizeAdjustPolicy.AdjustToContents
+            if viewing_draft()
+            else QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
+        self.sort_combo.setSizeAdjustPolicy(policy)
         self.sort_combo.setMinimumContentsLength(14)
         self.sort_combo.setObjectName("albumsSortCombo")
-        self.sort_combo.setAccessibleName("Sort albums by")
-        self.sort_combo.setToolTip("The order of the albums; the whole library is sorted.")
+        self.sort_combo.setAccessibleName(words.LIBRARY_ALBUM_SORT())
+        self.sort_combo.setToolTip(words.LIBRARY_ALBUM_SORT_ALL())
         for key in SORTS:
-            self.sort_combo.addItem(f"Sort: {SORT_LABELS[key]}", key)
+            self.sort_combo.addItem(words.LIBRARY_ALBUM_SORT_MENU(column=_SORTS[key]()), key)
         self.sort_combo.currentIndexChanged.connect(lambda _index: self._emit_sort())
         layout.addWidget(self.sort_combo)
         # A compact arrow: the order's word is its accessible name and tooltip.
@@ -1631,22 +1701,17 @@ class AlbumsView(QWidget):
         self.direction_button.setProperty("actionIcon", NO_ACTION_ICON)
         self.direction_button.setCheckable(True)
         self.direction_button.setMinimumWidth(32)
-        self.direction_button.setToolTip("Ascending; click for descending.")
+        self.direction_button.setToolTip(words.LIBRARY_ALBUM_ASC())
         self.direction_button.toggled.connect(self._direction_toggled)
         layout.addWidget(self.direction_button)
         self.one_track_combo = QComboBox(row)
-        self.one_track_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
+        self.one_track_combo.setSizeAdjustPolicy(policy)
         self.one_track_combo.setMinimumContentsLength(19)
         self.one_track_combo.setObjectName("albumsOneTrackCombo")
-        self.one_track_combo.setAccessibleName("One-track albums")
-        self.one_track_combo.setToolTip(
-            "Albums of one track: show them with the song's title, hide them, or gather them in "
-            "one Singles tile."
-        )
+        self.one_track_combo.setAccessibleName(words.LIBRARY_ALBUM_SINGLES())
+        self.one_track_combo.setToolTip(words.LIBRARY_ALBUM_SINGLES_TIP())
         for choice, label in ONE_TRACK_LABELS:
-            self.one_track_combo.addItem(label, choice)
+            self.one_track_combo.addItem(label(), choice)
         self.one_track_combo.currentIndexChanged.connect(
             lambda _index: self.one_track_changed.emit(str(self.one_track_combo.currentData()))
         )
@@ -1654,14 +1719,18 @@ class AlbumsView(QWidget):
         layout.addStretch(1)
         layout_switch = QWidget(row)
         layout_switch.setObjectName("albumsLayoutSwitch")
-        layout_switch.setAccessibleName("Grid or list")
+        layout_switch.setAccessibleName(words.LIBRARY_ALBUM_GRID_LIST())
         switch_layout = QHBoxLayout(layout_switch)
         switch_layout.setContentsMargins(0, 0, 0, 0)
         switch_layout.setSpacing(0)
-        self.grid_button = self._segment(layout_switch, "Grid", "albumsGridButton", "first")
-        self.list_button = self._segment(layout_switch, "List", "albumsListButton", "last")
-        self.grid_button.setToolTip("Show the albums as a grid of covers.")
-        self.list_button.setToolTip("Show the albums as a sortable list.")
+        self.grid_button = self._segment(
+            layout_switch, words.LIBRARY_ALBUM_GRID(), "albumsGridButton", "first"
+        )
+        self.list_button = self._segment(
+            layout_switch, words.LIBRARY_ALBUM_LIST(), "albumsListButton", "last"
+        )
+        self.grid_button.setToolTip(words.LIBRARY_ALBUM_GRID_TIP())
+        self.list_button.setToolTip(words.LIBRARY_ALBUM_LIST_TIP())
         self._layout_group = QButtonGroup(layout_switch)
         self._layout_group.setExclusive(True)
         for button, layout_key in ((self.grid_button, "grid"), (self.list_button, "list")):
@@ -1671,68 +1740,62 @@ class AlbumsView(QWidget):
                 lambda _checked=False, value=layout_key: self.layout_changed.emit(value)
             )
         layout.addWidget(layout_switch)
-        self.tile_size_label = QLabel("Size", row)
+        self.tile_size_label = QLabel(words.LIBRARY_ALBUM_SIZE(), row)
         self.tile_size_label.setObjectName("albumsTileSizeLabel")
         layout.addWidget(self.tile_size_label)
         self.tile_slider = QSlider(Qt.Orientation.Horizontal, row)
         self.tile_slider.setObjectName("albumsTileSizeSlider")
-        self.tile_slider.setAccessibleName("Tile size")
+        self.tile_slider.setAccessibleName(words.LIBRARY_ALBUM_TILE_SIZE())
         self.tile_slider.setRange(0, len(TILE_SIZE_ORDER) - 1)
         self.tile_slider.setPageStep(1)
         self.tile_slider.setSingleStep(1)
         self.tile_slider.setTickPosition(QSlider.TickPosition.TicksBelow)
         self.tile_slider.setTickInterval(1)
         self.tile_slider.setFixedWidth(96)
-        self.tile_slider.setToolTip("The size of the covers in the grid: Small, Medium or Large.")
+        self.tile_slider.setToolTip(words.LIBRARY_ALBUM_SIZES_TIP())
         self.tile_slider.valueChanged.connect(
             lambda value: self.tile_size_changed.emit(TILE_SIZE_ORDER[int(value)])
         )
         layout.addWidget(self.tile_slider)
-        self.details_toggle = QPushButton("Details", row)
+        self.details_toggle = QPushButton(words.LIBRARY_ALBUM_INFO(), row)
         self.details_toggle.setObjectName("albumsDetailsToggle")
         self.details_toggle.setProperty("actionIcon", NO_ACTION_ICON)
         self.details_toggle.setCheckable(True)
-        self.details_toggle.setAccessibleName("Show the album details")
-        self.details_toggle.setToolTip(
-            "Show the selected album's cover, its facts, why it is flagged and its actions."
-        )
+        self.details_toggle.setAccessibleName(words.LIBRARY_ALBUM_SHOW())
+        self.details_toggle.setToolTip(words.LIBRARY_ALBUM_SHOW_TIP())
         self.details_toggle.toggled.connect(self._details_toggled)
         return row
 
     def _build_facts_banner(self) -> QFrame:
         banner = QFrame(self)
         banner.setObjectName("albumsFactsBanner")
-        banner.setAccessibleName("Cover facts not read yet")
+        banner.setAccessibleName(words.LIBRARY_ALBUM_UNREAD())
         layout = QHBoxLayout(banner)
         layout.setContentsMargins(12, 8, 8, 8)
         layout.setSpacing(10)
-        words = QVBoxLayout()
-        words.setSpacing(2)
-        title = QLabel("Small cover and Mixed covers need one read of every track's cover", banner)
+        explanation = QVBoxLayout()
+        explanation.setSpacing(2)
+        title = QLabel(words.LIBRARY_ALBUM_NEED_FACTS(), banner)
         title.setObjectName("albumsFactsBannerTitle")
         title.setWordWrap(True)
-        words.addWidget(title)
+        explanation.addWidget(title)
         body = QLabel(
-            "BeatNeat reads each track's embedded cover once, in the background, and remembers "
-            "its size and picture. It reads only; nothing is written. A track is read again only "
-            "when its file changes.",
+            words.LIBRARY_ALBUM_FACTS_INFO(),
             banner,
         )
         body.setObjectName("albumsFactsBannerBody")
         body.setWordWrap(True)
-        words.addWidget(body)
-        layout.addLayout(words, 1)
-        self.facts_read_button = QPushButton("Read cover facts…", banner)
+        explanation.addWidget(body)
+        layout.addLayout(explanation, 1)
+        self.facts_read_button = QPushButton(words.LIBRARY_ALBUM_READ(), banner)
         self.facts_read_button.setObjectName("albumsReadFactsButton")
-        self.facts_read_button.setToolTip("Open the cover facts read: start, pause or cancel it.")
+        self.facts_read_button.setToolTip(words.LIBRARY_ALBUM_READ_ACTION())
         self.facts_read_button.clicked.connect(lambda: self.facts_offer.emit("read"))
         layout.addWidget(self.facts_read_button)
-        self.facts_dismiss_button = QPushButton("Not now", banner)
+        self.facts_dismiss_button = QPushButton(words.LIBRARY_ALBUM_LATER(), banner)
         self.facts_dismiss_button.setObjectName("albumsFactsDismissButton")
         self.facts_dismiss_button.setProperty("kind", "quiet")
-        self.facts_dismiss_button.setToolTip(
-            "Hide this offer; More filters > Read cover facts… starts it later."
-        )
+        self.facts_dismiss_button.setToolTip(words.LIBRARY_ALBUM_LATER_TIP())
         self.facts_dismiss_button.clicked.connect(lambda: self.facts_offer.emit("dismiss"))
         layout.addWidget(self.facts_dismiss_button)
         self.facts_read_button.setProperty("actionIcon", "artwork")
@@ -1746,13 +1809,13 @@ class AlbumsView(QWidget):
         chip.setObjectName("albumsSinglesChip")
         layout = QHBoxLayout(chip)
         layout.setContentsMargins(12, 4, 6, 4)
-        self.singles_label = QLabel("In Singles: the one-track albums", chip)
+        self.singles_label = QLabel(words.LIBRARY_ALBUM_IN_SINGLES(), chip)
         self.singles_label.setObjectName("albumsSinglesLabel")
         layout.addWidget(self.singles_label, 1)
-        back = QPushButton("Back to albums", chip)
+        back = QPushButton(words.LIBRARY_ALBUM_BACK(), chip)
         back.setObjectName("albumsSinglesBackButton")
         back.setProperty("kind", "quiet")
-        back.setToolTip("Show every album again, with the one-track albums in one Singles tile.")
+        back.setToolTip(words.LIBRARY_ALBUM_BACK_TIP())
         back.clicked.connect(self.singles_left)
         layout.addWidget(back)
         back.setProperty("actionIcon", "back")
@@ -1763,12 +1826,12 @@ class AlbumsView(QWidget):
     def _build_selection_bar(self) -> QFrame:
         bar = QFrame(self)
         bar.setObjectName("albumsSelectionBar")
-        bar.setAccessibleName("Actions for the selected albums")
+        bar.setAccessibleName(words.LIBRARY_ALBUM_ACTIONS_SELECTED())
         bar.setProperty("hasSelection", False)
         row = QHBoxLayout(bar)
         row.setContentsMargins(12, 6, 8, 6)
         row.setSpacing(8)
-        self.selection_count_label = QLabel("No albums selected", bar)
+        self.selection_count_label = QLabel(words.LIBRARY_ALBUM_UNSELECTED(), bar)
         self.selection_count_label.setObjectName("albumsSelectionCount")
         row.addWidget(self.selection_count_label)
 
@@ -1784,50 +1847,51 @@ class AlbumsView(QWidget):
             return created
 
         self.research_button = button(
-            "Research album",
+            words.LIBRARY_RESEARCH(),
             "albumsResearchButton",
             "research",
-            "Research the selected albums' tracks; the ranked album and cover evidence waits in "
-            "Review. Nothing is written.",
+            words.LIBRARY_ALBUMS_RESEARCH_TIP(),
         )
         self.research_button.setProperty("kind", "primary")
         # 0.8.17: the Mixed covers fix for the selected albums (one confirmation).
         self.main_cover_button = button(
-            "Use the album's main cover…",
+            words.LIBRARY_ALBUM_MAIN(),
             "albumsMainCoverButton",
             "main_cover",
-            "Write each selected Mixed covers album's main cover to its odd tracks, after you "
-            "look at every cover and track in one write confirmation.",
+            words.LIBRARY_ALBUMS_MAIN_TIP(),
         )
         self.main_cover_button.setProperty("kind", "write")
         self.choose_cover_button = button(
-            "Choose a cover…",
+            words.LIBRARY_CHOOSE_ALBUM_COVER(),
             "albumsChooseCoverButton",
             "choose_cover",
-            "Open Write a cover for the selected albums and review each album's front cover.",
+            words.LIBRARY_ALBUMS_CHOOSE_TIP(),
         )
         self.choose_cover_button.setProperty("kind", "write")
         self.identify_button = button(
-            "Identify", "albumsIdentifyButton", "identify", "Identify the selected albums' tracks."
+            words.LIBRARY_IDENTIFY(),
+            "albumsIdentifyButton",
+            "identify",
+            words.LIBRARY_ALBUMS_IDENTIFY_TIP(),
         )
         self.show_tracks_button = button(
-            "Show tracks",
+            words.LIBRARY_ALBUM_SHOW_TRACKS(),
             "albumsShowTracksButton",
             "show_tracks",
-            "List the selected albums' tracks in Tracks.",
+            words.LIBRARY_ALBUMS_SHOW_TIP(),
         )
         self.show_in_review_button = button(
-            "Show in Review",
+            words.LIBRARY_SHOW_REVIEW(),
             "albumsShowInReviewButton",
             "show_in_review",
-            "Open Review with the selected albums' proposals.",
+            words.LIBRARY_ALBUMS_REVIEW_TIP(),
         )
         self.selection_actions = SelectionActionBar(
             object_name="albumsSelectionActions",
-            accessible_name="Actions for the selected albums",
+            accessible_name=words.LIBRARY_ALBUM_ACTIONS_SELECTED(),
             parent=bar,
         )
-        self.selection_actions.more_button.setToolTip("Every other action for the selected albums.")
+        self.selection_actions.more_button.setToolTip(words.LIBRARY_ALBUMS_OTHER_TIP())
         for widget in (
             self.main_cover_button,
             self.research_button,
@@ -1838,44 +1902,46 @@ class AlbumsView(QWidget):
         ):
             self.selection_actions.addWidget(widget)
         self.deep_research_button = button(
-            "Deep research",
+            words.LIBRARY_ALBUM_DEEP(),
             "albumsDeepResearchButton",
             "deep_research",
-            "Deep research of the selected albums' tracks (at most 256). Nothing is written.",
+            words.LIBRARY_ALBUM_DEEP_TIP(),
         )
         self.stand_in_button = button(
-            "Find a stand-in image…",
+            words.LIBRARY_FIND_STANDIN(),
             "albumsStandInButton",
             "stand_in",
-            "Open Write a cover on its stand-in search, for one album.",
+            words.LIBRARY_ALBUM_STANDIN_TIP(),
         )
         self.folder_posters_button = button(
-            "Folder artwork",
+            words.LIBRARY_FOLDER_ART(),
             "albumsFolderPostersButton",
             "folder_posters",
-            "Audit the folder images Plex shows as the album's poster.",
+            words.LIBRARY_ALBUMS_FOLDER_TIP(),
         )
         self.sync_plex_button = button(
-            "Sync with Plex",
+            words.LIBRARY_ALBUM_PLEX(),
             "albumsSyncPlexButton",
             "sync_plex",
-            "Compare and sync the selected albums' tracks with Plex.",
+            words.LIBRARY_ALBUMS_PLEX_TIP(),
         )
         self.play_button = button(
-            "Play the first track",
+            words.LIBRARY_ALBUM_PLAY(),
             "albumsPlayButton",
             "play",
-            "Play the album's first track in the built-in player.",
+            words.LIBRARY_ALBUM_PLAY_TIP(),
         )
-        self.selection_actions.add_group("Research", (self.deep_research_button,))
         self.selection_actions.add_group(
-            "Covers", (self.stand_in_button, self.folder_posters_button)
+            words.LIBRARY_ALBUM_RESEARCH_GROUP(), (self.deep_research_button,)
+        )
+        self.selection_actions.add_group(
+            words.LIBRARY_ALBUM_COVERS_GROUP(), (self.stand_in_button, self.folder_posters_button)
         )
         self.selection_actions.add_group("Plex", (self.sync_plex_button,))
-        self.selection_actions.add_group("Listen", (self.play_button,))
+        self.selection_actions.add_group(words.LIBRARY_ALBUM_LISTEN_GROUP(), (self.play_button,))
         row.addWidget(self.selection_actions, 1)
         self.recycle_button = button(
-            "Remove files…",
+            words.LIBRARY_ALBUM_REMOVE(),
             "albumsRecycleButton",
             "recycle",
             albums_removal_tooltip("managed_recovery"),
@@ -1883,7 +1949,10 @@ class AlbumsView(QWidget):
         self.recycle_button.setProperty("kind", "remove")
         row.addWidget(self.recycle_button)
         self.clear_selection_button = button(
-            "Clear", "albumsSelectionClear", "clear_selection", "Clear the album selection."
+            words.LIBRARY_CLEAR(),
+            "albumsSelectionClear",
+            "clear_selection",
+            words.LIBRARY_ALBUM_CLEAR_TIP(),
         )
         self.clear_selection_button.setProperty("kind", "quiet")
         row.addWidget(self.clear_selection_button)
@@ -1909,7 +1978,7 @@ class AlbumsView(QWidget):
         layout.setContentsMargins(24, 40, 24, 24)
         layout.setSpacing(8)
         layout.addStretch(1)
-        self.empty_title = QLabel("No albums yet", frame)
+        self.empty_title = QLabel(words.LIBRARY_ALBUM_EMPTY(), frame)
         self.empty_title.setObjectName("albumsEmptyTitle")
         self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.empty_title)
@@ -1920,7 +1989,7 @@ class AlbumsView(QWidget):
         layout.addWidget(self.empty_body)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        self.empty_button = QPushButton("Scan now", frame)
+        self.empty_button = QPushButton(words.LIBRARY_ALBUM_SCAN(), frame)
         self.empty_button.setObjectName("albumsEmptyButton")
         self.empty_button.clicked.connect(self._empty_action)
         buttons.addWidget(self.empty_button)
@@ -1944,16 +2013,13 @@ class AlbumsView(QWidget):
             size = "medium"
         self._tile_size = size
         self.grid.tile_delegate.cover_side = self.cover_side(size)
-        self.tile_slider.setToolTip(
-            f"Tile size: {TILE_SIZE_LABELS[size]}. The size of the covers in the grid: Small, "
-            "Medium or Large."
-        )
+        self.tile_slider.setToolTip(words.LIBRARY_ALBUM_TILE_CURRENT(size=TILE_SIZE_LABELS[size]()))
         position = TILE_SIZE_ORDER.index(size)
         if self.tile_slider.value() != position:
             self.tile_slider.blockSignals(True)
             self.tile_slider.setValue(position)
             self.tile_slider.blockSignals(False)
-        self.tile_slider.setAccessibleDescription(TILE_SIZE_LABELS[size])
+        self.tile_slider.setAccessibleDescription(TILE_SIZE_LABELS[size]())
         # Uniform items: the grid measures one item again and lays every tile out anew.
         self.grid.fit_grid()
         self.grid.doItemsLayout()
@@ -1982,9 +2048,7 @@ class AlbumsView(QWidget):
         self.direction_button.blockSignals(False)
         self._show_direction(descending)
         self.direction_button.setAccessibleName(
-            "Sorted descending; switch to ascending"
-            if descending
-            else "Sorted ascending; switch to descending"
+            words.LIBRARY_ALBUM_SORT_DESC() if descending else words.LIBRARY_ALBUM_SORT_ASC()
         )
         column = SORT_COLUMNS.get(sort)
         header = self.table.horizontalHeader()
@@ -2037,58 +2101,55 @@ class AlbumsView(QWidget):
         for key, chip in self.chips.items():
             count = counts.get(key)
             text = (
-                VIEW_FILTER_LABELS[key] if count is None else f"{VIEW_FILTER_LABELS[key]} {count:,}"
+                album_filter_label(key)
+                if count is None
+                else f"{album_filter_label(key)} {display_number(count)}"
             )
             chip.setText(text)
             chip.setAccessibleName(
-                f"Show {VIEW_FILTER_LABELS[key].lower()}"
-                + ("" if count is None else f": {plural(count, 'album')}")
+                words.LIBRARY_ALBUM_FOR_FILTER(name=album_filter_label(key, lower=True))
+                if count is None
+                else words.LIBRARY_ALBUM_FILTER_COUNT(
+                    name=album_filter_label(key, lower=True), n=count
+                )
             )
         for key, action in self.more_filters_actions.items():
-            label = VIEW_FILTER_LABELS[key]
+            label = album_filter_label(key)
             count = counts.get(key)
             if key in FACT_FILTERS and not self._facts_available:
                 action.setEnabled(False)
-                action.setText(f"{label} · not read yet")
-                action.setToolTip(
-                    f"{label} needs the cover facts: each track's picture size and fingerprint, "
-                    "read once in the background. Choose Read cover facts… below (or Tools > "
-                    "Tags and names) to read them; nothing is written."
-                )
+                action.setText(words.LIBRARY_ALBUM_FILTER_UNREAD(name=label))
+                action.setToolTip(words.LIBRARY_ALBUM_FILTER_UNREAD_TIP(name=label))
             elif key in {"check_cover", "not_identified"} and not self._facts_loaded:
                 action.setEnabled(True)
-                action.setText(f"{label} · reading…")
+                action.setText(words.LIBRARY_ALBUM_FILTER_READING(name=label))
                 action.setToolTip(
-                    f"{self._filter_tooltip(key)} Being read now; the count follows in a moment."
+                    words.LIBRARY_ALBUM_FILTER_READING_TIP(hint=self._filter_tooltip(key))
                 )
             else:
                 action.setEnabled(True)
-                action.setText(label if count is None else f"{label} {count:,}")
+                action.setText(label if count is None else f"{label} {display_number(count)}")
                 action.setToolTip(self._filter_tooltip(key))
         self.read_facts_action.setVisible(not self._facts_available)
         if self._filter in self.more_filters_actions:
             count = counts.get(self._filter)
-            label = VIEW_FILTER_LABELS[self._filter]
-            self.more_filters_button.setText(label if count is None else f"{label} {count:,}")
+            label = album_filter_label(self._filter)
+            self.more_filters_button.setText(
+                label if count is None else f"{label} {display_number(count)}"
+            )
             self.more_filters_button.setChecked(True)
         else:
-            self.more_filters_button.setText("More filters")
+            self.more_filters_button.setText(words.LIBRARY_ALBUM_MORE_FILTERS())
             self.more_filters_button.setChecked(False)
 
     @staticmethod
     def _filter_tooltip(key: str) -> str:
         return {
-            "check_cover": (
-                "A stand-in cover written when no original was found, or a cover chosen in "
-                "Review still waiting to be written."
-            ),
-            "small_cover": (
-                "The album's cover is under the size set in Settings > Covers and art > "
-                "Albums view."
-            ),
-            "mixed_covers": "The album's tracks embed more than one picture.",
-            "not_identified": "A track of the album is not identified yet.",
-            INCOMPLETE_FILTER: "The cached tracklist for the chosen edition has missing tracks.",
+            "check_cover": (words.LIBRARY_ALBUM_CHECK_TIP()),
+            "small_cover": (words.LIBRARY_ALBUM_SMALL_TIP()),
+            "mixed_covers": words.LIBRARY_ALBUM_MIXED_TIP(),
+            "not_identified": words.LIBRARY_ALBUM_UNIDENTIFIED_TIP(),
+            INCOMPLETE_FILTER: words.LIBRARY_ALBUM_INCOMPLETE_TIP(),
         }.get(key, "")
 
     def set_count_line(self, text: str) -> None:
@@ -2148,19 +2209,24 @@ class AlbumsView(QWidget):
 
     def set_selection_summary(self, albums: int, tracks: int) -> None:
         self.selection_count_label.setText(
-            "No albums selected"
+            words.LIBRARY_ALBUM_UNSELECTED()
             if albums == 0
-            else f"{plural(albums, 'album')} selected · {plural(tracks, 'track')}"
+            else f"{words.LIBRARY_ALBUM_SELECTED_COUNT(n=albums)} · "
+            f"{words.LIBRARY_ALBUM_TRACKS(n=tracks)}"
         )
         self.selection_bar.setProperty("hasSelection", albums > 0)
         style = self.selection_bar.style()
         if style is not None:
             style.unpolish(self.selection_bar)
             style.polish(self.selection_bar)
-        self.research_button.setText("Research albums" if albums > 1 else "Research album")
+        self.research_button.setText(
+            words.LIBRARY_ALBUMS_RESEARCH() if albums > 1 else words.LIBRARY_RESEARCH()
+        )
         self.research_button.setAccessibleName(self.research_button.text())
         self.recycle_button.setText(
-            "Remove files…" if albums == 0 else f"Remove {plural(tracks, 'file')}…"
+            words.LIBRARY_ALBUM_REMOVE()
+            if albums == 0
+            else words.LIBRARY_ALBUM_REMOVE_FILES(n=tracks)
         )
         self.recycle_button.setAccessibleName(self.recycle_button.text().rstrip("…"))
 
@@ -2207,12 +2273,10 @@ class AlbumsView(QWidget):
     def _show_direction(self, descending: bool) -> None:
         self.direction_button.setText(ARROW_DOWN if descending else ARROW_UP)
         self.direction_button.setToolTip(
-            "Descending; click for ascending." if descending else "Ascending; click for descending."
+            words.LIBRARY_ALBUM_DESC() if descending else words.LIBRARY_ALBUM_ASC()
         )
         self.direction_button.setAccessibleName(
-            "Sorted descending; switch to ascending"
-            if descending
-            else "Sorted ascending; switch to descending"
+            words.LIBRARY_ALBUM_SORT_DESC() if descending else words.LIBRARY_ALBUM_SORT_ASC()
         )
 
     @property
@@ -2230,7 +2294,7 @@ class AlbumsView(QWidget):
     def _apply_details(self, shown: bool) -> None:
         self.details.setVisible(shown)
         self.details_toggle.setAccessibleName(
-            "Hide the album details" if shown else "Show the album details"
+            words.LIBRARY_ALBUM_HIDE() if shown else words.LIBRARY_ALBUM_SHOW()
         )
         if shown:
             width = max(self.content_splitter.width(), DETAILS_WIDTH + 480)

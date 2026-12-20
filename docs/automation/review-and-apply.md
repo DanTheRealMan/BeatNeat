@@ -11,6 +11,45 @@ number in each manifest's `managed_values.classical_tags`. The values come from 
 MusicBrainz relationships for the approved recording. Execute refuses a confirmation whose exact
 values have changed. The same setting and manifest behavior apply to MCP, HTTP and CLI.
 
+A changed song needs a local [recording check](../user-guide/review-and-apply.md#what-apply-writes)
+before Apply. Full Auto also checks the song before combining a cover and tags. A conflict
+with another program keeps the `source_changed` refusal and asks you to close the program
+and preview again. A missing fingerprint tool also returns `source_changed` with
+setup instructions. After an outside edit, adding a cover or renaming the file
+updates the Library and leaves a check on the approval or waiting proposal. Withdrawing an approval,
+approving in bulk, replaying a standing decision and renewing authority during
+Apply all leave the check pending.
+
+Read `recording_check_pending` on a `review.queue.page` row, a `review.queue.list` item,
+the result of `library.inventory.get` or a track's proposal in `review.album.inspect`.
+True means the Library already knows the song needs a check. False cannot rule out a
+later edit. Reading the field never opens the file or grants approval.
+
+`review.apply.preview`, `review.apply.bulk_preview` and `review.album.apply.preview`
+work on a read-only server. A preview checks the recording when necessary and uses
+the current file details to plan. BeatNeat may save a match when it already holds the
+writing role. A terminal or other reader leaves the check for Apply to repeat.
+A difference or an uncertain result still blocks that song.
+
+**A person must have listened to the current file** before settling this check with
+`review.approve`, `review.approve_values` or an individual `review.decisions.record`
+of kind `candidate` or `values`. The result then includes `recording_accepted: true`
+and a `message` explaining that the approval accepts the file as it is now.
+The message says when the sound differs, even for a first approval.
+For a standing decision these fields also appear in `materialized.approval`.
+Ordinary approvals omit these fields. CLI, HTTP and MCP share this behavior.
+
+Full Auto emits `recording_check_started` and `recording_check_progress` with
+`completed` and `total`. Pause and Stop take effect between songs. A missing
+fpcalc leaves a `write_refused` item for each affected song with
+`write_refusal.cause` set to `fpcalc_missing`. Only the first needs attention
+across runs and planned batches until the tool returns or the affected set changes.
+For other recording holds, `requires_attention` is true on the first report for
+that song and false on repeats. Full Auto remembers a measured difference. An
+inconclusive comparison is retried once per run when the earlier fingerprint
+is available. A match lets the song continue. A repair or trim after an outside
+edit requires fresh approval, including when a cover already updated the Library.
+
 ## Approve a selection
 
 Use `review.approvals.batch.preview` with up to 256 ordered `selections`. Each contains a
@@ -61,6 +100,11 @@ Enable `review_album_mode` in Settings. Call `review.album.inspect` with a curre
 It returns the folder's album members in disc and track order, the eligible proposals, and
 the reasons a track needs individual Review. Give its `review_id` and the same path to
 `review.album.approve` to record the agreeing decisions together.
+
+After an outside tag edit, a matching recording lets the album preview use the current
+tags without altering the reviewed size or modification time. A second preview can
+use the same `review_id`. Confirmed Apply measures again before updating the Library.
+A change to the reviewed album, proposal or confirmed source still requires a new preview.
 
 Use the returned approved `review_id` with `review.album.apply.preview` to inspect the exact tag,
 path and companion plan and its backup-space requirement. Confirm the album separately with
@@ -741,6 +785,12 @@ fields; a cleared date removes the original-date frames of *Compilation frames o
 whatever `backup_strategy` says, so `review.undo` restores them. `review.apply.preview` and the
 receipts add `cleared`.
 
+Renewing an approval carries its explicit removals. A new Keep or a selected date for the
+same field replaces that removal. Check `managed_values.cleared` on each confirmation
+manifest for the current instructions. Bulk `backup_retained` describes the batch policy.
+Even when it is false, each file with a removal keeps its original and any subsequent saved
+cover backup. For a mixed batch, use `review.undo` with the individual member operation ID.
+
 ## Artist credits, approvals and manifests
 
 **Settings.** `settings.get`/`settings.update` expose `confirm_artwork_replacement`,
@@ -900,6 +950,23 @@ marks approved image creations with `copy: true`. The source images stay with th
 after an image collision or another companion refusal. Undo reports the copied paths sent to
 recovery in `recovered_companion_copy_paths`.
 Changes to a confirmed companion or an occupied companion destination require a fresh preview.
+
+**An album's other files.** With `move_folder_rest` on, scans, logs and playlists follow the album's
+last song, and the empty old folder goes.
+
+- `moving_along` lists each folder with `folder`, `target`, `count`, `bytes`, all `names` and a `message`;
+  a `count` of 0 means that only the empty folder goes.
+- `staying_files` names what stays, with a `reason`. `can_go` marks a folder that doesn't look like one
+  album's own.
+- The result's `moved_along` says how many files `moved` and which `stayed`.
+
+`library.rename.preview` and `.execute` take `move_folder_rest` for one Rename. Give both the same value:
+
+- omitted: as the setting says. The files of a doubtful folder stay.
+- `true`: the files of doubtful folders go too. The preview names each such folder in its `message` and
+  marks it with `doubtful`. Show that list to the person: only this preview's `confirmation_id` moves them.
+- `"own"`: only from folders that are clearly one album's own, also when the setting is off.
+- `false`: all these files stay.
 
 **Omitted provider facts.** Approval and manifest construction preserve current Album, Date, and
 Genre values whenever a provider proposal omits those optional facts. A missing provider field is

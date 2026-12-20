@@ -1,7 +1,6 @@
 # BeatNeat
 
 <!-- release-notice:begin -->
-**Beta** · Try BeatNeat on a copy of a few songs first and include the [report for help](SUPPORT.md) if you encounter a problem.
 <!-- release-notice:end -->
 
 <picture>
@@ -13,8 +12,8 @@
 
 BeatNeat listens to every song in your music library, works out where each recording was first
 released, and fixes the tags, covers, file names and duplicates. You see the evidence before
-anything changes, and every change is backed up, verified and undoable. Use the desktop app, or
-just ask your AI agent.
+anything changes. Every file is backed up and verified first, and with the default backups you can
+undo what BeatNeat wrote. Use the desktop app, or just ask your AI agent.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
@@ -65,8 +64,9 @@ up to work with AI.
 - 🔍 **It shows its work.** Current and proposed values side by side, with their sources and
   separate recording and release confidence. Keep any value, approve a song as it is, or let the
   opt-in **Full Auto** write only what the evidence proves.
-- 🛡️ **It never loses a song.** Every change is a journaled transaction with a verified backup
-  and Undo, even after a restart. Tag values BeatNeat doesn't manage stay exactly as they were.
+- 🛡️ **It protects your songs.** Every change to a file is a journaled transaction with a verified
+  backup. By default the originals are kept, so you can undo it, even after a restart. Tag values
+  BeatNeat doesn't manage stay exactly as they were.
   Removed files go to a recovery folder or the Recycle Bin, never straight to deletion.
 - 👯 **It handles duplicates properly.** Copies are matched by their audio and ranked by measured
   quality. Albums stay whole, and playlists, ratings and play counts move to the copy you keep.
@@ -85,7 +85,7 @@ up to work with AI.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-how-it-works-midnight.png">
-  <img src="docs/images/readme-how-it-works-daylight.png" alt="From a messy folder to a verified library in seven steps: Scan reads tags and never changes a file; Listen takes a Chromaprint fingerprint; Identify names the recording with AcoustID and MusicBrainz; Research finds the album it first came out on; Review is where you compare and approve; Apply backs up, writes, verifies and journals; Undo reverses any change, even after a restart." width="900">
+  <img src="docs/images/readme-how-it-works-daylight.png" alt="From a messy folder to a verified library in seven steps: Scan reads tags and never changes a file; Listen takes a Chromaprint fingerprint; Identify names the recording with AcoustID and MusicBrainz; Research finds the album it first came out on; Review is where you compare and approve; Apply backs up, writes, verifies and journals; Undo reverses a change, even after a restart." width="900">
 </picture>
 
 <a id="run-it-from-your-ai-agent"></a>
@@ -191,7 +191,7 @@ changes a file: it shows you where to look.
   several marks and choose **Show N tracks**: Library lists exactly those songs, with the filters
   you set.
 - **Then act on the selection.** Make a Plex playlist from it, rename the files, write covers, level
-  the loudness or measure tempo and key, each with a preview and Undo.
+  the loudness or measure tempo and key. You see a preview before a file changes.
 - **The same figures for your agent:** `analytics.metrics`, `analytics.tracks` and the
   `analytics.genres.*` operations, so you can ask *"How has my library's mix of genres changed
   since the 90s?"*
@@ -281,7 +281,8 @@ Every mark comes from the tool's own documentation, checked on 16 December 2026.
 4. **Review** the proposals beside the current values, the evidence and the confidence. Approving
    records a decision; it writes nothing.
 5. **Write** the approved changes, or let the opt-in Full Auto write what the evidence proves,
-   through a verified, backed-up and journaled transaction that can be undone.
+   through a verified, backed-up and journaled transaction. Undo is in Activity while the backup is
+   kept, which is the default.
 6. **Update a connected media server** (optional) so it sees your changes.
 
 Every decision rule is explained, with diagrams and the setting that governs it, in
@@ -311,7 +312,7 @@ and in the app's full guide (**Help**, `F1`, then **Open the full guide**).
 <summary>More about the library and audio health</summary>
 
 - **Formats.** The library audits, fingerprints and researches supported formats. Verified tag and
-  cover writes preserve the audio payload and retain a backup for Undo. Hybrid WavPack tags and
+  cover writes preserve the audio payload. Hybrid WavPack tags and
   covers can be written at the current path, with any correction file left beside the audio.
   Musepack SV7 writes require a verified audio boundary. A rescan skips unchanged files and resets
   changed files for the later pipeline steps. Scan lists WAV, SHN and other unsupported audio, and flags empty
@@ -366,8 +367,9 @@ and in the app's full guide (**Help**, `F1`, then **Open the full guide**).
   lossless files, the MD5 of its decoded audio, so you can check a backup copy later.
 - **Playback.** **Play** and **Stop** in Library and Duplicates play the selected track in a
   built-in player (Qt Multimedia; APE is decoded by ffmpeg to a temporary file), one track at a
-  time. `library.play` does the same for automation (a library path or a Plex rating key; the
-  built-in player with an optional 1-600 s preview, or the Windows registered player), and
+  time. [`library.play`](docs/automation/playback-and-track-links.md#libraryplay) accepts a
+  BeatNeat track ID, a library path or a Plex rating key. The ID still works after Rename.
+  Use the built-in player with an optional 1-600 s preview or the Windows registered player.
   `plex.track.links` returns links that open tracks in Plex Web, never with the token.
 - **Analytics.** Eleven tabs of charts with a filter row (folders, genres, years): files by
   format, bit and sample rates, the lossless share, song lengths, tracks and albums by decade and
@@ -558,10 +560,10 @@ and the [settings in detail](docs/business-logic.md#settings-in-detail).
 <details>
 <summary>More about safe writes, backups and Undo</summary>
 
-- **Backup strategies** in **Settings > Backups and recovery**: **Full file backup** (the default,
-  keeps Undo copies) or **Database history only** (the verified temporary copy is released after the
-  write commits; hashes, before and after metadata and the Activity journal are kept, but there is
-  no file Undo).
+- Choose a **Backup strategy** in **Settings > Backups and recovery**. **Full file backup**
+  (the default) keeps the originals for Undo. **Database history only** normally releases the
+  verified backup after the write and library update. The hashes, before and after metadata and
+  Activity journal remain. Some changes, such as clearing a field, always keep the backup.
 - **Recovery limits.** The recovery folder's limits (3,000 files and 5 GiB by default) and a
   low-disk warning are checked before every write, and backups are never pruned automatically:
   **Free recovery space…** previews and removes the backups of older changes a page at a time, by
@@ -676,7 +678,7 @@ See [Data safety](docs/data-safety.md).
 
 ### 🏷️ Naming
 
-- Standardized renaming from approved tags with six presets, including **`Artist - Title`** and
+- Standardized renaming from approved tags with nine ready-made patterns, including **`Artist - Title`** and
   the default `Album Artist/Album/Disc-Track - Title`, plus a closed-field custom template.
 - Every file keeps its own extension, and a rename that changes only letter case is applied too.
 - Featured-artist policy: primary artist only (the default) or a standardized `feat.`, `featuring`
@@ -687,8 +689,11 @@ See [Data safety](docs/data-safety.md).
 
 - **Presets.** `Album Artist/Album/Disc-Track - Title` (the default), `Artist/Album/Disc-Track -
   Title` and `Album Artist/Album/Title` reorganize from the library root; `Artist - Title`,
-  `Title - Artist` and `Disc-Track - Artist - Title` rename in place. A custom template accepts only
-  the closed fields `album_artist`, `album`, `artist`, `disc_track` and `title`.
+  `Title - Artist` and `Disc-Track - Artist - Title` rename in place. Three more add the album's
+  year. Your own pattern can also hold the genre, the first letter of the artist, the track and the
+  disc.
+- **One album, one folder.** All songs of an album get the same year, and an album that has a folder
+  keeps it until you rename all its songs.
 - **Long values.** A value too long for a Windows path never blocks a write: the file or folder
   name is shortened at a word break, and the tag keeps the full text.
 - **Taken names.** When another file already holds the standardized name, the track keeps its
@@ -748,7 +753,7 @@ or play history on either server.
   **Library > Plex Artists** repairs artist items Plex's online agent renamed or filled with another
   act's songs, and merges duplicate items. An artist matched to another act of the same name is
   found from its files' MusicBrainz ids and fixed, and a joint credit whose ids name one member is
-  offered an undoable id rewrite.
+  offered a preview of the id rewrite.
 - **Playlists.** Plex makes a new item whenever a file's path changes, and drops the old item's
   playlist entries at its next scan. Before a rename, a conversion or a duplicate removal, BeatNeat records the file's static playlist entries and puts each one back on the new item
   (`plex.playlists.carry.*`); `plex.playlists.snapshot` saves every playlist to a report, and
@@ -941,8 +946,8 @@ assistant for each goal and gives command-line recipes.
 > [!IMPORTANT]
 > Scanning, inspection, auditing, fingerprinting, research, Review decisions, duplicate analysis
 > and Activity never change a media file. A file changes only through a reviewed or Full Auto
-> transaction with a verified backup, a durable journal and Undo, and nothing is ever deleted
-> permanently.
+> transaction with a verified backup and a durable journal. Removed songs go to the recovery
+> folder or the Recycle Bin.
 
 > [!NOTE]
 > Online lookups are opt-in and rate-limited. AcoustID receives a fingerprint, a duration and
@@ -1040,8 +1045,8 @@ uv run pytest -q -p no:cacheprovider tests/unit/test_cli.py
 # Everything except the slow scale proofs (tests/performance)
 uv run pytest -q -p no:cacheprovider -m "not performance"
 # Parallel unit and integration feedback, then the exhaustive sharded matrix
-uv run python scripts/run_test_matrix.py --tier fast
-uv run python scripts/run_test_matrix.py --tier full --jobs 8
+uv run --extra plugins python scripts/run_test_matrix.py --tier fast
+uv run --extra plugins python scripts/run_test_matrix.py --tier full --jobs 2
 # The full suite with branch coverage and the coverage gate
 uv run pytest -q -p no:cacheprovider --cov=beatneat --cov-branch --cov-report=json:coverage.json
 uv run python scripts/verify_coverage.py coverage.json
@@ -1053,7 +1058,7 @@ uv run mypy --strict src
 
 The coverage gate requires at least 85.0 % statements, 67.0 % branches and 81.5 % combined. Tests
 use synthetic media and offline provider doubles, so no credentials or network access are needed.
-CI runs the suite in eight shards, followed by Ruff, mypy, dependency and Bandit security scans,
+CI runs the suite in eleven shards, followed by Ruff, mypy, dependency and Bandit security scans,
 and release-artifact verification. See
 [Testing, CI and release](docs/testing-ci-release.md)
 and the [developer guide](docs/developer-guide.md).

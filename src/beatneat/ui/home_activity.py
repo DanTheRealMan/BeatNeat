@@ -24,7 +24,7 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Final
 
-from PySide6.QtCore import QDate, QEvent, QLocale, QPoint, QRect, QRectF, QSize, Qt, QTime, Signal
+from PySide6.QtCore import QDate, QEvent, QLocale, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPaintEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -50,11 +50,14 @@ from beatneat.application.activity_feed import (
     ActivityTrack,
     FieldChange,
 )
+from beatneat.messages import display_time, viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.design_system import GlyphLabel
 from beatneat.ui.documentation_rendering import FlowLayout, theme_tokens
 from beatneat.ui.home_glyphs import HomeGlyph, paint_home_glyph
+from beatneat.ui.widget_paint import widget_painter
 
 # The filter chips, in order: (key, label).
 HOME_CHIPS: Final[tuple[tuple[str, str], ...]] = (
@@ -218,10 +221,7 @@ def _local(moment: datetime) -> datetime:
 def short_time(moment: datetime) -> str:
     """The local short time: '2:12 PM' (the Windows format)."""
 
-    local = _local(moment)
-    return QLocale.system().toString(
-        QTime(local.hour, local.minute, local.second), QLocale.FormatType.ShortFormat
-    )
+    return display_time(moment)
 
 
 def time_span(first: datetime, last: datetime) -> str:
@@ -230,8 +230,10 @@ def time_span(first: datetime, last: datetime) -> str:
     if last - first < timedelta(minutes=1):
         return short_time(last)
     if _local(first).date() != _local(last).date():
-        return f"{day_label(first, last).capitalize()} {short_time(first)} to {short_time(last)}"
-    return f"{short_time(first)} to {short_time(last)}"
+        return msg.HOME_SPAN(
+            start=f"{day_label(first, last).capitalize()} {short_time(first)}", end=short_time(last)
+        )
+    return msg.HOME_SPAN(start=short_time(first), end=short_time(last))
 
 
 def day_label(moment: datetime, now: datetime | None = None) -> str:
@@ -240,10 +242,43 @@ def day_label(moment: datetime, now: datetime | None = None) -> str:
     local = _local(moment).date()
     today = _local(now or datetime.now(UTC)).date()
     if local == today:
-        return "Today"
+        return msg.HOME_TODAY().capitalize()
     if local == today - timedelta(days=1):
-        return "Yesterday"
+        return msg.HOME_YESTERDAY().capitalize()
+    if viewing_draft():
+        return msg.HOME_DATE(date=local)
     return QLocale.system().toString(QDate(local.year, local.month, local.day), "ddd d MMM")
+
+
+_CHIP_LABELS = {
+    "all": msg.HOME_ALL,
+    "writes": msg.HOME_WRITES,
+    "removals": msg.HOME_REMOVALS,
+    "undone": msg.HOME_UNDO_FILTER,
+}
+_SOURCES = {
+    "review": msg.HOME_BY_YOU,
+    "full_auto": msg.HOME_BY_AUTO,
+    "audio_leveling": msg.HOME_BY_LEVEL,
+    "format_conversion": msg.HOME_BY_CONVERSION,
+}
+
+
+def _change_title(entry: ActivityEntry) -> str:
+    """Render standard journal changes from their categories. Keep tool-specific titles intact."""
+    change = entry.change
+    if not viewing_draft() or change is None or entry.source in TOOL_SOURCES:
+        return entry.title
+    names = {
+        "tags": (msg.HOME_WROTE, msg.HOME_RESTORED),
+        "batch": (msg.HOME_WROTE, msg.HOME_RESTORED),
+        "artwork": (msg.HOME_EMBEDDED, msg.HOME_RESTORED_COVER),
+        "filename": (msg.HOME_RENAMED, msg.HOME_RESTORED_NAME),
+        "duplicate_removal": (msg.HOME_RECYCLED_DUPLICATE, msg.HOME_RESTORED_DUPLICATE),
+        "folder_art": (msg.HOME_MOVED_ART, msg.HOME_MOVED_ART),
+        "library_removal": (msg.HOME_RECYCLED, msg.HOME_RECYCLED),
+    }
+    return names[change.category][int(change.is_undo)](n=change.count)
 
 
 def row_detail(entry: ActivityEntry) -> str:
@@ -258,28 +293,32 @@ def row_detail(entry: ActivityEntry) -> str:
             part.rstrip(".") for part in entry.detail.split(" · ") if part and part not in dropped
         ]
         head, rest = ([], words) if entry.source == "full_auto" else (words[:1], words[1:])
-        return " · ".join([*head, when, *([source] if source else []), *rest])
+        return " · ".join([*head, when, *([_SOURCES[entry.source]()] if source else []), *rest])
     parts: list[str] = []
     if change.category == "batch":
-        parts.append("Batch undone" if change.is_undo else "One reviewed batch")
+        parts.append(
+            msg.HOME_BATCH_UNDO().capitalize() if change.is_undo else msg.HOME_BATCH().capitalize()
+        )
     elif change.name:
         parts.append(change.name)
     parts.append(when)
     if change.category in {"tags", "batch"}:
         tool = TOOL_SOURCES.get(entry.source)
-        parts.append(f"by {tool}" if tool else _BY.get(entry.source, "by you"))
+        parts.append(
+            msg.HOME_BY(tool=tool) if tool else _SOURCES.get(entry.source, msg.HOME_BY_YOU)()
+        )
     if change.is_undo:
-        parts.append("restored from verified backups")
+        parts.append(msg.HOME_FROM_VERIFIED())
     elif change.category in {"tags", "batch"} and change.moved:
-        parts.append(f"{change.moved:,} moved")
+        parts.append(msg.HOME_MOVED(n=change.moved))
     elif change.category == "filename":
-        parts.append("names only; tags unchanged")
+        parts.append(msg.HOME_NAMES_ONLY())
     elif change.category == "duplicate_removal":
-        parts.append("removed to recoverable storage")
+        parts.append(msg.HOME_RECOVERABLE())
     elif change.category in {"library_removal", "folder_art"}:
-        parts.append("to managed recovery")
+        parts.append(msg.HOME_MANAGED())
     if entry.outcome == "undone":
-        parts.append("undone later")
+        parts.append(msg.HOME_LATER_UNDONE())
     return " · ".join(parts)
 
 
@@ -287,13 +326,13 @@ def state_word(entry: ActivityEntry) -> str:
     """The badge after the title: Undone, Failed, Stopped or Interrupted; none for the rest."""
 
     if entry.outcome == "undone":
-        return "Undone"
+        return msg.HOME_UNDO_FILTER()
     if entry.outcome == "interrupted":
-        return "Interrupted"
+        return msg.HOME_INTERRUPTED()
     if entry.outcome == "stopped":
-        return "Stopped"
+        return msg.HOME_JOB_STOPPED()
     if entry.outcome == "failed" or entry.kind == "stopped":
-        return "Failed"
+        return msg.HOME_FAILED()
     return ""
 
 
@@ -382,18 +421,17 @@ class _Disclosure(QAbstractButton):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         del event
-        painter = QPainter(self)
-        tokens = theme_tokens(self)
-        if self.hasFocus():
-            painter.setPen(QColor(tokens["focus"]))
-            painter.drawRoundedRect(QRectF(0.5, 2.5, 15, 19), 4, 4)
-        paint_home_glyph(
-            painter,
-            "chevron_down" if self.isChecked() else "chevron_right",
-            QRectF(1, 5, 14, 14),
-            QColor(tokens["text2"]),
-        )
-        painter.end()
+        with widget_painter(self) as painter:
+            tokens = theme_tokens(self)
+            if self.hasFocus():
+                painter.setPen(QColor(tokens["focus"]))
+                painter.drawRoundedRect(QRectF(0.5, 2.5, 15, 19), 4, 4)
+            paint_home_glyph(
+                painter,
+                "chevron_down" if self.isChecked() else "chevron_right",
+                QRectF(1, 5, 14, 14),
+                QColor(tokens["text2"]),
+            )
 
 
 class HomeActivityChips(QWidget):
@@ -404,12 +442,13 @@ class HomeActivityChips(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("homeActivityChips")
-        self.setAccessibleName("Show recent activity by kind")
+        self.setAccessibleName(msg.HOME_ACTIVITY_KIND())
         layout = FlowLayout(self, spacing=6)
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self.buttons: dict[str, QPushButton] = {}
-        for key, label in HOME_CHIPS:
+        for key, _ in HOME_CHIPS:
+            label = _CHIP_LABELS[key]()
             button = QPushButton(label)
             button.setObjectName(f"homeActivityChip_{key}")
             button.setProperty("homeChip", True)
@@ -435,17 +474,18 @@ class HomeActivityChips(QWidget):
         if counts == self._counts:
             return
         self._counts = dict(counts)
-        for key, label in HOME_CHIPS:
+        for key, _ in HOME_CHIPS:
+            label = _CHIP_LABELS[key]()
             count = counts.get(key, 0)
             button = self.buttons[key]
-            button.setText(f"{label}  {count:,}")
-            button.setAccessibleName(f"Show {label.lower()}: {count:,}")
+            button.setText(f"{label}  {msg.HOME_NUMBER(value=count)}")
+            button.setAccessibleName(msg.HOME_SHOW_KIND(label=label.lower(), count=count))
             empty = key != "all" and count == 0 and not button.isChecked()
             if button.property("empty") != empty:
                 button.setProperty("empty", empty)
                 _repolish(button)
             button.setToolTip(
-                "Nothing of this kind among the latest changes." if empty else f"{label}: {count:,}"
+                msg.HOME_EMPTY_KIND() if empty else f"{label}: {msg.HOME_NUMBER(value=count)}"
             )
 
 
@@ -487,8 +527,8 @@ class HomeActivityRow(QFrame):
         self._grid.setVerticalSpacing(0)
         if self._expandable:
             disclosure = _Disclosure(self)
-            disclosure.setAccessibleName(f"Show the changes of: {entry.title}")
-            disclosure.setToolTip("Show this run's changes")
+            disclosure.setAccessibleName(msg.HOME_SHOW_CHANGES(title=_change_title(entry)))
+            disclosure.setToolTip(msg.HOME_SHOW_RUN())
             disclosure.toggled.connect(self.set_expanded)
             self.disclosure: QWidget = disclosure
         else:
@@ -507,15 +547,18 @@ class HomeActivityRow(QFrame):
         words_layout.setSpacing(0)
         # The sentence, its count, its state and Verified on one line, wrapping when narrow.
         title_line = _TitleFlow(spacing=8)
-        self.title = _label(entry.title, "homeChangeTitle")
+        self.title = _label(_change_title(entry), "homeChangeTitle")
         self.title.setMinimumHeight(24)
         title_line.addWidget(self.title)
-        self.count = _label(f"{entry.count:,}", "homeActivityCount")
+        self.count = _label(msg.HOME_NUMBER(value=entry.count), "homeActivityCount")
         self.count.setVisible(entry.count > 1)
         title_line.addWidget(self.count)
         word = state_word(entry)
         # Undone, Failed, Stopped, Interrupted: a small badge with its icon.
-        badge_tone = "fail" if word in {"Failed", "Interrupted"} else "neutral"
+        failed = entry.outcome in {"failed", "interrupted"} or (
+            entry.kind == "stopped" and entry.outcome not in {"undone", "stopped"}
+        )
+        badge_tone = "fail" if failed else "neutral"
         self.state_badge = QFrame(self)
         self.state_badge.setObjectName("homeChangeStateBadge")
         self.state_badge.setProperty("tone", badge_tone)
@@ -524,7 +567,7 @@ class HomeActivityRow(QFrame):
         badge.setSpacing(4)
         badge.addWidget(
             HomeGlyph(
-                "undo" if word == "Undone" else "warning",
+                "undo" if entry.outcome == "undone" else "warning",
                 name="homeChangeStateMark",
                 side=12,
                 share=1.0,
@@ -536,10 +579,10 @@ class HomeActivityRow(QFrame):
         badge.addWidget(self.state)
         self.state_badge.setVisible(bool(word))
         title_line.addWidget(self.state_badge)
-        self.verified = GlyphLabel("✓", "Verified", self, gap=4)
+        self.verified = GlyphLabel("✓", msg.HOME_VERIFIED(), self, gap=4)
         self.verified.setObjectName("homeActivityVerified")
         self.verified.setVisible(verified(entry))
-        self.verified.setToolTip("Every file's backup and result were verified before it counted.")
+        self.verified.setToolTip(msg.HOME_VERIFIED_TIP())
         title_line.addWidget(self.verified)
         words_layout.addLayout(title_line)
         self.detail = _label(row_detail(entry), "homeChangeDetail", wrap=True)
@@ -555,21 +598,21 @@ class HomeActivityRow(QFrame):
         self.undo_button: QPushButton | None = None
         self.retry_button: QPushButton | None = None
         if entry.journal == "file_waiting" and len(entry.operation_ids) == 1:
-            retry = QPushButton("Try again now", self.action_box)
+            retry = QPushButton(msg.HOME_TRY_NOW(), self.action_box)
             retry.setObjectName("homeRetryFileRecoveryButton")
-            retry.setAccessibleName("Try file recovery again now")
-            retry.setToolTip("Check the reconnected drive and settle the interrupted file change.")
+            retry.setAccessibleName(msg.HOME_RETRY_NOW())
+            retry.setToolTip(msg.HOME_RETRY_NOW_TIP())
             retry.setMinimumHeight(24)
             retry.clicked.connect(lambda: self.retry_requested.emit(entry.operation_ids[0]))
             actions.addWidget(retry)
             self.retry_button = retry
         self._actions_layout = actions
-        view = QPushButton("View", self.action_box)
+        view = QPushButton(msg.HOME_VIEW(), self.action_box)
         view.setObjectName("homeChangeViewButton")
         view.setProperty("kind", "quiet")
         view.setProperty("actionIcon", NO_ACTION_ICON)
-        view.setAccessibleName(f"View in Activity: {entry.title}")
-        view.setToolTip("Open Activity at this change: its tracks and its journal.")
+        view.setAccessibleName(msg.HOME_VIEW_NAME(title=_change_title(entry)))
+        view.setToolTip(msg.HOME_VIEW_CHANGE())
         view.clicked.connect(lambda: self._on_view(self.entry))
         actions.addWidget(view)
         self.view_button = view
@@ -586,7 +629,7 @@ class HomeActivityRow(QFrame):
         self._grid.addWidget(self.kids, 1, 2, 1, 2)
         self._detail: ActivityDetail | None = None
         self.apply_undo(can_undo, undo_enabled, undo_reason)
-        self.setAccessibleName(f"{entry.title}. {self.detail.text()}")
+        self.setAccessibleName(f"{_change_title(entry)}. {self.detail.text()}")
 
     # The action -------------------------------------------------------------------------------
 
@@ -605,19 +648,21 @@ class HomeActivityRow(QFrame):
             return
         button = self.undo_button
         if button is None:
-            label = "Undo…" if entry.count <= 1 else f"Undo all {entry.count:,}…"
+            label = msg.HOME_UNDO() if entry.count <= 1 else msg.HOME_UNDO_ALL(count=entry.count)
             if entry.source == "album_cover_group":
-                label = "Undo 1 picture…" if entry.count == 1 else f"Undo {entry.count:,} pictures…"
+                label = msg.HOME_UNDO_PICTURE(n=entry.count)
             button = QPushButton(label, self.action_box)
             button.setObjectName("homeUndoButton")
             # Undo writes files: amber, and Activity's one confirmation follows.
             button.setProperty("kind", "write")
             button.setProperty("writeAction", True)
             button.setProperty("actionIcon", NO_ACTION_ICON)
-            button.setAccessibleName(f"Undo: {entry.title}")
+            button.setAccessibleName(msg.HOME_UNDO_NAME(title=_change_title(entry)))
             if settling:
-                button.setText("Settle this…")
-                button.setAccessibleName(f"Settle this · {entry.title}")
+                button.setText(msg.HOME_SETTLE())
+                button.setAccessibleName(
+                    f"{msg.HOME_SETTLE().rstrip('…')} · {_change_title(entry)}"
+                )
             button.clicked.connect(lambda: self._on_undo(self.entry))
             self._actions_layout.insertWidget(0, button)
             self.undo_button = button
@@ -625,16 +670,15 @@ class HomeActivityRow(QFrame):
         button.setToolTip(
             reason
             if not enabled and reason
-            else "Compare the folder now with the earlier file and choose what to keep."
+            else msg.HOME_SETTLE_TIP()
             if settling
-            else "Restore the folder as it was before this choice. A confirmation follows."
+            else msg.HOME_RESTORE_FOLDER()
             if entry.undo_operation == SETTLEMENT_UNDO
-            else "Review the matching album pictures before moving them to recovery."
+            else msg.HOME_REVIEW_PICTURES()
             if entry.source == "album_cover_group"
-            else f"{entry.tracks[0].detail} A confirmation follows."
+            else f"{entry.tracks[0].detail} {msg.HOME_CONFIRMATION()}"
             if entry.source == "album_cover_file" and entry.tracks
-            else "Restore the exact files and paths from their verified backups. "
-            "A confirmation follows."
+            else msg.HOME_RESTORE_FILES()
         )
 
     # Opening ------------------------------------------------------------------------------------
@@ -657,7 +701,9 @@ class HomeActivityRow(QFrame):
         self.kids.setVisible(expanded)
         if isinstance(disclosure, _Disclosure):
             disclosure.setAccessibleName(
-                f"{'Hide' if expanded else 'Show'} the changes of: {self.entry.title}"
+                (msg.HOME_HIDE_CHANGES if expanded else msg.HOME_SHOW_CHANGES)(
+                    title=_change_title(self.entry)
+                )
             )
         self.setProperty("open", expanded)
         _repolish(self)
@@ -686,7 +732,7 @@ class HomeActivityRow(QFrame):
         if detail is not None:
             tracks = detail.tracks
         elif needs_detail(self.entry):
-            reading = _label("Reading the changes…", "homeActivityKidDetail")
+            reading = _label(msg.HOME_READING_CHANGES(), "homeActivityKidDetail")
             layout.addWidget(reading)
             reading.show()
             return
@@ -715,16 +761,16 @@ class HomeActivityRow(QFrame):
         )
         if more > 0 or not tracks or per_file_undo:
             if not tracks:
-                text = "See the changes in Activity"
+                text = msg.HOME_CHANGES_IN_ACTIVITY()
             elif more > 0:
-                text = f"+ {more:,} more · all {total:,} in Activity"
+                text = msg.HOME_MORE_CHANGES(n=more, total=total)
             else:
-                text = "Undo single files in Activity"
+                text = msg.HOME_UNDO_FILES()
             link = QPushButton(text, self.kids)
             link.setObjectName("homeActivityMoreButton")
             link.setProperty("kind", "quiet")
             link.setProperty("actionIcon", NO_ACTION_ICON)
-            link.setAccessibleName(f"Open all {total:,} changes in Activity")
+            link.setAccessibleName(msg.HOME_ALL_CHANGES(total=total))
             link.clicked.connect(lambda: self._on_view(self.entry))
             layout.addWidget(link, 0, Qt.AlignmentFlag.AlignLeft)
             link.show()
@@ -775,12 +821,11 @@ class HomeActivityRow(QFrame):
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
         # The stripe: what kind of change this was, at the row's left edge.
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(theme_tokens(self)[STRIPE_TOKENS.get(self.tone, "line")]))
-        painter.drawRoundedRect(QRectF(0, 6, 4, max(4, self.height() - 12)), 2, 2)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(theme_tokens(self)[STRIPE_TOKENS.get(self.tone, "line")]))
+            painter.drawRoundedRect(QRectF(0, 6, 4, max(4, self.height() - 12)), 2, 2)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -812,12 +857,10 @@ class HomeInterruptedRow(QFrame):
         self.detail = _label("", "homeActivityInterruptedDetail", wrap=True)
         words.addWidget(self.detail)
         layout.addLayout(words, 1)
-        button = QPushButton("Check in Activity")
+        button = QPushButton(msg.HOME_CHECK_ACTIVITY())
         button.setObjectName("homeActivityInterruptedButton")
         button.setProperty("actionIcon", NO_ACTION_ICON)
-        button.setToolTip(
-            "Open Activity, where the interrupted changes offer the existing recovery choices."
-        )
+        button.setToolTip(msg.HOME_CHECK_ACTIVITY_TIP())
         button.clicked.connect(self.open_requested)
         layout.addWidget(button, 0, Qt.AlignmentFlag.AlignTop)
         self.button = button

@@ -153,12 +153,11 @@ DETAILS: dict[str, SettingDetails] = {
                 "image URL is refused (an image file still works), and Full Auto is refused "
                 '("Full Auto Process requires Online Lookup in Settings > Identification and '
                 'research > Online sources."). Local work still runs: Scan, fingerprinting, '
-                "the integrity audit, Review of stored results, tag writes and Undo. Plex "
-                "sync (your own server, Settings > Plex and media servers) and the update "
-                "check are not provider lookups and do not read it: the update check contacts "
-                "only GitHub's API (with the optional GitHub token, GitHub token), sends no "
-                "library data and follows its own setting, Update checks (Update checks, "
-                "daily by default; Only when I check stops the scheduled checks)."
+                "the integrity audit, Review of stored results, tag writes and Undo. Configured "
+                "servers and update checks have their own controls. The BeatNeat version check "
+                "contacts only GitHub's API. SQLite has a separate check. Neither sends library "
+                "data. The default schedule is daily. Only when I check stops both scheduled "
+                "checks."
             ),
         ),
         default=(

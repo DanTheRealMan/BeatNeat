@@ -648,7 +648,7 @@ def run(
                 (mutation_module, "_apply_case_only_rename", "case_rename"),
                 (mutation_module, "_assert_no_reparse_components", "reparse_check"),
                 (FileProjectionService, "project", "projection"),
-                (isolated_module, "release_committed_backup", "release_backup"),
+                (isolated_module, "release_after_write", "release_backup"),
             ):
                 meter.wrap_phase(owner, attribute, name)
             meter.wrap_forgetting(mutation_module.MetadataMutationExecutor, "apply")

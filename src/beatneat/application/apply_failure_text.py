@@ -377,12 +377,19 @@ def bulk_stopped_message(
     return " ".join(lines)
 
 
+def changed_song_names(names: Sequence[str]) -> str:
+    """Name the first changed song and count the rest in a bounded refusal."""
+    first = PureWindowsPath(names[0]).name
+    return f"{first} and {len(names) - 1:,} more" if len(names) > 1 else first
+
+
 def stale_confirmation_message(
     changed: Sequence[str],
     replanned: Sequence[str] = (),
     unreadable: Sequence[str] = (),
     *,
     what: str = "Bulk Apply",
+    advice: str = "Preview again.",
 ) -> str:
     """Why a confirmed Bulk Apply (or ``what``: one file's Apply) was refused before it wrote
     anything (0.8.65), by file name: the files that changed since the preview, those whose
@@ -402,7 +409,7 @@ def stale_confirmation_message(
     if unreadable:
         parts.append(f"{_up_to_three(unreadable)} can't be read now.")
     said = " ".join(parts) or (f"the confirmation does not match what this {what} would write now.")
-    return f"Nothing was written: {said} Preview again."
+    return f"Nothing was written: {said} {advice}"
 
 
 def _up_to_three(names: Sequence[str]) -> str:
@@ -568,6 +575,7 @@ __all__ = [
     "VERIFICATION",
     "bulk_failure_message",
     "bulk_stopped_message",
+    "changed_song_names",
     "failure_kind",
     "failure_reason",
     "failure_title",

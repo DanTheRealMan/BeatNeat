@@ -11,7 +11,14 @@ from __future__ import annotations
 from typing import Any, Final
 
 from PySide6.QtCore import QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPaintEvent, QResizeEvent
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetricsF,
+    QPainter,
+    QPaintEvent,
+    QResizeEvent,
+)
 from PySide6.QtWidgets import (
     QBoxLayout,
     QCompleter,
@@ -28,12 +35,15 @@ from beatneat.application.genre_history.mood_map import (
     MoodMapFigure,
     MoodMapSelection,
 )
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.documentation_rendering import FlowLayout
 from beatneat.ui.genres_mood_map import (
     SHADES,
     MoodTempoChart,
     box_facts,
     box_mix,
+    box_words,
     centre_words,
     family_picks,
     mood_shares,
@@ -44,6 +54,7 @@ from beatneat.ui.genres_mood_map import (
 from beatneat.ui.genres_rows import RowFacts, RowList
 from beatneat.ui.genres_time_charts import Pick
 from beatneat.ui.genres_time_style import tokens_of
+from beatneat.ui.widget_paint import widget_painter
 
 # The card's width beside the map, the least room the map keeps beside it, and the families the
 # card lists before it adds up the rest.
@@ -52,14 +63,6 @@ _MAP: Final = 460
 _FAMILIES: Final = 5
 # A filled card's height below the map, in lines of text.
 _CARD_LINES: Final = 14
-_HINT: Final = (
-    "Drag a box on the map to see its tracks, families and moods. With the keyboard, the arrow "
-    "keys move, and Space starts and finishes a box."
-)
-_MOOD_NOTE: Final = (
-    "A song gets a mood word when its energy and its brightness are both clear. The map places "
-    "every song by those readings, with or without a word."
-)
 
 
 class DensityKey(QWidget):
@@ -68,7 +71,9 @@ class DensityKey(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("genresMoodKey")
-        self.setAccessibleName("Key: the stronger the shade, the more tracks")
+        self.setAccessibleName(msg.GMOOD_DENSITY())
+        if viewing_draft():
+            self.setToolTip(self.accessibleName())
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
     def _font(self) -> QFont:
@@ -78,29 +83,45 @@ class DensityKey(QWidget):
 
     def sizeHint(self) -> QSize:
         metrics = QFontMetricsF(self._font())
-        words = metrics.horizontalAdvance("Fewer") + metrics.horizontalAdvance("More tracks")
+        words = metrics.horizontalAdvance(msg.GMOOD_FEWER()) + metrics.horizontalAdvance(
+            msg.GMOOD_MORE()
+        )
         return QSize(round(words + len(SHADES) * 17 + 14), round(max(24.0, metrics.height() + 4)))
+
+    def _labels(self, metrics: QFontMetricsF) -> tuple[str, str]:
+        fewer, more = msg.GMOOD_FEWER(), msg.GMOOD_MORE()
+        if viewing_draft():
+            room = max(0.0, self.width() - len(SHADES) * 17 - 14)
+            first, last = (
+                metrics.horizontalAdvance(fewer),
+                metrics.horizontalAdvance(more),
+            )
+            if first + last > room:
+                divide = min(first, max(room / 2, room - last))
+                fewer = metrics.elidedText(fewer, Qt.TextElideMode.ElideRight, divide)
+                more = metrics.elidedText(more, Qt.TextElideMode.ElideRight, room - divide)
+        return fewer, more
 
     def paintEvent(self, event: QPaintEvent) -> None:
         tokens = tokens_of(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setFont(self._font())
-        metrics = QFontMetricsF(painter.font())
-        middle = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        ink = QColor(tokens["text2"])
-        x = 1.0
-        painter.setPen(ink)
-        painter.drawText(QRectF(x, 0, self.width(), self.height()), middle, "Fewer")
-        x += metrics.horizontalAdvance("Fewer") + 6
-        painter.setPen(Qt.PenStyle.NoPen)
-        for shade in SHADES:
-            painter.setBrush(QColor(tokens[shade]))
-            painter.drawRoundedRect(QRectF(x, self.height() / 2 - 6, 14, 12), 2, 2)
-            x += 17
-        painter.setPen(ink)
-        painter.drawText(QRectF(x + 3, 0, self.width(), self.height()), middle, "More tracks")
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setFont(self._font())
+            metrics = QFontMetricsF(painter.font())
+            fewer, more = self._labels(metrics)
+            middle = int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            ink = QColor(tokens["text2"])
+            x = 1.0
+            painter.setPen(ink)
+            painter.drawText(QRectF(x, 0, self.width(), self.height()), middle, fewer)
+            x += metrics.horizontalAdvance(fewer) + 6
+            painter.setPen(Qt.PenStyle.NoPen)
+            for shade in SHADES:
+                painter.setBrush(QColor(tokens[shade]))
+                painter.drawRoundedRect(QRectF(x, self.height() / 2 - 6, 14, 12), 2, 2)
+                x += 17
+            painter.setPen(ink)
+            painter.drawText(QRectF(x + 3, 0, self.width(), self.height()), middle, more)
 
 
 class MoodTempoView(QWidget):
@@ -118,14 +139,14 @@ class MoodTempoView(QWidget):
         self.chart = MoodTempoChart()
         self.head = QWidget()
         self.head.setObjectName("genresMoodHead")
-        head = QHBoxLayout(self.head)
+        head = self._head_layout = QHBoxLayout(self.head)
         head.setContentsMargins(0, 0, 0, 0)
         head.setSpacing(10)
         self.style_box = QLineEdit()
         self.style_box.setObjectName("genresMoodStyle")
-        self.style_box.setPlaceholderText("Mark a style")
-        self.style_box.setAccessibleName("Mark a style's centre on the map")
-        self.style_box.setToolTip("Ring where one style's tracks centre.")
+        self.style_box.setPlaceholderText(msg.GMOOD_MARK())
+        self.style_box.setAccessibleName(msg.GMOOD_MARK_NAME())
+        self.style_box.setToolTip(msg.GMOOD_MARK_HINT())
         self.style_box.setClearButtonEnabled(True)
         self.style_box.setFixedWidth(190)
         completer = QCompleter([], self.style_box)
@@ -156,30 +177,34 @@ class MoodTempoView(QWidget):
         self._cards.setSpacing(12)
         (_box_card, first), (self._mood_card, second) = self._card(), self._card()
         self.title = self._words("genresMoodTitle", first)
-        self.title.setText("Selected box")
+        self.title.setText(msg.GMOOD_SELECTED())
         self.heading = self._words("genresMoodHeading", first)
         self.count = self._words("genresMoodCount", first)
         self.hint = self._words("genresMoodHint", first)
         self.families_caption = self._words("genresMoodNote", first)
-        self.families_caption.setText("Families in the box")
+        self.families_caption.setText(msg.GMOOD_FAMILIES())
         self.families = RowList(self._choose_family, "genresMoodFamilies")
         first.addWidget(self.families)
         first.addStretch(1)
         self.moods_caption = self._words("genresMoodNote", second)
-        self.moods_caption.setText("Moods most often read here")
+        self.moods_caption.setText(msg.GMOOD_MOODS())
         self.moods = QWidget()
         self.moods.setObjectName("genresMoodChips")
         self._chips = FlowLayout(self.moods, spacing=6, fit_width=True)
         self._chip_labels: list[QLabel] = []
         second.addWidget(self.moods)
         self.mood_note = self._words("genresMoodNote", second)
-        self.mood_note.setText(_MOOD_NOTE)
+        self.mood_note.setText(msg.GMOOD_READING())
         second.addStretch(1)
         self._columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._columns.setSpacing(20)
         self._columns.addWidget(self.map, 1, Qt.AlignmentFlag.AlignTop)
         self._columns.addWidget(self.side, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(self._columns)
+        if viewing_draft():
+            # Let resizeEvent stack the cards before their initial side-by-side widths
+            # become the window's minimum width.
+            self.setMinimumWidth(280)
         self._style_names: dict[str, str] = {}
         self._style_asked = False
         self.chart.shown_changed.connect(self._refresh)
@@ -278,7 +303,10 @@ class MoodTempoView(QWidget):
 
     def _refresh_style(self) -> None:
         missing = self._style_asked and self.chart.style_centre() is None
-        self.style_note.setText("No track on this map has that style." if missing else "")
+        self.style_note.setText(msg.GMOOD_MISSING_STYLE() if missing else "")
+        if viewing_draft():
+            self.style_note.setVisible(missing)
+            self._fit_height()
 
     # -- the card ---------------------------------------------------------------------------------
     def _refresh(self) -> None:
@@ -290,21 +318,21 @@ class MoodTempoView(QWidget):
             return
         self._refresh_style()
         box, centre = chart.shown_box(), chart.shown_centre()
-        words = {self.title: "Selected box"}
+        words = {self.title: msg.GMOOD_SELECTED()}
         if box is not None:
-            tracks = f"{box.tracks:,} {'track' if box.tracks == 1 else 'tracks'}"
-            words[self.heading] = box.box.words()
+            tracks = msg.GMOOD_TRACKS(n=box.tracks)
+            words[self.heading] = box_words(box.box)
             words[self.count] = (
-                f"{tracks} · {box_facts(box)}" if box.tracks else "No tracks in this box."
+                f"{tracks} · {box_facts(box)}" if box.tracks else msg.GMOOD_NO_TRACKS()
             )
         elif centre is not None:
-            tracks = "track" if centre.tracks == 1 else "tracks"
-            words[self.title] = "Selected centre"
+            tracks = msg.GMOOD_TRACKS(n=centre.tracks)
+            words[self.title] = msg.GMOOD_CENTRE()
             words[self.heading] = short_name(centre.label)
-            words[self.count] = f"{centre.tracks:,} {tracks} · {centre_words(centre)}"
-            words[self.hint] = _HINT
+            words[self.count] = f"{tracks} · {centre_words(centre)}"
+            words[self.hint] = msg.GMOOD_HINT()
         else:
-            words[self.hint] = _HINT
+            words[self.hint] = msg.GMOOD_HINT()
         for label in (self.title, self.hint, self.heading, self.count):
             text = words.get(label, "")
             label.setText(text)
@@ -332,13 +360,13 @@ class MoodTempoView(QWidget):
         rows = []
         for (family, label, share), pick in list(zip(box.families, picks, strict=True))[:shown]:
             chosen = pick.key in selected
-            tracks = f"{pick.tracks:,} {'track' if pick.tracks == 1 else 'tracks'}"
+            tracks = msg.GMOOD_TRACKS(n=pick.tracks)
             rows.append(
                 RowFacts(
                     label,
                     "",
                     percent(share),
-                    f"{label}, {percent(share)} of the box, {tracks}",
+                    msg.GMOOD_FAMILY_ROW(name=label, share=percent(share), tracks=tracks),
                     share=share / most,
                     chosen=selection_pick(box) if chosen else pick,
                     colour=colours.family(family),
@@ -349,8 +377,8 @@ class MoodTempoView(QWidget):
         rest = box.families[shown:]
         if rest:
             others = percent(sum(part for _family, _label, part in rest))
-            name = f"{len(rest)} more families"
-            rows.append(RowFacts(name, "", others, f"{name}, {others} of the box"))
+            name = msg.GMOOD_OTHERS(n=len(rest))
+            rows.append(RowFacts(name, "", others, msg.GMOOD_FAMILY_REST(name=name, share=others)))
         return rows
 
     def _choose_family(self, pick: Pick) -> None:
@@ -366,6 +394,9 @@ class MoodTempoView(QWidget):
             self._chips.addWidget(chip)
         for chip, (label, share) in zip(self._chip_labels, shares, strict=False):
             chip.setText(f"{label} {percent(share)}")
+            if viewing_draft():
+                chip.setToolTip(chip.text())
+                chip.setWordWrap(True)
             chip.show()
         for chip in self._chip_labels[len(shares) :]:
             chip.hide()
@@ -384,10 +415,28 @@ class MoodTempoView(QWidget):
         scale = max(1.0, QFontMetricsF(self.font()).height() / 16)
         side = round(_SIDE * scale)
         beside = self.width() >= side + 20 + _MAP * scale
-        across, down = QBoxLayout.Direction.LeftToRight, QBoxLayout.Direction.TopToBottom
+        across, down = (
+            QBoxLayout.Direction.LeftToRight,
+            QBoxLayout.Direction.TopToBottom,
+        )
         moved = beside != self.beside()
         if moved:
             self._columns.setDirection(across if beside else down)
+        if viewing_draft():
+            room = self.width() - (side + 20 if beside else 0)
+            self.key.setMaximumWidth(room)
+            field = max(
+                190,
+                self.style_box.fontMetrics().horizontalAdvance(msg.GMOOD_MARK()) + 36,
+            )
+            self.style_box.setFixedWidth(min(room, field))
+            # Reserve room for the style-missing message even before it appears.
+            stacked = field + self.key.sizeHint().width() + 150 * scale > room
+            self._head_layout.setDirection(down if stacked else across)
+            self._head_layout.setAlignment(
+                self.key,
+                Qt.AlignmentFlag.AlignLeft if stacked else Qt.AlignmentFlag.AlignRight,
+            )
         both = not beside and self.width() >= 2 * 220 * scale + 20
         if self._cards.direction() != (across if both else down):
             self._cards.setDirection(across if both else down)

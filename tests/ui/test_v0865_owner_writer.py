@@ -26,11 +26,15 @@ from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QFileDialog, QLabel, QListWidget, QMessageBox
 from pytestqt.exceptions import TimeoutError as QtTimeout
 from sqlalchemy import event, select
+from tests.ui.owner_route_fakes import install_recording_check
+from tests.ui.test_v0863_recovery_recheck_ui import _reservations
 from tests.ui.test_v0865_review_saved_covers import _choose_cover, _embedded, _row_of, _select
 from tests.unit.automation.test_rv1_probe_server_dates import _FILE_DATE, _seed
 from tests.unit.automation.test_v0861_repair_on_apply import _second_track
+from tests.unit.automation.test_v092_review_recording import _PRINT
 
 from beatneat.application import uat_seed
+from beatneat.application.bulk_metadata_mutation import BulkMetadataMutationExecutor
 from beatneat.application.database_maintenance import DatabaseMaintenanceService
 from beatneat.application.diagnostics import inspect_application_database
 from beatneat.application.maintenance_activity import MAINTENANCE_SCOPE
@@ -141,6 +145,10 @@ socket.socketpair = self_pipe
 socket.socket.connect = isolated_connect(socket.socket.connect)
 socket.socket.connect_ex = isolated_connect(socket.socket.connect_ex)
 sys.path[:0] = sys.argv[3:5]
+if (root / "test-fpcalc").is_file():
+    import pytest
+    from owner_route_fakes import install_recording_check
+    install_recording_check(root, pytest.MonkeyPatch())
 if (root / "offline-research").is_file():
     from beatneat.application.identification_service import IdentificationOutcome
     from types import SimpleNamespace
@@ -1427,29 +1435,43 @@ def test_browser_apply_keeps_the_saved_cover_with_its_exact_desktop_consent(
 
 
 @pytest.mark.parametrize("library", [{"second": True}], indirect=True)
+@pytest.mark.parametrize("sound", ["unknown", "missing", "matching"])
 def test_bulk_apply_refuses_the_same_changed_file_in_both_writer_routes(
-    library: OwnerSetup, monkeypatch: pytest.MonkeyPatch
+    library: OwnerSetup, monkeypatch: pytest.MonkeyPatch, sound: str
 ) -> None:
     assert library.second is not None
     first = library.seeded.source_path
-    other, _candidate = library.second
+    other, candidate = library.second
     originals = {path: path.read_bytes() for path in (first, other)}
     original_stat = other.stat()
     changed = originals[other] + b"synthetic edit while approving changes"
     confirms: list[WriteConfirmationSpec] = []
+    root = library.seeded.root
+    compared = root / "compared"
+    if sound != "unknown":
+        with library.sessions.begin() as session:
+            row = next(
+                row
+                for row in session.scalars(select(InventoryRecordModel))
+                if Path(row.path) == other
+            )
+            row.fingerprint_state = "ready"
+            row.fingerprint, row.fingerprint_duration_seconds = _PRINT, 52.0
+        (root / "test-fpcalc").write_text(_PRINT if sound == "matching" else "", encoding="ascii")
+        install_recording_check(root, monkeypatch)
 
     def confirm(_parent: MainWindow, spec: WriteConfirmationSpec, **_options: object) -> bool:
         confirms.append(spec)
+        compared.unlink(missing_ok=True)
         other.write_bytes(changed)
         return True
 
     monkeypatch.setattr(review_apply_controller, "confirm_write", confirm)
     monkeypatch.setattr(server_review_apply, "confirm_write", confirm)
 
-    def apply_and_read(window: MainWindow, *, local: bool) -> tuple[bytes, bytes]:
+    def apply_and_read(window: MainWindow) -> None:
         file_journal = FileTransactionEventStore(library.sessions)
         batch_journal = BulkFileTransactionEventStore(library.sessions)
-        before = {event.sequence for event in batch_journal.list_recent(limit=50)}
         library.select(window)
         _select(window, (_row_of(window, first), _row_of(window, other)))
         previous_count = len(confirms)
@@ -1458,57 +1480,105 @@ def test_bulk_apply_refuses_the_same_changed_file_in_both_writer_routes(
             lambda: len(confirms) > previous_count and not window.review_apply_controller.busy(),
             timeout=35_000,
         )
-        label = window.review_page.review_action_status
-        detail = f"{label.text()} {label.toolTip()}".casefold()
-        assert "changed" in detail and other.name.casefold() in detail, detail
-        events = file_journal.list_recent(limit=50)
-        batches = [
-            event for event in batch_journal.list_recent(limit=50) if event.sequence not in before
-        ]
+        assert len(confirms) == previous_count + 1
+        assert (first.read_bytes(), other.read_bytes()) == (originals[first], changed)
+        # Both routes recheck the recording and the exact preview before batch intent.
+        # Even matching audio cannot authorize a different file. There is nothing to recover.
+        assert not file_journal.list_recent(limit=50) and not batch_journal.list_recent(limit=50)
         assert not file_journal.list_incomplete() and not batch_journal.list_incomplete()
-        assert all(
-            event.event_type not in {"COMMITTED", "RECOVERED_COMMITTED"}
-            for event in (*events, *batches)
+        window.history_controller.reload_recovery_attention_history()
+        assert not any(
+            row.destination == "recovery_attention" or "bulk apply" in row.label.casefold()
+            for row in window.needs_you.rows()
         )
-        if local:
-            assert {"RECOVERY_REQUIRED", "INTENT_RECORDED"} == {
-                event.event_type for event in batches
-            }
-            attempt = batches[0].operation_id
-            window.navigation.setCurrentRow(Workspace.ACTIVITY)
-            window.activity_controller.refresh()
-            window.history_controller.reload_recovery_attention_history()
-            entries = [
-                {"outcome": entry.outcome, "title": entry.title, "detail": entry.detail}
-                for entry in window.activity_controller.workspace.visible_entries()
-                if attempt in entry.operation_ids
-            ]
-            needs = [
-                {"label": row.label, "need": row.need, "detail": row.detail}
-                for row in window.needs_you.rows()
-                if row.destination == "recovery_attention" or "bulk apply" in row.label.casefold()
-            ]
-            print(
-                json.dumps({"local_bulk_attempt": attempt, "activity": entries, "needs_you": needs})
-            )
-        else:
-            assert not batches
-        return first.read_bytes(), other.read_bytes()
+        if sound != "unknown":
+            assert compared.read_text(encoding="utf-8") == other.name
+        label = window.review_page.review_action_status
+        detail = f"{label.text()} {label.toolTip()}"
+        assert other.name in detail and str(other.parent) not in detail, detail
+        assert "changed" in detail.casefold(), detail
+
+    def restore() -> None:
+        other.write_bytes(originals[other])
+        os.utime(other, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
 
     try:
         with library.desktop(local=True) as window:
             library.select(window)
             window.review_page.approve_button.click()
             _wait_for_approval(library, window)
-            local = apply_and_read(window, local=True)
-        other.write_bytes(originals[other])
-        os.utime(other, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+            apply_and_read(window)
+            assert not _reservations(library.seeded.backup_directory)
+        restore()
         with automation_server(library), library.desktop() as window:
-            remote = apply_and_read(window, local=False)
-        assert local == remote == (originals[first], changed)
+            apply_and_read(window)
+            if sound != "matching":
+                reply = library.client.request(
+                    "POST",
+                    "/v1/operations/review.apply.preview",
+                    {"arguments": {"path": str(other), "candidate_id": candidate}},
+                )
+                assert reply.status == 409
+                error = json.loads(reply.text)["detail"]
+                assert error["error"] == "write_refused"
+                assert error["write_refusal"]["reason"] == "source_changed"
+                for text in (error["message"], error["write_refusal"]["message"]):
+                    assert other.name in text and str(other.parent) not in text
     finally:
-        other.write_bytes(originals[other])
-        os.utime(other, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+        restore()
+
+
+@pytest.mark.parametrize("library", [{"second": True}], indirect=True)
+def test_bulk_apply_changed_after_intent_keeps_the_stopped_batch_in_activity(
+    library: OwnerSetup, monkeypatch: pytest.MonkeyPatch, confirmed: list[WriteConfirmationSpec]
+) -> None:
+    assert library.second is not None
+    first, other = library.seeded.source_path, library.second[0]
+    expected = {path: path.read_bytes() for path in (first, other)}
+    batches = BulkFileTransactionEventStore(library.sessions)
+    files = FileTransactionEventStore(library.sessions)
+    checkpoint = BulkMetadataMutationExecutor._review_checkpoint
+    edited: list[Path] = []
+
+    def change_first(executor: BulkMetadataMutationExecutor, path: Path) -> Any:
+        # Race the exact source check, after the batch intent and before its first write.
+        assert [entry.event_type for entry in batches.list_recent(limit=50)] == ["INTENT_RECORDED"]
+        assert not edited
+        edited.append(path)
+        expected[path] += b"synthetic edit after intent"
+        path.write_bytes(expected[path])
+        return checkpoint(executor, path)
+
+    monkeypatch.setattr(BulkMetadataMutationExecutor, "_review_checkpoint", change_first)
+    with library.desktop(local=True) as window:
+        library.select(window)
+        window.review_page.approve_button.click()
+        _wait_for_approval(library, window)
+        _select(window, (_row_of(window, first), _row_of(window, other)))
+        window.review_apply_controller.apply_review_selection()
+        library.qtbot.waitUntil(
+            lambda: bool(confirmed) and not window.review_apply_controller.busy(),
+            timeout=35_000,
+        )
+        assert len(confirmed) == len(edited) == 1
+        assert {path: path.read_bytes() for path in expected} == expected
+        assert not files.list_incomplete() and not batches.list_incomplete()
+        events = batches.list_recent(limit=50)
+        assert [event.event_type for event in events] == ["RECOVERY_REQUIRED", "INTENT_RECORDED"]
+        assert not any(
+            event.event_type in {"COMMITTED", "RECOVERED_COMMITTED"}
+            for event in files.list_recent(limit=50)
+        )
+        attempt = events[0].operation_id
+        window.navigation.setCurrentRow(Workspace.ACTIVITY)
+        window.activity_controller.refresh()
+        window.history_controller.reload_recovery_attention_history()
+        entries = [
+            entry
+            for entry in window.activity_controller.workspace.visible_entries()
+            if attempt in entry.operation_ids
+        ]
+        assert entries and any(edited[0].name in entry.detail for entry in entries)
 
 
 @pytest.mark.parametrize("library", [{"plex": True}], indirect=True)

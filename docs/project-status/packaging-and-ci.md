@@ -7,7 +7,7 @@
 | Builds | Wheel and sdist; a pinned PyInstaller 6.22.3 one-directory build and a non-elevating Inno Setup per-user installer with icon, migrations, assets, third-party notices and upstream license files |
 | Guided installer | `install.ps1`, `install.cmd`, `install.sh` and `src/beatneat/installer`: side-by-side versions behind a pointer file, a journaled transaction with undo per step, a validation checklist, verified GitHub, folder, archive or git sources ([Testing, CI and release](../testing-ci-release.md#the-guided-installer)) |
 | Supply chain | SHA-256 checksums, a CycloneDX 1.6 SBOM and in-toto/SLSA provenance; public-repository CI uses a commit-pinned attestation action |
-| CI | Eight lanes on GitHub-hosted Ubuntu 22.04 or an explicitly configured private pool, with branch coverage gates and checked-in duration balancing |
+| CI | Ten shards across four lanes on GitHub-hosted Ubuntu 22.04 or an explicitly configured private pool, with branch coverage gates and checked-in duration balancing |
 | Release tooling | `scripts/release_labels.py`, `scripts/operation_reference.py`, `scripts/settings_details.py`, `scripts/check_sqlite_package.py`, the release-artifact verifier and Graphify verification |
 
 <details>
@@ -19,12 +19,15 @@
 - **Setup candidates.** The [manual GitHub workflow](../testing-ci-release.md#building-setup-files-on-github)
   builds an unsigned installer and source archive for review. Its first hosted run is pending.
   See the draft [code signing policy](../code-signing-policy.md).
-- **CI lanes.** Parallel-safe unit and integration lanes use xdist; stateful transaction, recovery
-  and Qt lanes stay serial inside each process-isolated shard; checked-in JUnit durations
-  (`.github/ci-test-durations.json`) balance the long serial tails; every test has a timeout and a
-  timing record; all eight branch-coverage files combine before the same three coverage gates;
-  superseded same-branch runs cancel automatically. The Qt image includes `ffmpeg`, so synthetic
-  native fixtures are exercised.
+- **CI lanes.** Three unit parts collect disjoint files, followed by the stateful shards.
+  The automation part runs as two case shards.
+  Integration and Qt share a second group. Private pools run one job per matrix at a time.
+  GitHub-hosted runners can run up to eight jobs per matrix. Unit and
+  integration use xdist. Checked-in JUnit durations (`.github/ci-test-durations.json`) balance
+  serial stateful, Qt and automation cases. Every test has a timeout and a timing record. All eleven branch
+  coverage files combine before the three coverage gates. A private pool runs one workflow at
+  a time. Hosted runs cancel superseded same-branch runs. The Qt image includes `ffmpeg` for
+  synthetic native fixtures.
 - **Linux specifics.** ffmpeg 4.4.2: the audio-quality decode runs ebur128 on its own output; tests
   skip fsync (libeatmydata, and `PRAGMA synchronous=OFF` for test databases only); a failing Qt test
   does not abort its shard; the recovery volume label reads Windows paths on every host; CI runs on

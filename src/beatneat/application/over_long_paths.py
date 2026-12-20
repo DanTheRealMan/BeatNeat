@@ -45,6 +45,7 @@ from typing import Any, Final, Literal
 
 from sqlalchemy import text
 
+from beatneat.application.album_name_parts import AlbumYear, album_namer, year_of_new_folder
 from beatneat.application.library_boundaries import available_mutation_roots
 from beatneat.application.path_readiness import filename_limits
 from beatneat.application.worker_reads import inventory_rows_estimate, read_in_worker
@@ -137,11 +138,13 @@ class WriteTarget:
 
     ``current`` is the file's current path (its visible spelling); ``renamed_to_fit`` says the
     write renames it only because that path was too long to keep (``over_long_paths``).
+    ``album_year`` (0.9.2): its new folder holds a year that not all songs of the album carry.
     """
 
     relative: PureWindowsPath
     current: PureWindowsPath
     renamed_to_fit: bool = False
+    album_year: AlbumYear | None = None
 
     def fit_document(
         self, library_root: Path, written: Path | None = None
@@ -239,6 +242,7 @@ def write_target(
     limits: FilenameLimits = DEFAULT_FILENAME_LIMITS,
     over_long: str = DEFAULT_OVER_LONG_PATHS,
     visible_folders: bool = False,
+    album_names: Callable[[NamingMetadata], NamingMetadata] | None = None,
 ) -> WriteTarget:
     """The path a metadata write promotes ``source`` to (see the module).
 
@@ -251,7 +255,14 @@ def write_target(
     ``visible_folders`` (0.8.37, part LA; setting ``hidden_folders`` = ``make_visible``): a kept
     folder below the library root whose name starts with "." is kept in its visible spelling
     (``with_visible_folders``), so the write moves the file out of the hidden folder.
+
+    ``album_names`` (0.9.2, ``album_name_parts.album_namer``) adds the values the song's whole
+    album shares, such as the year, when a name is rendered; a template that holds one refuses
+    to render without them.
     """
+
+    def named() -> NamingMetadata:
+        return metadata if album_names is None else album_names(metadata)
 
     source_relative = source.relative_to(library_root)
     if mode == "keep_current" and (refusal := literal_backslash_reason(source_relative)):
@@ -262,9 +273,10 @@ def write_target(
     current = with_visible_filename(raw_current)
     over_long_now = check_kept_path(current, limits).too_long
     if mode == "standardized" and not keep_filename:
+        song = named()
         rendered = render_relative_media_path(
             template,
-            metadata,
+            song,
             source_suffix=source.suffix,
             include_disc_when_single=include_disc_when_single,
             limits=limits,
@@ -275,14 +287,17 @@ def write_target(
             limits=limits,
             shorten_folders=over_long_now,
         )
-        return WriteTarget(placed, current)
+        year = year_of_new_folder(song, current=current, target=placed)
+        return WriteTarget(placed, current, album_year=year)
     candidate: PureWindowsPath | None = current
     placement_error: NamingError | None = None
+    song = metadata
     if mode == "standardized":
         try:
+            song = named()
             rendered = render_relative_media_path(
                 template,
-                metadata,
+                song,
                 source_suffix=source.suffix,
                 include_disc_when_single=include_disc_when_single,
                 kept_filename=source.name,
@@ -298,7 +313,8 @@ def write_target(
             candidate = None
     check = check_kept_path(current if candidate is None else candidate, limits)
     if candidate is not None and check.ok:
-        return WriteTarget(candidate, current)
+        year = year_of_new_folder(song, current=current, target=candidate)
+        return WriteTarget(candidate, current, album_year=year)
     if check.unsafe_folder:
         raise KeptPathRefused("unsafe_folder", REASON_MESSAGES["unsafe_folder"], check)
     if not check.too_long and not (candidate is None and over_long_now):
@@ -311,7 +327,7 @@ def write_target(
     try:
         rendered = render_relative_media_path(
             template,
-            metadata,
+            named(),
             source_suffix=source.suffix,
             include_disc_when_single=include_disc_when_single,
             limits=limits,
@@ -381,6 +397,7 @@ def kept_write_target(
     *,
     exists: Callable[[Path], bool] = Path.exists,
     taken: Iterable[str] = (),
+    session_factory: SessionFactory,
 ) -> WriteTarget:
     """The target of a write that keeps the file's path (the genre repair, the carry tools).
 
@@ -402,6 +419,15 @@ def kept_write_target(
         include_disc_when_single=settings.include_disc_when_single,
         limits=limits,
         over_long=over_long_policy(settings),
+        album_names=album_namer(
+            session_factory,
+            source=path,
+            template=settings.naming_template,
+            library_root=library_root,
+            limits=limits,
+            date=values.date,
+            genre=values.genre,
+        ),
     )
     return free_fitting_target(
         target, source=path, library_root=library_root, limits=limits, exists=exists, taken=taken

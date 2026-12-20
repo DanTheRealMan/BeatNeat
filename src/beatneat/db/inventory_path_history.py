@@ -168,6 +168,27 @@ def places_since(session: Session, path: Path, since: datetime) -> list[Path]:
     return found
 
 
+def left_folder(session: Session, folder: Path) -> list[tuple[Path, Path]]:
+    """0.9.2: the songs that were in ``folder`` or below it once and are still in the Library: where
+    each of them was there last, and where it is now."""
+
+    start = _normalize(folder).rstrip(os.sep) + os.sep
+    rows = session.execute(
+        select(inventory_path_history.c.path, InventoryRecordModel.id, InventoryRecordModel.path)
+        .join(
+            InventoryRecordModel,
+            InventoryRecordModel.id == inventory_path_history.c.inventory_record_id,
+        )
+        .where(
+            inventory_path_history.c.normalized_path >= start,
+            inventory_path_history.c.normalized_path < start[:-1] + chr(ord(os.sep) + 1),
+            InventoryRecordModel.status != "unavailable",
+        )
+        .order_by(inventory_path_history.c.sequence)
+    )
+    return list({record: (Path(before), Path(now)) for before, record, now in rows}.values())
+
+
 def former_paths(session: Session, inventory_record_id: int, *, limit: int = 20) -> list[str]:
     """The paths a record left, newest first (at most ``limit``)."""
 
@@ -199,6 +220,7 @@ __all__ = [
     "ResolvedInventoryPath",
     "former_paths",
     "inventory_path_history",
+    "left_folder",
     "places_since",
     "record_path_left",
     "resolve_inventory_path",

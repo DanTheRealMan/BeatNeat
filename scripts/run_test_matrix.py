@@ -5,38 +5,31 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass
 from pathlib import Path
 
 try:
-    from scripts.ci_test_plan import plan, validate
+    from scripts.ci_test_plan import (
+        NOT_RUN_PREFIX,
+        TEST_SHARDS,
+        TestShard,
+        files_by_shard,
+        plan,
+        validate,
+    )
 except ModuleNotFoundError:  # Direct ``python scripts/run_test_matrix.py`` execution.
-    from ci_test_plan import plan, validate
-
-
-@dataclass(frozen=True, slots=True)
-class TestShard:
-    name: str
-    lane: str
-    workers: int
-    shard_index: int = 0
-    shard_count: int = 1
-
-
-TEST_SHARDS = (
-    TestShard("unit", "parallel-unit", 6),
-    TestShard("integration", "parallel-integration", 4),
-    TestShard("stateful-1", "serial-stateful", 0, 0, 2),
-    TestShard("stateful-2", "serial-stateful", 0, 1, 2),
-    TestShard("qt-1", "serial-qt", 0, 0, 4),
-    TestShard("qt-2", "serial-qt", 0, 1, 4),
-    TestShard("qt-3", "serial-qt", 0, 2, 4),
-    TestShard("qt-4", "serial-qt", 0, 3, 4),
-)
+    from ci_test_plan import (
+        NOT_RUN_PREFIX,
+        TEST_SHARDS,
+        TestShard,
+        files_by_shard,
+        plan,
+        validate,
+    )
 
 
 # Scale proofs (pytest marker ``performance``) are slow and time-bound. The concurrent shards
@@ -66,18 +59,31 @@ def performance_may_start(
 
 
 def take_ready_shards(
-    waiting: list[TestShard], finished: dict[str, int], *, tier: str
+    waiting: list[TestShard], finished: dict[str, int], *, tier: str, jobs: int = 2
 ) -> list[TestShard]:
-    """Release each shard once. The timing tests only wait for unit to finish."""
-    defer_stateful = tier == "full" and "unit" not in finished
-    ready = [s for s in waiting if not defer_stateful or s.lane != "serial-stateful"]
-    waiting[:] = [s for s in waiting if s not in ready]
+    """Keep the private runner grouping at one or two slots. Fill larger local requests."""
+    selected = shards_for(tier)
+    active = [s for s in selected if s not in waiting and s.name not in finished]
+    units_done = all(s.name in finished for s in selected if s.lane == "parallel-unit")
+    ready: list[TestShard] = []
+    one_per_group = jobs <= 2
+    for lanes in (("parallel-unit", "serial-stateful"), ("parallel-integration", "serial-qt")):
+        if one_per_group and any(s.lane in lanes for s in active):
+            continue
+        for shard in waiting.copy():
+            if len(active) + len(ready) >= jobs:
+                return ready
+            if shard.lane in lanes and (shard.lane != "serial-stateful" or units_done):
+                ready.append(shard)
+                waiting.remove(shard)
+                if one_per_group:
+                    break
     return ready
 
 
 def shards_for(tier: str) -> tuple[TestShard, ...]:
     if tier == "fast":
-        return TEST_SHARDS[:2]
+        return tuple(shard for shard in TEST_SHARDS if shard.lane.startswith("parallel-"))
     if tier == "full":
         return TEST_SHARDS
     raise ValueError(f"unknown test tier: {tier}")
@@ -138,6 +144,21 @@ def running_tests(base: Path, *, overdue_at: float | None = None) -> list[str]:
         detail = f"\n{remainder}" if remainder else ""
         running.append(f"{nodeid} (process {worker}, started {started or 'unknown'}){detail}")
     return running
+
+
+def never_ran(log: Path) -> str:
+    """The shard plugin's line about collected tests without a result, or "" (0.9.2).
+
+    Workers run with ``--max-worker-restart=0``, so one that ends (killed for memory or past
+    ``--timeout``) stops the run: its queue never starts, while the summary still counts only
+    what passed. The 0.9.2 Linux trial hid 27 automation files behind "8,197 passed".
+    """
+
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    return next((line for line in lines if line.startswith(NOT_RUN_PREFIX)), "")
 
 
 def timeout_report(running: list[str], *, watchdog: bool = False) -> str:
@@ -209,7 +230,7 @@ def pytest_command(
     if coverage:
         command.extend(("--cov=beatneat", "--cov-branch", "--cov-report="))
     if shard.workers:
-        command.extend(("-n", str(shard.workers), "--dist", "worksteal"))
+        command.extend(("-n", str(shard.workers), "--dist", "worksteal", "--max-worker-restart=0"))
     return command
 
 
@@ -275,23 +296,50 @@ def _run_checked(command: list[str], *, root: Path, environment: dict[str, str])
         raise SystemExit(result.returncode)
 
 
+def _evidence_stamp(path: Path) -> tuple[int, int, int] | None:
+    """Identify a nonempty result in a possibly reused local output directory."""
+    try:
+        info = path.stat()
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or not info.st_size:
+        return None
+    return info.st_ino, info.st_size, info.st_mtime_ns
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tier", choices=("fast", "full"), default="fast")
-    parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 1))
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        help="Concurrent test shards (1 to 8). Defaults to the CPU count capped at 2.",
+    )
     parser.add_argument("--output-dir", type=Path, default=Path("dist/test-evidence"))
     args = parser.parse_args()
-    if not 1 <= args.jobs <= 8:
+    jobs = min(2, os.cpu_count() or 1) if args.jobs is None else args.jobs
+    if not 1 <= jobs <= 8:
         parser.error("--jobs must be between 1 and 8")
 
     root = Path(__file__).resolve().parents[1]
     lane_plan = plan(root)
     validate(lane_plan, root)
+    files = files_by_shard(lane_plan)
     evidence = (root / args.output_dir).resolve()
     evidence.mkdir(parents=True, exist_ok=True)
     selected = shards_for(args.tier)
     coverage = args.tier == "full"
-    print(f"Running {len(selected)} {args.tier} test shard(s) with concurrency {args.jobs}...")
+    expected = (*selected, PERFORMANCE_SHARD) if coverage else ()
+    junit = [evidence / f"junit-{shard.name}.xml" for shard in expected]
+    data = [evidence / f".coverage.{shard.name}" for shard in expected]
+    previous = {path: _evidence_stamp(path) for path in (*junit, *data)}
+    print(f"Running {len(selected)} {args.tier} test shard(s) with concurrency {jobs}...")
+    if args.jobs is not None:
+        print(
+            f"With --jobs {jobs}, allow several GiB of memory per concurrent shard "
+            "including its pytest workers.",
+            flush=True,
+        )
 
     failures: list[tuple[str, int, Path]] = []
     finished: dict[str, int] = {}
@@ -310,16 +358,14 @@ def main() -> int:
         )
 
     # One worker more than --jobs: the performance proofs run beside the serial tail.
-    with ThreadPoolExecutor(
-        max_workers=args.jobs + 1, thread_name_prefix="pytest-shard"
-    ) as executor:
+    with ThreadPoolExecutor(max_workers=jobs + 1, thread_name_prefix="pytest-shard") as executor:
         waiting = list(selected)
         pending: set[Future[tuple[str, int, Path]]] = set()
         while waiting or pending:
-            for shard in take_ready_shards(waiting, finished, tier=args.tier):
+            for shard in take_ready_shards(waiting, finished, tier=args.tier, jobs=jobs):
                 pending.add(
                     executor.submit(
-                        _run_shard, root, evidence, shard, lane_plan[shard.lane], coverage=coverage
+                        _run_shard, root, evidence, shard, files[shard.name], coverage=coverage
                     )
                 )
             if not pending:
@@ -327,8 +373,12 @@ def main() -> int:
             done, pending = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:
                 name, returncode, log = future.result()
+                lost = never_ran(log)
+                # Tests that never ran fail the shard even if pytest's exit code says otherwise.
+                returncode = returncode or int(bool(lost))
                 print(
-                    f"{name}: {'passed' if returncode == 0 else f'failed ({returncode})'} - {log}",
+                    f"{name}: {'passed' if returncode == 0 else f'failed ({returncode})'}"
+                    f"{f' - {lost}' if lost else ''} - {log}",
                     flush=True,
                 )
                 finished[name] = returncode
@@ -362,10 +412,18 @@ def main() -> int:
         print("Fast tier passed. This omits serial stateful/Qt and coverage release evidence.")
         return 0
 
+    invalid = [
+        path.name
+        for path, before in previous.items()
+        if (after := _evidence_stamp(path)) is None or after == before
+    ]
+    if invalid:
+        raise SystemExit(f"Missing, empty or stale matrix evidence: {', '.join(invalid)}")
+
     environment = os.environ.copy()
     environment["COVERAGE_FILE"] = str(evidence / ".coverage")
     _run_checked(
-        [sys.executable, "-m", "coverage", "combine", "--keep", str(evidence)],
+        [sys.executable, "-m", "coverage", "combine", "--keep", *(str(path) for path in data)],
         root=root,
         environment=environment,
     )
@@ -385,7 +443,6 @@ def main() -> int:
         root=root,
         environment=environment,
     )
-    junit = sorted(evidence.glob("junit-*.xml"))
     _run_checked(
         [
             sys.executable,

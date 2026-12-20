@@ -244,6 +244,37 @@ member_count = "How many tracks the operation moves (1 to 256)."
 member_index = "On a member event, the track's position in the plan."
 media_fields_set = "The tag fields the rename sets in each file: none, since a rename moves the bytes unchanged (the same `version` and `fields` form as a file transaction's), so a media server that reads the file again puts back every value it holds."
 
+[tables.folder_rest_events]
+purpose = """
+What else was in an album's folder when all its songs got one new folder: scans, logs, cue sheets and playlists, and what became of each file. One operation belongs to one rename, or to the write of the album's last song. It is recorded before the songs move, so the next start can finish it after a crash.
+"""
+details = [
+    "Append-only: guards refuse an update, a deletion and a step that can't follow the one before.",
+    "The files themselves are never copied; only a playlist whose entries must change is written again, and its old text is kept here for Undo.",
+]
+written_by = ["apply", "renames", "full-auto", "undo", "recovery"]
+read_by = ["history", "undo", "recovery"]
+retention = "Kept for good: the journal is append-only, and Undo needs it. A downgrade stops while a row exists."
+
+[tables.folder_rest_events.columns]
+sequence = "The event's position in the whole journal, increasing with every event recorded."
+operation_id = "The move of one album's other files: 32 lowercase hexadecimal characters."
+event_index = "The event's number within its operation, from 1."
+parent_operation_id = "The rename, or the write of the album's last song, that the files follow."
+phase = "The step reached: `PLANNED` fixes the list, `MOVING` is recorded before the first file moves, `PLAYLISTS` keeps a playlist's old text, `MOVED` says which files stayed and why, `KEPT` means the folder had changed and everything stayed, `ABANDONED` means the songs didn't move, `UNDO_PLANNED` and `UNDONE` bring the files back."
+plan_document = "The exact list, as JSON, in the first event; an empty object in the others."
+details_document = "What the step did, as JSON."
+occurred_at = "When the event was recorded, in nanoseconds since 1970."
+
+[tables.folder_rest_events.documents.plan_document]
+rewrite_playlists = "Whether playlist entries get the way from the new folder to the same songs."
+folders = "The folders the album leaves, each with its `source`, its `target` and its `files`: name, size and modification time."
+
+[tables.folder_rest_events.documents.details_document]
+moved = "How many files moved."
+stayed = "The files that stayed, each with its folder's number, its name and the reason in plain words."
+reason = "Only for `KEPT`: why everything stayed."
+
 [tables.pending_file_recovery]
 purpose = """
 The latest unfinished file operations and the volumes that stopped recovery. Startup finds open work without reading completed operations.

@@ -95,7 +95,7 @@ Where covers come from and when they can be written into a file. This page expla
 **Choices and their effect**
 
 - **On**: Covers can be written: a chosen cover through Embed selected artwork or the cover write (the exact album cohort, or `scope` exact), the selected cover Apply and Approve & Apply embed after the tags, cover-only writes, and Full Auto, which embeds the best-ranked allowed cover when the file has no cover or its album changes, and a reviewed cover (`artwork_choices`) on a kept album too.
-- **Off**: Those operations refuse before anything is written, Full Auto cannot run, and Apply and Approve & Apply write a reviewed track's tags without its selected cover. Covers already embedded stay as they are, and Undo of earlier artwork writes still works.
+- **Off**: Those operations refuse before anything is written, Full Auto cannot run, and Apply and Approve & Apply write a reviewed track's tags without its selected cover. Covers already embedded stay as they are. Turning this off does not block Undo of earlier artwork writes if you kept the backups.
 
 **Default.** Off: writing covers changes files, so it is an explicit opt-in. Safe Mode also turns it off for that desktop session.
 
@@ -105,7 +105,7 @@ Where covers come from and when they can be written into a file. This page expla
 
 **When to change it.** Turn it on once a backup directory is set and covers should be written, from Review or by Full Auto; turn it off to keep the artwork side read-only while you only look at covers.
 
-**What never changes.** On never embeds anything by itself: every embed needs a chosen or recommended cover, the exact image preview bound to its SHA-256, a verified backup and the write transaction with Undo, and Embed and cover-only writes change only the cover.
+**What never changes.** On never embeds anything by itself: every embed needs a chosen or recommended cover, the exact image preview bound to its SHA-256, a verified backup and the write transaction. Embed and cover-only writes change only the cover. Undo needs the saved backup.
 
 *Settings → Covers and art → Writing covers → Embedding · exported and imported with settings profiles.*
 
@@ -120,9 +120,9 @@ Where covers come from and when they can be written into a file. This page expla
 **Choices and their effect**
 
 - **On**: The dialog appears before every Embed selected artwork, also when the tracks have no cover yet; Cancel leaves the files unchanged and records the cancellation in the activity.
-- **Off**: Embed writes after its background preflight (source inspection, recovery capacity) without that dialog.
+- **Off**: Embed checks the source and recovery space in the background. It still asks for confirmation if it will create image files in the album folder.
 
-**Default.** Off: exact source validation, the verified backup and the transaction history are enforced without the dialog, and the Embed click is already the decision.
+**Default.** Off. Clicking Embed is enough unless it will create image files in the album folder. BeatNeat still checks the source, verifies the backup and records the write.
 
 **Example.** With this on, Embed selected artwork shows how many matching tracks already have a cover before you confirm the write.
 
@@ -130,7 +130,7 @@ Where covers come from and when they can be written into a file. This page expla
 
 **When to change it.** Turn it on when a second look at the scope helps, for example when several people use the desktop or covers are often replaced across whole albums.
 
-**What never changes.** With or without the dialog, Embed revalidates each exact source, creates and verifies a backup for every file, writes through a staged copy and can be undone, also after a restart.
+**What never changes.** With or without the dialog, Embed revalidates each exact source, creates and verifies a backup for every file and writes through a staged copy. Full file backup keeps the original for Undo, even after a restart. Database history only normally releases the temporary backup after the write and library update.
 
 *Settings → Covers and art → Writing covers → Replacement prompt · exported and imported with settings profiles.*
 
@@ -156,7 +156,7 @@ Where covers come from and when they can be written into a file. This page expla
 
 **When to change it.** Lower it (1,000-2,000) when file size matters, for example for a portable player or a large library on a small disk; raise it only when you view covers very large and your players accept them.
 
-**What never changes.** Scaling keeps the aspect ratio and never touches text tags or audio. The decode limits (16,384 px a side, 40 MP, 25 MB download) apply whatever the maximum, and every embed keeps its preview, verified backup and Undo.
+**What never changes.** Scaling keeps the aspect ratio and never touches text tags or audio. The decode limits (16,384 px a side, 40 MP, 25 MB download) apply whatever the maximum, and every embed needs a preview and a verified backup. Undo needs the saved backup.
 
 *Settings → Covers and art → Writing covers → Maximum dimension (px) · exported and imported with settings profiles.*
 
@@ -231,7 +231,7 @@ Where covers come from and when they can be written into a file. This page expla
 
 **When to change it.** Choose Replace anyway in one preview when a smaller cover is correct.
 
-**What never changes.** Replace anyway makes a new preview. Writing still requires confirmation and Undo.
+**What never changes.** Replace anyway makes a new preview. Writing still requires confirmation. Undo needs the saved backup.
 
 *Settings → Covers and art → Writing covers → Larger covers · exported and imported with settings profiles.*
 
@@ -258,7 +258,7 @@ The request runs within Parallel source limit and the shared 55-second search bu
 
 **When to change it.** Leave it on. Turn it off only to save one Cover Art Archive request per discovery, or when only the matched release's own scans should be offered.
 
-**What never changes.** An album-group cover is only a candidate: its preview passes the same validation as every cover (JPEG, PNG or WebP, decoded within 16,384 px a side and 40 MP), requests use HTTPS to the Cover Art Archive (and its archive.org redirects) only, and every embed needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** An album-group cover is only a candidate: its preview passes the same validation as every cover (JPEG, PNG or WebP, decoded within 16,384 px a side and 40 MP), requests use HTTPS to the Cover Art Archive (and its archive.org redirects) only, and every embed needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Cover sources → Exact album source · exported and imported with settings profiles.*
 
@@ -308,7 +308,7 @@ The request runs within Parallel source limit and the shared 55-second search bu
 
 **When to change it.** Turn it off when folder images in your library are unreliable or when only provider covers should be offered; leave it on to reuse covers the album's other tracks already carry.
 
-**What never changes.** Discovery never reads outside the track's folder, skips links, reads at most 2,000 directory entries and never offers the file its own cover. Every embed still needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** Discovery never reads outside the track's folder, skips links, reads at most 2,000 directory entries and never offers the file its own cover. Every embed still needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Cover sources → Local source · exported and imported with settings profiles.*
 
@@ -333,7 +333,7 @@ The request runs within Parallel source limit and the shared 55-second search bu
 
 **When to change it.** Turn it on when the Plex posters of your albums are trustworthy and you want them offered in Review; keep it off while Plex takes its posters from the files, where it can only repeat their (possibly wrong) covers.
 
-**What never changes.** The poster of another album or another act is never offered, nor the file's own cover; discovery only reads from the configured Plex server and changes nothing there. Every embed still needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** The poster of another album or another act is never offered, nor the file's own cover; discovery only reads from the configured Plex server and changes nothing there. Every embed still needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Cover sources → Plex source · exported and imported with settings profiles.*
 
@@ -383,7 +383,7 @@ The request runs within Parallel source limit and the shared 55-second search bu
 
 **When to change it.** Turn it on when you have a Fanart.tv API key and want another source of covers for albums research matched in MusicBrainz.
 
-**What never changes.** Only covers of the exact album group are kept, images come only from assets.fanart.tv over HTTPS, the key is never stored in settings or profiles, and every embed needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** Only covers of the exact album group are kept, images come only from assets.fanart.tv over HTTPS, the key is never stored in settings or profiles, and every embed needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Cover sources → Fanart.tv · exported and imported with settings profiles.*
 
@@ -433,7 +433,7 @@ The request runs within Parallel source limit and the shared 55-second search bu
 
 **When to change it.** Turn it on when you have a TheAudioDB key and the Cover Art Archive, Apple and Deezer often miss your albums.
 
-**What never changes.** Only tight artist and album matches are kept, images come only from TheAudioDB's album image path over HTTPS, and every embed needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** Only tight artist and album matches are kept, images come only from TheAudioDB's album image path over HTTPS, and every embed needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Cover sources → TheAudioDB · exported and imported with settings profiles.*
 
@@ -485,7 +485,7 @@ Small, personal, non-commercial use only. Read the Last.fm API terms at https://
 
 **When to change it.** Only desktop Settings can switch this on. Read the warning before you decide. Cancel leaves it off. You can switch it off without answering a question.
 
-**What never changes.** Switching this on does not write music files. Embedding a cover requires an exact preview, a verified backup and a write with Undo.
+**What never changes.** Switching this on does not write music files. Embedding a cover requires an exact preview and a verified backup. Undo needs the saved backup.
 
 *Settings → Covers and art → Cover sources → Last.fm · exported and imported with settings profiles.*
 
@@ -712,7 +712,7 @@ The Needs attention filter includes Small cover albums once the facts exist, and
 
 **When to change it.** Turn it on when you review Brave covers in a pre-review (the batch cover search) or record cover decisions and want Full Auto to write them; leave it off when web covers should only ever be embedded from Review.
 
-**What never changes.** Full Auto never embeds an unreviewed web result or a folder, sibling or Plex cover, whatever the value. A reviewed web cover is written only with the bound preview, a verified backup and the write transaction with Undo.
+**What never changes.** Full Auto never embeds an unreviewed web result or a folder, sibling or Plex cover, whatever the value. A reviewed web cover is written only with the bound preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Writing covers → Advanced → Web fallback policy · exported and imported with settings profiles.*
 
@@ -737,7 +737,7 @@ The Needs attention filter includes Small cover albums once the facts exist, and
 
 **When to change it.** Choose Also when small or another edition's to let every reviewed cover replace a kept row's current one.
 
-**What never changes.** Keeping the current cover writes nothing; a replacement is the usual cover write (preview, verified backup, journal, Undo).
+**What never changes.** Keeping the current cover writes nothing. A replacement uses the usual preview, verified backup and journal. Undo needs the saved backup.
 
 *Settings → Covers and art → Writing covers → Advanced → Replace a kept row's cover · exported and imported with settings profiles.*
 
@@ -790,7 +790,7 @@ The link comes from MusicBrainz, so with MusicBrainz off no linked release is as
 
 **When to change it.** Choose Every discovery when Full Auto writes albums whose originals are mostly on Discogs (pre-LP singles, small labels) and the extra requests are acceptable; Never to keep every candidate's discovery to the linked releases it asks below three covers or for singles, without the album masters.
 
-**What never changes.** Discovery writes nothing: a Discogs image is offered like any candidate, ranked by the edition rules and embedded only through a reviewed pin or Full Auto's own cover rules, with the image checks, backup, verification and Undo.
+**What never changes.** Discovery writes nothing: a Discogs image is offered like any candidate, ranked by the edition rules and embedded only through a reviewed pin or Full Auto's own cover rules, with the image checks, backup and verification. Undo needs the saved backup.
 
 *Settings → Covers and art → Cover sources → Advanced → Candidate covers: Discogs sources · exported and imported with settings profiles.*
 
@@ -867,7 +867,7 @@ It needs MusicBrainz, which holds the links. Not bound into the Full Auto previe
 
 **When to change it.** Keep it on for libraries with 1950s and 1960s singles; turn it off only to keep Discogs requests to a minimum, for example on a slow connection.
 
-**What never changes.** Only releases an exact MusicBrainz release links are read. Their images are candidates ranked with every other cover, a label scan is never recommended, and every embed needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** Only releases an exact MusicBrainz release links are read. Their images are candidates ranked with every other cover, a label scan is never recommended, and every embed needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Discogs singles → Advanced → Linked Discogs for singles · exported and imported with settings profiles.*
 
@@ -894,7 +894,7 @@ Discogs searches per single, EPs, Reissues and Undated releases in the single se
 
 **When to change it.** Keep it on for libraries with many 45s and 78s; turn it off to save the Discogs search per single or EP discovery.
 
-**What never changes.** Images come only from Discogs' image host over HTTPS with the stored token, never logged; another act's single is never offered, and a found image is a candidate like any other: every embed needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** Images come only from Discogs' image host over HTTPS with the stored token, never logged; another act's single is never offered, and a found image is a candidate like any other: every embed needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Discogs singles → Advanced → Discogs single releases · exported and imported with settings profiles.*
 
@@ -972,7 +972,7 @@ A single after 1959 asks the singles of its year, then the unfiltered search; an
 
 **When to change it.** Raise it when original 78s or 45s are missing from a library of 1950s singles; lower it to speed up large batches when the first search usually answers.
 
-**What never changes.** Only Discogs' search with the stored token over HTTPS, at most one request per second; found images are candidates like any other, and every embed needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** Only Discogs' search with the stored token over HTTPS, at most one request per second; found images are candidates like any other, and every embed needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Discogs singles → Advanced → Discogs searches per single · exported and imported with settings profiles.*
 
@@ -998,7 +998,7 @@ A single after 1959 asks the singles of its year, then the unfiltered search; an
 
 **When to change it.** Choose With the singles for a library of EP-era releases whose EP sleeve you prefer; choose Never when EP sleeves keep winning over a single's label.
 
-**What never changes.** The order of the offers changes, nothing else: a cover is embedded only through the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** The order of the offers changes, nothing else: a cover is embedded only through the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Discogs singles → Advanced → EPs in the single search · exported and imported with settings profiles.*
 
@@ -1023,7 +1023,7 @@ A single after 1959 asks the singles of its year, then the unfiltered search; an
 
 **When to change it.** Turn it on when a single's only Discogs images are reissues and you would rather review one than have none.
 
-**What never changes.** An offered reissue is a candidate like any other: a reviewer sees it, and every embed needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** An offered reissue is a candidate like any other: a reviewer sees it, and every embed needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Discogs singles → Advanced → Reissues in the single search · exported and imported with settings profiles.*
 
@@ -1048,7 +1048,7 @@ A single after 1959 asks the singles of its year, then the unfiltered search; an
 
 **When to change it.** Turn it off when undated offers are mostly wrong for your library and you prefer no Discogs cover to a doubtful one.
 
-**What never changes.** An undated release is a candidate like any other; nothing is embedded without the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** An undated release is a candidate like any other; nothing is embedded without the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Discogs singles → Advanced → Undated releases in the single search · exported and imported with settings profiles.*
 
@@ -1073,7 +1073,7 @@ A single after 1959 asks the singles of its year, then the unfiltered search; an
 
 **When to change it.** Lower it to 0 when only the original year's pressings should be offered; raise it for songs that reached other countries years later.
 
-**What never changes.** The window only decides which releases are offered; every embed needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** The window only decides which releases are offered; every embed needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Discogs singles → Advanced → Years after the original year · exported and imported with settings profiles.*
 
@@ -1098,7 +1098,7 @@ A single after 1959 asks the singles of its year, then the unfiltered search; an
 
 **When to change it.** Put your own country first for a library of its singles (for example UK for a British library); empty it to follow only MusicBrainz's release country.
 
-**What never changes.** It only reorders the offers and costs no request; every embed needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** It only reorders the offers and costs no request; every embed needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Discogs singles → Advanced → Preferred pressing countries · exported and imported with settings profiles.*
 
@@ -1130,7 +1130,7 @@ A Full Auto preview binds a value other than Keep the current cover, so changing
 
 **When to change it.** Choose Embed the store graphic to embed the best-ranked cover whatever its design, Never embed when you prefer no cover to a store design, Hold the whole track for review to decide every such single yourself before anything is written, or Write the tags, hold the cover to let the tags through and choose only the cover.
 
-**What never changes.** No value removes a cover or embeds without the exact image preview, a verified backup and the write transaction with Undo; the tags follow their own evidence rules whatever the value, and a reviewer's approval is never removed.
+**What never changes.** No value removes a cover or embeds without the exact image preview, a verified backup and the write transaction. Undo needs the saved backup. The tags follow their own evidence rules whatever the value, and a reviewer's approval is never removed.
 
 *Settings → Covers and art → Discogs singles → Advanced → Store graphics of pre-1970 singles · exported and imported with settings profiles.*
 
@@ -1155,7 +1155,7 @@ A Full Auto preview binds a value other than Keep the current cover, so changing
 
 **When to change it.** Choose Report it in the warning only when you keep compilation covers on purpose and do not want them in the attention list.
 
-**What never changes.** Reporting only: the old cover is never removed and nothing else is written or skipped whatever the value; a new cover still needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** Reporting only: the old cover is never removed and nothing else is written or skipped whatever the value; a new cover still needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Discogs singles → Advanced → Old cover after an album change · exported and imported with settings profiles.*
 
@@ -1180,7 +1180,7 @@ A Full Auto preview binds a value other than Keep the current cover, so changing
 
 **When to change it.** Keep it on. Turn it off only to compare with the basic order or when the explicit and clean ordering keeps preferring the wrong edition for your library; a reviewer can always choose another cover in Review or in `artwork_choices`.
 
-**What never changes.** Ranking only reorders: every candidate stays on offer, a non-front scan is never recommended, and every embed needs the exact image preview, a verified backup and the write transaction with Undo.
+**What never changes.** Ranking only reorders: every candidate stays on offer, a non-front scan is never recommended, and every embed needs the exact image preview, a verified backup and the write transaction. Undo needs the saved backup.
 
 *Settings → Covers and art → Cover editions → Advanced → Cover editions · exported and imported with settings profiles.*
 
@@ -1207,7 +1207,7 @@ Discovery reads the group's dated official editions (one cached MusicBrainz brow
 
 **When to change it.** Choose Any country when your library prefers a regional edition's sleeve, or to save the browse on a slow connection.
 
-**What never changes.** Only the order of the offered covers changes; a cover is written after a reviewer's choice or a Full Auto cover route, with the exact image preview, a verified backup and Undo.
+**What never changes.** Only the order of the offered covers changes. A cover is written after a reviewer's choice or a Full Auto cover route, with the exact image preview and a verified backup. Undo needs the saved backup.
 
 *Settings → Covers and art → Cover editions → Advanced → Cover country · exported and imported with settings profiles.*
 

@@ -40,13 +40,15 @@ from PySide6.QtCore import QAbstractItemModel, QEvent, QObject, QPoint, Qt, QTim
 from PySide6.QtGui import QAction, QFont, QFontMetrics, QHelpEvent, QMouseEvent
 from PySide6.QtWidgets import QApplication, QHeaderView, QMenu, QTableView, QToolTip
 
+from beatneat.ui import review_messages as words
+
 ContentWidth = str | Callable[[QFont], int]
 ColumnRole = Literal["elastic", "compact", "fixed"]
 # The text margins and focus frame of a cell, and the sort indicator beside a column title.
 CELL_PADDING: Final = 18
 TITLE_PADDING: Final = 34
 MIN_COLUMN_WIDTH: Final = 56
-FIT_ACTION_TEXT: Final = "Fit columns to the window"
+FIT_ACTION_TEXT: Final = words.LIBRARY_FIT_COLUMNS.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -472,9 +474,9 @@ def add_fit_action(menu: QMenu, table: QTableView) -> QAction | None:
     fitter = fitter_for(table)
     if fitter is None:
         return None
-    action = menu.addAction(FIT_ACTION_TEXT)
+    action = menu.addAction(words.LIBRARY_FIT_COLUMNS())
     action.setObjectName("fitColumnsAction")
-    action.setToolTip("Give every column you resized back to the fit: the columns fill the width.")
+    action.setToolTip(words.LIBRARY_FIT_COLUMNS_TIP())
     action.setEnabled(bool(fitter.user_widths()))
     action.triggered.connect(fitter.reset)
     return action

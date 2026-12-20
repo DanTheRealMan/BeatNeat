@@ -11,11 +11,16 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from io import BufferedReader
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from beatneat.filesystem import no_replace
 
-_NO_EXCLUSIVE_MOVE = {errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EINVAL}
+if TYPE_CHECKING:
+    from beatneat.application.exact_files import Opened
+
+# The folder beside a copy in which it waits for its removal.
+PRIVATE_FOLDER = ".beatneat-recovery-"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,9 +40,11 @@ class _Entry:
             return True
         return False
 
-    def open_read(self) -> int:
+    def open_read(self) -> Opened:
+        from beatneat.application.exact_files import Opened
+
         flags = os.O_RDONLY | vars(os)["O_NOFOLLOW"] | vars(os)["O_NONBLOCK"]
-        return os.open(self.name, flags, dir_fd=self.directory)
+        return Opened(os.open(self.name, flags, dir_fd=self.directory))
 
     def move_to(self, other: _Entry) -> None:
         no_replace.move_posix(
@@ -80,7 +87,7 @@ def _private(directory: int) -> bool:
 
 @contextmanager
 def _private_folder(parent: int) -> Iterator[tuple[Path, int]]:
-    folder = Path(f".beatneat-recovery-{uuid4().hex}")
+    folder = Path(f"{PRIVATE_FOLDER}{uuid4().hex}")
     os.mkdir(folder, mode=0o700, dir_fd=parent)
     created = os.stat(folder, dir_fd=parent, follow_symlinks=False)
     with _directory(folder, parent=parent) as directory:
@@ -101,7 +108,7 @@ def _take(source: _Entry, held: _Entry) -> None:
     try:
         source.move_to(held)
     except OSError as error:
-        if error.errno not in _NO_EXCLUSIVE_MOVE or not held.absent():
+        if error.errno not in no_replace.NO_EXCLUSIVE_MOVE or not held.absent():
             raise
         # Only this operation can write into its new private folder. Never use a replacing
         # rename in the other direction, where a writer can take the name.
@@ -109,31 +116,60 @@ def _take(source: _Entry, held: _Entry) -> None:
         os.rename(source.name, held.name, src_dir_fd=source.directory, dst_dir_fd=held.directory)
 
 
+def _matches(entry: _Entry, descriptor: Opened, *, look: bool = False) -> bool:
+    """Verify the directory-relative name without following a redirected path.
+
+    ``look``: equal size, time and change time are enough. Only for a name that is checked
+    again before anything is removed, or that was just opened in our private folder.
+    """
+    from beatneat.application.exact_files import descriptor_content, same_id, version
+
+    named, now = entry.stat(), os.fstat(descriptor)
+    if not stat.S_ISREG(named.st_mode) or named.st_size != now.st_size:
+        return False
+    if same_id(descriptor.info, named) or (look and _unchanged(now, named)):
+        return True
+    position = os.lseek(descriptor, 0, os.SEEK_CUR)
+    fresh = entry.open_read()
+    try:
+        if descriptor_content(fresh) != descriptor_content(descriptor):
+            return False
+        after = entry.stat()
+        return stat.S_ISREG(after.st_mode) and version(named) == version(after)
+    finally:
+        os.close(fresh)
+        os.lseek(descriptor, position, os.SEEK_SET)
+
+
 def _unchanged(before: os.stat_result, after: os.stat_result) -> bool:
     return (
-        os.path.samestat(before, after)
-        and before.st_size == after.st_size
+        before.st_size == after.st_size
         and before.st_mtime_ns == after.st_mtime_ns
         and before.st_ctime_ns == after.st_ctime_ns
     )
 
 
 def _copy_back(
-    held: _Entry, source: _Entry, stream: BufferedReader, before: os.stat_result
+    held: _Entry, source: _Entry, stream: BufferedReader, opened: Opened, before: os.stat_result
 ) -> None:
     from beatneat.application.database_maintenance import write_verified_copy_bytes
+    from beatneat.application.exact_files import Opened
 
     # Both descriptors remain open until the copy and both names have been checked. A failed
     # copy never justifies unlinking by name in the shared folder. Keep and report both names.
     flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | vars(os)["O_NOFOLLOW"]
-    descriptor = os.open(source.name, flags, 0o600, dir_fd=source.directory)
+    descriptor = Opened(os.open(source.name, flags, 0o600, dir_fd=source.directory))
     with os.fdopen(descriptor, "w+b") as output:
-        created = os.fstat(descriptor)
-        if not created.st_ino or not os.path.samestat(created, source.stat()):
+        if not _matches(source, descriptor):
             raise OSError(errno.EIO, "The returned copy could not be identified", source.name)
         copied = write_verified_copy_bytes(stream, output, before, source.name)
         held.require_private()
-        if not _unchanged(before, held.stat()) or not _unchanged(copied, source.stat()):
+        if (
+            not _unchanged(before, held.stat())
+            or not _unchanged(copied, source.stat())
+            or not _matches(held, opened)
+            or not _matches(source, descriptor)
+        ):
             raise OSError(errno.EIO, "The returned copy changed", source.name)
         os.unlink(held.name, dir_fd=held.directory)
 
@@ -144,14 +180,15 @@ def _put_back(held: _Entry, source: _Entry) -> None:
         held.move_to(source)
         return
     except OSError as error:
-        if error.errno not in _NO_EXCLUSIVE_MOVE or not stat.S_ISREG(held.stat().st_mode):
+        if error.errno not in no_replace.NO_EXCLUSIVE_MOVE or not stat.S_ISREG(held.stat().st_mode):
             raise
 
-    with os.fdopen(held.open_read(), "rb") as stream:
-        before = os.fstat(stream.fileno())
+    opened = held.open_read()
+    with os.fdopen(opened, "rb") as stream:
+        before = opened.info
         if (
             not stat.S_ISREG(before.st_mode)
-            or not before.st_ino
+            or not _matches(held, opened)
             or not _unchanged(before, held.stat())
         ):
             raise OSError(errno.EIO, "The file held for recovery changed", held.name)
@@ -166,12 +203,10 @@ def _put_back(held: _Entry, source: _Entry) -> None:
         except FileExistsError:
             raise
         except (OSError, NotImplementedError):
-            _copy_back(held, source, stream, before)
+            _copy_back(held, source, stream, opened, before)
         else:
             held.require_private()
-            if not os.path.samestat(before, held.stat()) or not os.path.samestat(
-                before, source.stat()
-            ):
+            if not _matches(held, opened) or not _matches(source, opened):
                 raise OSError(errno.EIO, "The returned link changed", source.name)
             os.unlink(held.name, dir_fd=held.directory)
 
@@ -198,33 +233,46 @@ def _return_error(
 
 
 def _retire(
-    descriptor: int,
+    descriptor: Opened,
     path: Path,
     source: _Entry,
     held: _Entry,
     folder: Path,
-    verifier: Callable[[int], bool],
+    verifier: Callable[[Opened], bool],
 ) -> bool:
+    from beatneat.application.exact_files import same_id
+
     _take(source, held)
     removed = False
+    moved = descriptor
     try:
         # The move changes ctime. From here even a same-length write invalidates the proof.
-        before = os.fstat(descriptor)
-        os.lseek(descriptor, 0, os.SEEK_SET)
+        linked = os.fstat(descriptor)
+        if not linked.st_nlink:
+            return False
+        if not same_id(descriptor.info, held.stat()):
+            # Nothing says that the file in the private folder is the one opened before. Read
+            # the file that will be removed.
+            moved = held.open_read()
+        before = os.fstat(moved)
+        os.lseek(moved, 0, os.SEEK_SET)
         if (
-            not os.path.samestat(before, held.stat())
-            or not verifier(descriptor)
+            not _matches(held, moved, look=True)
+            or not verifier(moved)
             or not source.absent()
             or not _bound(source.directory, path.parent)
             or not _bound(held.directory, folder, parent=source.directory)
             or not _private(held.directory)
-            or not _unchanged(before, held.stat())
+            or not _unchanged(before, os.fstat(moved))
+            or not _matches(held, moved, look=True)
         ):
             return False
         os.unlink(held.name, dir_fd=held.directory)
         removed = True
         return True
     finally:
+        if moved != descriptor:
+            os.close(moved)
         if not removed:
             try:
                 _put_back(held, source)
@@ -232,11 +280,11 @@ def _retire(
                 raise _return_error(path, source, held, folder, error) from error
 
 
-def retire_posix_copy(path: Path, verifier: Callable[[int], bool]) -> bool:
+def retire_posix_copy(path: Path, verifier: Callable[[Opened], bool]) -> bool:
     """Keep the inode and both directories open. Never unlink a name in the shared folder."""
     try:
         metadata = path.lstat()
-        if not stat.S_ISREG(metadata.st_mode) or not metadata.st_ino:
+        if not stat.S_ISREG(metadata.st_mode):
             return False
         with _directory(path.parent) as parent:
             source = _Entry(parent, Path(path.name))
@@ -244,8 +292,11 @@ def retire_posix_copy(path: Path, verifier: Callable[[int], bool]) -> bool:
             try:
                 if (
                     not _unchanged(metadata, os.fstat(descriptor))
+                    or not _matches(source, descriptor, look=True)
                     or not verifier(descriptor)
+                    or not _unchanged(metadata, os.fstat(descriptor))
                     or not _unchanged(metadata, source.stat())
+                    or not _matches(source, descriptor, look=True)
                     or not _bound(parent, path.parent)
                 ):
                     return False

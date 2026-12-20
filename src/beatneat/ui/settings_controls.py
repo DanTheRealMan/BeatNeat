@@ -95,6 +95,7 @@ from beatneat.ui.automation_access_settings import (
 from beatneat.ui.browser_review_settings import BrowserReviewSettingsGroup
 from beatneat.ui.cache_space_settings import CacheRetentionSettingsGroup, CacheSpaceSettingsGroup
 from beatneat.ui.candidate_artwork_settings import CandidateArtworkSettingsGroup
+from beatneat.ui.claude_extension_settings import ClaudeExtensionRow
 from beatneat.ui.cover_facts_settings import CoverFactsSettingsGroup
 from beatneat.ui.cover_followup_settings import (
     ArtworkSinglesSettingsGroup,
@@ -1500,6 +1501,7 @@ class SettingsControls(WindowController):
                 "path_update_mode",
                 "naming_template",
                 "copy_shared_album_images",
+                "move_folder_rest",
                 "playlist_files_follow_changes",
                 "playlist_index_enabled",
                 "playlist_index_full_listing_days",
@@ -2245,6 +2247,9 @@ class SettingsControls(WindowController):
                 "server_job_on_window_close",
             )
         )
+        # 0.9.2: save BeatNeat for the Claude app (ui/claude_extension_settings.py).
+        self.claude_extension_row = ClaudeExtensionRow()
+        self.claude_extension_row.add_rows(form)
         # 0.8.59: who writes, Hand writing to the server... and Take over writing... beside the
         # take-over's times (ui/writer_handover_settings.py); the writer controller keeps it
         # current.

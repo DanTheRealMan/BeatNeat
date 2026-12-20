@@ -10,12 +10,11 @@ from __future__ import annotations
 from queue import Empty, SimpleQueue
 from typing import Any
 
+from beatneat.ui import review_messages as words
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_server_service import ToolService
 
-COVER_CANCEL_NOTE = (
-    "Files already written stay written. If their backups are kept, Undo can still put them back."
-)
+COVER_CANCEL_NOTE = words.COVERS_WRITE_CANCEL_NOTE.text
 
 _TERMINAL = frozenset({"paused", "completed", "failed", "refused", "cancelled", "interrupted"})
 
@@ -33,7 +32,7 @@ def wait_for_cover_run(
         progress(
             int(current.get("done") or 0),
             int(current.get("total") or 0),
-            "Writing and verifying album covers",
+            words.COVERS_WRITE_WRITING(),
         )
         try:
             action = requests.get_nowait()

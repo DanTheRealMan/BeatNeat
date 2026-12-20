@@ -50,6 +50,7 @@ from sqlalchemy.exc import IntegrityError
 
 from beatneat.application.recovery_attention import (
     MARKED_RESOLVED_STAGE,
+    RESTORED_BATCH_STAGE,
     RecoveryAttention,
     RecoveryAttentionService,
     RecoveryCategory,
@@ -248,11 +249,19 @@ class RecoveryCheckService:
         events = self._events(attention)
         head = _head(events)
         paths, more = self._paths(attention, events)
+        if attention.transaction_kind == "bulk_file_undo":
+            # Include the full list the listener sees, even past the path detail limit.
+            head.append(attention.detail)
         token = _digest(head, paths)
         marked = attention.stage == MARKED_RESOLVED_STAGE
         automatic = "reconcile_inventory" in attention.resolution_options
         waiting = self._waiting(attention) is not None
         given_up = marked and self._given_up(operation_id) is not None
+        group_mark = (
+            given_up
+            and attention.transaction_kind == "file_undo"
+            and operation_id in open_group_members(self._session_factory)
+        )
         refusal = _refusal(attention, marked=marked, automatic=automatic, waiting=waiting)
         if (
             waiting
@@ -269,7 +278,9 @@ class RecoveryCheckService:
             category=attention.category,
             transaction_kind=attention.transaction_kind,
             title=_title(attention),
-            summary=_summary(
+            summary="Undo the mark for the batch to resume this song with it."
+            if group_mark
+            else _summary(
                 attention,
                 events,
                 marked=marked,
@@ -283,7 +294,9 @@ class RecoveryCheckService:
             more_paths=more,
             marked_resolved=marked,
             can_mark_resolved=refusal is None,
-            can_undo=marked and (given_up or attention.transaction_kind in RESOLVABLE_KINDS),
+            can_undo=marked
+            and not group_mark
+            and (given_up or attention.transaction_kind in RESOLVABLE_KINDS),
             can_settle_automatically=automatic and not marked,
             refusal=refusal,
             facts_token=token,
@@ -396,6 +409,10 @@ class RecoveryCheckService:
                 "This entry is not marked as resolved, so there is no mark to undo."
             )
         if (given_up := self._given_up(operation_id)) is not None:
+            if attention.transaction_kind == "file_undo" and operation_id in open_group_members(
+                self._session_factory
+            ):
+                raise RecoveryCheckError("Undo the mark for the batch to resume this song with it.")
             try:
                 reopen_marked(self._session_factory, given_up)
             except IntegrityError as error:
@@ -506,7 +523,27 @@ class RecoveryCheckService:
                 )
                 for path, role, starts in shown
             )
+            if events and checks and all(c.reachable and not c.exists for c in checks):
+                # Neither the original nor a possible moved name holds the song.
+                # Include the copy locations in the same read-only facts and token.
+                checks += tuple(
+                    self._path_check(str(path), role, (), since=since, reachable=accessible([path]))
+                    for path, role in self._copy_locations(attention, events[0])
+                )
         return checks, max(0, len(roles) - len(shown))
+
+    def _copy_locations(self, attention: RecoveryAttention, intent: Any) -> list[tuple[Path, str]]:
+        from beatneat.application import artwork_recovery, file_recovery
+
+        try:
+            if attention.category == "file":
+                return file_recovery.recorded_copies(intent)
+            if attention.category == "artwork":
+                return artwork_recovery.recorded_copies(intent, self._artwork_store)
+        except (ValueError, OSError):
+            # An incomplete legacy receipt cannot establish trustworthy copy paths.
+            return []
+        return []
 
     def _path_check(
         self,
@@ -608,6 +645,8 @@ def _refusal(
 ) -> str | None:
     if marked:
         return "This entry is already marked as resolved."
+    if attention.stage == RESTORED_BATCH_STAGE:
+        return "There is nothing left to undo for this batch."
     if automatic:
         return (
             "BeatNeat can prove what happened to this entry, so it settles it for you: use "
@@ -740,6 +779,8 @@ def _name(path: str) -> str:
 
 
 def _title(attention: RecoveryAttention) -> str:
+    if attention.stage == RESTORED_BATCH_STAGE:
+        return RESTORED_BATCH_STAGE
     if attention.category == "batch":
         count = len(attention.affected_paths)
         return f"Batch of {count:,} tag change{'' if count == 1 else 's'}"
@@ -781,6 +822,24 @@ def _summary(
             "Try again now on Home, or the next start, can finish it or put the original back. "
             "Marking it and undoing the mark change no file."
         )
+    if (
+        attention.transaction_kind == "file_undo"
+        and not marked
+        and attention.event_type != "RECOVERY_REQUIRED"
+        and not waiting
+    ):
+        return (
+            f"This Undo started on {started}. Check the song below. If it belongs to a batch, "
+            "open Bulk Undo in Activity to see which songs still need attention."
+        )
+    if attention.transaction_kind == "bulk_file_undo" and not marked:
+        if waiting:
+            return (
+                "Keep the songs as they are now. If you mark this entry as resolved, BeatNeat "
+                "won't finish the change. No files change. Undo the mark to try again.\n"
+                + attention.detail
+            )
+        return attention.detail
     if waiting:
         return (
             f"This change started on {started} and was interrupted. It waits because a drive, a "

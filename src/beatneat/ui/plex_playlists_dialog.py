@@ -42,28 +42,23 @@ from beatneat.audio.mood_profile import CALIBRATION
 from beatneat.automation.desktop_server import DesktopRunUnconfirmed
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import InventoryRecordModel
-from beatneat.domain.measurement_notes import RETAINED_NOTE
 from beatneat.domain.musical_tag_values import MOODS
 from beatneat.domain.playlist_order import CAMELOT_KEYS
 from beatneat.domain.playlist_recipe_fields import PLAYLIST_FIELD_LABELS, PlaylistRecipeSort
 from beatneat.domain.playlist_source_filters import PlaylistSourceFilter
-from beatneat.domain.plex_playlist_recipe import (
-    AXIS_RANGE_INFORMATIONAL,
-    NO_CONFIRMED_BAND_INFORMATIONAL,
-    NO_CONFIRMED_BAND_LABEL,
-    PlaylistAxisRange,
-)
+from beatneat.domain.plex_playlist_recipe import PlaylistAxisRange
+from beatneat.messages import current_catalog, display_number, using_catalog, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
 from beatneat.ui.action_icons import action_icon, set_action_icon, state_glyph_pixmap
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.job_choices import confirm_run_cancel, run_start_choice
-from beatneat.ui.playlist_metadata_editor import PlaylistMetadataEditor
+from beatneat.ui.playlist_metadata_editor import PlaylistMetadataEditor, field_label
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.setting_info import INFO_BUTTON_SIZE
 from beatneat.ui.table_fit import TableFit, fit_table
 from beatneat.ui.table_widgets import remember_table_layout
 from beatneat.ui.theme import THEME_TOKENS
-from beatneat.ui.tool_common import plural
 from beatneat.ui.tool_run import STEP_APPLY, STEP_AUDIT, STEP_PREVIEW, STEP_REVIEW, STEP_UNDO
 from beatneat.ui.tool_server_service import ToolServerService, ToolService
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
@@ -74,16 +69,15 @@ _OPERATIONS = "plex.playlists.recipes."
 _FILE_TARGET = "file"
 _TAG_READ = "plex.playlists.tags.read"
 _RECIPE_JOB_LABELS = {
-    "preview": "Preparing the playlist preview on the automation server…",
-    "execute": "Applying the confirmed playlist on the automation server…",
-    "undo": "Restoring the playlist on the automation server…",
-    "delete_preview": "Preparing the recipe deletion on the automation server…",
-    "delete": "Deleting the recipe on the automation server…",
+    "preview": words.RECIPE_EDITOR_PREVIEW_JOB,
+    "execute": words.RECIPE_EDITOR_EXECUTE_JOB,
+    "undo": words.RECIPE_EDITOR_UNDO_JOB,
+    "delete_preview": words.RECIPE_EDITOR_DELETE_PREVIEW_JOB,
+    "delete": words.RECIPE_EDITOR_DELETE_JOB,
 }
 _ORDER_FIT = TableFit(elastic={1: 10, 2: 6}, weights={1: 2.0, 2: 1.0})
 _NUMERIC_RANGE = "numeric_range"
 _ACTIVE = frozenset({"queued", "running"})
-_LOADING_PLAYLISTS = "Reading Plex playlists…"
 _CHANGE_ICONS = {
     "Added": ("add", "ok"),
     "Removed": ("remove", "danger"),
@@ -91,12 +85,85 @@ _CHANGE_ICONS = {
     "Moved": ("sync", "accent2"),
 }
 _EMPTY_ORDERS = {
-    "before": ("Preview to see the current playlist.", "The current playlist is empty."),
-    "after": ("Preview to see the proposed playlist.", "No tracks match this recipe."),
-    "create": ("Preview to see the playlist order.", "No tracks match this recipe."),
+    "before": (words.RECIPE_EDITOR_BEFORE_HINT, words.RECIPE_EDITOR_EMPTY),
+    "after": (words.RECIPE_EDITOR_AFTER_HINT, words.RECIPE_EDITOR_NONE),
+    "create": (words.RECIPE_EDITOR_ORDER_HINT, words.RECIPE_EDITOR_NONE),
 }
-_PLAYLIST_COLUMNS = ("Position", "Track", "Artist", "Change")
-_MEASUREMENT_COLUMNS = ("Key", "BPM", "Energy")
+_PLAYLIST_COLUMNS = (
+    words.RECIPE_EDITOR_POSITION,
+    words.RECIPE_EDITOR_TRACK,
+    words.RECIPE_EDITOR_ARTIST,
+    words.RECIPE_EDITOR_CHANGE,
+)
+_MEASUREMENT_COLUMNS = (
+    words.RECIPE_EDITOR_KEY,
+    words.RECIPE_EDITOR_BPM,
+    words.RECIPE_EDITOR_ENERGY,
+)
+
+
+_CHANGE_NAMES = {
+    "Added": words.RECIPE_PREVIEW_ADDED,
+    "Removed": words.RECIPE_PREVIEW_REMOVED,
+    "Kept": words.RECIPE_PREVIEW_KEPT,
+    "Moved": words.RECIPE_PREVIEW_MOVED,
+}
+_CHANGE_COUNTS = {
+    "added": words.RECIPE_PREVIEW_COUNT_ADDED,
+    "removed": words.RECIPE_PREVIEW_COUNT_REMOVED,
+    "kept": words.RECIPE_PREVIEW_COUNT_KEPT,
+    "moved": words.RECIPE_PREVIEW_COUNT_MOVED,
+}
+_BANDS = {
+    "Low": words.RECIPE_PREVIEW_LOW,
+    "High": words.RECIPE_PREVIEW_HIGH,
+    "Negative": words.RECIPE_PREVIEW_NEGATIVE,
+    "Positive": words.RECIPE_PREVIEW_POSITIVE,
+}
+_MOODS = {
+    "Upbeat": words.RECIPE_PREVIEW_UPBEAT,
+    "Tense": words.RECIPE_PREVIEW_TENSE,
+    "Calm": words.RECIPE_PREVIEW_CALM,
+    "Melancholy": words.RECIPE_PREVIEW_MELANCHOLY,
+}
+_AXES = {"energy": words.RECIPE_FIELD_ENERGY, "valence": words.RECIPE_FIELD_VALENCE}
+
+
+def _playlist_note(original: str) -> str:
+    """Only the built-in recipe notices have translations. Keep other evidence verbatim."""
+    for message in (
+        words.SYNC_DIALOG_FILE_NOTE,
+        words.SYNC_DIALOG_TOO_MANY,
+        words.SYNC_DIALOG_FILE_TAGS,
+        words.SYNC_DIALOG_RECIPE_TAGS,
+    ):
+        if original == message.text:
+            return message()
+    return original
+
+
+class _PlaylistStatus(QLabel):
+    """The first list response can retire its own notice only."""
+
+    _loading = False
+
+    def setText(self, text: str, /) -> None:
+        self._loading = False
+        super().setText(text)
+
+    def clear(self) -> None:
+        self._loading = False
+        super().clear()
+
+    def show_loading(self) -> None:
+        self._loading = True
+        super().setText(words.PLAYLISTS_LOADING())
+
+    def finish_loading(self, *, targets_unavailable: bool) -> None:
+        if self._loading:
+            self.clear()
+            if targets_unavailable:
+                self.setText(words.RECIPE_EDITOR_UNAVAILABLE())
 
 
 class PlexPlaylistsDialog(QDialog):
@@ -127,7 +194,7 @@ class PlexPlaylistsDialog(QDialog):
         if embedded:
             self.setWindowFlags(Qt.WindowType.Widget)
         self.setObjectName("plexPlaylistsDialog")
-        self.setWindowTitle("Plex playlists")
+        self.setWindowTitle(words.RECIPE_EDITOR_TITLE())
         self.resize(1150, 700)
         self._factory = service_factory
         self._paths = paths
@@ -177,7 +244,7 @@ class PlexPlaylistsDialog(QDialog):
             layout.setContentsMargins(0, 0, 0, 0)
         else:
             layout.setContentsMargins(24, 18, 24, 18)
-            heading = self._label("Plex playlists")
+            heading = self._label(words.RECIPE_EDITOR_TITLE())
             heading.setProperty("typeStyle", "title")
             layout.addWidget(heading)
         content = QHBoxLayout()
@@ -193,8 +260,8 @@ class PlexPlaylistsDialog(QDialog):
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setVerticalSpacing(6)
         self.recipe = QComboBox(self)
-        self.recipe.setAccessibleName("Saved playlist recipe")
-        self.recipe.setPlaceholderText("Choose a saved recipe")
+        self.recipe.setAccessibleName(words.RECIPE_EDITOR_SAVED())
+        self.recipe.setPlaceholderText(words.RECIPE_EDITOR_CHOOSE_SAVED())
         self.recipe.setMinimumContentsLength(12)
         self.recipe.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
@@ -203,54 +270,54 @@ class PlexPlaylistsDialog(QDialog):
         recipe_controls = QHBoxLayout()
         recipe_controls.setSpacing(6)
         recipe_controls.addWidget(self.recipe, 1)
-        self.new_recipe_button = self._button(recipe_controls, "New recipe", self._new_recipe)
-        self.delete_recipe_button = self._button(
-            recipe_controls, "Delete recipe…", self._preview_delete
+        self.new_recipe_button = self._button(
+            recipe_controls, words.RECIPE_EDITOR_NEW(), self._new_recipe
         )
-        recipe_heading = self._label("Recipe")
+        self.delete_recipe_button = self._button(
+            recipe_controls, words.RECIPE_EDITOR_DELETE_PROMPT(), self._preview_delete
+        )
+        recipe_heading = self._label(words.RECIPE_EDITOR_RECIPE())
         recipe_heading.setProperty("typeStyle", "heading")
         form.addRow(recipe_heading)
         form.addRow(recipe_controls)
-        self.name = self._text_field(form, "Playlist name")
+        self.name = self._text_field(form, words.RECIPE_EDITOR_NAME())
         self.target = QComboBox(self)
-        self.target.setAccessibleName("Playlist destination")
+        self.target.setAccessibleName(words.RECIPE_EDITOR_DESTINATION())
         self.target.currentIndexChanged.connect(self._edited)
-        form.addRow("Destination", self.target)
+        form.addRow(words.RECIPE_EDITOR_TARGET(), self.target)
         self.file_target_row = QWidget(self)
         file_target_layout = QHBoxLayout(self.file_target_row)
         file_target_layout.setContentsMargins(0, 0, 0, 0)
         self.file_target = QLineEdit(self.file_target_row)
-        self.file_target.setAccessibleName("Playlist file path")
-        self.file_target.setPlaceholderText("Choose an .m3u file")
+        self.file_target.setAccessibleName(words.RECIPE_EDITOR_PATH())
+        self.file_target.setPlaceholderText(words.RECIPE_EDITOR_CHOOSE_FILE())
         self.file_target.textChanged.connect(self._edited)
         file_target_layout.addWidget(self.file_target, 1)
-        self._button(file_target_layout, "Browse…", self._browse_file_target)
-        form.addRow("Playlist file", self.file_target_row)
+        self._button(file_target_layout, words.RECIPE_EDITOR_BROWSE(), self._browse_file_target)
+        form.addRow(words.RECIPE_EDITOR_FILE_TARGET(), self.file_target_row)
         self.source = QComboBox(self)
-        self.source.setAccessibleName("Track source")
-        self.source.addItem("Match rules", "rules")
-        self.source.addItem("Approved Library selection", "selection")
+        self.source.setAccessibleName(words.RECIPE_EDITOR_SOURCE())
+        self.source.addItem(words.RECIPE_EDITOR_RULES_SOURCE(), "rules")
+        self.source.addItem(words.RECIPE_EDITOR_APPROVED(), "selection")
         self.source.currentIndexChanged.connect(self._edited)
-        form.addRow("Tracks", self.source)
+        form.addRow(words.RECIPE_EDITOR_TRACKS(), self.source)
         self.selection_count = self._label("")
         form.addRow("", self.selection_count)
         self.source_filter_label = self._label("")
-        self.source_filter_label.setAccessibleName("Imported playlist filter")
+        self.source_filter_label.setAccessibleName(words.RECIPE_EDITOR_FILTER())
         form.addRow(self.source_filter_label)
         divider = QFrame(self)
         divider.setFrameShape(QFrame.Shape.HLine)
         form.addRow(divider)
-        self.rules_heading = self._label("Rules")
+        self.rules_heading = self._label(words.RECIPE_EDITOR_RULES())
         self.rules_heading.setProperty("typeStyle", "heading")
         form.addRow(self.rules_heading)
         rules = form
         self.playlist_order = QComboBox(self)
-        self.playlist_order.setAccessibleName("Playlist order")
-        self.playlist_order.addItem("As listed", "as_listed")
-        self.playlist_order.addItem("By key and energy", "key_and_energy")
-        self.playlist_order.setToolTip(
-            "Prefer compatible keys and gradual changes in BPM and measured Energy."
-        )
+        self.playlist_order.setAccessibleName(words.RECIPE_EDITOR_ORDER())
+        self.playlist_order.addItem(words.RECIPE_EDITOR_LISTED(), "as_listed")
+        self.playlist_order.addItem(words.RECIPE_EDITOR_KEY_ORDER(), "key_and_energy")
+        self.playlist_order.setToolTip(words.RECIPE_EDITOR_PREFER())
         self.playlist_order.currentIndexChanged.connect(self._edited)
         self.order_fields = QWidget(self)
         order_row = QHBoxLayout(self.order_fields)
@@ -261,19 +328,19 @@ class PlexPlaylistsDialog(QDialog):
         self._create_order_model = QStandardItemModel(self.create_order)
         self.create_order.setModel(self._create_order_model)
         self.create_order.setObjectName("newPlaylistOrder")
-        self.create_order.setAccessibleName("Playlist order")
-        self.create_order.addItem("As listed", "as_listed")
-        self.create_order.addItem("Randomize", "random")
-        self.create_order.addItem("By key and energy", "key_and_energy")
-        for field, label in PLAYLIST_FIELD_LABELS.items():
-            self.create_order.addItem(label, field)
+        self.create_order.setAccessibleName(words.RECIPE_EDITOR_ORDER())
+        self.create_order.addItem(words.RECIPE_EDITOR_LISTED(), "as_listed")
+        self.create_order.addItem(words.RECIPE_EDITOR_RANDOM(), "random")
+        self.create_order.addItem(words.RECIPE_EDITOR_KEY_ORDER(), "key_and_energy")
+        for field in PLAYLIST_FIELD_LABELS:
+            self.create_order.addItem(field_label(field), field)
         self.create_order.currentIndexChanged.connect(self._edited)
         self.create_order.activated.connect(self._choose_new_order)
         order_choices.addWidget(self.create_order)
         self.order_direction = QComboBox(self)
-        self.order_direction.setAccessibleName("Playlist order direction")
-        self.order_direction.addItem("Ascending", False)
-        self.order_direction.addItem("Descending", True)
+        self.order_direction.setAccessibleName(words.RECIPE_EDITOR_DIRECTION())
+        self.order_direction.addItem(words.RECIPE_EDITOR_ASCENDING(), False)
+        self.order_direction.addItem(words.RECIPE_EDITOR_DESCENDING(), True)
         self.order_direction.currentIndexChanged.connect(self._edited)
         order_choices.addWidget(self.order_direction)
         order_row.addLayout(order_choices, 1)
@@ -283,18 +350,18 @@ class PlexPlaylistsDialog(QDialog):
         self.order_info.setFixedSize(INFO_BUTTON_SIZE, INFO_BUTTON_SIZE)
         self.order_info.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.order_info.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.order_info.setAccessibleName("About playlist order")
-        self.order_info.setToolTip("About playlist order")
+        self.order_info.setAccessibleName(words.RECIPE_EDITOR_ABOUT_ORDER())
+        self.order_info.setToolTip(words.RECIPE_EDITOR_ABOUT_ORDER())
         set_action_icon(self.order_info, "setting info", size=18)
         self.order_info.setIconSize(QSize(16, 16))
         self.order_info.clicked.connect(lambda: self._show_help("plex"))
         order_row.addWidget(self.order_info)
-        rules.addRow("Playlist order", self.order_fields)
+        rules.addRow(words.RECIPE_EDITOR_ORDER(), self.order_fields)
         self.rule_text = {
-            "genre_branch": self._picker(rules, "Genre branch", ()),
+            "genre_branch": self._picker(rules, words.RECIPE_EDITOR_BRANCH(), ()),
             "musical_key": self._picker(
                 rules,
-                "Musical key",
+                words.RECIPE_EDITOR_MUSICAL_KEY(),
                 (
                     (f"{key} · {index}{mode}", key)
                     for index, pair in enumerate(CAMELOT_KEYS, 1)
@@ -302,32 +369,34 @@ class PlexPlaylistsDialog(QDialog):
                     for key in spellings.split()
                 ),
             ),
-            "mood": self._picker(rules, "Mood", ((mood, mood) for mood in MOODS)),
+            "mood": self._picker(
+                rules, words.RECIPE_EDITOR_MOOD(), ((_MOODS[mood](), mood) for mood in MOODS)
+            ),
         }
         self.range_fields: dict[str, tuple[QLineEdit, QLineEdit]] = {}
         self._range_rows: dict[str, QWidget] = {}
-        for label, lower, upper, split in (
-            ("Energy", "Low", "High", CALIBRATION.energy_sign_split),
-            ("Valence", "Negative", "Positive", CALIBRATION.valence_sign_split),
+        for axis, lower, upper, split in (
+            ("energy", "Low", "High", CALIBRATION.energy_sign_split),
+            ("valence", "Negative", "Positive", CALIBRATION.valence_sign_split),
         ):
-            axis = label.lower()
+            label = _AXES[axis]()
+            threshold = display_number(split, decimals=2)
             picker = self._picker(
                 rules,
                 label,
                 (
-                    (f"{lower} · < {split:.2f}", lower),
-                    (f"{upper} · > {split:.2f}", upper),
-                    (NO_CONFIRMED_BAND_LABEL, "Unknown"),
-                    ("Numeric range", _NUMERIC_RANGE),
+                    (f"{_BANDS[lower]()} · < {threshold}", lower),
+                    (f"{_BANDS[upper]()} · > {threshold}", upper),
+                    (words.RECIPE_PREVIEW_NO_BAND(), "Unknown"),
+                    (words.RECIPE_EDITOR_NUMERIC(), _NUMERIC_RANGE),
                 ),
             )
             picker.setToolTip(
-                f"Named bands match confirmed {label}. The split is shown rounded. "
-                f"The model requires at least {MOOD_CONFIDENCE_BAR:.0%} confidence."
+                words.RECIPE_PREVIEW_BAND(axis=label, confidence=f"{MOOD_CONFIDENCE_BAR:.0%}")
             )
             picker.setItemData(
                 picker.findData("Unknown"),
-                NO_CONFIRMED_BAND_INFORMATIONAL,
+                words.RECIPE_PREVIEW_NO_BAND_HINT(),
                 Qt.ItemDataRole.ToolTipRole,
             )
             self.rule_text[axis] = picker
@@ -336,24 +405,24 @@ class PlexPlaylistsDialog(QDialog):
             )
             self._update_axis_chip(picker)
             self._add_range_fields(rules, axis, label)
-        self.range_note = self._label(AXIS_RANGE_INFORMATIONAL)
+        self.range_note = self._label(words.RECIPE_PREVIEW_RANGE_HINT())
         rules.addRow(self.range_note)
-        self.no_band_note = self._label(NO_CONFIRMED_BAND_INFORMATIONAL)
+        self.no_band_note = self._label(words.RECIPE_PREVIEW_NO_BAND_HINT())
         rules.addRow(self.no_band_note)
-        self.decade = self._picker(rules, "Decade", ())
+        self.decade = self._picker(rules, words.RECIPE_EDITOR_DECADE(), ())
         self.rule_number = {
-            "bpm_min": self._bpm_field(rules, "Minimum BPM"),
-            "bpm_max": self._bpm_field(rules, "Maximum BPM"),
+            "bpm_min": self._bpm_field(rules, words.RECIPE_EDITOR_MIN_BPM()),
+            "bpm_max": self._bpm_field(rules, words.RECIPE_EDITOR_MAX_BPM()),
         }
-        self.fixed = QCheckBox("Recently fixed", self)
+        self.fixed = QCheckBox(words.RECIPE_EDITOR_FIXED(), self)
         self.fixed.toggled.connect(self._edited)
         rules.addRow("", self.fixed)
-        self.days = self._spin(rules, "Days since fix", 3650, minimum=1, value=30)
+        self.days = self._spin(rules, words.RECIPE_EDITOR_DAYS(), 3650, minimum=1, value=30)
         self.metadata_rules = PlaylistMetadataEditor(self)
         self.metadata_rules.changed.connect(self._edited)
         rules.addRow(self.metadata_rules)
         editor_scroll = QScrollArea(self)
-        editor_scroll.setAccessibleName("Playlist recipe editor")
+        editor_scroll.setAccessibleName(words.RECIPE_EDITOR_EDITOR())
         editor_scroll.setFrameShape(QFrame.Shape.NoFrame)
         editor_scroll.setWidgetResizable(True)
         editor_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -369,69 +438,77 @@ class PlexPlaylistsDialog(QDialog):
         warning_row = QHBoxLayout(self.warning)
         warning_row.setContentsMargins(10, 6, 10, 6)
         self.warning_icon = self._label("")
-        self.warning_icon.setAccessibleName("Warning")
+        self.warning_icon.setAccessibleName(words.RECIPE_EDITOR_WARNING())
         warning_row.addWidget(self.warning_icon)
         self.warning_text = self._label("")
-        self.warning_text.setAccessibleName("Playlist tag read note")
+        self.warning_text.setAccessibleName(words.RECIPE_EDITOR_READ_NOTE())
         warning_row.addWidget(self.warning_text, 1)
         self.read_button = self._button(
-            warning_row, "Read BPM, key and mood tags", self._start_read
+            warning_row, words.RECIPE_EDITOR_READ_BUTTON(), self._start_read
         )
         self.warning.hide()
         comparison.addWidget(self.warning)
         self.change_summary = self._label("")
-        self.change_summary.setAccessibleName("Playlist changes")
+        self.change_summary.setAccessibleName(words.RECIPE_EDITOR_CHANGES())
         self.change_summary.setProperty("typeStyle", "heading")
         self.change_summary.hide()
         comparison.addWidget(self.change_summary)
         self.order_summary = self._label("")
-        self.order_summary.setAccessibleName("Playlist transitions")
+        self.order_summary.setAccessibleName(words.RECIPE_EDITOR_TRANSITIONS())
         self.order_summary.hide()
         comparison.addWidget(self.order_summary)
         tables = QHBoxLayout()
         self._tables = tables
-        self.before = self._order(tables, "Current order", "before")
-        self.after = self._order(tables, "Proposed order", "after")
+        self.before = self._order(tables, words.RECIPE_EDITOR_CURRENT(), "before")
+        self.after = self._order(tables, words.RECIPE_EDITOR_PROPOSED(), "after")
         comparison.addLayout(tables, 1)
         history = QHBoxLayout()
         self.changes = QComboBox(self)
-        self.changes.setAccessibleName("Playlist change history")
-        self.changes.setPlaceholderText("No changes to undo")
+        self.changes.setAccessibleName(words.RECIPE_EDITOR_PLAYLIST_HISTORY())
+        self.changes.setPlaceholderText(words.RECIPE_EDITOR_NO_UNDO())
         self.changes.currentIndexChanged.connect(self._controls)
-        history.addWidget(self._label("Change history"))
+        history.addWidget(self._label(words.RECIPE_EDITOR_HISTORY()))
         history.addWidget(self.changes, 1)
-        self.undo_button = self._button(history, "Undo change…", self._undo)
+        self.undo_button = self._button(history, words.RECIPE_EDITOR_UNDO_PROMPT(), self._undo)
         comparison.addLayout(history)
         content.addLayout(comparison, 1)
 
-        self.status = self._label("")
-        self.status.setAccessibleName("Playlist status")
+        self.status = _PlaylistStatus(self)
+        self.status.setWordWrap(True)
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        self.status.setAccessibleName(words.RECIPE_EDITOR_STATUS())
         layout.addWidget(self.status)
         self.progress = QProgressBar(self)
-        self.progress.setAccessibleName("Playlist progress")
+        self.progress.setAccessibleName(words.RECIPE_EDITOR_PROGRESS())
         self.progress.hide()
         layout.addWidget(self.progress)
         actions = QHBoxLayout()
-        self.pause_button = self._button(actions, "Pause", lambda: self._run_action("pause"))
-        self.resume_button = self._button(actions, "Continue", lambda: self._run_action("resume"))
+        self.pause_button = self._button(
+            actions, words.RECIPE_EDITOR_PAUSE(), lambda: self._run_action("pause")
+        )
+        self.resume_button = self._button(
+            actions, words.RECIPE_EDITOR_CONTINUE(), lambda: self._run_action("resume")
+        )
         # 0.8.61: Cancel (it asks first) instead of Stop; a Pause keeps the read's progress.
-        self.cancel_button = self._button(actions, "Cancel…", self._cancel_read)
+        self.cancel_button = self._button(actions, words.RECIPE_EDITOR_CANCEL(), self._cancel_read)
         self.cancel_button.setObjectName("plexPlaylistsCancelButton")
-        self.cancel_button.setAccessibleName("Cancel: Reading BPM, key and mood tags")
+        self.cancel_button.setAccessibleName(words.RECIPE_EDITOR_CANCEL_READ())
         self.recipe_cancel_button = self._button(
-            actions, "Cancel playlist request", self._cancel_recipe
+            actions, words.RECIPE_EDITOR_CANCEL_REQUEST(), self._cancel_recipe
         )
         self.recipe_cancel_button.setObjectName("plexPlaylistRecipeCancelButton")
         actions.addStretch(1)
-        self.save_button = self._button(actions, "Save recipe", self._save)
-        self.preview_button = self._button(actions, "Preview", self._make_preview)
-        self.apply_button = self._button(actions, "Apply playlist…", self._apply)
+        self.save_button = self._button(actions, words.RECIPE_EDITOR_SAVE(), self._save)
+        self.preview_button = self._button(
+            actions, words.RECIPE_EDITOR_PREVIEW(), self._make_preview
+        )
+        self.apply_button = self._button(actions, words.RECIPE_EDITOR_APPLY_PROMPT(), self._apply)
         self.preview_button.setProperty("kind", "primary")
         self.apply_button.setProperty("kind", "write")
-        self.close_button = self._button(actions, "Close", self.reject)
+        self.close_button = self._button(actions, words.RECIPE_EDITOR_CLOSE(), self.reject)
         self.close_button.setHidden(embedded)
         layout.addLayout(actions)
-        self.status.setText(_LOADING_PLAYLISTS)
+        self.status.show_loading()
         self._initial_read.start(0)
         self._controls()
 
@@ -454,25 +531,27 @@ class PlexPlaylistsDialog(QDialog):
     def _playlist_busy_task(self) -> str:
         if self._runner.busy:
             job = {
-                "list": "the playlist list",
-                "save": "saving the playlist recipe",
-                "preview": "the playlist preview",
-                "delete_preview": "the recipe deletion preview",
-                "execute": "the confirmed playlist change",
-                "undo": "restoring the earlier playlist",
-                "run": "the playlist tag-read request",
-            }.get(self._runner.phase, "the playlist request")
+                "list": words.RECIPE_PREVIEW_JOB_LIST(),
+                "save": words.RECIPE_PREVIEW_JOB_SAVE(),
+                "preview": words.RECIPE_PREVIEW_JOB_PREVIEW(),
+                "delete_preview": words.RECIPE_PREVIEW_JOB_DELETION(),
+                "execute": words.RECIPE_PREVIEW_JOB_EXECUTE(),
+                "undo": words.RECIPE_PREVIEW_JOB_UNDO(),
+                "run": words.RECIPE_PREVIEW_JOB_TAG(),
+            }.get(self._runner.phase, words.RECIPE_PREVIEW_JOB_REQUEST())
             return job
         if self._initial_read.isActive():
-            return "the playlist list"
+            return words.RECIPE_PREVIEW_JOB_LIST()
         if self._genre_loader.busy:
-            return "the genre list"
+            return words.RECIPE_PREVIEW_JOB_GENRE()
         if self._run.get("status") in _ACTIVE:
-            return "reading tags for the playlist recipes"
+            return words.RECIPE_PREVIEW_JOB_READ()
         return ""
 
     def _playlist_busy_reason(self) -> str:
         task = self._playlist_busy_task()
+        if task and viewing_draft():
+            return words.RECIPE_PREVIEW_WAIT(job=task)
         return waits_for(task) if task else ""
 
     @property
@@ -490,9 +569,7 @@ class PlexPlaylistsDialog(QDialog):
         """Read fresh recipes and acquire a fresh writer before starting a different scope."""
         if not self.available:
             self._pending_scope = (paths, from_selection, blocker, source_filter)
-            self.status.setText(
-                f"Your new selection waits until {self._playlist_busy_task()} finishes."
-            )
+            self.status.setText(words.RECIPE_PREVIEW_PENDING(job=self._playlist_busy_task()))
             return
         self._pending_scope = None
         self._release_service()
@@ -529,7 +606,7 @@ class PlexPlaylistsDialog(QDialog):
         field.setMaxVisibleItems(16)
         field.setMinimumContentsLength(9)
         field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        field.addItem("Any", None)
+        field.addItem(words.RECIPE_EDITOR_ANY(), None)
         for name, key in options:
             field.addItem(name, key)
         field.currentIndexChanged.connect(self._edited)
@@ -562,15 +639,18 @@ class PlexPlaylistsDialog(QDialog):
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         minimum, maximum = QLineEdit(row), QLineEdit(row)
-        for field, bound in ((minimum, "Minimum"), (maximum, "Maximum")):
-            field.setAccessibleName(f"{bound} {label} score")
+        for field, bound in (
+            (minimum, words.RECIPE_EDITOR_MINIMUM()),
+            (maximum, words.RECIPE_EDITOR_MAXIMUM()),
+        ):
+            field.setAccessibleName(words.RECIPE_PREVIEW_SCORE(bound=bound, axis=label))
             field.setPlaceholderText(bound)
             field.setMaxLength(32)
             field.textChanged.connect(self._edited)
             layout.addWidget(field)
         self.range_fields[axis] = minimum, maximum
         self._range_rows[axis] = row
-        form.addRow(f"{label} range", row)
+        form.addRow(words.RECIPE_PREVIEW_RANGE(axis=label), row)
 
     def _spin(
         self, form: QFormLayout, label: str, maximum: int, *, minimum: int, value: int = 0
@@ -580,7 +660,7 @@ class PlexPlaylistsDialog(QDialog):
         field.setRange(minimum, maximum)
         field.setValue(value)
         if minimum == 0:
-            field.setSpecialValueText("Any")
+            field.setSpecialValueText(words.RECIPE_EDITOR_ANY())
         field.valueChanged.connect(self._edited)
         form.addRow(label, field)
         return field
@@ -590,7 +670,7 @@ class PlexPlaylistsDialog(QDialog):
         field.setAccessibleName(label)
         field.setDecimals(1)
         field.setRange(0, 999)
-        field.setSpecialValueText("Any")
+        field.setSpecialValueText(words.RECIPE_EDITOR_ANY())
         field.valueChanged.connect(self._edited)
         form.addRow(label, field)
         return field
@@ -607,7 +687,7 @@ class PlexPlaylistsDialog(QDialog):
         table = QTableWidget(0, len(columns), self)
         table.setObjectName("plexPlaylistOrder")
         table.setAccessibleName(title)
-        table.setHorizontalHeaderLabels(columns)
+        table.setHorizontalHeaderLabels([label() for label in columns])
         table.setAlternatingRowColors(True)
         table.setShowGrid(False)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -621,7 +701,7 @@ class PlexPlaylistsDialog(QDialog):
         remember_table_layout(table, self._layout_factory, f"plex-playlist-order-{role}")
         for section in range(len(_PLAYLIST_COLUMNS), len(columns)):
             table.setColumnHidden(section, True)
-        empty = self._label(_EMPTY_ORDERS[role][0])
+        empty = self._label(_EMPTY_ORDERS[role][0]())
         empty.setParent(table.viewport())
         empty.setProperty("typeStyle", "caption")
         empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -651,6 +731,7 @@ class PlexPlaylistsDialog(QDialog):
         """One call off the GUI thread (``then``: a second call after it, whose answer is
         shown)."""
 
+        catalog = current_catalog()
         saved, factory, paths = self._service, self._factory, self._paths
         show_selection = self._from_selection and bool(paths)
         recipe_job = phase in _RECIPE_JOB_LABELS
@@ -658,7 +739,7 @@ class PlexPlaylistsDialog(QDialog):
         if recipe_job and isinstance(saved, ToolServerService):
             cancel.clear()
             can_cancel.clear()
-            self.status.setText(_RECIPE_JOB_LABELS[phase])
+            self.status.setText(_RECIPE_JOB_LABELS[phase]())
 
         def observe(run: Mapping[str, Any]) -> None:
             controls = run.get("controls")
@@ -672,14 +753,15 @@ class PlexPlaylistsDialog(QDialog):
             if not isinstance(service, ToolServerService):
                 permits_write = getattr(service, "derived_writes_allowed", None)
                 if phase != "list" and callable(permits_write) and not permits_write():
-                    raise ValueError("The database writer changed. Reopen Plex playlists.")
+                    raise ValueError(catalog.render(words.RECIPE_EDITOR_WRITER_CHANGED))
                 service.operation_runs.background = True
             if (
                 phase == "save"
                 and not args["recipe"].get("rule")
                 and not args["recipe"].get("track_ids")
             ):
-                args["recipe"]["track_ids"] = _selected_ids(service, paths)
+                with using_catalog(catalog):
+                    args["recipe"]["track_ids"] = _selected_ids(service, paths)
             if recipe_job and isinstance(service, ToolServerService):
                 try:
                     answer = service.follow_playlist_recipe(
@@ -695,7 +777,8 @@ class PlexPlaylistsDialog(QDialog):
             else:
                 answer = service.invoke(operation, args)
             if phase == "list" and show_selection:
-                answer["selection_tracks"] = _selected_tracks(service, paths)
+                with using_catalog(catalog):
+                    answer["selection_tracks"] = _selected_tracks(service, paths)
             if then is not None:
                 answer = service.invoke(*then)
             return service, answer
@@ -715,7 +798,7 @@ class PlexPlaylistsDialog(QDialog):
     def _cancel_recipe(self) -> None:
         if self._recipe_can_cancel.is_set():
             self._recipe_cancel.set()
-            self.status.setText("Asking the automation server to cancel before the write.")
+            self.status.setText(words.RECIPE_EDITOR_REQUEST_CANCEL())
             self._controls()
 
     def _refresh(self) -> None:
@@ -750,7 +833,11 @@ class PlexPlaylistsDialog(QDialog):
         key = _FILE_TARGET if file_path else data.get("playlist_key")
         index = self.target.findData(key)
         if key and index < 0:
-            label = "Playlist file" if file_path else f"Unavailable playlist #{key}"
+            label = (
+                words.RECIPE_EDITOR_FILE_TARGET()
+                if file_path
+                else words.RECIPE_PREVIEW_MISSING(id=str(key))
+            )
             self.target.addItem(label, key)
             index = self.target.count() - 1
         self.target.setCurrentIndex(max(0, index))
@@ -781,7 +868,7 @@ class PlexPlaylistsDialog(QDialog):
         decade = rule.get("decade")
         index = self.decade.findData(decade)
         if decade and index < 0:
-            self.decade.addItem(f"{decade}s", decade)
+            self.decade.addItem(words.RECIPE_PREVIEW_DECADE(year=str(decade)), decade)
             index = self.decade.count() - 1
         self.decade.setCurrentIndex(max(0, index))
         for field, editor in self.rule_number.items():
@@ -818,7 +905,7 @@ class PlexPlaylistsDialog(QDialog):
         self._layout_orders()
         creating = self.target.currentData() is None
         for role, empty in self._empty_orders.items():
-            empty.setText(_EMPTY_ORDERS["create" if creating and role == "before" else role][0])
+            empty.setText(_EMPTY_ORDERS["create" if creating and role == "before" else role][0]())
             empty.show()
         self.change_summary.hide()
         self.order_summary.hide()
@@ -835,9 +922,9 @@ class PlexPlaylistsDialog(QDialog):
         start = self.file_target.text().strip() or self._default_file_folder
         path, _selected_filter = QFileDialog.getSaveFileName(
             self,
-            "Choose playlist file",
+            words.RECIPE_EDITOR_CHOOSE_PATH(),
             start,
-            "M3U playlist (*.m3u)",
+            words.RECIPE_EDITOR_EXTENSION(),
             options=QFileDialog.Option.DontConfirmOverwrite,
         )
         if path:
@@ -859,7 +946,9 @@ class PlexPlaylistsDialog(QDialog):
         self.before.setRowCount(len(selected))
         self._empty_orders["before"].setVisible(not selected)
         for index, track in enumerate(selected):
-            for column, value in enumerate((str(index + 1), track["title"], track["artist"] or "")):
+            for column, value in enumerate(
+                (display_number(index + 1), track["title"], track["artist"] or "")
+            ):
                 self.before.setItem(index, column, QTableWidgetItem(value))
 
     def _save(self) -> None:
@@ -872,7 +961,7 @@ class PlexPlaylistsDialog(QDialog):
         if self.target.currentData() == _FILE_TARGET:
             file_path = self.file_target.text().strip()
             if not Path(file_path).is_absolute() or Path(file_path).suffix.lower() != ".m3u":
-                self.status.setText("Choose an absolute path ending in .m3u.")
+                self.status.setText(words.RECIPE_EDITOR_ABSOLUTE())
                 return
             data["file_path"] = file_path
         else:
@@ -927,7 +1016,7 @@ class PlexPlaylistsDialog(QDialog):
                     bounds = PlaylistAxisRange(min=float(minimum.text()), max=float(maximum.text()))
                 except (OverflowError, ValueError):
                     self.status.setText(
-                        f"Enter finite {axis} bounds with the minimum at or below the maximum."
+                        words.RECIPE_PREVIEW_BOUNDS(axis=_AXES[axis]() if viewing_draft() else axis)
                     )
                     return
                 del data["rule"][axis]
@@ -965,19 +1054,19 @@ class PlexPlaylistsDialog(QDialog):
 
     def _confirm_delete(self, preview: Document) -> None:
         if self._embedded and not self.isVisible():
-            self.status.setText("Return to Plex playlists and preview the recipe deletion again.")
+            self.status.setText(words.RECIPE_EDITOR_PREVIEW_AGAIN())
             return
         self._clear_preview()
         if self._confirm(
             self,
             WriteConfirmationSpec(
-                title="Delete recipe",
-                summary=f"Remove {preview['name']} from your saved recipes?",
+                title=words.RECIPE_EDITOR_DELETE(),
+                summary=words.RECIPE_PREVIEW_REMOVE(name=preview["name"]),
                 rows=(),
-                steps=("Keep the Plex playlist and its change history.",),
-                reversibility="You can create the recipe again.",
-                confirm_label="Delete recipe",
-                eyebrow="Changes saved recipes",
+                steps=(words.RECIPE_EDITOR_KEEP(),),
+                reversibility=words.RECIPE_EDITOR_RECREATE(),
+                confirm_label=words.RECIPE_EDITOR_DELETE(),
+                eyebrow=words.RECIPE_EDITOR_CHANGES_RULES(),
             ),
         ):
             self._invoke(
@@ -994,46 +1083,61 @@ class PlexPlaylistsDialog(QDialog):
             return
         preview = self._preview
         if not preview.get("confirmation_id"):
-            self.status.setText("Preview the playlist order before applying it.")
+            self.status.setText(words.RECIPE_EDITOR_PREVIEW_ORDER())
             return
         recipe = self.recipe.currentData()
         before, after = preview["before"], preview["after"]
         file_path = preview.get("file_path")
         steps = (
-            ["Verify the current file and confirm the saved order after writing."]
+            [words.RECIPE_EDITOR_VERIFY_FILE()]
             if file_path
-            else ["Verify the current order, then read back each Plex change."]
+            else [words.RECIPE_EDITOR_VERIFY_PLEX()]
         )
-        change_rows = [ChangeRow("Playlist", "Track count", str(len(before)), str(len(after)))]
+        change_rows = [
+            ChangeRow(
+                words.RECIPE_EDITOR_PLAYLIST(),
+                words.RECIPE_EDITOR_TRACK_COUNT(),
+                str(len(before)),
+                str(len(after)),
+            )
+        ]
         if file_path:
-            change_rows.insert(0, ChangeRow("Playlist", "File", "", file_path))
-            steps.append(preview["note"])
+            change_rows.insert(
+                0,
+                ChangeRow(
+                    words.RECIPE_EDITOR_PLAYLIST(), words.RECIPE_EDITOR_FILE(), "", file_path
+                ),
+            )
+            steps.append(_playlist_note(preview["note"]))
         if omitted := preview.get("omitted_tracks"):
-            steps.append(f"Leave out {plural(omitted, 'matching track')} beyond the preview.")
+            steps.append(words.RECIPE_PREVIEW_LEAVE(n=omitted))
         if self._confirm(
             self,
             WriteConfirmationSpec(
-                title="Apply playlist file" if file_path else "Apply Plex playlist",
-                summary=f"Confirm the proposed order for {preview['name']}.",
+                title=words.RECIPE_EDITOR_APPLY_FILE()
+                if file_path
+                else words.RECIPE_EDITOR_APPLY_PLEX(),
+                summary=words.RECIPE_PREVIEW_CONFIRM(name=preview["name"]),
                 rows=tuple(change_rows),
                 steps=tuple(steps),
-                reversibility="The change history can restore the previous playlist.",
-                confirm_label="Apply playlist",
-                eyebrow="Changes a playlist file" if file_path else "Changes a Plex playlist",
+                reversibility=words.RECIPE_EDITOR_RESTORE_HISTORY(),
+                confirm_label=words.RECIPE_EDITOR_APPLY(),
+                kind="write" if file_path else "change",
+                eyebrow=words.RECIPE_EDITOR_CHANGES_FILE()
+                if file_path
+                else words.RECIPE_EDITOR_CHANGES_PLEX(),
             ),
         ):
             if report_blocker(self._playlist_busy_reason(), self.status.setText):
                 return
             if self._preview is not preview or self.recipe.currentData() != recipe:
-                self.status.setText("The recipe changed. Preview it again.")
+                self.status.setText(words.RECIPE_EDITOR_CHANGED())
                 return
             if reason := self._blocker():
                 self.status.setText(reason)
                 return
             self.status.setText(
-                "Writing the confirmed playlist file."
-                if file_path
-                else "Applying the confirmed order in Plex."
+                words.RECIPE_EDITOR_WRITING() if file_path else words.RECIPE_EDITOR_APPLYING()
             )
             self._invoke(
                 "execute",
@@ -1052,24 +1156,29 @@ class PlexPlaylistsDialog(QDialog):
             return
         item = self.changes.currentData()
         if not item:
-            self.status.setText("Choose a playlist change to undo.")
+            self.status.setText(words.RECIPE_EDITOR_CHOOSE_UNDO())
             return
         file_path = item["started"].get("file_path")
         if self._confirm(
             self,
             WriteConfirmationSpec(
-                title="Undo playlist file change" if file_path else "Undo Plex playlist change",
+                title=words.RECIPE_EDITOR_UNDO_FILE()
+                if file_path
+                else words.RECIPE_EDITOR_UNDO_PLEX(),
                 summary=file_path or item["started"]["title"],
                 rows=(),
-                steps=("Verify the current playlist before restoring its prior contents.",),
-                confirm_label="Undo change",
-                eyebrow="Changes a playlist file" if file_path else "Changes a Plex playlist",
+                steps=(words.RECIPE_EDITOR_VERIFY_RESTORE(),),
+                confirm_label=words.RECIPE_EDITOR_UNDO(),
+                kind="write" if file_path else "change",
+                eyebrow=words.RECIPE_EDITOR_CHANGES_FILE()
+                if file_path
+                else words.RECIPE_EDITOR_CHANGES_PLEX(),
             ),
         ):
             if report_blocker(self._playlist_busy_reason(), self.status.setText):
                 return
             if self.changes.currentData() != item:
-                self.status.setText("The selected change is different. Choose it again.")
+                self.status.setText(words.RECIPE_EDITOR_OTHER_CHANGE())
                 return
             if reason := self._blocker():
                 self.status.setText(reason)
@@ -1080,16 +1189,14 @@ class PlexPlaylistsDialog(QDialog):
         if report_blocker(self._playlist_busy_reason(), self.status.setText):
             return
         if self._from_selection:
-            self.status.setText("Open Plex playlists from Tools to read tags across the Library.")
+            self.status.setText(words.RECIPE_EDITOR_TOOLS())
             return
         if reason := self._blocker():
             self.status.setText(reason)
             return
         if (self._run.get("controls") or {}).get("resume") and "run_id" in self._run:
             # 0.8.61: Start asks first when the last tag read is paused.
-            choice = run_start_choice(
-                self, "Reading BPM, key and mood tags", self._run, unit="files"
-            )
+            choice = run_start_choice(self, words.RECIPE_EDITOR_READING(), self._run, unit="files")
             if choice == "continue":
                 self._run_action("resume")
                 return
@@ -1112,14 +1219,14 @@ class PlexPlaylistsDialog(QDialog):
             self.status.setText(self._playlist_busy_reason())
             return
         if "run_id" not in self._run:
-            self.status.setText("There is no playlist tag read to control.")
+            self.status.setText(words.RECIPE_EDITOR_NO_RUN())
             return
         self._invoke("run", f"operations.runs.{action}", {"run_id": self._run["run_id"]})
 
     def _cancel_read(self) -> None:
         """0.8.61: Cancel asks first, then discards the tag read's progress."""
 
-        if confirm_run_cancel(self, "Reading BPM, key and mood tags", self._run, unit="files"):
+        if confirm_run_cancel(self, words.RECIPE_EDITOR_READING(), self._run, unit="files"):
             self._run_action("cancel")
 
     @Slot(str, object)
@@ -1135,7 +1242,7 @@ class PlexPlaylistsDialog(QDialog):
                 self._controls()
                 return
             if result.get("cancelled"):
-                self.status.setText("The playlist request was cancelled.")
+                self.status.setText(words.RECIPE_EDITOR_CANCELLED())
                 self._controls()
                 return
         if phase == "list":
@@ -1148,27 +1255,25 @@ class PlexPlaylistsDialog(QDialog):
             del self._recipes[result["recipe_id"]]
             self.recipe.removeItem(self.recipe.findData(result["recipe_id"]))
             self.recipe.setCurrentIndex(-1)
-            self.status.setText(
-                "Recipe deleted. The Plex playlist and its history are still available."
-            )
+            self.status.setText(words.RECIPE_EDITOR_DELETED())
         elif phase == "run":
             self._show_run(result)
         else:
             message = {
-                "save": "Recipe saved. Preview its current playlist.",
-                "execute": "Plex verified the playlist order.",
-                "undo": "Plex playlist change was restored.",
+                "save": words.RECIPE_EDITOR_SAVED_NOW(),
+                "execute": words.RECIPE_EDITOR_VERIFIED(),
+                "undo": words.RECIPE_EDITOR_RESTORED(),
             }[phase]
             if result.get("file_path"):
                 message = (
-                    "Playlist file verified. Navidrome picks it up at its next scan."
+                    words.RECIPE_EDITOR_NAVIDROME()
                     if phase == "execute"
-                    else "Playlist file change was restored."
+                    else words.RECIPE_EDITOR_FILE_RESTORED()
                     if phase == "undo"
                     else message
                 )
             if result.get("check_new_playlist_in_plex"):
-                message = "Plex did not return the new playlist identity. Check its name in Plex."
+                message = words.RECIPE_EDITOR_CHECK_NAME()
             if phase == "save":
                 self._recipes[result["recipe_id"]] = result
                 self.recipe.blockSignals(True)
@@ -1185,11 +1290,11 @@ class PlexPlaylistsDialog(QDialog):
             else:
                 change_id = result.get("change_id")
                 if phase == "execute" and isinstance(change_id, str):
-                    title = str(self._preview.get("name") or "Confirmed playlist change")
+                    title = str(self._preview.get("name") or words.RECIPE_EDITOR_CONFIRMED())
                     item: Document = {"id": change_id, "started": {"title": title}}
                     if file_path := result.get("file_path"):
                         item["started"]["file_path"] = file_path
-                    self.changes.insertItem(0, f"{title} · Applied", item)
+                    self.changes.insertItem(0, f"{title} · {words.RECIPE_EDITOR_APPLIED()}", item)
                     self.changes.setCurrentIndex(0)
                 self._clear_preview()
                 self._showing_change = True
@@ -1198,10 +1303,7 @@ class PlexPlaylistsDialog(QDialog):
         self._controls()
 
     def _fill_lists(self, result: Document) -> None:
-        if self.status.text() == _LOADING_PLAYLISTS:
-            self.status.clear()
-            if result.get("plex_targets_unavailable"):
-                self.status.setText("Plex targets are unavailable. You can choose a playlist file.")
+        self.status.finish_loading(targets_unavailable=bool(result.get("plex_targets_unavailable")))
         old = self.recipe.currentData()
         self._updating = True
         self.recipe.clear()
@@ -1210,22 +1312,26 @@ class PlexPlaylistsDialog(QDialog):
         for recipe_id, data in self._recipes.items():
             self.recipe.addItem(data["name"], recipe_id)
         self.target.clear()
-        self.target.addItem("New playlist", None)
+        self.target.addItem(words.RECIPE_EDITOR_NEW_TARGET(), None)
         self._default_file_folder = result.get("default_file_folder", "")
         if result.get("file_destination_available"):
-            self.target.addItem("Playlist file", _FILE_TARGET)
+            self.target.addItem(words.RECIPE_EDITOR_FILE_TARGET(), _FILE_TARGET)
         for target in result["targets"]:
             self.target.addItem(
                 f"{target['title']} · #{target['rating_key']}", target["rating_key"]
             )
         self.decade.clear()
-        self.decade.addItem("Any", None)
+        self.decade.addItem(words.RECIPE_EDITOR_ANY(), None)
         for decade in result.get("decades", ()):
-            self.decade.addItem(f"{decade}s", decade)
+            self.decade.addItem(words.RECIPE_PREVIEW_DECADE(year=str(decade)), decade)
         self.changes.clear()
         for item in result["changes"]:
             if item["state"] not in {"UNDONE", "ABANDONED"}:
-                state = "Applied" if item["state"] == "EDITED" else "Needs recovery"
+                state = (
+                    words.RECIPE_EDITOR_APPLIED()
+                    if item["state"] == "EDITED"
+                    else words.RECIPE_EDITOR_RECOVER()
+                )
                 self.changes.addItem(f"{item['started']['title']} · {state}", item)
         if self.changes.count():
             self.changes.setCurrentIndex(0)
@@ -1242,27 +1348,24 @@ class PlexPlaylistsDialog(QDialog):
         rows, counts = _playlist_changes(before, after)
         ready = result["status"] in {"ready", "unchanged"}
         has_counts = "match_count" in result and "kept_count" in result
-        summary = (
-            [
-                f"{plural(result['match_count'], 'match', 'matches')}, "
-                f"{result['kept_count']:,} in "
-                + ("playlist order" if self.target.currentData() is None else "proposed order")
-            ]
-            if has_counts
-            else []
-        )
+        summary: list[str] = []
+        if has_counts:
+            describe = (
+                words.RECIPE_PREVIEW_MATCHES
+                if self.target.currentData() is None
+                else words.RECIPE_PREVIEW_PROPOSED
+            )
+            summary.append(describe(n=result["match_count"], count=result["kept_count"]))
         if ready:
-            summary.extend(f"{count:,} {kind}" for kind, count in counts.items())
-        summary.extend(
-            f"No confirmed {name} band on {plural(result[key], 'track')}"
-            for name, key in (("Energy", "unknown_energy"), ("Valence", "unknown_valence"))
-            if key in result
-        )
-        summary.extend(
-            f"{name} score unavailable on {plural(result[key], 'track')}"
-            for name, key in (("Energy", "unmeasured_energy"), ("Valence", "unmeasured_valence"))
-            if key in result
-        )
+            summary.extend(_CHANGE_COUNTS[kind](count=count) for kind, count in counts.items())
+        for prefix, message in (
+            ("unknown", words.RECIPE_PREVIEW_UNCONFIRMED),
+            ("unmeasured", words.RECIPE_PREVIEW_UNMEASURED),
+        ):
+            for axis, axis_label in _AXES.items():
+                key = f"{prefix}_{axis}"
+                if key in result:
+                    summary.append(message(axis=axis_label(), n=result[key]))
         self.change_summary.setText(" · ".join(summary))
         self.change_summary.setVisible(ready or has_counts)
         ordering = result.get("order_summary")
@@ -1293,22 +1396,23 @@ class PlexPlaylistsDialog(QDialog):
             tracks = result.get(name, ())
             table.setRowCount(len(tracks))
             empty = self._empty_orders[role]
-            empty.setText(_EMPTY_ORDERS["create" if creating else name][int(ready)])
+            empty.setText(_EMPTY_ORDERS["create" if creating else name][int(ready)]())
             empty.setVisible(not tracks)
             for index, item in enumerate(tracks):
-                words: tuple[str, ...] = (
-                    str(index + 1),
+                change = rows[_playlist_row_key(item)]
+                cell_words: tuple[str, ...] = (
+                    display_number(index + 1),
                     item.get("title") or _playlist_row_key(item),
                     item.get("artist") or "",
-                    rows[_playlist_row_key(item)],
+                    _CHANGE_NAMES[change](),
                 )
                 if name == "after" and ordering is not None:
-                    words += (
-                        item.get("camelot_key") or "Unknown",
+                    cell_words += (
+                        item.get("camelot_key") or words.RECIPE_PREVIEW_UNKNOWN(),
                         _measured_number(item.get("bpm")),
                         _measured_number(item.get("energy")),
                     )
-                for column, word in enumerate(words):
+                for column, word in enumerate(cell_words):
                     cell = QTableWidgetItem(word)
                     tooltip = word
                     if column == 1:
@@ -1317,7 +1421,7 @@ class PlexPlaylistsDialog(QDialog):
                         )
                         tooltip = f"{word}\n{reference}"
                     if column == 4 and item.get("camelot_key") and item.get("musical_key"):
-                        tooltip = f"{word}\nStored key: {item['musical_key']}"
+                        tooltip = f"{word}\n" + words.RECIPE_PREVIEW_STORED(key=item["musical_key"])
                     # 0.8.64: a value measured from the audio because the file has no tag.
                     measured_value = {4: "key", 5: "bpm"}.get(column)
                     if (
@@ -1325,16 +1429,20 @@ class PlexPlaylistsDialog(QDialog):
                         and measured_value
                         and measured_value in (item.get("retained") or ())
                     ):
-                        tooltip = f"{word}\n{RETAINED_NOTE}"
-                        cell.setText(f"{word} (unconfirmed)")
+                        tooltip = f"{word}\n{words.RECIPE_PREVIEW_RETAINED()}"
+                        cell.setText(words.RECIPE_PREVIEW_UNVERIFIED(value=word))
                     elif (
                         name == "after"
                         and measured_value is not None
                         and measured_value in (item.get("measured") or ())
                     ):
-                        what = "key" if measured_value == "key" else "BPM"
-                        tooltip = f"{tooltip}\nMeasured from the audio: the file has no {what} tag."
-                        word = f"{word} (measured)"
+                        what = (
+                            (words.RECIPE_EDITOR_KEY() if viewing_draft() else "key")
+                            if measured_value == "key"
+                            else words.RECIPE_EDITOR_BPM()
+                        )
+                        tooltip = f"{tooltip}\n" + words.RECIPE_PREVIEW_MEASURED(tag=what)
+                        word = words.RECIPE_PREVIEW_MEASUREMENT(value=word)
                         cell.setText(word)
                     if column >= 5:
                         cell.setTextAlignment(
@@ -1342,7 +1450,7 @@ class PlexPlaylistsDialog(QDialog):
                         )
                     cell.setToolTip(tooltip)
                     if column == 3:
-                        cell.setIcon(icons[word])
+                        cell.setIcon(icons[change])
                     table.setItem(index, column, cell)
         unindexed = result.get("unindexed", 0)
         missing_order_tags = result.get("missing_order_tags", 0)
@@ -1350,23 +1458,17 @@ class PlexPlaylistsDialog(QDialog):
             # The attention style (amber is only for controls that change files).
             self.warning_icon.setPixmap(state_glyph_pixmap("warning", QColor(tokens["text2"]), 18))
             if unindexed:
-                text = (
-                    f"Unread tags on {plural(unindexed, 'track')} could affect this recipe. "
-                    "Read the tags to confirm which tracks belong."
-                )
+                text = words.RECIPE_PREVIEW_UNREAD(n=unindexed)
             else:
-                text = (
-                    f"BPM or key is unavailable for {plural(missing_order_tags, 'track')}. "
-                    "Read any still-unread tags, then preview again."
-                )
+                text = words.RECIPE_PREVIEW_MISSING_ORDER(n=missing_order_tags)
             self.warning_text.setText(text)
             self.status.clear()
         elif result.get("reason"):
-            self.status.setText(result["reason"])
+            self.status.setText(_playlist_note(result["reason"]))
         elif result["status"] == "unchanged":
-            self.status.setText("The playlist already matches this recipe.")
+            self.status.setText(words.RECIPE_EDITOR_UNCHANGED())
         elif result.get("file_path"):
-            self.status.setText(f"{result['file_path']}\n{result['note']}")
+            self.status.setText(f"{result['file_path']}\n{_playlist_note(result['note'])}")
         else:
             self.status.clear()
 
@@ -1413,15 +1515,21 @@ class PlexPlaylistsDialog(QDialog):
             eta = progress.get("eta_seconds")
             if not line and isinstance(eta, int | float):
                 line = time_left_text(float(eta))
-            self.status.setText(f"Reading file tags · {line}" if line else "Reading file tags")
+            self.status.setText(
+                f"{words.RECIPE_EDITOR_READ_TAGS()} · {line}"
+                if line
+                else words.RECIPE_EDITOR_READ_TAGS()
+            )
         elif result.get("status") == "completed":
-            self.status.setText("Tag read complete. Preview the recipe again.")
+            self.status.setText(words.RECIPE_EDITOR_READ_DONE())
         elif result.get("status") == "paused":
-            self.status.setText("Tag read paused. Continue goes on where it paused.")
+            self.status.setText(words.RECIPE_EDITOR_PAUSED())
         elif result.get("status") == "cancelled":
-            self.status.setText("Tag read cancelled. The next read starts from the beginning.")
+            self.status.setText(words.RECIPE_EDITOR_READ_CANCELLED())
         else:
-            self.status.setText(f"Tag read {result.get('status', 'finished')}.")
+            self.status.setText(
+                words.RECIPE_PREVIEW_READ_STATUS(status=str(result.get("status", "finished")))
+            )
         self._controls()
 
     @Slot(str, str)
@@ -1430,7 +1538,7 @@ class PlexPlaylistsDialog(QDialog):
             self.progress.hide()
             self._recipe_can_cancel.clear()
         if phase == "list" and self._showing_change and self.status.text():
-            self.status.setText(f"{self.status.text()} The rest of change history is unavailable.")
+            self.status.setText(words.RECIPE_PREVIEW_HISTORY(detail=self.status.text()))
         else:
             self.status.setText(message)
         if phase in {"execute", "undo"}:
@@ -1451,9 +1559,7 @@ class PlexPlaylistsDialog(QDialog):
                 QTimer.singleShot(0, self, self._reload_waiting_scope)
                 available = False
             else:
-                self.status.setText(
-                    f"Your new selection waits until {self._playlist_busy_task()} finishes."
-                )
+                self.status.setText(words.RECIPE_PREVIEW_PENDING(job=self._playlist_busy_task()))
         self.editor.setEnabled(available)
         self._form.setRowVisible(self.file_target_row, self.target.currentData() == _FILE_TARGET)
         by_rule = self.source.currentData() == "rules"
@@ -1485,10 +1591,8 @@ class PlexPlaylistsDialog(QDialog):
         imported = self._source_filter
         self.source_filter_label.setVisible(by_rule and imported is not None)
         if imported is not None:
-            origin = "Library" if imported["source"] == "library" else "Review"
-            self.source_filter_label.setText(
-                f"Uses the {origin} filter from when you opened this recipe."
-            )
+            origin = words.NAV_LIBRARY() if imported["source"] == "library" else words.REVIEW_NAME()
+            self.source_filter_label.setText(words.RECIPE_PREVIEW_ORIGIN(origin=origin))
         numeric = False
         for axis, row in self._range_rows.items():
             show_range = by_rule and self.rule_text[axis].currentData() == _NUMERIC_RANGE
@@ -1505,7 +1609,7 @@ class PlexPlaylistsDialog(QDialog):
         self.days.setEnabled(available and show_days)
         self.selection_count.setVisible(not by_rule)
         self.selection_count.setText(
-            f"{len(self._draft_ids or self._paths):,} selected Library tracks"
+            words.RECIPE_PREVIEW_SELECTED(n=len(self._draft_ids or self._paths))
         )
         reason = self._playlist_busy_reason()
         set_action_blocker(self.save_button, reason, enabled=bool(self.name.text().strip()))
@@ -1528,9 +1632,9 @@ class PlexPlaylistsDialog(QDialog):
         self.read_button.setToolTip(
             reason
             or (
-                "Open Plex playlists from Tools to read tags across the Library."
+                words.RECIPE_EDITOR_TOOLS()
                 if self._from_selection
-                else "Read tags used by playlist recipes across the Library."
+                else words.RECIPE_EDITOR_READ_ALL()
             )
         )
         self.pause_button.setVisible(active)
@@ -1596,32 +1700,33 @@ class PlexPlaylistsDialog(QDialog):
 
 
 def _measured_number(value: float | None) -> str:
-    return f"{value:.4g}" if value is not None else "Unknown"
+    if value is None:
+        return words.RECIPE_PREVIEW_UNKNOWN()
+    formatted = f"{value:.4g}"
+    if viewing_draft() and "." in formatted and "e" not in formatted:
+        return display_number(value, decimals=len(formatted.partition(".")[2]))
+    return formatted
 
 
 def _ordering_summary(order: Document, omitted: int, measured: int = 0) -> str:
     transitions = order["measured_transitions"]
     parts = [
-        (
-            f"Compatible keys on {order['compatible_transitions']:,} of "
-            f"{plural(transitions, 'measured transition')}"
-        )
+        words.RECIPE_PREVIEW_COMPATIBLE(count=order["compatible_transitions"], n=transitions)
         if transitions
-        else "No transitions with all measurements"
+        else words.RECIPE_EDITOR_NO_TRANSITIONS()
     ]
     if order["max_bpm_change"] is not None:
-        parts.append(f"Largest tempo change {order['max_bpm_change']:.4g} BPM")
+        parts.append(words.RECIPE_PREVIEW_TEMPO(value=_measured_number(order["max_bpm_change"])))
     if order["max_energy_change"] is not None:
-        parts.append(f"Largest Energy change {order['max_energy_change']:.4g}")
-    if missing := order["missing_tracks"]:
         parts.append(
-            f"Missing key, BPM or confident Energy on {plural(missing, 'track')} at the end"
+            words.RECIPE_PREVIEW_ENERGY(value=_measured_number(order["max_energy_change"]))
         )
+    if missing := order["missing_tracks"]:
+        parts.append(words.RECIPE_PREVIEW_MISSING_TAIL(n=missing))
     if omitted:
-        parts.append(f"{plural(omitted, 'track')} left out by the 500-track limit")
+        parts.append(words.RECIPE_PREVIEW_OMITTED(n=omitted))
     if measured:
-        # 0.8.64: tracks without a BPM or key tag are ordered by their measurement.
-        parts.append(f"BPM or key measured from the audio on {plural(measured, 'track')}")
+        parts.append(words.RECIPE_PREVIEW_FROM_AUDIO(n=measured))
     return " · ".join(parts)
 
 
@@ -1660,7 +1765,7 @@ def _selected_ids(service: ToolService, paths: tuple[Path, ...]) -> list[int]:
 
 def _selected_tracks(service: ToolService, paths: tuple[Path, ...]) -> list[Document]:
     if not 1 <= len(paths) <= 500:
-        raise ValueError("Select 1 to 500 scanned tracks in Library.")
+        raise ValueError(words.RECIPE_EDITOR_SELECT())
     model = InventoryRecordModel
     selected = [normalize_path(path) for path in paths]
     with service.session_factory() as session:
@@ -1677,5 +1782,5 @@ def _selected_tracks(service: ToolService, paths: tuple[Path, ...]) -> list[Docu
             )
         }
     if len(found) != len(selected):
-        raise ValueError("A selected Library track is no longer available.")
+        raise ValueError(words.RECIPE_EDITOR_GONE())
     return [found[key] for key in selected]

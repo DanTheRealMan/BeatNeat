@@ -38,6 +38,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from beatneat.application.artwork_mutation import ArtworkMutationError, ArtworkProvenance
+from beatneat.application.backup_policy import requires_review_backup
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
     MetadataMutationReceipt,
@@ -524,7 +525,7 @@ def seal_confirmed_covers(
                         sha256=saved.sha256,
                         confirmation_id=confirmation_id,
                         operation_id=saved.apply_operation_id,
-                        backup_retained=backup_retained,
+                        backup_retained=backup_retained or saved.backup_promised,
                     )
     except Exception:  # nosec B110 - no automatic permission on failure
         return
@@ -589,17 +590,25 @@ def covers_waiting_after_apply(session: Session, paths: Iterable[Path]) -> list[
             retained = saved.backup_retained is not False
         elif released_here and manual.get("decision_id") == saved.decision_id:
             retained = manual.get("backup_retained") is not False
+        # Tag Undo first puts back the cover. Protect that intermediate file for
+        # this exact Apply, even after a stop, a failed seal or an Activity retry.
+        # The receipt only strengthens retention. It never authorizes a cover.
+        receipt = _applied_receipt(session, applied[0], saved)
+        if receipt is not None and requires_review_backup(receipt.manifest):
+            retained = True
         waiting[int(inventory.id)] = replace(
             saved,
             apply_operation_id=applied[0],
             sealed=sealed,
             backup_retained=retained,
-            sealed_file=_applied_file(session, applied[0], saved) if sealed else None,
+            sealed_file=receipt.after if sealed and receipt is not None else None,
         )
     return list(waiting.values())
 
 
-def _applied_file(session: Session, operation_id: str, saved: SavedCover) -> SourceIdentity | None:
+def _applied_receipt(
+    session: Session, operation_id: str, saved: SavedCover
+) -> MetadataMutationReceipt | None:
     """0.8.65 second verification: the file exactly as the committed Apply ``operation_id``
     left it (its journal's result), when that Apply wrote this cover's proposal to the track's
     file; else None. One indexed read (that operation's newest event)."""
@@ -625,7 +634,7 @@ def _applied_file(session: Session, operation_id: str, saved: SavedCover) -> Sou
         or receipt.target_path != saved.path
     ):
         return None
-    return receipt.after
+    return receipt
 
 
 def kept_after_undo(session: Session, paths: Iterable[Path]) -> int:

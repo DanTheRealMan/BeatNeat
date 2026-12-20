@@ -30,7 +30,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import shiboken6
 from PySide6.QtCore import QEvent, QObject, QPoint, QSignalBlocker, QSize, Qt, Slot
@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLayout,
     QLineEdit,
     QListWidget,
     QMenu,
@@ -66,10 +67,12 @@ from beatneat.db.ui_state_repository import (
     ReviewWhyStateRepository,
 )
 from beatneat.domain.saved_views import ReviewViewLayout, ViewLayout
+from beatneat.messages import viewing_draft
 from beatneat.providers.lastfm_top_tags import (
     LASTFM_TAGS_ATTRIBUTION_HOLD,
     lastfm_tags_attribution_ready,
 )
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import mark_write_action
 from beatneat.ui.artwork_search_panel import ArtworkSearchProgressPanel
 from beatneat.ui.damaged_sources_panel import DamagedSourcesPanel
@@ -77,6 +80,7 @@ from beatneat.ui.design_system import install_review_row_painting, link_split_bu
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
 from beatneat.ui.intake_inbox import IntakeInboxView
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit
+from beatneat.ui.library_workspace import TrackDetailValue
 from beatneat.ui.mood_review_panel import MoodReviewPanel
 from beatneat.ui.review_bulk import ReviewBulkBar
 from beatneat.ui.review_cover_strip import ReviewCoverStrip
@@ -85,7 +89,7 @@ from beatneat.ui.review_fields_controller import NOW_COLUMN, PROPOSED_COLUMN
 from beatneat.ui.review_genre_chips import ReviewGenreChips
 from beatneat.ui.review_hover_card import ReviewHoverController
 from beatneat.ui.review_inline_values import ReviewInlineValues
-from beatneat.ui.review_items import NO_COVER_PROPOSED_TEXT, SKIP_TOOLTIP
+from beatneat.ui.review_items import SKIP_TOOLTIP
 from beatneat.ui.review_kept_view import ReviewKeptView
 from beatneat.ui.review_keys import with_key
 from beatneat.ui.review_progress import ReviewProgressLine
@@ -116,11 +120,13 @@ from beatneat.ui.reviewer_decisions import ReviewerDecisionPanel, ReviewerDecisi
 from beatneat.ui.table_fit import add_fit_action
 from beatneat.ui.table_widgets import (
     CheckableHeaderView,
+    EmptyStateOverlay,
     PersistentTableBehavior,
     SelectionCheckBoxTableView,
     attach_empty_state,
 )
 from beatneat.ui.window_controller import WindowController
+from beatneat.ui.window_text import BREAK_MARK, breakable_at_separators
 from beatneat.ui.window_widgets import (
     ArtworkStatusLabel,
     InteractiveArtworkLabel,
@@ -128,10 +134,13 @@ from beatneat.ui.window_widgets import (
     review_section_label,
     two_column_grid,
 )
+from beatneat.ui.wrapping_row import WrappingRowLayout
 from beatneat.ui.write_confirmation import SAMPLE_CONFIRMATION, WriteConfirmationPanel
 
 if TYPE_CHECKING:
     pass
+
+QueueReadState = Literal["loading", "failed", "ready"]
 
 # The proposal list's pages behind the hidden tab bar (0.8.58): the proposals, then the other
 # lists the rail and the state segment open.
@@ -170,6 +179,26 @@ class _SessionsOnly:
     session_factory: Any
 
 
+class _EvidenceLocation(TrackDetailValue):
+    """Break folder paths and recording IDs for display. Copy the original value."""
+
+    def setText(self, text: str) -> None:
+        self.value = text
+        self.setToolTip(text)
+        super().setText(breakable_at_separators(text).replace("-", "-" + BREAK_MARK))
+
+
+def _evidence_buttons(buttons: list[QWidget]) -> QLayout:
+    if not viewing_draft():
+        return two_column_grid(buttons)
+    row = WrappingRowLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(8)
+    for button in buttons:
+        row.addWidget(button)
+    return row
+
+
 class ReviewStatusLabel(QLabel):
     """Only reserve footer room while there is a decision result to display.
 
@@ -198,6 +227,9 @@ class ReviewStatusLabel(QLabel):
 
 class ReviewPage(WindowController):
     """Builds the Review workspace's widgets in panels and owns them."""
+
+    queue_read_state: QueueReadState
+    _queue_overlay: EmptyStateOverlay
 
     # Assigned by tuple unpacking or in a loop: declared for mypy.
     current_album_artist_value: QLabel
@@ -388,10 +420,27 @@ class ReviewPage(WindowController):
             or bool(self._window.review_queue_controller.review_facets)
         )
 
+    def set_queue_read_state(self, state: QueueReadState) -> None:
+        """An empty model can outlast a read. Refresh its overlay even without a row change."""
+
+        if self.queue_read_state == "failed":
+            self.review_filter_count.setToolTip("")
+        self.queue_read_state = state
+        self.review_filter_count.setAccessibleDescription(
+            words.QUEUE_LOADING_HINT() if state == "loading" else ""
+        )
+        if state == "loading":
+            self.review_filter_count.setText(words.QUEUE_LOADING())
+        elif state == "failed":
+            self.review_filter_count.setText(words.QUEUE_LOAD_FAILED())
+        self._queue_overlay.refresh()
+
     def _review_empty_message(self) -> str:
         """5A: what an empty queue says: the filter that hides every proposal, or that nothing
         waits (never while the queue is still being read)."""
 
+        if self.queue_read_state != "ready":
+            return ""
         words = self.review_search_box.text().strip()
         if words:
             return f"No proposals match '{words}'."
@@ -399,8 +448,6 @@ class ReviewPage(WindowController):
             return "No proposals match these filters."
         if self._review_filtered():
             return "No proposals in this state."
-        if self.review_filter_count.text().startswith(("Loading", "Proposals could not")):
-            return ""
         if getattr(self._window, "_review_items", None):
             return ""
         return "Nothing waits in Review. Proposals appear here after Identify finds a match."
@@ -653,7 +700,8 @@ class ReviewPage(WindowController):
         # 0.8.58 (option D): neutral rows on the surface, no row numbers.
         self.review_table.setAlternatingRowColors(False)
         self.review_table.verticalHeader().hide()
-        attach_empty_state(
+        self.queue_read_state = "loading"
+        self._queue_overlay = attach_empty_state(
             self.review_table,
             self._review_empty_message,
             action_text=self._review_empty_action,
@@ -768,9 +816,9 @@ class ReviewPage(WindowController):
         close_cohort.clicked.connect(self._cohort_dialog.close)
         cohort_dialog_layout.addWidget(close_cohort, 0, Qt.AlignmentFlag.AlignRight)
         # 0.8.21: a push button with a menu, the size of the buttons beside it. 0.8.58: More.
-        self.group_tools_button: QPushButton = QPushButton("More")
+        self.group_tools_button: QPushButton = QPushButton(words.MORE_MENU())
         self.group_tools_button.setObjectName("reviewGroupToolsButton")
-        self.group_tools_button.setAccessibleName("More actions for the selected proposals")
+        self.group_tools_button.setAccessibleName(words.MORE_A11Y())
         self.group_tools_button.setToolTip(
             "Apply, rename or recycle the selection, research it again, Album mode, your "
             "decisions and recovery."
@@ -853,14 +901,13 @@ class ReviewPage(WindowController):
         self.review_lastfm_tags_action.triggered.connect(self._open_review_lastfm_tags)
         group_menu.addAction(self.review_lastfm_tags_action)
         group_menu.addSeparator()
-        self.approve_values_action: QAction = QAction("Edit proposal values…", group_menu)
+        self.approve_values_action: QAction = QAction(words.EDIT_VALUES_MENU(), group_menu)
         self.approve_values_action.setObjectName("approveValuesAction")
         self.approve_values_action.setToolTip(
             with_key(
                 "correct",
-                "Edit proposal values",
-                "approve values research never offered (album, date, credits) for one selected "
-                "track with a required evidence note; Apply writes them as usual.",
+                words.EDIT_VALUES(),
+                words.EDIT_VALUES_TIP(),
             )
         )
         self.approve_values_action.triggered.connect(
@@ -1185,7 +1232,7 @@ class ReviewPage(WindowController):
         proposal_header_layout = QHBoxLayout(proposal_header)
         proposal_header_layout.setContentsMargins(0, 0, 0, 0)
         proposal_header_layout.setSpacing(8)
-        self.review_proposal_title = QLabel("Select a proposal")
+        self.review_proposal_title = QLabel(words.DETAIL_SELECT())
         self.review_proposal_title.setObjectName("reviewProposalTitle")
         self.review_proposal_title.setTextFormat(Qt.TextFormat.PlainText)
         self.review_proposal_title.setSizePolicy(
@@ -1216,7 +1263,7 @@ class ReviewPage(WindowController):
         # 0.7.40: the selected proposal's file is a damaged source.
         self.review_damage_banner = QLabel()
         self.review_damage_banner.setObjectName("reviewDamagedSourceBanner")
-        self.review_damage_banner.setAccessibleName("Damaged source warning")
+        self.review_damage_banner.setAccessibleName(words.DETAIL_WARNING())
         self.review_damage_banner.setWordWrap(True)
         self.review_damage_banner.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -1232,11 +1279,8 @@ class ReviewPage(WindowController):
 
         self.review_candidate_combo = QComboBox()
         self.review_candidate_combo.setObjectName("reviewCandidateComboBox")
-        self.review_candidate_combo.setAccessibleName("Proposed release")
-        self.review_candidate_combo.setToolTip(
-            "Choose a current persisted candidate for one file. Multi-row approval uses each "
-            "file's top-ranked proposal."
-        )
+        self.review_candidate_combo.setAccessibleName(words.DETAIL_RELEASE())
+        self.review_candidate_combo.setToolTip(words.DETAIL_CANDIDATE_TIP())
         self.review_candidate_combo.setEnabled(False)
         self.review_candidate_combo.setMinimumContentsLength(12)
         self.review_candidate_combo.setSizeAdjustPolicy(
@@ -1250,12 +1294,12 @@ class ReviewPage(WindowController):
         candidate_picker_layout = QHBoxLayout(candidate_picker_row)
         candidate_picker_layout.setContentsMargins(0, 0, 0, 0)
         candidate_picker_layout.setSpacing(8)
-        candidate_picker_label = QLabel("Release")
+        candidate_picker_label = QLabel(words.RELEASE_PICKER())
         candidate_picker_label.setObjectName("candidatePickerLabel")
         candidate_picker_label.setBuddy(self.review_candidate_combo)
         candidate_picker_layout.addWidget(candidate_picker_label)
         candidate_picker_layout.addWidget(self.review_candidate_combo, 1)
-        evidence.addWidget(review_section_label("The match"))
+        evidence.addWidget(review_section_label(words.DETAIL_MATCH()))
         inspector.addWidget(candidate_picker_row)
         # 0.8.65: Tab goes from Evidence to Why's heading (and an open Why's own controls), then
         # to the release picker, in the order they are seen. Why is made with the workspace, so
@@ -1295,12 +1339,12 @@ class ReviewPage(WindowController):
         file_context = QFormLayout()
         file_context.setContentsMargins(0, 0, 0, 4)
         file_context.setVerticalSpacing(2)
-        self.review_path_value: QLabel = QLabel("—")
+        self.review_path_value: QLabel = _EvidenceLocation("—") if viewing_draft() else QLabel("—")
         self.review_path_value.setObjectName("reviewPathValue")
-        self.review_path_value.setAccessibleName("Selected file folder")
+        self.review_path_value.setAccessibleName(words.DETAIL_FOLDER_NAME())
         self.review_path_value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.review_path_value.setWordWrap(True)
-        file_context.addRow("Folder", self.review_path_value)
+        file_context.addRow(words.DETAIL_FOLDER(), self.review_path_value)
         evidence.addLayout(file_context)
         (
             filename_pair,
@@ -1309,23 +1353,16 @@ class ReviewPage(WindowController):
             self.lock_filename_field_checkbox,
         ) = self._window.review_fields_controller.build_comparison_pair("Filename")
         self.review_filename_value.setObjectName("reviewFilenameValue")
-        self.review_filename_value.setAccessibleName("Current filename")
+        self.review_filename_value.setAccessibleName(words.DETAIL_CURRENT())
         self.target_path_preview_value.setObjectName("targetPathPreviewValue")
-        self.target_path_preview_value.setAccessibleName("Proposed filename")
-        self.target_path_preview_value.setToolTip(
-            "Sanitized filename preview. Its tooltip includes the complete proposed path."
-        )
+        self.target_path_preview_value.setAccessibleName(words.DETAIL_PROPOSED())
+        self.target_path_preview_value.setToolTip(words.DETAIL_PATH_HINT())
         filename_pair.setObjectName("filenameComparisonPair")
-        self.review_empty_state: QLabel = QLabel(
-            "No identification proposals are available because no fingerprinting or provider "
-            "lookup has produced candidate evidence for review."
-        )
+        self.review_empty_state: QLabel = QLabel(words.DETAIL_NO_PROPOSALS())
         self.review_empty_state.setObjectName("reviewEmptyState")
-        self.review_empty_state.setAccessibleName("Review empty state")
+        self.review_empty_state.setAccessibleName(words.DETAIL_EMPTY())
         self.review_empty_state.setWordWrap(True)
-        self.review_empty_state.setToolTip(
-            "The review queue stays empty until real proposals exist."
-        )
+        self.review_empty_state.setToolTip(words.DETAIL_EMPTY_HINT())
         inspector.addWidget(self.review_empty_state)
         comparison = QFormLayout()
         comparison.setVerticalSpacing(2)
@@ -1420,10 +1457,10 @@ class ReviewPage(WindowController):
             self.lock_publisher_field_checkbox,
         ) = self._window.review_fields_controller.build_comparison_pair("Publisher")
         supplemental_pairs = (
-            ("Genre", genre_pair),
-            ("Composer", composer_pair),
-            ("Producer", producer_pair),
-            ("Publisher", publisher_pair),
+            (words.FIELD_GENRE(), genre_pair),
+            (words.FIELD_COMPOSER(), composer_pair),
+            (words.FIELD_PRODUCER(), producer_pair),
+            (words.FIELD_PUBLISHER(), publisher_pair),
         )
         self.original_release_value: QLabel = self._window.review_fields_controller.review_value(
             "originalReleaseValue"
@@ -1434,19 +1471,21 @@ class ReviewPage(WindowController):
         self.provider_value: QLabel = self._window.review_fields_controller.review_value(
             "providerValue"
         )
-        self.source_value: QLabel = self._window.review_fields_controller.review_value(
-            "sourceValue"
-        )
-        comparison.addRow("Title", title_pair)
-        comparison.addRow("Artist", artist_pair)
-        comparison.addRow("Album", album_pair)
-        comparison.addRow("Album artist", album_artist_pair)
-        comparison.addRow("Album date", date_pair)
-        comparison.addRow("Track", track_pair)
-        comparison.addRow("Disc", disc_pair)
+        if viewing_draft():
+            self.source_value: QLabel = _EvidenceLocation("—")
+            self.source_value.setObjectName("sourceValue")
+        else:
+            self.source_value = self._window.review_fields_controller.review_value("sourceValue")
+        comparison.addRow(words.FIELD_TITLE(), title_pair)
+        comparison.addRow(words.FIELD_ARTIST(), artist_pair)
+        comparison.addRow(words.FIELD_ALBUM(), album_pair)
+        comparison.addRow(words.FIELD_ALBUM_ARTIST(), album_artist_pair)
+        comparison.addRow(words.FIELD_DATE(), date_pair)
+        comparison.addRow(words.FIELD_TRACK(), track_pair)
+        comparison.addRow(words.FIELD_DISC(), disc_pair)
         for field_label, pair in supplemental_pairs:
             comparison.addRow(field_label, pair)
-        comparison.addRow("Filename", filename_pair)
+        comparison.addRow(words.FIELD_FILENAME(), filename_pair)
         inspector.addLayout(comparison)
         self.review_inline_values = ReviewInlineValues(
             {
@@ -1476,19 +1515,27 @@ class ReviewPage(WindowController):
         inspector.addWidget(self.review_inline_values.note_row)
         release_summary = QWidget()
         release_summary.setObjectName("releaseEvidenceSummary")
+        if viewing_draft():
+            for field in (
+                self.original_release_value,
+                self.edition_value,
+                self.provider_value,
+            ):
+                field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         release_summary_layout = QHBoxLayout(release_summary)
         release_summary_layout.setContentsMargins(0, 0, 0, 0)
         release_summary_layout.setSpacing(16)
         provenance = QFormLayout()
         provenance.setContentsMargins(0, 0, 0, 0)
-        provenance.addRow("Release", self.original_release_value)
-        provenance.addRow("Edition", self.edition_value)
-        provenance.addRow("Provider", self.provider_value)
-        provenance.addRow("Source", self.source_value)
+        provenance.addRow(words.RELEASE_PICKER(), self.original_release_value)
+        provenance.addRow(words.DETAIL_EDITION(), self.edition_value)
+        provenance.addRow(words.DETAIL_PROVIDER(), self.provider_value)
+        provenance.addRow(words.WHY_SOURCE(), self.source_value)
         release_summary_layout.addLayout(provenance, 1)
         self.review_evidence_confidence = QLabel()
         self.review_evidence_confidence.setObjectName("reviewEvidenceConfidence")
-        self.review_evidence_confidence_meter = MatchScoreBar("Proposal confidence")
+        self.review_evidence_confidence.setWordWrap(viewing_draft())
+        self.review_evidence_confidence_meter = MatchScoreBar(words.DETAIL_CONFIDENCE())
         self.review_evidence_confidence_meter.setObjectName("reviewEvidenceConfidenceMeter")
         self.review_evidence_confidence_meter.hide()
         confidence = QHBoxLayout()
@@ -1497,7 +1544,7 @@ class ReviewPage(WindowController):
         confidence.addWidget(self.review_evidence_confidence)
         confidence.addWidget(self.review_evidence_confidence_meter)
         confidence.addStretch()
-        provenance.addRow("Confidence", confidence)
+        provenance.addRow(words.CONFIDENCE(), confidence)
         evidence.addWidget(release_summary)
         current_art_panel = QWidget()
         current_art_panel.setObjectName("currentCoverArtPanel")
@@ -1509,18 +1556,15 @@ class ReviewPage(WindowController):
         for cover_column in (current_art_layout, proposed_art_layout):
             cover_column.setSpacing(4)
             cover_row.addLayout(cover_column, 1)
-        current_art_title = QLabel("Current cover art")
+        current_art_title = QLabel(words.CURRENT_COVER())
         current_art_title.setObjectName("currentCoverArtTitle")
         current_art_layout.addWidget(current_art_title)
         self.current_cover_art_preview: InteractiveArtworkLabel = InteractiveArtworkLabel(
-            "Select a proposal"
+            words.DETAIL_SELECT()
         )
         self.current_cover_art_preview.setObjectName("currentCoverArtPreview")
-        self.current_cover_art_preview.setAccessibleName("Current embedded cover art")
-        self.current_cover_art_preview.setToolTip(
-            "Shows the cover currently embedded in this file before any replacement is chosen. "
-            "Double-click or press Enter to inspect it in a larger viewer."
-        )
+        self.current_cover_art_preview.setAccessibleName(words.DETAIL_ART())
+        self.current_cover_art_preview.setToolTip(words.DETAIL_ART_TIP())
         self.current_cover_art_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.current_cover_art_preview.setFixedSize(COVER_TILE_SIZE, COVER_TILE_SIZE)
         self.current_cover_art_preview.setWordWrap(True)
@@ -1531,22 +1575,17 @@ class ReviewPage(WindowController):
         current_art_layout.addWidget(
             self.current_cover_art_preview, 0, Qt.AlignmentFlag.AlignHCenter
         )
-        self.current_cover_art_status: QLabel = QLabel("No file selected")
+        self.current_cover_art_status: QLabel = QLabel(words.DETAIL_NO_FILE())
         self.current_cover_art_status.setObjectName("currentCoverArtStatus")
         self.current_cover_art_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.current_cover_art_status.setWordWrap(True)
         current_art_layout.addWidget(self.current_cover_art_status)
         # 0.8.58 (owner): the cover's Keep box sits under the current cover, below its size,
         # as each field's Keep sits beside its current value.
-        self.keep_current_artwork_checkbox: QCheckBox = QCheckBox("Keep this cover")
+        self.keep_current_artwork_checkbox: QCheckBox = QCheckBox(words.KEEP_COVER())
         self.keep_current_artwork_checkbox.setObjectName("keepCurrentArtworkCheckBox")
-        self.keep_current_artwork_checkbox.setAccessibleName(
-            "Keep the currently embedded cover art"
-        )
-        self.keep_current_artwork_checkbox.setToolTip(
-            "Exclude the selected proposed cover from Embed and Approve & Apply while keeping "
-            "the metadata proposal available."
-        )
+        self.keep_current_artwork_checkbox.setAccessibleName(words.DETAIL_KEEP())
+        self.keep_current_artwork_checkbox.setToolTip(words.DETAIL_KEEP_TIP())
         self.keep_current_artwork_checkbox.setEnabled(False)
         self.keep_current_artwork_checkbox.toggled.connect(
             self._window.artwork_lookup_controller.on_keep_current_artwork_changed
@@ -1555,22 +1594,19 @@ class ReviewPage(WindowController):
             self.keep_current_artwork_checkbox, 0, Qt.AlignmentFlag.AlignHCenter
         )
         current_art_layout.addStretch(1)
-        proposed_art_title = QLabel("Proposed cover art")
+        proposed_art_title = QLabel(words.PROPOSED_COVER())
         proposed_art_title.setObjectName("proposedCoverArtTitle")
         proposed_art_layout.addWidget(proposed_art_title)
         self.proposed_cover_art_preview: InteractiveArtworkLabel = InteractiveArtworkLabel(
-            "No artwork proposed"
+            words.NO_COVER()
         )
         self.proposed_cover_art_preview.setObjectName("proposedCoverArtPreview")
-        self.proposed_cover_art_preview.setAccessibleName("Proposed cover art")
+        self.proposed_cover_art_preview.setAccessibleName(words.PROPOSED_COVER())
         self.proposed_cover_art_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.proposed_cover_art_preview.setFixedSize(COVER_TILE_SIZE, COVER_TILE_SIZE)
         self.proposed_cover_art_preview.setWordWrap(True)
         self.proposed_cover_art_preview.setProperty("approvalState", "none")
-        self.proposed_cover_art_preview.setToolTip(
-            "Double-click or press Enter to inspect the full-resolution image. The status "
-            "below the preview says whether the cover is included in the approved changes."
-        )
+        self.proposed_cover_art_preview.setToolTip(words.DETAIL_PREVIEW_HINT())
         self.proposed_cover_art_preview.activated.connect(
             self._window.artwork_lookup_controller.show_selected_artwork_full_resolution
         )
@@ -1579,7 +1615,7 @@ class ReviewPage(WindowController):
         )
         # 0.8.58: says what is there (the found covers below, a search, or none found); it said
         # "Choose an artwork candidate below" while no candidate was below.
-        self.proposed_cover_art_status: QLabel = QLabel(NO_COVER_PROPOSED_TEXT)
+        self.proposed_cover_art_status: QLabel = QLabel(words.DETAIL_NO_ART())
         self.proposed_cover_art_status.setObjectName("proposedCoverArtStatus")
         self.proposed_cover_art_status.setTextFormat(Qt.TextFormat.PlainText)
         self.proposed_cover_art_status.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1596,21 +1632,19 @@ class ReviewPage(WindowController):
         inspector.addWidget(current_art_panel)
 
         external_link_buttons: list[QWidget] = []
-        self.open_provider_source_button: QPushButton = QPushButton("Open the provider source")
+        self.open_provider_source_button: QPushButton = QPushButton(words.DETAIL_LINK())
         self.open_provider_source_button.setObjectName("openProviderSourceButton")
-        self.open_provider_source_button.setAccessibleName("Open trusted provider source")
-        self.open_provider_source_button.setToolTip(
-            "Opens the allowlisted provider source in the default browser after this click."
-        )
+        self.open_provider_source_button.setAccessibleName(words.DETAIL_LINK_NAME())
+        self.open_provider_source_button.setToolTip(words.DETAIL_LINK_HINT())
         self.open_provider_source_button.setEnabled(False)
         self.open_provider_source_button.clicked.connect(
             lambda: self._window.review_selection_controller.open_selected_review_link("source")
         )
         external_link_buttons.append(self.open_provider_source_button)
 
-        self.search_musicbrainz_button: QPushButton = QPushButton("Search MusicBrainz")
+        self.search_musicbrainz_button: QPushButton = QPushButton(words.DETAIL_MB())
         self.search_musicbrainz_button.setObjectName("searchMusicBrainzButton")
-        self.search_musicbrainz_button.setAccessibleName("Search MusicBrainz for proposal")
+        self.search_musicbrainz_button.setAccessibleName(words.DETAIL_MB_NAME())
         self.search_musicbrainz_button.setEnabled(False)
         self.search_musicbrainz_button.clicked.connect(
             lambda: self._window.review_selection_controller.open_selected_review_link(
@@ -1619,29 +1653,27 @@ class ReviewPage(WindowController):
         )
         external_link_buttons.append(self.search_musicbrainz_button)
 
-        self.search_discogs_button: QPushButton = QPushButton("Search Discogs")
+        self.search_discogs_button: QPushButton = QPushButton(words.DETAIL_DISCOGS())
         self.search_discogs_button.setObjectName("searchDiscogsButton")
-        self.search_discogs_button.setAccessibleName("Search Discogs for proposal")
+        self.search_discogs_button.setAccessibleName(words.DETAIL_DISCOGS_NAME())
         self.search_discogs_button.setEnabled(False)
         self.search_discogs_button.clicked.connect(
             lambda: self._window.review_selection_controller.open_selected_review_link("discogs")
         )
         external_link_buttons.append(self.search_discogs_button)
-        self.lookup_cover_art_button: QPushButton = QPushButton("Find cover art")
+        self.lookup_cover_art_button: QPushButton = QPushButton(words.DETAIL_LOOKUP())
         self.lookup_cover_art_button.setObjectName("lookupCoverArtMetadataButton")
-        self.lookup_cover_art_button.setAccessibleName("Find matching cover art")
-        self.lookup_cover_art_button.setToolTip(
-            "Search approved artwork catalogs and download bounded preview thumbnails."
-        )
+        self.lookup_cover_art_button.setAccessibleName(words.DETAIL_LOOKUP_NAME())
+        self.lookup_cover_art_button.setToolTip(words.DETAIL_LOOKUP_HINT())
         self.lookup_cover_art_button.setEnabled(False)
         self.lookup_cover_art_button.clicked.connect(
             self._window.artwork_lookup_controller.lookup_selected_cover_art_metadata
         )
         external_link_buttons.append(self.lookup_cover_art_button)
-        self.artist_images_button: QPushButton = QPushButton("Artist images…")
+        self.artist_images_button: QPushButton = QPushButton(words.DETAIL_ARTIST())
         self.artist_images_button.setObjectName("reviewArtistImagesButton")
-        self.artist_images_button.setAccessibleName("Find images for the MusicBrainz album artist")
-        self.artist_images_button.setToolTip("Find the artist's image and review its licence.")
+        self.artist_images_button.setAccessibleName(words.DETAIL_ARTIST_NAME())
+        self.artist_images_button.setToolTip(words.DETAIL_ARTIST_HINT())
         self.artist_images_button.setMinimumHeight(24)
         self.artist_images_button.setEnabled(False)
         self.artist_images_button.clicked.connect(
@@ -1650,7 +1682,7 @@ class ReviewPage(WindowController):
         external_link_buttons.append(self.artist_images_button)
 
         self.cover_art_metadata_status: ArtworkStatusLabel = ArtworkStatusLabel(
-            "Select one proposed match.", self._window
+            words.DETAIL_ONE(), self._window
         )
         self.cover_art_metadata_status.setObjectName("coverArtMetadataStatus")
         self.cover_art_metadata_status.setWordWrap(True)
@@ -1665,7 +1697,7 @@ class ReviewPage(WindowController):
 
         self.artwork_thumbnail_list: QListWidget = QListWidget()
         self.artwork_thumbnail_list.setObjectName("artworkThumbnailList")
-        self.artwork_thumbnail_list.setAccessibleName("Ranked matching cover-art thumbnails")
+        self.artwork_thumbnail_list.setAccessibleName(words.DETAIL_GALLERY())
         self.artwork_thumbnail_list.setViewMode(QListWidget.ViewMode.IconMode)
         self.artwork_thumbnail_list.setIconSize(QSize(140, 140))
         self.artwork_thumbnail_list.setResizeMode(QListWidget.ResizeMode.Adjust)
@@ -1697,39 +1729,32 @@ class ReviewPage(WindowController):
         )
 
         artwork_action_buttons: list[QWidget] = []
-        self.follow_best_artwork_button: QPushButton = QPushButton("Follow the best")
+        self.follow_best_artwork_button: QPushButton = QPushButton(words.DETAIL_FOLLOW())
         self.follow_best_artwork_button.setObjectName("followBestArtworkButton")
         self.follow_best_artwork_button.setCheckable(True)
         self.follow_best_artwork_button.setChecked(True)
-        self.follow_best_artwork_button.setToolTip(
-            "Keep the proposal on the highest-ranked artwork as better results arrive. "
-            "Choosing a preview manually turns this off."
-        )
+        self.follow_best_artwork_button.setToolTip(words.DETAIL_FOLLOW_TIP())
         self.follow_best_artwork_button.toggled.connect(
             self._window.artwork_lookup_controller.on_follow_best_artwork_toggled
         )
         artwork_action_buttons.append(self.follow_best_artwork_button)
-        self.view_full_artwork_button: QPushButton = QPushButton("View full resolution")
+        self.view_full_artwork_button: QPushButton = QPushButton(words.DETAIL_FULL())
         self.view_full_artwork_button.setObjectName("viewFullArtworkButton")
         self.view_full_artwork_button.setEnabled(False)
-        self.view_full_artwork_button.setToolTip(
-            "Choose one cover preview to inspect its full-resolution image."
-        )
+        self.view_full_artwork_button.setToolTip(words.DETAIL_FULL_TIP())
         self.view_full_artwork_button.clicked.connect(
             self._window.artwork_lookup_controller.show_selected_artwork_full_resolution
         )
         artwork_action_buttons.append(self.view_full_artwork_button)
-        self.embed_selected_artwork_button: QPushButton = QPushButton("Embed the selected artwork")
+        self.embed_selected_artwork_button: QPushButton = QPushButton(words.DETAIL_EMBED())
         self.embed_selected_artwork_button.setObjectName("embedSelectedArtworkButton")
         self.embed_selected_artwork_button.setEnabled(False)
-        self.embed_selected_artwork_button.setToolTip(
-            "Requires an explicit full-resolution preview and configured verified backup directory."
-        )
+        self.embed_selected_artwork_button.setToolTip(words.DETAIL_EMBED_TIP())
         self.embed_selected_artwork_button.clicked.connect(
             self._window.artwork_apply_controller.begin_artwork_embed
         )
         artwork_action_buttons.append(self.embed_selected_artwork_button)
-        self.undo_artwork_button: QPushButton = QPushButton("Undo the last artwork change")
+        self.undo_artwork_button: QPushButton = QPushButton(words.DETAIL_UNDO())
         self.undo_artwork_button.setObjectName("undoArtworkButton")
         self.undo_artwork_button.setEnabled(False)
         self.undo_artwork_button.clicked.connect(
@@ -1738,40 +1763,29 @@ class ReviewPage(WindowController):
         artwork_action_buttons.append(self.undo_artwork_button)
         # 0.7.52: the reviewer's own cover when no provider describes the album (a live show's
         # folder photo, a prepared image, or a trusted provider's image of another album).
-        self.choose_artwork_file_button: QPushButton = QPushButton("Choose an image file…")
+        self.choose_artwork_file_button: QPushButton = QPushButton(words.DETAIL_IMAGE())
         self.choose_artwork_file_button.setObjectName("chooseArtworkFileButton")
-        self.choose_artwork_file_button.setAccessibleName("Choose a cover image file")
-        self.choose_artwork_file_button.setToolTip(
-            "Use a JPEG or PNG file (local or on a network share) as this proposal's cover. "
-            "It is validated like a provider image; Embed refuses it if the file changes."
-        )
+        self.choose_artwork_file_button.setAccessibleName(words.DETAIL_IMAGE_NAME())
+        self.choose_artwork_file_button.setToolTip(words.DETAIL_IMAGE_TIP())
         self.choose_artwork_file_button.setEnabled(False)
         self.choose_artwork_file_button.clicked.connect(
             self._window.artwork_lookup_controller.choose_reviewer_artwork_file
         )
         artwork_action_buttons.append(self.choose_artwork_file_button)
-        self.use_artwork_url_button: QPushButton = QPushButton("Use an image URL…")
+        self.use_artwork_url_button: QPushButton = QPushButton(words.DETAIL_URL())
         self.use_artwork_url_button.setObjectName("useArtworkUrlButton")
-        self.use_artwork_url_button.setAccessibleName("Use a trusted cover image URL")
-        self.use_artwork_url_button.setToolTip(
-            "Use an HTTPS image from Cover Art Archive, Apple, Deezer or Discogs (for example "
-            "the act's other album) as this proposal's cover."
-        )
+        self.use_artwork_url_button.setAccessibleName(words.DETAIL_URL_NAME())
+        self.use_artwork_url_button.setToolTip(words.DETAIL_URL_TIP())
         self.use_artwork_url_button.setEnabled(False)
         self.use_artwork_url_button.clicked.connect(
             self._window.artwork_lookup_controller.use_reviewer_artwork_url
         )
         artwork_action_buttons.append(self.use_artwork_url_button)
         # 0.7.71 (part C): artwork.cover_only for the selected track (no candidate needed).
-        self.write_cover_only_button: QPushButton = QPushButton("Write a cover…")
+        self.write_cover_only_button: QPushButton = QPushButton(words.DETAIL_WRITE())
         self.write_cover_only_button.setObjectName("writeCoverOnlyButton")
-        self.write_cover_only_button.setAccessibleName(
-            "Write a reviewed cover to the selected track without changing its tags"
-        )
-        self.write_cover_only_button.setToolTip(
-            "Pick a cover (the gallery's selection is filled in), preview the files it is "
-            "written to and the decoded image, confirm, write and Undo. Tags and names stay."
-        )
+        self.write_cover_only_button.setAccessibleName(words.DETAIL_WRITE_NAME())
+        self.write_cover_only_button.setToolTip(words.DETAIL_WRITE_TIP())
         self.write_cover_only_button.setEnabled(False)
         self.write_cover_only_button.clicked.connect(
             self._window.reviewer_decisions_controller.open_review_cover_only
@@ -1782,7 +1796,14 @@ class ReviewPage(WindowController):
         self.evidence_table.setObjectName("evidenceTable")
         self.evidence_model: QStandardItemModel = QStandardItemModel(0, 6, self.evidence_table)
         self.evidence_model.setHorizontalHeaderLabels(
-            ["+/-", "Source", "Kind", "Wt", "Evidence", "Retrieved"]
+            [
+                "+/-",
+                words.WHY_SOURCE(),
+                words.DETAIL_KIND(),
+                words.DETAIL_WEIGHT(),
+                words.DETAIL_HEADING(),
+                words.DETAIL_RETRIEVED(),
+            ]
         )
         self.evidence_table.setModel(self.evidence_model)
         self.evidence_table.setAlternatingRowColors(True)
@@ -1795,6 +1816,8 @@ class ReviewPage(WindowController):
             self.evidence_table,
             self._window._session_factory,
             table_id="review-evidence",
+            # Layouts saved before the trial used these exact English keys.
+            column_ids=("+/-", "Source", "Kind", "Wt", "Evidence", "Retrieved"),
             remember_order=True,
             default_widths=(56, 90, 90, 56, 340, 100),
             fit=REVIEW_EVIDENCE_FIT,  # 0.8.15: the columns fit the drawer
@@ -1814,30 +1837,26 @@ class ReviewPage(WindowController):
         page.why_panel.section_toggled.connect(self._save_review_why_section)
         page.why_expanded_changed.connect(self._save_review_why_expanded)
         page.why_panel.copied.connect(
-            lambda _text: self.review_action_status.setText(
-                "Copied why this proposal, with the engine's technical text."
-            )
+            lambda _text: self.review_action_status.setText(words.DETAIL_COPIED())
         )
         inspector.addStretch(1)
 
         # The evidence drawer, after the match: the statements, the covers, then the reviewer's
         # own decisions for the track.
-        evidence.addWidget(review_section_label("Statements"))
+        evidence.addWidget(review_section_label(words.DETAIL_STATEMENTS()))
         evidence.addWidget(self.evidence_table, 1)
-        evidence.addWidget(review_section_label("Covers"))
-        evidence.addLayout(two_column_grid(external_link_buttons))
+        evidence.addWidget(review_section_label(words.DETAIL_COVERS()))
+        evidence.addLayout(_evidence_buttons(external_link_buttons))
         evidence.addWidget(self.cover_art_search_progress)
         evidence.addWidget(self.artwork_thumbnail_list)
         evidence.addWidget(self.lastfm_gallery_credit)
-        evidence.addLayout(two_column_grid(artwork_action_buttons))
-        evidence.addWidget(review_section_label("Record a decision for this track"))
+        evidence.addLayout(_evidence_buttons(artwork_action_buttons))
+        evidence.addWidget(review_section_label(words.DETAIL_DECIDE()))
         evidence.addWidget(self.reviewer_decision_panel)
-        self.review_research_button: QPushButton = QPushButton("Research again")
+        self.review_research_button: QPushButton = QPushButton(words.DETAIL_RESEARCH())
         self.review_research_button.setObjectName("reviewResearchButton")
-        self.review_research_button.setAccessibleName("Research the selected proposals again")
-        self.review_research_button.setToolTip(
-            "Run Deep Research again for the selected tracks; nothing is written."
-        )
+        self.review_research_button.setAccessibleName(words.DETAIL_RESEARCH_NAME())
+        self.review_research_button.setToolTip(words.DETAIL_RESEARCH_TIP())
         self.review_research_button.setEnabled(False)
         self.review_research_button.clicked.connect(
             self._window.review_selection_controller.research_selected_review_group
@@ -1910,14 +1929,10 @@ class ReviewPage(WindowController):
         )
 
         action_row = page.decision_layout
-        self.approve_button: QPushButton = QPushButton("Approve")
+        self.approve_button: QPushButton = QPushButton(words.APPROVE())
         self.approve_button.setObjectName("approveProposalButton")
-        self.approve_button.setAccessibleName("Approve selected proposal")
-        self.approve_button.setToolTip(
-            with_key(
-                "approve", "Approve", "records your decision; no file is written until you apply."
-            )
-        )
+        self.approve_button.setAccessibleName(words.APPROVE_A11Y())
+        self.approve_button.setToolTip(with_key("approve", words.APPROVE(), words.APPROVE_TIP()))
         self.approve_button.setProperty("kind", "primary")
         self.approve_button.setProperty("splitFace", True)
         self.approve_button.setEnabled(False)
@@ -1930,20 +1945,18 @@ class ReviewPage(WindowController):
         approve_split.addWidget(self.approve_button)
         self.approve_menu_button: QToolButton = QToolButton()
         self.approve_menu_button.setObjectName("approveMenuButton")
-        self.approve_menu_button.setText("▾")
+        self.approve_menu_button.setArrowType(Qt.ArrowType.DownArrow)
         self.approve_menu_button.setProperty("actionIcon", "none")
-        self.approve_menu_button.setAccessibleName("More ways to approve")
-        self.approve_menu_button.setToolTip("Approve and apply now, or approve with your values.")
+        self.approve_menu_button.setAccessibleName(words.APPROVE_MENU())
+        self.approve_menu_button.setToolTip(words.APPROVE_MENU_TIP())
         self.approve_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         approve_menu = QMenu(self.approve_menu_button)
         approve_menu.setObjectName("approveMenu")
-        self.approve_and_apply_now_action: QAction = QAction("Approve and apply now…", approve_menu)
+        self.approve_and_apply_now_action: QAction = QAction(words.APPROVE_NOW(), approve_menu)
         self.approve_and_apply_now_action.setObjectName("approveAndApplyNowAction")
         # 0.8.36 (V-01): it writes: shown in write-text in the menu.
         mark_write_action(self.approve_and_apply_now_action)
-        self.approve_and_apply_now_action.setToolTip(
-            "Approve the selected proposals and open the confirmation to write them now."
-        )
+        self.approve_and_apply_now_action.setToolTip(words.APPROVE_NOW_TIP())
         self.approve_and_apply_now_action.triggered.connect(
             self._window.review_approvals_controller.approve_and_apply_selected
         )
@@ -1970,13 +1983,13 @@ class ReviewPage(WindowController):
         )
         self.approve_and_apply_button.hide()
 
-        self.reject_button: QPushButton = QPushButton("Keep as is")
+        self.reject_button: QPushButton = QPushButton(words.KEEP_IS())
         self.reject_button.setObjectName("rejectProposalButton")
-        self.reject_button.setAccessibleName("Keep the selected file as it is")
+        self.reject_button.setAccessibleName(words.KEEP_A11Y())
         self.reject_button.setToolTip(
             with_key(
                 "keep",
-                "Keep as is",
+                words.KEEP_IS(),
                 "the current tags stay and the proposal is set aside; nothing is written.",
                 k_key=self._window._user_settings.review_k_key,
             )
@@ -1987,24 +2000,19 @@ class ReviewPage(WindowController):
         )
         action_row.addWidget(self.reject_button)
 
-        self.review_skip_button: QPushButton = QPushButton("Skip")
+        self.review_skip_button: QPushButton = QPushButton(words.SKIP())
         self.review_skip_button.setObjectName("reviewSkipButton")
-        self.review_skip_button.setAccessibleName("Skip to the next proposal that needs a decision")
+        self.review_skip_button.setAccessibleName(words.SKIP_A11Y())
         self.review_skip_button.setToolTip(SKIP_TOOLTIP)
         self.review_skip_button.clicked.connect(
             self._window.review_queue_controller.skip_review_proposal
         )
         action_row.addWidget(self.review_skip_button)
 
-        self.apply_file_changes_button: QPushButton = QPushButton("Apply", page)
+        self.apply_file_changes_button: QPushButton = QPushButton(words.APPLY(), page)
         self.apply_file_changes_button.setObjectName("applySelectedChangesButton")
-        self.apply_file_changes_button.setAccessibleName(
-            "Apply reviewed tags and optional standardized path"
-        )
-        self.apply_file_changes_button.setToolTip(
-            "Requires one selected proposal, a saved containing library root, verified backup "
-            "settings, and either the normal confirmation or the saved immediate-Apply preference."
-        )
+        self.apply_file_changes_button.setAccessibleName(words.APPLY_A11Y())
+        self.apply_file_changes_button.setToolTip(words.APPLY_TIP())
         self.apply_file_changes_button.setProperty("writeAction", True)
         self.apply_file_changes_button.setEnabled(False)
         self.apply_file_changes_button.clicked.connect(
@@ -2046,9 +2054,7 @@ class ReviewPage(WindowController):
 
         # More: the selection's writes first (each opens its confirmation), then research,
         # the secondary decisions, recovery and History.
-        self.apply_selected_review_action: QAction = QAction(
-            "Apply the selected changes…", group_menu
-        )
+        self.apply_selected_review_action: QAction = QAction(words.APPLY_MENU(), group_menu)
         self.apply_selected_review_action.setObjectName("applySelectedReviewAction")
         self.apply_selected_review_action.triggered.connect(self.apply_file_changes_button.click)
         self.rename_selected_review_action: QAction = QAction("Rename only…", group_menu)
@@ -2096,11 +2102,9 @@ class ReviewPage(WindowController):
             )
         self._window.review_selection_controller.sync_approve_menu_button()
 
-        self.undo_file_changes_button: QPushButton = QPushButton(
-            "Undo the last tag or path change", page
-        )
+        self.undo_file_changes_button: QPushButton = QPushButton(words.UNDO_MENU(), page)
         self.undo_file_changes_button.setObjectName("undoFileChangesButton")
-        self.undo_file_changes_button.setAccessibleName("Undo last managed tag or path transaction")
+        self.undo_file_changes_button.setAccessibleName(words.UNDO_A11Y())
         self.undo_file_changes_button.setEnabled(False)
         self.undo_file_changes_button.clicked.connect(
             self._window.review_apply_controller.undo_last_file_changes
@@ -2116,9 +2120,7 @@ class ReviewPage(WindowController):
         self.open_apply_history_button.hide()
 
         group_menu.addSeparator()
-        self.undo_file_menu_action: QAction = group_menu.addAction(
-            "Undo the last tag or path change"
-        )
+        self.undo_file_menu_action: QAction = group_menu.addAction(words.UNDO_MENU())
         self.undo_file_menu_action.triggered.connect(
             self._window.review_apply_controller.undo_last_file_changes
         )
@@ -2176,7 +2178,7 @@ class ReviewPage(WindowController):
         self.review_table.file_activated.connect(self._window._open_review_audio_file)
         if self._window._defer_startup_work:
             # The shell starts the hidden preload after Home has painted and read its totals.
-            self.review_filter_count.setText("Loading proposals…")
+            self.set_queue_read_state("loading")
         else:
             self._window.review_queue_controller.reload_review_queue()
         self._window.library_actions_controller.update_filename_rename_action()

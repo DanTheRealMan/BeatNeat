@@ -98,7 +98,7 @@ from beatneat.application.worker_reads import read_in_worker
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.domain.genre_values import split_genre_values
 from beatneat.domain.identification import ReviewQueueItem
-from beatneat.domain.pipeline import ReviewState
+from beatneat.domain.pipeline import RECORDING_CHECK_REASONS, ReviewState
 
 from .reads import ReadsBusy, note_raw_sql, read_session_factory
 
@@ -1358,6 +1358,7 @@ class ReviewReadModel:
                 "album": track.album or "",
                 "confidence": None,
                 "state": "Kept as is",
+                "recording_check_pending": track.reason in RECORDING_CHECK_REASONS,
                 "tone": "neutral",
                 "changes": "No changes",
                 "evidence": "",
@@ -1432,6 +1433,7 @@ class ReviewReadModel:
             "changes": changes_text(facts.mask, kind),
             "evidence": evidence_text(facts.mask),
             "damaged": bool(item.damaged_source),
+            "recording_check_pending": item.recording_check_pending,
             # 0.8.64: the desktop's Integrity badge (a damaged source, or a saved audio check
             # from an older version: "Checked by an older version: check again"), else None.
             "outdated": bool(item.integrity_outdated),

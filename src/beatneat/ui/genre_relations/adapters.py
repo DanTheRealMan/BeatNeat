@@ -35,6 +35,7 @@ from beatneat.domain.genre_marks import (
     GenreMark,
     YearSpan,
 )
+from beatneat.ui import review_messages as words
 from beatneat.ui.genre_relations.models import (
     FamilySummary,
     GenreGraph,
@@ -170,10 +171,12 @@ def sankey_from_flows(flows: GenreFlows, *, measure: FlowMeasure = "members") ->
     )
     note = ""
     if flows.left_out:
-        note = (
-            f"{flows.left_out:,} {'album artists' if flows.unit == 'album_artists' else 'artists'}"
-            " active in two decades are left out: their tracks in one of them have no genre."
+        incomplete = (
+            words.GRELATIONS_FLOW_INCOMPLETE_ALBUM
+            if flows.unit == "album_artists"
+            else words.GRELATIONS_FLOW_INCOMPLETE
         )
+        note = incomplete(n=flows.left_out)
     return SankeyData(
         unit=unit,  # type: ignore[arg-type]
         decades=tuple(decade_label(decade, flows.span) for decade in flows.decades),
@@ -363,9 +366,9 @@ def relation_graph(
     notes = []
     left_out = sum(f.genres_left_out for f in taxonomy.families) if taxonomy is not None else 0
     if left_out:
-        notes.append(f"{left_out:,} smaller genres are not listed")
+        notes.append(words.GRELATIONS_NOTE_OMITTED(n=left_out))
     if graph is not None and graph.genres_dropped:
-        notes.append(f"{graph.genres_dropped:,} genres are too small to link")
+        notes.append(words.GRELATIONS_NOTE_UNLINKED(n=graph.genres_dropped))
     link_meaning = "share tracks" if graph is None or graph.scope == "track" else "share albums"
     return GenreGraph(
         families=tuple(row for _family_id, row in ordered_rows),

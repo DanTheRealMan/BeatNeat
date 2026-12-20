@@ -2575,19 +2575,21 @@ class SettingsWorkspace(QWidget):
                 entries.extend(
                     _SettingsSearchEntry(
                         section=section,
-                        topic=display.topic,
+                        topic=title,
                         group_index=group_index,
                         advanced=advanced if display.advanced is None else display.advanced,
                         target=None,
                         searchable_text=" ".join(
                             (section, display.topic, display.description)
+                            + ((title,) if title != display.topic else ())
                         ).casefold(),
                         description=display.description,
-                        title_text=display.topic.casefold(),
+                        title_text=title.casefold(),
                         control=display.control,
                         path=subgroup_path(f"@{display.control}") or path,
                     )
                     for display in field.displays
+                    for title in (display.title,)
                 )
                 continue
             topic = (
@@ -2824,7 +2826,9 @@ class SettingsWorkspace(QWidget):
                 for entry in self._search_entries
                 if entry.target in {focus, target} or entry.control == control_name
             ),
-            (target.accessibleName() if control_name.endswith("Panel") else "")
+            # A row that was not built when the search was made up has no entry for its control.
+            next((item.topic for item in SETTINGS_REFERENCE if item.control == control_name), "")
+            or (target.accessibleName() if control_name.endswith("Panel") else "")
             or _humanize_object_name(control_name),
         )
         index = self._group_of(target)

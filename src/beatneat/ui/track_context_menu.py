@@ -54,6 +54,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import (
     ICON_KEY_PROPERTY,
     action_icon,
@@ -110,8 +111,8 @@ DEFAULT_ICONS: Final[Mapping[str, str]] = {
 
 MENU_OBJECT_NAME: Final = "trackContextMenu"
 ACTION_PREFIX: Final = "trackMenu_"
-ONE_TRACK_REASON: Final = "Select one track for this."
-NO_TRACK_REASON: Final = "Select at least one track."
+ONE_TRACK_REASON: Final = words.LIBRARY_MENU_ONE.text
+NO_TRACK_REASON: Final = words.LIBRARY_MENU_SOME.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,16 +232,16 @@ def item_state(item: TrackMenuItem, count: int, blocker: Blocker) -> tuple[bool,
     """Whether the item may run for ``count`` tracks, and its tooltip (why, when it may not)."""
 
     if count == 0 and item.requires_selection:
-        return False, NO_TRACK_REASON
+        return False, words.LIBRARY_MENU_SOME()
     if item.single and count != 1:
-        return False, ONE_TRACK_REASON
+        return False, words.LIBRARY_MENU_ONE()
     if item.changes != "nothing":
         refused = (item.writer_blocker or blocker)(item.changes)
         if refused:
             return False, refused
     tooltip = item.tooltip
     if not item.enabled and not tooltip:
-        tooltip = "This action is unavailable for the selected tracks."
+        tooltip = words.LIBRARY_MENU_UNAVAILABLE()
     return item.enabled, tooltip
 
 
@@ -258,7 +259,7 @@ def build_track_menu(
     menu.setObjectName(MENU_OBJECT_NAME)
     menu.setProperty("trackList", spec.list_name)
     menu.setToolTipsVisible(True)
-    menu.setAccessibleName(f"Actions for {tracks_word(spec.count)}")
+    menu.setAccessibleName(words.LIBRARY_MENU_ACTIONS(n=spec.count))
     install_menu_painting(menu)
     previous: TrackGroup | None = None
     for item in spec.shown_items():

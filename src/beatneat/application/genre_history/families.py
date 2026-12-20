@@ -176,6 +176,21 @@ class GenreFamilyMap:
         # counted with another map is never used.
         self.fingerprint = ""
 
+    @property
+    def genre_names(self) -> frozenset[str]:
+        """Every real genre the map names (``genre_key``): not the odd tag values it only places,
+        such as "Music" or "Personal"."""
+
+        return frozenset(
+            (
+                *self._mb_names,
+                *self.placements,
+                *self.aliases,
+                *self.aliases.values(),
+                *self.styles,
+            )
+        )
+
     def _family(self, group: str) -> str:
         """The family that takes a group of genres (``families.json``'s ``groups``)."""
 

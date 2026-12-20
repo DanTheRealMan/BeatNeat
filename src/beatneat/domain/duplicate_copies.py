@@ -61,6 +61,7 @@ from beatneat.domain.artist_names import (
     unify_typography,
 )
 from beatneat.domain.audio_quality import QualityProfile, QualitySettings
+from beatneat.domain.naming_parts import names_without_year
 
 ProofKind = Literal[
     "identical_file",
@@ -231,6 +232,7 @@ _SCRAMBLED_FOLDER: Final = re.compile(r"^F\d{2,3}$", re.IGNORECASE)
 # album's letters and digits.
 _TRUNCATED_MINIMUM: Final = 24
 _DISC_FOLDER: Final = re.compile(r"^(?:disc|disk|cd)\s*\d{1,2}$", re.IGNORECASE)
+_YEAR_BETWEEN: Final = re.compile(r"\s+-\s+[\(\[]?(?:19|20)\d{2}[\)\]]?(?=\s+-\s+)")
 _YEAR_AFFIX: Final = re.compile(
     r"^\s*[\(\[]?(?:19|20)\d{2}[\)\]]?\s*-?\s+|\s+-?\s*[\(\[]?(?:19|20)\d{2}[\)\]]?\s*$"
 )
@@ -584,8 +586,11 @@ def neighbour_keys(
 
 
 def _folder_names(name: str) -> set[str]:
-    stripped = _YEAR_AFFIX.sub("", name)
-    return {key for key in (title_key(name), loose_title_key(stripped)) if key}
+    # 0.9.2: the year a naming pattern adds, also before a title that ends with one ("1999 -
+    # Summer Hits 1961") or between the artist and the album ("Talking Heads - 1984 - ...").
+    undated = (_YEAR_AFFIX.sub("", name), *names_without_year(name)[1:])
+    keys = {title_key(name), title_key(_YEAR_BETWEEN.sub("", name))}
+    return {key for key in (*keys, *map(loose_title_key, undated)) if key}
 
 
 def _album_names(album: str | None) -> set[str]:

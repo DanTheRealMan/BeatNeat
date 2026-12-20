@@ -48,11 +48,15 @@ from typing import Any, Final, Literal
 
 from sqlalchemy.exc import SQLAlchemyError
 
+from beatneat.application import exact_files
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import path_present
 from beatneat.application.duplicate_recycle import _copy_to_managed_recovery, _copy_verified
-from beatneat.application.filename_rename import _publish_without_replace
-from beatneat.application.metadata_mutation import _retry_access_denied, capture_file_identity
+from beatneat.application.metadata_mutation import (
+    _assert_no_reparse_components,
+    _retry_access_denied,
+    capture_file_identity,
+)
 from beatneat.db.operation_run_repository import is_busy
 from beatneat.domain.path_limits import bounded_operation_name
 from beatneat.platform_paths import managed_path
@@ -287,8 +291,8 @@ def require_publication_without_replace(staged: Path) -> None:
         return  # rename refuses an occupied name
     probe = staged.parent / f".{uuid.uuid4().hex}.link-check"
     try:
-        os.link(staged, probe)
-    except OSError:
+        os.link(staged, probe, follow_symlinks=False)
+    except (OSError, NotImplementedError):
         raise OSError(
             "This folder's file system cannot take a name without the risk of replacing a file, "
             "so nothing was changed."
@@ -374,6 +378,33 @@ def take_off(swap: Swap) -> None:
         raise CannotSee(f"{swap.place} could not be read.")
 
 
+def _publish_without_replace(hidden: Path, place: Path) -> None:
+    """Give a hidden file the free ``place``, never over another file, by the same means that
+    :func:`require_publication_without_replace` asked for. The bytes are looked at before and
+    after. So a file that another program has open, or that its drive gives no id, goes back too."""
+
+    _assert_no_reparse_components(hidden)
+    _assert_no_reparse_components(place)
+    if os.name == "nt":
+        os.rename(hidden, place)
+        return
+    # A new file can arrive at either name even after the link succeeds. Never
+    # remove that file as cleanup. On a drive with no IDs compare the bytes.
+    before = hidden.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise CannotSee(f"{hidden} is not a regular file.")
+    os.link(hidden, place, follow_symlinks=False)
+    _assert_no_reparse_components(hidden)
+    _assert_no_reparse_components(place)
+    source, target = hidden.lstat(), place.lstat()
+    if not (
+        before.st_ino and os.path.samestat(before, source) and os.path.samestat(source, target)
+    ) and (capture_file_identity(hidden).sha256_hex != capture_file_identity(place).sha256_hex):
+        raise CannotSee(f"Check {hidden} and {place}. A file changed while it was being moved.")
+    with suppress(OSError):  # a second name of the same file; a later start removes it
+        hidden.unlink()
+
+
 def give_back(swap: Swap, copy: Path | None = None) -> None:
     """Put the song back at its free place: what :func:`take_off` took, or else a copy of the backup
     ``copy``."""
@@ -438,12 +469,16 @@ def discard(
         return
     try:
         there = seen_folder(path) and path_present(path)
+        before = path.lstat() if there else None
         if there and is_write_protected(path):
             raise CannotSee(f"{path} is write-protected.")
         if not (there if sha256 is None else seen(path, sha256) == sha256):
             return
         if copy is not None and seen(managed_path(copy), str(sha256)) != sha256:
             raise CannotSee(f"The copy in the backup folder is not complete: {copy}")
+        # Reading both files can take long. The last look at the name comes after that.
+        if before is None or not exact_files.still_there(path, before):
+            raise CannotSee(f"Another program changed or replaced {path}.")
         path.unlink() if _LOOKS.get() is not None else _retry_access_denied(path.unlink)
     except Exception:
         left.append(
@@ -496,7 +531,7 @@ def _causes(error: BaseException) -> Iterator[BaseException]:
 
 def _system_words(error: OSError) -> str:
     code, number = getattr(error, "winerror", None), error.errno
-    path = Path(error.filename) if isinstance(error.filename, str) else None
+    path = Path(error.filename) if isinstance(error.filename, (str, Path)) else None
     name = "A file" if path is None else str(path)
     if code in _FULL or number in {errno.ENOSPC, errno.EDQUOT}:
         return "There is not enough free space on the drive."

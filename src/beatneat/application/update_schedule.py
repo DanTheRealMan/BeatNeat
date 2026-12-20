@@ -25,10 +25,10 @@ failure, at most 6 hours) and never before the regular due time; a process never
 scheduled checks within a minute. Safe Mode (desktop) and a draining server start none; the
 desktop also waits while a job or a maintenance action runs (retry in 5 minutes).
 
-**Privacy.** A check contacts only GitHub's API (``api.github.com``) and sends no library
-data. It is governed by its own schedule, not by Network privacy (``online_lookup_enabled``,
-which consents to music-provider lookups and is off by default). Nothing is ever downloaded or
-installed.
+**Privacy.** The BeatNeat release check contacts only GitHub's API (``api.github.com``)
+and never downloads or installs a BeatNeat release. SQLite has a separate check on the same
+schedule. A source installation can update SQLite automatically. Neither check sends library
+data or depends on Network privacy (``online_lookup_enabled``).
 
 **GitHub token (part C).** With ``github_credential_ref`` set, every check sends the token behind
 it to ``api.github.com`` (``update_check.resolve_github_token``); a recorded result says whether
@@ -101,10 +101,11 @@ _MAXIMUM_TEXT: Final = 1_000
 _MAXIMUM_FAILURES: Final = 1_000_000
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 NETWORK_NOTE: Final = (
-    "Update checks contact only GitHub's API (api.github.com) and send no library data; with a "
-    "GitHub token configured (github_credential_ref) they send it to api.github.com only. They "
-    "follow update_check_schedule, not Network privacy (online_lookup_enabled), and never "
-    "download or install anything."
+    "The BeatNeat version check contacts only GitHub's API (api.github.com). An optional GitHub "
+    "token is sent only to api.github.com. BeatNeat announces new versions without downloading "
+    "them. SQLite has a separate check on the same schedule. A source installation can update "
+    "SQLite automatically. Neither check sends library data. Use Update checks "
+    "(not Network privacy) to change the schedule for both."
 )
 
 

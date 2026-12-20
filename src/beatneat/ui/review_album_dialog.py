@@ -32,6 +32,7 @@ from beatneat.application.move_warnings import warning_lines
 from beatneat.application.mutation_plan import deserialize_mutation_manifest
 from beatneat.audio.media import inspect_media
 from beatneat.ui.job_choices import confirm_run_cancel
+from beatneat.ui.join_status import display_status
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
 from beatneat.ui.review_album_presentation import (
     FIELD_TITLES,
@@ -42,7 +43,12 @@ from beatneat.ui.review_album_presentation import (
     proposal_cell,
     read_album_covers,
 )
-from beatneat.ui.review_items import apply_change_rows, track_label
+from beatneat.ui.review_items import (
+    apply_change_rows,
+    folder_rest_rows,
+    other_files_text,
+    track_label,
+)
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_widgets import PersistentTableBehavior, remember_table_layout
 from beatneat.ui.window_text import format_bytes
@@ -259,7 +265,7 @@ class ReviewAlbumDialog(QDialog):
             self._set_status("Album folder path copied.")
 
     def _set_status(self, message: str) -> None:
-        self.status.setText(message)
+        self.status.setText(display_status(message))
         self.status.setVisible(bool(message))
 
     def _label(self, text: str) -> QLabel:
@@ -651,11 +657,13 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
                 place=Path(place) if (place := member.get("moves_after_navidrome")) else None,
             )
         )
+    rows.extend(folder_rest_rows(result.get("moving_along") or ()))
     count = len(result["plan"]["members"])
     capacity = result["recovery_capacity"]
     problems = (
         *(f"{Path(row['path']).name}: {row['reason']}" for row in result["path_change_holds"]),
         *(f"A file already uses {name}." for name in result["skipped_occupied_destinations"]),
+        *(folder["message"] for folder in result.get("staying_files") or ()),
         *((capacity["message"],) if capacity["low_disk_warning"] else ()),
         *warning_lines(result),
         *((result["navidrome_note"],) if result.get("navidrome_note") else ()),
@@ -664,6 +672,9 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
         title=f"Apply album changes to {count} tracks",
         summary=f"Verified backups for this album need {format_bytes(capacity['planned_bytes'])}.",
         rows=tuple(rows),
+        other_files=other_files_text(
+            result.get("moving_along") or (), result.get("staying_files") or ()
+        ),
         **playlist_exception_dialog_fields(
             result.get("playlist_problems", ()), problems, result.get("playlist_notes", ())
         ),

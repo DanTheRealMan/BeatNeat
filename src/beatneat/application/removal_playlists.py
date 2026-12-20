@@ -567,7 +567,7 @@ def restore_with_playlists(
     factory: SessionFactory,
     original: DuplicateRecoveryEvent,
     receipt: DuplicateRecycleReceipt,
-) -> tuple[str, tuple[Path, ...]]:
+) -> tuple[str, tuple[Path, ...], DuplicateRecycleReceipt]:
     from beatneat.application.duplicate_recycle import DuplicateRecycleService
 
     parent = _RemovalProof.from_event(original)
@@ -596,7 +596,9 @@ def restore_with_playlists(
     try:
         swaps = prepare_removal_playlists(event, store, factory)
         audio_started = True
-        DuplicateRecycleService(factory).restore(receipt, retain_recovery_copy=True)
+        restored = DuplicateRecycleService(factory).restore(
+            receipt, retain_recovery_copy=True, operation_id=restore_id
+        )
         publish_removal_playlists(event, swaps, factory)
     except Exception as exc:
         if not audio_started or not path_present(receipt.path):
@@ -615,13 +617,15 @@ def restore_with_playlists(
         transaction_kind="duplicate_restore",
         event_type="COMPLETED",
         source_path=receipt.path,
-        message="Restored the verified audio and playlist files.",
+        message=" ".join(
+            filter(None, ("Restored the verified audio and playlist files.", restored.notice))
+        ),
         details=details,
         # 0.8.64 (bus 0122): the original file back byte for byte: no tag field set.
         fields_set=(),
     )
     discard_prepared_playlist_swaps(swaps, restore_id)
-    return restore_id, tuple(edit.path for edit in edits)
+    return restore_id, tuple(edit.path for edit in edits), restored
 
 
 def recover_pending_removal_playlists(factory: SessionFactory) -> int:
@@ -680,6 +684,7 @@ def _recover_pending_removal(
             source_path=proof.source,
             message=(
                 "The interrupted audio and playlist change was verified."
+                + (f' The recovery copy is at "{proof.recovery_path}".' if proof.restore else "")
                 if completed
                 else "The interrupted audio and playlist change did not complete."
             ),

@@ -30,6 +30,8 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Final, Literal
 
 from beatneat.application.gui_yield import pause_for_gui
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as msg
 
 type Drill = dict[str, Any]
 type Measure = Literal["tracks", "albums", "artists"]
@@ -66,7 +68,7 @@ LANE_DIMENSIONS: Final[tuple[tuple[str, str], ...]] = (
 EN_DASH: Final = chr(0x2013)  # between the two years of a range, as in 1975-1979
 OTHER_KEY: Final = "\x00other"
 OTHER_LABEL: Final = "Other"
-OTHER_TOO_LONG: Final = "Other cannot open because the list of genre names is too long."
+OTHER_TOO_LONG: Final = msg.GTIME_OTHER_LONG.text
 UNKNOWN_LANE: Final = "Not known"
 # The families with a colour of their own (``ui/genre_palette.FAMILY_SLOTS``); the rest are grey.
 COLOURED_FAMILIES: Final = 10
@@ -112,6 +114,15 @@ def short_name(name: str) -> str:
     return name if len(name) <= 60 else f"{name[:59].rstrip()}…"
 
 
+def program_names(labels: Sequence[str]) -> str:
+    """A list of the programs whose plays were unreadable."""
+    if not viewing_draft():
+        return " and ".join(f"{label}'s" for label in labels)
+    if len(labels) < 2:
+        return ", ".join(labels)
+    return msg.GTIME_AND(first=", ".join(labels[:-1]), second=labels[-1])
+
+
 def measure_nouns(measure: str) -> tuple[str, str]:
     """``("track", "tracks")`` for a measure."""
 
@@ -123,6 +134,15 @@ def measure_nouns(measure: str) -> tuple[str, str]:
 
 
 def counted_text(value: float, measure: str) -> str:
+    if viewing_draft():
+        whole, fraction = {
+            "albums": (msg.GTIME_N_ALBUMS, msg.GTIME_FRACTION_ALBUMS),
+            "artists": (msg.GTIME_N_ARTISTS, msg.GTIME_FRACTION_ARTISTS),
+            "plays": (msg.GTIME_N_PLAYS, msg.GTIME_FRACTION_PLAYS),
+        }.get(measure, (msg.GTIME_N_TRACKS, msg.GTIME_FRACTION_TRACKS))
+        if value >= 0 and float(value) == int(value):
+            return whole(n=int(value))
+        return fraction(amount=display_number(value, decimals=1))
     one, many = measure_nouns(measure)
     number = f"{value:,.0f}" if float(value) == int(value) else f"{value:,.1f}"
     return f"{number} {one if value == 1 else many}"
@@ -138,6 +158,8 @@ def share_text(fraction: float | None) -> str:
     if fraction is None:
         return ""
     percent = displayed_percent(fraction)
+    if viewing_draft():
+        return display_number(percent, decimals=0 if percent == int(percent) else 1) + "%"
     return f"{percent:.0f}%" if percent == int(percent) else f"{percent:.1f}%"
 
 
@@ -154,6 +176,13 @@ class GenrePeriod:
     # 0.8.64: a decade only partly inside the year range says which of its years it counts
     # (its label names them; ``note`` says so in words for a tooltip).
     note: str = ""
+
+    @property
+    def display_label(self) -> str:
+        """A decade's full name for display. Keys and drills keep the original label."""
+        if self.order and self.label == f"{self.order}s" and viewing_draft():
+            return msg.GTIME_DECADE(year=str(self.order))
+        return self.label
 
     def years(self, grain: str = "year") -> tuple[int, int] | None:
         """The first and last year this column covers (None: not a year, decade or month)."""
@@ -200,12 +229,16 @@ def filter_note(year_from: int | None, year_to: int | None) -> str:
     if year_from is None and year_to is None:
         return ""
     if year_from is not None and year_to is not None:
-        years = f"{year_from} to {year_to}" if year_from != year_to else f"{year_from}"
+        years = (
+            msg.GTIME_SPAN(first=str(year_from), last=str(year_to))
+            if year_from != year_to
+            else f"{year_from}"
+        )
     elif year_from is not None:
-        years = f"{year_from} and later"
+        years = msg.GTIME_LATER(year=str(year_from))
     else:
-        years = f"{year_to} and earlier"
-    return f"The Analytics filter keeps release years {years}."
+        years = msg.GTIME_EARLIER(year=str(year_to))
+    return msg.GTIME_FILTER(years=years)
 
 
 def period_label(decade: int, first: int, last: int) -> tuple[str, str]:
@@ -216,8 +249,8 @@ def period_label(decade: int, first: int, last: int) -> tuple[str, str]:
     if (low, high) == (decade, decade + 9):
         return f"{decade}s", ""
     words = f"{low}" if low == high else f"{low}{EN_DASH}{high}"
-    years = f"{low}" if low == high else f"{low} to {high}"
-    return words, f"Only {years} of the {decade}s is in the year range."
+    years = f"{low}" if low == high else msg.GTIME_SPAN(first=str(low), last=str(high))
+    return words, msg.GTIME_PARTIAL(years=years, decade=str(decade))
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,6 +321,15 @@ class GenreTimeline:
     # its note says so, and it is never kept. Review T1016h: whose (each program's name).
     unreadable: bool = False
     unreadable_sources: tuple[str, ...] = ()
+
+    @property
+    def display_note(self) -> str:
+        """A folded series can inherit the same warning. Deduplicate in source words."""
+        return (
+            self.note.replace(OTHER_TOO_LONG, msg.GTIME_OTHER_LONG())
+            if viewing_draft()
+            else self.note
+        )
 
     @property
     def empty(self) -> bool:
@@ -1093,6 +1135,7 @@ __all__ = [
     "log_position",
     "measure_nouns",
     "period_label",
+    "program_names",
     "share_text",
     "stack_layout",
     "swarm_layout",

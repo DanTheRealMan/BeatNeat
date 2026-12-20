@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from beatneat import file_locations, loopback_http
+from beatneat import __version__, file_locations, loopback_http
 from beatneat.automation import playback_bridge
 
 
@@ -15,4 +15,5 @@ def standalone_source() -> str:
     _, end, implementation = rest.partition("# END shared file checks")
     if not start or not end or not helpers.strip() or not transport.strip():
         raise ValueError("The playback bridge sources are incomplete. Repair the installation.")
-    return preamble + helpers + "\n" + transport + implementation
+    version = f"\nBRIDGE_VERSION = {__version__!r}\n"
+    return preamble + helpers + "\n" + transport + version + implementation

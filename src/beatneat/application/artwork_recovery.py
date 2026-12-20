@@ -41,8 +41,6 @@ again from its working checkpoint. That recheck only appends proof and leaves al
 
 from __future__ import annotations
 
-import hashlib
-import os
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -58,6 +56,7 @@ from beatneat.application.artwork_mutation import (
     _identity,
     _retry_access_denied,
     _same_content,
+    _same_version,
 )
 from beatneat.application.filesystem_safety import remove_verified_file_by_handle
 from beatneat.application.interrupted_stage import (
@@ -940,7 +939,8 @@ def _dispose_staged_copy(staged: Path, after: FileIdentity) -> StagedCopyOutcome
         if not staged.exists() and not staged.is_symlink():
             return "absent"
         if not remove_verified_file_by_handle(
-            staged, lambda descriptor: _same_content(_descriptor_identity(descriptor), after)
+            staged,
+            lambda descriptor: _same_content(FileIdentity.from_descriptor(descriptor), after),
         ):
             return "kept"
         return "kept" if staged.exists() else "removed"
@@ -964,11 +964,11 @@ def _classify(
         if event.event_type == "INTENT_RECORDED":
             return _intent_outcome(event)[0], None
         source, backup, staged, before, after = _validated_payload(event)
-        source_identity = _identity(source)
         backup_identity = _identity(backup)
         if not _same_content(backup_identity, before):
             return "RECOVERY_REQUIRED", None
         promotion_possible = event.event_type in {"PROMOTION_INTENT", "RECOVERY_CLEANUP_INTENT"}
+        source_identity = _identity(source)
         if promotion_possible and _same_content(source_identity, after):
             cleanup = (staged, after) if _present(staged) else None
             return "FILESYSTEM_COMMITTED", cleanup
@@ -1005,7 +1005,27 @@ def _validated_payload(
     )
 
 
-def _validated_paths(event: ArtworkTransactionEvent) -> tuple[Path, Path, Path]:
+def recorded_copies(
+    event: ArtworkTransactionEvent, store: ArtworkTransactionEventStore
+) -> list[tuple[Path, str]]:
+    """Show the recorded stage, the backup and, on Undo, its own safety copy."""
+    source, backup, staged = _recorded_paths(event)
+    copies = [(staged, "Staged copy")]
+    if event.transaction_kind == "artwork_undo":
+        copies.append((backup, "Copy saved before Undo"))
+        parent = (
+            store.committed_apply(event.parent_operation_id) if event.parent_operation_id else None
+        )
+        if parent is not None:
+            parent_source, original, _ = _recorded_paths(parent)
+            if parent_source == source and original.parent == backup.parent.parent:
+                copies.append((original, "Original backup"))
+    else:
+        copies.append((backup, "Original backup"))
+    return copies
+
+
+def _recorded_paths(event: ArtworkTransactionEvent) -> tuple[Path, Path, Path]:
     payload = event.payload
     if payload.get("schema_version") != 2:
         raise ValueError("Unsupported artwork transaction payload schema.")
@@ -1018,7 +1038,11 @@ def _validated_paths(event: ArtworkTransactionEvent) -> tuple[Path, Path, Path]:
         raise ValueError("Artwork recovery stage path does not have the expected suffix.")
     if backup.parent.name not in {event.operation_id, f"undo-{event.operation_id}"}:
         raise ValueError("Artwork recovery backup path is outside its operation boundary.")
-    backup = platform_paths.managed_path(backup)
+    return source, platform_paths.managed_path(backup), staged
+
+
+def _validated_paths(event: ArtworkTransactionEvent) -> tuple[Path, Path, Path]:
+    source, backup, staged = _recorded_paths(event)
     _assert_no_reparse_components(source)
     _assert_no_reparse_components(backup)
     _assert_no_reparse_components(staged)
@@ -1068,40 +1092,12 @@ def _file_identity(value: object) -> FileIdentity:
 
 def _remove_verified_stage(staged: Path, expected: FileIdentity) -> bool:
     try:
-        if _identity(staged) != expected:
+        if not _same_version(_identity(staged), expected):
             return False
         return remove_verified_file_by_handle(
-            staged, lambda descriptor: _descriptor_identity(descriptor) == expected
+            staged,
+            lambda descriptor: _same_version(FileIdentity.from_descriptor(descriptor), expected),
         )
     except (ArtworkMutationError, OSError) as error:
         availability.check_read(error)
         return False
-
-
-def _descriptor_identity(descriptor: int) -> FileIdentity:
-    before = os.fstat(descriptor)
-    os.lseek(descriptor, 0, os.SEEK_SET)
-    digest = hashlib.sha256()
-    with os.fdopen(descriptor, "rb", closefd=False) as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    after = os.fstat(descriptor)
-    if (
-        before.st_dev,
-        before.st_ino,
-        before.st_size,
-        before.st_mtime_ns,
-    ) != (
-        after.st_dev,
-        after.st_ino,
-        after.st_size,
-        after.st_mtime_ns,
-    ):
-        raise ArtworkMutationError("Recovery cleanup file changed while verified.")
-    return FileIdentity(
-        size_bytes=after.st_size,
-        modified_time_ns=after.st_mtime_ns,
-        sha256=digest.hexdigest(),
-        device_id=after.st_dev,
-        file_id=after.st_ino,
-    )

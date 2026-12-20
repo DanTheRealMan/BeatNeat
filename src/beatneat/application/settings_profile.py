@@ -17,6 +17,7 @@ from beatneat.config import (
     UserSettings,
     retired_setting_values,
 )
+from beatneat.domain.naming import NamingError, validate_naming_template
 from beatneat.domain.path_limits import bounded_operation_name
 
 # The profile schema history: each release that added portable settings raised the schema,
@@ -239,7 +240,8 @@ LASTFM_DESKTOP_CONFIRMATION = (
     "Turn on Last.fm covers once in desktop Settings to review and confirm the API terms."
 )
 
-PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v109"
+PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v110"
+_V109_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v109"
 _V108_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v108"
 _V107_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v107"
 _V106_PROFILE_SCHEMA = "mp3-cleaner-settings-profile-v106"
@@ -1844,9 +1846,19 @@ V0910_AUDIO_TRIM_PROFILE_FIELDS = frozenset(
     {"audio_trim_silence_seconds", "audio_trim_keep_seconds", "audio_trim_silence_level_db"}
 )
 V0910_PROFILE_FIELDS: frozenset[str] = frozenset().union(V0910_AUDIO_TRIM_PROFILE_FIELDS)
+# 0.9.2 (v110, the release's one profile version), built like 0.9.1's: a topic with new portable
+# fields adds its own V0920_*_PROFILE_FIELDS set here. The path template adds none: it may hold
+# new parts, such as the year, which 0.9.1 cannot read, so 0.9.1 must refuse the whole profile.
+# 0.9.2: what happens to the other files of an album's folder.
+V0920_NAMING_PROFILE_FIELDS = frozenset({"move_folder_rest"})
+V0920_PROFILE_FIELDS: frozenset[str] = frozenset().union(V0920_NAMING_PROFILE_FIELDS)
+# The fields a v109 profile (0.9.1) holds: every v110 field but 0.9.2's.
+_V109_PORTABLE_FIELDS = tuple(
+    field for field in _PORTABLE_FIELDS if field not in V0920_PROFILE_FIELDS
+)
 # The fields a v108 profile (0.9.0) holds: every v109 field but 0.9.1's.
 _V108_PORTABLE_FIELDS = tuple(
-    field for field in _PORTABLE_FIELDS if field not in V0910_PROFILE_FIELDS
+    field for field in _V109_PORTABLE_FIELDS if field not in V0910_PROFILE_FIELDS
 )
 _V107_PORTABLE_FIELDS = tuple(
     field for field in _V108_PORTABLE_FIELDS if field not in V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
@@ -1961,6 +1973,7 @@ _V82_PORTABLE_FIELDS = tuple(
     and field not in V0864_PROFILE_FIELDS
     and field not in V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
     and field not in V0910_PROFILE_FIELDS
+    and field not in V0920_PROFILE_FIELDS
     and field not in V0869_SERVER_HISTORY_MACHINE_LOCAL_FIELDS
     and field not in V0910_CUE_MACHINE_LOCAL_FIELDS
 )
@@ -2560,6 +2573,14 @@ class SettingsProfileService:
         """Validate an in-memory portable document using the same rules as file import."""
 
         imported, conversions = self._validated_settings(document, current)
+        if imported.naming_template != current.naming_template:
+            # 0.9.2: such as a part that only a newer BeatNeat knows.
+            try:
+                validate_naming_template(imported.naming_template)
+            except NamingError as exc:
+                raise SettingsProfileError(
+                    f"The profile's path template does not work in this BeatNeat. {exc}"
+                ) from exc
         warnings: tuple[str, ...] = ()
         if imported.lastfm_enabled and not current.lastfm_enabled:
             imported = imported.model_copy(update={"lastfm_enabled": False})
@@ -2600,6 +2621,7 @@ class SettingsProfileService:
         schema = document["schema"]
         if not isinstance(schema, str) or schema not in {
             PROFILE_SCHEMA,
+            _V109_PROFILE_SCHEMA,
             _V108_PROFILE_SCHEMA,
             _V107_PROFILE_SCHEMA,
             _V106_PROFILE_SCHEMA,
@@ -2926,6 +2948,8 @@ class SettingsProfileService:
             if schema == _V107_PROFILE_SCHEMA
             else _V108_PORTABLE_FIELDS
             if schema == _V108_PROFILE_SCHEMA
+            else _V109_PORTABLE_FIELDS
+            if schema == _V109_PROFILE_SCHEMA
             else _PORTABLE_FIELDS
         )
         if not isinstance(values, dict) or set(values) != set(expected_fields):
@@ -2935,6 +2959,7 @@ class SettingsProfileService:
             if schema
             in {
                 PROFILE_SCHEMA,
+                _V109_PROFILE_SCHEMA,
                 _V108_PROFILE_SCHEMA,
                 _V107_PROFILE_SCHEMA,
                 _V106_PROFILE_SCHEMA,
@@ -3022,6 +3047,7 @@ class SettingsProfileService:
         ]
         if schema in {
             PROFILE_SCHEMA,
+            _V109_PROFILE_SCHEMA,
             _V108_PROFILE_SCHEMA,
             _V107_PROFILE_SCHEMA,
             _V106_PROFILE_SCHEMA,
@@ -3036,6 +3062,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_PROFILE_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V109_PROFILE_SCHEMA,
             _V108_PROFILE_SCHEMA,
             _V107_PROFILE_SCHEMA,
             _V106_PROFILE_SCHEMA,
@@ -3123,6 +3150,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_V25_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V109_PROFILE_SCHEMA,
             _V108_PROFILE_SCHEMA,
             _V107_PROFILE_SCHEMA,
             _V106_PROFILE_SCHEMA,
@@ -3217,6 +3245,7 @@ class SettingsProfileService:
             accepted_preservation.append(sorted(_V18_MACHINE_LOCAL_FIELDS))
         if schema not in {
             PROFILE_SCHEMA,
+            _V109_PROFILE_SCHEMA,
             _V108_PROFILE_SCHEMA,
             _V107_PROFILE_SCHEMA,
             _V106_PROFILE_SCHEMA,

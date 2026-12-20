@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import sys
+from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
+import pytest
+from scripts import ci_test_plan
 from scripts.ci_test_plan import (
     LANES,
     discover,
@@ -41,6 +46,128 @@ def test_ci_test_plan_keeps_unsafe_families_serial() -> None:
         lane_for(root / "tests/integration/test_identification_service.py", root)
         == "parallel-integration"
     )
+
+
+def test_unit_parts_partition_only_the_parallel_files_before_collection() -> None:
+    root = Path(__file__).resolve().parents[2]
+    lanes = plan(root)
+    files = ci_test_plan.files_by_shard(lanes)
+    unit = lanes["parallel-unit"]
+    assert files["unit"] == [
+        path
+        for path in unit
+        if path.startswith(("tests/unit/application/", "tests/unit/audio/", "examples/plugins/"))
+    ]
+    automation = [p for p in unit if p.startswith("tests/unit/automation/")]
+    # 0.9.2: both automation shards collect the whole automation list; index/count split its cases.
+    assert files["unit-automation-1"] == files["unit-automation-2"] == automation
+    assert any(p.startswith("examples/plugins/") for p in files["unit"])
+    assert any(p.startswith("tests/unit/audio/test_v0862_matroska") for p in files["unit"])
+    assert "tests/test_bootstrap.py" in files["unit-rest"]
+    assert Counter(files["unit"] + automation + files["unit-rest"]) == Counter(unit)
+    for shard in ci_test_plan.TEST_SHARDS:
+        assert files[shard.name]
+        if shard.lane != "parallel-unit":
+            assert files[shard.name] == lanes[shard.lane]
+
+
+def test_every_file_list_is_split_into_all_of_its_case_shards_once() -> None:
+    """Each list (a unit part, or a whole serial lane) runs in shards 0 .. count - 1, once each,
+    so every collected case runs in exactly one shard."""
+    by_list: dict[str, list[ci_test_plan.TestShard]] = {}
+    for shard in ci_test_plan.TEST_SHARDS:
+        by_list.setdefault(ci_test_plan.file_list(shard), []).append(shard)
+    assert {name: len(shards) for name, shards in by_list.items()} == {
+        "unit": 1,
+        "unit-automation": 2,
+        "unit-rest": 1,
+        "parallel-integration": 1,
+        "serial-stateful": 2,
+        "serial-qt": 4,
+    }
+    for shards in by_list.values():
+        assert {shard.shard_count for shard in shards} == {len(shards)}
+        assert sorted(shard.shard_index for shard in shards) == list(range(len(shards)))
+
+
+def test_new_unit_directories_fall_into_the_remainder_in_lane_order() -> None:
+    files = ["tests/unit/audio/test_a.py", "tests/unit/automation/test_b.py"]
+    rest = ["tests/unit/automation_extra/test_c.py", "tests/unit/new/test_d.py"]
+    assert ci_test_plan.unit_parts(files + rest)["unit-rest"] == rest
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["missing", "duplicate", "unknown", "empty", "case gap", "case twice", "counts differ"],
+)
+def test_invalid_unit_plan_cannot_supply_a_pytest_file_list(
+    fault: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lanes = plan(Path(__file__).resolve().parents[2])
+    shards = list(ci_test_plan.TEST_SHARDS)
+    first = next(s for s in shards if s.name == "unit")
+    second = next(s for s in shards if s.name == "unit-automation-2")
+    if fault == "missing":
+        shards.remove(first)
+    elif fault == "duplicate":
+        shards.append(first)
+    elif fault == "unknown":
+        shards.append(ci_test_plan.TestShard("unexpected", first.lane, 1))
+    elif fault == "case gap":  # cases 1 of 2 run twice, cases 2 of 2 never
+        shards[shards.index(second)] = replace(second, shard_index=0)
+    elif fault == "case twice":
+        shards.append(replace(second, name="unit-automation-3"))
+    elif fault == "counts differ":
+        shards[shards.index(second)] = replace(second, shard_count=3)
+    else:
+        lanes["parallel-unit"] = ["tests/unit/audio/test_a.py"]
+    monkeypatch.setattr(ci_test_plan, "TEST_SHARDS", tuple(shards))
+    with pytest.raises(SystemExit, match="Invalid CI"):
+        ci_test_plan.files_by_shard(lanes)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--lane", "parallel-unit"],
+        ["--lane", "parallel-unit", "--shard", "unknown"],
+        ["--lane", "parallel-unit", "--shard", "unit", "--shard", "unit"],
+        ["--lane", "parallel-unit", "--shard", "integration"],
+        ["--lane", "serial-qt", "--shard", "unit"],
+        ["--shard", "unit"],
+    ],
+)
+def test_incomplete_or_mismatched_selection_prints_no_paths(
+    args: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["ci_test_plan.py", *args])
+    with pytest.raises(SystemExit) as error:
+        ci_test_plan.main()
+    assert error.value.code == 2
+    assert not capsys.readouterr().out
+
+
+def test_ci_selector_returns_the_same_files_as_the_local_runner(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = Path(__file__).resolve().parents[2]
+    files = ci_test_plan.files_by_shard(plan(root))
+    for shard in ci_test_plan.TEST_SHARDS:
+        args = ["ci_test_plan.py", "--lane", shard.lane, "--shard", shard.name]
+        monkeypatch.setattr(sys, "argv", args)
+        assert ci_test_plan.main() == 0
+        assert capsys.readouterr().out.splitlines() == files[shard.name]
+
+
+def test_evidence_list_requires_every_shard_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    names = [s.name for s in ci_test_plan.TEST_SHARDS]
+    command = ["ci_test_plan.py", "--check-shards"]
+    monkeypatch.setattr(sys, "argv", [*command, *reversed(names)])
+    assert ci_test_plan.main() == 0
+    for invalid in [names[1:], [*names, names[0]], [*names[1:], "unknown"]]:
+        monkeypatch.setattr(sys, "argv", [*command, *invalid])
+        with pytest.raises(SystemExit):
+            ci_test_plan.main()
 
 
 def test_case_shards_are_stable_disjoint_and_exhaustive() -> None:

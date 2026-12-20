@@ -208,7 +208,7 @@ def test_checker_protects_only_the_retained_identity(
                 b'QLabel("Formerly MP3 Cleaner")\nQLabel("MP3 Cleaner")\n'
             ),
             "src/beatneat/application/plex_integration.py": (
-                b'{"X-Plex-Product": "MP3 Cleaner"}\nprint("MP3 Cleaner")\n'
+                b'{"X-Plex-Client-Identifier": "mp3-cleaner-desktop-v1"}\nprint("MP3 Cleaner")\n'
             ),
             "src/beatneat/__init__.py": (
                 b'DATA_FOLDER_NAME = "MP3 Cleaner"\nAPP_NAME = "MP3 Cleaner"\n'

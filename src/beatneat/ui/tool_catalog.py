@@ -51,29 +51,29 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path, PureWindowsPath
 from typing import Any, Final
 
 from beatneat.application.comment_frames import STATUSES as FRAME_STATUSES
 from beatneat.application.credits_audit import STATUSES as CREDIT_STATUSES
-from beatneat.application.mka_names import NEW_ITEM_NOTE as MKA_NEW_ITEM_NOTE
 from beatneat.application.mka_names import REASON as MKA_REASON
 from beatneat.application.move_warnings import warning_lines
-from beatneat.application.over_long_paths import PLEX_NOTE as OVER_LONG_PLEX_NOTE
 from beatneat.application.over_long_paths import renamed_to_fit_rows
 from beatneat.audio.mood_signal import ADDON_REQUIRED, mood_addon_available
 from beatneat.automation.mood_operations import mood_tool_name
+from beatneat.messages import Message
+from beatneat.ui import review_messages as words
 from beatneat.ui.backup_compare_tool import BackupCompareTool
-from beatneat.ui.credit_details import EVIDENCE_LABELS as CREDIT_EVIDENCE_LABELS
+from beatneat.ui.credit_details import changes_text as credit_changes_text
+from beatneat.ui.credit_details import code_text as credit_code_text
 from beatneat.ui.credit_details import (
-    FRAME_STATUS_LABELS,
+    evidence_label,
     frame_details_text,
     in_folder,
     reasons_text,
+    status_label,
 )
-from beatneat.ui.credit_details import STATUS_LABELS as CREDIT_STATUS_LABELS
-from beatneat.ui.credit_details import changes_text as credit_changes_text
-from beatneat.ui.credit_details import code_text as credit_code_text
 from beatneat.ui.credit_details import field_label as credit_field_label
 from beatneat.ui.credit_details import file_details_text as credit_details_text
 from beatneat.ui.credit_details import not_repaired_text as credit_not_repaired_text
@@ -148,6 +148,14 @@ FRAME_STATUS_FILTERS: Final[tuple[tuple[str, tuple[str, ...] | None], ...]] = (
 
 
 @dataclass(frozen=True, slots=True)
+class ToolShortcut:
+    """An exact search phrase that opens a specific mode of the matching tool."""
+
+    phrase: Message
+    action: str
+
+
+@dataclass(frozen=True, slots=True)
 class ToolEntry:
     """One tool in the list: its words, its group, and how it opens."""
 
@@ -163,6 +171,7 @@ class ToolEntry:
     # 0.8.58: False for a tool that writes nothing (no file, tag or Plex change): it shows the
     # three read-only steps (``tool_run.step_names``) instead of the five.
     writes: bool = True
+    shortcut: ToolShortcut | None = None
 
 
 def tool_steps(key: str) -> tuple[str, ...]:
@@ -459,7 +468,7 @@ TOOL_GROUPS: Final[tuple[ToolGroup, ...]] = (
                 "audio",
                 "run",
                 "audio-integrity",
-                search_aliases=("Loudness tags",),
+                shortcut=ToolShortcut(words.TOOLS_SEARCH_LOUDNESS_TAGS, "audio_leveling_tags"),
             ),
             # 0.9.1: silence, and other songs of a radio recording, at the edges of songs.
             ToolEntry(
@@ -568,22 +577,59 @@ _entries = entries
 _plural = plural
 
 
+def _files(count: int) -> str:
+    return words.TOOL_ADAPTER_NUMBER_FILES(n=count)
+
+
+def _artist_summary(found: int, files: int, offline: bool) -> tuple[str, str]:
+    note = words.TOOL_ADAPTER_ARTIST_COUNT(files_text=_files(files))
+    if offline:
+        note += " · " + words.TOOL_ADAPTER_CANNOT_READ()
+    return (
+        words.TOOL_ADAPTER_ARTISTS_FOUND(n=found) if found else words.TOOL_ADAPTER_ALL_SPELLED(),
+        note,
+    )
+
+
+def _repair_summary(count: int, repairable: int, scanned: int, total: int) -> tuple[str, str]:
+    return (
+        words.TOOL_ADAPTER_REPAIRABLE(files_text=_files(count), repairable=repairable)
+        if count
+        else words.TOOL_ADAPTER_NO_REPAIR(),
+        words.TOOL_ADAPTER_SCANNED(done=scanned, n=total),
+    )
+
+
+def _rename_summary(
+    count: int, renamable: int, checked: int, files: int, kept: int, unread: int
+) -> tuple[str, str]:
+    note = words.TOOL_ADAPTER_READ_COUNT(done=checked, files_text=_files(files))
+    if kept:
+        note += " · " + words.TOOL_ADAPTER_MKA_KEPT(n=kept)
+    if unread:
+        note += " · " + words.TOOL_ADAPTER_MKA_UNREAD(n=unread)
+    return (
+        words.TOOL_ADAPTER_RENAMABLE(files_text=_files(count), count=renamable)
+        if count
+        else words.TOOL_ADAPTER_NO_RENAME(),
+        note,
+    )
+
+
 def _repair_undo_spec(name: str, outcome: ApplyOutcome, extra: str = "") -> WriteConfirmationSpec:
     count = max(1, outcome.count)
+    title = words.TOOL_ADAPTER_UNDO_FILES(n=count)
     return WriteConfirmationSpec(
-        title=f"Undo {_plural(count, 'file')}",
-        summary=(
-            f"Every file of this {name} goes back to its verified backup from before the write: "
-            "tags and paths as they were." + (f" {extra}" if extra else "")
-        ),
+        title=title,
+        summary=words.TOOL_ADAPTER_UNDO_SUMMARY(operation=name) + (f" {extra}" if extra else ""),
         rows=(),
         steps=(
-            "Check each file is exactly as the write left it; a file changed since is refused.",
-            "Put the verified backup back in place and verify it.",
-            "Record the Undo in the journal, so Activity keeps both.",
+            words.TOOL_ADAPTER_UNDO_VERIFY(),
+            words.TOOL_ADAPTER_UNDO_BACKUP(),
+            words.TOOL_ADAPTER_UNDO_LOG(),
         ),
-        confirm_label=f"Undo {_plural(count, 'file')}",
-        unchanged=("audio", "files the write did not change"),
+        confirm_label=title,
+        unchanged=(words.TOOL_ADAPTER_AUDIO(), words.TOOL_ADAPTER_UNCHANGED()),
     )
 
 
@@ -833,6 +879,7 @@ class ArtistNamesTool:
             lines.append(f"  Plex could not be read: {plex.get('message')}")
         next_offset = result.get("next_offset")
         return AuditOutcome(
+            display_summary=partial(_artist_summary, found, files, plex.get("status") == "error"),
             rows=tuple(rows),
             headline=(
                 f"{_plural(found, 'artist')} spelled more than one way"
@@ -878,8 +925,9 @@ class ArtistNamesTool:
             return PreviewOutcome(
                 None,
                 0,
-                f"Nothing to unify · {len(refused):,} left out, "
-                f"{int(preview.get('skipped_count') or 0):,} already use the spelling.",
+                words.TOOL_ADAPTER_NOTHING_UNIFY(
+                    excluded=len(refused), skipped=int(preview.get("skipped_count") or 0)
+                ),
                 lines=lines,
             )
         renames = int(preview.get("rename_count") or 0)
@@ -887,52 +935,50 @@ class ArtistNamesTool:
         problems = refused_lines(refused)
         if len(rows) > MAX_IDENTITIES:
             problems += (
-                f"A unification names at most {MAX_IDENTITIES} artists: the first "
-                f"{MAX_IDENTITIES} of the {len(rows):,} checked are planned; preview again for "
-                "the rest.",
+                words.TOOL_ADAPTER_ARTIST_LIMIT(
+                    limit=MAX_IDENTITIES, first=MAX_IDENTITIES, selected=len(rows)
+                ),
             )
         remaining = int(preview.get("remaining_files") or 0)
         if remaining:
-            problems += (f"{_plural(remaining, 'more file')} follow in a next unification.",)
+            problems += (words.TOOL_ADAPTER_ARTIST_REMAINING(n=remaining),)
         synchronized = bool(request.get("synchronize_plex"))
-        plex = (
-            f" Then Plex is synchronized and duplicate artists of {_plural(len(merges), 'artist')}"
-            " merge into one (a Plex merge has no automatic Undo)."
-            if preview.get("merge_plex_artists") and merges
-            else ""
-            if synchronized
-            else " Plex is not synchronized and no Plex artist is merged."
-        )
+        summary = words.TOOL_ADAPTER_ARTIST_SUMMARY(files_text=_files(len(files)))
+        if renames:
+            summary += words.TOOL_ADAPTER_ARTIST_RENAMES(files_text=_files(renames))
+        summary += ". " + words.TOOL_ADAPTER_BACKUP_UNDO()
+        if preview.get("merge_plex_artists") and merges:
+            summary += " " + words.TOOL_ADAPTER_ARTIST_MERGE(
+                artists_text=words.TOOL_ADAPTER_NUMBER_ARTISTS(n=len(merges))
+            )
+        elif not synchronized:
+            summary += " " + words.TOOL_ADAPTER_NO_SYNC()
         steps = (
-            "Check each file is exactly as the audit read it.",
-            "Back up each file and verify the copy.",
-            "Write the new artist tags into a copy, verify it and put it in place.",
-            "Rename files whose name follows the artist, by your template.",
-            "Record the unification in the journal so Undo can restore it.",
-        ) + (
-            ("Synchronize Plex for the written files, then merge emptied duplicate artists.",)
-            if synchronized
-            else ()
-        )
+            words.TOOL_ADAPTER_CHECK_FILE(),
+            words.TOOL_ADAPTER_BACKUP(),
+            words.TOOL_ADAPTER_TAG_ARTIST(),
+            words.TOOL_ADAPTER_RENAME_ARTIST(),
+            words.TOOL_ADAPTER_LOG_ARTIST(),
+        ) + ((words.TOOL_ADAPTER_SYNC_ARTIST(),) if synchronized else ())
+        title = words.TOOL_ADAPTER_UNIFY_FILES(n=len(files))
         spec = WriteConfirmationSpec(
-            title=f"Unify {_plural(len(files), 'file')}",
-            summary=(
-                f"The artist and album artist tags change in {_plural(len(files), 'file')}"
-                + (f" and {_plural(renames, 'file')} renamed by your template" if renames else "")
-                + ". Each file is backed up and verified first, and Activity can undo it."
-                + plex
-            ),
+            title=title,
+            summary=summary,
             rows=change_rows(files, label=lambda field: str(field).replace("_", " ")),
             steps=steps,
             problems=(*warning_lines(preview), *problems),
-            unchanged=("titles", "albums", "every other tag", "audio"),
-            confirm_label=f"Unify {_plural(len(files), 'file')}",
+            unchanged=(
+                words.TOOL_ADAPTER_TITLES(),
+                words.TOOL_ADAPTER_ALBUMS(),
+                words.TOOL_ADAPTER_OTHER_TAG(),
+                words.TOOL_ADAPTER_AUDIO(),
+            ),
+            confirm_label=title,
         )
         return PreviewOutcome(
             spec,
             len(files),
-            f"Preview ready: {_plural(len(files), 'file')} would change. Apply… asks once before "
-            "anything is written.",
+            words.TOOL_ADAPTER_PREVIEW_READY(files_text=_files(len(files))),
             context={"request": request, "confirmation_id": str(preview["confirmation_id"])},
             lines=(
                 f"Unify preview: {_plural(len(files), 'file')}, {_plural(renames, 'rename')}",
@@ -1019,9 +1065,9 @@ class ArtistNamesTool:
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         return _repair_undo_spec(
-            "unification",
+            words.TOOL_ADAPTER_UNDO_NOUN_UNIFY(),
             outcome,
-            "Plex is synchronized again; Plex artist merges are not undone.",
+            words.TOOL_ADAPTER_UNDO_PLEX(),
         )
 
     def choose(self, service: Any, row: ToolRow, value: str) -> str:
@@ -1045,7 +1091,7 @@ class _RepairTool:
     why_column = "Why"
     noun = "file"
     statuses: tuple[str, ...] = ()
-    repair_noun = "repair"
+    repair_noun = words.TOOL_ADAPTER_UNDO_NOUN_REPAIRS
     verb = "Repair"
     cancellable = False
     # 0.8.20: the audit pauses and stops between two chunks of files with what it
@@ -1145,6 +1191,7 @@ class _RepairTool:
         next_offset = result.get("next_offset")
         page_end = min(total, int(result.get("offset") or 0) + int(result.get("limit") or 0))
         return AuditOutcome(
+            display_summary=partial(_repair_summary, len(rows), repairable, scanned, total),
             rows=rows,
             headline=(
                 f"{_plural(len(rows), 'file')} to look at, {repairable:,} repairable"
@@ -1183,8 +1230,9 @@ class _RepairTool:
             return PreviewOutcome(
                 None,
                 0,
-                f"Nothing to {self.verb.lower()} · {len(refused):,} left out, "
-                f"{int(preview.get('skipped_count') or 0):,} already consistent.",
+                words.TOOL_ADAPTER_NOTHING_REPAIR(
+                    excluded=len(refused), skipped=int(preview.get("skipped_count") or 0)
+                ),
                 lines=lines,
             )
         capacity = _mapping(preview.get("recovery_capacity"))
@@ -1192,53 +1240,63 @@ class _RepairTool:
             return PreviewOutcome(
                 None,
                 0,
-                f"The backup folder has no room for this · {capacity.get('message')}",
+                words.TOOL_ADAPTER_NO_CAPACITY(detail=str(capacity.get("message"))),
                 lines=lines,
             )
         problems = self._refused_problems(refused)
         if len(rows) > MAX_FILES:
             problems += (
-                f"A repair names at most {MAX_FILES} files: the first {MAX_FILES} of the "
-                f"{len(rows):,} checked are planned; preview again for the rest.",
+                words.TOOL_ADAPTER_FILE_LIMIT(limit=MAX_FILES, first=MAX_FILES, selected=len(rows)),
             )
         if capacity.get("low_disk_warning"):
-            problems += (f"Little room for backups: {capacity.get('message')}",)
+            problems += (words.TOOL_ADAPTER_LOW_CAPACITY(detail=str(capacity.get("message"))),)
         count = len(files)
         # 0.8.x (unreleased; over_long_paths): files whose path was too long to keep.
         fitted = len(renamed_to_fit_rows(files))
         # 0.8.37: what else the write does (Comment frames: emptied trailer comments restored).
         note = self._preview_note(preview)
         summary = self._summary(count) + (f" {note}" if note else "")
+        title = words.TOOL_ADAPTER_REPAIR_FILES(n=count)
+        if fitted:
+            summary += " " + " ".join(
+                (
+                    words.TOOL_ADAPTER_BACKUP_UNDO(),
+                    words.TOOL_ADAPTER_FITTED(files_text=_files(fitted)),
+                    words.TOOL_ADAPTER_OVER_LENGTH(),
+                )
+            )
+        else:
+            summary += " " + words.TOOL_ADAPTER_SAME_PATH()
         spec = WriteConfirmationSpec(
-            title=f"{self.verb} {_plural(count, 'file')}",
-            summary=(
-                f"{summary} Each file is backed up and verified first and keeps its "
-                "path, and Activity can undo it."
-                if not fitted
-                else f"{summary} Each file is backed up and verified first, and "
-                f"Activity can undo it. {_plural(fitted, 'file')} renamed to fit: its path is "
-                f"too long to keep. {OVER_LONG_PLEX_NOTE}"
-            ),
+            title=title,
+            summary=summary,
             rows=change_rows(files, label=self._label, keeps_paths=True),
             steps=(
-                "Check each file is exactly as the audit read it.",
-                "Back up each file and verify the copy.",
-                "Write the planned values into a copy, verify it and put it in place.",
-                "Record the repair in the journal so Undo can restore it.",
+                words.TOOL_ADAPTER_CHECK_FILE(),
+                words.TOOL_ADAPTER_BACKUP(),
+                words.TOOL_ADAPTER_TAG_REPAIR(),
+                words.TOOL_ADAPTER_LOG_REPAIR(),
             ),
             problems=problems,
             unchanged=(
-                ("every other tag", "file names and folders", "audio")
+                (
+                    words.TOOL_ADAPTER_OTHER_TAG(),
+                    words.TOOL_ADAPTER_NAMES_FOLDERS(),
+                    words.TOOL_ADAPTER_AUDIO(),
+                )
                 if not fitted
-                else ("every other tag", "the other files' names and folders", "audio")
+                else (
+                    words.TOOL_ADAPTER_OTHER_TAG(),
+                    words.TOOL_ADAPTER_OTHER_NAMES_FOLDERS(),
+                    words.TOOL_ADAPTER_AUDIO(),
+                )
             ),
-            confirm_label=f"{self.verb} {_plural(count, 'file')}",
+            confirm_label=title,
         )
         return PreviewOutcome(
             spec,
             count,
-            f"Preview ready: {_plural(count, 'file')} would change. Apply… asks once before "
-            "anything is written.",
+            words.TOOL_ADAPTER_PREVIEW_READY(files_text=_files(count)),
             context={
                 "confirmation_id": str(preview["confirmation_id"]),
                 "paths": [str(path) for path in paths],
@@ -1252,7 +1310,7 @@ class _RepairTool:
         )
 
     def _summary(self, count: int) -> str:
-        return f"The planned values are written to {_plural(count, 'file')}."
+        return words.TOOL_ADAPTER_REPAIR_SUMMARY(files_text=_files(count))
 
     def _preview_note(self, preview: Mapping[str, Any]) -> str:
         """A sentence the confirmation's summary adds (0.8.37); none by default."""
@@ -1303,7 +1361,7 @@ class _RepairTool:
         return ActionOutcome(message, tuple(f"  restored: {path}" for path in restored))
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
-        return _repair_undo_spec(self.repair_noun, outcome)
+        return _repair_undo_spec(self.repair_noun(), outcome)
 
     def choose(self, service: Any, row: ToolRow, value: str) -> str:
         del service, row, value
@@ -1321,7 +1379,7 @@ class ReleaseIdsTool(_RepairTool):
     help_topic = "tool-release-ids"
     columns = ("File", "Album", "Identifiers to change")
     why_column = "Why this change"
-    repair_noun = "repair of release IDs"
+    repair_noun = words.TOOL_ADAPTER_UNDO_NOUN_IDS
 
     cancellable = True
     # 0.8.36 (6A stage 1): every option of the retired Release IDs window.
@@ -1469,7 +1527,7 @@ class ReleaseIdsTool(_RepairTool):
         return service.undo_release_id_repair(operation_id)
 
     def _summary(self, count: int) -> str:
-        return f"Only the MusicBrainz identifiers change in {_plural(count, 'file')}."
+        return words.TOOL_ADAPTER_IDS_SUMMARY(files_text=_files(count))
 
 
 def _credit_in_folder(row: ToolRow, folder: str) -> bool:
@@ -1487,7 +1545,7 @@ class CreditsTool(_RepairTool):
     help_topic = "tool-credits"
     columns: tuple[str, ...] = ("File", "Credits to write back", "Evidence", "Not repaired")
     why_column = "Why"
-    repair_noun = "credits repair"
+    repair_noun = words.TOOL_ADAPTER_UNDO_NOUN_CREDITS
     statuses = ("lost",)
     # 0.8.20 (user feedback); 0.8.61: Pause, Continue and Cancel.
     cancellable = True
@@ -1542,11 +1600,11 @@ class CreditsTool(_RepairTool):
         path = str(item.get("path") or "")
         evidence = _mapping(item.get("evidence"))
         kind = str(evidence.get("kind") or "")
-        evidence_text = CREDIT_EVIDENCE_LABELS.get(kind, kind or "none")
+        evidence_text = evidence_label(kind) if kind else words.COVERS_CREDIT_NONE()
         repairable = bool(item.get("repairable"))
-        why = CREDIT_STATUS_LABELS.get(status, status)
+        why = status_label(status)
         if not repairable and status == "lost":
-            why += " · no evidence to write back"
+            why += words.COVERS_CREDIT_INSUFFICIENT()
         return ToolRow(
             key=path,
             cells=(
@@ -1590,13 +1648,16 @@ class CreditsTool(_RepairTool):
 
     def _refused_problems(self, refused: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
         lines = [
-            f"{PureWindowsPath(str(item.get('path') or '')).name or 'One file'} left out: "
-            f"{credit_refusal_text(item)}"
+            words.COVERS_CREDIT_LEFT_OUT(
+                name=PureWindowsPath(str(item.get("path") or "")).name
+                or words.COVERS_CREDIT_ONE_FILE(),
+                why=credit_refusal_text(item, display=True),
+            )
             + (f" · {item.get('message')}" if item.get("message") else "")
             for item in refused[:20]
         ]
         if len(refused) > 20:
-            lines.append(f"And {len(refused) - 20:,} more left out.")
+            lines.append(words.COVERS_CREDIT_MORE(n=len(refused) - 20))
         return tuple(lines)
 
     def _preview_call(
@@ -1664,7 +1725,7 @@ class CreditsTool(_RepairTool):
         return "Wrote the credits of"
 
     def _summary(self, count: int) -> str:
-        return f"Only the credits change in {_plural(count, 'file')}, written back exactly."
+        return words.TOOL_ADAPTER_CREDITS_SUMMARY(files_text=_files(count))
 
 
 class CommentFramesTool(CreditsTool):
@@ -1684,7 +1745,7 @@ class CommentFramesTool(CreditsTool):
     help_topic = "tool-comment-frames"
     columns = ("File", "Frame value", "ID3v1 comment", "Evidence", "Kept because")
     why_column = "Why"
-    repair_noun = "comment-frame repair"
+    repair_noun = words.TOOL_ADAPTER_UNDO_NOUN_COMMENT
     verb = "Repair"
     statuses = ("copied",)
     # 0.8.20; 0.8.61: Pause, Continue and Cancel, as Credits.
@@ -1739,16 +1800,18 @@ class CommentFramesTool(CreditsTool):
         evidence = _mapping(item.get("evidence"))
         kind = str(evidence.get("kind") or "")
         repairable = bool(item.get("repairable"))
-        why = FRAME_STATUS_LABELS.get(status, status)
+        why = status_label(status, frame=True)
         if status == "copied" and not repairable:
-            why += " · not removed here"
+            why += words.COVERS_CREDIT_SKIPPED_FRAME()
         return ToolRow(
             key=path,
             cells=(
                 PureWindowsPath(path).name,
                 _quoted(frame.get("value")),
-                _quoted(trailer.get("comment")) if trailer.get("present") else "no trailer",
-                CREDIT_EVIDENCE_LABELS.get(kind, kind) if kind else "none",
+                _quoted(trailer.get("comment"))
+                if trailer.get("present")
+                else words.COVERS_CREDIT_NO_TRAILER(),
+                evidence_label(kind) if kind else words.COVERS_CREDIT_NONE(),
                 reasons_text(item),
             ),
             why=why,
@@ -1760,9 +1823,9 @@ class CommentFramesTool(CreditsTool):
     def _label(self, field: object) -> str:
         text = str(field)
         return (
-            "Copied comment frame"
+            words.COVERS_COMMENT_COPIED()
             if "COMM" in text
-            else "ID3v1 comment"
+            else words.COVERS_CREDIT_COMMENT()
             if "ID3v1" in text
             else text
         )
@@ -1810,23 +1873,19 @@ class CommentFramesTool(CreditsTool):
         return "Removed the copied frame of"
 
     def _summary(self, count: int) -> str:
-        return f"Only the copied comment frame is removed from {_plural(count, 'file')}."
+        return words.TOOL_ADAPTER_COMMENT_SUMMARY(files_text=_files(count))
 
     def _preview_note(self, preview: Mapping[str, Any]) -> str:
         restored = int(preview.get("trailer_comments_restored") or 0)
         if not restored:
             return ""
-        return (
-            f"{_plural(restored, 'file')} first "
-            f"{'gets its' if restored == 1 else 'get their'} emptied ID3v1 comment written back; "
-            "the comment stays in the trailer."
-        )
+        return words.TOOL_ADAPTER_TRAILER_RESTORE(n=restored)
 
 
 def _quoted(value: object) -> str:
     """A frame or trailer value as the window showed it: quoted, or "(none)"."""
 
-    return "(none)" if value is None else f'"{value}"'
+    return words.COVERS_CREDIT_EMPTY() if value is None else f'"{value}"'
 
 
 class ContentMismatchTool(_RepairTool):
@@ -1850,7 +1909,6 @@ class ContentMismatchTool(_RepairTool):
     help_topic = "audio-integrity"
     columns = ("File", "Content", "New name")
     why_column = "Why"
-    repair_noun = "rename"
     verb = "Rename"
     cancellable = True
     # 0.8.62 (0.8.61's shared controls): Pause holds the audit between two chunks of files and
@@ -1932,6 +1990,9 @@ class ContentMismatchTool(_RepairTool):
         if not paused:
             self._position = None
         return AuditOutcome(
+            display_summary=partial(
+                _rename_summary, len(rows), renamable, checked, files, kept, unread
+            ),
             rows=rows,
             headline=(
                 f"{_plural(len(rows), 'file')} named as another format, {renamable:,} to rename"
@@ -2010,19 +2071,19 @@ class ContentMismatchTool(_RepairTool):
             return PreviewOutcome(
                 None,
                 0,
-                f"Nothing to rename · {len(left):,} left out"
+                words.TOOL_ADAPTER_NOTHING_RENAME(excluded=len(left))
                 + (f": {left[0].get('message') or left[0].get('reason')}" if left else "."),
             )
         capacity = _mapping(preview.get("recovery_capacity"))
         if capacity.get("allowed") is False:
             return PreviewOutcome(
-                None, 0, f"The backup folder has no room for this · {capacity.get('message')}"
+                None, 0, words.TOOL_ADAPTER_NO_CAPACITY(detail=str(capacity.get("message")))
             )
         count = len(ready)
         rows_out = tuple(
             ChangeRow(
                 PureWindowsPath(str(item["path"])).name,
-                "File name",
+                words.TOOL_ADAPTER_FILE_NAME(),
                 PureWindowsPath(str(item["path"])).name,
                 PureWindowsPath(str(item["target_path"])).name,
                 f"{item['path']} \u2192 {item['target_path']}",
@@ -2032,44 +2093,33 @@ class ContentMismatchTool(_RepairTool):
         # 0.8.62: the local playlist lines that follow the files (0.8.60's playlist files).
         playlist_rows = playlist_removal_rows(preview)
         mka = sum(item.get("kind") == "mka_name" for item in ready)
+        title = words.TOOL_ADAPTER_RENAME_FILES(n=count)
+        rename = (
+            words.TOOL_ADAPTER_RENAME_SUMMARY
+            if not mka
+            else words.TOOL_ADAPTER_RENAME_MKA
+            if mka == count
+            else words.TOOL_ADAPTER_RENAME_MIXED
+        )
+        summary = " ".join(
+            (
+                rename(files_text=_files(count)) + ".",
+                words.APPLY_RETAINED_ALL(),
+                words.TOOL_ADAPTER_RENAME_NEW() if mka else words.TOOL_ADAPTER_RENAME_PLEX(),
+            )
+        )
+        if playlist_rows:
+            summary += " " + words.TOOL_ADAPTER_PLAYLIST_LINES(n=len(playlist_rows))
         spec = WriteConfirmationSpec(
-            title=f"Rename {_plural(count, 'file')}",
-            summary=(
-                (
-                    f"Each of {_plural(count, 'file')} gets its content's extension in the same "
-                    "folder"
-                    if not mka
-                    else f"Each of {_plural(count, 'file')} gets the .mka name in the same "
-                    "folder, which media servers add"
-                    if mka == count
-                    else f"Each of {_plural(count, 'file')} gets its content's extension, or the "
-                    ".mka name media servers add, in the same folder"
-                )
-                + ". Each file is backed up and verified first, and Activity can undo it. "
-                + (
-                    MKA_NEW_ITEM_NOTE
-                    if mka
-                    else "Its Plex playlist entries, stars and plays follow it to the new name."
-                )
-                + (
-                    f" {len(playlist_rows):,} local playlist "
-                    + ("line follows" if len(playlist_rows) == 1 else "lines follow")
-                    + " the new names, and Undo puts them back."
-                    if playlist_rows
-                    else ""
-                )
-            ),
+            title=title,
+            summary=summary,
             rows=(*rows_out, *playlist_rows),
             steps=(
-                "Check each file is exactly as the preview read it and the new name is free.",
-                "Back up each file and verify the copy.",
-                "Rename each file, verify it and record the rename in the journal.",
-                *(
-                    ("Back up each local playlist and write its new lines.",)
-                    if playlist_rows
-                    else ()
-                ),
-                "Scan the renamed files again as their real format and update Plex.",
+                words.TOOL_ADAPTER_CHECK_RENAME(),
+                words.TOOL_ADAPTER_BACKUP(),
+                words.TOOL_ADAPTER_LOG_RENAME(),
+                *((words.TOOL_ADAPTER_WRITE_PLAYLISTS(),) if playlist_rows else ()),
+                words.TOOL_ADAPTER_SCAN_RENAME(),
             ),
             # 0.8.64: library folders the playlist search could not look in, for information,
             # and the playlist review's plain notes, which need no choice.
@@ -2078,14 +2128,17 @@ class ContentMismatchTool(_RepairTool):
                 (*warning_lines(preview), *refused_lines(left)),
                 _entries(preview.get("playlist_notes")),
             ),
-            unchanged=("audio", "tags", "folders"),
-            confirm_label=f"Rename {_plural(count, 'file')}",
+            unchanged=(
+                words.TOOL_ADAPTER_AUDIO(),
+                words.TOOL_ADAPTER_TAGS(),
+                words.TOOL_ADAPTER_FOLDERS(),
+            ),
+            confirm_label=title,
         )
         return PreviewOutcome(
             spec,
             count,
-            f"Preview ready: {_plural(count, 'file')} would be renamed. Apply\u2026 asks once "
-            "before anything is renamed.",
+            words.TOOL_ADAPTER_RENAME_READY(files_text=_files(count)),
             context={
                 "confirmation_id": str(preview["confirmation_id"]),
                 "paths": [str(path) for path in paths],
@@ -2112,20 +2165,22 @@ class ContentMismatchTool(_RepairTool):
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         count = max(1, outcome.count)
+        title = words.TOOL_ADAPTER_UNDO_FILES(n=count)
         return WriteConfirmationSpec(
-            title=f"Undo {_plural(count, 'file')}",
-            summary=(
-                "Every file of this rename gets its former name back, if it is still exactly as "
-                "the rename left it."
-            ),
+            title=title,
+            summary=words.TOOL_ADAPTER_UNDO_NAME(),
             rows=(),
             steps=(
-                "Check each renamed file and its former name are as the rename left them.",
-                "Put the former name back and verify the file.",
-                "Record the Undo in the journal, so Activity keeps both.",
+                words.TOOL_ADAPTER_UNDO_CHECK_NAME(),
+                words.TOOL_ADAPTER_UNDO_RESTORE_NAME(),
+                words.TOOL_ADAPTER_UNDO_LOG(),
             ),
-            confirm_label=f"Undo {_plural(count, 'file')}",
-            unchanged=("audio", "tags", "folders"),
+            confirm_label=title,
+            unchanged=(
+                words.TOOL_ADAPTER_AUDIO(),
+                words.TOOL_ADAPTER_TAGS(),
+                words.TOOL_ADAPTER_FOLDERS(),
+            ),
         )
 
 

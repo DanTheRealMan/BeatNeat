@@ -8,6 +8,7 @@ from beatneat.application.hard_track_runtime import threshold_of
 from beatneat.config import UserSettings
 from beatneat.domain.identification import CandidateRecord, ReviewQueueItem
 from beatneat.domain.why import WhyMeter
+from beatneat.ui import review_messages as words
 from beatneat.ui.window_text import format_confidence
 
 
@@ -36,13 +37,13 @@ def review_confidence(
         evidence_json=proposal.evidence_confidence_json,
     )
     if routing == "calibrated":
-        mode = "Calibrated confidence"
+        mode = words.WHY_CALIBRATED()
         threshold = calibration_threshold / 100
     else:
-        mode = "Research score"
+        mode = words.WHY_SCORE()
         threshold = threshold_of(settings)
-    word = "Confident" if value >= threshold else "Needs review"
+    word = words.CONFIDENT() if value >= threshold else words.NEEDS_REVIEW()
     return (
-        WhyMeter("Confidence", format_confidence(value), round(value * 100), word),
-        f"{mode} (your threshold {round(threshold * 100)} %).",
+        WhyMeter(words.CONFIDENCE(), format_confidence(value), round(value * 100), word),
+        words.WHY_THRESHOLD(mode=mode, threshold=round(threshold * 100)),
     )

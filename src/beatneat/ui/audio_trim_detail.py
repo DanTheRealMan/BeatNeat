@@ -31,6 +31,8 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.domain.edge_silence import FRAME_SECONDS
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.audio_trim_work import Finding, only_compared
 from beatneat.ui.design_system import StateBadge
 from beatneat.ui.help_widgets import ElidedLabel
@@ -39,22 +41,34 @@ from beatneat.ui.trim_waveform import Side, TrimWaveform, WaveformPart, clock
 # A badge of the shared vocabulary for each confidence; the words are the finding's own.
 CONFIDENCE_STATES: Final = {"sure": "ready", "likely": "approved", "check": "unresolved"}
 CONFIDENCE_MEANING: Final = {
-    "sure": "Exact silence, measured on the file itself.",
-    "likely": "Near silence, with faint noise in it. Listen before you trim.",
-    "check": "BeatNeat cannot tell for certain. Listen and decide.",
+    "sure": words.AUDIO_EDGE_EXACT,
+    "likely": words.AUDIO_EDGE_FAINT,
+    "check": words.AUDIO_EDGE_UNCERTAIN,
 }
-CHOOSE_A_SONG: Final = "Select a song to see and hear where it would be cut."
-# What is at an end. That it is another song is never more than a guess.
-REASON_WORDS: Final = {
-    "silence": " of silence",
-    "previous_song": ", maybe of the previous song",
-    "next_song": ", maybe of the next song",
-}
+CHOOSE_A_SONG: Final = words.AUDIO_EDGE_CHOOSE.text
 # What is shown around a cut, and how much of the kept song is played.
 _AROUND_SECONDS: Final = 10.0
 _LEAST_SECONDS: Final = 20.0
 _HEAR_SECONDS: Final = 10.0
 _LONGEST_HEARD_SECONDS: Final = 60.0
+
+
+CONFIDENCE_NAMES: Final = {
+    "sure": words.AUDIO_EDGE_SURE,
+    "likely": words.AUDIO_EDGE_LIKELY,
+    "check": words.AUDIO_EDGE_CHECK,
+}
+
+
+def confidence_name(item: Finding) -> str:
+    raw = str(item["confidence_label"])
+    label = CONFIDENCE_NAMES.get(str(item["confidence"]))
+    return label() if label and label.text == raw else raw
+
+
+def seconds_text(value: float, decimals: int = 1) -> str:
+    """Preserve the precision of cuts, including the spoken time."""
+    return display_number(value, decimals=decimals) if viewing_draft() else f"{value:.{decimals}f}"
 
 
 def song_name(item: Finding) -> str:
@@ -71,11 +85,8 @@ def _copy_words(item: Finding) -> str:
 
     name = Path(str(item["other_copy"])).name
     if only_compared(item):
-        return " ".join((f"Another copy is in your library: {name}.", *item["reasons"][:1]))
-    return (
-        f"Another copy is in your library: {name}. It is shorter at this place, and BeatNeat can't "
-        "tell which of the two is complete. Compare them before you trim."
-    )
+        return " ".join((words.AUDIO_EDGE_OTHER(name=name), *item["reasons"][:1]))
+    return words.AUDIO_EDGE_COMPARE(name=name)
 
 
 def _button(text: str, name: str, description: str = "") -> QPushButton:
@@ -85,8 +96,6 @@ def _button(text: str, name: str, description: str = "") -> QPushButton:
     if description:
         button.setToolTip(description)
     button.setMinimumHeight(24)
-    if text.startswith("Play"):
-        button.setProperty("actionIcon", "play")
     return button
 
 
@@ -113,25 +122,30 @@ class _Edge(QWidget):
         layout.addWidget(self.waveform)
         row = QHBoxLayout()
         row.setSpacing(8)
-        end = "start" if side == "start" else "end"
         self.hear_removed = _button(
-            "Play what is removed",
+            words.AUDIO_EDGE_REMOVED(),
             f"trim{side.capitalize()}PlayRemoved",
-            f"Hear what the cut at the {end} takes away.",
+            words.AUDIO_EDGE_HEAR_START() if side == "start" else words.AUDIO_EDGE_HEAR_END(),
         )
-        self.hear_removed.setAccessibleName(f"Play what is removed at the {end}")
+        self.hear_removed.setAccessibleName(
+            words.AUDIO_EDGE_REMOVED_START() if side == "start" else words.AUDIO_EDGE_REMOVED_END()
+        )
         self.hear_kept = _button(
-            f"Play the new {end}",
+            words.AUDIO_EDGE_NEW_START() if side == "start" else words.AUDIO_EDGE_NEW_END(),
             f"trim{side.capitalize()}PlayKept",
-            f"Hear how the trimmed song {'starts' if side == 'start' else 'ends'}.",
+            words.AUDIO_EDGE_STARTS() if side == "start" else words.AUDIO_EDGE_ENDS(),
         )
+        for player in (self.hear_removed, self.hear_kept):
+            player.setProperty("actionIcon", "play")
         self.put_back = _button(
-            "Put back",
+            words.AUDIO_EDGE_RESET(),
             f"trim{side.capitalize()}Reset",
-            "Put the line where BeatNeat proposed it.",
+            words.AUDIO_EDGE_RESET_HELP(),
         )
         self.put_back.setProperty("kind", "quiet")
-        self.put_back.setAccessibleName(f"Put the cut at the {end} back")
+        self.put_back.setAccessibleName(
+            words.AUDIO_EDGE_RESET_START() if side == "start" else words.AUDIO_EDGE_RESET_END()
+        )
         self.hear_removed.clicked.connect(self._play_removed)
         self.hear_kept.clicked.connect(self._play_kept)
         self.put_back.clicked.connect(lambda: self.reset.emit(side))
@@ -150,9 +164,14 @@ class _Edge(QWidget):
         self._length = float(item["length_seconds"])
         self._reason = str(item[f"{self.side}_reason"] or "")
         self.hear_removed.setVisible(cut is not None)
-        words = f"Play the {'new ' if cut is not None else ''}{self.side}"
-        self.hear_kept.setText(words)
-        self.hear_kept.setAccessibleName(words)
+        if self.side == "start":
+            label = (
+                words.AUDIO_EDGE_NEW_START() if cut is not None else words.AUDIO_EDGE_PLAY_START()
+            )
+        else:
+            label = words.AUDIO_EDGE_NEW_END() if cut is not None else words.AUDIO_EDGE_PLAY_END()
+        self.hear_kept.setText(label)
+        self.hear_kept.setAccessibleName(label)
         self.hear_kept.setEnabled(True)
         self.put_back.setVisible(cut is not None and adjusted)
         self._describe(cut)
@@ -193,14 +212,17 @@ class _Edge(QWidget):
         return max(0.0, cut if self.side == "start" else self._length - cut)
 
     def _describe(self, cut: float | None) -> None:
-        name = "Start" if self.side == "start" else "End"
+        name = words.AUDIO_EDGE_START() if self.side == "start" else words.AUDIO_EDGE_END()
         if cut is None:
-            self.heading.setText(f"{name} of this file")
+            self.heading.setText(words.AUDIO_EDGE_HEADING(side=name))
             return
         removed = self._removed(cut)
-        what = REASON_WORDS.get(self._reason, "")
-        words = f"{what} removed" if self._reason == "silence" else f" removed{what}"
-        self.heading.setText(f"{name}: {removed:.1f} s{words}")
+        label = {
+            "silence": words.AUDIO_EDGE_SILENT,
+            "previous_song": words.AUDIO_EDGE_PREVIOUS,
+            "next_song": words.AUDIO_EDGE_NEXT,
+        }.get(self._reason, words.AUDIO_EDGE_UNKNOWN)
+        self.heading.setText(label(side=name, seconds=seconds_text(removed)))
         for button, possible in (
             (self.hear_removed, removed >= 0.05),
             (self.hear_kept, removed < self._length),
@@ -239,7 +261,7 @@ class TrimDetail(QScrollArea):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("audioTrimDetail")
-        self.setAccessibleName("The selected song")
+        self.setAccessibleName(words.AUDIO_EDGE_SELECTED())
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -249,7 +271,7 @@ class TrimDetail(QScrollArea):
         self._layout.setContentsMargins(0, 8, 8, 4)
         self._layout.setSpacing(8)
 
-        self.empty = QLabel(CHOOSE_A_SONG)
+        self.empty = QLabel(words.AUDIO_EDGE_CHOOSE())
         self.empty.setObjectName("audioTrimDetailEmpty")
         self.empty.setProperty("typeStyle", "caption")
         self.empty.setWordWrap(True)
@@ -292,7 +314,9 @@ class TrimDetail(QScrollArea):
         playing.setContentsMargins(0, 0, 0, 0)
         playing.setSpacing(10)
         self.playback = ElidedLabel("", "audioTrimPlayback")
-        self.stop_button = _button("Stop", "audioTrimStop", "Stop playing.")
+        self.stop_button = _button(
+            words.AUDIO_EDGE_STOP(), "audioTrimStop", words.AUDIO_EDGE_STOP_HINT()
+        )
         self.stop_button.clicked.connect(self.stop_requested)
         playing.addWidget(self.stop_button)
         playing.addWidget(self.playback, 1)
@@ -301,7 +325,7 @@ class TrimDetail(QScrollArea):
 
         self.reasons = QLabel()
         self.reasons.setObjectName("audioTrimReasons")
-        self.reasons.setAccessibleName("Why this cut is proposed")
+        self.reasons.setAccessibleName(words.AUDIO_EDGE_REASONS())
         self.reasons.setTextFormat(Qt.TextFormat.PlainText)
         self.reasons.setWordWrap(True)
         self.reasons.setTextInteractionFlags(
@@ -322,28 +346,26 @@ class TrimDetail(QScrollArea):
         self.copy_text.setTextFormat(Qt.TextFormat.PlainText)
         self.copy_text.setWordWrap(True)
         self.copy_text.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.anyway = QCheckBox("Trim this file anyway")
+        self.anyway = QCheckBox(words.AUDIO_EDGE_ANYWAY())
         self.anyway.setObjectName("audioTrimAnyway")
         self.anyway.setMinimumHeight(24)
-        self.anyway.setToolTip(
-            "Trim selected leaves this file out until you tick this. The other copy stays as it is."
-        )
+        self.anyway.setToolTip(words.AUDIO_EDGE_UNLESS())
         self.anyway.clicked.connect(self.anyway_chosen)
-        words = QVBoxLayout()
-        words.setSpacing(4)
-        words.addWidget(self.copy_text)
-        words.addWidget(self.anyway)
-        row.addLayout(words, 1)
+        copy_labels = QVBoxLayout()
+        copy_labels.setSpacing(4)
+        copy_labels.addWidget(self.copy_text)
+        copy_labels.addWidget(self.anyway)
+        row.addLayout(copy_labels, 1)
         self.copies_button = _button(
-            "Show both in Library",
+            words.AUDIO_EDGE_SHOW(),
             "audioTrimShowCopies",
-            "Show this file and the other copy side by side in Library.",
+            words.AUDIO_EDGE_SHOW_HINT(),
         )
         self.copies_button.clicked.connect(self.copies_requested)
         self.duplicates_button = _button(
-            "Open Duplicates",
+            words.AUDIO_EDGE_DUPLICATES(),
             "audioTrimOpenDuplicates",
-            "Compare copies and keep the best one with the duplicate tools.",
+            words.AUDIO_EDGE_DUPLICATES_HINT(),
         )
         self.duplicates_button.clicked.connect(self.duplicates_requested)
         row.addWidget(self.copies_button)
@@ -371,10 +393,10 @@ class TrimDetail(QScrollArea):
         self.file.setText(str(item["path"]))
         for key, badge in self._badges.items():
             badge.setVisible(key == item["confidence"])
-            badge.setText(str(item["confidence_label"]))
-            badge.setAccessibleName(str(item["confidence_label"]))
-            badge.setAccessibleDescription(CONFIDENCE_MEANING[key])
-            badge.setToolTip(CONFIDENCE_MEANING[key])
+            badge.setText(confidence_name(item))
+            badge.setAccessibleName(confidence_name(item))
+            badge.setAccessibleDescription(CONFIDENCE_MEANING[key]())
+            badge.setToolTip(CONFIDENCE_MEANING[key]())
         copy = item.get("other_copy")
         self.copy_offer.setVisible(bool(copy))
         if copy:
@@ -391,7 +413,7 @@ class TrimDetail(QScrollArea):
             # The end nothing happens to would only take the other one's room.
             edge.setVisible(cuts[side] is not None or not cut_somewhere)
             edge.show_edge(item, cuts[side], adjusted=moved[side])
-            edge.waveform.show_message("Reading the sound…")
+            edge.waveform.show_message(words.AUDIO_EDGE_READING())
         # The first one stands beside the other copy's name then.
         reasons = item["reasons"][1:] if only_compared(item) else item["reasons"]
         self.reasons.setText("\n".join(f"• {reason}" for reason in reasons))
@@ -437,7 +459,8 @@ def removed_words(item: Finding, side: Side, removed: float) -> str:
     reason = item[f"{side}_reason"]
     if reason is None or removed <= 0:
         return "—"
-    return f"{removed:.1f} s · {'silence' if reason == 'silence' else 'maybe another song'}"
+    label = words.AUDIO_EDGE_SILENCE if reason == "silence" else words.AUDIO_EDGE_POSSIBLE
+    return label(seconds=seconds_text(removed))
 
 
 def length_words(item: Finding, kept: float) -> str:
@@ -451,9 +474,12 @@ def length_words(item: Finding, kept: float) -> str:
 
 __all__ = [
     "CHOOSE_A_SONG",
+    "CONFIDENCE_NAMES",
     "CONFIDENCE_STATES",
     "TrimDetail",
+    "confidence_name",
     "length_words",
     "removed_words",
+    "seconds_text",
     "song_name",
 ]

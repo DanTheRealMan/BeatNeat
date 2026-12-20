@@ -511,6 +511,35 @@ def started_lease(engine: Engine) -> WriterLease | None:
     return _STARTED.get(engine)
 
 
+def try_preview_write(connection: Connection) -> bool:
+    """Reserve a short optional observation only for this engine's current writer.
+
+    A preview never tries to acquire the role or waits for SQLite's writer slot.
+    Check the live row *under* that slot so a handover cannot slip between the
+    check and the update. The caller owns the transaction, even on a lost role.
+    """
+    from beatneat.db.operation_run_repository import is_busy
+
+    lease = started_lease(connection.engine)
+    if lease is None or not lease.writes_admitted():
+        return False
+    if getattr(connection.connection.dbapi_connection, "in_transaction", False):
+        return False
+    patience = int(connection.exec_driver_sql("PRAGMA busy_timeout").scalar_one())
+    connection.exec_driver_sql("PRAGMA busy_timeout=0")
+    try:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+    except OperationalError as error:
+        if is_busy(error):
+            return False
+        raise
+    finally:
+        connection.exec_driver_sql(f"PRAGMA busy_timeout={patience}")
+    row = connection.execute(text(_LEASE_HOLDER_SQL)).first()
+    record = _live_lease_record(None if row is None else tuple(row), now=lease._now())
+    return record is not None and record.holder == lease.holder and lease.writes_admitted()
+
+
 def live_holder(database_path: Path, *, now: datetime | None = None) -> str | None:
     """Who holds a lease no new process may take over, read without writing (0.7.80).
 

@@ -114,9 +114,13 @@ _SETTINGS: Final = Template(
         color: $muted;
         font-size: $font_label;
     }
-    QLabel#settingsSubgroupLegend, QLabel#settingsChoiceBullets, QLabel#settingsNoteBullets {
+    QLabel#settingsSubgroupLegend, QLabel#settingsChoiceBullets {
         color: $text2;
         font-size: $font_label;
+    }
+    QLabel#settingsNoteBullets {
+        color: $text;
+        font-size: $font_body;
     }
     QFrame#settingsNoteBox {
         background: $surface;

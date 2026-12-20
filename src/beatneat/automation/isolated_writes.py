@@ -43,7 +43,7 @@ from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
-from beatneat.application.backup_policy import release_committed_backup
+from beatneat.application.backup_policy import release_after_write, requires_review_backup
 from beatneat.application.batch_reads import ordered_reads
 from beatneat.application.bulk_metadata_mutation import (
     BulkMetadataMutationError,
@@ -1041,6 +1041,7 @@ class IsolatedMetadataWriter:
             )
             round_failed.path_refused = path_refused + round_failed.path_refused
             raise round_failed
+        kept: dict[str, str] = {}  # the backups that have to stay, and why
         if settings.backup_strategy != "full_file":
             # 0.7.96 part B: a write that clears fields keeps its backup, so its
             # Undo restores them whatever backup_strategy says. 0.7.98 part A: so
@@ -1050,7 +1051,7 @@ class IsolatedMetadataWriter:
             clearing = {
                 normalize_path(manifest.source.path)
                 for plan, manifest, *_rest in members
-                if manifest.managed_values.cleared
+                if requires_review_backup(manifest)
                 or (
                     getattr(plan, "kind", None) in {"user_frames", "genre_only"}
                     and settings.frames_only_backup == "retain"
@@ -1059,7 +1060,8 @@ class IsolatedMetadataWriter:
             for receipt in receipts:
                 if normalize_path(receipt.source_path) in clearing:
                     continue
-                release_committed_backup(receipt.backup_path, backup_root)
+                if notice := release_after_write(receipt, backup_root):
+                    kept[receipt.operation_id] = notice
         by_source = {normalize_path(plan.path): (plan, skipped) for plan, *_m, skipped in members}
         written_files: list[dict[str, Any]] = []
         renames: list[dict[str, str]] = []
@@ -1073,6 +1075,8 @@ class IsolatedMetadataWriter:
                 "path_change": mutation_path_change_kind(receipt.manifest),
                 "skipped_occupied_destination": None if skipped is None else str(skipped),
             }
+            if receipt.operation_id in kept:
+                entry["backup_notice"] = kept[receipt.operation_id]
             written_files.append(entry)
             if str(receipt.source_path) != str(receipt.target_path):
                 renames.append({"from": str(receipt.source_path), "to": str(receipt.target_path)})

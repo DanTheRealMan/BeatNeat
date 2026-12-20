@@ -297,7 +297,7 @@ def test_the_client_pages_albums_until_a_short_page() -> None:
         repeating.album(str(key), "9", "Artist", f"Album {key}")
     with pytest.raises(PlexIntegrationError, match="repeated"):
         PlexClient("http://127.0.0.1:32400", transport=repeating).list_albums("1", page_size=2)
-    with pytest.raises(ValueError, match="between 1 and 2000"):
+    with pytest.raises(ValueError, match="between 1 and 1000"):
         client.list_albums_page("1", offset=0, size=5_000)
 
 

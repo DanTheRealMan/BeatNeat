@@ -2061,6 +2061,7 @@ class ReviewQueueController(WindowController):
                 self._list_facts_generation += 1
                 self._list_facts_runner.discard()
                 self._list_facts, self._pace, self._bulk_pace = _read_list_facts(session, settings)
+            self._window.review_page.set_queue_read_state("ready")
             self.show_review_queue(
                 fresh_items,
                 defer_selection_render=defer_selection_render,
@@ -2302,10 +2303,7 @@ class ReviewQueueController(WindowController):
         ):
             self._request_review_queue_read(supersede=False)
         if not self._window._review_items:
-            self._window.review_page.review_filter_count.setText("Loading proposals…")
-            self._window.review_page.review_filter_count.setAccessibleDescription(
-                "The Review queue is loading in the background."
-            )
+            self._window.review_page.set_queue_read_state("loading")
 
     def _request_review_queue_read(self, *, supersede: bool) -> None:
         """Start a background read of the queue, or one after the read running (0.7.80).
@@ -2534,6 +2532,7 @@ class ReviewQueueController(WindowController):
             current = [request for request in requests if request.selection == selection]
             before_show()
             self._write_hold = False
+            self._window.review_page.set_queue_read_state("ready")
             self.show_review_queue(
                 fresh_items,
                 defer_selection_render=any(req.defer_selection_render for req in current),
@@ -2666,9 +2665,7 @@ class ReviewQueueController(WindowController):
         # The waiting actions' follow-ups are dropped; the rows shown may still predate their
         # changes, so Review's decisions and writes stay held until a read succeeds.
         self._review_reload_requests.clear()
-        self._window.review_page.review_filter_count.setText(
-            "Proposals could not be loaded · open Review again"
-        )
+        self._window.review_page.set_queue_read_state("failed")
         self._window.review_page.review_filter_count.setToolTip(safe_status_error(message))
         self._window.job_surface_controller.save_review_keys_hint()
         note_desktop_activity()
@@ -2931,19 +2928,20 @@ class ReviewQueueController(WindowController):
     def _show_review_counts(self, visible_count: int) -> None:
         page = self._window.review_page
         active_filter = self.has_review_filters()
-        page.review_filter_count.setText(
-            "Preview · Loading the full queue…"
-            if self._showing_opening_page
-            else (
-                f"{visible_count} Applied of {len(self._window._review_items)} proposals"
-                if self._window._review_state_filter == "applied"
-                else f"{visible_count} of {len(self._window._review_items)} proposals"
-                if active_filter
-                else f"{visible_count} proposals"
+        if self._showing_opening_page and page.queue_read_state != "failed":
+            page.review_filter_count.setText("Preview · Loading the full queue…")
+        elif page.queue_read_state == "ready":
+            page.review_filter_count.setText(
+                (
+                    f"{visible_count} Applied of {len(self._window._review_items)} proposals"
+                    if self._window._review_state_filter == "applied"
+                    else f"{visible_count} of {len(self._window._review_items)} proposals"
+                    if active_filter
+                    else f"{visible_count} proposals"
+                )
+                # 0.7.80: an action's refresh is being read in the background.
+                + (" · refreshing…" if self._review_rows_predate_write else "")
             )
-            # 0.7.80: an action's refresh is being read in the background.
-            + (" · refreshing…" if self._review_rows_predate_write else "")
-        )
         page.clear_review_filter_button.setEnabled(active_filter)
         # 0.8.58: shown only while something is filtered (the search box gets the room).
         page.clear_review_filter_button.setVisible(active_filter)

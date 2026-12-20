@@ -2,7 +2,7 @@
 
 Pause holds at the next safe point (after the current track), keeps the progress
 on disk and survives an app restart; Start then offers "Continue from N of M" or "Start over";
-Cancel discards it (the tracks written stay, with their Undo); Continue never renews a
+Cancel discards it (the tracks already written stay written); Continue never renews a
 confirmation silently. Until 0.8.62 a batch the window ran itself kept the tracks a Pause left in
 memory only, and its Continue went on without asking again. These tests pause a batch after k of
 n tracks, build a second window on the same database (a restart) and check that:
@@ -243,7 +243,7 @@ def test_cancel_of_a_restored_batch_removes_its_checkpoint(
     assert controller.job.state == "stopped"
     with answer_with(cancel=True) as asked:
         controller.cancel_full_auto_processing()
-    assert asked and "Undo can still put them back" in asked[-1].detail
+    assert asked and "Check Activity for available Undo actions." in asked[-1].detail
     assert controller.job.state == "idle" and not controller.job.can_continue()
     assert controller._full_auto_left == ()
     assert _saved(path) is None

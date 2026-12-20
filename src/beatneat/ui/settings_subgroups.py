@@ -68,6 +68,7 @@ from beatneat.ui.settings_row_label import (
     set_branch_depth,
 )
 from beatneat.ui.settings_row_traits import Gate
+from beatneat.ui.widget_paint import widget_painter
 
 # A panel's padding inside its edge (left includes the 3 px tinted edge), the gap between two
 # panels and between a panel's last row and its bottom edge, at Medium text; they follow the
@@ -447,9 +448,8 @@ class SubgroupHeading(QWidget):
             return
         colour = tint_colour(self.subgroup.tint, theme_tokens_for(self))
         icon = category_icon(self.subgroup.icon_name, colour.name())  # cached per colour
-        painter = QPainter(self)
-        painter.drawPixmap(x, y, icon.pixmap(width, height))
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.drawPixmap(x, y, icon.pixmap(width, height))
 
     def hasHeightForWidth(self) -> bool:
         return True
@@ -500,24 +500,51 @@ def split_note(text: str) -> list[str]:
 
 
 def bullet_markup(
-    lines: Iterable[tuple[str, str]], *, current: int = -1, widget: QWidget | None = None
+    lines: Iterable[tuple[str, str]],
+    *,
+    current: int = -1,
+    widget: QWidget | None = None,
+    ink: str = "text2",
 ) -> str:
     """Bullet lines with a hanging indent: each ``(bold, text)`` pair (``bold`` may be empty);
-    the ``current`` line's bullet is in the accent and its words in the text colour."""
+    the ``current`` line's bullet is in the accent and its words in the text colour. ``ink``:
+    the colour token of the other lines."""
 
     tokens = theme_tokens_for(widget)
     rows = []
     for index, (bold, text) in enumerate(lines):
         mark = tokens["accent"] if index == current else tokens["line_strong"]
-        ink = tokens["text"] if index == current else tokens["text2"]
+        colour = tokens["text"] if index == current else tokens[ink]
         words = html.escape(text, quote=False)
         if bold:
             words = f"<b>{html.escape(bold, quote=False)}</b>: {words}"
         rows.append(
             f'<tr><td style="color:{mark}; padding-right:6px;">•</td>'
-            f'<td style="color:{ink}; padding-bottom:2px;">{words}</td></tr>'
+            f'<td style="color:{colour}; padding-bottom:2px;">{words}</td></tr>'
         )
     return f'<table cellspacing="0" cellpadding="0">{"".join(rows)}</table>'
+
+
+class _NoteBullets(BulletLabel):
+    """A note's sentences, in the normal text colour of the theme it shows now.
+
+    0.9.2: it follows its own style changes. Following the box's, it read its theme before it had
+    one, and a note could keep the light theme's grey on Midnight."""
+
+    def __init__(self, note: QLabel) -> None:
+        super().__init__("settingsNoteBullets")
+        self._note = note
+        self.setAccessibleName(note.text())
+        self._render()
+
+    def _render(self) -> None:
+        lines = (("", line) for line in split_note(self._note.text()))
+        self.setText(bullet_markup(lines, widget=self, ink="text"))
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.StyleChange, QEvent.Type.PaletteChange):
+            self._render()
 
 
 class NoteBox(QFrame):
@@ -531,27 +558,13 @@ class NoteBox(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 8, 12, 8)
         layout.setSpacing(0)
-        self.bullets = BulletLabel("settingsNoteBullets")
-        self.bullets.setAccessibleName(note.text())
+        self.bullets = _NoteBullets(note)
         layout.addWidget(self.bullets)
         layout.addWidget(note)
         note.hide()
         policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
-        self._render()
-
-    def _render(self) -> None:
-        self.bullets.setText(
-            bullet_markup(
-                (("", line) for line in split_note(self.note.text())), widget=self.bullets
-            )
-        )
-
-    def changeEvent(self, event: QEvent) -> None:
-        super().changeEvent(event)
-        if event.type() in (QEvent.Type.StyleChange, QEvent.Type.PaletteChange):
-            self._render()
 
 
 # -- a choice list's bullets ----------------------------------------------------------------------
@@ -792,41 +805,40 @@ class PanelForm(QWidget):
         if not panels and self._flash is None:
             return
         tokens = theme_tokens_for(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        left = self._form.contentsMargins().left()
-        right = self._form.contentsMargins().right()
-        radius = PANEL_RADIUS
-        line = QColor(tokens["line"])
-        for panel in panels:
-            box = QRectF(panel.rect).adjusted(0.5, 0.5, -0.5, -0.5)
-            path = QPainterPath()
-            path.addRoundedRect(box, radius, radius)
-            painter.fillPath(path, QColor(tokens["raised"]))
-            painter.save()
-            painter.setClipPath(path)
-            painter.fillRect(
-                QRectF(box.left(), box.top(), PANEL_EDGE, box.height()),
-                tint_colour(panel.tint, tokens),
-            )
-            painter.restore()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            left = self._form.contentsMargins().left()
+            right = self._form.contentsMargins().right()
+            radius = PANEL_RADIUS
+            line = QColor(tokens["line"])
+            for panel in panels:
+                box = QRectF(panel.rect).adjusted(0.5, 0.5, -0.5, -0.5)
+                path = QPainterPath()
+                path.addRoundedRect(box, radius, radius)
+                painter.fillPath(path, QColor(tokens["raised"]))
+                painter.save()
+                painter.setClipPath(path)
+                painter.fillRect(
+                    QRectF(box.left(), box.top(), PANEL_EDGE, box.height()),
+                    tint_colour(panel.tint, tokens),
+                )
+                painter.restore()
+                painter.setPen(QPen(line, 1.0))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(path)
+            if self._flash is not None:
+                flash = QRectF(self._flash).adjusted(PANEL_EDGE + 2, -4, -2, 4)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(tokens["accent_bg"]))
+                painter.drawRoundedRect(flash, 6, 6)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
             painter.setPen(QPen(line, 1.0))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawPath(path)
-        if self._flash is not None:
-            flash = QRectF(self._flash).adjusted(PANEL_EDGE + 2, -4, -2, 4)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(tokens["accent_bg"]))
-            painter.drawRoundedRect(flash, 6, 6)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        painter.setPen(QPen(line, 1.0))
-        for panel in panels:
-            for y in panel.separators:
-                painter.drawLine(left, y, self.width() - right, y)
-        strong = QColor(tokens["line_strong"])
-        for panel in panels:
-            paint_branches(painter, panel.branches, left, strong)
-        painter.end()
+            for panel in panels:
+                for y in panel.separators:
+                    painter.drawLine(left, y, self.width() - right, y)
+            strong = QColor(tokens["line_strong"])
+            for panel in panels:
+                paint_branches(painter, panel.branches, left, strong)
 
     # -- the brief tint of an opened row ------------------------------------------------------
 
@@ -1174,49 +1186,50 @@ class StatusTile(QAbstractButton):
         del event
         tokens = theme_tokens_for(self)
         _height, tile, pad = self._metrics()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        focused = self.hasFocus()
-        painter.setPen(
-            QPen(QColor(tokens["focus" if focused else "line"]), 2.0 if focused else 1.0)
-        )
-        painter.setBrush(QColor(tokens["raised2" if self.underMouse() else "surface"]))
-        painter.drawRoundedRect(box, 10, 10)
-        tile_box = QRectF(pad, (self.height() - tile) / 2, tile, tile)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(soft_fill(self._tint, tokens, 0.16))
-        painter.drawRoundedRect(tile_box, 8, 8)
-        icon = max(14, round(tile * 0.55))
-        pixmap = category_icon(self._icon, tint_colour(self._tint, tokens).name()).pixmap(
-            icon, icon
-        )
-        painter.drawPixmap(
-            round(tile_box.center().x() - icon / 2), round(tile_box.center().y() - icon / 2), pixmap
-        )
-        text_left = pad + tile + 10
-        room = max(1, self.width() - text_left - pad)
-        metrics = self.fontMetrics()
-        small = self.font()
-        small.setPointSizeF(max(7.0, small.pointSizeF() * 0.85))
-        painter.setFont(small)
-        painter.setPen(QColor(tokens["muted"]))
-        top = (self.height() - 2 * metrics.height()) // 2
-        painter.drawText(
-            QRect(text_left, top, room, metrics.height()),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            painter.fontMetrics().elidedText(self.name, Qt.TextElideMode.ElideRight, room),
-        )
-        bold = self.font()
-        bold.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(bold)
-        painter.setPen(QColor(tokens["text"]))
-        painter.drawText(
-            QRect(text_left, top + metrics.height(), room, metrics.height() + 2),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            painter.fontMetrics().elidedText(self.value, Qt.TextElideMode.ElideRight, room),
-        )
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            box = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            focused = self.hasFocus()
+            painter.setPen(
+                QPen(QColor(tokens["focus" if focused else "line"]), 2.0 if focused else 1.0)
+            )
+            painter.setBrush(QColor(tokens["raised2" if self.underMouse() else "surface"]))
+            painter.drawRoundedRect(box, 10, 10)
+            tile_box = QRectF(pad, (self.height() - tile) / 2, tile, tile)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(soft_fill(self._tint, tokens, 0.16))
+            painter.drawRoundedRect(tile_box, 8, 8)
+            icon = max(14, round(tile * 0.55))
+            pixmap = category_icon(self._icon, tint_colour(self._tint, tokens).name()).pixmap(
+                icon, icon
+            )
+            painter.drawPixmap(
+                round(tile_box.center().x() - icon / 2),
+                round(tile_box.center().y() - icon / 2),
+                pixmap,
+            )
+            text_left = pad + tile + 10
+            room = max(1, self.width() - text_left - pad)
+            metrics = self.fontMetrics()
+            small = self.font()
+            small.setPointSizeF(max(7.0, small.pointSizeF() * 0.85))
+            painter.setFont(small)
+            painter.setPen(QColor(tokens["muted"]))
+            top = (self.height() - 2 * metrics.height()) // 2
+            painter.drawText(
+                QRect(text_left, top, room, metrics.height()),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                painter.fontMetrics().elidedText(self.name, Qt.TextElideMode.ElideRight, room),
+            )
+            bold = self.font()
+            bold.setWeight(QFont.Weight.DemiBold)
+            painter.setFont(bold)
+            painter.setPen(QColor(tokens["text"]))
+            painter.drawText(
+                QRect(text_left, top + metrics.height(), room, metrics.height() + 2),
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                painter.fontMetrics().elidedText(self.value, Qt.TextElideMode.ElideRight, room),
+            )
 
     def enterEvent(self, event: QEnterEvent) -> None:
         super().enterEvent(event)

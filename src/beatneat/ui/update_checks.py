@@ -118,8 +118,9 @@ def schedule_text(schedule: str) -> str:
         "weekly": "weekly (at start when due) and when you check",
     }.get(schedule, "when you check")
     return (
-        f"Updates are checked {when}; only GitHub's API is contacted, no library data is sent, "
-        "and nothing is ever downloaded or installed automatically."
+        f"Updates are checked {when}. BeatNeat checks only GitHub's API for new versions. "
+        "SQLite has a separate check and can update automatically in a source installation. "
+        "Neither check sends library data."
     )
 
 
@@ -158,10 +159,10 @@ class UpdateCheckSettingsGroup:
         for label, value in SCHEDULE_CHOICES:
             self.schedule.addItem(label, value)
         self.schedule.setToolTip(
-            "When BeatNeat checks GitHub for a newer release on its own: only when you "
-            "check, at each start, daily or weekly (default: daily, at start when due). It "
-            "contacts only GitHub's API (with the GitHub token below, when one is stored), sends "
-            "no library data, never installs anything and does not depend on Network privacy."
+            "Choose when to check for BeatNeat and SQLite updates. The BeatNeat check contacts "
+            "only GitHub's API and announces new versions. Use SQLite updates to choose whether "
+            "a source installation can download a new SQLite package. Neither check sends "
+            "library data or depends on Network privacy."
         )
         set_search_terms(
             self.schedule, "update check", "updates", "new version", "scheduled", "github"

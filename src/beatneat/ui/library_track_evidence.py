@@ -22,6 +22,8 @@ from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.domain.identification import ReviewQueueItem
 from beatneat.domain.library import LibraryPlexSource
 from beatneat.domain.pipeline import ReviewState
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as words
 
 type DetailField = tuple[str, str, str]
 
@@ -49,11 +51,17 @@ def _proposed_fields(queue: ReviewQueueItem | None) -> tuple[DetailField, ...]:
     if queue is None:
         return ()
     result: list[DetailField] = []
-    for field in ("title", "artist", "album", "date", "genre"):
+    for field, label in (
+        ("title", words.LIBRARY_PROPOSED_TITLE),
+        ("artist", words.LIBRARY_PROPOSED_ARTIST),
+        ("album", words.LIBRARY_PROPOSED_ALBUM),
+        ("date", words.LIBRARY_PROPOSED_DATE),
+        ("genre", words.LIBRARY_PROPOSED_GENRE),
+    ):
         proposed = getattr(queue, f"proposed_{field}")
         current = getattr(queue, f"current_{field}")
         if proposed is not None and proposed != current:
-            result.append((f"Proposed {field}", f"{current or '—'} → {proposed}", ""))
+            result.append((label(), f"{current or '—'} → {proposed}", ""))
     return tuple(result)
 
 
@@ -84,73 +92,95 @@ def read_track_evidence(factory: SessionFactory, request: TrackEvidenceRequest) 
                 source.configuration, library_key_of(identity[1])
             )
         except PlexPlaysUnreadable:
-            facts = _UNREADABLE_FIELDS
+            facts = _unreadable_fields()
         else:
             facts = _plex_fields(found, now)
     return TrackEvidence(_proposed_fields(proposal), facts, last_change)
 
 
 # 0.8.64 (review T1011f): the plays cache can't be read just now (not a first read).
-_UNREADABLE_FIELDS: tuple[DetailField, ...] = (
-    (
-        "Plex",
-        "Plex's plays couldn't be read just now",
-        "The Plex plays cache on this computer can't be read just now. BeatNeat tries "
-        "again at its next read of Plex.",
-    ),
-)
+def _unreadable_fields() -> tuple[DetailField, ...]:
+    return (
+        (
+            "Plex",
+            words.LIBRARY_PLAYS_UNREADABLE(),
+            words.LIBRARY_PLAYS_UNREADABLE_TIP(),
+        ),
+    )
+
+
+def _read_age(seconds: int | None) -> str:
+    """Use the age_text thresholds for the track's last saved Plex read."""
+    if not viewing_draft():
+        return age_text(seconds)
+    if seconds is None:
+        return words.LIBRARY_PLAYS_NEVER()
+    if seconds < 90:
+        return words.LIBRARY_PLAYS_NOW()
+    if seconds < 3600:
+        return words.HOME_MINUTES_AGO(count=round(seconds / 60))
+    if seconds < 48 * 3600:
+        return words.HOME_HOURS_AGO(count=round(seconds / 3600))
+    return words.HOME_DAYS_AGO(n=round(seconds / 86400))
 
 
 def _plex_fields(found: PlexTrackFacts | None, now: datetime) -> tuple[DetailField, ...]:
     """The Plex lines of a track's details (see the module)."""
 
     if found is None:
-        return (("Plex", "Not read from Plex yet", "BeatNeat reads your Plex library daily."),)
+        return (("Plex", words.LIBRARY_PLAYS_UNREAD(), words.LIBRARY_PLAYS_UNREAD_TIP()),)
     stamp = found.read.read_at
-    age = age_text(None if stamp is None else max(0, int((now - stamp).total_seconds())))
+    age = _read_age(None if stamp is None else max(0, int((now - stamp).total_seconds())))
     fields: list[DetailField] = []
     if found.matched:
         fields.append(
-            ("Plex match", "In Plex", f"Plex listed this file when it was last read ({age}).")
+            (
+                words.LIBRARY_PLEX_MATCH(),
+                words.LIBRARY_PLAYS_IN(),
+                words.LIBRARY_PLAYS_LISTED(age=age),
+            )
         )
         rating = found.user_rating
         fields.append(
             (
-                "Plex rating",
-                f"{rating:g}/10" if rating is not None else "Unrated",
-                "Your rating in Plex.",
+                words.LIBRARY_PLAYS_RATING(),
+                f"{display_number(rating)}/10"
+                if rating is not None and viewing_draft()
+                else f"{rating:g}/10"
+                if rating is not None
+                else words.LIBRARY_PLAYS_UNRATED(),
+                words.LIBRARY_PLAYS_YOUR_RATING(),
             )
         )
     else:
         fields.append(
             (
-                "Plex match",
-                "Not in Plex",
-                f"Plex did not list this file when it was last read ({age}).",
+                words.LIBRARY_PLEX_MATCH(),
+                words.LIBRARY_PLAYS_NOT_IN(),
+                words.LIBRARY_PLAYS_UNLISTED(age=age),
             )
         )
     own, others = track_play_counts(found)
     if found.matched or own or others:
-        fields.append(("Plex plays", f"{own + others:,}", _plays_tooltip(found, own, others)))
+        fields.append(
+            (
+                words.LIBRARY_PLAYS_TOTAL(),
+                display_number(own + others),
+                _plays_tooltip(found, own, others),
+            )
+        )
     return tuple(fields)
 
 
 def _plays_tooltip(found: PlexTrackFacts, own: int, others: int) -> str:
     if not found.read.history_read:
-        return f"Your plays in Plex. {found.read.history_note}".strip()
+        return words.LIBRARY_PLAYS_MINE(note=found.read.history_note).strip()
     if found.read.token is None:
         # 0.8.64: whose plays the play counts are is unknown (the larger counts, never twice).
         history = sum(found.history.values())
-        return (
-            f"Everyone in your Plex Home: the play count of the account BeatNeat signs in "
-            f"with {found.view_count:,}, the play history {history:,}. BeatNeat couldn't tell "
-            "which account that is, so the larger counts."
-        )
+        return words.LIBRARY_PLAYS_UNKNOWN(account=found.view_count, history=history)
     if others:
-        return (
-            f"Everyone in your Plex Home: yours {own:,}, others {others:,}. Plays from before "
-            "Plex started keeping history count only for yours."
-        )
+        return words.LIBRARY_PLAYS_OTHERS(own=own, others=others)
     if own:
-        return "Only you have played it in your Plex Home."
-    return "Nobody in your Plex Home has played it."
+        return words.LIBRARY_PLAYS_ALONE()
+    return words.LIBRARY_PLAYS_NOBODY()

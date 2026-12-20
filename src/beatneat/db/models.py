@@ -1367,6 +1367,26 @@ class ReviewedSidecarSettlementEventModel(_ReviewedSidecarEventColumns, Base):
     parent_sequence: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
+class FolderRestEventModel(Base):
+    """Append-only record of the files that moved along with a whole album, and their Undo."""
+
+    __tablename__ = "folder_rest_events"
+    __table_args__ = (
+        UniqueConstraint("operation_id", "event_index", name="uq_folder_rest_event"),
+        Index("ix_folder_rest_parent", "parent_operation_id", "sequence"),
+        {"sqlite_autoincrement": True},
+    )
+
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    operation_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    event_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    parent_operation_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    phase: Mapped[str] = mapped_column(String(16), nullable=False)
+    plan_document: Mapped[str] = mapped_column(Text, nullable=False)
+    details_document: Mapped[str] = mapped_column(Text, nullable=False)
+    occurred_at: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
 class AlbumCoverFileEventModel(_ReviewedSidecarEventColumns, Base):
     """Append-only album cover file preview, publication, recovery and Undo evidence."""
 

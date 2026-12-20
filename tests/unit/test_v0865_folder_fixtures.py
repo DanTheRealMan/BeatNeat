@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from scripts.ci_test_plan import plan
+from scripts import ci_test_plan
 from tests.conftest import keep_folders_together
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -32,7 +32,8 @@ def test_a_folders_files_are_kept_together_in_the_order_they_were_named() -> Non
 
 
 def test_the_test_lanes_keep_their_order() -> None:
-    for lane, paths in plan(_ROOT).items():
+    lanes = ci_test_plan.plan(_ROOT)
+    for lane, paths in {**lanes, **ci_test_plan.files_by_shard(lanes)}.items():
         assert keep_folders_together(paths, _ROOT) == paths, lane
 
 

@@ -3,12 +3,14 @@
 from typing import Final
 
 from beatneat.domain.analytics import AnalyticsFilters, DateBasis
+from beatneat.messages import Message
+from beatneat.ui import review_messages as words
 
-YEAR_NAMES: Final[dict[DateBasis, str]] = {
-    "original": "original release",
-    "release": "release year",
-    "added": "date added",
-    "played": "played in",
+YEAR_NAMES: Final[dict[DateBasis, Message]] = {
+    "original": words.LIBRARY_ORIGINAL_YEAR,
+    "release": words.LIBRARY_RELEASED_YEAR,
+    "added": words.LIBRARY_ADDED_YEAR,
+    "played": words.LIBRARY_PLAYED_YEAR,
 }
 
 
@@ -19,11 +21,11 @@ def year_range_text(filters: AnalyticsFilters) -> str:
     if first is None and last is None:
         return ""
     if first is None:
-        years = f"Through {last}"
+        years = words.LIBRARY_THROUGH_YEAR(year=str(last))
     elif last is None:
-        years = f"From {first}"
+        years = words.LIBRARY_FROM_YEAR(year=str(first))
     elif first == last:
         years = str(first)
     else:
         years = f"{first}\u2013{last}"
-    return f"{years}, {YEAR_NAMES[filters.year_by]}"
+    return f"{years}, {YEAR_NAMES[filters.year_by]()}"

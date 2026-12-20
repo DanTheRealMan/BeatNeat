@@ -338,6 +338,34 @@ def test_one_background_read_quiet_mode_and_no_repeated_notices(qtbot):
     assert not presenter.timer.isActive()
 
 
+def test_a_start_that_waits_for_the_person_says_why_even_when_quiet(qtbot):
+    """After an update the window asks about a backup first. The server stays off until then."""
+
+    from beatneat.application.service_control import StartWaitsError, View
+    from beatneat.installer.native_backup import OPEN_DESKTOP
+    from beatneat.ui.tray import Presenter
+
+    class Waiting(FakeControl):
+        def refresh(self):
+            return View("stopped")
+
+        def perform(self, command, previous):
+            self.commands.append(command)
+            raise StartWaitsError(OPEN_DESKTOP)
+
+    control, fake = Waiting(), FakeTray()
+    presenter = Presenter(control, tray=fake, open_program=lambda _: None, quit_app=lambda: None)
+    presenter.menu.quiet.setChecked(True)
+    try:
+        presenter.start(start_server=True)
+        qtbot.waitUntil(lambda: bool(control.commands) and not presenter.pending)
+        assert control.commands == ["start"] and presenter.view.state == "stopped"
+        assert [note[1] for note in fake.notes] == [OPEN_DESKTOP]
+        assert len(OPEN_DESKTOP) < 256  # Windows cuts a longer notification.
+    finally:
+        presenter.close()
+
+
 @pytest.mark.parametrize("command", ["stop", "restart"])
 def test_channel_closing_before_expected_exit_needs_no_warning_or_recovery(qtbot, command):
     from unittest.mock import Mock

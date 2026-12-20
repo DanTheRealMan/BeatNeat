@@ -56,9 +56,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.genres_choices import DisabledClicks
 from beatneat.ui.genres_time_models import EN_DASH, YearCounts, counted_text
 from beatneat.ui.genres_time_style import faded, tokens_of
+from beatneat.ui.widget_paint import widget_painter
 
 # The handles' hit width (the drawn grip is narrower) and the strip's least height.
 HANDLE_WIDTH: Final = 16
@@ -66,12 +69,13 @@ GRIP_WIDTH: Final = 6
 STRIP_MIN_HEIGHT: Final = 28
 # A typed year or a keyboard step applies after this pause (several steps make one read).
 APPLY_PAUSE_MS: Final = 250
-BASIS_WORDS: Final = {
-    "original": "original release year",
-    "release": "release year",
-    "added": "year added",
-    "played": "year played",
+_BASIS_NAMES: Final = {
+    "original": msg.GTIME_ORIGINAL_YEAR,
+    "release": msg.GTIME_RELEASE_YEAR,
+    "added": msg.GTIME_ADDED_YEAR,
+    "played": msg.GTIME_PLAYED_YEAR,
 }
+BASIS_WORDS: Final = {key: label.text for key, label in _BASIS_NAMES.items()}
 
 # The strip's full height: never more than this many times its 95th percentile year (a taller
 # year is drawn cut), so one towering year cannot flatten the rest.
@@ -106,7 +110,7 @@ class YearHandle(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.SizeHorCursor)
         self.setAccessibleName(
-            "Start of the year range" if end == "start" else "End of the year range"
+            msg.GTIME_START_HANDLE() if end == "start" else msg.GTIME_END_HANDLE()
         )
         self.year = 0
         self.low = 0
@@ -116,8 +120,10 @@ class YearHandle(QWidget):
         self.year, self.low, self.high = year, low, high
         self.setAccessibleDescription(f"{year}")
         self.setToolTip(
-            f"{'Start' if self.end == 'start' else 'End'} year: {year}. Drag, or use the arrow "
-            "keys (Page Up and Page Down move ten years)."
+            msg.GTIME_GRIP(
+                label=msg.GTIME_START() if self.end == "start" else msg.GTIME_END(),
+                year=str(year),
+            )
         )
         self.update()
 
@@ -159,19 +165,18 @@ class YearHandle(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         tokens = tokens_of(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        middle = self.width() / 2
-        grip = QRectF(middle - GRIP_WIDTH / 2, 3, GRIP_WIDTH, self.height() - 6)
-        enabled = self.isEnabled()
-        painter.setPen(QPen(QColor(tokens["surface"]), 1))
-        painter.setBrush(QColor(tokens["text"] if enabled else tokens["muted"]))
-        painter.drawRoundedRect(grip, 3, 3)
-        if self.hasFocus():
-            painter.setPen(QPen(QColor(tokens["focus"]), 2))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 4, 4)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            middle = self.width() / 2
+            grip = QRectF(middle - GRIP_WIDTH / 2, 3, GRIP_WIDTH, self.height() - 6)
+            enabled = self.isEnabled()
+            painter.setPen(QPen(QColor(tokens["surface"]), 1))
+            painter.setBrush(QColor(tokens["text"] if enabled else tokens["muted"]))
+            painter.drawRoundedRect(grip, 3, 3)
+            if self.hasFocus():
+                painter.setPen(QPen(QColor(tokens["focus"]), 2))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 4, 4)
 
 
 class YearStrip(QWidget):
@@ -186,7 +191,7 @@ class YearStrip(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("genresYearStrip")
-        self.setAccessibleName("Tracks per year")
+        self.setAccessibleName(msg.GTIME_PER_YEAR())
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._counts: tuple[tuple[int, int], ...] = ()
@@ -220,10 +225,14 @@ class YearStrip(QWidget):
         self.setFixedHeight(self._height())
         most = max((tracks for _year, tracks in self._counts), default=0)
         self.setAccessibleDescription(
-            f"{counted_text(sum(t for _y, t in self._counts), 'tracks')} from {low} to {high}; "
-            f"the most in one year: {most:,}."
+            msg.GTIME_STRIP_SUMMARY(
+                tracks=counted_text(sum(t for _y, t in self._counts), "tracks"),
+                first=str(low),
+                last=str(high),
+                count=most,
+            )
             if self._counts
-            else "No years to show."
+            else msg.GTIME_NO_YEARS()
         )
         self._place()
         self.update()
@@ -255,6 +264,8 @@ class YearStrip(QWidget):
                     f"{year}: {counted_text(self._by_year.get(year, 0), 'tracks')}",
                     self,
                 )
+            elif viewing_draft():
+                QToolTip.showText(event.globalPos(), msg.GTIME_LOADING_YEARS(), self)
             else:
                 QToolTip.hideText()
             return True
@@ -365,45 +376,51 @@ class YearStrip(QWidget):
     # -- paint -----------------------------------------------------------------------------------
     def paintEvent(self, event: QPaintEvent) -> None:
         tokens = tokens_of(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        track = self._track()
-        painter.setPen(QPen(QColor(tokens["line"]), 1))
-        painter.setBrush(QColor(tokens["sunk"]))
-        painter.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
-        enabled = self.isEnabled()
-        if not self._counts:
-            painter.setPen(QColor(tokens["muted"]))
-            painter.drawText(
-                track, int(Qt.AlignmentFlag.AlignCenter), "Reading the years" + chr(0x2026)
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            track = self._track()
+            painter.setPen(QPen(QColor(tokens["line"]), 1))
+            painter.setBrush(QColor(tokens["sunk"]))
+            painter.drawRoundedRect(track.adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
+            enabled = self.isEnabled()
+            if not self._counts:
+                painter.setPen(QColor(tokens["muted"]))
+                text = msg.GTIME_LOADING_YEARS()
+                if viewing_draft():
+                    text = painter.fontMetrics().elidedText(
+                        text,
+                        Qt.TextElideMode.ElideRight,
+                        max(0, int(track.width()) - 6),
+                    )
+                painter.drawText(track, int(Qt.AlignmentFlag.AlignCenter), text)
+                return
+            inner = track.adjusted(1, 3, -1, -3)
+            inside = QColor(tokens["accent"] if enabled else tokens["muted"])
+            outside = faded(QColor(tokens["text2"]), 0.45)
+            cut = QColor(tokens["sunk"])
+            column = track.width() / self._years()
+            for year, tracks in self._counts:
+                height = self.bar_height(tracks)
+                left = self.x_of(year)
+                bar = QRectF(
+                    left + column * 0.12,
+                    inner.bottom() - height,
+                    max(1.0, column * 0.76),
+                    height,
+                )
+                painter.fillRect(bar, inside if self._first <= year <= self._last else outside)
+                if tracks > self._reference:
+                    # Taller than drawn: a cut across the bar near its top.
+                    painter.fillRect(QRectF(bar.left(), inner.top() + 3, bar.width(), 2), cut)
+            window = QRectF(
+                self.x_of(self._first),
+                track.top() + 1,
+                self.x_of(self._last + 1) - self.x_of(self._first),
+                track.height() - 2,
             )
-            painter.end()
-            return
-        inner = track.adjusted(1, 3, -1, -3)
-        inside = QColor(tokens["accent"] if enabled else tokens["muted"])
-        outside = faded(QColor(tokens["text2"]), 0.45)
-        cut = QColor(tokens["sunk"])
-        column = track.width() / self._years()
-        for year, tracks in self._counts:
-            height = self.bar_height(tracks)
-            left = self.x_of(year)
-            bar = QRectF(
-                left + column * 0.12, inner.bottom() - height, max(1.0, column * 0.76), height
-            )
-            painter.fillRect(bar, inside if self._first <= year <= self._last else outside)
-            if tracks > self._reference:
-                # Taller than drawn: a cut across the bar near its top.
-                painter.fillRect(QRectF(bar.left(), inner.top() + 3, bar.width(), 2), cut)
-        window = QRectF(
-            self.x_of(self._first),
-            track.top() + 1,
-            self.x_of(self._last + 1) - self.x_of(self._first),
-            track.height() - 2,
-        )
-        painter.setPen(QPen(QColor(tokens["text"] if enabled else tokens["muted"]), 1.5))
-        painter.setBrush(faded(QColor(tokens["accent"]), 0.10 if enabled else 0.0))
-        painter.drawRoundedRect(window, 3, 3)
-        painter.end()
+            painter.setPen(QPen(QColor(tokens["text"] if enabled else tokens["muted"]), 1.5))
+            painter.setBrush(faded(QColor(tokens["accent"]), 0.10 if enabled else 0.0))
+            painter.drawRoundedRect(window, 3, 3)
 
 
 class YearRangeBar(QWidget):
@@ -417,30 +434,30 @@ class YearRangeBar(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("genresYearRange")
-        self.setAccessibleName("Year range")
+        self.setAccessibleName(msg.GTIME_RANGE())
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(2)
         row = QHBoxLayout()
         row.setSpacing(8)
-        self.caption = QLabel("Years")
+        self.caption = QLabel(msg.GTIME_YEARS())
         self.caption.setObjectName("genresTimeControlLabel")
         row.addWidget(self.caption)
-        self.start_box = self._box("Start year", "The first year of the range.")
+        self.start_box = self._box("genresYearStart", msg.GTIME_START(), msg.GTIME_START_TIP())
         self.caption.setBuddy(self.start_box)
         row.addWidget(self.start_box)
         self.dash = QLabel(EN_DASH)
         self.dash.setObjectName("genresTimeControlLabel")
-        self.dash.setAccessibleName("to")
+        self.dash.setAccessibleName(msg.GTIME_TO())
         row.addWidget(self.dash)
-        self.end_box = self._box("End year", "The last year of the range.")
+        self.end_box = self._box("genresYearEnd", msg.GTIME_END(), msg.GTIME_END_TIP())
         row.addWidget(self.end_box)
         self.strip = YearStrip()
         row.addWidget(self.strip, 1)
-        self.all_button = QPushButton("All years")
+        self.all_button = QPushButton(msg.GTIME_ALL_YEARS())
         self.all_button.setObjectName("genresYearAll")
         self.all_button.setProperty("kind", "quiet")
-        self.all_button.setToolTip("Show every year again.")
+        self.all_button.setToolTip(msg.GTIME_ALL_TIP())
         self.all_button.clicked.connect(lambda: self.range_edited.emit(None))
         row.addWidget(self.all_button)
         outer.addLayout(row)
@@ -471,11 +488,11 @@ class YearRangeBar(QWidget):
         self._clicks.watch(self)
         self._show_state()
 
-    def _box(self, name: str, tip: str) -> QSpinBox:
+    def _box(self, widget_id: str, name: str, tip: str) -> QSpinBox:
         box = QSpinBox()
-        box.setObjectName("genresYearStart" if name.startswith("Start") else "genresYearEnd")
+        box.setObjectName(widget_id)
         box.setAccessibleName(name)
-        box.setToolTip(tip + " Type a year and press Enter.")
+        box.setToolTip(msg.GTIME_TYPE_YEAR(tip=tip))
         box.setKeyboardTracking(False)  # a year applies once it is whole (Enter or leaving)
         box.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.UpDownArrows)
         box.setRange(1800, 2100)
@@ -517,7 +534,12 @@ class YearRangeBar(QWidget):
         self._show_state()
 
     def set_applies(
-        self, applies: bool, reason: str = "", *, hidden: bool = False, quiet: bool = False
+        self,
+        applies: bool,
+        reason: str = "",
+        *,
+        hidden: bool = False,
+        quiet: bool = False,
     ) -> None:
         """Whether the shown view follows the range, else why not. 0.8.64 (review T1016h):
         ``hidden``: the range itself is hidden while it can't apply (Played in while the plays
@@ -554,7 +576,13 @@ class YearRangeBar(QWidget):
         for part in parts:
             part.setEnabled(applies)
         self.all_button.setEnabled(applies and self._range is not None)
-        for part in (self.start_box, self.end_box, self.strip, self.dash, self.all_button):
+        for part in (
+            self.start_box,
+            self.end_box,
+            self.strip,
+            self.dash,
+            self.all_button,
+        ):
             part.setVisible(not self._hidden)
         tip = self._reason or ""
         for holder in (self, self.caption, self.strip):
@@ -592,15 +620,15 @@ class YearRangeBar(QWidget):
             if self._range is not None:
                 first, last = self._range
                 inside = counts.tracks_in(first, last)
-                years = f"{first} to {last}" if first != last else f"{first}"
+                years = (
+                    msg.GTIME_SPAN(first=str(first), last=str(last))
+                    if first != last
+                    else str(first)
+                )
                 parts.append(f"{years}: {counted_text(inside, 'tracks')}.")
                 if counts.unknown:
-                    words = BASIS_WORDS.get(counts.basis, "year")
-                    verb = "has" if counts.unknown == 1 else "have"
-                    parts.append(
-                        f"{counted_text(counts.unknown, 'tracks')} {verb} no {words}, so the "
-                        "range leaves them out."
-                    )
+                    basis = _BASIS_NAMES.get(counts.basis, msg.GTIME_FALLBACK_YEAR)
+                    parts.append(msg.GTIME_MISSING(n=counts.unknown, basis=basis()))
         self.note.setText(" ".join(parts))
         self.note.setVisible(bool(parts) and not self._quiet)
 

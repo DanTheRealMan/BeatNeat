@@ -24,15 +24,15 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.activity_feed import ActivityEntry
 from beatneat.application.sidecar_settlements import settlement_choices
+from beatneat.messages import display_date, display_time, viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.kodi_album_cover_tool import _picture
 from beatneat.ui.write_confirmation import _picture_label
-
-_INVALID = "The comparison does not match this change. Check the file in Activity again."
 
 
 def _state(file: object, target: str) -> str:
     if not isinstance(file, dict):
-        raise ValueError(_INVALID)
+        raise ValueError(msg.ACTIVITY_SETTLE_INVALID())
     state = file.get("state")
     if state in ("absent", "unverified") and isinstance(file.get("message"), str):
         return str(state)
@@ -46,11 +46,11 @@ def _state(file: object, target: str) -> str:
         or not isinstance(modified, str)
         or not re.fullmatch("[a-f0-9]{64}", str(file.get("sha256")))
     ):
-        raise ValueError(_INVALID)
+        raise ValueError(msg.ACTIVITY_SETTLE_INVALID())
     try:
         datetime.fromisoformat(modified)
     except ValueError as exc:
-        raise ValueError(_INVALID) from exc
+        raise ValueError(msg.ACTIVITY_SETTLE_INVALID()) from exc
     return "present"
 
 
@@ -71,7 +71,7 @@ def checked_preview(entry: ActivityEntry, result: object) -> dict[str, Any]:
         or not isinstance(result.get("details"), str)
         or not isinstance(result.get("recovery_folder"), str)
     ):
-        raise ValueError(_INVALID)
+        raise ValueError(msg.ACTIVITY_SETTLE_INVALID())
     current = _state(result.get("current"), target)
     earlier = _state(result.get("earlier"), target)
     if current == "unverified" or result.get("choices") != settlement_choices(
@@ -80,7 +80,7 @@ def checked_preview(entry: ActivityEntry, result: object) -> dict[str, Any]:
         earlier=earlier == "present",
         can_restore=earlier == "present" or (earlier == "absent" and current == "present"),
     ):
-        raise ValueError(_INVALID)
+        raise ValueError(msg.ACTIVITY_SETTLE_INVALID())
     return result
 
 
@@ -126,11 +126,15 @@ def _file_column(title: str, shown: dict[str, Any], button: QPushButton | None) 
             thumb.setAccessibleName(title)
             column.addWidget(thumb, 0, Qt.AlignmentFlag.AlignHCenter)
         elif not shown.get("message"):
-            column.addWidget(_label("This file can't be shown"))
+            column.addWidget(_label(msg.ACTIVITY_SETTLE_HIDDEN()))
         date = datetime.fromisoformat(shown["modified_at"]).astimezone()
-        column.addWidget(
-            _label(f"{shown['name']}\n{shown['size_bytes']:,} bytes · {date:%Y-%m-%d %H:%M:%S}")
+        stamp = (
+            f"{display_date(date.date())} {display_time(date, seconds=True)}"
+            if viewing_draft()
+            else f"{date:%Y-%m-%d %H:%M:%S}"
         )
+        size = msg.ACTIVITY_SETTLE_BYTES(n=shown["size_bytes"])
+        column.addWidget(_label(f"{shown['name']}\n{size} · {stamp}"))
     if shown.get("message"):
         column.addWidget(_label(str(shown["message"])))
     column.addStretch()
@@ -139,12 +143,32 @@ def _file_column(title: str, shown: dict[str, Any], button: QPushButton | None) 
     return column
 
 
+def _choice_labels(preview: dict[str, Any]) -> dict[str, str]:
+    """Use the verified states, leaving the original reply and its choice IDs untouched."""
+
+    choices = {choice["choice"]: choice["label"] for choice in preview["choices"]}
+    if not viewing_draft():
+        return choices
+    file = preview["family"] == "plex_nfo"
+    if preview["current"]["state"] != "present":
+        keep = msg.ACTIVITY_SETTLE_KEEP_EMPTY
+        restore = msg.ACTIVITY_SETTLE_RESTORE_FILE if file else msg.ACTIVITY_SETTLE_RESTORE_PICTURE
+    elif preview["earlier"]["state"] != "present":
+        keep = msg.ACTIVITY_SETTLE_KEEP_FILE if file else msg.ACTIVITY_SETTLE_KEEP_PICTURE
+        restore = msg.ACTIVITY_SETTLE_REMOVE
+    else:
+        keep = msg.ACTIVITY_SETTLE_KEEP_CURRENT
+        restore = msg.ACTIVITY_SETTLE_RESTORE_EARLIER
+    titles = {"keep": keep, "restore": restore}
+    return {key: titles[key]() for key in choices}
+
+
 class SidecarSettlementDialog(QDialog):
     def __init__(self, parent: QWidget | None, preview: dict[str, Any]) -> None:
         super().__init__(parent)
         self.setObjectName("sidecarSettlementDialog")
-        self.setWindowTitle("Settle this")
-        self.setAccessibleName("Settle this file change")
+        self.setWindowTitle(msg.ACTIVITY_SETTLE_TITLE())
+        self.setAccessibleName(msg.ACTIVITY_SETTLE_NAME())
         self.setModal(True)
         self.choice: str | None = None
         layout = QVBoxLayout(self)
@@ -153,47 +177,46 @@ class SidecarSettlementDialog(QDialog):
         body.setWidgetResizable(True)
         panel = QWidget()
         content = QVBoxLayout(panel)
-        heading = _label("What should be in the folder?")
+        heading = _label(msg.ACTIVITY_SETTLE_QUESTION())
         heading.setProperty("typeStyle", "heading")
         content.addWidget(heading)
         content.addWidget(_label(preview["target"]))
-        choices = {choice["choice"]: choice["label"] for choice in preview["choices"]}
+        choices = _choice_labels(preview)
         self.keep_button = _button(choices["keep"])
         self.keep_button.clicked.connect(lambda: self._choose("keep"))
         self.restore_button: QPushButton | None = None
-        notice = "Keeping the folder as shown closes this change. It leaves the files alone."
+        notice = msg.ACTIVITY_SETTLE_NO_WRITE()
         if "restore" in choices:
             self.restore_button = _button(choices["restore"])
             self.restore_button.setProperty("kind", "write")
             self.restore_button.setProperty("writeAction", True)
             self.restore_button.clicked.connect(lambda: self._choose("restore"))
             if preview["current"]["state"] == "present":
-                notice = (
-                    "Choosing the earlier state moves the current file to "
-                    f"{preview['recovery_folder']}. You can undo this in Activity."
-                )
+                notice = msg.ACTIVITY_SETTLE_RECOVER(folder=preview["recovery_folder"])
             else:
-                notice = "Putting the file back can be undone in Activity."
+                notice = msg.ACTIVITY_SETTLE_UNDO()
         content.addWidget(_label(notice))
         self._columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._columns.setSpacing(18)
         self._columns.addLayout(
-            _file_column("In the folder now", preview["current"], self.keep_button), 1
+            _file_column(msg.ACTIVITY_SETTLE_NOW(), preview["current"], self.keep_button), 1
         )
-        self._columns.addLayout(_file_column("Earlier", preview["earlier"], self.restore_button), 1)
+        self._columns.addLayout(
+            _file_column(msg.ACTIVITY_SETTLE_EARLIER(), preview["earlier"], self.restore_button), 1
+        )
         content.addLayout(self._columns, 1)
-        self.details = _text(preview["details"], "File details and SHA-256 hashes")
+        self.details = _text(preview["details"], msg.ACTIVITY_SETTLE_DETAILS())
         self.details.hide()
         content.addWidget(self.details)
         body.setWidget(panel)
         layout.addWidget(body, 1)
         footer = QHBoxLayout()
-        self.details_button = _button("Details")
+        self.details_button = _button(msg.ACTIVITY_BANNER_DETAILS())
         self.details_button.setCheckable(True)
         self.details_button.toggled.connect(self._toggle_details)
         footer.addWidget(self.details_button)
         footer.addStretch()
-        cancel = _button("Cancel")
+        cancel = _button(msg.CANCEL())
         cancel.setDefault(True)
         cancel.setFocus()
         cancel.clicked.connect(self.reject)

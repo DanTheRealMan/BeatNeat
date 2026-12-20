@@ -46,7 +46,7 @@ _RULES: Final = Template(
     QLabel#firstRunStrong, QLabel#firstRunFieldLabel, QLabel#firstRunSentName,
     QDialog#firstRunDialog QRadioButton,
     QLabel#firstRunStepCount, QLabel#firstRunPageTitle, QLabel#firstRunWelcomeTitle,
-    QLabel#firstRunBody, QLabel#firstRunCaption, QLabel#firstRunStatus,
+    QLabel#firstRunBody, QLabel#firstRunNamesNote, QLabel#firstRunCaption, QLabel#firstRunStatus,
     QDialog#firstRunDialog QCheckBox {
         background: transparent;
     }
@@ -84,7 +84,7 @@ _RULES: Final = Template(
         font-size: $font_title;
         font-weight: 600;
     }
-    QLabel#helpTopicIntro, QLabel#firstRunBody {
+    QLabel#helpTopicIntro, QLabel#firstRunBody, QLabel#firstRunNamesNote {
         color: $text;
     }
     QLabel#tourStepBody {

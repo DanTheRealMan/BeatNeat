@@ -34,10 +34,25 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.service_control import View
 from beatneat.application.tray_logs import LogLine, LogTail, check_folder, read_logs
+from beatneat.messages import display_date, viewing_draft
 from beatneat.platform_paths import AppPaths
+from beatneat.ui import review_messages as words
 from beatneat.ui.theme import THEME_TOKENS, resolve_theme
 
 type _Reply = LogTail | Path | None
+
+_KINDS = {
+    "Information": words.TRAY_LOG_KIND_INFORMATION,
+    "Warning": words.TRAY_LOG_KIND_WARNING,
+    "Error": words.TRAY_LOG_KIND_ERROR,
+}
+_TOPICS = {
+    "Desktop": words.TRAY_LOG_TOPIC_DESKTOP,
+    "Library": words.TRAY_LOG_TOPIC_LIBRARY,
+    "Recovery": words.TRAY_LOG_TOPIC_RECOVERY,
+    "Server": words.TRAY_LOG_TOPIC_SERVER,
+    "Settings": words.TRAY_LOG_TOPIC_SETTINGS,
+}
 
 
 def _request(cancelled: Event, replies: SimpleQueue[_Reply], open_folder: bool) -> None:
@@ -62,8 +77,9 @@ def _copy(text: str) -> None:
     QApplication.clipboard().setText(text)
 
 
-def _filter(name: str) -> QComboBox:
+def _filter(name: str, all_label: str) -> QComboBox:
     selector = QComboBox()
+    selector.addItem(all_label)
     selector.setAccessibleName(name)
     selector.setToolTip(name)
     selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -73,13 +89,15 @@ def _filter(name: str) -> QComboBox:
     return selector
 
 
-def _choices(selector: QComboBox, options: list[str]) -> None:
-    previous = selector.currentText()
+def _choices(selector: QComboBox, options: list[tuple[str, str]]) -> None:
+    """Keep the first, unrestricted choice and restore a remaining LogLine value."""
+    previous = selector.currentData()
     with QSignalBlocker(selector):
-        selector.clear()
-        selector.addItems(options)
-        if previous in options:
-            selector.setCurrentText(previous)
+        for index in range(selector.count() - 1, 0, -1):
+            selector.removeItem(index)
+        for value, label in options:
+            selector.addItem(label, value)
+        selector.setCurrentIndex(max(0, selector.findData(previous)))
 
 
 class LogTable(QTableWidget):
@@ -198,12 +216,11 @@ class LogPage(QWidget):
         actions.addWidget(self.folder)
         layout.addLayout(actions)
         filters = QHBoxLayout()
-        self.day = _filter("Local day")
-        self.kind = _filter("Kind of event")
-        self.topic = _filter("Service or topic")
-        self.kind.addItems(["All kinds", "Information", "Warning", "Error"])
-        self.day.addItem("All days")
-        self.topic.addItem("All topics")
+        self.day = _filter(words.TRAY_LOG_DAY(), words.TRAY_LOG_DAY_ALL())
+        self.kind = _filter(words.TRAY_LOG_KIND(), words.TRAY_LOG_KIND_ALL())
+        self.topic = _filter(words.TRAY_LOG_TOPIC(), words.TRAY_LOG_TOPIC_ALL())
+        for kind, label in _KINDS.items():
+            self.kind.addItem(label(), kind)
         for selector in (self.day, self.kind, self.topic):
             selector.currentIndexChanged.connect(self._render)
             filters.addWidget(selector)
@@ -306,10 +323,19 @@ class LogPage(QWidget):
             self.note.setText("Folder opened." if _open(reply) else "Could not open the folder.")
         elif isinstance(reply, LogTail):
             self._tail = reply
-            days = sorted({line.day for line in reply.lines}, reverse=True)
+            days = sorted({line.time.date() for line in reply.lines}, reverse=True)
             topics = sorted({line.topic for line in reply.lines})
-            _choices(self.day, ["All days", *days])
-            _choices(self.topic, ["All topics", *topics])
+            _choices(
+                self.day,
+                [
+                    (day.isoformat(), display_date(day) if viewing_draft() else day.isoformat())
+                    for day in days
+                ],
+            )
+            _choices(
+                self.topic,
+                [(topic, _TOPICS[topic]() if topic in _TOPICS else topic) for topic in topics],
+            )
             self._render()
         else:
             self._tail = LogTail(())
@@ -321,12 +347,13 @@ class LogPage(QWidget):
 
     def _render(self) -> None:
         query = self.search.text().strip().casefold()
+        day, kind, topic = self.day.currentData(), self.kind.currentData(), self.topic.currentData()
         visible = tuple(
             line
             for line in self._tail.lines
-            if (not self.day.currentIndex() or line.day == self.day.currentText())
-            and (not self.kind.currentIndex() or line.kind == self.kind.currentText())
-            and (not self.topic.currentIndex() or line.topic == self.topic.currentText())
+            if (day is None or day == line.day)
+            and (kind is None or kind == line.kind)
+            and (topic is None or topic == line.topic)
             and query in line.text.casefold()
         )
         self.lines.show_entries(visible)

@@ -40,6 +40,8 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QAbstractButton, QAbstractItemView, QWidget
 
 from beatneat.domain.pipeline import IdentificationState, ReviewState
+from beatneat.messages import Message, inline_field
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import read_only_reason, waits_for
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.track_context_menu import (
@@ -49,10 +51,8 @@ from beatneat.ui.track_context_menu import (
     TrackMenuItem,
     TrackMenuSpec,
     common_folder,
-    counted,
     install_track_menu,
     mirror,
-    tracks_word,
 )
 from beatneat.ui.window_controller import WindowController
 
@@ -68,14 +68,9 @@ if TYPE_CHECKING:
 READ_ONLY_REASON: Final = read_only_reason(
     "change files or records", holder="another BeatNeat process"
 )
-RECOVERING_REASON: Final = (
-    "Startup recovery is running: changes wait until it has finished. Try again in a moment."
-)
-RECOVERY_FAILED_REASON: Final = (
-    "Read-only: startup recovery failed, so this window changes nothing. Close BeatNeat and "
-    "start it again."
-)
-SAFE_MODE_REASON: Final = "Safe Mode: files are not changed."
+RECOVERING_REASON: Final = words.LIBRARY_RECOVERING.text
+RECOVERY_FAILED_REASON: Final = words.LIBRARY_RECOVERY_FAILED.text
+SAFE_MODE_REASON: Final = words.LIBRARY_SAFE_MODE.text
 # Show in Library lists at most this many tracks (the Albums view's Show tracks does the same).
 MAX_SHOWN_TRACKS: Final = 500
 _REFRESH_RECEIPT_JOURNALS: Final = frozenset(
@@ -99,6 +94,11 @@ FILES = TrackGroup.FILES
 PLEX = TrackGroup.PLEX
 AUDIO = TrackGroup.AUDIO
 UNDO = TrackGroup.UNDO
+
+
+def _menu_action(count: int, one: Message, many: Message) -> str:
+    """One selection has a shorter command with no printed count."""
+    return one() if count == 1 else many(n=count)
 
 
 class TrackMenuController(WindowController):
@@ -218,11 +218,11 @@ class TrackMenuController(WindowController):
             action = "change files" if changes == "files" else "change records"
             return self._window.writer_lease_controller.read_only_change_reason(action)
         if state == "recovering":
-            return RECOVERING_REASON
+            return words.LIBRARY_RECOVERING()
         if state == "recovery_failed":
-            return RECOVERY_FAILED_REASON
+            return words.LIBRARY_RECOVERY_FAILED()
         if changes == "files" and self._window._safe_mode:
-            return SAFE_MODE_REASON
+            return words.LIBRARY_SAFE_MODE()
         return None
 
     def server_change_blocker(self, changes: Changes) -> str | None:
@@ -264,7 +264,7 @@ class TrackMenuController(WindowController):
 
         if item is None:
             return None
-        tooltip = self._server_tooltip(item, "Save this exact approval on the automation server.")
+        tooltip = self._server_tooltip(item, words.LIBRARY_SERVER_APPROVE())
         return replace(item, writer_blocker=blocker, tooltip=tooltip)
 
     def _combined_server_approval_item(
@@ -283,7 +283,7 @@ class TrackMenuController(WindowController):
         return replace(
             item,
             writer_blocker=blocker,
-            tooltip=self._server_tooltip(item, "Confirm Approval, then review and confirm Apply."),
+            tooltip=self._server_tooltip(item, words.LIBRARY_SERVER_APPLY()),
         )
 
     def _single_server_decision_item(
@@ -300,9 +300,7 @@ class TrackMenuController(WindowController):
 
         if item is None:
             return None
-        tooltip = self._server_tooltip(
-            item, "Keep the current file and return this proposal to unresolved."
-        )
+        tooltip = self._server_tooltip(item, words.LIBRARY_SERVER_KEEP())
         return replace(item, writer_blocker=blocker, tooltip=tooltip)
 
     def run_selected_on_server(self, operation: str, paths: tuple[Path, ...]) -> bool:
@@ -366,31 +364,25 @@ class TrackMenuController(WindowController):
         items: list[TrackMenuItem] = []
         for index, (job, saved) in enumerate(runs.paused_runs()):
             suffix = "" if index == 0 else f"_{index + 1}"
-            label = (job.label or "the paused job").lower()
-            counts = f"({saved.done:,} of {saved.total:,} tracks)"
+            label = inline_field(job.label or words.LIBRARY_PAUSED_JOB())
+            counts = words.LIBRARY_MENU_PROGRESS(done=saved.done, total=saved.total)
             items.append(
                 TrackMenuItem(
                     key=f"continue_server_job{suffix}",
                     group=IDENTIFY,
-                    text=f"Continue {label} {counts}…",
+                    text=words.LIBRARY_MENU_RESUME(label=label, counts=counts),
                     # The window writes nothing itself: the automation server runs the job.
                     trigger=partial(runs.offer_job, job),
-                    tooltip=(
-                        "Paused on the automation server. Continue goes on from where it "
-                        "paused, or Start over cancels it and starts again."
-                    ),
+                    tooltip=(words.LIBRARY_CONTINUE_TIP()),
                 )
             )
             items.append(
                 TrackMenuItem(
                     key=f"cancel_server_job{suffix}",
                     group=IDENTIFY,
-                    text=f"Cancel {label} {counts}…",
+                    text=words.LIBRARY_MENU_CANCEL(label=label, counts=counts),
                     trigger=partial(self._cancel_paused_server_job, job),
-                    tooltip=(
-                        "Cancel the paused job on the automation server: its progress is "
-                        "discarded. It asks first."
-                    ),
+                    tooltip=(words.LIBRARY_CANCEL_SERVER_TIP()),
                 )
             )
         return items
@@ -430,10 +422,10 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="play",
             group=PLAY,
-            text="Play",
+            text=words.LIBRARY_PLAY(),
             trigger=play,
             single=True,
-            tooltip="Play the track in BeatNeat's built-in player.",
+            tooltip=words.LIBRARY_MENU_PLAY_TIP(),
         )
 
     def spectrogram_item(self, paths: Sequence[Path]) -> TrackMenuItem | None:
@@ -450,17 +442,20 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="spectrogram",
             group=AUDIO,
-            text="Show spectrogram…",
+            text=words.LIBRARY_SPECTROGRAM(),
             trigger=show,
             single=True,
-            tooltip="Read this file locally and show its audio intensity by time and frequency.",
+            tooltip=words.LIBRARY_SPECTROGRAM_TIP(),
         )
 
     def stop_item(self) -> TrackMenuItem | None:
         """Stop the built-in player, while it plays."""
 
         return mirror(
-            self._window.library_workspace.stop_playback_button, key="stop", group=PLAY, text="Stop"
+            self._window.library_workspace.stop_playback_button,
+            key="stop",
+            group=PLAY,
+            text=words.LIBRARY_STOP(),
         )
 
     def open_folder_item(self, paths: Sequence[Path]) -> TrackMenuItem:
@@ -470,27 +465,29 @@ class TrackMenuController(WindowController):
             if folder is None:
                 return
             if QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder))):
-                self._status(f"Opened the folder {folder}")
+                self._status(words.LIBRARY_MENU_OPENED(folder=str(folder)))
             else:
-                self._status(f"Windows could not open the folder {folder}.")
+                self._status(words.LIBRARY_MENU_OPEN_FAILED(folder=str(folder)))
 
         return TrackMenuItem(
             key="open_folder",
             group=PLAY,
-            text="Open the containing folder",
+            text=words.LIBRARY_CONTAINING(),
             trigger=open_folder,
             enabled=folder is not None,
             tooltip=(
-                f"Open {folder} in File Explorer."
+                words.LIBRARY_MENU_EXPLORER(folder=str(folder))
                 if folder is not None
-                else "The selected tracks are in several folders: select tracks of one folder."
+                else words.LIBRARY_MANY_FOLDERS()
             ),
         )
 
     def show_in_library_item(self, paths: Sequence[Path], *, source: str) -> TrackMenuItem:
         chosen = tuple(paths[:MAX_SHOWN_TRACKS])
         label = (
-            PureWindowsPath(str(chosen[0])).name if len(chosen) == 1 else tracks_word(len(chosen))
+            PureWindowsPath(str(chosen[0])).name
+            if len(chosen) == 1
+            else words.LIBRARY_MENU_PATHS(n=len(chosen))
         )
 
         def show() -> None:
@@ -500,12 +497,13 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="show_in_library",
             group=PLAY,
-            text=counted(len(paths), "Show in Library", "Show {n} tracks in Library"),
+            text=_menu_action(
+                len(paths), words.LIBRARY_MENU_LIBRARY, words.LIBRARY_MANY_MENU_LIBRARY
+            ),
             trigger=show,
-            tooltip="List exactly these tracks in Library, selected: every Library action for "
-            "them is in its right-click menu. Clear filters shows every track again."
+            tooltip=words.LIBRARY_MENU_LIBRARY_TIP()
             + (
-                f" At most {MAX_SHOWN_TRACKS:,} tracks are listed."
+                " " + words.LIBRARY_MENU_LIMIT(max=MAX_SHOWN_TRACKS)
                 if len(paths) > MAX_SHOWN_TRACKS
                 else ""
             ),
@@ -516,9 +514,11 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="show_in_review",
             group=PLAY,
-            text=counted(len(chosen), "Show in Review", "Show {n} tracks in Review"),
+            text=_menu_action(
+                len(chosen), words.LIBRARY_SHOW_REVIEW, words.LIBRARY_MANY_SHOW_REVIEW
+            ),
             trigger=lambda: self._window.library_page.show_paths_in_review(chosen),
-            tooltip="Open Review with these tracks' proposals selected.",
+            tooltip=words.LIBRARY_MENU_REVIEW_TIP(),
         )
 
     def show_in_albums_item(self, paths: Sequence[Path]) -> TrackMenuItem:
@@ -530,15 +530,15 @@ class TrackMenuController(WindowController):
             window = self._window
             window.library_page.open_albums(None)
             if not window.albums_controller.reveal_path(chosen[0]):
-                self._status("The track is not in the Library, so it is on no album.")
+                self._status(words.LIBRARY_NO_ALBUM())
 
         return TrackMenuItem(
             key="show_in_albums",
             group=PLAY,
-            text="Show in Albums",
+            text=words.LIBRARY_IN_ALBUMS(),
             trigger=show,
             single=True,
-            tooltip="Open Library's Albums view with this track's album selected.",
+            tooltip=words.LIBRARY_IN_ALBUMS_TIP(),
         )
 
     def copy_paths_item(self, paths: Sequence[Path]) -> TrackMenuItem:
@@ -548,15 +548,17 @@ class TrackMenuController(WindowController):
             clipboard = QGuiApplication.clipboard()
             clipboard.setText("\n".join(chosen))
             self._status(
-                "Copied the path." if len(chosen) == 1 else f"Copied {len(chosen):,} paths."
+                words.LIBRARY_COPIED()
+                if len(chosen) == 1
+                else words.LIBRARY_MENU_COPIED(n=len(chosen))
             )
 
         return TrackMenuItem(
             key="copy_path",
             group=PLAY,
-            text=counted(len(chosen), "Copy the path", "Copy {n} paths"),
+            text=_menu_action(len(chosen), words.LIBRARY_MENU_COPY, words.LIBRARY_MANY_MENU_COPY),
             trigger=copy,
-            tooltip="Copy the full path of each track, one per line.",
+            tooltip=words.LIBRARY_COPY_PATHS_TIP(),
         )
 
     def path_items(
@@ -587,10 +589,10 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="show_in_activity",
             group=UNDO,
-            text="Show in Activity",
+            text=words.LIBRARY_ACTIVITY(),
             trigger=show,
             single=True,
-            tooltip="Open Activity at this track's changes; Undo is there for those it can undo.",
+            tooltip=words.LIBRARY_MENU_ACTIVITY_TIP(),
         )
 
     def last_change_undo_item(self, paths: Sequence[Path]) -> TrackMenuItem | None:
@@ -606,7 +608,7 @@ class TrackMenuController(WindowController):
                 self._window.review_page.undo_file_menu_action,
                 key="undo_last_change",
                 group=UNDO,
-                text="Undo the last change to this file…",
+                text=words.LIBRARY_MENU_UNDO(),
                 changes="files",
             )
         )
@@ -624,7 +626,7 @@ class TrackMenuController(WindowController):
                 self._window.review_page.undo_artwork_button,
                 key="undo_last_cover",
                 group=UNDO,
-                text="Undo the last cover change to this file…",
+                text=words.LIBRARY_MENU_UNDO_COVER(),
                 changes="files",
                 include_hidden=True,
             )
@@ -641,18 +643,17 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="sync_plex",
             group=PLEX,
-            text=counted(len(chosen), "Sync with Plex", "Sync {n} tracks with Plex"),
+            text=_menu_action(len(chosen), words.LIBRARY_SYNC, words.LIBRARY_MANY_SYNC),
             trigger=lambda: window.library_page._albums_sync_plex(chosen),
             enabled=blocker is None and not busy and not too_many,
             tooltip=(
                 blocker
                 if blocker is not None
-                else "A Plex synchronization is already active."
+                else words.LIBRARY_PLEX_BUSY()
                 if busy
-                else f"Select at most {MAX_SHOWN_TRACKS:,} tracks to sync at a time."
+                else words.LIBRARY_MENU_SYNC_MAX(max=MAX_SHOWN_TRACKS)
                 if too_many
-                else "Compare these tracks with Plex and update the fields that differ; files "
-                "are not changed."
+                else words.LIBRARY_MENU_PLEX_TIP()
             ),
             changes="records",
             writer_blocker=self.server_change_blocker,
@@ -671,13 +672,13 @@ class TrackMenuController(WindowController):
             return None
         reason = ""
         if not window._user_settings.online_lookup_enabled:
-            reason = "Allow online lookups in Network privacy to use AudD."
+            reason = words.LIBRARY_AUDD_NETWORK()
         elif window._safe_mode or window.database_writer_state != "ready":
-            reason = "Audition and approval need a writable desktop window."
+            reason = words.LIBRARY_AUDD_WRITE()
         return TrackMenuItem(
             key="recognition",
             group=IDENTIFY,
-            text="Review AudD recognition…",
+            text=words.LIBRARY_AUDD(),
             trigger=partial(self._open_recognition, paths[0]),
             enabled=not reason,
             tooltip=reason,
@@ -703,7 +704,9 @@ class TrackMenuController(WindowController):
         count = len(paths)
         page = window.library_workspace
         items: list[TrackMenuItem | None] = [
-            mirror(page.play_button, key="play", group=PLAY, text="Play", single=True),
+            mirror(
+                page.play_button, key="play", group=PLAY, text=words.LIBRARY_PLAY(), single=True
+            ),
             self.spectrogram_item(paths),
             self.stop_item(),
             self.open_folder_item(paths),
@@ -711,7 +714,7 @@ class TrackMenuController(WindowController):
                 page.show_in_review_button,
                 key="show_in_review",
                 group=PLAY,
-                text=counted(count, "Show in Review", "Show {n} tracks in Review"),
+                text=_menu_action(count, words.LIBRARY_SHOW_REVIEW, words.LIBRARY_MANY_SHOW_REVIEW),
             ),
             self.show_in_albums_item(paths),
             self.copy_paths_item(paths),
@@ -720,7 +723,7 @@ class TrackMenuController(WindowController):
                     page.identify_button,
                     key="identify",
                     group=IDENTIFY,
-                    text=counted(count, "Identify", "Identify {n} tracks"),
+                    text=_menu_action(count, words.LIBRARY_IDENTIFY, words.LIBRARY_MANY_IDENTIFY),
                     changes="records",
                 ),
             ),
@@ -729,7 +732,9 @@ class TrackMenuController(WindowController):
                     page.research_button,
                     key="research",
                     group=IDENTIFY,
-                    text=counted(count, "Research the album", "Research the albums of {n} tracks"),
+                    text=_menu_action(
+                        count, words.LIBRARY_MENU_RESEARCH, words.LIBRARY_MANY_MENU_RESEARCH
+                    ),
                     changes="records",
                 ),
             ),
@@ -738,7 +743,7 @@ class TrackMenuController(WindowController):
                     page.deep_research_button,
                     key="deep_research",
                     group=IDENTIFY,
-                    text=counted(count, "Deep research", "Deep research {n} tracks"),
+                    text=_menu_action(count, words.LIBRARY_DEEP, words.LIBRARY_MANY_DEEP),
                     changes="records",
                 ),
             ),
@@ -748,7 +753,9 @@ class TrackMenuController(WindowController):
                     page.fingerprint_button,
                     key="fingerprint",
                     group=IDENTIFY,
-                    text=counted(count, "Fingerprint", "Fingerprint {n} tracks"),
+                    text=_menu_action(
+                        count, words.LIBRARY_FINGERPRINT, words.LIBRARY_MANY_FINGERPRINT
+                    ),
                     changes="records",
                 ),
             ),
@@ -757,7 +764,7 @@ class TrackMenuController(WindowController):
                     page.process_all_button,
                     key="process",
                     group=IDENTIFY,
-                    text=counted(count, "Process to approval", "Process {n} tracks to approval"),
+                    text=_menu_action(count, words.LIBRARY_PROCESS, words.LIBRARY_MANY_PROCESS),
                     changes="records",
                 ),
             ),
@@ -767,10 +774,10 @@ class TrackMenuController(WindowController):
                     page.full_auto_button,
                     key="full_auto",
                     group=TAGS,
-                    text=counted(count, "Full Auto Process", "Full Auto Process {n} tracks"),
+                    text=_menu_action(count, words.LIBRARY_AUTO, words.LIBRARY_MANY_AUTO),
                     changes="files",
                 ),
-                server_tooltip="Preview and run Full Auto on the verified automation server.",
+                server_tooltip=words.LIBRARY_SERVER_AUTO(),
             ),
             self._server_item(
                 mirror(page.tag_editor_button, key="edit_tags", group=TAGS, changes="files")
@@ -784,10 +791,10 @@ class TrackMenuController(WindowController):
                     page.cover_only_button,
                     key="write_cover",
                     group=COVERS,
-                    text="Write a cover…",
+                    text=words.LIBRARY_WRITE_COVER(),
                     changes="files",
                 ),
-                server_tooltip="Review and write a JPEG or PNG file as the cover.",
+                server_tooltip=words.LIBRARY_MENU_COVER_TIP(),
             ),
             self._artist_images_item(paths),
             self._recognition_item(paths),
@@ -800,7 +807,7 @@ class TrackMenuController(WindowController):
                     page.sync_plex_button,
                     key="sync_plex",
                     group=PLEX,
-                    text=counted(count, "Sync with Plex", "Sync {n} tracks with Plex"),
+                    text=_menu_action(count, words.LIBRARY_SYNC, words.LIBRARY_MANY_SYNC),
                     changes="records",
                 )
             ),
@@ -811,9 +818,7 @@ class TrackMenuController(WindowController):
                     page.audit_button,
                     key="audit",
                     group=AUDIO,
-                    text=counted(
-                        count, "Check audio integrity", "Check the audio integrity of {n} tracks"
-                    ),
+                    text=_menu_action(count, words.LIBRARY_AUDIT, words.LIBRARY_MANY_AUDIT),
                     changes="records",
                 ),
             ),
@@ -830,12 +835,10 @@ class TrackMenuController(WindowController):
                     page.repair_frames_button,
                     key="repair_frames",
                     group=AUDIO,
-                    text=counted(
-                        count, "Repair truncated frames…", "Repair truncated frames in {n} files…"
-                    ),
+                    text=_menu_action(count, words.LIBRARY_FRAMES, words.LIBRARY_MANY_FRAMES),
                     changes="files",
                 ),
-                server_tooltip="Preview and confirm repair with the automation server.",
+                server_tooltip=words.LIBRARY_SERVER_REPAIR(),
             ),
             # 0.8.x (part D): the lossless audio repairs.
             self._server_item(
@@ -843,24 +846,20 @@ class TrackMenuController(WindowController):
                     page.repair_duration_header_button,
                     key="repair_duration_header",
                     group=AUDIO,
-                    text=counted(
-                        count,
-                        "Repair duration header…",
-                        "Repair the duration headers of {n} files…",
-                    ),
+                    text=_menu_action(count, words.LIBRARY_DURATION, words.LIBRARY_MANY_DURATION),
                     changes="files",
                 ),
-                server_tooltip="Preview and confirm repair with the automation server.",
+                server_tooltip=words.LIBRARY_SERVER_REPAIR(),
             ),
             self._server_item(
                 mirror(
                     page.repair_flac_button,
                     key="repair_flac",
                     group=AUDIO,
-                    text=counted(count, "Repair FLAC…", "Repair {n} FLAC files…"),
+                    text=_menu_action(count, words.LIBRARY_FLAC, words.LIBRARY_MANY_FLAC),
                     changes="files",
                 ),
-                server_tooltip="Preview and confirm repair with the automation server.",
+                server_tooltip=words.LIBRARY_SERVER_REPAIR(),
             ),
             # 0.8.64: the MP4 container repair, on its Tools page (as Library > More opens it).
             self._server_item(
@@ -868,28 +867,20 @@ class TrackMenuController(WindowController):
                     page.repair_mp4_container_button,
                     key="repair_mp4_container",
                     group=AUDIO,
-                    text=counted(
-                        count,
-                        "Repair MP4 containers…",
-                        "Repair the MP4 containers of {n} files…",
-                    ),
+                    text=_menu_action(count, words.LIBRARY_MP4, words.LIBRARY_MANY_MP4),
                     changes="files",
                 ),
-                server_tooltip="Preview and confirm repair with the automation server.",
+                server_tooltip=words.LIBRARY_SERVER_REPAIR(),
             ),
             self._server_item(
                 mirror(
                     page.replace_from_backup_button,
                     key="replace_from_backup",
                     group=AUDIO,
-                    text=counted(
-                        count,
-                        "Take audio from a backup copy…",
-                        "Take the audio of {n} files from backup copies…",
-                    ),
+                    text=_menu_action(count, words.LIBRARY_BACKUP, words.LIBRARY_MANY_BACKUP),
                     changes="files",
                 ),
-                server_tooltip="Preview and confirm recovery with the automation server.",
+                server_tooltip=words.LIBRARY_SERVER_RECOVER(),
             ),
             self.last_change_undo_item(paths),
             self.last_cover_undo_item(paths),
@@ -908,11 +899,8 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="missing_albums",
             group=IDENTIFY,
-            text="Missing albums of this artist…",
-            tooltip=(
-                f"List the albums MusicBrainz knows for {artist} that your Library lacks. "
-                "Nothing is written."
-            ),
+            text=words.LIBRARY_MENU_MISSING(),
+            tooltip=(words.LIBRARY_MENU_MISSING_TIP(artist=artist)),
             trigger=partial(self._window.tools_wiring.open_missing_albums, artist, origin),
         )
 
@@ -922,8 +910,8 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="artist_images",
             group=COVERS,
-            text="Artist images…",
-            tooltip="Find images for this track's MusicBrainz album artist.",
+            text=words.LIBRARY_ARTIST_IMAGES(),
+            tooltip=words.LIBRARY_ARTIST_IMAGES_TIP(),
             trigger=partial(
                 self._window.reviewer_decisions_controller.open_artist_images, paths[0]
             ),
@@ -943,12 +931,8 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="plex_music_sidecars",
             group=PLEX,
-            text="Plex music sidecars…",
-            tooltip=(
-                "Preview an artist or album sidecar for this track's folder."
-                if configured
-                else "Enable Plex music sidecars in Settings first."
-            ),
+            text=words.LIBRARY_SIDECARS(),
+            tooltip=(words.LIBRARY_SIDECAR_TIP() if configured else words.LIBRARY_SIDECAR_OFF()),
             trigger=open_sidecars,
             enabled=configured,
             single=True,
@@ -958,7 +942,7 @@ class TrackMenuController(WindowController):
         self, paths: Sequence[Path], *, origin: Workspace = Workspace.LIBRARY
     ) -> TrackMenuItem:
         selected = tuple(paths)
-        source = "Review" if origin == Workspace.REVIEW else "Library"
+        source = words.LIBRARY_REVIEW() if origin == Workspace.REVIEW else words.NAV_LIBRARY()
         mappings = self._window._user_settings.media_server_navidrome.mappings
         blocker = None if mappings else self._window.plex_sync_controller.plex_setup_blocker()
         tool = self._window.tools_wiring.open_plex_playlists
@@ -968,15 +952,15 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="plex_playlists",
             group=PLEX,
-            text="Plex playlists…",
+            text=words.LIBRARY_PLAYLISTS(),
             tooltip=(
                 blocker
                 or (
-                    "Select up to 500 scanned tracks."
+                    words.LIBRARY_PLAYLIST_LIMIT()
                     if len(selected) > 500
-                    else "Open Plex playlists with the exact selection for a new recipe."
+                    else words.LIBRARY_PLAYLIST_NEW()
                     if selected
-                    else f"Use the current {source} filter as playlist rules."
+                    else words.LIBRARY_PLAYLIST_RULES(source=source)
                 )
             ),
             trigger=trigger,
@@ -1010,17 +994,12 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="rename",
             group=FILES,
-            text=counted(count, "Rename the file…", "Rename {n} files…"),
+            text=_menu_action(count, words.LIBRARY_MENU_RENAME, words.LIBRARY_MANY_MENU_RENAME),
             trigger=partial(
                 self._window.filename_rename_controller.rename_library_selection, tuple(paths)
             ),
             enabled=ready,
-            tooltip=(
-                "Preview the new names from the saved naming format, then confirm one "
-                "byte-preserving rename with Undo."
-                if ready
-                else tooltip
-            ),
+            tooltip=(words.LIBRARY_RENAME_TIP() if ready else tooltip),
             changes="files",
             writer_blocker=self.server_change_blocker,
         )
@@ -1068,10 +1047,10 @@ class TrackMenuController(WindowController):
             TrackMenuItem(
                 key="why_proposal",
                 group=PLAY,
-                text="Why this proposal",
+                text=words.LIBRARY_WHY(),
                 trigger=lambda: window.review_workspace.set_why_expanded(True),
                 single=True,
-                tooltip="Show the reasons for the current proposal.",
+                tooltip=words.LIBRARY_WHY_TIP(),
             ),
             mirror(
                 window.review_workspace.inspector_toggle_button,
@@ -1083,14 +1062,16 @@ class TrackMenuController(WindowController):
                 page.review_album_action,
                 key="review_album",
                 group=IDENTIFY,
-                text="Review album…",
+                text=words.LIBRARY_REVIEW_ALBUM(),
             ),
             self._server_item(
                 mirror(
                     page.research_selected_review_action,
                     key="research_again",
                     group=IDENTIFY,
-                    text=counted(count, "Research again", "Research {n} tracks again"),
+                    text=_menu_action(
+                        count, words.LIBRARY_MENU_AGAIN, words.LIBRARY_MANY_MENU_AGAIN
+                    ),
                     changes="records",
                 ),
             ),
@@ -1098,14 +1079,14 @@ class TrackMenuController(WindowController):
                 page.analyze_cohort_button,
                 key="analyze_cohort",
                 group=IDENTIFY,
-                text="Analyze the album group",
+                text=words.LIBRARY_ANALYZE(),
             ),
             self._server_item(
                 mirror(
                     page.recheck_selected_albums_action,
                     key="recheck_albums",
                     group=IDENTIFY,
-                    text="Recheck the selected albums",
+                    text=words.LIBRARY_CHECK_ALBUMS(),
                     changes="records",
                 ),
             ),
@@ -1114,21 +1095,21 @@ class TrackMenuController(WindowController):
                 page.search_musicbrainz_button,
                 key="search_musicbrainz",
                 group=IDENTIFY,
-                text="Search MusicBrainz",
+                text=words.LIBRARY_SEARCH_MB(),
                 single=True,
             ),
             mirror(
                 page.search_discogs_button,
                 key="search_discogs",
                 group=IDENTIFY,
-                text="Search Discogs",
+                text=words.LIBRARY_SEARCH_DISCOGS(),
                 single=True,
             ),
             mirror(
                 page.open_provider_source_button,
                 key="provider_source",
                 group=IDENTIFY,
-                text="Open the provider's page",
+                text=words.LIBRARY_PROVIDER_PAGE(),
                 single=True,
             ),
             mirror(
@@ -1162,9 +1143,11 @@ class TrackMenuController(WindowController):
                     key="approve",
                     group=TAGS,
                     text=(
-                        "Approve with my values"
+                        words.LIBRARY_MINE()
                         if page.review_inline_values.target is not None
-                        else counted(count, "Approve", "Approve {n} proposals")
+                        else _menu_action(
+                            count, words.LIBRARY_MENU_ALLOW, words.LIBRARY_MANY_MENU_ALLOW
+                        )
                     ),
                     changes="records",
                     shortcut="A",
@@ -1176,7 +1159,7 @@ class TrackMenuController(WindowController):
                     page.approve_and_apply_now_action,
                     key="approve_and_apply",
                     group=TAGS,
-                    text=counted(count, "Approve and apply now…", "Approve and apply {n} now…"),
+                    text=_menu_action(count, words.LIBRARY_MENU_BOTH, words.LIBRARY_MANY_MENU_BOTH),
                     changes="files",
                 ),
                 count,
@@ -1186,19 +1169,19 @@ class TrackMenuController(WindowController):
                     page.approve_values_action,
                     key="approve_values",
                     group=TAGS,
-                    text="Approve with my values…",
+                    text=words.LIBRARY_MINE_MORE(),
                     changes="records",
                     single=True,
                     shortcut="C",
                 ),
-                server_tooltip="Review and approve your exact values on the automation server.",
+                server_tooltip=words.LIBRARY_MINE_SERVER(),
             ),
             self._single_server_decision_item(
                 mirror(
                     page.reject_button,
                     key="keep_as_is",
                     group=TAGS,
-                    text=counted(count, "Keep as is", "Keep {n} as they are"),
+                    text=_menu_action(count, words.LIBRARY_MENU_KEEP, words.LIBRARY_MANY_MENU_KEEP),
                     changes="records",
                 ),
                 count,
@@ -1209,7 +1192,7 @@ class TrackMenuController(WindowController):
                 page.review_skip_button,
                 key="skip",
                 group=TAGS,
-                text="Skip",
+                text=words.LIBRARY_MENU_SKIP(),
                 shortcut="S",
             ),
             self._decisions_item(decisions),
@@ -1227,7 +1210,9 @@ class TrackMenuController(WindowController):
                     page.apply_selected_review_action,
                     key="apply",
                     group=TAGS,
-                    text=counted(count, "Apply the change…", "Apply {n} changes…"),
+                    text=_menu_action(
+                        count, words.LIBRARY_MENU_APPLY, words.LIBRARY_MANY_MENU_APPLY
+                    ),
                     changes="files",
                 ),
             ),
@@ -1236,16 +1221,16 @@ class TrackMenuController(WindowController):
                     page.write_cover_only_button,
                     key="write_cover",
                     group=COVERS,
-                    text="Write a cover…",
+                    text=words.LIBRARY_WRITE_COVER(),
                     changes="files",
                 ),
-                server_tooltip="Review and write a JPEG or PNG file as the cover.",
+                server_tooltip=words.LIBRARY_MENU_COVER_TIP(),
             ),
             mirror(
                 page.lookup_cover_art_button,
                 key="find_cover",
                 group=COVERS,
-                text="Find a better cover",
+                text=words.LIBRARY_BETTER(),
                 single=True,
             ),
             mirror(
@@ -1283,7 +1268,7 @@ class TrackMenuController(WindowController):
                     page.embed_selected_artwork_button,
                     key="embed_cover",
                     group=COVERS,
-                    text="Write the chosen cover…",
+                    text=words.LIBRARY_EMBED(),
                     changes="files",
                 ),
                 read_only_reason("write the chosen cover"),
@@ -1294,7 +1279,7 @@ class TrackMenuController(WindowController):
                     page.recycle_selected_review_action,
                     key="recycle",
                     group=FILES,
-                    text=f"Remove {tracks_word(count, 'file')}…",
+                    text=words.LIBRARY_MENU_REMOVE(n=count),
                     changes="files",
                 )
             ),
@@ -1313,7 +1298,9 @@ class TrackMenuController(WindowController):
             window.review_page.rename_selected_review_action,
             key="rename",
             group=FILES,
-            text=counted(len(paths), "Rename the file…", "Rename {n} files…"),
+            text=_menu_action(
+                len(paths), words.LIBRARY_MENU_RENAME, words.LIBRARY_MANY_MENU_RENAME
+            ),
             changes="files",
         )
         if item is None:
@@ -1343,24 +1330,18 @@ class TrackMenuController(WindowController):
 
         def blocker(changes: Changes) -> str | None:
             if window.writer_lease_controller.tool_server_connected():
-                return (
-                    None
-                    if len(rows) == 1
-                    else "The server withdraws one approval per request. Select one proposal."
-                )
+                return None if len(rows) == 1 else words.LIBRARY_WITHDRAW_ONE()
             return self.change_blocker(changes)
 
         return TrackMenuItem(
             key="undo_decision",
             group=TAGS,
-            text=counted(approved or 1, "Undo the decision", "Undo {n} decisions"),
+            text=_menu_action(
+                approved or 1, words.LIBRARY_MENU_WITHDRAW, words.LIBRARY_MANY_MENU_WITHDRAW
+            ),
             trigger=queue.withdraw_selected_approval,
             enabled=approved > 0,
-            tooltip=(
-                "The approval is withdrawn and the proposal waits again; no file is changed."
-                if approved
-                else "Select an approved proposal that is not written yet."
-            ),
+            tooltip=(words.LIBRARY_WITHDRAW_TIP() if approved else words.LIBRARY_WITHDRAW_SELECT()),
             changes="records",
             writer_blocker=blocker,
             shortcut="U",
@@ -1396,7 +1377,7 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="record_decision",
             group=TAGS,
-            text="Record a decision",
+            text=words.LIBRARY_RECORD(),
             trigger=lambda: None,
             enabled=menu.isEnabled() and any(child.enabled for child in children),
             tooltip=next((child.tooltip for child in children if not child.enabled), ""),
@@ -1416,10 +1397,15 @@ class TrackMenuController(WindowController):
             return None
         count = len(entries)
         items: list[TrackMenuItem | None] = [
-            mirror(view.play_button, key="play", group=PLAY, text="Play the first track"),
+            mirror(view.play_button, key="play", group=PLAY, text=words.LIBRARY_FIRST_TRACK()),
             self.stop_item(),
             self._album_folder_item(entries),
-            mirror(view.show_tracks_button, key="show_tracks", group=PLAY, text="Show in Library"),
+            mirror(
+                view.show_tracks_button,
+                key="show_tracks",
+                group=PLAY,
+                text=words.LIBRARY_MENU_LIBRARY(),
+            ),
             mirror(view.show_in_review_button, key="show_in_review", group=PLAY),
             self._album_copy_item(entries),
             mirror(view.research_button, key="research", group=IDENTIFY, changes="records"),
@@ -1440,7 +1426,7 @@ class TrackMenuController(WindowController):
                 view.folder_posters_button,
                 key="folder_posters",
                 group=COVERS,
-                text="Folder artwork for this album…",
+                text=words.LIBRARY_ALBUM_ART(),
             ),
             mirror(view.recycle_button, key="recycle", group=FILES, changes="files"),
             mirror(view.sync_plex_button, key="sync_plex", group=PLEX, changes="records"),
@@ -1457,11 +1443,14 @@ class TrackMenuController(WindowController):
             return None
         more = details.more_actions
         items: list[TrackMenuItem | None] = [
-            mirror(more.get("play"), key="play", group=PLAY, text="Play the first track"),
+            mirror(more.get("play"), key="play", group=PLAY, text=words.LIBRARY_FIRST_TRACK()),
             self.stop_item(),
             self._album_folder_item(entries[:1]),
             mirror(
-                details.show_tracks_button, key="show_tracks", group=PLAY, text="Show in Library"
+                details.show_tracks_button,
+                key="show_tracks",
+                group=PLAY,
+                text=words.LIBRARY_MENU_LIBRARY(),
             ),
             mirror(more.get("show_in_review"), key="show_in_review", group=PLAY),
             self._album_copy_item(entries[:1]),
@@ -1474,7 +1463,7 @@ class TrackMenuController(WindowController):
                 more.get("folder_posters"),
                 key="folder_posters",
                 group=COVERS,
-                text="Folder artwork for this album…",
+                text=words.LIBRARY_ALBUM_ART(),
             ),
             mirror(more.get("sync_plex"), key="sync_plex", group=PLEX, changes="records"),
         ]
@@ -1492,10 +1481,10 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="open_folder",
             group=PLAY,
-            text="Open the album's folder",
+            text=words.LIBRARY_ALBUM_FOLDER(),
             trigger=open_folder,
             single=True,
-            tooltip="Open the folder of the album's first track in File Explorer.",
+            tooltip=words.LIBRARY_ALBUM_FOLDER_TIP(),
         )
 
     def _album_copy_item(self, entries: Sequence[Any]) -> TrackMenuItem:
@@ -1509,9 +1498,11 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="copy_path",
             group=PLAY,
-            text=counted(tracks, "Copy the track's path", "Copy {n} track paths"),
+            text=_menu_action(
+                tracks, words.LIBRARY_MENU_ALBUM_COPY, words.LIBRARY_MANY_MENU_ALBUM_COPY
+            ),
             trigger=copy,
-            tooltip="Copy the full path of each of the albums' tracks, one per line.",
+            tooltip=words.LIBRARY_ALBUM_COPY_TIP(),
         )
 
     # -- Duplicates ----------------------------------------------------------------------------
@@ -1527,7 +1518,7 @@ class TrackMenuController(WindowController):
         items: list[TrackMenuItem | None] = [
             None
             if kept is None
-            else mirror(kept.play_button, key="play", group=PLAY, text="Play the kept copy"),
+            else mirror(kept.play_button, key="play", group=PLAY, text=words.LIBRARY_KEPT()),
             self.stop_item(),
             None if kept is None else self.open_folder_item([Path(kept.copy.path)]),
             self.show_in_library_item(paths, source="Duplicates"),
@@ -1560,14 +1551,14 @@ class TrackMenuController(WindowController):
             ]
             check = card.remove_check
             items: list[TrackMenuItem | None] = [
-                mirror(card.play_button, key="play", group=PLAY, text="Play this copy"),
+                mirror(card.play_button, key="play", group=PLAY, text=words.LIBRARY_PLAY_COPY()),
                 self.spectrogram_item([path]),
                 self.stop_item(),
                 self.open_folder_item([path]),
                 self.show_in_library_item([path], source="Duplicates"),
                 self.copy_paths_item([path]),
                 *[
-                    mirror(action, key="keep_this", group=TAGS, text="Keep this copy instead")
+                    mirror(action, key="keep_this", group=TAGS, text=words.LIBRARY_KEEP_INSTEAD())
                     for action in keep[:1]
                 ],
                 None
@@ -1576,7 +1567,9 @@ class TrackMenuController(WindowController):
                     check,
                     key="mark_remove",
                     group=FILES,
-                    text="Keep this copy" if check.isChecked() else "Mark this copy to remove",
+                    text=words.LIBRARY_KEEP_COPY()
+                    if check.isChecked()
+                    else words.LIBRARY_MARK_COPY(),
                 ),
                 mirror(comparison.remove_button, key="remove_copies", group=FILES, changes="files"),
             ]
@@ -1597,8 +1590,18 @@ class TrackMenuController(WindowController):
         if not paths:
             return None
         items: list[TrackMenuItem | None] = [
-            mirror(controller.play_duplicate_member_button, key="play", group=PLAY, text="Play"),
-            mirror(controller.stop_duplicate_playback_button, key="stop", group=PLAY, text="Stop"),
+            mirror(
+                controller.play_duplicate_member_button,
+                key="play",
+                group=PLAY,
+                text=words.LIBRARY_PLAY(),
+            ),
+            mirror(
+                controller.stop_duplicate_playback_button,
+                key="stop",
+                group=PLAY,
+                text=words.LIBRARY_STOP(),
+            ),
             self.open_folder_item(paths),
             self.show_in_library_item(paths, source="Duplicates"),
             self.copy_paths_item(paths),
@@ -1649,10 +1652,9 @@ class TrackMenuController(WindowController):
                     TrackMenuItem(
                         key=f"choice_{position}",
                         group=TAGS,
-                        text=f"Use “{value}”",
+                        text=words.LIBRARY_MENU_USE(value=str(value)),
                         trigger=partial(page.choose, row, value),
-                        tooltip="Use this value for the row (a decision; nothing is written "
-                        "until Apply).",
+                        tooltip=words.LIBRARY_CHOICE_TIP(),
                     )
                 )
             if not any(item is not None for item in items):
@@ -1679,7 +1681,7 @@ class TrackMenuController(WindowController):
                         TrackMenuItem(
                             key="check_plex_sidecar",
                             group=PLEX,
-                            text="Check what Plex shows…",
+                            text=words.LIBRARY_PLEX_ACTUAL(),
                             trigger=lambda: self._open_plex_nfo(paths[0], receipt),
                             single=True,
                         )
@@ -1727,8 +1729,8 @@ class TrackMenuController(WindowController):
         return TrackMenuItem(
             key="review_server_refresh",
             group=PLEX,
-            text="Review media server refresh\u2026",
-            tooltip="Review the verified changes and server mappings for this Activity receipt.",
+            text=words.LIBRARY_MEDIA_REFRESH(),
+            tooltip=words.LIBRARY_MEDIA_REFRESH_TIP(),
             trigger=partial(
                 window.tools_wiring.open_media_servers, receipt_id=entry.operation_ids[0]
             ),

@@ -10,19 +10,62 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QPushButton, QV
 
 from beatneat.domain.playlist_recipe_fields import (
     ADDITIONAL_PLAYLIST_FIELDS,
-    PLAYLIST_FIELD_LABELS,
     PlaylistField,
     PlaylistMetadataRule,
     PlaylistRuleOperator,
     playlist_field_operators,
     playlist_numeric_rule_field,
 )
+from beatneat.messages import Message
+from beatneat.ui import review_messages as words
 
-_OPERATOR_LABELS: dict[PlaylistRuleOperator, str] = {
-    "is": "Is",
-    "contains": "Contains",
-    "at_least": "At least",
-    "at_most": "At most",
+_FIELDS = {
+    "title": words.RECIPE_FIELD_TITLE,
+    "artist": words.RECIPE_FIELD_ARTIST,
+    "album": words.RECIPE_FIELD_ALBUM,
+    "album_artist": words.RECIPE_FIELD_ALBUM_ARTIST,
+    "genre": words.RECIPE_FIELD_GENRE,
+    "date": words.RECIPE_FIELD_DATE,
+    "year": words.RECIPE_FIELD_YEAR,
+    "decade": words.RECIPE_FIELD_DECADE,
+    "track": words.RECIPE_FIELD_TRACK,
+    "track_total": words.RECIPE_FIELD_TRACK_TOTAL,
+    "disc": words.RECIPE_FIELD_DISC,
+    "disc_total": words.RECIPE_FIELD_DISC_TOTAL,
+    "composer": words.RECIPE_FIELD_COMPOSER,
+    "producer": words.RECIPE_FIELD_PRODUCER,
+    "publisher": words.RECIPE_FIELD_PUBLISHER,
+    "filename": words.RECIPE_FIELD_FILENAME,
+    "format": words.RECIPE_FIELD_FORMAT,
+    "quality": words.RECIPE_FIELD_QUALITY,
+    "duration": words.RECIPE_FIELD_DURATION,
+    "size": words.RECIPE_FIELD_SIZE,
+    "bitrate": words.RECIPE_FIELD_BITRATE,
+    "sample_rate": words.RECIPE_FIELD_SAMPLE_RATE,
+    "channels": words.RECIPE_FIELD_CHANNELS,
+    "artwork_count": words.RECIPE_FIELD_ARTWORK_COUNT,
+    "date_added": words.RECIPE_FIELD_DATE_ADDED,
+    "date_modified": words.RECIPE_FIELD_DATE_MODIFIED,
+    "date_inspected": words.RECIPE_FIELD_DATE_INSPECTED,
+    "integrity": words.RECIPE_FIELD_INTEGRITY,
+    "bpm": words.RECIPE_FIELD_BPM,
+    "musical_key": words.RECIPE_FIELD_MUSICAL_KEY,
+    "mood": words.RECIPE_FIELD_MOOD,
+    "energy": words.RECIPE_FIELD_ENERGY,
+    "valence": words.RECIPE_FIELD_VALENCE,
+    "recently_fixed": words.RECIPE_FIELD_RECENTLY_FIXED,
+}
+
+
+def field_label(key: PlaylistField) -> str:
+    return _FIELDS[key]()
+
+
+_OPERATOR_LABELS: dict[PlaylistRuleOperator, Message] = {
+    "is": words.RECIPE_METADATA_IS,
+    "contains": words.RECIPE_METADATA_CONTAINS,
+    "at_least": words.RECIPE_METADATA_LOWER,
+    "at_most": words.RECIPE_METADATA_UPPER,
 }
 
 
@@ -39,11 +82,11 @@ class PlaylistMetadataEditor(QWidget):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self.setAccessibleName("Playlist metadata rules")
+        self.setAccessibleName(words.RECIPE_METADATA_RULES())
         self._rows: list[_FieldRow] = []
         self._layout = QVBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
-        self.add_button = QPushButton("Add field rule", self, autoDefault=False)
+        self.add_button = QPushButton(words.RECIPE_METADATA_ADD(), self, autoDefault=False)
         self.add_button.setMinimumHeight(24)
         self.add_button.clicked.connect(lambda: self._add_row())
         self._layout.addWidget(self.add_button)
@@ -54,10 +97,14 @@ class PlaylistMetadataEditor(QWidget):
         try:
             row.comparison.clear()
             for operator in playlist_field_operators(key):
-                row.comparison.addItem(_OPERATOR_LABELS[operator], operator)
+                row.comparison.addItem(_OPERATOR_LABELS[operator](), operator)
         finally:
             row.comparison.blockSignals(with_signals)
-        row.value.setPlaceholderText("Number" if playlist_numeric_rule_field(key) else "Value")
+        row.value.setPlaceholderText(
+            words.RECIPE_METADATA_NUMBER()
+            if playlist_numeric_rule_field(key)
+            else words.RECIPE_METADATA_VALUE()
+        )
         self.changed.emit()
 
     def _add_row(self, rule: PlaylistMetadataRule | None = None) -> None:
@@ -68,15 +115,15 @@ class PlaylistMetadataEditor(QWidget):
         form.setContentsMargins(0, 0, 0, 0)
         line = QHBoxLayout()
         field = QComboBox(container)
-        field.setAccessibleName("Playlist rule field")
+        field.setAccessibleName(words.RECIPE_METADATA_FIELD())
         for key in ADDITIONAL_PLAYLIST_FIELDS:
-            field.addItem(PLAYLIST_FIELD_LABELS[key], key)
+            field.addItem(field_label(key), key)
         comparison = QComboBox(container)
-        comparison.setAccessibleName("Playlist rule comparison")
-        remove = QPushButton("Remove", container, autoDefault=False)
-        remove.setAccessibleName("Remove this playlist rule")
+        comparison.setAccessibleName(words.RECIPE_METADATA_COMPARISON())
+        remove = QPushButton(words.RECIPE_METADATA_REMOVE(), container, autoDefault=False)
+        remove.setAccessibleName(words.RECIPE_METADATA_REMOVE_RULE())
         value = QLineEdit(container)
-        value.setAccessibleName("Playlist rule value")
+        value.setAccessibleName(words.RECIPE_METADATA_RULE_VALUE())
         row = _FieldRow(container, field, comparison, value)
         if rule is not None:
             field.setCurrentIndex(field.findData(rule.field))
@@ -124,8 +171,6 @@ class PlaylistMetadataEditor(QWidget):
                 value = float(text) if playlist_numeric_rule_field(field) else text
                 rule = PlaylistMetadataRule(field=field, operator=operator, value=value)
             except (ValueError, OverflowError) as error:
-                raise ValueError(
-                    f"Enter a valid value for {PLAYLIST_FIELD_LABELS[field]}."
-                ) from error
+                raise ValueError(words.RECIPE_METADATA_INVALID(field=field_label(field))) from error
             results.append(rule.model_dump(mode="json"))
         return results

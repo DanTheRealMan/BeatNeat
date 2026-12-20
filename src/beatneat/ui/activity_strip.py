@@ -24,10 +24,34 @@ from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
+from beatneat.messages import display_time, viewing_draft
+from beatneat.ui import review_messages as msg
+from beatneat.ui.activity_jobs import job_name
 from beatneat.ui.home_workspace import RunningJob
 
 # How often the line follows the window's jobs.
 POLL_MS: Final = 500
+
+
+class StripStatusLabel(QLabel):
+    """A successful retry can clear its own layout warning, never a later job notice."""
+
+    _layout_warning = False
+
+    def setText(self, text: str, /) -> None:
+        self._layout_warning = False
+        super().setText(text)
+
+    def clear(self) -> None:
+        self._layout_warning = False
+        super().clear()
+
+    def layout_save_changed(self, failed: bool) -> None:
+        if failed:
+            self._layout_warning = True
+            super().setText(msg.ACTIVITY_FEED_LAYOUT_ERROR())
+        elif self._layout_warning:
+            self.setText(msg.ACTIVITY_STRIP_LAYOUT_SAVED())
 
 
 def running_line(jobs: Sequence[RunningJob]) -> str:
@@ -36,14 +60,16 @@ def running_line(jobs: Sequence[RunningJob]) -> str:
     if not jobs:
         return ""
     first = jobs[0]
-    parts = [first.label]
+    parts = [job_name(first.label)]
     if first.total and first.done is not None:
-        parts.append(f"{first.done:,} of {first.total:,}")
+        parts.append(msg.ACTIVITY_STRIP_OF(done=first.done, total=first.total))
     if first.detail:
         parts.append(first.detail)
     text = " · ".join(parts)
     if len(jobs) > 1:
-        text += f" · {len(jobs) - 1:,} more: " + ", ".join(job.label for job in jobs[1:])
+        text += " · " + msg.ACTIVITY_STRIP_MORE(
+            n=len(jobs) - 1, jobs=", ".join(job_name(job.label) for job in jobs[1:])
+        )
     return text
 
 
@@ -74,12 +100,12 @@ class ActivityStripJobs(QObject):
         self._clock = clock
         self.label: QLabel = _ClickableLabel(open_activity)
         self.label.setObjectName("activityStripJobs")
-        self.label.setAccessibleName("Running jobs")
+        self.label.setAccessibleName(msg.ACTIVITY_STRIP_LABEL())
         self.label.setProperty("typeStyle", "caption")
         self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.label.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.label.setToolTip("What the desktop is doing now. Click to open Activity.")
+        self.label.setToolTip(msg.ACTIVITY_STRIP_TIP())
         self.label.hide()
         self._running: tuple[str, ...] = ()
         self._finished = ""
@@ -121,8 +147,8 @@ class ActivityStripJobs(QObject):
             return
         if self._last_labels and not self._finished:
             # It ended without a completion message (a failure has its banner): name it.
-            names = ", ".join(self._last_labels)
-            self._finished = f"Finished {self._stamp()} · {names}"
+            names = ", ".join(map(job_name, self._last_labels))
+            self._finished = msg.ACTIVITY_STRIP_FINISHED(time=self._stamp(), title=names)
         self._last_labels = ()
         if self._finished:
             self._show(self._finished, running=False)
@@ -132,7 +158,7 @@ class ActivityStripJobs(QObject):
     def finished(self, title: str, detail: str = "") -> None:
         """A job's completion message: the line says what finished, and when."""
 
-        text = f"Finished {self._stamp()} · {title.rstrip('.')}"
+        text = msg.ACTIVITY_STRIP_FINISHED(time=self._stamp(), title=title.rstrip("."))
         if detail:
             text += f" · {detail}"
         self._finished = text
@@ -146,18 +172,25 @@ class ActivityStripJobs(QObject):
         self._timer.stop()
 
     def _stamp(self) -> str:
-        return self._clock().strftime("%H:%M")
+        # This clock provides local wall time, unlike the UTC journal timestamps.
+        now = self._clock()
+        return display_time(now.astimezone()) if viewing_draft() else now.strftime("%H:%M")
 
     def _show(self, text: str, *, running: bool, every: Sequence[RunningJob] = ()) -> None:
         self._running = (text,) if running else ()
         self.label.setProperty("running", running)
         self.label.setText(text)
         # The tooltip lists every running job with what it is doing.
-        lines = [f"{job.label}: {job.detail}" if job.detail else job.label for job in every]
-        if not lines and text:
+        lines = [
+            msg.ACTIVITY_STRIP_DETAIL(job=job_name(job.label), detail=job.detail)
+            if job.detail
+            else job_name(job.label)
+            for job in every
+        ]
+        if not every:
             lines = [text]
         lines.append("")
-        lines.append("Click to open Activity: one row per thing you did.")
+        lines.append(msg.ACTIVITY_STRIP_CLICK())
         self.label.setToolTip("\n".join(lines))
         self.label.show()
 

@@ -28,6 +28,8 @@ from typing import Any, Final, Protocol
 from PySide6.QtCore import QCoreApplication, QObject, QSize, Signal
 from PySide6.QtWidgets import QSizePolicy, QVBoxLayout, QWidget
 
+from beatneat.messages import Message, current_catalog, using_catalog
+from beatneat.ui import review_messages as words
 from beatneat.ui.genre_relations.help import SUBTITLES, TITLES
 from beatneat.ui.genre_relations.host import DEFAULT_BASIS, RelationFigures, read_figures
 from beatneat.ui.genre_relations.panels import (
@@ -49,54 +51,26 @@ RELATION_VIEWS: Final[tuple[tuple[str, str], ...]] = (
 # The height a view asks for above its least (it fills whatever the explorer gives it).
 LEAST_EXTRA: Final = 80
 # Why each view does not follow a shared choice (its disabled control says it).
-WHY_NOT: Final[dict[str, tuple[tuple[str, str], ...]]] = {
+WHY_NOT: Final[dict[str, tuple[tuple[str, Message], ...]]] = {
     "sankey": (
-        ("measure", "Flow has its own Artists or Albums switch, so Count doesn't change it."),
-        (
-            "level",
-            "Flow always follows families from decade to decade, so Families or Styles doesn't "
-            "change it.",
-        ),
-        (
-            "played",
-            "Flow places each artist by its tracks' own decades, so Played in doesn't apply to "
-            "it: it shows every year.",
-        ),
+        ("measure", words.GRELATIONS_WHY_SANKEY_MEASURE),
+        ("level", words.GRELATIONS_WHY_SANKEY_LEVEL),
+        ("played", words.GRELATIONS_WHY_SANKEY_PLAYED),
     ),
     "wheel": (
-        ("measure", "The genre wheel counts tracks, so Count doesn't change it."),
-        (
-            "level",
-            "The genre wheel shows families and their styles together, so Families or Styles "
-            "doesn't change it.",
-        ),
-        (
-            "played",
-            "The genre wheel counts tracks by their own year, so Played in doesn't apply to it: "
-            "it shows every year.",
-        ),
+        ("measure", words.GRELATIONS_WHY_WHEEL_MEASURE),
+        ("level", words.GRELATIONS_WHY_WHEEL_LEVEL),
+        ("played", words.GRELATIONS_WHY_WHEEL_PLAYED),
     ),
     "tree": (
-        ("measure", "The taxonomy tree counts tracks, so Count doesn't change it."),
-        (
-            "level",
-            "The taxonomy tree shows families, their styles and top artists together, so "
-            "Families or Styles doesn't change it.",
-        ),
-        (
-            "played",
-            "The taxonomy tree counts tracks by their own year, so Played in doesn't apply to "
-            "it: it shows every year.",
-        ),
+        ("measure", words.GRELATIONS_WHY_TREE_MEASURE),
+        ("level", words.GRELATIONS_WHY_TREE_LEVEL),
+        ("played", words.GRELATIONS_WHY_TREE_PLAYED),
     ),
     "network": (
-        ("measure", "Network links styles by the tracks they share, so Count doesn't change it."),
-        ("level", "Network always shows styles, so Families or Styles doesn't change it."),
-        (
-            "played",
-            "Network links styles by the tracks they share, by their own year, so Played in "
-            "doesn't apply to it: it shows every year.",
-        ),
+        ("measure", words.GRELATIONS_WHY_NETWORK_MEASURE),
+        ("level", words.GRELATIONS_WHY_NETWORK_LEVEL),
+        ("played", words.GRELATIONS_WHY_NETWORK_PLAYED),
     ),
 }
 
@@ -127,7 +101,7 @@ class FiguresLoader(QObject):
     def key(
         factory: Any, filters: Any, basis: str = DEFAULT_BASIS, span: Any = None
     ) -> tuple[int, str]:
-        return (id(factory), repr((filters, basis, span)))
+        return (id(factory), repr((filters, basis, span, current_catalog().language)))
 
     def cached(
         self, factory: Any, filters: Any, basis: str = DEFAULT_BASIS, span: Any = None
@@ -147,12 +121,13 @@ class FiguresLoader(QObject):
             return None
         self._wanted = key
         generation = self._generation
+        catalog = current_catalog()
 
         def work(_progress: object) -> tuple[tuple[int, str], RelationFigures, int]:
             from beatneat.ui.gui_thread_priority import long_lived_build
 
             # No full collection of the window's heap while the figures arrive and are adapted.
-            with long_lived_build():
+            with long_lived_build(), using_catalog(catalog):
                 return key, read_figures(factory, filters, basis, span), generation
 
         def start() -> None:
@@ -281,9 +256,9 @@ class RelationExplorerView(QWidget):
     def _failed(self, key: object, message: str) -> None:
         if key != self._wanted:
             return  # an older request's failure: the shown scope's read goes on
-        self._problem = message or "the read failed"
+        self._problem = message or words.GRELATIONS_FIGURES_FAILED()
         self.panel.setEnabled(False)
-        note = f"These figures could not be read: {self._problem}"
+        note = words.GRELATIONS_FIGURES_ERROR(reason=self._problem)
         self.panel.note_label.setText(note)
         self.panel.note_label.setVisible(True)
 
@@ -323,8 +298,8 @@ def register_relation_views(
         section.register_view(
             spec_type(
                 view=name,
-                title=TITLES[name],
-                description=SUBTITLES[name],
+                title=TITLES[name](),
+                description=SUBTITLES[name](),
                 build=build,
                 group=group,
                 uses_level=False,
@@ -333,7 +308,7 @@ def register_relation_views(
                 uses_basis=name == "sankey",
                 uses_measure=False,
                 load=load,
-                why_not=WHY_NOT[name],
+                why_not=tuple((key, reason()) for key, reason in WHY_NOT[name]),
                 fills=True,
                 load_years=True,
             )

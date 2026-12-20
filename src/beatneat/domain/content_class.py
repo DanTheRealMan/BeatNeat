@@ -43,6 +43,7 @@ from pathlib import PurePath, PureWindowsPath
 from typing import Final, Literal
 
 from beatneat.domain.curation_rule_names import rule_name
+from beatneat.domain.naming_parts import without_leading_year
 
 type ContentClass = Literal[
     "music",
@@ -267,7 +268,8 @@ _PERSONAL_WORDS: Final = re.compile(
 )
 _UNREADABLE_TAG: Final = re.compile(r"^[?\s\ufffd]+$")
 _SEPARATOR: Final = re.compile(r"\s+[-\u2013\u2014]\s+")
-_TRACK_PREFIX: Final = re.compile(r"^\s*(?:\d{1,3}[\s._-]+|\(\d{1,3}\)\s*)")
+# 0.9.2: also "02-07 - ", the disc and the track as BeatNeat writes them.
+_TRACK_PREFIX: Final = re.compile(r"^\s*(?:\d{1,2}-\d{1,3}\s+-\s+|\d{1,3}[\s._-]+|\(\d{1,3}\)\s*)")
 _COPY_SUFFIX: Final = re.compile(r"(?:[\s_-]*copy\s*\(\d+\)|\s*\(\d+\)|\[\d+\])$", re.IGNORECASE)
 
 
@@ -292,8 +294,8 @@ def file_stem(path: str) -> str:
     pure: PurePath = PureWindowsPath(path) if "\\" in path or ":" in path else PurePath(path)
     stem = pure.stem
     stem = _COPY_SUFFIX.sub("", stem).strip()
-    stem = _TRACK_PREFIX.sub("", stem).strip()
-    return stem
+    stem = _TRACK_PREFIX.sub("", without_leading_year(stem)).strip()
+    return without_leading_year(stem)
 
 
 def is_generic_source(name: str | None, generic_names: Collection[str] = ()) -> bool:

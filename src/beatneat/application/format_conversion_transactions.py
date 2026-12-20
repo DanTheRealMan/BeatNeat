@@ -13,7 +13,7 @@ from uuid import uuid4
 from mutagen import MutagenError
 
 from beatneat import platform_paths
-from beatneat.application import navidrome_moves
+from beatneat.application import exact_files, navidrome_moves
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import (
     CompanionFileError,
@@ -502,9 +502,13 @@ class FormatConversionTransactions:
             for swap in swaps:
                 require_prepared_playlist_swap(swap)
             if paths.retire_source:
-                _remove_verified_source(
-                    paths.source, original, source_stat, operation_id=operation_id
-                )
+                # The song's only other full copy is looked at once more, right before this.
+                with exact_files.hold(
+                    paths.backup, (original.size_bytes, original.sha256_hex)
+                ) as backup:
+                    _remove_verified_source(
+                        paths.source, original, source_stat, operation_id=operation_id, keep=backup
+                    )
             _publish_without_replace(paths.stage, paths.target)
             identity = _owned_identity(paths.target, proof)
             if identity is None:
@@ -829,7 +833,14 @@ class FormatConversionTransactions:
                 if paths.retire_source and not path_present(paths.source):
                     _restore(paths.backup, paths.source, source_bytes)
                 if paths.retire_source and not _matches_bytes(paths.source, source_bytes):
-                    raise ValueError("The original path changed during publication.")
+                    raise ValueError(
+                        f'Another file is at "{paths.source}" now, and it stays. '
+                        + (
+                            f'The original is at "{paths.backup}".'
+                            if _matches_bytes(paths.backup, source_bytes)
+                            else "The copy of the original could not be verified."
+                        )
+                    )
                 if (
                     not paths.replaced_in_place
                     and not path_present(paths.stage)

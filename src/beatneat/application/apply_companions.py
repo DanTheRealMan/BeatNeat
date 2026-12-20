@@ -30,6 +30,7 @@ from beatneat.application.filename_rename import (
     _retire_album_copy,
     _reverse_move,
     _verified_copy,
+    rename_stage,
 )
 from beatneat.application.intake_inbox import is_manual_lane
 from beatneat.application.metadata_mutation import MetadataMutationError, receipt_from_event
@@ -229,7 +230,11 @@ def move_apply_companions(
 
 
 def require_companion_layout(
-    manifest: MutationManifest, *, at_target: bool, allow_restored_predecessors: bool = False
+    manifest: MutationManifest,
+    *,
+    at_target: bool,
+    allow_restored_predecessors: bool = False,
+    restored_name: Path | None = None,
 ) -> None:
     """Each exact companion is on the expected side, its other name is vacant, and Undo exists."""
 
@@ -238,7 +243,11 @@ def require_companion_layout(
             if manifest.retains_album_companions and at_target:
                 _require_no_new_source_companions(manifest)
             return
-        _require_ownership(manifest, allow_restored_predecessors=allow_restored_predecessors)
+        _require_ownership(
+            manifest,
+            allow_restored_predecessors=allow_restored_predecessors,
+            restored_name=None if at_target else restored_name,
+        )
         for move in manifest.companions:
             expected, vacant = (
                 (move.target_path, move.source.path)
@@ -314,6 +323,7 @@ def recover_companion_layout(
     at_target: bool,
     operation_id: str,
     allow_restored_predecessors: bool = False,
+    finish_undo: bool = False,
 ) -> bool:
     """Recover an unambiguous sidecar layout under the parent's durable recovery intent."""
 
@@ -339,6 +349,21 @@ def recover_companion_layout(
                 ):
                     return False
                 continue
+            if finish_undo and not at_target and destination:
+                from beatneat.application.exact_files import retire_after_restore
+
+                # The private copy precedes publication. Afterwards both visible
+                # names may survive until removal. Each needs its own exact check.
+                stage = rename_stage(move.source.path, operation_id)
+                if path_present(stage):
+                    if original:
+                        return False
+                    retire_after_restore(move.target_path, move.source, stage, move.source)
+                elif original:
+                    retire_after_restore(
+                        move.source.path, move.source, move.target_path, move.source
+                    )
+                    continue
             if original == destination:
                 return False
             occupied = move.source.path if original else move.target_path
@@ -356,7 +381,12 @@ def recover_companion_layout(
     return True
 
 
-def _require_ownership(manifest: MutationManifest, *, allow_restored_predecessors: bool) -> None:
+def _require_ownership(
+    manifest: MutationManifest,
+    *,
+    allow_restored_predecessors: bool,
+    restored_name: Path | None = None,
+) -> None:
     source, target = manifest.source.path, manifest.target_path
     source_siblings = folder_paths(source.parent)
     target_siblings = (
@@ -368,7 +398,7 @@ def _require_ownership(manifest: MutationManifest, *, allow_restored_predecessor
         raise MetadataMutationError("A companion file's audio ownership has changed.")
     if any(move.shared_folder and not move.copy for move in manifest.companions):
         require_original_album_owners(
-            source,
+            restored_name or source,
             source_siblings,
             manifest.folder_departures if allow_restored_predecessors else (),
         )
@@ -388,6 +418,19 @@ def _require_no_new_source_companions(manifest: MutationManifest) -> None:
             and path.suffix.casefold() in TRACK_COMPANION_SUFFIXES
             and not is_album_companion(path)
         ) or (folder_at_risk and is_album_companion(path)):
+            from beatneat.application.bulk_undo_recovery import returning_album
+
+            if is_album_companion(path) and any(
+                move.shared_folder
+                and not move.copy
+                and move.source.path == path
+                and not path_present(move.target_path)
+                and _matches(path, move.source)
+                and _matches(platform_paths.managed_path(owner.companion_backup(move)), move.source)
+                for owner in returning_album.get()
+                for move in owner.companions
+            ):
+                continue
             raise MetadataMutationError("The original folder gained a companion during Apply.")
 
 

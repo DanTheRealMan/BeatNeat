@@ -10,13 +10,15 @@ Synthetic genres only.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from typing import Any
 
 import pytest
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QImage, QPainter, QPaintEvent
 from tests.genre_relations_fixtures import genre_graph
 
+from beatneat.ui import widget_paint
 from beatneat.ui.genre_relations.base import LAYOUTS, RelationView
 from beatneat.ui.genre_relations.network_view import GenreNetworkView
 from beatneat.ui.genre_relations.tree_layout import ROOT
@@ -97,4 +99,88 @@ def test_the_network_skips_a_label_without_its_genre_or_place(
     if not labelled:
         del view._labels[key]
     for emphasis in (None, {key, other}):
-        assert any(_painted(view, labels_for=emphasis))
+        rest = _painted(view, labels_for=emphasis)
+        assert any(rest)
+        if labelled:
+            stale = view._labels.pop(key)
+            assert rest == _painted(view, labels_for=emphasis)
+            view._labels[key] = stale
+
+
+class _ObservedNetwork(GenreNetworkView):
+    """Keep the actual painter alive so implicit destruction cannot hide a missing end()."""
+
+    last_painter: QPainter | None = None
+    escaped: Exception | None = None
+    failure: type[Exception] | None = None
+    completed = 0
+
+    def _paint(self, painter: QPainter, theme: str) -> None:
+        self.last_painter = painter
+        if self.failure is not None:
+            raise self.failure("private track name")
+        super()._paint(painter, theme)
+        self.completed += 1
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        try:
+            super().paintEvent(event)
+        except Exception as error:
+            # Even on a broken implementation, never return an active painter to Qt.
+            if self.last_painter is not None and self.last_painter.isActive():
+                self.last_painter.end()
+            self.escaped = error
+
+
+@pytest.mark.parametrize("gone", ["genre", "place"])
+def test_live_repaint_finishes_without_a_network_endpoint(qtbot: Any, gone: str) -> None:
+    view = _ObservedNetwork()
+    _shown(qtbot, view, 3)
+    key = next(key for key in view._labels if view._neighbours.get(key))
+    del (view._nodes if gone == "genre" else view._screen)[key]
+    for hover in (None, key, next(iter(view._neighbours[key]))):
+        view.set_hover(hover)
+        view.last_painter = None
+        before = view.completed
+        view.repaint()
+        assert view.escaped is None
+        assert view.last_painter is not None and not view.last_painter.isActive()
+        assert view.completed > before
+    assert view._layer_job() is not None
+
+
+def test_every_failed_repaint_reaches_the_test_but_only_one_warning_per_kind_and_widget(
+    qtbot: Any, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caplog.set_level(logging.WARNING, logger="beatneat.ui")
+    views = [_ObservedNetwork(), _ObservedNetwork()]
+    for view in views:
+        _shown(qtbot, view, 3)
+        # Capture only these deliberate failures. The suite must see any others.
+        assert widget_paint._on_paint_error is not None
+        for kind in (ValueError, ArithmeticError):
+            reports: list[str] = []
+            with monkeypatch.context() as patch:
+                patch.setattr(widget_paint, "_on_paint_error", reports.append)
+                patch.setattr(view, "failure", kind)
+                view.repaint()
+                view.repaint()
+            assert reports == [f"Could not finish painting _ObservedNetwork ({kind.__name__})"] * 2
+        assert view.escaped is None
+        assert view.last_painter is not None and not view.last_painter.isActive()
+        view.last_painter = None
+        before = view.completed
+        view.repaint()
+        assert view.completed > before
+        assert view.last_painter is not None and not view.last_painter.isActive()
+        assert view.escaped is None
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if "_ObservedNetwork" in record.getMessage()
+    ]
+    assert len(warnings) == 4
+    assert sum("ArithmeticError" in message for message in warnings) == 2
+    assert sum("ValueError" in message for message in warnings) == 2
+    assert "private track name" not in caplog.text

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import Mock
 
 import pytest
 
+from beatneat.application.activity_feed import ActivityEntry, WriteDescription
+from beatneat.application.home_overview import RecentChange
+from beatneat.messages import load_catalog, using_catalog
 from beatneat.ui.activity_wiring import ActivityController
 
 
@@ -16,7 +20,12 @@ def _activity() -> Mock:
     activity._closed = False
     # "With its repair" runs the chunk's operation. Its parent entry need not have one.
     activity._undo_entry = SimpleNamespace(
-        key="apply-1", source="review", title="Wrote 1 track · with its repair", undo_operation=None
+        key="apply-1",
+        source="review",
+        title="Wrote 1 track · with its repair",
+        detail="",
+        description=None,
+        undo_operation=None,
     )
     return activity
 
@@ -84,3 +93,29 @@ def test_finished_repair_undo_announces_the_verified_files() -> None:
     )
     activity._window.shell.announce.assert_called_once()
     assert "2 files came back" in activity._window.shell.announce.call_args.args[1]
+
+
+def test_finished_repair_undo_uses_the_description_in_the_selected_language() -> None:
+    activity = _activity()
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    activity._undo_entry = ActivityEntry(
+        "apply-1",
+        "write",
+        (),
+        "Recorded English title",
+        "",
+        now,
+        now,
+        count=2,
+        source="review",
+        change=RecentChange("batch", False, "bulk", ("apply-1",), 2, 0, now, now),
+        description=WriteDescription(moved=0, unified_artist=None),
+    )
+    with using_catalog(load_catalog("de")):
+        ActivityController._on_tool_undone(
+            cast(ActivityController, activity), "review.bulk_undo", {"restored_count": 2}
+        )
+    activity._window.shell.announce.assert_called_once()
+    title, detail = activity._window.shell.announce.call_args.args
+    assert title == "Rückgängig gemacht: 2 Titel geschrieben"
+    assert detail == "2 Dateien wurden aus ihren geprüften Sicherungen wiederhergestellt."

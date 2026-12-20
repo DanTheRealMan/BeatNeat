@@ -54,11 +54,14 @@ from PySide6.QtWidgets import (
 
 from beatneat.application.home_status import DecisionWeek
 from beatneat.application.review_pace import BulkReviewPace, ReviewPace
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON, set_action_icon
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.home_dashboard import freshness
 from beatneat.ui.home_glyphs import HomeGlyph
 from beatneat.ui.review_workspace import APPLY_BATCH_LIMIT
+from beatneat.ui.widget_paint import widget_painter
 
 # Under this card width the path turns vertical (the board's narrow layout).
 COMPACT_WIDTH: Final = 640
@@ -70,28 +73,20 @@ COUNT_COLUMN: Final = 52
 # A stage's side margins on the vertical path.
 _COMPACT_STAGE_MARGIN: Final = 10
 # The calibrated model's released cross-validation figure (the accuracy report).
-ACCURACY_TEXT: Final = (
-    "96.9% of confident whole proposals matched the decisions in the last cross-validation "
-    "(22,630 decided, 95% threshold)"
-)
-ACCURACY_DETAIL: Final = (
-    "The calibrated model's last cross-validation: of the whole proposals it was confident "
-    "about, 96.9% matched the decisions made (22,630 decided proposals, at the 95% threshold)."
-)
+ACCURACY_TEXT: Final = msg.HOME_ACCURACY.text
+ACCURACY_DETAIL: Final = msg.HOME_ACCURACY_TIP.text
 
 
 def single_pace_text(pace: ReviewPace) -> str:
     """'Approvals one at a time take you about 6 s each'."""
 
-    return f"Approvals one at a time take you about {_seconds(pace.seconds_per_decision)} s each"
+    return msg.HOME_SINGLE_PACE(seconds=_seconds(pace.seconds_per_decision))
 
 
 def bulk_pace_text(pace: BulkReviewPace) -> str:
-    """'Bulk approvals take you about 40 s per batch of 25'."""
-
-    return (
-        f"Bulk approvals take you about {_seconds(pace.seconds_per_batch)} s per batch of "
-        f"{pace.decisions_per_batch:,}"
+    """Estimated time to approve a typical batch."""
+    return msg.HOME_BULK_PACE(
+        seconds=_seconds(pace.seconds_per_batch), count=pace.decisions_per_batch
     )
 
 
@@ -104,11 +99,11 @@ def duration_text(seconds: float) -> str:
 
     minutes = round(seconds / 60)
     if minutes < 1:
-        return "under a minute"
+        return msg.HOME_UNDER_MINUTE()
     if minutes < 60:
-        return f"about {minutes:,} min"
+        return msg.HOME_ABOUT_MINUTES(minutes=minutes)
     hours, rest = divmod(minutes, 60)
-    return f"about {hours:,} h" + (f" {rest} min" if rest else "")
+    return msg.HOME_ABOUT_HOURS(hours=hours) + (f" {rest} min" if rest else "")
 
 
 def review_estimate(count: int, pace: ReviewPace | None, bulk: BulkReviewPace | None) -> str | None:
@@ -119,11 +114,11 @@ def review_estimate(count: int, pace: ReviewPace | None, bulk: BulkReviewPace | 
         return None
     parts: list[str] = []
     if pace is not None:
-        parts.append(f"{duration_text(count * pace.seconds_per_decision)} one at a time")
+        parts.append(msg.HOME_SINGLE_TIME(time=duration_text(count * pace.seconds_per_decision)))
     if bulk is not None:
         batches = math.ceil(count / max(1, bulk.decisions_per_batch))
-        parts.append(f"{duration_text(batches * bulk.seconds_per_batch)} in bulk")
-    return f"{count:,} at your pace: " + ", ".join(parts)
+        parts.append(msg.HOME_BULK_TIME(time=duration_text(batches * bulk.seconds_per_batch)))
+    return msg.HOME_ESTIMATE(count=count, duration=", ".join(parts))
 
 
 def _repolish(widget: QWidget) -> None:
@@ -210,26 +205,25 @@ class _Arrow(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         del event
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        width = 1.75
-        pen = QPen(QColor(theme_tokens(self)["line_strong"]), width)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        solid = QPen(pen)
-        pen.setDashPattern([3 / width, 4 / width])
-        painter.setPen(pen)
-        if self._down:
-            painter.drawLine(6, 2, 6, 14)
-            painter.setPen(solid)
-            painter.drawLine(2, 11, 6, 15)
-            painter.drawLine(6, 15, 10, 11)
-        else:
-            painter.drawLine(3, 6, 49, 6)
-            painter.setPen(solid)
-            painter.drawLine(45, 2, 49, 6)
-            painter.drawLine(49, 6, 45, 10)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            width = 1.75
+            pen = QPen(QColor(theme_tokens(self)["line_strong"]), width)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            solid = QPen(pen)
+            pen.setDashPattern([3 / width, 4 / width])
+            painter.setPen(pen)
+            if self._down:
+                painter.drawLine(6, 2, 6, 14)
+                painter.setPen(solid)
+                painter.drawLine(2, 11, 6, 15)
+                painter.drawLine(6, 15, 10, 11)
+            else:
+                painter.drawLine(3, 6, 49, 6)
+                painter.setPen(solid)
+                painter.drawLine(45, 2, 49, 6)
+                painter.drawLine(49, 6, 45, 10)
 
 
 class _Link(QWidget):
@@ -278,7 +272,9 @@ class _Link(QWidget):
             self._layout.addWidget(self._right, 1, 0, Qt.AlignmentFlag.AlignHCenter)
             self._layout.addWidget(self._note, 2, 0, Qt.AlignmentFlag.AlignHCenter)
             shown = (self._word, self._right, self._note)
-            self.setFixedWidth(64)
+            # A translated verb or note may be wider than the English arrow.
+            if not viewing_draft():
+                self.setFixedWidth(64)
         for widget in shown:
             widget.show()
 
@@ -300,7 +296,7 @@ class _Stage(QFrame):
         self.dot = HomeGlyph(shape, name="homeDecisionStageDot", side=28, tone=tone)
         self.name = _label(name.upper(), "homeDecisionStageName")
         self.number = _Count("—", "homeDecisionStageNumber")
-        self.caption = _label("Reading…", "homeDecisionStageCaption", wrap=True)
+        self.caption = _label(msg.HOME_READING(), "homeDecisionStageCaption", wrap=True)
         self.button = button
         self._grid = QGridLayout(self)
         self._grid.setContentsMargins(12, 12, 12, 12)
@@ -387,7 +383,7 @@ class _Stage(QFrame):
                 grid.addWidget(self.button, 4, 0, Qt.AlignmentFlag.AlignLeft)
 
     def show_count(self, count: int | None, caption: str, *, idle: bool = False) -> None:
-        self.number.setText("—" if count is None else f"{count:,}")
+        self.number.setText("—" if count is None else msg.HOME_NUMBER(value=count))
         self.caption.setText(caption)
         if self.property("idle") != idle:
             self.setProperty("idle", idle)
@@ -396,7 +392,7 @@ class _Stage(QFrame):
             self.dot.set_tone("idle" if idle else self.tone)
         self.setAccessibleName(
             f"{self.name.text().capitalize()}: "
-            + ("reading" if count is None else f"{count:,}")
+            + (msg.HOME_READING_NAME() if count is None else msg.HOME_NUMBER(value=count))
             + f". {' '.join(caption.split())}"
         )
 
@@ -523,27 +519,28 @@ class _QueueRow(QFrame):
         self.update()
 
     def show_count(self, count: int, name: str, detail: str) -> None:
-        self.number.setText(f"{count:,}")
+        self.number.setText(msg.HOME_NUMBER(value=count))
         self.words.set_parts(name, detail)
-        self.setAccessibleName(f"{count:,} {self.words.plain()}")
-        self.button.setAccessibleName(f"{self.button.text().rstrip('…')}: {count:,} {name}")
+        self.setAccessibleName(f"{msg.HOME_NUMBER(value=count)} {self.words.plain()}")
+        self.button.setAccessibleName(
+            f"{self.button.text().rstrip('…')}: {msg.HOME_NUMBER(value=count)} {name}"
+        )
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
         if not self._sub:
             return
         # The elbow from the duplicate groups' icon to the past removals under them.
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(QPen(QColor(theme_tokens(self)["line_strong"]), 1.5))
-        # To the count's line (the first of two when the button sits under the words).
-        middle = self.number.geometry().center().y() if self._stacked else self.height() / 2
-        painter.drawLine(QPointF(14, 0), QPointF(14, middle - 7))
-        painter.drawArc(QRectF(14, middle - 14, 14, 14), 180 * 16, 90 * 16)
-        # It ends short of the count, also when the count fills its column.
-        start = self.number.geometry().right() + 1 - count_width(self.number)
-        painter.drawLine(QPointF(21, middle), QPointF(max(21, min(48, start - 6)), middle))
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(QPen(QColor(theme_tokens(self)["line_strong"]), 1.5))
+            # To the count's line (the first of two when the button sits under the words).
+            middle = self.number.geometry().center().y() if self._stacked else self.height() / 2
+            painter.drawLine(QPointF(14, 0), QPointF(14, middle - 7))
+            painter.drawArc(QRectF(14, middle - 14, 14, 14), 180 * 16, 90 * 16)
+            # It ends short of the count, also when the count fills its column.
+            start = self.number.geometry().right() + 1 - count_width(self.number)
+            painter.drawLine(QPointF(21, middle), QPointF(max(21, min(48, start - 6)), middle))
 
 
 class _Spark(QWidget):
@@ -564,15 +561,17 @@ class _Spark(QWidget):
         count = max(1, len(weeks))
         self.setFixedWidth(count * self.BAR + (count - 1) * self.GAP)
         lines = [
-            f"{week.monday.strftime('%d %b').lstrip('0')}: approved {week.approved:,}, "
-            f"kept as is {week.kept:,}"
+            msg.HOME_WEEK_DETAIL(
+                label=msg.HOME_DATE(date=week.monday)
+                if viewing_draft()
+                else week.monday.strftime("%d %b").lstrip("0"),
+                approved=week.approved,
+                count=week.kept,
+            )
             for week in weeks
         ]
-        self.setToolTip("Decisions per week, by Monday\n" + "\n".join(lines) if lines else "")
-        self.setAccessibleName(
-            "Decisions per week, last eight weeks: approved, with kept as is on top. "
-            + "; ".join(lines)
-        )
+        self.setToolTip(msg.HOME_DECISIONS_WEEK() + "\n" + "\n".join(lines) if weeks else "")
+        self.setAccessibleName(msg.HOME_DECISIONS_CHART() + " " + "; ".join(lines))
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:
@@ -584,25 +583,24 @@ class _Spark(QWidget):
         tallest = max((week.approved + week.kept for week in weeks), default=0)
         if tallest <= 0:
             return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(Qt.PenStyle.NoPen)
-        height = self.height()
-        for index, week in enumerate(weeks):
-            left = index * (self.BAR + self.GAP)
-            approved = height * week.approved / tallest
-            kept = height * week.kept / tallest
-            if week.approved:
-                approved = max(1.0, approved)
-            if week.kept:
-                kept = max(1.0, kept)
-            painter.setBrush(QColor(tokens["accent"]))
-            painter.drawRect(QRectF(left, height - approved, self.BAR, approved))
-            painter.setBrush(QColor(tokens["line_strong"]))
-            painter.drawRoundedRect(
-                QRectF(left, height - approved - kept, self.BAR, kept), 1.5, 1.5
-            )
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            height = self.height()
+            for index, week in enumerate(weeks):
+                left = index * (self.BAR + self.GAP)
+                approved = height * week.approved / tallest
+                kept = height * week.kept / tallest
+                if week.approved:
+                    approved = max(1.0, approved)
+                if week.kept:
+                    kept = max(1.0, kept)
+                painter.setBrush(QColor(tokens["accent"]))
+                painter.drawRect(QRectF(left, height - approved, self.BAR, approved))
+                painter.setBrush(QColor(tokens["line_strong"]))
+                painter.drawRoundedRect(
+                    QRectF(left, height - approved - kept, self.BAR, kept), 1.5, 1.5
+                )
 
 
 class DecisionsPanel(QFrame):
@@ -620,7 +618,7 @@ class DecisionsPanel(QFrame):
     def __init__(self, parent: QWidget | None = None, *, defer_build: bool = False) -> None:
         super().__init__(parent)
         self.setObjectName("homeDecisions")
-        self.setAccessibleName("Your decisions")
+        self.setAccessibleName(msg.HOME_DECISIONS())
         # Preferred: its height follows its width (the path wraps and turns), never a height
         # hint measured at another width.
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
@@ -706,14 +704,16 @@ class DecisionsPanel(QFrame):
         layout = QHBoxLayout(header)
         layout.setContentsMargins(18, 14, 18, 12)
         layout.setSpacing(10)
-        title = _label("Your decisions", "homePanelHeading")
+        title = _label(msg.HOME_DECISIONS(), "homePanelHeading")
         layout.addWidget(title)
-        self._tagline = _label("decide, apply, done", "homeDecisionsTagline")
+        self._tagline = _label(msg.HOME_TAGLINE(), "homeDecisionsTagline")
         layout.addWidget(self._tagline, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addStretch(1)
-        analytics = _button("Analytics", "homeDecisionsAnalyticsButton", kind="quiet", icon="chart")
-        analytics.setAccessibleName("Open Analytics")
-        analytics.setToolTip("Open Analytics: every chart of your library and your decisions.")
+        analytics = _button(
+            msg.HOME_ANALYTICS(), "homeDecisionsAnalyticsButton", kind="quiet", icon="chart"
+        )
+        analytics.setAccessibleName(msg.HOME_OPEN_ANALYTICS())
+        analytics.setToolTip(msg.HOME_DECISION_TIP())
         analytics.clicked.connect(self.analytics_requested)
         layout.addWidget(analytics)
         return header
@@ -721,28 +721,34 @@ class DecisionsPanel(QFrame):
     def _build_flow(self) -> QWidget:
         flow = QWidget()
         flow.setObjectName("homeDecisionsFlow")
-        flow.setAccessibleName("From proposal to written")
-        self.review_button = _button("Start review", "homeDecisionsReviewButton", kind="primary")
-        self.review_button.setToolTip("Open Review at the proposals waiting for a decision.")
+        flow.setAccessibleName(msg.HOME_FLOW())
+        self.review_button = _button(
+            msg.HOME_START_REVIEW(), "homeDecisionsReviewButton", kind="primary"
+        )
+        self.review_button.setToolTip(msg.HOME_REVIEW_TIP())
         self.review_button.clicked.connect(lambda: self.destination_requested.emit("review"))
-        self.apply_button = _button("Apply…", "homeDecisionsApplyButton", kind="write")
+        self.apply_button = _button(msg.HOME_APPLY_OPEN(), "homeDecisionsApplyButton", kind="write")
         self.apply_button.setProperty("writeAction", True)
         self.apply_button.clicked.connect(self.apply_requested)
         self.activity_button = _button(
-            "View in Activity", "homeDecisionsActivityButton", kind="quiet"
+            msg.HOME_VIEW_ACTIVITY(), "homeDecisionsActivityButton", kind="quiet"
         )
-        self.activity_button.setToolTip("Open Activity: what was written, each with its Undo.")
+        self.activity_button.setToolTip(msg.HOME_VIEW_TIP())
         self.activity_button.clicked.connect(self.activity_requested)
-        self.review_stage = _Stage("review", "To review", "checklist", "accent", self.review_button)
-        self.approved_stage = _Stage("approved", "Approved", "pencil", "write", self.apply_button)
+        self.review_stage = _Stage(
+            "review", msg.HOME_TO_REVIEW(), "checklist", "accent", self.review_button
+        )
+        self.approved_stage = _Stage(
+            "approved", msg.STATE_APPROVED(), "pencil", "write", self.apply_button
+        )
         self.written_stage = _Stage(
-            "written", "Written", "check_circle", "ok", self.activity_button
+            "written", msg.HOME_WRITTEN_LABEL(), "check_circle", "ok", self.activity_button
         )
         for stage in (self.review_stage, self.approved_stage, self.written_stage):
             stage.number.font_changed.connect(self._fit_counts)
         self._links = (
-            _Link("Approve", "or keep\nas is"),
-            _Link("Apply", "with\nbackups"),
+            _Link(msg.APPROVE(), msg.HOME_OR_KEEP() if viewing_draft() else "or keep\nas is"),
+            _Link(msg.APPLY(), msg.HOME_BACKUPS() if viewing_draft() else "with\nbackups"),
         )
         self._flow_layout = QGridLayout(flow)
         self._flow_layout.setContentsMargins(18, 4, 18, 0)
@@ -789,12 +795,8 @@ class DecisionsPanel(QFrame):
         )
         words = QVBoxLayout()
         words.setSpacing(2)
-        words.addWidget(_label("Nothing waiting for you.", "homeDecisionsEmptyTitle"))
-        words.addWidget(
-            _label(
-                "New proposals appear here after research.", "homeDecisionsEmptyDetail", wrap=True
-            )
-        )
+        words.addWidget(_label(msg.HOME_NOTHING_WAITING(), "homeDecisionsEmptyTitle"))
+        words.addWidget(_label(msg.HOME_NEW_PROPOSALS(), "homeDecisionsEmptyDetail", wrap=True))
         layout.addLayout(words, 1)
         empty.hide()
         return empty
@@ -802,11 +804,11 @@ class DecisionsPanel(QFrame):
     def _build_queues(self) -> QWidget:
         box = QWidget()
         box.setObjectName("homeDecisionsQueues")
-        box.setAccessibleName("Also waiting for you")
+        box.setAccessibleName(msg.HOME_ALSO_WAITING())
         layout = QVBoxLayout(box)
         layout.setContentsMargins(34, 14, 18, 12)
         layout.setSpacing(0)
-        heading = _label("ALSO WAITING FOR YOU", "homeDecisionsQueuesLabel")
+        heading = _label(msg.HOME_ALSO_WAITING().upper(), "homeDecisionsQueuesLabel")
         heading.setContentsMargins(0, 0, 0, 6)
         layout.addWidget(heading)
 
@@ -827,14 +829,17 @@ class DecisionsPanel(QFrame):
                 "duplicates",
                 "copies",
                 "neutral",
-                open_button("Open Duplicates", "homeDecisionsDuplicatesButton", "duplicates"),
+                open_button(msg.HOME_DUPLICATES(), "homeDecisionsDuplicatesButton", "duplicates"),
             ),
             "past_removals": _QueueRow(
                 "past_removals",
                 None,
                 "neutral",
                 open_button(
-                    "Review…", "homeDecisionsPastRemovalsButton", "past_removals", quiet=True
+                    msg.HOME_REVIEW_OPEN(),
+                    "homeDecisionsPastRemovalsButton",
+                    "past_removals",
+                    quiet=True,
                 ),
                 sub=True,
             ),
@@ -842,14 +847,16 @@ class DecisionsPanel(QFrame):
                 "damaged",
                 "warning",
                 "danger",
-                open_button("Show files", "homeDecisionsDamagedButton", "decode"),
+                open_button(msg.HOME_SHOW_FILES(), "homeDecisionsDamagedButton", "decode"),
             ),
             # 0.8.63: saved verdicts from an older version of the integrity audit.
             "outdated": _QueueRow(
                 "outdated",
                 "history",
                 "neutral",
-                open_button("Check again", "homeDecisionsOutdatedButton", "integrity_recheck"),
+                open_button(
+                    msg.HOME_CHECK_AGAIN(), "homeDecisionsOutdatedButton", "integrity_recheck"
+                ),
             ),
             # 0.8.64: BPM and key suggestions the overnight measurement left to review.
             "measured_suggestions": _QueueRow(
@@ -857,20 +864,22 @@ class DecisionsPanel(QFrame):
                 "tag",
                 "neutral",
                 open_button(
-                    "Review…", "homeDecisionsMeasuredSuggestionsButton", "overnight_suggestions"
+                    msg.HOME_REVIEW_OPEN(),
+                    "homeDecisionsMeasuredSuggestionsButton",
+                    "overnight_suggestions",
                 ),
             ),
             "intake": _QueueRow(
                 "intake",
                 "inbox",
                 "neutral",
-                open_button("Open intake", "homeDecisionsIntakeButton", "intake"),
+                open_button(msg.HOME_OPEN_INTAKE(), "homeDecisionsIntakeButton", "intake"),
             ),
             "checkup": _QueueRow(
                 "checkup",
                 "pulse",
                 "neutral",
-                open_button("Open the check-up", "homeDecisionsCheckupButton", "checkup"),
+                open_button(msg.HOME_OPEN_CHECKUP(), "homeDecisionsCheckupButton", "checkup"),
             ),
         }
         for row in self._queue_rows.values():
@@ -898,13 +907,14 @@ class DecisionsPanel(QFrame):
         mark = QHBoxLayout()
         mark.setSpacing(6)
         mark.addWidget(HomeGlyph("stopwatch", name="homeDecisionsFooterMark", side=16, share=1.0))
-        mark.addWidget(_label("YOUR PACE", "homeDecisionsFooterLabel"))
+        mark.addWidget(_label(msg.HOME_PACE(), "homeDecisionsFooterLabel"))
         pace.addLayout(mark)
         # 0.8.58: one figure for decisions made one at a time and one for bulk
         # actions, each shown once it has enough recent decisions.
         self._pace = QLabel()
         self._pace.setObjectName("homeApprovalPace")
         self._pace.setTextFormat(Qt.TextFormat.RichText)
+        self._pace.setWordWrap(viewing_draft())
         self._pace.hide()
         pace.addWidget(self._pace)
         self._pace_dot = _label("·", "homeDecisionsFooterDot")
@@ -913,6 +923,7 @@ class DecisionsPanel(QFrame):
         self._bulk_pace = QLabel()
         self._bulk_pace.setObjectName("homeBulkApprovalPace")
         self._bulk_pace.setTextFormat(Qt.TextFormat.RichText)
+        self._bulk_pace.setWordWrap(viewing_draft())
         self._bulk_pace.hide()
         pace.addWidget(self._bulk_pace)
         self._pace_group.hide()
@@ -923,9 +934,7 @@ class DecisionsPanel(QFrame):
         weeks.setSpacing(10)
         self._spark = _Spark()
         weeks.addWidget(self._spark, 0, Qt.AlignmentFlag.AlignBottom)
-        self._weeks_text = _label(
-            "No manual decisions in the last eight weeks.", "homeDecisionsWeeks", wrap=True
-        )
+        self._weeks_text = _label(msg.HOME_NONE_MANUAL(), "homeDecisionsWeeks", wrap=True)
         weeks.addWidget(self._weeks_text, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(self._footer_top)
         accuracy_row = QHBoxLayout()
@@ -935,8 +944,8 @@ class DecisionsPanel(QFrame):
             0,
             Qt.AlignmentFlag.AlignTop,
         )
-        accuracy = _label(ACCURACY_TEXT, "homeAccuracyRefit", wrap=True)
-        accuracy.setToolTip(ACCURACY_DETAIL)
+        accuracy = _label(msg.HOME_ACCURACY(), "homeAccuracyRefit", wrap=True)
+        accuracy.setToolTip(msg.HOME_ACCURACY_TIP())
         accuracy_row.addWidget(accuracy, 1)
         layout.addLayout(accuracy_row)
         self._arrange_footer()
@@ -1038,25 +1047,23 @@ class DecisionsPanel(QFrame):
         self._pace_value, self._bulk_value = pace, bulk
         self._pace.setVisible(pace is not None)
         if pace is not None:
-            self._pace.setText(f"One at a time <b>{_seconds(pace.seconds_per_decision)} s</b> each")
-            self._pace.setAccessibleName(single_pace_text(pace))
-            self._pace.setToolTip(
-                f"{single_pace_text(pace)}: the median time between individual decisions in one "
-                f"sitting, from {pace.qualifying_decisions:,} decisions in the last 30 days. Bulk "
-                "actions and breaks over two minutes are left out."
-            )
+            time = msg.HOME_SECONDS(seconds=_seconds(pace.seconds_per_decision))
+            label = single_pace_text(pace)
+            self._pace.setText(msg.HOME_ONE_TIME(time=f"<b>{time}</b>"))
+            self._pace.setAccessibleName(label)
+            self._pace.setToolTip(msg.HOME_SINGLE_TIP(pace=label, count=pace.qualifying_decisions))
         self._bulk_pace.setVisible(bulk is not None)
         if bulk is not None:
+            time = msg.HOME_SECONDS(seconds=_seconds(bulk.seconds_per_batch))
+            label = bulk_pace_text(bulk)
             self._bulk_pace.setText(
-                f"Bulk <b>{_seconds(bulk.seconds_per_batch)} s</b> per batch of "
-                f"{bulk.decisions_per_batch:,}"
+                msg.HOME_BATCH_TIME(time=f"<b>{time}</b>", count=bulk.decisions_per_batch)
             )
-            self._bulk_pace.setAccessibleName(bulk_pace_text(bulk))
+            self._bulk_pace.setAccessibleName(label)
             self._bulk_pace.setToolTip(
-                f"{bulk_pace_text(bulk)}: the median time before each bulk action in one "
-                f"sitting, from {bulk.qualifying_batches:,} bulk actions in the last 30 days; a "
-                f"typical batch held {bulk.decisions_per_batch:,} decisions. Breaks over two "
-                "minutes are left out."
+                msg.HOME_BULK_TIP(
+                    pace=label, count=bulk.qualifying_batches, size=bulk.decisions_per_batch
+                )
             )
         self._pace_dot.setVisible(pace is not None and bulk is not None)
         self._pace_group.setVisible(pace is not None or bulk is not None)
@@ -1069,16 +1076,11 @@ class DecisionsPanel(QFrame):
         total = approved + kept
         self._spark.setVisible(total > 0)
         self._weeks_text.setText(
-            f"{total:,} decided in {len(weeks)} weeks"
-            if total
-            else "No manual decisions in the last eight weeks."
+            msg.HOME_DECIDED(total=total, n=len(weeks)) if total else msg.HOME_NONE_MANUAL()
         )
         self._wrap_weeks()
         self._weeks_text.setToolTip(
-            f"{approved:,} approved, {kept:,} kept as is: your manual Review decisions by week "
-            "(Full Auto's are not counted)."
-            if total
-            else ""
+            msg.HOME_DECIDED_TIP(approved=approved, count=kept) if total else ""
         )
 
     # Showing ---------------------------------------------------------------------------------
@@ -1092,51 +1094,52 @@ class DecisionsPanel(QFrame):
         reading = to_review is None or approved is None
         # Review: the count, the oldest proposal's age, Start review; "All reviewed" at 0.
         if to_review is None:
-            self.review_stage.show_count(None, "Reading proposals…")
+            self.review_stage.show_count(None, msg.HOME_READING_PROPOSALS())
             self.review_button.hide()
         elif to_review == 0:
-            self.review_stage.show_count(0, "All reviewed\nnew proposals appear after research")
+            self.review_stage.show_count(
+                0, f"{msg.HOME_ALL_REVIEWED()}\n{msg.HOME_AFTER_RESEARCH()}"
+            )
             self.review_stage.dot.set_shape("check")
             self.review_button.hide()
         else:
             self.review_stage.dot.set_shape("checklist")
             oldest = (
-                f"oldest {_age(self._oldest)}" if self._oldest is not None else "waiting for you"
+                msg.HOME_OLDEST(age=_age(self._oldest))
+                if self._oldest is not None
+                else msg.HOME_WAITING()
             )
-            noun = "proposal" if to_review == 1 else "proposals"
+            noun = msg.HOME_PROPOSALS(n=to_review)
             self.review_stage.show_count(to_review, f"{noun}\n{oldest}")
             self.review_button.show()
         # Approved: ready to write, the amber Apply; greyed at 0.
         if approved is None:
-            self.approved_stage.show_count(None, "Reading approvals…")
+            self.approved_stage.show_count(None, msg.HOME_READING_APPROVALS())
             self.apply_button.hide()
         elif approved == 0:
-            self.approved_stage.show_count(0, "Approve proposals to queue them here", idle=True)
+            self.approved_stage.show_count(0, msg.HOME_QUEUE_HINT(), idle=True)
             self.apply_button.hide()
         else:
             batch = min(approved, APPLY_BATCH_LIMIT)
-            noun = "change" if approved == 1 else "changes"
-            more = f" · {batch:,} at a time" if approved > batch else ""
-            self.approved_stage.show_count(
-                approved, f"{noun} ready to write\nnothing written yet{more}"
-            )
-            self.apply_button.setText(f"Apply {batch:,}…")
-            self.apply_button.setAccessibleName(f"Apply {batch:,} approved changes")
+            noun = msg.HOME_READY(n=approved)
+            more = " · " + msg.HOME_BATCH_LIMIT(count=batch) if approved > batch else ""
+            self.approved_stage.show_count(approved, f"{noun}\n{msg.HOME_NOT_WRITTEN()}{more}")
+            self.apply_button.setText(msg.HOME_APPLY_COUNT(count=batch))
+            self.apply_button.setAccessibleName(msg.HOME_APPLY_NAME(n=batch))
             self.apply_button.setEnabled(not self._apply_reason)
             self.apply_button.setToolTip(
-                self._apply_reason
-                or self._apply_note
-                or "Opens Review's Apply confirmation: it lists every change before anything is "
-                "written, with verified backups. Activity keeps one Undo for the batch."
+                self._apply_reason or self._apply_note or msg.HOME_APPLY_TIP()
             )
             self.apply_button.show()
-        # Written: the trend period's changes; each can be undone.
+        # Written counts changes in the trend period, including ones without Undo.
         days = self._trend_days
         if self._written is None:
-            self.written_stage.show_count(None, f"in the last {days} days\nreading…")
+            self.written_stage.show_count(
+                None, f"{msg.HOME_LAST_PERIOD(days=days).lower()}\n{msg.HOME_READING_LOWER()}"
+            )
         else:
             self.written_stage.show_count(
-                self._written, f"in the last {days} days\neach one can be undone"
+                self._written, f"{msg.HOME_LAST_PERIOD(days=days).lower()}\n{msg.HOME_EACH_UNDO()}"
             )
         # The other queues; one at 0 drops out.
         shown = 0
@@ -1211,39 +1214,39 @@ class DecisionsPanel(QFrame):
     def _queue_words(self, key: str, count: int) -> tuple[str, str]:
         if key == "duplicates":
             return (
-                "duplicate group" if count == 1 else "duplicate groups",
-                "choose the copy to keep",
+                msg.HOME_DUPLICATE_GROUP(n=count),
+                msg.HOME_CHOOSE_COPY(),
             )
         if key == "past_removals":
             return (
-                "past removal to review" if count == 1 else "past removals to review",
-                "compared again with today's ranking",
+                msg.HOME_PAST_REMOVAL(n=count),
+                msg.HOME_COMPARED(),
             )
         if key == "damaged":
-            detail = "failed the full decode check"
+            detail = msg.HOME_DECODE_FAILED()
             if self._undecodable:
-                detail += f", {self._undecodable:,} can't be decoded"
-            return ("damaged file" if count == 1 else "damaged files", detail)
+                detail += ", " + msg.HOME_UNDECODABLE(n=self._undecodable)
+            return (msg.HOME_DAMAGED(n=count), detail)
         if key == "outdated":
             return (
-                "file was checked by an older version"
-                if count == 1
-                else "files were checked by an older version",
-                "today's integrity audit may judge them differently",
+                msg.HOME_OUTDATED(n=count),
+                msg.HOME_INTEGRITY(),
             )
         if key == "measured_suggestions":
             return (
-                "BPM and key suggestion ready to review"
-                if count == 1
-                else "BPM and key suggestions ready to review",
-                "measured overnight; nothing is written until you preview and confirm",
+                msg.HOME_SUGGESTIONS(n=count),
+                msg.HOME_MEASURED(),
             )
         if key == "intake":
-            return ("in intake", "new files in Review's intake inbox")
-        detail = f"checked {_age(self._checkup_at)}" if self._checkup_at is not None else ""
+            return (msg.HOME_IN_INTAKE(), msg.HOME_INTAKE_DETAIL())
+        detail = (
+            msg.HOME_CHECKED(age=_age(self._checkup_at)) if self._checkup_at is not None else ""
+        )
         if self._checkup_largest:
-            detail += f"{' · ' if detail else ''}largest: {self._checkup_largest}"
-        return ("check-up finding" if count == 1 else "check-up findings", detail)
+            if self._checkup_at is not None:
+                detail += " · "
+            detail += msg.HOME_LARGEST(label=self._checkup_largest)
+        return (msg.HOME_FINDING(n=count), detail)
 
     # Tests and the tour -------------------------------------------------------------------
 

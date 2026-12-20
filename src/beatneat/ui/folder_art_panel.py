@@ -27,7 +27,8 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.domain.cover_facts import MATCH_DISTANCE, hash_distance
-from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
+from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import report_blocker, set_action_blocker
 from beatneat.ui.deferred_layout import deferred_layout_timer, width_with_scrollbar_room
 from beatneat.ui.design_system import StateBadge, state_badge_width
 from beatneat.ui.folder_art_review import (
@@ -44,7 +45,7 @@ from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_fit import TableFit
 from beatneat.ui.tool_adapters_folder_art import QUARANTINE, REPAIR, review_row
-from beatneat.ui.tool_common import entries, plural
+from beatneat.ui.tool_common import entries
 from beatneat.ui.tool_run import ApplyOutcome, ToolPicturePanel, ToolRow, ToolRunPage
 
 _BADGE_KINDS: Final = {
@@ -78,7 +79,9 @@ def _button(text: str, key: str, parent: QWidget | None = None) -> QPushButton:
 def _picture_label(name: str) -> QLabel:
     label = _label(strong=True)
     label.setObjectName(f"folderArt{name}Picture")
-    label.setAccessibleName(f"{name} cover")
+    label.setAccessibleName(
+        words.FOLDER_ART_NOW() if name == "Now" else words.FOLDER_ART_PROPOSED()
+    )
     label.setAlignment(Qt.AlignmentFlag.AlignCenter)
     label.setFrameShape(QFrame.Shape.StyledPanel)
     label.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
@@ -96,7 +99,7 @@ class FolderArtworkPanel(ToolPicturePanel):
     results_fit = TableFit(
         elastic={1: 8, 2: 9},
         weights={1: 1.0, 2: 1.0},
-        compact={3: lambda font: state_badge_width(font, "Keeping as is") + 16},
+        compact={3: lambda font: state_badge_width(font, words.FOLDER_ART_KEPT()) + 16},
     )
 
     def __init__(
@@ -113,23 +116,23 @@ class FolderArtworkPanel(ToolPicturePanel):
         self._runner.failed.connect(self._load_failed)
         self._recent_quarantine = recent_quarantine
         self.setObjectName("folderArtworkPicturePanel")
-        self.setAccessibleName("Compare artwork for the selected folder")
+        self.setAccessibleName(words.FOLDER_ART_PANEL())
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 8, 0, 0)
         layout.setSpacing(8)
 
         head = QHBoxLayout()
-        self.heading = _label("Select a folder", strong=True)
+        self.heading = _label(words.FOLDER_ART_PICK(), strong=True)
         head.addWidget(self.heading, 1)
-        self.browse = _button("Browse…", "Browse")
+        self.browse = _button(words.COVERS_PICKER_BROWSE(), "Browse")
         self.browse.clicked.connect(self._browse_scope)
         head.addWidget(self.browse)
-        previous = _button("Previous", "Previous")
-        previous.setToolTip("Previous folder (K)")
+        previous = _button(words.FOLDER_ART_PREVIOUS(), "Previous")
+        previous.setToolTip(words.FOLDER_ART_PREV_TIP())
         previous.clicked.connect(lambda: self._move(-1))
         head.addWidget(previous)
-        following = _button("Next", "Next")
-        following.setToolTip("Next folder (J)")
+        following = _button(words.FOLDER_ART_NEXT(), "Next")
+        following.setToolTip(words.FOLDER_ART_NEXT_TIP())
         following.clicked.connect(lambda: self._move(1))
         head.addWidget(following)
         layout.addLayout(head)
@@ -147,33 +150,33 @@ class FolderArtworkPanel(ToolPicturePanel):
         choice = QVBoxLayout(decision_box)
         choice.setContentsMargins(0, 0, 0, 0)
         choice.setSpacing(4)
-        self.use = _button("Use this cover", "Use")
-        self.use.setToolTip("Approve this cover for preview (A)")
+        self.use = _button(words.FOLDER_ART_USE(), "Use")
+        self.use.setToolTip(words.FOLDER_ART_USE_TIP())
         self.use.setProperty("kind", "primary")
         self.use.clicked.connect(lambda: self._decide("approved"))
-        self.keep = _button("Keep as is", "Keep")
-        self.keep.setToolTip("Keep the current artwork (N)")
+        self.keep = _button(words.FOLDER_ART_KEEP(), "Keep")
+        self.keep.setToolTip(words.FOLDER_ART_KEEP_TIP())
         self.keep.clicked.connect(lambda: self._decide("kept"))
-        self.skip = _button("Skip for now", "Skip")
-        self.skip.setToolTip("Postpone the choice (S)")
+        self.skip = _button(words.FOLDER_ART_SKIP(), "Skip")
+        self.skip.setToolTip(words.FOLDER_ART_SKIP_TIP())
         self.skip.clicked.connect(lambda: self._decide("skipped"))
-        self.reset = _button("Undo choice", "Reset")
-        self.reset.setToolTip("Clear this folder's decision (U)")
+        self.reset = _button(words.FOLDER_ART_RESET(), "Reset")
+        self.reset.setToolTip(words.FOLDER_ART_RESET_TIP())
         self.reset.clicked.connect(lambda: self._decide("waiting"))
         self.similar = _button("", "Similar")
         self.similar.clicked.connect(self._approve_similar)
         self.include_siblings = _button("", "SiblingFolders")
         self.include_siblings.clicked.connect(self._choose_siblings)
-        self.own = _button("Use your own image…", "Own")
+        self.own = _button(words.FOLDER_ART_OWN(), "Own")
         self.own.clicked.connect(self._choose_file)
-        self.find_image = _button("Find a stand-in image…", "Find")
+        self.find_image = _button(words.FOLDER_ART_FIND(), "Find")
         self.find_image.clicked.connect(lambda: self._find(stand_in=True))
-        self.find_original = _button("Look up album covers…", "FindOriginal")
+        self.find_original = _button(words.FOLDER_ART_SEARCH(), "FindOriginal")
         self.find_original.clicked.connect(lambda: self._find(stand_in=False))
-        self.quarantine = _button("Quarantine images…", "Quarantine")
+        self.quarantine = _button(words.FOLDER_ART_QUARANTINE_BUTTON(), "Quarantine")
         self.quarantine.setProperty("kind", "danger")
         self.quarantine.clicked.connect(lambda: self.page.run_action(QUARANTINE))
-        self.repair = _button("Repair Plex posters…", "Repair")
+        self.repair = _button(words.FOLDER_ART_REPAIR_BUTTON(), "Repair")
         self.repair.setProperty("kind", "write")
         self.repair.clicked.connect(lambda: self.page.run_action(REPAIR))
         for button in (
@@ -190,9 +193,9 @@ class FolderArtworkPanel(ToolPicturePanel):
             self.repair,
         ):
             choice.addWidget(button)
-        self.also = _label("Also written", strong=True)
+        self.also = _label(words.FOLDER_ART_ALSO(), strong=True)
         self.effects = _label()
-        self.effects.setAccessibleName("What the proposed cover will change")
+        self.effects.setAccessibleName(words.FOLDER_ART_EFFECTS())
         choice.addWidget(self.also)
         choice.addWidget(self.effects)
         choice.addStretch(1)
@@ -204,7 +207,7 @@ class FolderArtworkPanel(ToolPicturePanel):
 
         self.reason = _label()
         self.reason.setObjectName("folderArtReason")
-        self.reason.setAccessibleName("Why this proposal")
+        self.reason.setAccessibleName(words.FOLDER_ART_WHY())
         layout.addWidget(self.reason)
         strip_header = QHBoxLayout()
         self.strip_title = _label(strong=True)
@@ -215,7 +218,7 @@ class FolderArtworkPanel(ToolPicturePanel):
         layout.addLayout(strip_header)
         self.strip = QScrollArea()
         self.strip.setObjectName("folderArtCandidates")
-        self.strip.setAccessibleName("Other covers or albums in the folder")
+        self.strip.setAccessibleName(words.FOLDER_ART_MORE())
         self.strip.setWidgetResizable(True)
         self.strip.setFrameShape(QFrame.Shape.NoFrame)
         self.strip.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -256,15 +259,20 @@ class FolderArtworkPanel(ToolPicturePanel):
     def _picture_column(row: QHBoxLayout, name: str) -> tuple[QLabel, QLabel, QPushButton]:
         box = QVBoxLayout()
         box.setSpacing(4)
-        header = _label(name, strong=True)
+        header = _label(words.NOW() if name == "Now" else words.PROPOSED(), strong=True)
         box.addWidget(header)
         tile = _picture_label(name)
         box.addWidget(tile)
         facts = _label()
-        facts.setAccessibleName(f"{name} cover size and source")
+        facts.setAccessibleName(
+            words.FOLDER_ART_NOW_INFO() if name == "Now" else words.FOLDER_ART_PROPOSED_INFO()
+        )
         facts.setMaximumWidth(340)
         box.addWidget(facts)
-        view = _button(f"View {name.lower()} full size", f"View{name}")
+        view = _button(
+            words.FOLDER_ART_VIEW_NOW() if name == "Now" else words.FOLDER_ART_VIEW_PROPOSED(),
+            f"View{name}",
+        )
         view.setProperty("kind", "quiet")
         box.addWidget(view)
         box.addStretch(1)
@@ -291,7 +299,7 @@ class FolderArtworkPanel(ToolPicturePanel):
         review = row.payload if row is not None and isinstance(row.payload, FolderReview) else None
         self._review = review
         if review is None:
-            self.heading.setText("Select a folder")
+            self.heading.setText(words.FOLDER_ART_PICK())
             self.reason.setText("")
         else:
             self.heading.setText(review.folder.name or str(review.folder))
@@ -299,7 +307,8 @@ class FolderArtworkPanel(ToolPicturePanel):
             self.reason.setText(review.reason)
         self._show_pictures()
         self._show_actions()
-        if previous != review:
+        # The first empty row still needs to hide the strip and its paging button.
+        if self.strip.widget() is None or previous != review:
             self._show_strip()
 
     def decorate_row(self, row: ToolRow, cells: Sequence[QTableWidgetItem]) -> None:
@@ -326,7 +335,11 @@ class FolderArtworkPanel(ToolPicturePanel):
             picture.offer for picture in candidates if picture.offer is not None
         )
         self._show_tile(
-            self.now, self.now_words, self.now_view, review.now if review else None, "No cover"
+            self.now,
+            self.now_words,
+            self.now_view,
+            review.now if review else None,
+            words.LIBRARY_NO_COVER(),
         )
         self._show_tile(
             self.proposed,
@@ -334,33 +347,30 @@ class FolderArtworkPanel(ToolPicturePanel):
             self.proposed_view,
             review.proposed if review else None,
             (
-                f"{plural(review.facts['album_count'], 'album')} with their own Plex posters"
+                words.FOLDER_ART_OWN_POSTERS(n=review.facts["album_count"])
                 if review and review.mixed_albums
-                else "No usable cover"
+                else words.FOLDER_ART_NO_COVER()
             ),
         )
         if review and len(review.counts) > 1:
             self.now.setPixmap(_mosaic(tuple(picture for picture, _ in review.counts), self._side))
             self.now_words.setText(
                 "\n".join(
-                    f"{picture.size} on {plural(count, 'track')}"
+                    words.FOLDER_ART_EMBEDDED(n=count, size=picture.size)
                     for picture, count in review.counts[:4]
                 )
                 + (
-                    f"\nAnd {len(review.counts) - 4:,} other covers"
+                    "\n" + words.FOLDER_ART_OTHER(n=len(review.counts) - 4)
                     if len(review.counts) > 4
                     else ""
                 )
             )
         elif review and review.mixed_albums:
-            self.now_words.setText(
-                f"Shared folder image for {plural(review.facts['album_count'], 'album')}"
-            )
+            self.now_words.setText(words.FOLDER_ART_SHARED(n=review.facts["album_count"]))
             if review.poster_samples:
                 self.proposed.setPixmap(_mosaic(review.poster_samples, self._side))
             self.proposed_words.setText(
-                f"Separate Plex posters · "
-                f"{plural(review.facts['albums_without_embedded_cover'], 'album')} need a cover"
+                words.FOLDER_ART_SEPARATE(n=review.facts["albums_without_embedded_cover"])
             )
 
     def _show_tile(
@@ -412,7 +422,7 @@ class FolderArtworkPanel(ToolPicturePanel):
         self.repair.setVisible(bool(review and review.mixed_albums and review.plex_enabled))
         similar = self._similar()
         self.similar.setVisible(bool(similar))
-        self.similar.setText(f"Do the same for {plural(len(similar), 'similar folder')}")
+        self.similar.setText(words.FOLDER_ART_SIMILAR(n=len(similar)))
         self.similar.setAccessibleName(self.similar.text())
         siblings = self._sibling_paths()
         sibling_count = len({path.parent for path in siblings})
@@ -420,9 +430,9 @@ class FolderArtworkPanel(ToolPicturePanel):
         self.include_siblings.setEnabled(bool(siblings))
         chosen = len(review.sibling_paths) if review else 0
         self.include_siblings.setText(
-            f"Copy to {plural(chosen, 'folder')}…"
+            words.FOLDER_ART_COPY(n=chosen)
             if chosen
-            else f"Choose from {plural(sibling_count, 'same-album folder')}…"
+            else words.FOLDER_ART_CHOOSE_SIBLING(n=sibling_count)
         )
         self.include_siblings.setAccessibleName(self.include_siblings.text())
         effects = _effects(review)
@@ -441,21 +451,22 @@ class FolderArtworkPanel(ToolPicturePanel):
         if review and review.mixed_albums:
             albums = entries(review.facts.get("albums"))
             total = len(albums)
-            self.strip_title.setText(f"{plural(total, 'album')} in this folder")
+            self.strip_title.setText(words.FOLDER_ART_IN_FOLDER(n=total))
             for album in albums[:8]:
-                words = (
-                    f"{album.get('album') or 'Unknown album'}\n"
-                    f"{album.get('album_artist') or 'Unknown artist'}\n"
-                    f"{plural(int(album['embedded_cover_track_count']), 'track')} with a cover"
+                summary = (
+                    f"{album.get('album') or words.FOLDER_ART_UNKNOWN()}\n"
+                    f"{album.get('album_artist') or words.LIBRARY_UNKNOWN_ARTIST()}\n"
+                    + words.FOLDER_ART_WITH_COVER(n=int(album["embedded_cover_track_count"]))
                 )
-                label = _label(words)
+                label = _label(summary)
                 label.setFixedWidth(176)
                 line.addWidget(label)
         elif review and review.candidates:
             total = len(review.candidates)
             self.strip_title.setText(
-                f"{plural(len(review.candidates), 'cover rendition')} · "
-                f"{plural(review.distinct_pictures, 'different picture')}"
+                words.FOLDER_ART_RENDITIONS(n=total)
+                + " · "
+                + words.FOLDER_ART_DISTINCT(n=review.distinct_pictures)
             )
             for index, picture in enumerate(review.candidates[:8]):
                 candidate = QToolButton()
@@ -468,7 +479,9 @@ class FolderArtworkPanel(ToolPicturePanel):
                 candidate.setAutoExclusive(True)
                 candidate.setChecked(index == review.picked)
                 candidate.setAccessibleName(
-                    f"Cover {index + 1}, {picture.size}, {picture.path.name}"
+                    words.FOLDER_ART_CANDIDATE(
+                        index=index + 1, size=picture.size, file=picture.path.name
+                    )
                 )
                 candidate.setToolTip(candidate.accessibleName())
                 candidate.clicked.connect(lambda _checked, index=index: self._pick(index))
@@ -478,9 +491,12 @@ class FolderArtworkPanel(ToolPicturePanel):
         self.strip.setWidget(content)
         self.strip.setVisible(bool(review and (review.mixed_albums or review.candidates)))
         self.strip_title.setVisible(self.strip.isVisibleTo(self))
-        self.all_covers.setText(f"All {total:,}…")
-        noun = "album" if review and review.mixed_albums else "cover"
-        self.all_covers.setAccessibleName(f"Show all {plural(total, noun)}")
+        self.all_covers.setText(words.FOLDER_ART_ALL(total=total))
+        self.all_covers.setAccessibleName(
+            words.FOLDER_ART_ALL_ALBUMS(n=total)
+            if review and review.mixed_albums
+            else words.FOLDER_ART_ALL_COVERS(n=total)
+        )
         self.all_covers.setVisible(total > 8)
 
     def _show_all(self) -> None:
@@ -488,7 +504,11 @@ class FolderArtworkPanel(ToolPicturePanel):
         if review is None:
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("Albums in this folder" if review.mixed_albums else "All covers")
+        dialog.setWindowTitle(
+            words.FOLDER_ART_LIST_ALBUMS()
+            if review.mixed_albums
+            else words.FOLDER_ART_LIST_COVERS()
+        )
         layout = QVBoxLayout(dialog)
         listing = QListWidget()
         listing.setAccessibleName(dialog.windowTitle())
@@ -497,8 +517,8 @@ class FolderArtworkPanel(ToolPicturePanel):
         if review.mixed_albums:
             for album in entries(review.facts.get("albums")):
                 listing.addItem(
-                    f"{album.get('album') or 'Unknown album'} · "
-                    f"{album.get('album_artist') or 'Unknown artist'}"
+                    f"{album.get('album') or words.FOLDER_ART_UNKNOWN()} · "
+                    f"{album.get('album_artist') or words.LIBRARY_UNKNOWN_ARTIST()}"
                 )
         else:
             for picture in review.candidates:
@@ -517,11 +537,11 @@ class FolderArtworkPanel(ToolPicturePanel):
                 picture.offer for picture in review.candidates if picture.offer is not None
             )
         buttons = QHBoxLayout()
-        close = _button("Close", "CloseAll", dialog)
+        close = _button(words.CLOSE(), "CloseAll", dialog)
         close.clicked.connect(dialog.reject)
         buttons.addWidget(close)
         if not review.mixed_albums:
-            pick = _button("Choose this cover", "PickFromAll", dialog)
+            pick = _button(words.FOLDER_ART_CHOOSE_COVER(), "PickFromAll", dialog)
             pick.clicked.connect(dialog.accept)
             buttons.addWidget(pick)
         layout.addLayout(buttons)
@@ -532,23 +552,22 @@ class FolderArtworkPanel(ToolPicturePanel):
     def _page_busy_reason(self) -> str:
         if not self.page.busy:
             return ""
-        job = (
-            "the folder artwork audit"
+        return (
+            words.FOLDER_ART_WAIT_AUDIT()
             if self.page._runner.phase == "audit"
-            else "the folder artwork job"
+            else words.FOLDER_ART_WAIT_JOB()
         )
-        return waits_for(job)
 
     def _picture_busy_reason(self) -> str:
         if not self._runner.busy:
             return ""
-        job = {
-            "image": "reading the selected cover",
-            "full_size": "opening the full-size cover",
-            "search": "the cover search",
-            "history": "the folder artwork history check",
-        }.get(self._runner.phase, "the cover read")
-        return waits_for(job)
+        notice = {
+            "image": words.FOLDER_ART_WAIT_IMAGE,
+            "full_size": words.FOLDER_ART_WAIT_FULL,
+            "search": words.COVERS_WRITE_WAIT_SEARCH,
+            "history": words.FOLDER_ART_WAIT_HISTORY,
+        }.get(self._runner.phase, words.FOLDER_ART_WAIT_READ)
+        return notice()
 
     def _shortcut(self, action: Callable[[], None]) -> None:
         if self.page.picture_panel is not self or not self.isVisibleTo(self.page):
@@ -556,7 +575,7 @@ class FolderArtworkPanel(ToolPicturePanel):
         if report_blocker(self._page_busy_reason(), self.reason.setText):
             return
         if not self.isEnabled():
-            self.reason.setText("Folder artwork controls are unavailable right now.")
+            self.reason.setText(words.FOLDER_ART_BUSY())
             return
         action()
 
@@ -577,9 +596,9 @@ class FolderArtworkPanel(ToolPicturePanel):
         review = self._review
         reason = self._page_busy_reason()
         if review is None:
-            reason = reason or "Choose a folder first."
+            reason = reason or words.FOLDER_ART_PICK_FIRST()
         elif decision == "approved" and not review.can_approve:
-            reason = reason or "Choose a cover before approving this folder."
+            reason = reason or words.FOLDER_ART_APPROVE_FIRST()
         if report_blocker(reason, self.reason.setText) or review is None:
             return
         self._replace({str(review.folder): replace(review, decision=decision)})
@@ -590,7 +609,7 @@ class FolderArtworkPanel(ToolPicturePanel):
         review = self._review
         reason = self._page_busy_reason()
         if review is None or not 0 <= index < len(review.candidates):
-            reason = reason or "Choose a cover from the current folder."
+            reason = reason or words.FOLDER_ART_FROM_FOLDER()
         if report_blocker(reason, self.reason.setText) or review is None or index == review.picked:
             return
         current = review.candidates[index]
@@ -636,7 +655,7 @@ class FolderArtworkPanel(ToolPicturePanel):
             and row.payload.decision == "waiting"
             and row.payload.can_approve
             and row.payload.picked == 0
-            and row.payload.reason == selected.reason
+            and row.payload.reason_key == selected.reason_key
             and _same_cover_upgrade(row.payload)
         )
 
@@ -671,14 +690,14 @@ class FolderArtworkPanel(ToolPicturePanel):
         review = self._review
         paths = self._sibling_paths()
         if review is None or not paths:
-            self.reason.setText("There are no eligible same-album folders to choose.")
+            self.reason.setText(words.FOLDER_ART_NO_SIBLING())
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("Copy images to the same album's other folders")
+        dialog.setWindowTitle(words.FOLDER_ART_COPY_TITLE())
         layout = QVBoxLayout(dialog)
-        layout.addWidget(_label("Check the folders that should receive the new album image files."))
+        layout.addWidget(_label(words.FOLDER_ART_COPY_HINT()))
         listing = QListWidget()
-        listing.setAccessibleName("Same-album image copy destinations")
+        listing.setAccessibleName(words.FOLDER_ART_COPY_TARGETS())
         listing.setMinimumSize(560, 240)
         for path in paths:
             item = QListWidgetItem(str(path.parent), listing)
@@ -687,10 +706,10 @@ class FolderArtworkPanel(ToolPicturePanel):
             )
         layout.addWidget(listing)
         row = QHBoxLayout()
-        cancel = _button("Cancel", "CancelFolders", dialog)
+        cancel = _button(words.CANCEL(), "CancelFolders", dialog)
         cancel.clicked.connect(dialog.reject)
         row.addWidget(cancel)
-        keep = _button("Keep these choices", "ConfirmFolders", dialog)
+        keep = _button(words.FOLDER_ART_SAVE(), "ConfirmFolders", dialog)
         keep.clicked.connect(dialog.accept)
         row.addWidget(keep)
         layout.addLayout(row)
@@ -704,7 +723,7 @@ class FolderArtworkPanel(ToolPicturePanel):
         dialog.deleteLater()
 
     def _browse_scope(self) -> None:
-        selected = QFileDialog.getExistingDirectory(self, "Choose folder to audit")
+        selected = QFileDialog.getExistingDirectory(self, words.FOLDER_ART_BROWSE())
         if selected:
             self.page.set_filter_values({"folder": selected})
             self.page.audit()
@@ -718,11 +737,11 @@ class FolderArtworkPanel(ToolPicturePanel):
         review = self._review
         reason = self._picture_busy_reason()
         if review is None or not review.can_choose:
-            reason = reason or "Choose a folder that needs an image."
+            reason = reason or words.FOLDER_ART_NEEDS_IMAGE()
         if report_blocker(reason, self.reason.setText) or review is None:
             return
         name, _ = QFileDialog.getOpenFileName(
-            self, "Choose a cover", str(review.folder), "Cover images (*.jpg *.jpeg *.png)"
+            self, words.COVERS_WRITE_SELECT_COVER(), str(review.folder), words.FOLDER_ART_FILTER()
         )
         if not name:
             return
@@ -734,7 +753,7 @@ class FolderArtworkPanel(ToolPicturePanel):
         picture = None if review is None else (review.now if current else review.proposed)
         reason = self._picture_busy_reason()
         if picture is None:
-            reason = reason or "Choose a folder with an image to view."
+            reason = reason or words.FOLDER_ART_VIEW()
         if report_blocker(reason, self.reason.setText) or picture is None:
             return
         self._loading_review = review
@@ -743,10 +762,10 @@ class FolderArtworkPanel(ToolPicturePanel):
     def _show_full_size(self, image: QImage, picture: FolderPicture) -> None:
         dialog = QDialog(self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.setWindowTitle(f"Cover · {image.width():,} by {image.height():,} px")
+        dialog.setWindowTitle(words.FOLDER_ART_FULL(width=image.width(), height=image.height()))
         layout = QVBoxLayout(dialog)
         scroll = QScrollArea()
-        scroll.setAccessibleName("Full-size cover image")
+        scroll.setAccessibleName(words.FOLDER_ART_FULL_IMAGE())
         scroll.setWidgetResizable(False)
         label = QLabel()
         label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -759,7 +778,7 @@ class FolderArtworkPanel(ToolPicturePanel):
             credit = LastFmCoverCredit()
             layout.addWidget(credit)
             credit.set_candidates((picture.offer,))
-        close = _button("Close", "CloseView", dialog)
+        close = _button(words.CLOSE(), "CloseView", dialog)
         close.clicked.connect(dialog.reject)
         layout.addWidget(close)
         dialog.resize(min(920, image.width() + 48), min(760, image.height() + 88))
@@ -769,13 +788,13 @@ class FolderArtworkPanel(ToolPicturePanel):
         review = self._review
         reason = self._picture_busy_reason()
         if review is None or not review.can_choose:
-            reason = reason or "Choose a folder that needs an image."
+            reason = reason or words.FOLDER_ART_NEEDS_IMAGE()
         if report_blocker(reason, self.reason.setText) or review is None:
             return
         service_factory = self.page.service_factory
         self._loading_review = review
         self.reason.setText(
-            "Looking for stand-in images…" if stand_in else "Looking up album covers…"
+            words.FOLDER_ART_STAND_IN() if stand_in else words.FOLDER_ART_SEARCHING()
         )
         self._runner.start(
             "search", lambda _: find_album_images(service_factory(), review, stand_in=stand_in)
@@ -807,7 +826,7 @@ class FolderArtworkPanel(ToolPicturePanel):
             ):
                 self._show_full_size(result[0], result[1])
             else:
-                self.reason.setText("The cover could not be drawn.")
+                self.reason.setText(words.FOLDER_ART_UNAVAILABLE())
             return
         if phase == "search":
             choices = (
@@ -816,12 +835,12 @@ class FolderArtworkPanel(ToolPicturePanel):
                 else ()
             )
             if not choices:
-                self.reason.setText("No new cover was found. Choose your own image or skip.")
+                self.reason.setText(words.FOLDER_ART_NOT_FOUND())
                 return
         elif isinstance(result, FolderPicture):
             choices = (result,)
         else:
-            self.reason.setText("Choose a readable JPEG or PNG image.")
+            self.reason.setText(words.FOLDER_ART_READABLE())
             return
         digests = {picture.digest for picture in choices}
         candidates = (
@@ -858,21 +877,25 @@ def _effects(review: FolderReview | None) -> tuple[str, ...]:
     change = len(review.paths) - identical
     if not change:
         return ()
-    size = f"the {review.cap:,} px cap" if max(picture.fact[2:4]) > review.cap else picture.size
-    lines = [f"Cover in up to {plural(change, 'track')} at {size}"]
+    size = (
+        words.FOLDER_ART_CAP(value=review.cap)
+        if max(picture.fact[2:4]) > review.cap
+        else picture.size
+    )
+    lines = [words.FOLDER_ART_UP_TO(n=change, size=size)]
     if review.preserve_original and max(picture.fact[2:4]) > review.cap:
         extension = ".jpg" if review.folder_jpeg else picture.suffix
-        lines.append(f"Full-size Folder{extension} if the destination is available")
+        lines.append(words.FOLDER_ART_ORIGINAL(file=f"Folder{extension}"))
     if picture.offer is not None and picture.offer.image.provider_key == "coverartarchive":
         if review.save_back:
-            lines.append("Back cover from the selected release, when available")
+            lines.append(words.FOLDER_ART_BACK())
         if review.save_discs:
-            lines.append("Disc images from the selected release, when available")
+            lines.append(words.FOLDER_ART_DISCS())
     if review.sibling_paths:
         folders = sorted({path.parent for path in review.sibling_paths})
-        lines.extend(f"Same-album copy in {folder.name}" for folder in folders)
+        lines.extend(words.FOLDER_ART_SIBLING(folder=folder.name) for folder in folders)
     if review.sync_plex:
-        lines.append("Plex poster after the write")
+        lines.append(words.FOLDER_ART_AFTER())
     return tuple(lines)
 
 

@@ -1067,7 +1067,9 @@ def _apev2_trailer_start(data: bytes, end: int) -> int | None:
     return start if _is_exact_apev2_trailer(data, start, end) else None
 
 
-def _is_exact_apev2_trailer(data: bytes, start: int, end: int) -> bool:
+def _is_exact_apev2_trailer(
+    data: bytes, start: int, end: int, *, maximum_bytes: int = _SUFFIX_LIMIT
+) -> bool:
     """Recognize one complete bounded trailer at the confirmed MPEG boundary.
 
     A marker or tolerant tag parser is not sufficient integrity proof. Require the
@@ -1076,7 +1078,7 @@ def _is_exact_apev2_trailer(data: bytes, start: int, end: int) -> bool:
     malformed tails retain the existing finding; no media bytes are changed.
     """
 
-    if not 0 <= start <= end <= len(data) or not 32 <= end - start <= _SUFFIX_LIMIT:
+    if not 0 <= start <= end <= len(data) or not 32 <= end - start <= maximum_bytes:
         return False
     footer_start = end - 32
     footer = data[footer_start:end]

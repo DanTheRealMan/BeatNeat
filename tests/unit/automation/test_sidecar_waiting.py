@@ -175,6 +175,8 @@ def test_pending_sidecar_keeps_the_exact_intent_until_reconnected(
         elif route == "guard":
             # The drive is back. An unrelated write on it must not start recovery.
             volume_reachability.forget_volume_answers()
+            # A write gives the real drive only 0.1 seconds to answer. A busy disk needs longer.
+            monkeypatch.setattr(volume_reachability, "volume_answers", lambda *a, **kw: True)
             guard_file_paths(factory, [path])
             assert pending_recoveries(factory) == (pending,)
             guard_file_paths(factory, [target])

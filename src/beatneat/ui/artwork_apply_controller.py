@@ -61,7 +61,7 @@ from beatneat.application.artwork_projection import (
     ArtworkProjectionResult,
     ArtworkProjectionService,
 )
-from beatneat.application.backup_policy import release_committed_backup
+from beatneat.application.backup_policy import release_after_write
 from beatneat.application.companion_creation import CompanionCreationService
 from beatneat.application.cover_companions import (
     CoverCompanion,
@@ -79,6 +79,7 @@ from beatneat.application.provider_runtime import (
     create_cover_art_archive_gateway,
 )
 from beatneat.application.recovery_reservation import ApplyReservation
+from beatneat.application.restored_file import shown_notices
 from beatneat.application.reviewed_cover_store import (
     ReviewedCoverStore,
     reviewed_cover_store_for,
@@ -800,8 +801,10 @@ class ArtworkApplyController(JobController):
                     progress_callback=report,
                     source_identities=() if identity is None else (identity,),
                 )
+                kept.extend(result.backup_notices)
                 return result.receipt, result.projection_pending
 
+            kept: list[str] = []
             # 0.8.65 review: the steps every route runs (``application/saved_cover_writes``).
             outcome = write_saved_covers(
                 factory,
@@ -838,7 +841,9 @@ class ArtworkApplyController(JobController):
                 cohort_receipts=tuple(receipts),
                 projection_pending_paths=tuple(outcome.projection_pending),
                 backup_retained=keep_backup(outcome.written[0][0]),
-                backups_retained_count=sum(keep_backup(saved) for saved, _ in outcome.written),
+                backups_retained_count=sum(keep_backup(saved) for saved, _ in outcome.written)
+                + len(kept),
+                backup_notices=tuple(kept),
                 partial_failure=(
                     None
                     if not failures
@@ -1910,6 +1915,7 @@ class ArtworkApplyController(JobController):
         total = len(ordered)
         progress_lock = threading.Lock()
         completed_count = 0
+        kept: dict[str, str] = {}  # the backups that have to stay, and why
 
         def report(event: str, path: Path, **values: object) -> None:
             if progress_callback is not None:
@@ -1949,8 +1955,12 @@ class ArtworkApplyController(JobController):
                 except Exception:
                     projection_pending = True
                 else:
-                    if not retain_backup and cohort_source not in parents:
-                        release_committed_backup(receipt.backup_path, backup_directory)
+                    if (
+                        not retain_backup
+                        and cohort_source not in parents
+                        and (notice := release_after_write(receipt, backup_directory))
+                    ):
+                        kept[receipt.operation_id] = notice
                 with progress_lock:
                     completed_count += 1
                     completed = completed_count
@@ -2007,10 +2017,14 @@ class ArtworkApplyController(JobController):
             projection_pending=primary_pending,
             cohort_receipts=receipts,
             projection_pending_paths=pending_paths,
-            backup_retained=retain_backup or primary_path in parents,
+            backup_retained=retain_backup
+            or primary_path in parents
+            or primary_receipt.operation_id in kept,
             backups_retained_count=sum(
-                retain_backup or item.source_path in parents for item in receipts
+                retain_backup or item.source_path in parents or item.operation_id in kept
+                for item in receipts
             ),
+            backup_notices=tuple(kept.values()),
             partial_failure=(
                 None
                 if not failures
@@ -2430,6 +2444,10 @@ class ArtworkApplyController(JobController):
         self._window.history_controller.reload_artwork_transaction_history()
         self._window.job_surface_controller.refresh_job_drawer()
         self._window.artwork_lookup_controller.update_artwork_write_actions()
+        if isinstance(result, ArtworkMutationResult) and result.backup_notices:
+            self._window._show_operation_warning(
+                "Backups were kept", "\n\n".join(shown_notices(result.backup_notices))
+            )
 
     @Slot(str)
     def _on_artwork_mutation_failed(self, message: str) -> None:

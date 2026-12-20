@@ -623,7 +623,11 @@ def test_an_approval_never_reaches_another_recording(
             )
         service.scan(roots=[tmp_path / "Music"])
         assert support.record(service, song).review_state != "approved"
-        with pytest.raises(ValueError, match="Approve this exact"):
+        action = "trimmed" if repair == "trim" else "repaired"
+        reason = (
+            "Approve this exact" if undone else f"changed outside BeatNeat and was then {action}"
+        )
+        with pytest.raises(ValueError, match=reason):
             service.invoke("review.apply.preview", {"path": str(song), "candidate_id": candidate})
         (only,) = (tmp_path / "Music").rglob("*.mp3")
         assert only == song and (not undone or song.read_bytes() == recording)

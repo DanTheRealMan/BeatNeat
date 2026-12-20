@@ -37,6 +37,7 @@ from beatneat.audio.formats import SUPPORTED_MEDIA_LABEL, file_dialog_filter
 from beatneat.audio.media import inspect_media, is_supported_media_path
 from beatneat.db.repositories import InventoryRepository, RootRepository, ScanJobRepository
 from beatneat.domain.scope import OperationScope, ScanRoot
+from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.background_workers import ScanCancellationToken, ScanWorker
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
 
 _SCOPE_PATH = Qt.ItemDataRole.UserRole + 1
+_SCOPE_SORT = Qt.ItemDataRole.UserRole + 2
 
 
 def _result_was_cancelled(result: object) -> bool:
@@ -550,9 +552,14 @@ class ScanController(JobController):
         self._window._review_root_paths = tuple(
             root.path.absolute() for root in roots if root.available
         )
+        # Keep the original sort keys for both columns in every trial language.
+        self._window.scope_model.setSortRole(_SCOPE_SORT)
         for root in roots:
             path_item = QStandardItem(str(root.path))
-            recursion_item = QStandardItem("Recursive" if root.recursive else "Current folder only")
+            label = words.LIBRARY_RECURSIVE if root.recursive else words.LIBRARY_CURRENT_ONLY
+            recursion_item = QStandardItem(label())
+            path_item.setData(str(root.path), _SCOPE_SORT)
+            recursion_item.setData(label.text, _SCOPE_SORT)
             path_item.setData("root", Qt.ItemDataRole.UserRole)
             path_item.setData(str(root.path), _SCOPE_PATH)
             recursion_item.setData(root.recursive, Qt.ItemDataRole.UserRole)
@@ -561,7 +568,9 @@ class ScanController(JobController):
             self._window.scope_model.appendRow([path_item, recursion_item])
         for path in self._selected_scope_files:
             path_item = QStandardItem(str(path))
-            scope_item = QStandardItem("Selected file")
+            scope_item = QStandardItem(words.LIBRARY_SCOPE_FILE())
+            path_item.setData(str(path), _SCOPE_SORT)
+            scope_item.setData(words.LIBRARY_SCOPE_FILE.text, _SCOPE_SORT)
             path_item.setData("file", Qt.ItemDataRole.UserRole)
             path_item.setData(str(path), _SCOPE_PATH)
             path_item.setEditable(False)

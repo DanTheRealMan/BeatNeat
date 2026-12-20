@@ -18,15 +18,14 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QWidget
 from sqlalchemy.orm import Session, sessionmaker
 
+from beatneat.ui import review_messages as words
 from beatneat.ui.albums_controller import THUMBNAIL_SIDE, AlbumThumbnails
 from beatneat.ui.analytics_workspace import AnalyticsSection
 from beatneat.ui.genres_band_evolution import CoverProvider
 from beatneat.ui.genres_time_data import GenreHistorySource
 from beatneat.ui.genres_time_models import BandAlbum
 from beatneat.ui.genres_time_section import (
-    SECTION_DESCRIPTION,
     SECTION_TAB,
-    SECTION_TITLE,
     GenresTimeSection,
 )
 from beatneat.ui.plex_plays_freshness import plays_control
@@ -105,7 +104,12 @@ def genres_time_section(window: object) -> AnalyticsSection:
         )
 
     return AnalyticsSection(
-        SECTION_TAB, SECTION_TITLE, SECTION_DESCRIPTION, build, after="genres", warm=warm
+        SECTION_TAB,
+        words.ANALYTICS_EXPLORER_TAB(),
+        words.ANALYTICS_EXPLORER_DESCRIPTION(),
+        build,
+        after="genres",
+        warm=warm,
     )
 
 

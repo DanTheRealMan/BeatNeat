@@ -2,15 +2,29 @@
 
 from __future__ import annotations
 
+import os
 import re
 import string
 import unicodedata
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import suppress
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from pathlib import PurePath, PureWindowsPath
 from typing import Final, Literal
 
 from beatneat.audio.media import SUPPORTED_MEDIA_SUFFIXES
+from beatneat.domain.naming_parts import (
+    OLDER_PARTS,
+    AlbumParts,
+    Component,
+    NamingPattern,
+    PartField,
+    first_letter,
+    parse_naming_pattern,
+    plausible_year,
+)
+from beatneat.domain.naming_parts import NamingError as NamingError
 from beatneat.domain.path_limits import (
     MAX_NAME_UTF8_BYTES,
     MAX_NAME_UTF16_UNITS,
@@ -20,7 +34,6 @@ from beatneat.domain.path_limits import (
 )
 
 _DEFAULT_TEMPLATE = "{album_artist}/{album}/{disc_track} - {title}.mp3"
-_ALLOWED_FIELDS = frozenset({"album_artist", "album", "artist", "disc_track", "title"})
 _FORBIDDEN_WINDOWS_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _RESERVED_WINDOWS_NAMES = frozenset(
     {"CON", "PRN", "AUX", "NUL"}
@@ -52,10 +65,6 @@ LITERAL_BACKSLASH_PATH_MESSAGE: Final = (
     "A file or folder name contains a literal backslash. Choose a new path or rename that "
     "file or folder before preparing a write that keeps its name."
 )
-
-
-class NamingError(ValueError):
-    """A naming template or metadata value cannot produce a safe relative path."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +132,7 @@ class NamingPreset:
             raise NamingError("Naming preset IDs must be bounded lowercase slugs.")
         if not self.label or self.label != self.label.strip() or len(self.label) > 160:
             raise NamingError("Naming preset labels must be bounded non-blank text.")
-        _parse_template(self.template)
+        parse_naming_pattern(self.template)
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +147,9 @@ class NamingMetadata:
     track_number: int | None
     track_total: int | None
     artist: str | None = None
+    # 0.9.2: the values the whole album shares (``application/album_name_parts``). A pattern that
+    # holds one of them is refused without this, so no caller can forget it and split an album.
+    album_parts: AlbumParts | None = None
 
     def __post_init__(self) -> None:
         for name in ("album_artist", "album", "artist", "title"):
@@ -489,21 +501,33 @@ def windows_media_paths_equivalent(left: PureWindowsPath, right: PureWindowsPath
 
 
 def validate_naming_template(template: str) -> None:
-    """Reject a template unless the production renderer can safely render it."""
+    """Reject a template unless the production renderer can safely render it, with and without
+    the values that can be missing."""
 
-    render_relative_mp3_path(
-        template,
-        NamingMetadata(
-            album_artist="Album Artist",
-            album="Album",
-            title="Title",
-            disc_number=1,
-            disc_total=1,
-            track_number=1,
-            track_total=1,
-            artist="Artist",
-        ),
+    sample = NamingMetadata(
+        album_artist="Album Artist",
+        album="Album",
+        title="Title",
+        disc_number=1,
+        disc_total=1,
+        track_number=1,
+        track_total=1,
+        artist="Artist",
+        album_parts=AlbumParts(year="2001", genre="Genre", first_letter="A"),
     )
+    render_relative_mp3_path(template, sample)
+    if not parse_naming_pattern(template).plain:
+        render_relative_mp3_path(
+            template,
+            replace(
+                sample,
+                disc_number=None,
+                disc_total=None,
+                track_number=None,
+                track_total=None,
+                album_parts=AlbumParts(),
+            ),
+        )
 
 
 def plan_relative_mp3_paths(
@@ -634,7 +658,17 @@ def _render_relative_path(
 ) -> PureWindowsPath:
     """Render, then shorten over-long used fields to one shared cap until the path fits."""
 
-    components = _parse_template(template or _DEFAULT_TEMPLATE)
+    pattern = parse_naming_pattern(template or _DEFAULT_TEMPLATE)
+    if not pattern.plain:
+        return _render_parts(
+            pattern,
+            metadata,
+            include_disc_when_single=include_disc_when_single,
+            suffix=suffix,
+            kept_filename=kept_filename,
+            limits=limits,
+        )
+    components = tuple(pattern.text.replace("\\", "/").split("/"))
     values = {
         "album_artist": _sanitize_segment(metadata.album_artist or "Unknown Artist"),
         "album": _sanitize_segment(metadata.album or "Unknown Album"),
@@ -680,6 +714,28 @@ def _render_relative_path(
             and rendered_name_fits
         )
 
+    return _fitted(values, shortenable, render, fits)
+
+
+def _fitted[T](
+    values: dict[str, str],
+    shortenable: frozenset[str],
+    render: Callable[[dict[str, str]], T],
+    fits: Callable[[T], bool],
+) -> T:
+    """``render(values)``, its ``shortenable`` values cut to one shared cap when it is too long."""
+
+    return _fitting(values, shortenable, render, fits)[1]
+
+
+def _fitting[T](
+    values: dict[str, str],
+    shortenable: frozenset[str],
+    render: Callable[[dict[str, str]], T],
+    fits: Callable[[T], bool],
+) -> tuple[dict[str, str], T]:
+    """The values ``_fitted`` uses, and what they give."""
+
     def capped(limit: int, shorten: Callable[[str, int], str]) -> dict[str, str]:
         return {
             name: shorten(value, limit) if name in shortenable else value
@@ -688,7 +744,7 @@ def _render_relative_path(
 
     full = render(values)
     if fits(full):
-        return full
+        return values, full
     longest = max((len(values[name]) for name in shortenable), default=0)
     # Find the largest shared cap whose plain cut fits. Every probed cap is verified, so the
     # search stays safe where sanitization makes lengths slightly non-monotonic.
@@ -704,8 +760,514 @@ def _render_relative_path(
         raise NamingError(
             "The naming template cannot render a path within the Windows length limit."
         )
-    tidy = render(capped(best, _shorten_text))
-    return tidy if fits(tidy) else render(capped(best, _truncate_text))
+    tidy = capped(best, _shorten_text)
+    shown = render(tidy)
+    if fits(shown):
+        return tidy, shown
+    plain = capped(best, _truncate_text)
+    return plain, render(plain)
+
+
+# 0.9.2: a new part goes into an album's folder only while this much is left for the file names.
+_FILE_NAME_ROOM = 80
+
+
+def _part_values(
+    metadata: NamingMetadata, *, include_disc_when_single: bool
+) -> tuple[dict[str, str], frozenset[str]]:
+    """Every part's text for one song, and the parts it really has."""
+
+    parts = metadata.album_parts or AlbumParts()
+    disc = metadata.disc_number
+    if not include_disc_when_single and metadata.disc_total in {None, 1}:
+        disc = None
+    track = metadata.track_number
+    values = {
+        "album_artist": _sanitize_segment(metadata.album_artist or "Unknown Artist"),
+        "album": _sanitize_segment(metadata.album or "Unknown Album"),
+        "artist": _sanitize_segment(metadata.artist or "Unknown Artist"),
+        "title": _sanitize_segment(metadata.title or "Untitled"),
+        "disc_track": _format_disc_track(metadata, include_disc_when_single),
+        "year": parts.year or "",
+        "genre": _sanitize_segment(parts.genre) if parts.genre else "",
+        "track": "" if track is None else f"{track:02d}",
+        "disc": "" if disc is None else str(disc),
+        "first_letter": parts.first_letter or "",
+    }
+    missing = {
+        name for name in ("year", "genre", "track", "disc", "first_letter") if not values[name]
+    }
+    missing.update(
+        name
+        for name, value in (
+            ("album_artist", metadata.album_artist),
+            ("album", metadata.album),
+            ("artist", metadata.artist),
+            ("title", metadata.title),
+            ("disc_track", metadata.track_number),
+        )
+        if value is None
+    )
+    return values, frozenset(values) - missing
+
+
+def _component_text(component: Component, values: dict[str, str]) -> str:
+    return "".join(
+        values[item.name] if isinstance(item, PartField) else item.text for item in component
+    )
+
+
+def _component_fields(components: tuple[Component, ...]) -> frozenset[str]:
+    return frozenset(
+        item.name for component in components for item in component if isinstance(item, PartField)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Levels:
+    """The folders of a pattern for one song: ``older`` from the parts 0.9.1 had, ``all`` with the
+    parts of 0.9.2 as well."""
+
+    older: tuple[Component, ...]
+    all: tuple[Component, ...]
+    values: dict[str, str]
+
+    @property
+    def shortenable(self) -> frozenset[str]:
+        """What may be cut. A value the folders get with a new part only is never cut."""
+
+        return _component_fields(self.older) & frozenset(_TEXT_FIELDS)
+
+
+def _levels(
+    pattern: NamingPattern, metadata: NamingMetadata, *, include_disc_when_single: bool = True
+) -> _Levels:
+    values, present = _part_values(metadata, include_disc_when_single=include_disc_when_single)
+    return _Levels(
+        pattern.components(present & OLDER_PARTS)[:-1], pattern.components(present)[:-1], values
+    )
+
+
+def _shown(components: tuple[Component, ...], values: dict[str, str]) -> tuple[str, ...]:
+    return tuple(_sanitize_segment(_component_text(component, values)) for component in components)
+
+
+def _within(folders: tuple[str, ...], room: int) -> bool:
+    return not folders or (
+        utf16_length(str(PureWindowsPath(*folders))) <= room
+        and all(name_within_limits(folder) for folder in folders)
+    )
+
+
+def _new_folders(
+    levels: _Levels, limits: FilenameLimits
+) -> tuple[tuple[str, ...], tuple[str, ...] | None]:
+    """The folders for an album that has none: without the new parts, and with them.
+
+    The older parts have the room they have in 0.9.1 for a song with a short title, so an album
+    with a long name keeps what tells it from another ("... Volume 1", "... Volume 2"). The new
+    parts are added to that when the file names keep enough room; None: they don't fit.
+    """
+
+    values, older = _fitting(
+        levels.values,
+        levels.shortenable,
+        lambda found: _shown(levels.older, found),
+        lambda folders: _within(folders, limits.relative_path_characters - _SHORT_NAME),
+    )
+    if levels.all == levels.older:
+        return older, older
+    folders = _shown(levels.all, values)
+    room = limits.relative_path_characters
+    return older, folders if _within(folders, room - min(_FILE_NAME_ROOM, room // 2) - 1) else None
+
+
+def render_album_folders(
+    pattern: NamingPattern,
+    metadata: NamingMetadata,
+    *,
+    include_disc_when_single: bool = True,
+    limits: FilenameLimits = DEFAULT_FILENAME_LIMITS,
+) -> tuple[str, ...]:
+    """The folders of a pattern that is not plain, for one song and its album's values.
+
+    The folder the album has is used as it is. A new one depends on the folders' own values and
+    the limits only, never on the song's title, so all songs of an album get the same one.
+    """
+
+    parts = metadata.album_parts
+    if pattern.album_folder_fields and parts is None:
+        raise NamingError(_UNSETTLED_ALBUM)
+    if parts is not None and parts.folder is not None:
+        folders = parts.folder
+    else:
+        older, found = _new_folders(
+            _levels(pattern, metadata, include_disc_when_single=include_disc_when_single), limits
+        )
+        folders = older if found is None else found
+    return (*folders, parts.disc_folder) if parts is not None and parts.disc_folder else folders
+
+
+def folder_values(
+    pattern: NamingPattern, metadata: NamingMetadata, parts: AlbumParts
+) -> AlbumParts:
+    """``parts`` without what the folders do not show: "< ({year}, {genre})>" needs both."""
+
+    fields = _component_fields(_levels(pattern, replace(metadata, album_parts=parts)).all)
+    return AlbumParts(
+        year=parts.year if "year" in fields else None,
+        genre=parts.genre if "genre" in fields else None,
+        first_letter=parts.first_letter if "first_letter" in fields else None,
+    )
+
+
+def new_parts_fit(
+    pattern: NamingPattern,
+    metadata: NamingMetadata,
+    *,
+    limits: FilenameLimits = DEFAULT_FILENAME_LIMITS,
+) -> bool:
+    """Whether a new folder for this song has room for its album's values."""
+
+    return _new_folders(_levels(pattern, metadata), limits)[1] is not None
+
+
+_UNSETTLED_ALBUM: Final = (
+    "This naming pattern needs a value the whole album shares, and none was settled."
+)
+
+
+def base_folder_key(
+    pattern: NamingPattern,
+    metadata: NamingMetadata,
+    *,
+    limits: FilenameLimits = DEFAULT_FILENAME_LIMITS,
+) -> str:
+    """The folder the older parts of ``pattern`` give this song, as Windows compares it.
+
+    When those parts hold the album title, songs with one key are one album for the parts of
+    0.9.2: they shared a folder without them. The name 0.9.1 gives a folder also depends on the
+    song's title when the whole path is too long; here the title is a short one.
+    """
+
+    levels = _levels(pattern, replace(metadata, album_parts=AlbumParts()))
+    try:
+        older, _all = _new_folders(levels, limits)
+    except NamingError:
+        older = _shown(levels.older, levels.values)
+    return name_key("/".join(older))
+
+
+def folder_of_0_9_1(
+    pattern: NamingPattern,
+    metadata: NamingMetadata,
+    *,
+    limits: FilenameLimits = DEFAULT_FILENAME_LIMITS,
+) -> tuple[str, ...]:
+    """The folder 0.9.1 gave this very song without the new parts, or ``()``.
+
+    0.9.1 shortened a folder further for a long file name. So an album with a long name can be
+    in two folders already; a new song goes to the one it would have gone to.
+    """
+
+    try:
+        path = render_relative_media_path(
+            pattern.without_new_parts,
+            replace(metadata, album_parts=None),
+            source_suffix=".mp3",
+            include_disc_when_single=False,
+            limits=limits,
+        )
+    except NamingError:
+        return ()
+    return tuple(path.parts[:-1])
+
+
+def album_titles_of(pattern: NamingPattern, metadata: NamingMetadata) -> frozenset[str]:
+    """Every album title (``name_key``) that can stand in the folder this song's title is in.
+
+    "Alma - Live - Hits" is the album "Hits" of "Alma - Live" and the album "Live - Hits" of
+    "Alma": a pattern that joins the artist and the album in one name files both together.
+    """
+
+    levels = _levels(pattern, replace(metadata, album_parts=AlbumParts()))
+    found = {name_key(levels.values["album"])}
+    folders = _shown(levels.older, levels.values)
+    for component, text in zip(levels.older, folders, strict=True):
+        if len(component) > 1 and any(
+            isinstance(item, PartField) and item.name == "album" for item in component
+        ):
+            found.update(_titles_in(component, name_key(text)))
+    return frozenset(found)
+
+
+def _titles_in(component: Component, text: str, title: str | None = None) -> Iterator[str]:
+    if not component:
+        if not text and title is not None:
+            yield title
+        return
+    item, rest = component[0], component[1:]
+    if not isinstance(item, PartField):
+        literal = name_key(item.text)
+        if text.startswith(literal):
+            yield from _titles_in(rest, text[len(literal) :], title)
+        return
+    following = name_key(rest[0].text) if rest and not isinstance(rest[0], PartField) else ""
+    for end in range(1, len(text) + 1):
+        if not rest and end < len(text):
+            continue
+        if following and not text.startswith(following, end):
+            continue
+        yield from _titles_in(rest, text[end:], text[:end] if item.name == "album" else title)
+
+
+def album_parts_of_folder(
+    pattern: NamingPattern,
+    metadata: NamingMetadata,
+    folders: tuple[str, ...],
+    *,
+    genres: tuple[str, ...] = (),
+    letters: tuple[str, ...] = (),
+    known_genres: frozenset[str] = frozenset(),
+    limits: FilenameLimits = DEFAULT_FILENAME_LIMITS,
+) -> AlbumParts | None:
+    """The album values with which the pattern gives this song the ``folders`` it is in.
+
+    None when the pattern cannot give them: the album has no folder of this pattern yet. Only
+    true values count, so an intake folder is never read as a genre:
+
+    * a year an album can have come out in;
+    * the first letter of the song's album artist, or one of ``letters``;
+    * one of ``genres`` (those of the album's songs), or a genre BeatNeat knows
+      (``known_genres``: ``genre_folder_key`` of each).
+
+    The folder has to be the very one the pattern gives: at full length, as today's limits shorten
+    it, or the one 0.9.1 gave this song without the new parts. A name that only begins like it is
+    another album's. It is returned as it is spelled on disk. A disc folder ("CD1") below the
+    album's folder is part of the answer.
+    """
+
+    if pattern.plain or not folders:
+        return None
+    fields = pattern.folder_fields
+    options: list[tuple[tuple[str, ...], str | None]] = [(folders, None)]
+    if len(folders) > 1 and DISC_FOLDER.match(folders[-1]):
+        options.append((folders[:-1], folders[-1]))
+    shown: list[str | None] = [None]
+    if "first_letter" in fields:
+        own = first_letter(metadata.album_artist or "Unknown Artist")
+        # "B/Bert/…" is right as well when the folders name the song's artist instead.
+        sung = [first_letter(metadata.artist)] if metadata.artist and "artist" in fields else []
+        shown = list(dict.fromkeys((own, *letters, *sung, None)))
+    named: list[str | None] = [None]
+    if "genre" in fields:
+        named += dict.fromkeys(genres)
+        # The mark stands for a genre that is read from the folder.
+        named += [_MARK] if known_genres else []
+    for base, disc_folder in options:
+        years: list[str | None] = [None]
+        if "year" in fields:
+            found = _FOLDER_YEARS.findall("/".join(base))
+            years += [year for year in dict.fromkeys(found) if plausible_year(year)]
+        values = [
+            AlbumParts(year, genre, letter) for letter in shown for year in years for genre in named
+        ]
+        parts = _read(pattern, metadata, base, values, known_genres, limits)
+        if parts is not None:
+            return replace(parts, disc_folder=disc_folder, folder=base)
+    return None
+
+
+def _read(
+    pattern: NamingPattern,
+    metadata: NamingMetadata,
+    base: tuple[str, ...],
+    values: list[AlbumParts],
+    known: frozenset[str],
+    limits: FilenameLimits,
+) -> AlbumParts | None:
+    """The one of ``values`` whose folder is ``base``."""
+
+    wanted = folder_key(base)
+    for parts in values:
+        levels = _levels(pattern, replace(metadata, album_parts=parts))
+        # A value counts only where the folders show it.
+        given = {name for name in _ALBUM_VALUES if getattr(parts, name) is not None}
+        if len(levels.all) != len(base) or not given <= _component_fields(levels.all):
+            continue
+        shown = [_shown(levels.all, levels.values)]
+        with suppress(NamingError):
+            shown.append(_new_folders(levels, limits)[1] or ())
+        if not given:
+            shown.append(folder_of_0_9_1(pattern, metadata, limits=limits))
+        for text in map(folder_key, shown):
+            if parts.genre != _MARK:
+                if text == wanted:
+                    return parts
+                continue
+            span = _genre_in(text, wanted)
+            if span is not None and _is_genre(wanted[slice(*span)], known):
+                whole = unicodedata.normalize("NFC", "/".join(base))
+                return replace(parts, genre=whole[slice(*span)])
+    return None
+
+
+def _genre_in(marked: str, wanted: str) -> tuple[int, int] | None:
+    """Where ``wanted`` has a genre in place of the mark in ``marked``, or None."""
+
+    pieces = marked.split(_MARK)
+    if len(pieces) < 2:
+        return None
+    found = re.fullmatch("([^/]+?)".join(map(re.escape, pieces)), wanted)
+    return found.span(1) if found is not None and len(set(found.groups())) == 1 else None
+
+
+def _is_genre(text: str, known: frozenset[str]) -> bool:
+    """Whether a folder text is a genre, or several joined by the sign a name has for "/"."""
+
+    if text in known:
+        return True
+    if genre_folder_key(text) != text:
+        return False
+    several = [part.strip() for part in re.split(r"[_;,]", text)]
+    return len(several) > 1 and all(part in known for part in several)
+
+
+def genre_folder_key(genre: str) -> str:
+    """A genre as a folder name spells it, for comparing."""
+
+    return _alike(_sanitize_segment(genre))
+
+
+@lru_cache(maxsize=65_536)
+def name_key(value: str) -> str:
+    """A name as the file system compares it: two names with one key are one folder.
+
+    Windows folds one character to one other, so "Straße" and "STRASSE" are two folders. Elsewhere
+    the same is done with Python's table.
+    """
+
+    if os.name == "nt":
+        return os.path.normcase(value).replace("\\", "/")
+    return value.translate(_ONE_TO_ONE)
+
+
+class _OneToOne(dict[int, str]):
+    def __missing__(self, code: int) -> str:
+        lower = chr(code).lower()
+        self[code] = found = lower if len(lower) == 1 else chr(code)
+        return found
+
+
+_ONE_TO_ONE: Final = _OneToOne()
+
+
+def folder_key(folders: tuple[str, ...]) -> str:
+    """Folders for recognising a name, not for telling two folders apart: also the composition of
+    accents and the style of apostrophes fall together, which a file system keeps apart."""
+
+    return _alike("/".join(folders))
+
+
+def _alike(value: str) -> str:
+    return name_key(unicodedata.normalize("NFC", value).translate(_APOSTROPHE_STYLES))
+
+
+_ALBUM_VALUES: Final = ("year", "genre", "first_letter")
+_MARK: Final = "\ue000"
+_FOLDER_YEARS: Final = re.compile(r"(?<!\d)([12]\d{3})(?!\d)")
+DISC_FOLDER: Final = re.compile(r"(?:cd|disc|disk)[ _-]?\d{1,2}$", re.IGNORECASE)
+# A short file name with its separator, such as "\\01 - Tide.mp3".
+_SHORT_NAME: Final = 14
+# An album's folder is used when it leaves a file name this much room, as every folder 0.9.1 gave
+# a song with a short title does.
+_SHORTEST_NAME: Final = _SHORT_NAME - 1
+
+
+def _render_parts(
+    pattern: NamingPattern,
+    metadata: NamingMetadata,
+    *,
+    include_disc_when_single: bool,
+    suffix: str,
+    kept_filename: str | None,
+    limits: FilenameLimits,
+) -> PureWindowsPath:
+    """Render a pattern with the parts of 0.9.2: first the album's folders, then the file name
+    in the room they leave."""
+
+    if pattern.album_fields and metadata.album_parts is None:
+        raise NamingError(_UNSETTLED_ALBUM)
+    folders = render_album_folders(
+        pattern, metadata, include_disc_when_single=include_disc_when_single, limits=limits
+    )
+    kept = None if kept_filename is None else visible_path_component(kept_filename)
+    values, present = _part_values(metadata, include_disc_when_single=include_disc_when_single)
+    component, older = (pattern.components(shown)[-1] for shown in (present, present & OLDER_PARTS))
+    lettered = pattern.components(present | {"first_letter"})[-1]
+    if "first_letter" in _component_fields((lettered,)):
+        # The letter in a file name is the song's own, whatever the folders have.
+        component = lettered
+        values["first_letter"] = first_letter(
+            metadata.album_artist or metadata.artist or "Unknown Artist"
+        )
+
+    def named(folders: tuple[str, ...]) -> PureWindowsPath | None:
+        room = _room_in(folders, limits)
+        if kept is not None:
+            fits = utf16_length(kept) <= min(room, MAX_NAME_UTF16_UNITS)
+            return PureWindowsPath(*folders, kept) if fits else None
+        if room < _SHORTEST_NAME:
+            return None
+        # Like the folders, a file name does without the new parts when the others need the room.
+        before = len(_component_text(older, values))
+        added = len(_component_text(component, values)) - before
+        fits = room - added >= min(before, MIN_FITTED_STEM + len(suffix))
+        try:
+            name = _file_name(component if fits else older, values, suffix, room, limits)
+        except NamingError:
+            return None
+        return PureWindowsPath(*folders, name)
+
+    if (found := named(folders)) is not None:
+        return found
+    # 0.9.1 shortened the folder of a song whose name needs the room, for that song alone.
+    path = render_relative_media_path(
+        pattern.without_new_parts,
+        replace(metadata, album_parts=None),
+        source_suffix=suffix,
+        include_disc_when_single=include_disc_when_single,
+        kept_filename=kept_filename,
+        limits=limits,
+    )
+    return named(tuple(path.parts[:-1])) or path
+
+
+def _room_in(folders: tuple[str, ...], limits: FilenameLimits) -> int:
+    """How long a file name in ``folders`` may be."""
+
+    return limits.relative_path_characters - utf16_length(str(PureWindowsPath(*folders, "x"))) + 1
+
+
+def _file_name(
+    component: Component, values: dict[str, str], suffix: str, room: int, limits: FilenameLimits
+) -> str:
+    """The file name, its texts shortened until it is at most ``room`` characters long."""
+
+    def render(field_values: dict[str, str]) -> str:
+        name = _sanitize_segment(_component_text(component, field_values))
+        return PureWindowsPath(name).with_suffix(suffix).name
+
+    def fits(name: str) -> bool:
+        return (
+            utf16_length(name) <= room
+            and len(name) <= limits.filename_characters
+            and utf8_length(name) <= limits.filename_utf8_bytes
+            and name_within_limits(name)
+        )
+
+    shortenable = _component_fields((component,)) & frozenset((*_TEXT_FIELDS, "genre"))
+    return _fitted(values, shortenable, render, fits)
 
 
 def _template_fields(components: tuple[str, ...]) -> tuple[str, ...]:
@@ -764,33 +1326,6 @@ def _validate_relative_mp3_path(
 
 def _windows_path_key(path: PureWindowsPath) -> str:
     return unicodedata.normalize("NFC", str(path)).casefold()
-
-
-def _parse_template(template: object) -> tuple[str, ...]:
-    if not isinstance(template, str):
-        raise NamingError("The naming template must be text.")
-    if not template or template != template.strip() or "\x00" in template:
-        raise NamingError("The naming template must be non-blank bounded text.")
-    normalized = template.replace("\\", "/")
-    if normalized.startswith("/") or re.match(r"^[A-Za-z]:", normalized):
-        raise NamingError("The naming template must be relative.")
-    components = tuple(normalized.split("/"))
-    if not components or any(not component or component in {".", ".."} for component in components):
-        raise NamingError("The naming template contains an unsafe path component.")
-    formatter = string.Formatter()
-    for component in components:
-        try:
-            fields = formatter.parse(component)
-            for _literal, field_name, format_spec, conversion in fields:
-                if field_name is None:
-                    continue
-                if field_name not in _ALLOWED_FIELDS:
-                    raise NamingError(f"Unsupported naming field: {field_name or '<empty>'}.")
-                if format_spec or conversion:
-                    raise NamingError("Naming fields do not support conversions or format specs.")
-        except ValueError as exc:
-            raise NamingError("The naming template contains malformed braces.") from exc
-    return components
 
 
 def _format_disc_track(metadata: NamingMetadata, include_disc_when_single: bool) -> str:
@@ -868,6 +1403,22 @@ NAMING_PRESETS: tuple[NamingPreset, ...] = (
         preset_id="disc-track-artist-title",
         label="Disc-Track - Artist - Title",
         template="{disc_track} - {artist} - {title}.mp3",
+    ),
+    # 0.9.2: the album's year, and one folder per letter for a large library.
+    NamingPreset(
+        preset_id="album-year-disc-track-title",
+        label="Album Artist/Album (Year)/Disc-Track - Title",
+        template="{album_artist}/{album}< ({year})>/{disc_track} - {title}.mp3",
+    ),
+    NamingPreset(
+        preset_id="year-album-disc-track-title",
+        label="Album Artist/Year - Album/Disc-Track - Title",
+        template="{album_artist}/<{year} - >{album}/{disc_track} - {title}.mp3",
+    ),
+    NamingPreset(
+        preset_id="letter-album-year-disc-track-title",
+        label="First letter/Album Artist/Album (Year)/Disc-Track - Title",
+        template="{first_letter}/{album_artist}/{album}< ({year})>/{disc_track} - {title}.mp3",
     ),
 )
 

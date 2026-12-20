@@ -21,7 +21,7 @@ from unittest.mock import Mock
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import QApplication, QBoxLayout, QMessageBox, QWidget
 from tests.ui.lazy_pages import build_page
 
@@ -766,9 +766,7 @@ def test_saved_copies_open_without_sorting_hidden_fingerprint_results(
 
 def test_the_look_alikes_view_and_its_tools_stay_reachable(window: MainWindow, qtbot: Any) -> None:
     workspace = window.duplicates_workspace
-    action = workspace.more_menu.findChild(
-        type(workspace.more_menu.actions()[0]), "duplicatesLookAlikesAction"
-    )
+    action = workspace.more_menu.findChild(QAction, "duplicatesLookAlikesAction")
     assert action is not None
     action.trigger()
     assert window.workspace_stack.currentIndex() == Workspace.TOOLS

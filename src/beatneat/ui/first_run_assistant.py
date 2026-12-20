@@ -37,104 +37,48 @@ from beatneat.application.assistant_setup import key_problem
 from beatneat.application.assistant_trial import AssistantChoice, Trial
 from beatneat.domain.ai_models import CLOUD_BASES
 from beatneat.domain.assistant import CLAUDE_HOST, AssistantPrivacy, provider_label
+from beatneat.messages import Message, viewing_draft
 from beatneat.providers.local_ai import LocalModel, LocalProgram, LocalState
-from beatneat.ui.first_run_text import guide_label, set_tone
+from beatneat.ui import review_messages as words
+from beatneat.ui.first_run_text import callback_text, guide_label, set_tone, setup_count
 from beatneat.ui.service_task import TaskRunner
-
-SETTINGS_PLACE: Final = "Settings > AI providers"
-_AI_APPS: Final = "Settings > AI providers > AI apps"
 
 
 @dataclass(frozen=True, slots=True)
 class _Service:
-    """A cloud service: its short name, where its key comes from, and another way in."""
+    """A cloud service and the terms shown before confirming its use."""
 
     name: str
     key_at: str
-    subscription: str
-    instead: str
+    note: Message
 
 
 SERVICES: Final[dict[str, _Service]] = {
-    "claude": _Service(
-        "Claude",
-        "platform.claude.com",
-        "a Claude subscription",
-        f"Have a subscription? Connect the Claude app instead: {_AI_APPS}.",
-    ),
-    "openai": _Service(
-        "OpenAI",
-        "platform.openai.com/api-keys",
-        "a ChatGPT subscription",
-        f"Have a subscription? Connect Codex or the ChatGPT app instead: {_AI_APPS}.",
-    ),
-    "xai": _Service(
-        "Grok",
-        "console.x.ai",
-        "",
-        f"Do you use Grok Build? It can work with BeatNeat without this key: {_AI_APPS}.",
-    ),
-    "gemini": _Service(
-        "Gemini",
-        "aistudio.google.com/apikey",
-        "",
-        "Google also gives free keys with limits. With a free key, Google may use what you send "
-        "to improve its products.",
-    ),
+    "claude": _Service("Claude", "platform.claude.com", words.SETUP_CLAUDE),
+    "openai": _Service("OpenAI", "platform.openai.com/api-keys", words.SETUP_OPENAI),
+    "xai": _Service("Grok", "console.x.ai", words.SETUP_XAI),
+    "gemini": _Service("Gemini", "aistudio.google.com/apikey", words.SETUP_GEMINI),
 }
 PROGRAMS: Final[dict[str, str]] = {"ollama": "Ollama", "lm_studio": "LM Studio"}
 
 # What the cloud service gets, as the Assistant's privacy setting says (included, never).
-_SENT: Final[dict[AssistantPrivacy, tuple[str, str]]] = {
-    "tags": (
-        "Titles, artists, albums and other tags.",
-        "The music itself, file names and folder paths.",
-    ),
-    "tags_and_paths": (
-        "Titles, artists, albums, other tags, and file and folder names.",
-        "The music itself and full folder paths.",
-    ),
-    "tags_and_full_paths": (
-        "Titles, artists, albums, other tags, file names and full folder paths.",
-        "The music itself.",
-    ),
+_SENT: Final[dict[AssistantPrivacy, tuple[Message, Message]]] = {
+    "tags": (words.SETUP_TAGS, words.SETUP_TAGS_EXCLUDED),
+    "tags_and_paths": (words.SETUP_NAMES, words.SETUP_NAMES_EXCLUDED),
+    "tags_and_full_paths": (words.SETUP_PATHS, words.SETUP_PATHS_EXCLUDED),
 }
 
 # What to do in a program that can't answer yet.
-_TODO: Final[dict[tuple[str, LocalState], str]] = {
-    ("ollama", "stopped"): "Installed, not running. Open Ollama.",
-    ("lm_studio", "stopped"): (
-        "Installed, its server is off. Open LM Studio, go to Developer and turn on Start server."
-    ),
-    ("ollama", "no_model"): (
-        "Running, but it has no model yet. Open Ollama and choose a model there, for example "
-        "qwen3:8b (about 5 GB)."
-    ),
-    ("lm_studio", "no_model"): (
-        "Running, but it has no model yet. Open LM Studio and download one there, for example "
-        "Gemma 4 E4B."
-    ),
-    ("ollama", "no_tools"): (
-        "Running, but none of its models can look things up in your library. Choose another one "
-        "in Ollama, for example qwen3:8b (about 5 GB)."
-    ),
-    ("lm_studio", "no_tools"): (
-        "Running, but none of its models can look things up in your library. Download another one "
-        "in LM Studio, for example Gemma 4 E4B."
-    ),
-    ("lm_studio", "locked"): (
-        "Asks for a key of its own, and BeatNeat can't send one. Turn off Require Authentication "
-        "in LM Studio's server settings."
-    ),
-    ("ollama", "locked"): "Asks for a key of its own, and BeatNeat can't send one.",
+_TODO: Final[dict[tuple[str, LocalState], Message]] = {
+    ("ollama", "stopped"): words.SETUP_OLLAMA_STOPPED,
+    ("lm_studio", "stopped"): words.SETUP_LM_STOPPED,
+    ("ollama", "no_model"): words.SETUP_OLLAMA_NO_MODEL,
+    ("lm_studio", "no_model"): words.SETUP_LM_NO_MODEL,
+    ("ollama", "no_tools"): words.SETUP_OLLAMA_NO_TOOLS,
+    ("lm_studio", "no_tools"): words.SETUP_LM_NO_TOOLS,
+    ("lm_studio", "locked"): words.SETUP_LM_LOCKED,
+    ("ollama", "locked"): words.SETUP_OLLAMA_LOCKED,
 }
-_LM_STUDIO_LOCKED: Final = (
-    "LM Studio asks for a key of its own, and BeatNeat can't send one. Turn off Require "
-    "Authentication in LM Studio's server settings, then test again."
-)
-_TEST_NOTE: Final = "The test asks one fixed question. It holds nothing about your music."
-_PASTE_FIRST: Final = "Paste your key first."
-_LATER: Final = f"You can also do this later in {SETTINGS_PLACE}. BeatNeat works without it."
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,17 +97,31 @@ class AssistantStepCallbacks:
     test: Callable[[AssistantChoice, Callable[[], bool]], Trial]
 
 
-_KEY_STORES: Final = {"win32": "Windows Credential Manager", "darwin": "the macOS Keychain"}
+_KEY_STORES: Final = {"win32": words.SETUP_WINDOWS, "darwin": words.SETUP_MACOS}
 
 
 def key_store_name() -> str:
-    return _KEY_STORES.get(sys.platform, "your system's password store")
+    return _KEY_STORES.get(sys.platform, words.SETUP_SYSTEM)()
+
+
+def _configured_provider(label: str) -> str:
+    """The existing provider arrives as a display name, never a new selection."""
+
+    for provider, program in PROGRAMS.items():
+        if label == provider_label(provider):
+            return words.SETUP_LOCAL_PROVIDER(provider=program)
+    return callback_text(label, words.SETUP_COMPATIBLE_PROVIDER)
 
 
 def _model_text(model: LocalModel) -> str:
     size = model.size_bytes / 1_000_000_000
-    note = "loaded" if model.loaded else f"{size:.1f} GB" if size >= 0.05 else ""
-    return f"{model.label} · {note}" if note else model.label
+    if model.loaded:
+        note = words.SETUP_LOADED()
+    elif size >= 0.05:
+        note = words.SETUP_MODEL_SIZE(size=round(size, 1)) if viewing_draft() else f"{size:.1f} GB"
+    else:
+        return model.label
+    return f"{model.label} · {note}"
 
 
 class _Option(QFrame):
@@ -255,20 +213,20 @@ class AssistantStep(QWidget):
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(10)
         self.already_label = guide_label(
-            f"Already set up: {already}. Choose a place below only to change that.", "firstRunBody"
+            words.SETUP_ALREADY(provider=_configured_provider(already)), "firstRunBody"
         )
         self.already_label.setVisible(bool(already))
         column.addWidget(self.already_label)
         places = QHBoxLayout()
         places.setSpacing(10)
         self.local_option = _Option(
-            "local", "On this computer", "Free. Nothing leaves this computer.", "Looking…"
+            "local", words.SETUP_LOCAL(), words.SETUP_LOCAL_NOTE(), words.SETUP_LOOKING()
         )
         self.cloud_option = _Option(
             "cloud",
-            "A cloud service",
-            "Needs a key. You pay for what you use.",
-            "Claude, OpenAI, Grok or Gemini",
+            words.SETUP_CLOUD(),
+            words.SETUP_CLOUD_NOTE(),
+            words.SETUP_SERVICES(),
         )
         self._places = QButtonGroup(self)
         for option in (self.local_option, self.cloud_option):
@@ -277,7 +235,7 @@ class AssistantStep(QWidget):
         self.local_option.radio.toggled.connect(lambda on: self._choose_place("local", on))
         self.cloud_option.radio.toggled.connect(lambda on: self._choose_place("cloud", on))
         column.addLayout(places)
-        self.later_label = guide_label(_LATER, "firstRunCaption")
+        self.later_label = guide_label(words.SETUP_ASSISTANT_LATER(), "firstRunCaption")
         column.addWidget(self.later_label)
         self.local_part = self._local_part()
         column.addWidget(self.local_part)
@@ -313,19 +271,19 @@ class AssistantStep(QWidget):
         layout.addLayout(self._program_grid)
         self._program_group = QButtonGroup(self)
         self._program_buttons: dict[str, QRadioButton] = {}
-        self.model_label = guide_label("Model", "firstRunFieldLabel")
+        self.model_label = guide_label(words.SETUP_MODEL(), "firstRunFieldLabel")
         self.model_box = QComboBox()
         self.model_box.setObjectName("firstRunAssistantModel")
-        self.model_box.setAccessibleName("Model")
+        self.model_box.setAccessibleName(words.SETUP_MODEL())
         self.model_label.setBuddy(self.model_box)
         self.model_box.currentIndexChanged.connect(lambda _index: self._edited())
         self.model_note = guide_label("", "firstRunCaption")
         for widget in (self.model_label, self.model_box, self.model_note):
             layout.addWidget(widget)
         row = QHBoxLayout()
-        self.look_button = QPushButton("Look again")
+        self.look_button = QPushButton(words.SETUP_LOOK())
         self.look_button.setObjectName("firstRunAssistantLookAgain")
-        self.look_button.setAccessibleName("Look for Ollama and LM Studio again")
+        self.look_button.setAccessibleName(words.SETUP_LOOK_A11Y())
         self.look_button.setAutoDefault(False)
         self.look_button.clicked.connect(self.look)
         row.addWidget(self.look_button)
@@ -340,17 +298,17 @@ class AssistantStep(QWidget):
         fields.setVerticalSpacing(4)
         fields.setColumnStretch(0, 2)
         fields.setColumnStretch(1, 3)
-        service_label = guide_label("Service", "firstRunFieldLabel")
+        service_label = guide_label(words.SETUP_SERVICE(), "firstRunFieldLabel")
         self.service_box = QComboBox()
         self.service_box.setObjectName("firstRunAssistantService")
-        self.service_box.setAccessibleName("Service")
+        self.service_box.setAccessibleName(words.SETUP_SERVICE())
         for provider in SERVICES:
             self.service_box.addItem(provider_label(provider), provider)
         service_label.setBuddy(self.service_box)
-        key_label = guide_label("API key", "firstRunFieldLabel")
+        key_label = guide_label(words.SETUP_API_KEY(), "firstRunFieldLabel")
         self.key_edit = _KeyEdit()
         self.key_edit.setObjectName("firstRunAssistantKey")
-        self.key_edit.setAccessibleName("API key")
+        self.key_edit.setAccessibleName(words.SETUP_API_KEY())
         self.key_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.key_edit.setMaxLength(512)
         key_label.setBuddy(self.key_edit)
@@ -374,23 +332,23 @@ class AssistantStep(QWidget):
         sent.setColumnStretch(1, 1)
         head = QHBoxLayout()
         self.sent_title = guide_label("", "firstRunStrong")
-        self.confirmed_label = guide_label("✓ Confirmed", "firstRunStatus", wrap=False)
+        self.confirmed_label = guide_label(words.SETUP_CONFIRMED(), "firstRunStatus", wrap=False)
         set_tone(self.confirmed_label, "ok")
         head.addWidget(self.sent_title, 1)
         head.addWidget(self.confirmed_label)
         sent.addLayout(head, 0, 0, 1, 2)
         self.sent_rows: dict[str, QLabel] = {}
-        each_time = (
-            "Your question, the page you are on, up to 25 selected tracks, and what the Assistant "
-            "reads for the answer."
+        rows = (
+            (words.SETUP_EACH, words.SETUP_EACH_NOTE()),
+            (words.SETUP_INCL, ""),
+            (words.SETUP_NEVER, ""),
         )
-        rows = (("Each time", each_time), ("Included", ""), ("Never", ""))
         for row, (name, text) in enumerate(rows, start=1):
-            title = guide_label(name, "firstRunSentName", wrap=False)
+            title = guide_label(name(), "firstRunSentName", wrap=False)
             value = guide_label(text, "firstRunCaption")
             sent.addWidget(title, row, 0, Qt.AlignmentFlag.AlignTop)
             sent.addWidget(value, row, 1)
-            self.sent_rows[name] = value
+            self.sent_rows[name.text] = value
         self.store_note = guide_label("", "firstRunCaption")
         sent.addWidget(self.store_note, len(rows) + 1, 0, 1, 2)
         return box
@@ -399,23 +357,23 @@ class AssistantStep(QWidget):
         part, layout = self._part()
         row = QHBoxLayout()
         row.setSpacing(12)
-        self.test_button = QPushButton("Test")
+        self.test_button = QPushButton(words.SETUP_TEST())
         self.test_button.setObjectName("firstRunAssistantTest")
         self.test_button.setAutoDefault(False)
         self.test_button.clicked.connect(self.test)
-        self.test_note = guide_label(_TEST_NOTE, "firstRunCaption")
+        self.test_note = guide_label(words.SETUP_TEST_NOTE(), "firstRunCaption")
         row.addWidget(self.test_button)
         row.addWidget(self.test_note, 1)
         layout.addLayout(row)
         self.result_label = guide_label("", "firstRunStatus")
-        self.result_label.setAccessibleName("Test result")
+        self.result_label.setAccessibleName(words.SETUP_TEST_RESULT())
         layout.addWidget(self.result_label)
         return part
 
     def set_privacy(self, sends: AssistantPrivacy) -> None:
         included, never = _SENT[sends]
-        self.sent_rows["Included"].setText(included)
-        self.sent_rows["Never"].setText(never)
+        self.sent_rows["Included"].setText(included())
+        self.sent_rows["Never"].setText(never())
 
     # -- what is chosen -----------------------------------------------------------------------
     def _programs(self) -> tuple[LocalProgram, ...]:
@@ -451,7 +409,7 @@ class AssistantStep(QWidget):
 
         key = self.key_edit.text().strip()
         if not key:
-            return "" if self._has_stored_key() else _PASTE_FIRST
+            return "" if self._has_stored_key() else words.SETUP_PASTE_FIRST.text
         return key_problem(key) or ""
 
     @property
@@ -479,14 +437,17 @@ class AssistantStep(QWidget):
         choice, trial = self.choice(), self._trial
         if choice is None or trial is None:
             if self._already:
-                return f"Assistant: {self._already}, as before."
-            return f"Assistant: not set up. You can do it later in {SETTINGS_PLACE}."
+                return words.SETUP_ASSISTANT_SAME(provider=_configured_provider(self._already))
+            return words.SETUP_ASSISTANT_NONE()
         if choice.provider in PROGRAMS:
-            program = PROGRAMS[choice.provider]
-            return f"Assistant: {program} with {choice.model}, on this computer. Tested."
-        tested = "tested" if trial.state == "works" else "not tested yet"
-        stored = f" The key will be stored in {key_store_name()}." if choice.key else ""
-        return f"Assistant: {provider_label(choice.provider)}, {tested}.{stored}"
+            return words.SETUP_ASSISTANT_PC(program=PROGRAMS[choice.provider], model=choice.model)
+        status = (
+            words.SETUP_ASSISTANT_TESTED if trial.state == "works" else words.SETUP_ASSISTANT_WAIT
+        )
+        line = status(provider=provider_label(choice.provider))
+        if choice.key:
+            line += " " + words.SETUP_ASSISTANT_STORE(store=key_store_name())
+        return line
 
     # -- looking ------------------------------------------------------------------------------
     def begin(self) -> None:
@@ -498,7 +459,7 @@ class AssistantStep(QWidget):
     def look(self) -> None:
         look = self._callbacks.look
         if self._look_runner.start("look", lambda _progress: look()):
-            self.local_option.show_found("Looking…")
+            self.local_option.show_found(words.SETUP_LOOKING())
             self._describe()
 
     def _look_failed(self, phase: str, _reason: str) -> None:
@@ -532,9 +493,9 @@ class AssistantStep(QWidget):
             name = PROGRAMS[program.provider]
             if program.state == "ready":
                 count = len(program.models)
-                note = f"Running · {count} model{'s' if count != 1 else ''}"
+                note = setup_count(words.SETUP_MODELS, count)
             else:
-                note = _TODO[program.provider, program.state]
+                note = _TODO[program.provider, program.state]()
             title: QWidget
             if len(ready) > 1 and program.state == "ready":
                 button = QRadioButton(name)
@@ -557,27 +518,26 @@ class AssistantStep(QWidget):
     @staticmethod
     def _found_words(here: list[LocalProgram], ready: list[LocalProgram]) -> str:
         if not here:
-            return "Nothing found yet"
-        names = " and ".join(PROGRAMS[program.provider] for program in ready or here)
+            return words.SETUP_NOT_FOUND()
+        names = [PROGRAMS[program.provider] for program in ready or here]
+        joined = names[0]
+        for name in names[1:]:
+            joined = words.JOIN_LAST(first=joined, last=name)
         states = {program.state for program in ready or here}
         if states == {"stopped"}:
-            return "Found, but not running"
-        return f"Found: {names}" + (", without a model" if states == {"no_model"} else "")
+            return words.SETUP_NOT_RUNNING()
+        message = words.SETUP_WITHOUT_MODEL if states == {"no_model"} else words.SETUP_FOUND
+        return message(names=joined)
 
     @staticmethod
     def _local_words(here: list[LocalProgram], ready: list[LocalProgram]) -> str:
         if not here:
-            return (
-                "No Ollama and no LM Studio was found on this computer. Both are free programs "
-                "that run an AI model on your own computer. Get one at ollama.com or lmstudio.ai, "
-                "add a model in it, then choose Look again.\n\nA model needs several gigabytes of "
-                "disk space. LM Studio advises at least 16 GB of memory."
-            )
+            return f"{words.SETUP_GET_MODEL()}\n\n{words.SETUP_SPACE()}"
         if ready:
             return ""
         if all(program.state == "stopped" for program in here):
-            return "Open the program you want to use, then choose Look again."
-        return "Do what is written beside the program, then choose Look again."
+            return words.SETUP_OPEN_PROGRAM()
+        return words.SETUP_FOLLOW()
 
     def _program_changed(self, on: bool) -> None:
         if on:
@@ -590,9 +550,9 @@ class AssistantStep(QWidget):
             self.model_box.clear()
             for model in program.models if program is not None else ():
                 self.model_box.addItem(_model_text(model), model.name)
-        note = "You see only models that can look things up in your library."
+        note = words.SETUP_CAN_SEARCH()
         if program is not None and program.provider == "ollama":
-            note += " Models that run in Ollama's cloud are left out."
+            note += " " + words.SETUP_OMIT_CLOUD()
         self.model_note.setText(note)
 
     # -- the cloud service --------------------------------------------------------------------
@@ -605,18 +565,10 @@ class AssistantStep(QWidget):
 
     def _describe_service(self) -> None:
         service = SERVICES[self._service()]
-        self.key_edit.setPlaceholderText(
-            "A key is stored. Paste a new one to replace it." if self._has_stored_key() else ""
-        )
-        apart = f", separately from {service.subscription}" if service.subscription else ""
-        self.key_note.setText(
-            f"Get a key at {service.key_at}. You pay the service for what you use{apart}. "
-            f"{service.instead}"
-        )
-        self.sent_title.setText(f"What may be sent to {provider_label(self._service())}")
-        self.store_note.setText(
-            f"BeatNeat keeps the key in {key_store_name()} and uses it only for {service.name}."
-        )
+        self.key_edit.setPlaceholderText(words.SETUP_STORED_KEY() if self._has_stored_key() else "")
+        self.key_note.setText(service.note(url=service.key_at))
+        self.sent_title.setText(words.SETUP_SENT(provider=provider_label(self._service())))
+        self.store_note.setText(words.SETUP_STORE(store=key_store_name(), provider=service.name))
 
     def _choose_place(self, where: Literal["local", "cloud"], on: bool) -> None:
         if on:
@@ -633,7 +585,7 @@ class AssistantStep(QWidget):
     # -- the test -----------------------------------------------------------------------------
     def test(self) -> None:
         if self.busy:
-            self.test_note.setText("An Assistant test is already running. Wait for it to finish.")
+            self.test_note.setText(words.SETUP_TEST_BUSY())
             self.test_button.setAccessibleDescription(self.test_note.text())
             return
         choice = self._current()
@@ -670,9 +622,7 @@ class AssistantStep(QWidget):
             self.key_edit.setText("")  # Also clears the line edit's undo history.
 
     def _test_failed(self, phase: str, _reason: str) -> None:
-        self._show_trial(
-            phase, Trial("problem", "The test failed. Check the service and try again.")
-        )
+        self._show_trial(phase, Trial("problem", words.SETUP_TEST_FAILED.text))
 
     def _show_trial(self, _phase: str, trial: object) -> None:
         self._trial = trial if isinstance(trial, Trial) and trial.state != "stopped" else None
@@ -687,30 +637,28 @@ class AssistantStep(QWidget):
             return "", "ok"
         cloud = choice.provider in SERVICES
         who = SERVICES[choice.provider].name if cloud else PROGRAMS[choice.provider]
-        go_on = (
-            " You can also go on: BeatNeat keeps the key, and you can test it later in "
-            f"{SETTINGS_PLACE}."
-        )
+        go_on = " " + words.SETUP_GO_ON() if cloud else ""
         if trial.state == "works":
-            return f"{who} answered. The Assistant is ready.", "ok"
+            return words.SETUP_TEST_OK(provider=who), "ok"
         if trial.state == "refused":
-            again = f"{who} refused this key. Check it, paste it again, then test again."
-            return again if cloud else _LM_STUDIO_LOCKED, "danger"
+            again = words.SETUP_TEST_REFUSED(provider=who) if cloud else words.SETUP_LM_REFUSED()
+            return again, "danger"
         if trial.state == "problem":
-            return trial.message + (go_on if cloud else ""), "danger"
-        if not cloud:
-            return (
-                f"{who} did not answer. A large model can need a minute to load. Wait a moment, "
-                "then test again.",
-                "danger",
+            detail = callback_text(
+                trial.message,
+                words.SETUP_TEST_FAILED,
+                words.SETUP_TEST_LIMIT,
+                words.SETUP_TEST_MODEL,
+                words.SETUP_TEST_CONFIG,
+                words.SETUP_TEST_SERVICE,
             )
+            return detail + go_on, "danger"
+        if not cloud:
+            return words.SETUP_TEST_SLOW(provider=who), "danger"
         host = CLAUDE_HOST
         if choice.provider != "claude":
             host = CLOUD_BASES[choice.provider].split("/")[2]
-        return (
-            f"No answer from {host}. Check your internet connection, then test again.{go_on}",
-            "danger",
-        )
+        return words.SETUP_TEST_OFFLINE(host=host) + go_on, "danger"
 
     def _describe(self) -> None:
         local, cloud = self._where == "local", self._where == "cloud"
@@ -724,15 +672,26 @@ class AssistantStep(QWidget):
         for widget in (self.model_label, self.model_box, self.model_note):
             widget.setVisible(program is not None)
         self.look_button.setVisible(looking or program is None or waiting)
-        self.look_button.setText("Looking…" if looking else "Look again")
+        self.look_button.setText(words.SETUP_LOOKING() if looking else words.SETUP_LOOK())
         self.look_button.setEnabled(not looking)
 
         self.test_part.setVisible(cloud or (local and program is not None))
-        self.test_note.setText((self._missing() if cloud else "") or _TEST_NOTE)
+        missing = self._missing() if cloud else ""
+        self.test_note.setText(
+            callback_text(
+                missing, words.SETUP_PASTE_FIRST, words.SETUP_KEY_LENGTH, words.SETUP_KEY_SPACE
+            )
+            if missing
+            else words.SETUP_TEST_NOTE()
+        )
         self.test_button.setEnabled(self.can_test)
-        first = "Confirm and test" if cloud else "Test"
+        first = words.SETUP_CONFIRM_TEST() if cloud else words.SETUP_TEST()
         self.test_button.setText(
-            "Testing…" if self.busy else "Test again" if self._trial is not None else first
+            words.SETUP_TESTING()
+            if self.busy
+            else words.SETUP_TEST_AGAIN()
+            if self._trial is not None
+            else first
         )
         self.test_button.setAccessibleDescription(self.test_note.text())
         kind = "primary" if self.can_test and not self.ready else ""
@@ -740,10 +699,10 @@ class AssistantStep(QWidget):
             self.test_button.setProperty("kind", kind)
             self.test_button.style().unpolish(self.test_button)
             self.test_button.style().polish(self.test_button)
-        words, tone = self._result()
-        self.result_label.setText(f"{'✓' if tone == 'ok' else '✕'} {words}" if words else "")
-        self.result_label.setAccessibleDescription(words)
-        self.result_label.setVisible(bool(words))
+        result, tone = self._result()
+        self.result_label.setText(f"{'✓' if tone == 'ok' else '✕'} {result}" if result else "")
+        self.result_label.setAccessibleDescription(result)
+        self.result_label.setVisible(bool(result))
         set_tone(self.result_label, tone)
         self.confirmed_label.setVisible(cloud and self._service() in self._confirmed)
         self.changed.emit()

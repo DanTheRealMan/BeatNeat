@@ -37,6 +37,7 @@ from typing import Any, Final, Literal
 
 from beatneat.application.evidence_confidence_fit import isotonic_value, predict
 from beatneat.domain.plugin_provider import is_plugin_evidence, is_plugin_provider
+from beatneat.domain.why import WhyConfidence
 
 type Field = Literal["song", "album", "date"]
 FIELDS: Final[tuple[Field, ...]] = ("song", "album", "date")
@@ -491,7 +492,12 @@ class EvidenceConfidence:
         """One plain sentence per field: its value, the kinds behind it, why it is or is not
         confident."""
 
-        lines: list[str] = []
+        return tuple(line.text for line in self.explanation_details())
+
+    def explanation_details(self) -> tuple[WhyConfidence, ...]:
+        """Keep the choices made for each sentence so the reader can render it locally."""
+
+        lines: list[WhyConfidence] = []
         previous: Field | None = None
         for name in FIELDS:
             percent = round(self.shown(name) * 100)
@@ -502,24 +508,41 @@ class EvidenceConfidence:
                 else f"{_listed(kinds)} support{'s' if len(kinds) == 1 else ''} it"
             )
             if self.confident.get(name):
+                reason = "confident"
                 verdict = "confident"
             elif len(kinds) < MINIMUM_KINDS:
+                reason = "one" if kinds else "none"
                 verdict = (
                     "not confident: one kind of evidence is not enough"
                     if kinds
                     else "not confident"
                 )
             elif self.values[name] >= self.threshold_percent / 100 and previous is not None:
+                reason = previous
                 verdict = f"not confident: the {FIELD_NAMES[previous].lower()} is not"
             else:
+                reason = "below"
                 verdict = f"not confident: below {self.threshold_percent} %"
+            before = None
             if self.shown(name) < self.values[name] and round(self.values[name] * 100) > percent:
-                verdict += f" (it reads {round(self.values[name] * 100)} % before that rule)"
+                before = round(self.values[name] * 100)
+                verdict += f" (it reads {before} % before that rule)"
             sentence = f"{FIELD_NAMES[name]} {percent} %: {backed}; {verdict}."
             against = [KINDS[kind] for kind in self.contradicts[name] if kind in KINDS]
             if against:
                 sentence += f" Against it: {_listed(against)}."
-            lines.append(sentence)
+            lines.append(
+                WhyConfidence(
+                    text=sentence,
+                    name=name,
+                    percent=percent,
+                    supports=self.supports[name],
+                    contradicts=self.contradicts[name],
+                    reason=reason,
+                    threshold=self.threshold_percent,
+                    before=before,
+                )
+            )
             previous = name
         return tuple(lines)
 

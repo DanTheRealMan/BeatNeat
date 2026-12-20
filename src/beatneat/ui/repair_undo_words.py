@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from beatneat.ui import review_messages as msg
+
 
 @dataclass(frozen=True, slots=True)
 class UndoResult:
@@ -29,15 +31,14 @@ def undo_result(result: Mapping[str, Any]) -> UndoResult:
     back = len(results) - len(left)
     parts = []
     if back:
-        songs, files = (
-            ("1 song has its", "original file")
-            if back == 1
-            else (f"{back:,} songs have their", "original files")
-        )
-        parts.append(f"{songs} {files} back.")
+        parts.append(msg.ACTIVITY_TRIM_RESTORED(n=back))
     if left:
         why = str(left[0].get("error") or left[0].get("message") or "").rstrip(".")
-        parts.append(f"{len(left):,} could not be put back{f': {why}' if why else ''}.")
+        parts.append(
+            msg.ACTIVITY_TRIM_PARTIAL_REASON(n=len(left), reason=why)
+            if why
+            else msg.ACTIVITY_TRIM_PARTIAL(n=len(left))
+        )
     return UndoResult(back, len(left), " ".join(parts))
 
 

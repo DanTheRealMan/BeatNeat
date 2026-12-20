@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.domain.genre_fingerprints import FingerprintPin
+from beatneat.ui import review_messages as msg
 from beatneat.ui.genres_rows import RowButton, RowFacts, RowList
 
 # The pause in the typing after which the library is searched.
@@ -67,8 +68,9 @@ class MusicSearch(QLineEdit):
         super().__init__(parent)
         self.setObjectName("genresMusicSearch")
         self.setPlaceholderText(placeholder)
+        self.setToolTip(placeholder)
         self.setAccessibleName(placeholder)
-        self.setAccessibleDescription("Down goes to the answers, Enter chooses the first one.")
+        self.setAccessibleDescription(msg.GCARDS_DOWN())
         self.setClearButtonEnabled(True)
         self.setMinimumWidth(240)
         self._timer = QTimer(self)
@@ -77,7 +79,7 @@ class MusicSearch(QLineEdit):
         self._timer.timeout.connect(self._search)
         self.panel = QFrame(self)
         self.panel.setObjectName("genresMusicAnswers")
-        self.panel.setAccessibleName("Answers")
+        self.panel.setAccessibleName(msg.GCARDS_RESULTS())
         self.panel.hide()
         outer = QVBoxLayout(self.panel)
         outer.setContentsMargins(1, 1, 1, 1)
@@ -100,8 +102,13 @@ class MusicSearch(QLineEdit):
         self._body.addWidget(self.note)
         self.headings: dict[str, QLabel] = {}
         self.lists: dict[str, RowList] = {}
+        labels = {
+            "artists": msg.GCARDS_ARTISTS,
+            "albums": msg.GCARDS_ALBUMS,
+            "songs": msg.GCARDS_SONGS,
+        }
         for kind, words in _HEADINGS:
-            heading = QLabel(words)
+            heading = QLabel(labels[kind]())
             heading.setObjectName("genresMusicHeading")
             found = RowList(self._choose, f"genresMusic{words}")
             self.headings[kind], self.lists[kind] = heading, found
@@ -134,7 +141,7 @@ class MusicSearch(QLineEdit):
         text = self.wanted()
         if text:
             self._asked = True
-            self._say(f"Searching for {text}.")
+            self._say(msg.GCARDS_SEARCHING(query=text))
             self.search_wanted.emit(text)
 
     def ask_again(self, text: str) -> None:
@@ -165,7 +172,7 @@ class MusicSearch(QLineEdit):
         if text != self.wanted() or not self._asked or not self.isVisible():
             return
         self._answered = text
-        note = "" if found.count else f"Nothing found for {text} in the years and filters chosen."
+        note = "" if found.count else msg.GCARDS_NOTHING(query=text)
         self._show(found, note)
         if self._enter_waits:
             self._choose_first()

@@ -235,6 +235,7 @@ def _record(path: Path, album: str = "Album") -> SimpleNamespace:
         metadata_state="read",
         audio_integrity_state="pass",
         review_state="approved",
+        recording_check_pending=False,
         duration_seconds=200.0,
         title=path.stem,
         artist="Artist",

@@ -1705,6 +1705,7 @@ def write_reviewed_values(
     try:
         approval = service.approve_values(
             source,
+            _individual_review=False,
             evidence_note=note[:1000],
             artist=values.get("artist"),
             album=values.get("album"),

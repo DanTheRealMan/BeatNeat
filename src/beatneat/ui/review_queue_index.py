@@ -46,6 +46,7 @@ from beatneat.domain.identification import ReviewQueueItem
 from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.scope import ScanRoot
 from beatneat.ui.review_facets import (
+    BITS,
     ReviewFacets,
     changed_field_bits,
     changes_text,
@@ -67,6 +68,7 @@ from beatneat.ui.review_items import (
     review_state_word_pair,
 )
 from beatneat.ui.review_proposal_rows import ReviewProposalEdit, ReviewProposalRows
+from beatneat.ui.review_removals import removal_summary
 from beatneat.ui.window_text import format_confidence, format_duration_mentions
 from beatneat.ui.window_widgets import review_confidence_tone
 
@@ -158,6 +160,17 @@ def review_duration_cell(
     )
 
 
+def _changes_column(item: ReviewQueueItem, mask: int, kind: str) -> str:
+    """Name removals first, without also counting their fields as ordinary edits."""
+    if not item.cleared_fields:
+        return changes_text(mask, kind)
+    for field_name in item.cleared_fields:
+        mask &= ~(1 << BITS[f"change:{field_name}"])
+    removals = removal_summary(item.cleared_fields)
+    other = changes_text(mask, kind)
+    return removals if other == changes_text(0, "none") else f"{removals} · {other}"
+
+
 def _row_drawing(
     item: ReviewQueueItem,
     *,
@@ -221,7 +234,7 @@ def _row_drawing(
         item.provider,
         pair[has_path_change],
         review_duration_cell(item, duration_display),
-        changes_text(mask, kind),
+        _changes_column(item, mask, kind),
         evidence_text(mask),
     )
     tone = (
@@ -1279,7 +1292,7 @@ def redrawn_for(
         if kinds_change and position < len(masks):
             # 0.8.58: the row's facet mask and Changes text follow its path change.
             masks[position] = with_path_kind(masks[position], kind, has_changes)
-            changes = changes_text(masks[position], kind)
+            changes = _changes_column(item, masks[position], kind)
         new = _redrawn_cells(
             old,
             index.state_pairs[position][has_path_change],

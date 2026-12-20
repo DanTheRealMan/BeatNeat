@@ -26,6 +26,7 @@ from beatneat.providers.media_server_jriver import decode_jriver_credential
 from beatneat.ui.action_icons import _theme_tokens
 from beatneat.ui.motion import reduced_motion_active
 from beatneat.ui.service_task import TaskRunner
+from beatneat.ui.widget_paint import widget_painter
 
 CHANGE_CREDENTIAL = "Change…"
 # 0.8.64 (owner, T1019b): Safe Mode offers no key storage. A key's buttons say why instead.
@@ -148,17 +149,16 @@ class CredentialStatusLabel(QLabel):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        colour = QColor(_theme_tokens()[_DOT_COLOURS[self._state]])
-        if self._angle is None:
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(colour)
-            painter.drawEllipse(QPointF(4, self.height() / 2), 3.0, 3.0)
-        else:
-            painter.setPen(QPen(colour, 1.5))
-            painter.drawArc(QRectF(1, self.height() / 2 - 3, 6, 6), self._angle * 16, 245 * 16)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            colour = QColor(_theme_tokens()[_DOT_COLOURS[self._state]])
+            if self._angle is None:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(colour)
+                painter.drawEllipse(QPointF(4, self.height() / 2), 3.0, 3.0)
+            else:
+                painter.setPen(QPen(colour, 1.5))
+                painter.drawArc(QRectF(1, self.height() / 2 - 3, 6, 6), self._angle * 16, 245 * 16)
 
 
 class CredentialTestButton(QPushButton):

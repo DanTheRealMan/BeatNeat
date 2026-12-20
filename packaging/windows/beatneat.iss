@@ -38,6 +38,15 @@ ChangesAssociations=no
 DisableProgramGroupPage=yes
 SetupMutex=BeatNeat.Setup.DanTheRealMan
 RestartApplications=no
+; Cancelling while files are copied over an earlier version would leave parts of both. Every page
+; before that can still be cancelled.
+AllowCancelDuringInstall=no
+
+[InstallDelete]
+; [Files] leaves a file alone that this version doesn't have. An older setup run over a newer
+; BeatNeat would keep the newer database steps, and the older program would open, or even upgrade,
+; a library that it doesn't know. The next section brings this version's steps back.
+Type: files; Name: "{app}\_internal\beatneat\db\migrations\versions\*.py"
 
 [Files]
 Source: "brand-upgrade.ps1"; Flags: dontcopy

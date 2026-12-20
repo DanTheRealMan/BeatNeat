@@ -15,11 +15,11 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
+from beatneat.application import exact_files
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import path_present
 from beatneat.application.filename_rename import (
     FilenameRenameError,
-    _publish_without_replace,
     _remove_verified_source,
 )
 from beatneat.application.metadata_mutation import (
@@ -29,6 +29,7 @@ from beatneat.application.metadata_mutation import (
     capture_file_identity,
 )
 from beatneat.application.mutation_plan import PathIdentity
+from beatneat.application.restored_file import release_recovery_copy
 from beatneat.application.volume_reachability import linux_mount_locality
 from beatneat.audio.wavpack_media import wavpack_path_change_refusal
 from beatneat.db.duplicate_recovery_repository import (
@@ -56,6 +57,10 @@ if TYPE_CHECKING:
 
 class DuplicateRecycleError(RuntimeError):
     """A requested duplicate removal could not be proven safe or recoverable."""
+
+
+class ReplacedMeanwhileError(DuplicateRecycleError):
+    """Another program's file has the name now. It stays. The text says where the old one is."""
 
 
 type RemovalDestination = Literal["windows_recycle_bin", "managed_recovery"]
@@ -107,6 +112,8 @@ class DuplicateRecycleReceipt:
     recovery_sha256: str | None = None
     prior_status: str | None = None
     prior_error_message: str | None = None
+    # After a restore: what the person has to know about the recovery copy, if it had to stay.
+    notice: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +137,7 @@ def removal_receipt_document(
     return {
         key: str(value) if isinstance(value, Path) else value
         for key, value in asdict(receipt).items()
+        if key != "notice"  # a removal has none
     }
 
 
@@ -323,23 +331,28 @@ class RecoverableFileRemovalService:
             )
             receipt = replace(receipt, recovery_path=recovery_path, recovery_sha256=recovery_sha256)
         else:
-            if journal is not None:
-                journal.start()
-            try:
-                send2trash(str(path))
-            except OSError as exc:
-                raise DuplicateRecycleError(
-                    "Windows could not move this file to the Recycle Bin; it was not deleted."
-                ) from exc
-            if path.exists():
-                raise DuplicateRecycleError(
-                    "Windows did not confirm removal from the source path; refresh before retrying."
-                )
+            _recycle(path, identity, journal)
 
         with self._session_factory() as session:
             InventoryRepository(session).mark_source_unavailable(path=path, reason=reason)
             session.commit()
         return receipt
+
+
+def _recycle(path: Path, identity: os.stat_result, journal: RemovalJournal | None) -> None:
+    try:
+        exact_files.recycle(
+            path,
+            send2trash,
+            approved=identity,
+            start=journal.start if journal is not None else None,
+        )
+    except exact_files.Changed as exc:
+        raise DuplicateRecycleError(str(exc)) from exc
+    except OSError as exc:
+        raise DuplicateRecycleError(
+            f'Windows could not move "{path}" safely. Check the folder and the Recycle Bin.'
+        ) from exc
 
 
 class DuplicateRecycleService:
@@ -483,18 +496,7 @@ class DuplicateRecycleService:
                 model.status = "unavailable"
                 model.error_message = "Moved to the recovery folder from duplicate evidence."
         else:
-            if journal is not None:
-                journal.start()
-            try:
-                send2trash(str(path))
-            except OSError as exc:
-                raise DuplicateRecycleError(
-                    "Windows could not move this file to the Recycle Bin; it was not deleted."
-                ) from exc
-            if path.exists():
-                raise DuplicateRecycleError(
-                    "Windows did not confirm removal from the source path; refresh before retrying."
-                )
+            _recycle(path, identity, journal)
             with self._session_factory() as session:
                 InventoryRepository(session).mark_source_unavailable(
                     path=path,
@@ -504,9 +506,16 @@ class DuplicateRecycleService:
         return receipt
 
     def restore(
-        self, receipt: DuplicateRecycleReceipt, *, retain_recovery_copy: bool = False
+        self,
+        receipt: DuplicateRecycleReceipt,
+        *,
+        retain_recovery_copy: bool = False,
+        operation_id: str | None = None,
     ) -> DuplicateRecycleReceipt:
-        """Restore one managed recovery copy without overwriting any current file."""
+        """Restore one managed recovery copy without overwriting any current file.
+
+        ``operation_id``: the journaled restore. The hidden copy that it prepares has this ID in
+        its name, so that the next start finds it after a stop."""
 
         from beatneat.application.filename_playlist_recovery import guard_rename_paths
 
@@ -547,21 +556,17 @@ class DuplicateRecycleService:
         from beatneat.platform_paths import managed_path
 
         recovery_path = managed_path(recovery_path)
-        recovery_stat = recovery_path.lstat()
         recovery_identity = _stable_identity(recovery_path)
         if recovery_identity[0] != receipt.size_bytes or recovery_identity[2] != expected_sha256:
             raise DuplicateRecycleError(
                 "Undo refused because the recovery copy no longer matches its verified receipt."
             )
-        # 0.7.60: bounded (``domain/path_limits``): the original name plus 41 characters.
-        staging = receipt.path.parent / bounded_operation_name(
-            stem=receipt.path.name,
-            token=uuid4().hex,
-            marker="restore",
-            parent=receipt.path.parent,
-        )
+        staging = restore_staging(receipt.path, operation_id or uuid4().hex)
+        stage_object = None
+        expected = (receipt.size_bytes, expected_sha256)
         try:
-            staged_digest = _copy_verified(recovery_path, staging)
+            staged_digest = _copy_verified(recovery_path, staging, known=recovery_identity)
+            stage_object = staging.lstat()
             if staged_digest != expected_sha256:
                 raise DuplicateRecycleError(
                     "Undo refused because the recovery copy changed before publishing."
@@ -570,13 +575,14 @@ class DuplicateRecycleService:
                 raise DuplicateRecycleError(
                     "Undo refused because the original file path became occupied."
                 )
-            _publish_without_replace(staging, receipt.path)
+            exact_files.move(staging, receipt.path, expected, approved=stage_object)
             restored = _stable_identity(receipt.path)
             if restored[0] != receipt.size_bytes or restored[2] != expected_sha256:
                 raise DuplicateRecycleError("The restored file failed exact verification.")
         except Exception as exc:
-            with suppress(OSError):
-                staging.unlink(missing_ok=True)
+            if stage_object is not None:
+                with suppress(OSError):
+                    exact_files.retire(staging, expected, approved=stage_object)
             if isinstance(exc, DuplicateRecycleError):
                 raise
             raise DuplicateRecycleError(
@@ -589,26 +595,22 @@ class DuplicateRecycleService:
             receipt.prior_error_message,
             identity=(restored[0], restored[1]),
         )
-        if retain_recovery_copy:
-            return receipt
-        try:
-            _remove_verified_source(
-                recovery_path,
-                PathIdentity(
-                    recovery_path.absolute(),
-                    receipt.size_bytes,
-                    recovery_identity[1],
-                    expected_sha256,
-                ),
-                recovery_stat,
-                operation_id=uuid4().hex,
-            )
+        # The song and its Library record are back. A copy that has to stay is only an extra one
+        # at first. Nothing removes it later but the person.
+        notice = release_recovery_copy(
+            receipt.path, expected, recovery_path, retain=retain_recovery_copy
+        )
+        with suppress(OSError):
             recovery_path.parent.rmdir()
-        except (OSError, FilenameRenameError, MetadataMutationError):
-            # The source and inventory state are already restored. Retaining a verified
-            # extra recovery copy is safe and can be cleaned during maintenance.
-            pass
-        return receipt
+        return replace(receipt, notice=notice)
+
+
+def restore_staging(target: Path, token: str) -> Path:
+    """The hidden name beside ``target`` under which a restore prepares its copy."""
+    # 0.7.60: bounded (``domain/path_limits``): the original name plus 41 characters.
+    return target.parent / bounded_operation_name(
+        stem=target.name, token=token, marker="restore", parent=target.parent
+    )
 
 
 def project_restored_removal(
@@ -790,14 +792,38 @@ def _move_to_managed_recovery(
         expected = PathIdentity(source.absolute(), expected_size, expected_mtime_ns, digest)
         if bind_intent is not None:
             bind_intent(recovery_path, digest)
-        _remove_verified_source(source, expected, source_stat, operation_id=operation_id)
+        with exact_files.hold(recovery_path, expected) as backup:
+            _remove_beside_copy(
+                source, expected, source_stat, operation_id=operation_id, backup=backup
+            )
         if path_present(source):
             raise DuplicateRecycleError(
                 "Removal from the source path was not confirmed; the recovery copy was retained."
             )
         return recovery_path, digest
-    except (FilenameRenameError, MetadataMutationError) as exc:
+    except (FilenameRenameError, MetadataMutationError, exact_files.Changed) as exc:
         raise DuplicateRecycleError(str(exc)) from exc
+
+
+def _remove_beside_copy(
+    source: Path,
+    expected: PathIdentity,
+    source_stat: os.stat_result,
+    *,
+    operation_id: str,
+    backup: exact_files.Held,
+) -> None:
+    try:
+        _remove_verified_source(
+            source, expected, source_stat, operation_id=operation_id, keep=backup
+        )
+    except FilenameRenameError as exc:
+        if not isinstance(exc.__cause__, exact_files.Changed):
+            raise
+        backup.check()  # if the copy is what changed, this says so instead
+        raise ReplacedMeanwhileError(
+            f'{exc} The version from before is at "{backup.path}".'
+        ) from exc
 
 
 def _copy_to_managed_recovery(
@@ -819,7 +845,8 @@ def _copy_to_managed_recovery(
     if expected_sha256 is not None and digest != expected_sha256:
         # A copy of bytes still at the source, made in a folder created here: not needed.
         with suppress(OSError):
-            recovery_path.unlink()
+            copied = (expected_size, digest)
+            exact_files.retire_after_restore(source, copied, recovery_path, copied)
             recovery_path.parent.rmdir()
         raise DuplicateRecycleError(
             "The file's bytes differ from the confirmed ones, so it was left where it is."
@@ -850,17 +877,23 @@ def _bind_intent(
     return bind
 
 
-def _copy_verified(source: Path, destination: Path) -> str:
-    before = _stable_identity(source)
+def _copy_verified(
+    source: Path, destination: Path, *, known: tuple[int, int, str] | None = None
+) -> str:
+    """``known``: what the caller has just read at ``source`` (size, time and SHA-256)."""
+    before = known or _stable_identity(source)
     try:
         _assert_no_reparse_components(destination)
         _copy_from_stable_handle(source, destination)
+        after = source.lstat()
     except MetadataMutationError as exc:
         raise DuplicateRecycleError(str(exc)) from exc
-    after_source = _stable_identity(source)
-    destination_identity = _stable_identity(destination)
-    if before != after_source or (
-        destination_identity[0] != before[0] or destination_identity[2] != before[2]
+    copied = _stable_identity(destination)
+    # The copy has the bytes that were read first. Whoever removes the source afterwards
+    # compares its bytes again, so a second full read of it here would prove nothing more.
+    if (after.st_size, after.st_mtime_ns) != before[:2] or (copied[0], copied[2]) != (
+        before[0],
+        before[2],
     ):
         raise DuplicateRecycleError("The recovery copy failed exact byte verification.")
     return before[2]

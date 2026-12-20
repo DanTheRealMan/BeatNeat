@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import html
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PureWindowsPath
 from typing import Final
 
@@ -58,12 +58,20 @@ from beatneat.domain.why import (
     WhyStep,
     plain_words,
 )
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import set_action_icon
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.design_system import GlyphLabel
 from beatneat.ui.help_panel import KeyHint
 from beatneat.ui.help_topics import KeyHintSpec
 from beatneat.ui.review_keys import with_key
+from beatneat.ui.why_confidence import display_confidence
+from beatneat.ui.why_evidence import display_source
+from beatneat.ui.why_reasons import display_reason
+from beatneat.ui.why_rule_labels import display_group, display_step
+from beatneat.ui.why_values import display_meter, display_values
+from beatneat.ui.why_verdict import display_verdict
 from beatneat.ui.wrapping_row import WrappingRowLayout
 
 # The sections that fold, with their default state ("How it was decided" open).
@@ -87,7 +95,42 @@ _VERDICT_GLYPHS: Final[dict[str, str]] = {
     "compared": INFO_GLYPH,
     "none": INFO_GLYPH,
 }
-EMPTY_TEXT: Final = "Select a proposal to see why it was made."
+EMPTY_TEXT: Final = words.WHY_EMPTY.text
+
+
+_STATES = {
+    "review": words.WHY_REVIEW,
+    "approved": words.STATE_APPROVED,
+    "applied": words.STATE_APPLIED,
+    "kept": words.WHY_KEPT,
+}
+_FIELDS = {
+    "source": words.WHY_SOURCE,
+    "song": words.WHY_SONG,
+    "album": words.FIELD_ALBUM,
+    "date": words.WHY_DATE,
+    "names": words.WHY_NAMES,
+    "track": words.FIELD_TRACK,
+    "genre": words.FIELD_GENRE,
+}
+_GROUPS = {
+    "identity": words.WHY_IDENTITY,
+    "album": words.WHY_ALBUM_RULE,
+    "date": words.WHY_DATES,
+    "names": words.WHY_CREDITS,
+    "track": words.WHY_POSITION,
+    "sources": words.WHY_ORIGINS,
+    "engine": words.WHY_ENGINE,
+}
+_VERDICTS = {
+    "agrees": words.WHY_AGREES,
+    "disagrees": words.WHY_DISAGREES,
+    "leads": words.WHY_LEADS,
+    "used": words.WHY_USED,
+    "compared": words.WHY_COMPARED,
+    "none": words.WHY_ONLY,
+}
+_METERS = {"Song match": words.WHY_MATCH, "Album choice": words.WHY_ALBUM}
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,13 +299,14 @@ class WhyMeterCard(QFrame):
         layout.addWidget(self.word)
 
     def set_meter(self, meter: WhyMeter) -> None:
-        self.label.setText(meter.label)
+        label = _METERS[meter.label]() if meter.label in _METERS else meter.label
+        self.label.setText(label)
         self.value.setText(meter.value)
         self.word.setText(meter.word)
         self.bar.set_percent(meter.percent)
-        spoken = f"{meter.label}: {meter.value}, {meter.word}"
+        spoken = f"{label}: {meter.value}, {meter.word}"
         self.setAccessibleName(spoken)
-        self.bar.setAccessibleName(f"{meter.label}: {meter.value}")
+        self.bar.setAccessibleName(f"{label}: {meter.value}")
         self.setToolTip(spoken)
 
 
@@ -348,13 +392,14 @@ class WhySection(QWidget):
         self._describe()
 
     def _describe(self) -> None:
-        state = "expanded" if self.is_open else "collapsed"
         summary = self.summary.text()
         self.toggle.setAccessibleName(f"{self.title}{f', {summary}' if summary else ''}")
-        self.toggle.setAccessibleDescription(f"Section {state}. Press Space to open or fold it.")
-        self.toggle.setToolTip(
-            f"{'Fold' if self.is_open else 'Open'} {self.title[0].lower()}{self.title[1:]}"
+        self.toggle.setAccessibleDescription(
+            words.WHY_EXPANDED() if self.is_open else words.WHY_COLLAPSED()
         )
+        action = words.WHY_FOLD if self.is_open else words.WHY_UNFOLD
+        title = self.title if viewing_draft() else self.title[0].lower() + self.title[1:]
+        self.toggle.setToolTip(action(title=title))
 
 
 class WhyStepRow(QWidget):
@@ -374,7 +419,7 @@ class WhyStepRow(QWidget):
         self.number.setObjectName("reviewWhyStepNumber")
         self.number.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.number.setFixedSize(24, 24)
-        self.number.setAccessibleName(f"Step {number}")
+        self.number.setAccessibleName(words.WHY_STEP(number=number))
         rail.addWidget(self.number, 0, Qt.AlignmentFlag.AlignHCenter)
         if not last:
             line = QFrame()
@@ -390,13 +435,14 @@ class WhyStepRow(QWidget):
         body.setSpacing(8)
         head = QHBoxLayout()
         head.setSpacing(8)
-        field = _label(step.label.upper(), "reviewWhyStepField", wrap=False)
+        name = _FIELDS[step.field]() if step.field in _FIELDS else step.label
+        field = _label(name.upper(), "reviewWhyStepField", wrap=False)
         field.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         head.addWidget(field)
         if step.changed:
-            changes = _label("changes", "reviewWhyStepChanges", wrap=False)
+            changes = _label(words.WHY_CHANGES(), "reviewWhyStepChanges", wrap=False)
             changes.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-            changes.setAccessibleName(f"{step.label} changes")
+            changes.setAccessibleName(words.WHY_CHANGED(field=name))
             head.addWidget(changes)
         head.addStretch(1)
         body.addLayout(head)
@@ -415,14 +461,14 @@ class WhyStepRow(QWidget):
         grid.setVerticalSpacing(4)
         grid.setColumnMinimumWidth(0, 74)
         grid.setColumnStretch(1, 1)
-        decided_caption = _label("Decided by", "reviewWhyStepCaption", wrap=False)
+        decided_caption = _label(words.WHY_DECIDED(), "reviewWhyStepCaption", wrap=False)
         decided_caption.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
         grid.addWidget(decided_caption, 0, 0, Qt.AlignmentFlag.AlignTop)
         self.decided_by = _label(step.decided_by.name, "reviewWhyStepRule", selectable=True)
         grid.addWidget(self.decided_by, 0, 1)
         self.chips: list[QLabel] = []
         if step.precedence:
-            caption = _label("Precedence", "reviewWhyStepCaption", wrap=False)
+            caption = _label(words.WHY_PRECEDENCE(), "reviewWhyStepCaption", wrap=False)
             caption.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
             grid.addWidget(caption, 1, 0, Qt.AlignmentFlag.AlignTop)
             chips = QWidget()
@@ -445,17 +491,17 @@ class WhyStepRow(QWidget):
                 )
                 pill.setProperty("kept", chip.kept)
                 pill.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-                pill.setAccessibleName(f"{chip.label}, {'kept' if chip.kept else 'overruled'}")
-                pill.setToolTip(
-                    f"{chip.label} was {'kept' if chip.kept else 'overruled'} for this value"
-                )
+                state = words.WHY_KEPT_CHIP if chip.kept else words.WHY_REJECTED_CHIP
+                hint = words.WHY_KEPT_HINT if chip.kept else words.WHY_REJECTED_HINT
+                pill.setAccessibleName(state(label=chip.label))
+                pill.setToolTip(hint(label=chip.label))
                 self.chips.append(pill)
                 if index == len(step.precedence) - 1:
                     chip_row.addWidget(pill)
                     continue
                 separator = _label(CHIP_SEPARATOR, "reviewWhyChipSeparator", wrap=False)
                 separator.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
-                separator.setAccessibleName("then")
+                separator.setAccessibleName(words.WHY_THEN())
                 pair = QHBoxLayout()
                 pair.setContentsMargins(0, 0, 0, 0)
                 pair.setSpacing(8)
@@ -468,14 +514,14 @@ class WhyStepRow(QWidget):
         for check in step.checks:
             line = _label(check.name, "reviewWhyStepCheck", selectable=True, glyph="✓", gap=8)
             line.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-            line.setAccessibleName(f"Check passed: {check.name}")
+            line.setAccessibleName(words.WHY_PASSED(name=check.name))
             body.addWidget(line)
             self.checks.append(line)
         row.addLayout(body, 1)
-        spoken = [f"Step {number}, {step.label}: {step.value}"]
+        spoken = [words.WHY_STEP_VALUE(number=number, field=name, value=step.value)]
         if step.changed:
-            spoken.append("changes")
-        spoken.append(f"decided by {step.decided_by.name}")
+            spoken.append(words.WHY_CHANGES())
+        spoken.append(words.WHY_DECIDED_BY(rule=step.decided_by.name))
         self.setAccessibleName(". ".join(spoken))
 
 
@@ -501,7 +547,7 @@ class WhyEvidenceRow(QWidget):
         if source.detail:
             text.addWidget(_label(source.detail, "reviewWhyEvidenceDetail", selectable=True))
         row.addLayout(text, 1)
-        verdict_text = "Evidence only" if source.verdict == "none" else source.verdict
+        verdict_text = _VERDICTS.get(source.verdict, words.WHY_ONLY)()
         verdict = _label(verdict_text, "reviewWhyEvidenceVerdict", wrap=False)
         verdict.setProperty("verdict", source.verdict)
         verdict.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
@@ -543,7 +589,7 @@ class ReviewWhyPanel(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("reviewWhyPanel")
-        self.setAccessibleName("Why this proposal")
+        self.setAccessibleName(words.WHY())
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._shown: WhyShown | None = None
         self._mood_lines: tuple[str, ...] | None = None
@@ -568,7 +614,7 @@ class ReviewWhyPanel(QFrame):
         self._caret = _label("", "reviewWhyCaret", wrap=False)
         self._caret.setFixedWidth(16)
         title.addWidget(self._caret)
-        self.heading = _label("Why this proposal", "reviewWhyHeading", wrap=False)
+        self.heading = _label(words.WHY(), "reviewWhyHeading", wrap=False)
         self.heading.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         title.addWidget(self.heading)
         heading.addLayout(title)
@@ -596,10 +642,10 @@ class ReviewWhyPanel(QFrame):
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(16)
         outer.addWidget(self.body)
-        self.empty_label = _label(EMPTY_TEXT, "reviewWhyEmpty")
+        self.empty_label = _label(words.WHY_EMPTY(), "reviewWhyEmpty")
         body.addWidget(self.empty_label)
         self.mood_evidence = _label("", "reviewWhyMoodEvidence", selectable=True)
-        self.mood_evidence.setAccessibleName("Measured Energy and Valence evidence")
+        self.mood_evidence.setAccessibleName(words.WHY_MEASURED())
         body.addWidget(self.mood_evidence)
         self.mood_evidence.hide()
 
@@ -620,16 +666,16 @@ class ReviewWhyPanel(QFrame):
 
         self.check_box = QFrame()
         self.check_box.setObjectName("reviewWhyCheck")
-        self.check_box.setAccessibleName("Check before approving")
+        self.check_box.setAccessibleName(words.WHY_CHECK())
         check_row = QHBoxLayout(self.check_box)
         check_row.setContentsMargins(12, 12, 12, 12)
         check_row.setSpacing(12)
         mark = _mark("!", "reviewWhyCheckMark", 22, 22)
-        mark.setAccessibleName("Attention")
+        mark.setAccessibleName(words.WHY_ATTENTION())
         check_row.addWidget(mark, 0, Qt.AlignmentFlag.AlignTop)
         check_text = QVBoxLayout()
         check_text.setSpacing(4)
-        self.check_title = _label("Check before approving", "reviewWhyCheckTitle")
+        self.check_title = _label(words.WHY_CHECK(), "reviewWhyCheckTitle")
         check_text.addWidget(self.check_title)
         self.check_reasons = QVBoxLayout()
         self.check_reasons.setSpacing(4)
@@ -643,21 +689,24 @@ class ReviewWhyPanel(QFrame):
         settled_row.setContentsMargins(12, 12, 12, 12)
         settled_row.setSpacing(12)
         tick = _mark("✓", "reviewWhySettledMark", 22, 22)
-        tick.setAccessibleName("Settled")
+        tick.setAccessibleName(words.WHY_SETTLED())
         settled_row.addWidget(tick, 0, Qt.AlignmentFlag.AlignTop)
         self.settled_text = _label("", "reviewWhySettledText")
         settled_row.addWidget(self.settled_text, 1)
         content.addWidget(self.settled_box)
 
         self.steps_section = WhySection(
-            "steps", "How it was decided", open_by_default=SECTION_DEFAULTS["steps"]
+            "steps", words.WHY_STEPS(), open_by_default=SECTION_DEFAULTS["steps"]
         )
-        self.steps_section.set_summary("in order of precedence")
+        self.steps_section.set_summary(words.WHY_PRIORITY())
         self.steps_section.toggled.connect(lambda value: self.section_toggled.emit("steps", value))
         content.addWidget(self.steps_section)
 
         self.evidence_section = WhySection(
-            "evidence", "Evidence used", open_by_default=SECTION_DEFAULTS["evidence"], divider=True
+            "evidence",
+            words.WHY_SOURCES(),
+            open_by_default=SECTION_DEFAULTS["evidence"],
+            divider=True,
         )
         self.evidence_section.toggled.connect(
             lambda value: self.section_toggled.emit("evidence", value)
@@ -671,11 +720,11 @@ class ReviewWhyPanel(QFrame):
         content.addWidget(self.evidence_section)
 
         self.rules_section = WhySection(
-            "rules", "Rules checked", open_by_default=SECTION_DEFAULTS["rules"], divider=True
+            "rules", words.WHY_RULES(), open_by_default=SECTION_DEFAULTS["rules"], divider=True
         )
         self.rules_section.toggled.connect(lambda value: self.section_toggled.emit("rules", value))
         self.rules_intro = _label(
-            "These rules were checked and none of them changed this proposal.",
+            words.WHY_RULES_INTRO(),
             "reviewWhyRulesIntro",
         )
         self.rules_section.body_layout.addWidget(self.rules_intro)
@@ -689,8 +738,8 @@ class ReviewWhyPanel(QFrame):
         notes = QVBoxLayout(self.notes_box)
         notes.setContentsMargins(0, 0, 0, 0)
         notes.setSpacing(4)
-        notes_title = _label("OTHER NOTES", "reviewWhyNotesTitle", wrap=False)
-        notes_title.setAccessibleName("Other notes")
+        notes_title = _label(words.WHY_NOTES().upper(), "reviewWhyNotesTitle", wrap=False)
+        notes_title.setAccessibleName(words.WHY_NOTES())
         notes.addWidget(notes_title)
         self.notes_list = QVBoxLayout()
         self.notes_list.setSpacing(4)
@@ -704,17 +753,17 @@ class ReviewWhyPanel(QFrame):
         footer_row = WrappingRowLayout(footer)
         footer_row.setContentsMargins(0, 12, 0, 16)
         footer_row.setSpacing(16)
-        self.open_evidence_button = QPushButton("Open the full evidence")
+        self.open_evidence_button = QPushButton(words.WHY_OPEN())
         # The way into the evidence drawer keeps its 0.8.5 objectName (tests and the tour).
         self.open_evidence_button.setObjectName("reviewSeeEvidenceButton")
         self.open_evidence_button.setProperty("kind", "quiet")
         self.open_evidence_button.setProperty("actionIcon", "none")
-        self.open_evidence_button.setAccessibleName("Open the full evidence (E)")
+        self.open_evidence_button.setAccessibleName(words.WHY_OPEN_KEY())
         self.open_evidence_button.setToolTip(
             with_key(
                 "evidence",
-                "Open the full evidence",
-                "the evidence drawer: the statements, the versions, the covers.",
+                words.WHY_OPEN(),
+                words.WHY_OPEN_HINT(),
             )
         )
         self.open_evidence_button.clicked.connect(self.open_evidence_requested)
@@ -722,23 +771,20 @@ class ReviewWhyPanel(QFrame):
         evidence_link.setContentsMargins(0, 0, 0, 0)
         evidence_link.setSpacing(4)
         evidence_link.addWidget(self.open_evidence_button)
-        self.evidence_key = KeyHint(KeyHintSpec(("E",), "Open the full evidence"))
+        self.evidence_key = KeyHint(KeyHintSpec(("E",), words.WHY_OPEN()))
         self.evidence_key.setObjectName("reviewWhyEvidenceKey")
         evidence_link.addWidget(self.evidence_key)
         footer_row.addLayout(evidence_link)
-        self.copy_button = QPushButton("Copy as text")
+        self.copy_button = QPushButton(words.WHY_COPY())
         self.copy_button.setObjectName("reviewWhyCopyButton")
         self.copy_button.setProperty("kind", "quiet")
         self.copy_button.setProperty("actionIcon", "none")
-        self.copy_button.setAccessibleName("Copy why this proposal as text")
-        self.copy_button.setToolTip(
-            "Copy this account and the engine's full technical text, with its versions, for "
-            "support."
-        )
+        self.copy_button.setAccessibleName(words.WHY_COPY_NAME())
+        self.copy_button.setToolTip(words.WHY_COPY_HINT())
         self.copy_button.clicked.connect(self.copy_as_text)
         footer_row.addWidget(self.copy_button)
-        self.spectrogram_button = QPushButton("Show spectrogram…")
-        self.spectrogram_button.setAccessibleName("Show the spectrogram for the reviewed file")
+        self.spectrogram_button = QPushButton(words.WHY_SPECTRUM())
+        self.spectrogram_button.setAccessibleName(words.WHY_SPECTRUM_NAME())
         self.spectrogram_button.setMinimumHeight(24)
         self.spectrogram_button.setProperty("kind", "quiet")
         self.spectrogram_button.clicked.connect(self._open_spectrogram)
@@ -756,12 +802,10 @@ class ReviewWhyPanel(QFrame):
         wikidata_layout = QVBoxLayout(self.wikidata_release_actions)
         wikidata_layout.setContentsMargins(0, 0, 0, 0)
         wikidata_layout.setSpacing(4)
-        self.wikidata_release_lookup = QPushButton("Check Wikidata release")
+        self.wikidata_release_lookup = QPushButton(words.WHY_WIKIDATA())
         self.wikidata_release_lookup.setObjectName("reviewWikidataReleaseButton")
-        self.wikidata_release_lookup.setAccessibleName("Check Wikidata release evidence")
-        self.wikidata_release_lookup.setToolTip(
-            "Look up the proposed album in Wikidata and check its performer."
-        )
+        self.wikidata_release_lookup.setAccessibleName(words.WHY_WIKIDATA_NAME())
+        self.wikidata_release_lookup.setToolTip(words.WHY_WIKIDATA_HINT())
         self.wikidata_release_lookup.setProperty("kind", "quiet")
         self.wikidata_release_lookup.setMinimumHeight(24)
         wikidata_layout.addWidget(self.wikidata_release_lookup, 0, Qt.AlignmentFlag.AlignLeft)
@@ -780,12 +824,12 @@ class ReviewWhyPanel(QFrame):
         gemini_layout = WrappingRowLayout(self.gemini_actions)
         gemini_layout.setContentsMargins(0, 0, 0, 8)
         gemini_layout.setSpacing(8)
-        self.gemini_ask = QPushButton("Ask Gemini")
+        self.gemini_ask = QPushButton(words.WHY_ASK())
         self.gemini_ask.setObjectName("reviewGeminiAskButton")
-        self.gemini_ask.setToolTip("Send the selected track's configured facts to Gemini.")
-        self.gemini_view = QPushButton("View Gemini result")
+        self.gemini_ask.setToolTip(words.WHY_ASK_HINT())
+        self.gemini_view = QPushButton(words.WHY_VIEW())
         self.gemini_view.setObjectName("reviewGeminiViewButton")
-        self.gemini_view.setToolTip("View this answer once in your default browser.")
+        self.gemini_view.setToolTip(words.WHY_VIEW_HINT())
         self.gemini_status = _label("", "reviewGeminiStatus")
         for control in (self.gemini_ask, self.gemini_view):
             control.setProperty("kind", "quiet")
@@ -831,7 +875,7 @@ class ReviewWhyPanel(QFrame):
         self.state_label.setVisible(
             expanded and self._shown is not None and self._mood_lines is None
         )
-        action = "Hide why this proposal" if expanded else "Show why this proposal"
+        action = words.WHY_HIDE() if expanded else words.WHY_SHOW()
         self.heading_row.setAccessibleName(action)
         self.heading_row.setAccessibleDescription(action)
         self.heading_row.setToolTip(action)
@@ -903,9 +947,7 @@ class ReviewWhyPanel(QFrame):
         """Show selected Mood evidence in the common Why pane."""
         self._mood_lines = lines
         if lines is not None:
-            self.mood_evidence.setText(
-                "\n".join(lines) if lines else "Select a track to see its measured evidence."
-            )
+            self.mood_evidence.setText("\n".join(lines) if lines else words.WHY_MOOD())
             self._apply_mood_visibility()
         else:
             self.mood_evidence.hide()
@@ -943,9 +985,9 @@ class ReviewWhyPanel(QFrame):
         self.open_evidence_button.setEnabled(True)
         self.copy_button.setEnabled(True)
         self.spectrogram_button.setVisible(shown.open_spectrogram is not None)
-        word = STATE_WORDS.get(shown.state, STATE_WORDS["review"])
+        word = _STATES.get(shown.state, words.WHY_REVIEW)()
         self.state_label.setText(word)
-        self.state_label.setAccessibleName(f"State: {word}")
+        self.state_label.setAccessibleName(words.WHY_STATE(word=word))
         if self.state_label.property("whyState") != shown.state:
             self.state_label.setProperty("whyState", shown.state)
             self._repolish(self.state_label)
@@ -963,7 +1005,9 @@ class ReviewWhyPanel(QFrame):
                 ("Song match", "Album choice"),
                 strict=True,
             ):
-                figure.setText(f"{name} {meter.percent} %" if meter.label == name else "")
+                figure.setText(
+                    f"{_METERS[name]()} {meter.percent} %" if meter.label == name else ""
+                )
         self._fit_compact_figures()
         if self._expanded:
             self._render_body()
@@ -976,6 +1020,15 @@ class ReviewWhyPanel(QFrame):
         if self._body_current or shown is None or self._mood_lines is not None:
             return
         document = shown.document
+        draft = document.origin == "recorded" and viewing_draft()
+        if draft and document.wording:
+            document = replace(
+                document,
+                verdict=display_verdict(document),
+                steps=tuple(display_values(step, document) for step in document.steps),
+                song_match=display_meter(document.song_match, document.wording),
+                album_choice=display_meter(document.album_choice, document.wording),
+            )
         self.song_meter.set_meter(shown.overall_confidence or document.song_match)
         self.song_meter.setToolTip(shown.confidence_mode)
         self.album_meter.setVisible(shown.overall_confidence is None)
@@ -988,15 +1041,24 @@ class ReviewWhyPanel(QFrame):
             )
         )
         self.verdict.setAccessibleName(document.verdict_text)
+        if draft:
+            document = replace(
+                document,
+                steps=tuple(display_step(step) for step in document.steps),
+                rules_checked=tuple(display_group(group) for group in document.rules_checked),
+            )
         self._show_review(shown)
         self._show_steps(document.steps)
         names = {source.name for source in document.sources}
+        sources = document.sources
+        if draft:
+            sources = tuple(display_source(source) for source in sources)
         self._show_evidence(
             (
-                *document.sources,
+                *sources,
                 *(source for source in shown.extra_sources if source.name not in names),
             ),
-            document.confidence,
+            display_confidence(document) if draft else document.confidence,
         )
         self._show_rules(document)
         self._show_notes((*document.notes, *shown.extra_notes))
@@ -1006,23 +1068,17 @@ class ReviewWhyPanel(QFrame):
         document = shown.document
         _clear(self.check_reasons)
         settled = shown.state in {"approved", "applied"}
-        reasons = (*document.review.reasons, *shown.extra_reasons)
+        recorded = document.review.reasons
+        if document.origin == "recorded" and viewing_draft():
+            recorded = tuple(display_reason(reason) for reason in recorded)
+        reasons = (*recorded, *shown.extra_reasons)
         if settled:
             self.check_box.hide()
             manual = document.kind == "manual_values"
             if shown.state == "applied":
-                text = (
-                    "You approved these values; they were written exactly as recorded."
-                    if manual
-                    else "You approved this proposal and it was written."
-                )
+                text = words.WHY_MANUAL_DONE() if manual else words.WHY_DONE()
             else:
-                text = (
-                    "You approved these values. They are written exactly as recorded when you "
-                    "apply."
-                    if manual
-                    else "You approved this proposal. It is written when you apply."
-                )
+                text = words.WHY_MANUAL_READY() if manual else words.WHY_READY()
             self.settled_text.setText(text)
             self.settled_box.setAccessibleName(text)
             self.settled_box.show()
@@ -1033,14 +1089,11 @@ class ReviewWhyPanel(QFrame):
             return
         listen = any(reason.listen for reason in reasons)
         if reasons:
-            title = "Listen before approving" if listen else "Check before approving"
+            title = words.WHY_LISTEN() if listen else words.WHY_CHECK()
         else:
-            title = "Needs your review"
+            title = words.WHY_REVIEW()
         self.check_title.setText(title)
-        texts = [reason.text for reason in reasons] or [
-            "Every proposal is reviewed before it is written. The engine gave no other reason "
-            "for this one."
-        ]
+        texts = [reason.text for reason in reasons] or [words.WHY_DEFAULT()]
         for text in texts:
             self.check_reasons.addWidget(
                 _label(text, "reviewWhyCheckText", selectable=True, parent=self.check_box)
@@ -1053,7 +1106,7 @@ class ReviewWhyPanel(QFrame):
         self.step_rows = []
         holder = QWidget()
         holder.setObjectName("reviewWhySteps")
-        holder.setAccessibleName(f"How it was decided: {len(steps)} steps")
+        holder.setAccessibleName(words.WHY_STEP_COUNT(n=len(steps)))
         rows = QVBoxLayout(holder)
         rows.setContentsMargins(0, 0, 0, 0)
         rows.setSpacing(0)
@@ -1071,7 +1124,7 @@ class ReviewWhyPanel(QFrame):
         self.confidence_labels: list[QLabel] = []
         for line in confidence:
             label = _label(line, "reviewWhyConfidenceText", selectable=True)
-            label.setAccessibleName(f"Evidence confidence: {line}")
+            label.setAccessibleName(words.WHY_CONFIDENCE(line=line))
             self.evidence_rows.addWidget(label)
             self.confidence_labels.append(label)
         for index, source in enumerate(sources):
@@ -1080,11 +1133,11 @@ class ReviewWhyPanel(QFrame):
             self.evidence_row_widgets.append(row)
         disagree = sum(1 for source in sources if source.disagrees)
         count = len(sources)
-        summary = f"{count} source{'' if count == 1 else 's'}"
+        summary = words.WHY_SOURCE_COUNT(n=count)
         if disagree:
-            summary += f" · {disagree} disagree{'s' if disagree == 1 else ''}"
+            summary += " · " + words.WHY_CONFLICT_COUNT(n=disagree)
         elif count:
-            summary += " · none disagree"
+            summary += " · " + words.WHY_NONE_DISAGREE()
         self.evidence_section.set_summary(summary)
         self.evidence_section.setVisible(bool(sources) or bool(confidence))
 
@@ -1096,7 +1149,8 @@ class ReviewWhyPanel(QFrame):
             box_layout = QVBoxLayout(box)
             box_layout.setContentsMargins(0, 0, 0, 0)
             box_layout.setSpacing(8)
-            box_layout.addWidget(_label(group.label, "reviewWhyRuleGroupLabel", wrap=False))
+            label = _GROUPS[group.group]() if group.group in _GROUPS else group.label
+            box_layout.addWidget(_label(label, "reviewWhyRuleGroupLabel", wrap=False))
             chips = QWidget()
             chips.setObjectName("reviewWhyRuleChips")
             chip_row = WrappingRowLayout(chips)
@@ -1107,12 +1161,10 @@ class ReviewWhyPanel(QFrame):
                 chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
                 chip_row.addWidget(chip)
             box_layout.addWidget(chips)
-            box.setAccessibleName(f"{group.label}: {', '.join(rule.name for rule in group.rules)}")
+            box.setAccessibleName(f"{label}: {', '.join(rule.name for rule in group.rules)}")
             self.rules_groups.addWidget(box)
         count = document.rules_checked_count
-        self.rules_section.set_summary(
-            f"{count} more · none changed this proposal" if count else ""
-        )
+        self.rules_section.set_summary(words.WHY_OTHER_RULES(n=count) if count else "")
         self.rules_section.setVisible(count > 0)
 
     def _show_notes(self, notes: Iterable[str]) -> None:

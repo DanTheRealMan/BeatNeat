@@ -64,6 +64,8 @@ from beatneat.db.ui_state_repository import (
     ListLayoutState,
     TableLayoutState,
 )
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.list_layout_store import layout_store
 from beatneat.ui.table_fit import TableFit, TableFitter, fitter_for
 from beatneat.ui.table_paint import TextItemDelegate, TextTableModel
@@ -743,6 +745,10 @@ class SelectionCheckBoxTableView(QTableView):
             checkbox.style().unpolish(checkbox)
             checkbox.style().polish(checkbox)
 
+    @staticmethod
+    def _row_number(row: int) -> str:
+        return display_number(row + 1) if viewing_draft() else str(row + 1)
+
     def _install_checkbox(self, row: int) -> None:
         model = cast(QAbstractItemModel | None, self.model())
         if model is None:
@@ -754,7 +760,10 @@ class SelectionCheckBoxTableView(QTableView):
             return
         if existing is not None:
             return
-        label = str(model.data(index, Qt.ItemDataRole.DisplayRole) or f"Row {row + 1}")
+        label = str(
+            model.data(index, Qt.ItemDataRole.DisplayRole)
+            or words.LIBRARY_ROW_NAME(number=self._row_number(row))
+        )
         checkbox = RowSelectionCheckBox(label, self.viewport())
         checkbox.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         checkbox.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -782,14 +791,20 @@ class SelectionCheckBoxTableView(QTableView):
         """Refresh row-relative labels and state without replacing the widget."""
 
         model = self.model()
-        label = str(model.data(index, Qt.ItemDataRole.DisplayRole) or f"Row {row + 1}")
-        context = {
-            "inventoryTable": "Library inventory",
-            "reviewQueueTable": "Review proposal queue",
-            "scopeRootsTable": "Scan scope",
-            "duplicateGroupsTable": "duplicate candidate groups",
-            "duplicateMemberTable": "files in the selected duplicate group",
-        }.get(self.objectName(), self.accessibleName() or "table")
+        label = str(
+            model.data(index, Qt.ItemDataRole.DisplayRole)
+            or words.LIBRARY_ROW_NAME(number=self._row_number(row))
+        )
+        context_label = {
+            "inventoryTable": words.LIBRARY_ROW_LIBRARY,
+            "reviewQueueTable": words.LIBRARY_ROW_REVIEW,
+            "scopeRootsTable": words.LIBRARY_ROW_SCOPE,
+            "duplicateGroupsTable": words.LIBRARY_ROW_GROUPS,
+            "duplicateMemberTable": words.LIBRARY_ROW_DUPLICATES,
+        }.get(self.objectName())
+        context = (
+            context_label() if context_label else self.accessibleName() or words.LIBRARY_ROW_TABLE()
+        )
         detail = model.data(index, Qt.ItemDataRole.UserRole)
         selected = self.selectionModel().isRowSelected(row, QModelIndex())
         row_tone = model.data(index, PIPELINE_ROW_TONE_ROLE)
@@ -798,11 +813,13 @@ class SelectionCheckBoxTableView(QTableView):
         checkbox.setProperty("alternateRow", row % 2 == 1)
         checkbox.setProperty("pipelineTone", row_tone if isinstance(row_tone, str) else None)
         checkbox.setProperty("rowSelected", selected)
-        checkbox.setAccessibleName(f"Select {context} row {row + 1}: {label}")
+        checkbox.setAccessibleName(
+            words.LIBRARY_ROW_SELECT(context=context, number=self._row_number(row), label=label)
+        )
         detail_description = (
-            f" Path: {label}."
+            " " + words.LIBRARY_ROW_PATH(path=label)
             if self.objectName() == "scopeRootsTable"
-            else f" Full path: {detail}."
+            else " " + words.LIBRARY_ROW_FULL_PATH(path=detail)
             if isinstance(detail, str) and detail
             else ""
         )
@@ -812,13 +829,8 @@ class SelectionCheckBoxTableView(QTableView):
             "duplicateMemberTable",
         }
         checkbox.setAccessibleDescription(
-            f"Select or clear this {context} row for the next available action. "  # nosec B608
-            "Shift-click to select through this row from the last selected row."
-            + (
-                " Press Enter or double-click the filename to open it in the default audio player."
-                if file_activation
-                else ""
-            )
+            words.LIBRARY_ROW_TOGGLE(context=context)
+            + (" " + words.LIBRARY_ROW_OPEN() if file_activation else "")
             + detail_description
         )
         # This embedded control owns first-column pointer events, so it follows the same
@@ -1019,10 +1031,8 @@ class CheckableHeaderView(QHeaderView):
         self.checkbox = SelectAllCheckBox(self.viewport())
         self.checkbox.coalesce_input_paints = coalesce_input_paints
         self.checkbox.setObjectName("selectAllRowsCheckBox")
-        self.checkbox.setAccessibleName("Select all loaded rows")
-        self.checkbox.setAccessibleDescription(
-            "Select or clear every row currently loaded in this table."
-        )
+        self.checkbox.setAccessibleName(words.LIBRARY_ALL_LOADED())
+        self.checkbox.setAccessibleDescription(words.LIBRARY_ALL_LOADED_TIP())
         self.checkbox.setTristate(True)
         self.checkbox.stateChanged.connect(self._native_checkbox_changed)
         target_extent = self._checkbox_target_extent()
@@ -1310,8 +1320,8 @@ class PersistentTableBehavior(QObject):
             and server_sort is None
             and not sorts_loaded_rows
         ):
-            header.setToolTip("Click a column heading to sort this page.")
-            header.setAccessibleDescription("Column headings sort this page.")
+            header.setToolTip(words.LIBRARY_SORT_PAGE())
+            header.setAccessibleDescription(words.LIBRARY_SORT_PAGE_NAME())
         header.setMinimumSectionSize(_MIN_COLUMN_WIDTH)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(stretch_last and fit is None)
@@ -1636,7 +1646,7 @@ class PersistentTableBehavior(QObject):
             self._responsive_resize = False
 
 
-LAYOUT_SAVE_NOTICE = "Could not save list layouts. The app will retry."
+LAYOUT_SAVE_NOTICE = words.ACTIVITY_FEED_LAYOUT_ERROR.text
 
 
 class _LayoutSaveFeedback(QObject):

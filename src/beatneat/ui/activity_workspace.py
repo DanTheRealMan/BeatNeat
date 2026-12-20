@@ -35,25 +35,23 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from itertools import pairwise
 from typing import Final
 
 from PySide6.QtCore import (
     QEvent,
-    QLocale,
     QObject,
     QPoint,
     QRect,
     QRectF,
     QSize,
     Qt,
-    QTime,
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QMouseEvent, QPainter, QPaintEvent, QResizeEvent
+from PySide6.QtGui import QMouseEvent, QPaintEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -81,19 +79,25 @@ from beatneat.application.activity_feed import (
     ActivityChunk,
     ActivityDetail,
     ActivityEntry,
+    ActivityTrack,
     group_by_day,
 )
 from beatneat.db.activity_repository import JournalStep
+from beatneat.messages import Message, display_time, viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import (
     ACTIVITY_GLYPH_SHAPES,
     ACTIVITY_GLYPH_STROKE,
     paint_state_glyph,
 )
+from beatneat.ui.activity_labels import entry_words, field_words, track_words
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_rendering import FlowLayout
+from beatneat.ui.journal_labels import event_label
 from beatneat.ui.layout_items import layout_widgets
 from beatneat.ui.page_controls import PageControls
-from beatneat.ui.table_widgets import LAYOUT_SAVE_NOTICE
+from beatneat.ui.widget_paint import widget_painter
+from beatneat.ui.window_text import local_stamp
 
 # A bounded snapshot supplies the count. Only the chosen page gets row widgets.
 PAGE_ROWS: Final = 250
@@ -111,36 +115,46 @@ BLOCK_ROWS: Final = 25
 ROWS_AT_ONCE: Final = 8
 # A row's glyph: a painted shape (``action_icons.ACTIVITY_GLYPH_SHAPES``) in a small rounded
 # square, and the word a screen reader and the tooltip give it.
-KIND_WORDS: Final[dict[str, str]] = {
-    "write": "File change",
-    "decision": "Review decision",
-    "read": "Scan or read",
-    "duplicates": "Duplicates",
-    "plex": "Plex",
-    "tool": "Tool",
-    "stopped": "Stopped: needs attention",
+_KINDS: Final = {
+    "write": msg.ACTIVITY_KIND_WRITE,
+    "decision": msg.ACTIVITY_KIND_DECISION,
+    "read": msg.ACTIVITY_KIND_READ,
+    "duplicates": msg.ACTIVITY_FILTER_DUPLICATES,
+    "tool": msg.ACTIVITY_KIND_TOOL,
+    "stopped": msg.ACTIVITY_KIND_STOPPED,
+}
+KIND_WORDS: Final = {**{kind: name.text for kind, name in _KINDS.items()}, "plex": "Plex"}
+_FILTER_NAMES: Final[dict[str, tuple[Message | None, Message]]] = {
+    "everything": (msg.ACTIVITY_FILTER_EVERYTHING, msg.ACTIVITY_FILTER_SHOW_ALL),
+    "file_changes": (msg.ACTIVITY_FILTER_FILES, msg.ACTIVITY_FILTER_SHOW_FILES),
+    "decisions": (msg.ACTIVITY_FILTER_DECISIONS, msg.ACTIVITY_FILTER_SHOW_DECISIONS),
+    "duplicates": (msg.ACTIVITY_FILTER_DUPLICATES, msg.ACTIVITY_FILTER_SHOW_DUPLICATES),
+    "plex": (None, msg.ACTIVITY_FILTER_SHOW_PLEX),
+    "tools": (msg.ACTIVITY_FILTER_TOOLS, msg.ACTIVITY_FILTER_SHOW_TOOLS),
+    "scans": (msg.ACTIVITY_FILTER_SCANS, msg.ACTIVITY_FILTER_SHOW_SCANS),
 }
 KIND_GLYPHS: Final[dict[str, tuple[str, str]]] = {
     kind: (ACTIVITY_GLYPH_SHAPES[kind], word) for kind, word in KIND_WORDS.items()
 }
 # The journal's events in plain words (the step list of a row's journal fold).
-STEP_WORDS: Final[dict[str, str]] = {
-    "INTENT_RECORDED": "Intent recorded before anything changed",
-    "PREPARED": "Backup made and the new copy verified",
-    "PROMOTION_INTENT": "Ready to put the verified copy in place",
-    "TARGET_PROMOTED": "Verified copy put in place",
-    "SOURCE_REMOVAL_INTENT": "Original file set aside",
-    "FILESYSTEM_COMMITTED": "File change committed",
-    "PROJECTION_INTENT": "Library update recorded",
-    "PROJECTION_UPDATED": "Library updated",
-    "COMMITTED": "Committed",
-    "RECOVERED_COMMITTED": "Committed after recovery",
-    "MEMBER_COMMITTED": "One file of the batch committed",
-    "MEMBER_RESTORED": "One file restored",
-    "MEMBER_UNDONE": "One file undone",
-    "STARTED": "Started",
-    "COMPLETED": "Completed",
+_STEPS: Final = {
+    "INTENT_RECORDED": msg.ACTIVITY_STEP_INTENT_RECORDED,
+    "PREPARED": msg.ACTIVITY_STEP_PREPARED,
+    "PROMOTION_INTENT": msg.ACTIVITY_STEP_PROMOTION_INTENT,
+    "TARGET_PROMOTED": msg.ACTIVITY_STEP_TARGET_PROMOTED,
+    "SOURCE_REMOVAL_INTENT": msg.ACTIVITY_STEP_SOURCE_REMOVAL_INTENT,
+    "FILESYSTEM_COMMITTED": msg.ACTIVITY_STEP_FILESYSTEM_COMMITTED,
+    "PROJECTION_INTENT": msg.ACTIVITY_STEP_PROJECTION_INTENT,
+    "PROJECTION_UPDATED": msg.ACTIVITY_STEP_PROJECTION_UPDATED,
+    "COMMITTED": msg.ACTIVITY_STEP_COMMITTED,
+    "RECOVERED_COMMITTED": msg.ACTIVITY_STEP_RECOVERED_COMMITTED,
+    "MEMBER_COMMITTED": msg.ACTIVITY_STEP_MEMBER_COMMITTED,
+    "MEMBER_RESTORED": msg.ACTIVITY_STEP_MEMBER_RESTORED,
+    "MEMBER_UNDONE": msg.ACTIVITY_STEP_MEMBER_UNDONE,
+    "STARTED": msg.ACTIVITY_STEP_STARTED,
+    "COMPLETED": msg.ACTIVITY_STEP_COMPLETED,
 }
+STEP_WORDS: Final = {key: label.text for key, label in _STEPS.items()}
 # The journals whose rows fold their verified steps ("Journal: N verified steps").
 STEP_JOURNALS: Final = frozenset(
     {"file", "bulk", "artwork", "filename", "recovery", "plex_nfo", "album_cover_file"}
@@ -149,7 +163,7 @@ STEP_JOURNALS: Final = frozenset(
 # Audio leveling and Format conversion runs (their files, each with its tool's own Undo).
 DETAIL_JOURNALS: Final = STEP_JOURNALS | {"format_conversion"}
 # 0.8.59: the label of Activity's sticky choice to open each row's journal with the row.
-ALWAYS_SHOW_JOURNAL: Final = "Always show the journal"
+ALWAYS_SHOW_JOURNAL: Final = msg.ACTIVITY_FEED_ALWAYS.text
 # 0.8.59: at most this many files of a leveling or conversion run show their own Undo.
 UNDO_ITEM_LIMIT: Final = 200
 # The journal tab ``open_journal`` names for a row's journal.
@@ -212,18 +226,20 @@ class InterruptedSummary:
 def local_time(moment: datetime) -> str:
     """A UTC moment as the user's local short time ("10:42")."""
 
-    local = (moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)).astimezone()
-    return QLocale.system().toString(
-        QTime(local.hour, local.minute, local.second), QLocale.FormatType.ShortFormat
-    )
+    return display_time(moment)
 
 
 def step_words(step: JournalStep) -> str:
     if step.journal == "album_cover_file" and step.event_type == "PREPARED":
-        return "Album cover staged and verified"
+        return msg.ACTIVITY_STEP_ALBUM()
     if step.journal == "plex_nfo" and step.event_type == "PREPARED":
-        return "Reviewed sidecar staged and verified"
-    return STEP_WORDS.get(step.event_type, step.event_type.replace("_", " ").capitalize())
+        return msg.ACTIVITY_STEP_SIDECAR()
+    step_message = _STEPS.get(step.event_type)
+    if step_message:
+        return step_message()
+    if viewing_draft():
+        return event_label(step.event_type)
+    return step.event_type.replace("_", " ").capitalize()
 
 
 class _ChipFlow(FlowLayout):
@@ -259,20 +275,21 @@ class ActivityFilterChips(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("activityFilters")
-        self.setAccessibleName("Show activity by kind")
+        self.setAccessibleName(msg.ACTIVITY_FILTER_NAME())
         layout = _ChipFlow(self, spacing=6)
         self._group = QButtonGroup(self)
         self._group.setExclusive(True)
         self.buttons: dict[str, QPushButton] = {}
-        for key, label in ACTIVITY_FILTERS:
-            button = QPushButton(label)
+        for key, original in ACTIVITY_FILTERS:
+            title, accessible = _FILTER_NAMES[key]
+            button = QPushButton(title() if title else original)
             button.setObjectName(f"activityChip_{key}")
             # The Review chips' look (ui/review_theme.py): one design for every filter row.
             button.setProperty("reviewChip", True)
             button.setProperty("actionIcon", "none")
             button.setCheckable(True)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setAccessibleName(f"Show {label.lower()}")
+            button.setAccessibleName(accessible())
             self._group.addButton(button)
             layout.addWidget(button)
             self.buttons[key] = button
@@ -310,7 +327,7 @@ class ActivityGlyph(QLabel):
         super().__init__(parent)
         self.kind = kind
         self.shape = ACTIVITY_GLYPH_SHAPES.get(kind, "dot")
-        word = KIND_WORDS.get(kind, "Activity")
+        word = _KINDS.get(kind, msg.NAV_ACTIVITY)() if kind != "plex" else "Plex"
         self.setObjectName("activityGlyph")
         self.setProperty("kind", kind)
         self.setProperty("writes", writes)
@@ -325,15 +342,14 @@ class ActivityGlyph(QLabel):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
-        painter = QPainter(self)
-        paint_state_glyph(
-            painter,
-            self.shape,
-            self.glyph_rect(),
-            self.palette().color(self.foregroundRole()),
-            stroke=ACTIVITY_GLYPH_STROKE,
-        )
-        painter.end()
+        with widget_painter(self) as painter:
+            paint_state_glyph(
+                painter,
+                self.shape,
+                self.glyph_rect(),
+                self.palette().color(self.foregroundRole()),
+                stroke=ACTIVITY_GLYPH_STROKE,
+            )
 
 
 class ActivityRow(QFrame):
@@ -369,7 +385,12 @@ class ActivityRow(QFrame):
         time_label.setObjectName("activityTime")
         time_label.setProperty("typeStyle", "caption")
         time_label.setMinimumWidth(52)
-        time_label.setToolTip(entry.at.astimezone().strftime("%Y-%m-%d %H:%M:%S (local time)"))
+        stamp = (
+            local_stamp(entry.at, seconds=True)
+            if viewing_draft()
+            else entry.at.astimezone().strftime("%Y-%m-%d %H:%M:%S")
+        )
+        time_label.setToolTip(msg.ACTIVITY_ROW_WHEN(stamp=stamp))
         line.addWidget(time_label, 0, Qt.AlignmentFlag.AlignTop)
         # Amber marks only what changed files (design decision 3).
         self.glyph = ActivityGlyph(
@@ -378,14 +399,18 @@ class ActivityRow(QFrame):
         line.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignTop)
         words = QVBoxLayout()
         words.setSpacing(4)
-        self.title_label = QLabel(entry.title)
+        self._title, detail_text = entry_words(entry)
+        self.title_label = QLabel(self._title)
         self.title_label.setObjectName("activityRowTitle")
         self.title_label.setProperty("typeStyle", "bodyStrong")
         self.title_label.setWordWrap(True)
         words.addWidget(self.title_label)
-        detail_text = entry.detail
-        if entry.outcome == "undone" and "undone" not in detail_text:
-            detail_text = f"{detail_text} · undone later" if detail_text else "Undone later"
+        if entry.outcome == "undone" and "undone" not in entry.detail:
+            detail_text = (
+                f"{detail_text} · {msg.HOME_LATER_UNDONE()}"
+                if entry.detail
+                else msg.ACTIVITY_ROW_UNDONE()
+            )
         self.detail_label = QLabel(detail_text)
         self.detail_label.setObjectName("activityRowDetail")
         self.detail_label.setProperty("typeStyle", "caption")
@@ -402,8 +427,8 @@ class ActivityRow(QFrame):
         self.expand_button.setCheckable(True)
         self.expand_button.setProperty("actionIcon", "none")
         self.expand_button.setArrowType(Qt.ArrowType.RightArrow)
-        self.expand_button.setAccessibleName(f"Show the details of: {entry.title}")
-        self.expand_button.setToolTip("Show the tracks and the journal of this change")
+        self.expand_button.setAccessibleName(msg.ACTIVITY_ROW_OPEN(title=self._title))
+        self.expand_button.setToolTip(msg.ACTIVITY_ROW_TIP())
         self.expand_button.setMinimumSize(28, 28)
         self.expand_button.toggled.connect(self.set_expanded)
         line.addWidget(self.expand_button, 0, Qt.AlignmentFlag.AlignTop)
@@ -427,7 +452,8 @@ class ActivityRow(QFrame):
         self._contents_shown = False
         # Parented at once: shown without a parent, a widget is a window of its own, and every
         # row flashed one on Windows while Activity built its page (0.8.12).
-        self.journal_button = QPushButton("▸ Journal", self.details)
+        self._journal_caption = msg.ACTIVITY_ROW_JOURNAL()
+        self.journal_button = QPushButton(f"▸ {self._journal_caption}", self.details)
         self.journal_button.setObjectName("activityJournalFold")
         self.journal_button.setProperty("kind", "quiet")
         self.journal_button.setProperty("actionIcon", "none")
@@ -451,7 +477,7 @@ class ActivityRow(QFrame):
         self._detail: ActivityDetail | None = None
         self._detail_requested = False
         self._recycled_list: QPlainTextEdit | None = None
-        self.setAccessibleName(f"{local_time(entry.at)}. {entry.title}. {detail_text}")
+        self.setAccessibleName(f"{local_time(entry.at)}. {self._title}. {detail_text}")
 
     # Height ----------------------------------------------------------------------------------
     #
@@ -545,38 +571,34 @@ class ActivityRow(QFrame):
         if not enabled and blocked_reason:
             return blocked_reason
         if self.entry.undo_operation == SETTLEMENT_PREVIEW:
-            return "Compare the folder now with the earlier file and choose what to keep."
+            return msg.HOME_SETTLE_TIP()
         if self.entry.undo_operation == SETTLEMENT_UNDO:
-            return "Restore the folder as it was before this choice. A confirmation follows."
+            return msg.HOME_RESTORE_FOLDER()
         if self.entry.source == "album_cover_group":
-            return "Check the saved pictures and choose whether to undo the ones that still match."
+            return msg.ACTIVITY_ACTION_PICTURES_TIP()
         if self.entry.source == "album_cover_file" and self.entry.tracks:
-            return f"{self.entry.tracks[0].detail} A confirmation follows."
+            return msg.ACTIVITY_ACTION_CONFIRM(detail=self.entry.tracks[0].detail)
         if self.entry.source == "audio_repair":
-            return (
-                "Restore the original audio bytes recorded for this repair. A confirmation follows."
-            )
-        return (
-            "Restore the exact files and paths from their verified backups. A confirmation follows."
-        )
+            return msg.ACTIVITY_ACTION_REPAIR()
+        return msg.HOME_RESTORE_FILES()
 
     def _action_button(self, undo: UndoState) -> QPushButton | None:
         entry = self.entry
         spec = self._action_spec = self._spec_for(undo)
         if spec is not None and spec[0] == "undo":
-            label = "Undo…" if entry.count <= 1 else f"Undo all {entry.count:,}…"
+            label = msg.HOME_UNDO() if entry.count <= 1 else msg.HOME_UNDO_ALL(count=entry.count)
             if entry.source == "album_cover_group":
-                label = "Undo 1 picture…" if entry.count == 1 else f"Undo {entry.count:,} pictures…"
+                label = msg.HOME_UNDO_PICTURE(n=entry.count)
             button = QPushButton(label)
             button.setObjectName("activityUndoButton")
             # Undo writes files: amber, and the one structured confirmation follows.
             button.setProperty("kind", "write")
             button.setProperty("writeAction", True)
             button.setProperty("actionIcon", "none")
-            button.setAccessibleName(f"Undo: {entry.title}")
+            button.setAccessibleName(msg.HOME_UNDO_NAME(title=self._title))
             if entry.undo_operation == SETTLEMENT_PREVIEW:
-                button.setText("Settle this…")
-                button.setAccessibleName(f"Settle this · {entry.title}")
+                button.setText(msg.HOME_SETTLE())
+                button.setAccessibleName(msg.ACTIVITY_ACTION_SETTLE_NAME(title=self._title))
             button.setEnabled(bool(spec[1]))
             button.setToolTip(self._undo_tooltip(bool(spec[1]), str(spec[2])))
             button.clicked.connect(lambda: self._callbacks.undo(self.entry))
@@ -584,44 +606,45 @@ class ActivityRow(QFrame):
         if spec is not None and spec[0] == "batch_undo":
             # Explain what the action changes.
             grouped = entry.journal == "file"
-            action = "Undo" if grouped else "Undo everything this batch wrote"
+            action = (
+                msg.HOME_UNDO().removesuffix("…") if grouped else msg.ACTIVITY_ACTION_UNDO_BATCH()
+            )
             button = QPushButton(f"{action}…")
             button.setObjectName("activityBatchUndoButton")
             # It writes files: amber, and the one structured confirmation follows.
             button.setProperty("kind", "write")
             button.setProperty("writeAction", True)
             button.setProperty("actionIcon", "none")
-            button.setAccessibleName(f"{action}: {entry.title}")
+            button.setAccessibleName(msg.ACTIVITY_ACTION_NAMED(action=action, title=self._title))
             button.setEnabled(bool(spec[1]))
             button.setToolTip(
                 str(spec[2])
                 if not spec[1] and spec[2]
-                else "Preview these Review changes and put the files back newest first."
+                else msg.ACTIVITY_ACTION_UNDO_GROUP()
                 if grouped
-                else "Put back every file this Bulk Apply wrote and kept, newest first, each "
-                "from its verified backup. A file changed since, or without a backup, is left "
-                "as it is and listed. A confirmation follows."
+                else msg.ACTIVITY_ACTION_UNDO_BATCH_TIP()
             )
             button.clicked.connect(lambda: self._callbacks.undo_stopped_batch(self.entry))
             return button
         if spec is not None and spec[0] == "revoke":
             count = len(entry.revoke_paths)
-            button = QPushButton("Revoke" if count == 1 else f"Revoke {count:,}")
+            button = QPushButton(
+                msg.ACTIVITY_ACTION_REVOKE()
+                if count == 1
+                else msg.ACTIVITY_ACTION_REVOKE_COUNT(n=count)
+            )
             button.setObjectName("activityRevokeButton")
             button.setProperty("actionIcon", "none")
-            button.setAccessibleName(f"Revoke: {entry.title}")
-            button.setToolTip(
-                "Withdraw the approvals not applied yet; the proposals wait for a decision "
-                "again. No file changes."
-            )
+            button.setAccessibleName(msg.ACTIVITY_ACTION_REVOKE_NAME(title=self._title))
+            button.setToolTip(msg.ACTIVITY_ACTION_REVOKE_TIP())
             button.clicked.connect(lambda: self._callbacks.revoke(self.entry))
             return button
         if spec is not None and spec[0] == "scan":
-            button = QPushButton("Continue scan")
+            button = QPushButton(msg.ACTIVITY_ACTION_SCAN())
             button.setObjectName("activityResumeScanButton")
             button.setProperty("actionIcon", "none")
-            button.setAccessibleName(f"Continue: {entry.title}")
-            button.setToolTip("Continue the scan from its saved folders (read-only).")
+            button.setAccessibleName(msg.ACTIVITY_CONTROL_CONTINUE(name=self._title))
+            button.setToolTip(msg.ACTIVITY_ACTION_SCAN_TIP())
             button.clicked.connect(lambda: self._callbacks.resume_scan(self.entry))
             return button
         return None
@@ -657,13 +680,12 @@ class ActivityRow(QFrame):
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
         )
         self.expand_button.setAccessibleName(
-            f"{'Hide' if expanded else 'Show'} the details of: {self.entry.title}"
+            (msg.ACTIVITY_ROW_CLOSE if expanded else msg.ACTIVITY_ROW_OPEN)(title=self._title)
         )
         if expanded and not self._detail_requested and self._reads_detail:
             self._detail_requested = True
             # 0.8.59: the arrow says whether the fold is open ("Always show the journal").
-            arrow = "▾" if self.journal_button.isChecked() else "▸"
-            self.journal_button.setText(f"{arrow} Journal: reading…")
+            self._set_journal_caption(msg.ACTIVITY_ROW_READING())
             self._callbacks.load_detail(self.entry)
         self.expanded_changed.emit(expanded)
 
@@ -681,10 +703,8 @@ class ActivityRow(QFrame):
     def set_detail(self, detail: ActivityDetail) -> None:
         self._detail = detail
         count = detail.verified_steps
-        noun = "verified step" if count == 1 else "verified steps"
-        arrow = "▾" if self.journal_button.isChecked() else "▸"
-        self.journal_button.setText(f"{arrow} Journal: {count:,} {noun}")
-        self.journal_button.setAccessibleName(f"Journal: {count:,} {noun}")
+        self._set_journal_caption(msg.ACTIVITY_ROW_VERIFIED(n=count))
+        self.journal_button.setAccessibleName(self._journal_caption)
         if self._contents_shown:
             self._show_tracks(detail.tracks)
             self._fill_steps(detail.steps)
@@ -730,7 +750,7 @@ class ActivityRow(QFrame):
             line.setObjectName("activityUndoItem")
             layout = QHBoxLayout(line)
             layout.setContentsMargins(0, 0, 0, 0)
-            label = QLabel(item.title + (" · undone" if item.undone else ""), line)
+            label = QLabel(item.title + (f" · {msg.HOME_UNDONE()}" if item.undone else ""), line)
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setObjectName("activityUndoItemTitle")
             label.setProperty("typeStyle", "caption")
@@ -739,39 +759,33 @@ class ActivityRow(QFrame):
             if not item.undone:
                 leveling = item.undo_operation == LEVELING_UNDO_OPERATION
                 button = QPushButton(
-                    "Undo the change and its repair…"
+                    msg.ACTIVITY_ACTION_REPAIRED()
                     if item.with_repairs
-                    else "Undo this song…"
+                    else msg.ACTIVITY_ACTION_SONG()
                     if item.review_path or self._trim_run
-                    else "Undo this picture…"
+                    else msg.ACTIVITY_ACTION_PICTURE()
                     if self.entry.source == "album_cover_group"
-                    else "Undo this track…"
+                    else msg.ACTIVITY_ACTION_TRACK()
                     if leveling
-                    else "Undo this file…",
+                    else msg.ACTIVITY_ACTION_FILE(),
                     line,
                 )
                 button.setObjectName("activityUndoItemButton")
                 button.setProperty("kind", "write")
                 button.setProperty("writeAction", True)
                 button.setProperty("actionIcon", "none")
-                button.setAccessibleName(f"Undo: {item.title}")
+                button.setAccessibleName(msg.HOME_UNDO_NAME(title=item.title))
                 button.setToolTip(
                     # 0.8.61 (part repair-on-apply): both, in the right order.
-                    "Undo the tag change first, then the repair Apply ran before it, each "
-                    "through its own Undo, so the file is exactly as it was before Apply. The "
-                    "row's own Undo undoes the tag change alone and keeps the repair. A "
-                    "confirmation follows."
+                    msg.ACTIVITY_ACTION_REPAIRED_TIP()
                     if item.with_repairs
-                    else "Review the Undo for this song alone. Earlier audio repairs stay in place."
+                    else msg.ACTIVITY_ACTION_SONG_TIP()
                     if item.review_path
-                    else "Move just this matching picture into managed recovery after confirmation."
+                    else msg.ACTIVITY_ACTION_PICTURE_TIP()
                     if self.entry.source == "album_cover_group"
-                    else "Put this song's original back from the backup folder. The other songs "
-                    "stay trimmed. A confirmation follows."
+                    else msg.ACTIVITY_ACTION_TRACK_TIP()
                     if self._trim_run
-                    else "Undo this file with its tool's own Undo: the changed file goes to "
-                    "managed recovery and the original is in its place again. A confirmation "
-                    "follows."
+                    else msg.ACTIVITY_ACTION_FILE_TIP()
                 )
                 button.clicked.connect(
                     lambda _checked=False, chosen=item: self._callbacks.undo_chunk(
@@ -788,8 +802,8 @@ class ActivityRow(QFrame):
             controls = QHBoxLayout(page)
             controls.setContentsMargins(0, 0, 0, 0)
             for text, target in (
-                ("Previous Undo choices", start - UNDO_ITEM_LIMIT),
-                ("Next Undo choices", stop),
+                (msg.ACTIVITY_ACTION_PREVIOUS(), start - UNDO_ITEM_LIMIT),
+                (msg.ACTIVITY_ACTION_NEXT(), stop),
             ):
                 button = QPushButton(text, page)
                 button.setEnabled(0 <= target < len(detail.undo_items))
@@ -807,31 +821,32 @@ class ActivityRow(QFrame):
         if layout is None:
             return
         instruction = QLabel(
-            "These files stay in the Windows Recycle Bin, including items removed before "
-            "managed recovery became the default. Right-click a file in the Recycle Bin "
-            "and choose Restore to put it back.",
+            msg.ACTIVITY_RECYCLE_INFO(),
             self.details,
         )
         instruction.setWordWrap(True)
         layout.addWidget(instruction)
         files = self._recycled_list = QPlainTextEdit(self.details)
         files.setObjectName("activityRecycledFiles")
-        files.setAccessibleName(
-            "Recycled files with their original paths, removal times and batches"
-        )
+        files.setAccessibleName(msg.ACTIVITY_RECYCLE_LIST())
         files.setReadOnly(True)
         files.setTabChangesFocus(True)
         files.setMaximumHeight(120)
         files.setPlainText(
             "\n\n".join(
-                f"{file.path}\nRemoved {file.removed_at.astimezone():%Y-%m-%d %H:%M:%S}"
-                f" · Batch {file.batch}"
+                f"{file.path}\n"
+                + msg.ACTIVITY_RECYCLE_REMOVED(
+                    stamp=local_stamp(file.removed_at, seconds=True)
+                    if viewing_draft()
+                    else file.removed_at.astimezone().strftime("%Y-%m-%d %H:%M:%S"),
+                    batch=file.batch,
+                )
                 for file in detail.recycled_files
             )
         )
         layout.addWidget(files)
         if sys.platform == "win32":
-            button = QPushButton("Show the Recycle Bin", self.details)
+            button = QPushButton(msg.ACTIVITY_RECYCLE_OPEN(), self.details)
             button.setObjectName("activityOpenRecycleBin")
             button.setProperty("kind", "quiet")
             button.setMinimumHeight(24)
@@ -846,7 +861,7 @@ class ActivityRow(QFrame):
 
     def detail_failed(self) -> None:
         self._detail_requested = False
-        self.journal_button.setText("▸ Journal: could not be read · open the row again")
+        self._set_journal_caption(msg.ACTIVITY_ROW_READ_ERROR(), opened=False)
 
     def _show_chunks(self, entry: ActivityEntry) -> None:
         for position, chunk in enumerate(entry.chunks, start=1):
@@ -854,23 +869,20 @@ class ActivityRow(QFrame):
             layout = QHBoxLayout(line)
             layout.setContentsMargins(0, 0, 0, 0)
             label = QLabel(
-                f"Chunk {position:,} · {chunk.count:,} file{'' if chunk.count == 1 else 's'}"
-                + (" · undone" if chunk.undone else ""),
+                msg.ACTIVITY_ACTION_CHUNK(position=position, n=chunk.count)
+                + (f" · {msg.HOME_UNDONE()}" if chunk.undone else ""),
                 line,
             )
             label.setObjectName("activityChunk")
             label.setProperty("typeStyle", "caption")
             layout.addWidget(label, 1)
             if not chunk.undone:
-                button = QPushButton("Undo this chunk…", line)
+                button = QPushButton(msg.ACTIVITY_ACTION_UNDO_CHUNK(), line)
                 button.setObjectName("activityChunkUndoButton")
                 button.setProperty("kind", "write")
                 button.setProperty("writeAction", True)
                 button.setProperty("actionIcon", "none")
-                button.setToolTip(
-                    "Restore only this chunk's files from their verified backups. The row's "
-                    "Undo restores every chunk of the run, newest first."
-                )
+                button.setToolTip(msg.ACTIVITY_ACTION_CHUNK_TIP())
                 button.clicked.connect(
                     lambda _checked=False, item=chunk: self._callbacks.undo_chunk(self.entry, item)
                 )
@@ -885,45 +897,45 @@ class ActivityRow(QFrame):
                 widget.hide()
                 widget.deleteLater()
         shown = list(tracks)[:50]
-        for track in shown:
-            title = getattr(track, "title", "")
-            detail = getattr(track, "detail", "")
+        for index, track in enumerate(shown):
+            if isinstance(track, ActivityTrack):
+                title, detail = track_words(self.entry, index, track)
+            else:
+                title = getattr(track, "title", "")
+                detail = getattr(track, "detail", "")
             label = QLabel(f"{title} — {detail}" if detail else str(title))
             label.setObjectName("activityTrack")
             label.setProperty("typeStyle", "caption")
             label.setWordWrap(True)
             path = getattr(track, "path", None)
             # 0.8.37 (part LE): every tag the write changed, old -> new, under the path.
-            changes = [change.text() for change in getattr(track, "changes", ())]
+            changes = [field_words(change) for change in getattr(track, "changes", ())]
             lines = [*([str(path)] if path else []), *changes]
             if lines:
                 label.setToolTip("\n".join(lines))
             label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.tracks_box.addWidget(label)
         if len(list(tracks)) > len(shown):
-            more = QLabel(f"and {len(list(tracks)) - len(shown):,} more")
+            more = QLabel(msg.ACTIVITY_ROW_MORE(n=len(list(tracks)) - len(shown)))
             more.setObjectName("activityTrack")
             more.setProperty("typeStyle", "caption")
             self.tracks_box.addWidget(more)
         if not shown:
-            empty = QLabel(
-                ""
-                if self.entry.journal in STEP_JOURNALS
-                else "One step: this row is the whole record."
-                if self.entry.journal == "workflow"
-                else "",
-                self.details,
-            )
+            workflow = self.entry.journal == "workflow" and self.entry.journal not in STEP_JOURNALS
+            empty = QLabel(msg.ACTIVITY_ROW_SINGLE() if workflow else "", self.details)
             empty.setObjectName("activityTrack")
             empty.setProperty("typeStyle", "caption")
-            empty.setVisible(bool(empty.text()))
+            empty.setVisible(workflow)
             self.tracks_box.addWidget(empty)
+
+    def _set_journal_caption(self, caption: str, *, opened: bool | None = None) -> None:
+        self._journal_caption = caption
+        expanded = self.journal_button.isChecked() if opened is None else opened
+        self.journal_button.setText(("▾ " if expanded else "▸ ") + caption)
 
     def _show_steps(self, shown: bool) -> None:
         self.steps_box.setVisible(shown)
-        text = self.journal_button.text()
-        if text.startswith(("▸", "▾")):
-            self.journal_button.setText(("▾" if shown else "▸") + text[1:])
+        self._set_journal_caption(self._journal_caption, opened=shown)
 
     def _fill_steps(self, steps: Sequence[JournalStep]) -> None:
         while self.steps_layout.count():
@@ -939,7 +951,7 @@ class ActivityRow(QFrame):
             label.setToolTip(f"{step.journal} · {step.operation_id} · {step.event_type}")
             self.steps_layout.addWidget(label)
         if len(steps) > 200:
-            more = QLabel(f"and {len(steps) - 200:,} more steps")
+            more = QLabel(msg.ACTIVITY_ROW_MORE_STEPS(n=len(steps) - 200))
             more.setProperty("typeStyle", "caption")
             self.steps_layout.addWidget(more)
         tab = JOURNAL_TABS.get(self.entry.journal)
@@ -947,15 +959,31 @@ class ActivityRow(QFrame):
             self.steps_layout.addWidget(self._journal_link(tab), 0, Qt.AlignmentFlag.AlignLeft)
 
     def _journal_link(self, tab: str) -> QPushButton:
-        link = QPushButton("Open all journal entries")
+        link = QPushButton(msg.ACTIVITY_ROW_OPEN_ALL())
         link.setObjectName("activityOpenJournalButton")
         link.setProperty("kind", "quiet")
         link.setProperty("actionIcon", "none")
-        link.setToolTip(
-            "Open the step-level journal (Activity > All journal entries) at this kind."
-        )
+        link.setToolTip(msg.ACTIVITY_ROW_OPEN_ALL_TIP())
         link.clicked.connect(lambda: self._callbacks.open_journal(tab))
         return link
+
+
+@dataclass(frozen=True, slots=True)
+class _Day:
+    """Identify headings by the local day, including a rollover of Today or Yesterday."""
+
+    day: date
+    today: date
+    caption: str = field(compare=False)
+
+
+class _DayHeading(QLabel):
+    def __init__(self, day: _Day) -> None:
+        super().__init__(day.caption)
+        self.day = day
+        self.setObjectName("activityDayHeading")
+        self.setProperty("typeStyle", "label")
+        self.setAccessibleName(day.caption)
 
 
 class ActivityWorkspace(QWidget):
@@ -1019,7 +1047,7 @@ class ActivityWorkspace(QWidget):
         # 0.8.33: build the rows a few at a time (``RENDER_BUDGET_MS`` per event-loop turn);
         # the desktop application sets it, tests and embedders build every row at once.
         self.incremental = False
-        self._plan: list[tuple[str, object]] = []
+        self._plan: list[tuple[str, ActivityEntry | _Day]] = []
         self._plan_index = 0
         self._plan_position = 1
         # Where the list was scrolled when the render started (None: leave it), and the value
@@ -1051,6 +1079,7 @@ class ActivityWorkspace(QWidget):
         self._truncated = False
         # The result of the last action (Revoke, an Undo), shown until the view changes.
         self._notice = ""
+        self.notice_revision = 0
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 16, 24, 12)
         layout.setSpacing(12)
@@ -1066,9 +1095,9 @@ class ActivityWorkspace(QWidget):
         feed_layout.setSpacing(12)
         title_row = QHBoxLayout()
         title_row.setSpacing(16)
-        title = QLabel("Activity")
+        title = QLabel(msg.NAV_ACTIVITY())
         title.setObjectName("activityTitle")
-        title.setAccessibleName("Activity workspace")
+        title.setAccessibleName(msg.ACTIVITY_WORKSPACE())
         title_row.addWidget(title)
         self.filters = ActivityFilterChips()
         self.filters.filter_changed.connect(lambda _key: self._view_changed(read=True))
@@ -1076,8 +1105,8 @@ class ActivityWorkspace(QWidget):
         title_row.addWidget(self.filters, 1)
         self.search = QLineEdit()
         self.search.setObjectName("activitySearch")
-        self.search.setAccessibleName("Search activity")
-        self.search.setPlaceholderText("Search by track, artist, album or folder")
+        self.search.setAccessibleName(msg.ACTIVITY_FILTER_SEARCH())
+        self.search.setPlaceholderText(msg.ACTIVITY_FILTER_PLACEHOLDER())
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumWidth(220)
         self.search.textChanged.connect(lambda _text: self._search_changed())
@@ -1087,19 +1116,17 @@ class ActivityWorkspace(QWidget):
         self._search_timer.setInterval(SEARCH_PAUSE_MS)
         self._search_timer.timeout.connect(lambda: self._view_changed(read=True))
         title_row.addWidget(self.search)
-        self.journal_button = QPushButton("All journal entries")
+        self.journal_button = QPushButton(msg.ACTIVITY_FEED_JOURNAL())
         self.journal_button.setObjectName("activityAllJournalButton")
         self.journal_button.setProperty("actionIcon", "none")
-        self.journal_button.setToolTip(
-            "Every decision, transaction step and recovery item, with the recent jobs table."
-        )
+        self.journal_button.setToolTip(msg.ACTIVITY_FEED_JOURNAL_TIP())
         self.journal_button.clicked.connect(lambda: self.show_journal())
         title_row.addWidget(self.journal_button)
         feed_layout.addLayout(title_row)
 
         self.interrupted_banner = QFrame()
         self.interrupted_banner.setObjectName("activityInterruptedBanner")
-        self.interrupted_banner.setAccessibleName("Interrupted changes")
+        self.interrupted_banner.setAccessibleName(msg.ACTIVITY_BANNER_NAME())
         banner = QHBoxLayout(self.interrupted_banner)
         banner.setContentsMargins(16, 12, 16, 12)
         banner.setSpacing(12)
@@ -1115,39 +1142,30 @@ class ActivityWorkspace(QWidget):
         self.interrupted_text.setWordWrap(True)
         banner_words.addWidget(self.interrupted_text)
         banner.addLayout(banner_words, 1)
-        self.settle_button = QPushButton("Check and settle")
+        self.settle_button = QPushButton(msg.ACTIVITY_BANNER_SETTLE())
         self.settle_button.setObjectName("activitySettleButton")
         self.settle_button.setProperty("actionIcon", "none")
-        self.settle_button.setToolTip(
-            "The existing recovery: check each file and finish recording the change, or record "
-            "that the original was never replaced. No media file is written."
-        )
+        self.settle_button.setToolTip(msg.ACTIVITY_BANNER_SETTLE_TIP())
         self.settle_button.clicked.connect(callbacks.settle_interrupted)
         banner.addWidget(self.settle_button, 0, Qt.AlignmentFlag.AlignVCenter)
         # 0.8.61: each file as it is now, and the user's own resolution (no file changes).
-        self.check_button = QPushButton("Check and resolve")
+        self.check_button = QPushButton(msg.ACTIVITY_BANNER_RESOLVE())
         self.check_button.setObjectName("activityInterruptedCheckButton")
         self.check_button.setProperty("actionIcon", "none")
-        self.check_button.setToolTip(
-            "See each affected file as it is now and mark what BeatNeat can't prove as "
-            "resolved. No file is changed."
-        )
+        self.check_button.setToolTip(msg.ACTIVITY_BANNER_RESOLVE_TIP())
         self.check_button.clicked.connect(callbacks.check_interrupted)
         banner.addWidget(self.check_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.review_button = QPushButton("Open in Review")
+        self.review_button = QPushButton(msg.ACTIVITY_BANNER_REVIEW())
         self.review_button.setObjectName("activityInterruptedReviewButton")
         self.review_button.setProperty("actionIcon", "none")
-        self.review_button.setToolTip(
-            "Decide the affected files again in Review; a fresh decision is needed before any "
-            "write."
-        )
+        self.review_button.setToolTip(msg.ACTIVITY_BANNER_REVIEW_TIP())
         self.review_button.clicked.connect(callbacks.open_interrupted_in_review)
         banner.addWidget(self.review_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        details = QPushButton("Details")
+        details = QPushButton(msg.ACTIVITY_BANNER_DETAILS())
         details.setObjectName("activityInterruptedDetailsButton")
         details.setProperty("kind", "quiet")
         details.setProperty("actionIcon", "none")
-        details.setToolTip("Open each interrupted transaction in the journal's recovery list.")
+        details.setToolTip(msg.ACTIVITY_BANNER_DETAILS_TIP())
         details.clicked.connect(lambda: callbacks.open_journal("recovery_attention"))
         banner.addWidget(details, 0, Qt.AlignmentFlag.AlignVCenter)
         self.interrupted_banner.hide()
@@ -1156,7 +1174,7 @@ class ActivityWorkspace(QWidget):
         # 0.8.65 review: the covers approvals saved whose Apply could not write them yet.
         self.saved_covers_banner = QFrame()
         self.saved_covers_banner.setObjectName("activitySavedCoversBanner")
-        self.saved_covers_banner.setAccessibleName("Covers waiting to be written")
+        self.saved_covers_banner.setAccessibleName(msg.ACTIVITY_COVERS_NAME())
         covers_line = QHBoxLayout(self.saved_covers_banner)
         covers_line.setContentsMargins(16, 12, 16, 12)
         covers_line.setSpacing(12)
@@ -1172,16 +1190,13 @@ class ActivityWorkspace(QWidget):
         self.saved_covers_text.setWordWrap(True)
         covers_words.addWidget(self.saved_covers_text)
         covers_line.addLayout(covers_words, 1)
-        self.write_saved_covers_button = QPushButton("Write them now…")
+        self.write_saved_covers_button = QPushButton(msg.ACTIVITY_COVERS_WRITE())
         self.write_saved_covers_button.setObjectName("activityWriteSavedCoversButton")
         # It writes files: amber, and the one structured confirmation follows.
         self.write_saved_covers_button.setProperty("kind", "write")
         self.write_saved_covers_button.setProperty("writeAction", True)
         self.write_saved_covers_button.setProperty("actionIcon", "none")
-        self.write_saved_covers_button.setToolTip(
-            "Embed each waiting cover through the verified cover write (backup, journal, Undo). "
-            "A confirmation lists the files first."
-        )
+        self.write_saved_covers_button.setToolTip(msg.ACTIVITY_COVERS_WRITE_TIP())
         self.write_saved_covers_button.clicked.connect(callbacks.write_saved_covers)
         covers_line.addWidget(self.write_saved_covers_button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.saved_covers_banner.hide()
@@ -1194,7 +1209,7 @@ class ActivityWorkspace(QWidget):
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_panel = QFrame()
         self.list_panel.setObjectName("activityList")
-        self.list_panel.setAccessibleName("Activity, newest first")
+        self.list_panel.setAccessibleName(msg.ACTIVITY_FEED_LIST())
         self.list_layout = QVBoxLayout(self.list_panel)
         self.list_layout.setContentsMargins(0, 0, 0, 0)
         self.list_layout.setSpacing(0)
@@ -1222,22 +1237,17 @@ class ActivityWorkspace(QWidget):
         self.scroll_area.installEventFilter(self)
 
         footer = QHBoxLayout()
-        self.status_label = QLabel("Reading activity…")
+        self.status_label = QLabel(msg.ACTIVITY_FEED_READING())
         self.status_label.setObjectName("activityStatus")
         self.status_label.setProperty("typeStyle", "caption")
         self.status_label.setWordWrap(True)
         footer.addWidget(self.status_label, 1)
         # 0.8.59: depth one click away, with a sticky "always show" (like Review's evidence):
         # an opened row shows its verified journal steps at once. Interface state, not a setting.
-        self.always_show_journal_checkbox = QCheckBox(ALWAYS_SHOW_JOURNAL)
+        self.always_show_journal_checkbox = QCheckBox(msg.ACTIVITY_FEED_ALWAYS())
         self.always_show_journal_checkbox.setObjectName("activityAlwaysShowJournalCheckBox")
-        self.always_show_journal_checkbox.setAccessibleName(
-            "Always show the journal steps when a row is opened"
-        )
-        self.always_show_journal_checkbox.setToolTip(
-            "Open each row's journal with the row, so its verified steps show at once. "
-            "BeatNeat remembers this choice."
-        )
+        self.always_show_journal_checkbox.setAccessibleName(msg.ACTIVITY_FEED_ALWAYS_NAME())
+        self.always_show_journal_checkbox.setToolTip(msg.ACTIVITY_FEED_ALWAYS_TIP())
         self.always_show_journal_checkbox.toggled.connect(self._always_show_journal_toggled)
         footer.addWidget(self.always_show_journal_checkbox, 0, Qt.AlignmentFlag.AlignTop)
         feed_layout.addLayout(footer)
@@ -1248,11 +1258,11 @@ class ActivityWorkspace(QWidget):
         journal_layout = QVBoxLayout(journal_page)
         journal_layout.setContentsMargins(0, 0, 0, 0)
         journal_layout.setSpacing(8)
-        back = QPushButton("Back to Activity")
+        back = QPushButton(msg.ACTIVITY_FEED_BACK())
         back.setObjectName("activityBackButton")
         back.setProperty("kind", "quiet")
         back.setProperty("actionIcon", "none")
-        back.setAccessibleName("Back to Activity")
+        back.setAccessibleName(msg.ACTIVITY_FEED_BACK())
         back.clicked.connect(self.show_feed)
         journal_layout.addWidget(back, 0, Qt.AlignmentFlag.AlignLeft)
         journal_layout.addWidget(journal_view, 1)
@@ -1372,6 +1382,7 @@ class ActivityWorkspace(QWidget):
         if self._page_read_error:
             self._page_read_error = False
             self._notice = ""
+            self.notice_revision += 1
             self.status_label.setToolTip("")
         self._truncated = truncated
         present = {entry.key for entry in self._entries}
@@ -1489,7 +1500,7 @@ class ActivityWorkspace(QWidget):
             self._page, self._page_size = self._loaded_page
         self.pager.set_state(self._page, self._page_size, self._total_rows)
         self.pager.setEnabled(True)
-        self.show_notice("Activity could not be read · try again.")
+        self.show_notice(msg.ACTIVITY_FEED_READ_ERROR())
         self.status_label.setToolTip(detail[:500])
 
     def set_list_layout_save_failed(self, failed: bool) -> None:
@@ -1501,6 +1512,7 @@ class ActivityWorkspace(QWidget):
         """Say what the last action did (a Revoke, an Undo) until the view changes."""
 
         self._notice = text
+        self.notice_revision += 1
         self.status_label.setText(text)
 
     def _search_changed(self) -> None:
@@ -1510,6 +1522,7 @@ class ActivityWorkspace(QWidget):
 
     def _view_changed(self, *, read: bool) -> None:
         self._notice = ""
+        self.notice_revision += 1
         if read and self._total_rows is not None:
             self._request_page(0)
             return
@@ -1564,14 +1577,20 @@ class ActivityWorkspace(QWidget):
         self._build_rows(RENDER_BUDGET_MS if self.incremental else None)
 
     @staticmethod
-    def _rows_planned(shown: Sequence[ActivityEntry]) -> list[tuple[str, object]]:
+    def _rows_planned(shown: Sequence[ActivityEntry]) -> list[tuple[str, ActivityEntry | _Day]]:
         """The headings and rows of the list, in order."""
 
-        plan: list[tuple[str, object]] = []
+        plan: list[tuple[str, ActivityEntry | _Day]] = []
+        today = datetime.now(UTC)
         for label, day_entries in group_by_day(
-            shown, today=datetime.now(UTC), to_local=lambda moment: moment.astimezone()
+            shown, today=today, to_local=lambda moment: moment.astimezone()
         ):
-            plan.append(("heading", label))
+            if viewing_draft():
+                from beatneat.ui.home_activity import day_label
+
+                label = day_label(day_entries[0].at, today)
+            day = _Day(day_entries[0].at.astimezone().date(), today.astimezone().date(), label)
+            plan.append(("heading", day))
             plan.extend(("entry", entry) for entry in day_entries)
         return plan
 
@@ -1600,7 +1619,9 @@ class ActivityWorkspace(QWidget):
         def what(widget: QWidget) -> tuple[str, object]:
             if isinstance(widget, ActivityRow):
                 return ("entry", widget.entry)
-            return ("heading", widget.accessibleName())
+            if isinstance(widget, _DayHeading):
+                return ("heading", widget.day)
+            return ("other", None)
 
         # Both lists are newest first, so what stays is in the same order in both.
         kept: dict[int, QWidget] = {}
@@ -1638,7 +1659,7 @@ class ActivityWorkspace(QWidget):
                 current = (
                     self._entry_row(value)
                     if isinstance(value, ActivityEntry)
-                    else self._day_heading(str(value))
+                    else _DayHeading(value)
                 )
                 beside = previous if previous is not None else first
                 place = column[id(beside)]
@@ -1794,12 +1815,10 @@ class ActivityWorkspace(QWidget):
         started = time.perf_counter()
         plan = self._plan
         while self._plan_index < len(plan):
-            kind, value = plan[self._plan_index]
+            _, value = plan[self._plan_index]
             self._plan_index += 1
-            if kind == "heading":
-                self._place(self._day_heading(str(value)))
-                continue
-            if not isinstance(value, ActivityEntry):
+            if isinstance(value, _Day):
+                self._place(_DayHeading(value))
                 continue
             entry = value
             self._entry_row(entry, self._place)
@@ -1812,14 +1831,6 @@ class ActivityWorkspace(QWidget):
             self._view_back()
         if self._plan_index < len(plan):
             self._render_timer.start()
-
-    @staticmethod
-    def _day_heading(label: str) -> QLabel:
-        heading = QLabel(label)
-        heading.setObjectName("activityDayHeading")
-        heading.setProperty("typeStyle", "label")
-        heading.setAccessibleName(label)
-        return heading
 
     def _entry_row(
         self, entry: ActivityEntry, place: Callable[[QWidget], None] | None = None
@@ -1887,30 +1898,28 @@ class ActivityWorkspace(QWidget):
 
     def _empty_text(self) -> str:
         if not self._loaded:
-            return "Reading activity…"
+            return msg.ACTIVITY_FEED_READING()
         if self.search.text().strip():
-            return "Nothing matches your search. Try fewer words or another filter."
+            return msg.ACTIVITY_FEED_NO_MATCH()
         if self.filters.current() != "everything":
-            return "Nothing of this kind yet."
-        return "Nothing has happened yet. Scans, decisions and changes appear here, newest first."
+            return msg.ACTIVITY_FEED_NO_KIND()
+        return msg.ACTIVITY_FEED_EMPTY()
 
     def _status_text(self, matching: int) -> str:
         if self._notice:
             return self._notice
         if self._list_layout_save_failed:
-            return LAYOUT_SAVE_NOTICE
+            return msg.ACTIVITY_FEED_LAYOUT_ERROR()
         if not self._loaded:
-            return "Reading activity…"
-        parts = ["One row per thing you did", "times are local"]
+            return msg.ACTIVITY_FEED_READING()
+        parts = [msg.ACTIVITY_FEED_ROWS(), msg.ACTIVITY_FEED_LOCAL()]
         if self._total_rows is not None:
-            parts.insert(1, f"{matching:,} matching")
+            parts.insert(1, msg.ACTIVITY_FEED_MATCHING(n=matching))
         elif self._truncated:
-            parts.insert(1, f"the newest {matching:,}")
+            parts.insert(1, msg.ACTIVITY_FEED_NEWEST(n=matching))
         if self._truncated:
-            parts.append("older activity is in All journal entries")
-        return (
-            " · ".join(parts) + ". Undo restores the exact files and paths from verified backups."
-        )
+            parts.append(msg.ACTIVITY_FEED_OLDER())
+        return msg.ACTIVITY_FEED_UNDO(summary=" · ".join(parts))
 
     def focus_operation(self, operation_id: str) -> bool:
         """Show the row that holds this operation: clear the filters, expand it, scroll to it."""
@@ -1969,15 +1978,11 @@ class ActivityWorkspace(QWidget):
             return
         # 0.8.65 trial merge: the same name and count as the desktop's banner and the server's
         # owed covers (every cover confirmed with its approval that Write them now offers).
-        noun = "confirmed cover" if count == 1 else "confirmed covers"
-        verb = "is" if count == 1 else "are"
-        self.saved_covers_title.setText(f"{count:,} {noun} {verb} waiting to be written")
-        shown = ", ".join(names[:3]) + (f" and {count - 3:,} more" if count > 3 else "")
-        self.saved_covers_text.setText(
-            f"{shown}. Their tags were applied, but the cover their approval saved is not in the "
-            "file yet (embedding was off, the window closed first, or a file failed). The covers "
-            "stay saved."
-        )
+        self.saved_covers_title.setText(msg.ACTIVITY_COVERS_WAITING(n=count))
+        shown = ", ".join(names[:3])
+        if count > 3:
+            shown = msg.ACTIVITY_COVERS_MORE(names=shown, n=count - 3)
+        self.saved_covers_text.setText(msg.ACTIVITY_COVERS_DETAIL(names=shown))
         self.saved_covers_banner.show()
 
     def set_interrupted(self, summary: InterruptedSummary | None) -> None:
@@ -1999,8 +2004,8 @@ def _sample_row() -> ActivityRow:
         key="sample:activity",
         kind="write",
         filters=("file_changes",),
-        title="Example: Wrote 3 tracks",
-        detail="From Review · 3 files tagged, 3 moved to album folders · backups verified",
+        title=msg.ACTIVITY_SAMPLE_TITLE(),
+        detail=msg.ACTIVITY_SAMPLE_DETAIL(),
         at=now,
         first_at=now,
         count=3,
@@ -2020,7 +2025,7 @@ def _sample_row() -> ActivityRow:
     row.setObjectName("activityRowSample")
     row.expand_button.setEnabled(False)
     if row.action_button is not None:
-        row.action_button.setToolTip("An example: this Undo does nothing.")
+        row.action_button.setToolTip(msg.ACTIVITY_SAMPLE_UNDO())
     return row
 
 

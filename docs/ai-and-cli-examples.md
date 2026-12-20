@@ -127,6 +127,12 @@ the app. Stdio keeps everything on this computer.
 A connected app can scan, research, measure and show previews. In a new library
 you apply the changes in BeatNeat.
 
+This includes previews for one approved song, a batch or an album. If a file
+changed, BeatNeat checks its sound. A match can update the song's details in the
+Library, so the server needs to be able to write to that Library. A preview
+keeps your decision as it was. If the sound differs or the comparison fails,
+listen to the file before deciding whether to approve it again.
+
 Check **Settings > AI providers > AI apps**. If **Let them apply changes too**
 is on, a connected app can confirm its own preview. This setting applies to all
 connected apps.

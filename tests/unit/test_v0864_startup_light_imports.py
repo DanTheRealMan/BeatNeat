@@ -50,6 +50,7 @@ ALLOWED = frozenset(
         "beatneat.ui.fonts",
         "beatneat.ui.startup_launch",
         "beatneat.ui.startup_screen",
+        "beatneat.ui.widget_paint",
         # The theme tokens and the style sheet text modules they come with (plain strings).
         "beatneat.ui.theme",
         "beatneat.ui.activity_tools_styles",

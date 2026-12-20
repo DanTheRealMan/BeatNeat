@@ -568,7 +568,8 @@ track must be as previewed, else the album is refused and nothing of it is writt
 
 - **Arguments:** `path`. `path`.
 - **Result:** the record (tags, stream facts, state, `integrity_class`, `damaged_source`,
-  `damage_summary`, `damage_findings`).
+  `damage_summary`, `damage_findings`). When `recording_check_pending` is true, a person must listen
+  to the current file before approving it individually.
 - **Safety:** read-only.
 - **Limits:** an unknown path is refused.
 - **Effect:** read-only.

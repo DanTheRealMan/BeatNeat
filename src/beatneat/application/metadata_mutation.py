@@ -11,16 +11,16 @@ import shutil
 import stat as stat_module
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path, PureWindowsPath
 from threading import Lock
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, cast
 from uuid import uuid4
 
 from beatneat import platform_paths
-from beatneat.application import navidrome_moves, phase_timing
+from beatneat.application import exact_files, navidrome_moves, phase_timing
 from beatneat.application.apply_failure_text import (
     APPROVAL_CHANGED,
     DESTINATION_EXISTS,
@@ -35,6 +35,7 @@ from beatneat.application.apply_failure_text import (
 )
 from beatneat.application.failure_detail import FAILURE_KEY, failure_detail, os_error_text
 from beatneat.application.failure_detail import describe as describe_failure
+from beatneat.application.filesystem_safety import discard_created_file
 from beatneat.application.media_fields_set import FIELDS_SET_KEY, fields_set_by
 from beatneat.application.media_fields_set import document as fields_document
 from beatneat.application.mutation_plan import (
@@ -87,8 +88,10 @@ from beatneat.filesystem import path_identity
 from beatneat.logging import diagnostic_event
 
 if TYPE_CHECKING:
+    from beatneat.application.album_name_parts import AlbumYear
     from beatneat.application.artwork_mutation import ArtworkMutationReceipt
     from beatneat.application.companion_files import ConfirmedCompanionMoves
+    from beatneat.application.folder_rest_plan import FolderRest, StayingFiles
     from beatneat.application.media_server_settings import NavidromeConnection
     from beatneat.application.playlist_file_updates import PlaylistProblem
 
@@ -196,6 +199,11 @@ class CollisionSafeMutationManifest:
     review_date_reapproval: bool = False
     # 0.8.67: where the file moves once Navidrome has read its new tags (``tags_before_move``).
     moves_after_navidrome: Path | None = None
+    # 0.9.2: its new folder holds a year that not all songs of the album carry.
+    album_year: AlbumYear | None = None
+    # 0.9.2: what moves along after this song, the album's last, and what stays.
+    moving_along: tuple[FolderRest, ...] = ()
+    staying_files: tuple[StayingFiles, ...] = ()
 
 
 def tags_before_move(
@@ -460,6 +468,11 @@ class MetadataMutationReceipt:
     before: SourceIdentity
     after: SourceIdentity
     committed_at: datetime
+    # What the drive showed at the name right before the last check of the written bytes. Only the
+    # process that wrote the file knows it (``backup_policy.release_after_write``).
+    written: os.stat_result | None = field(
+        default=None, compare=False, repr=False, metadata={"serialize": False}
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -520,7 +533,19 @@ class MetadataMutationExecutor:
     ) -> MetadataMutationReceipt:
         """Apply one manifest, once at a time for its decision (``_apply``)."""
 
-        with _writing_decision(manifest.decision_id):
+        from beatneat.application.folder_rest import FolderRestService
+
+        operation_id = operation_id or (uuid4().hex if manifest.folder_rest else None)
+        with (
+            _writing_decision(manifest.decision_id),
+            FolderRestService(self._event_store.session_factory).along_with(
+                operation_id or "",
+                manifest.folder_rest,
+                [manifest],
+                manifest.companions,
+                last_song=True,
+            ),
+        ):
             return self._apply(
                 manifest=manifest,
                 authorization=authorization,
@@ -612,6 +637,7 @@ class MetadataMutationExecutor:
                 or prior_receipt.manifest.playlist_edits != manifest.playlist_edits
                 or prior_receipt.manifest.playlist_departures != manifest.playlist_departures
                 or prior_receipt.manifest.playlist_bulk_undo != manifest.playlist_bulk_undo
+                or prior_receipt.manifest.folder_rest != manifest.folder_rest
                 or prior_receipt.target_path != _target_path(manifest)
             ):
                 raise MetadataMutationError(
@@ -711,6 +737,7 @@ class MetadataMutationExecutor:
         _require_paths_within_limits(manifest, self._event_store)
 
         source_descriptor = _open_stable_source_handle(source)
+        source_open = True
         try:
             before = _identity_from_open_handle(source, source_descriptor)
             if before != manifest.source:
@@ -736,6 +763,8 @@ class MetadataMutationExecutor:
         playlists_started = False
         payload: dict[str, object] = {}
         # 0.7.60: the step that is running, for the failure detail the journal records.
+        checks = contextlib.ExitStack()
+        staged_object: os.stat_result | None = None
         step = at("record_intent")
         try:
             intent_payload = _intent_payload(
@@ -808,9 +837,30 @@ class MetadataMutationExecutor:
                     artwork=artwork,
                     source_snapshot=snapshot,
                 )
+            staged_object = staged.lstat()
             step = at("verify_staged_copy")
             _fsync_file(staged)
-            after = replace(_identity(staged), path=target)
+            # Keep the hash reads open up to the exchange. Reopening after a wait
+            # always proves the bytes again, even for equal sizes and timestamps.
+            # The album check reads the staged track too. On Windows its tag reader
+            # cannot share DELETE. Acquire that right only after the check, then
+            # reverify the exact bytes before publishing the newly opened handle.
+            reopen_stage = moved and os.name == "nt" and any(m.copy for m in manifest.companions)
+            try:
+                prepared = checks.enter_context(
+                    exact_files.hold(staged, move=moved and not reopen_stage)
+                )
+            except PermissionError:
+                if not moved or reopen_stage:
+                    raise
+                # A player may share reads but not DELETE. Bind the bytes now,
+                # then wait for the same object just as for the album check.
+                prepared = checks.enter_context(exact_files.hold(staged))
+                reopen_stage = True
+            staged_object = prepared.info
+            after = SourceIdentity(
+                target, prepared.data[0], prepared.info.st_mtime_ns, prepared.data[1]
+            )
             step = at("record_prepared")
             payload = _payload(
                 manifest=manifest,
@@ -834,7 +884,16 @@ class MetadataMutationExecutor:
                 _with_tag_before_state(payload, before_state),
             )
 
-            if _identity_from_open_handle(source, source_descriptor) != before:
+            current = None if moved else checks.enter_context(exact_files.hold(source))
+            if (
+                _identity_from_open_handle(source, source_descriptor) != before
+                if current is None
+                else (
+                    current.data != exact_files.content(before)
+                    or current.info.st_mtime_ns != before.modified_time_ns
+                )
+            ):
+                checks.close()
                 self._record(operation_id, "file_apply", "ABORTED", payload)
                 terminal = True
                 # 0.8.65 (ASF3, L1): its own staged copy does not stay beside the song.
@@ -856,99 +915,111 @@ class MetadataMutationExecutor:
             step = at("promote_staged_copy")
             require_companion_safe_path()
             if moved:
-                _promote_without_replace(staged, target)
+                if reopen_stage:
+                    prepared.close()
+                    prepared = _retry_access_denied(
+                        lambda: checks.enter_context(exact_files.hold(staged, after, move=True))
+                    )
+                    if prepared.info.st_mtime_ns != after.modified_time_ns:
+                        raise MetadataMutationError("The checked stage was replaced.")
+                _promote_without_replace(prepared, target)
             else:
                 os.close(source_descriptor)
-                source_descriptor = -1
+                source_open = False
                 _replace_current_path_with_retry(
                     staged=staged,
                     target=target,
                     expected_source=before,
                     expected_staged=after,
+                    held_current=current,
+                    held_stage=prepared,
                 )
+                checks.close()
             promoted = True
             step = at("verify_promoted_copy")
             # 0.7.38: a scanner that opened the new file without write sharing makes the flush
             # (which reopens it for writing) fail for a moment; both steps retry briefly.
             _retry_access_denied(lambda: _fsync_file(target))
+            written = target.lstat()
             # Publishing can preserve every byte while an SMB server normalizes the
             # destination mtime. The cryptographic content identity is the safety
             # boundary here; the manifest already binds the exact target pathname.
-            if not _same_content(_retry_access_denied(lambda: _identity(target)), after):
-                raise MetadataMutationError(
-                    "The promoted destination failed exact verification.", kind=VERIFICATION
-                )
-            if moved:
-                self._record(operation_id, "file_apply", "TARGET_PROMOTED", payload)
-                if _identity_from_open_handle(source, source_descriptor) != before:
-                    raise MetadataMutationError(
-                        "The source changed before authorized removal; recovery is required.",
-                        kind=SOURCE_CHANGED,
+            if not moved:
+                _verify_promoted_copy(_retry_access_denied(lambda: _identity(target)), after)
+            else:
+                with contextlib.ExitStack() as stack:
+                    published = _retry_access_denied(
+                        lambda: stack.enter_context(exact_files.hold(target))
                     )
-                self._record(operation_id, "file_apply", "SOURCE_REMOVAL_INTENT", payload)
-                _assert_no_reparse_components(source)
-                step = at("remove_source")
-                require_companion_safe_path()
-                if manifest.companions:
-                    step = at("move_companions")
-                    require_departed_owners()
-                    move_apply_companions(
-                        manifest,
-                        reverse=False,
-                        operation_id=operation_id,
-                        completed=companions_moved,
-                    )
-                    require_departed_owners()
-                    step = at("remove_source")
-                if playlist_swaps:
-                    step = at("update_playlist_files")
-                    require_playlist_roots(
-                        manifest.playlist_edits, self._event_store.session_factory
-                    )
-                    require_departed_owners()
-                    playlists_started = True
-                    for swap in playlist_swaps:
-                        publish_playlist_swap(swap, operation_id)
-                    step = at("remove_source")
-                if _identity_from_open_handle(source, source_descriptor) != before:
-                    raise MetadataMutationError(
-                        "The source changed after removal intent; recovery is required.",
-                        kind=SOURCE_CHANGED,
-                    )
-                approved_stat = (
-                    os.fstat(source_descriptor)
-                    if manifest.has_companion_scope or playlist_swaps
-                    else None
-                )
-                os.close(source_descriptor)
-                source_descriptor = -1
-                if approved_stat is None:
-                    source.unlink()
-                else:
-                    from beatneat.application.filename_rename import _remove_verified_source
-
-                    _remove_verified_source(
-                        source,
-                        PathIdentity(
-                            source, before.size_bytes, before.modified_time_ns, before.sha256_hex
+                    # Keep the same handle from its digest through source removal.
+                    _verify_promoted_copy(
+                        SourceIdentity(
+                            target, published.data[0], published.info.st_mtime_ns, published.data[1]
                         ),
-                        approved_stat,
-                        operation_id=operation_id,
+                        after,
                     )
+                    self._record(operation_id, "file_apply", "TARGET_PROMOTED", payload)
+                    if _identity_from_open_handle(source, source_descriptor) != before:
+                        raise MetadataMutationError(
+                            "The source changed before authorized removal; recovery is required.",
+                            kind=SOURCE_CHANGED,
+                        )
+                    self._record(operation_id, "file_apply", "SOURCE_REMOVAL_INTENT", payload)
+                    _assert_no_reparse_components(source)
+                    step = at("remove_source")
+                    require_companion_safe_path()
+                    if manifest.companions:
+                        step = at("move_companions")
+                        require_departed_owners()
+                        move_apply_companions(
+                            manifest,
+                            reverse=False,
+                            operation_id=operation_id,
+                            completed=companions_moved,
+                        )
+                        require_departed_owners()
+                        step = at("remove_source")
+                    if playlist_swaps:
+                        step = at("update_playlist_files")
+                        require_playlist_roots(
+                            manifest.playlist_edits, self._event_store.session_factory
+                        )
+                        require_departed_owners()
+                        playlists_started = True
+                        for swap in playlist_swaps:
+                            publish_playlist_swap(swap, operation_id)
+                        step = at("remove_source")
+                    approved_stat = os.fstat(source_descriptor)
+                    os.close(source_descriptor)
+                    source_open = False
+                    try:
+                        exact_files.retire(
+                            source,
+                            before,
+                            approved=approved_stat,
+                            modified=before.modified_time_ns,
+                            keep=published,
+                        )
+                    except exact_files.Changed as changed:
+                        raise MetadataMutationError(
+                            f'{changed} The original is at "{backup}".', kind=SOURCE_CHANGED
+                        ) from changed
                     source_removed = True
-                    require_companion_layout(manifest, at_target=True)
-                source_removed = True
-                # 0.8.65: a delete the storage is still settling is not a failure. A NAS keeps
-                # the old name listed while another program has the file open; the look is
-                # repeated for about five seconds, and a name that stays listed but can no
-                # longer be opened is recorded as removed, with a note.
-                removal = settle_removal(source)
-                if removal == "present":
-                    raise MetadataMutationError("The authorized source removal did not complete.")
-                if removal == "delete_pending":
-                    payload[SOURCE_REMOVAL_KEY] = DELETE_PENDING
-                for swap in playlist_swaps:
-                    require_playlist_publication(swap)
+                    if manifest.has_companion_scope or playlist_swaps:
+                        require_companion_layout(manifest, at_target=True)
+                    # 0.8.65: a delete the storage is still settling is not a failure. A NAS keeps
+                    # the old name listed while another program has the file open; the look is
+                    # repeated for about five seconds, and a name that stays listed but can no
+                    # longer be opened is recorded as removed, with a note.
+                    removal = settle_removal(source)
+                    if removal == "present":
+                        raise MetadataMutationError(
+                            "The authorized source removal did not complete."
+                        )
+                    if removal == "delete_pending":
+                        payload[SOURCE_REMOVAL_KEY] = DELETE_PENDING
+                    for swap in playlist_swaps:
+                        require_playlist_publication(swap)
             step = at("record_completion")
             committed_at = datetime.now(UTC)
             payload["filesystem_committed_at"] = committed_at.isoformat()
@@ -965,7 +1036,8 @@ class MetadataMutationExecutor:
                 # the durable commit and never changes the event payload (0.7.13): a failure only
                 # leaves the committed file under its previous letter case.
                 with contextlib.suppress(OSError):
-                    _apply_case_only_rename(target)
+                    if _apply_case_only_rename(target, after):
+                        written = target.lstat()
             return MetadataMutationReceipt(
                 operation_id=operation_id,
                 manifest=manifest,
@@ -976,8 +1048,10 @@ class MetadataMutationExecutor:
                 before=before,
                 after=after,
                 committed_at=committed_at,
+                written=written,
             )
         except Exception as exc:
+            checks.close()
             # 0.7.60: what failed, where, and which of the write's paths the system refused.
             failure = failure_detail(
                 exc,
@@ -1008,6 +1082,7 @@ class MetadataMutationExecutor:
                     raise intent_error from intent_exc
                 if (
                     isinstance(exc, OSError)
+                    and not isinstance(exc, exact_files.Changed)
                     and promotion_intended
                     and not moved
                     and after is not None
@@ -1034,7 +1109,7 @@ class MetadataMutationExecutor:
                 # never hides the failure. Example: removing a staged name the NAS had refused
                 # raised a second OSError here, which skipped the rollback and its record and
                 # left the Apply at RECOVERY_INTENT with only "OSError" to explain it.
-                if not _remove_operation_stage(staged):
+                if not _remove_operation_stage(staged, staged_object, after):
                     failure["staged_copy_left"] = str(staged)
                 outcome_payload: dict[str, object] = {
                     **_payload(
@@ -1096,7 +1171,8 @@ class MetadataMutationExecutor:
                 raise
             raise error from exc
         finally:
-            if source_descriptor >= 0:
+            checks.close()
+            if source_open:
                 os.close(source_descriptor)
             if terminal:
                 discard_prepared_playlist_swaps(playlist_swaps, operation_id)
@@ -1171,6 +1247,18 @@ class MetadataMutationExecutor:
     ) -> MetadataUndoReceipt:
         if not grouped:
             self._require_single_undo(receipt)
+        from beatneat.application.folder_rest import FolderRestService
+
+        with FolderRestService(self._event_store.session_factory).back_with(
+            receipt.operation_id, receipt.manifest.folder_rest
+        ):
+            return self._undo_with_lyrics(receipt, operation_id=operation_id)
+
+    def _undo_with_lyrics(
+        self, receipt: MetadataMutationReceipt, *, operation_id: str | None
+    ) -> MetadataUndoReceipt:
+        """Undo the tags and the path, and the lyrics file the Apply created."""
+
         values = receipt.manifest.managed_values
         if values.lyrics is None and values.tag_patch is None:
             return self._undo(receipt, operation_id=operation_id)
@@ -1225,8 +1313,8 @@ class MetadataMutationExecutor:
         """Compare a row's older songs to the bytes its newer offered Undos will restore.
 
         A missing key means read the actual file. None means a newer Undo vacates
-        this path. The transaction itself always calls require_undo_layout and
-        checks the actual files, including all playlist files, again.
+        this path. Execution checks the files again using the durable receipt
+        and the restore paths, including all playlist files.
         """
         target = receipt.target_path
         # A preceding transaction-layer Undo (for example artwork followed by
@@ -1316,7 +1404,10 @@ class MetadataMutationExecutor:
             self._event_store.session_factory,
             require_resolved_removals=True,
         )
-        self.require_undo_layout(receipt)
+        # _durable_undo_receipt has just checked both the song and its backup.
+        # Check the rest of the layout now and spend the next song read on the
+        # handle used for replacement, after the safety copy and journal writes.
+        self._require_restore_paths(receipt, {})
         source = receipt.source_path
         target = receipt.target_path
         moved = source != target
@@ -1387,7 +1478,7 @@ class MetadataMutationExecutor:
                     ) from exc
             if not _same_content(_identity(safety), receipt.after):
                 raise MetadataMutationError("Undo safety copy failed exact verification.")
-            if checked is not None and _optional_stat_key(target) != checked:
+            if checked is not None and not checked.agrees(_optional_stat_key(target)):
                 checked = None
             step = "stage_original_copy"
             try:
@@ -1459,12 +1550,19 @@ class MetadataMutationExecutor:
                 parent_operation_id=receipt.operation_id,
             )
             step = "restore_original"
-            if (
-                staged_copy is not None and not os.path.samestat(staged.lstat(), staged_copy)
-            ) or not _matches_copy(staged, receipt.before):
+            if staged_copy is not None and not (
+                exact_files.looks_same(staged_copy, staged.lstat())
+                or exact_files.named_content(staged) == exact_files.content(receipt.before)
+            ):
                 raise MetadataMutationError(f'Undo stopped because the copy at "{staged}" changed.')
             if moved:
-                _promote_without_replace(staged, source)
+                with contextlib.ExitStack() as checks:
+                    prepared = _retry_access_denied(
+                        lambda: checks.enter_context(
+                            exact_files.hold(staged, receipt.before, move=True)
+                        )
+                    )
+                    _promote_without_replace(prepared, source)
             else:
                 _replace_restored_path_with_retry(
                     staged=staged,
@@ -1513,7 +1611,7 @@ class MetadataMutationExecutor:
                         operation_id=operation_id,
                         completed=companions_moved,
                     )
-                _retire_after_restore(receipt, operation_id=operation_id)
+                exact_files.retire_after_restore(source, receipt.before, target, receipt.after)
                 if receipt.manifest.companions:
                     require_companion_layout(
                         receipt.manifest, at_target=False, allow_restored_predecessors=True
@@ -1539,6 +1637,16 @@ class MetadataMutationExecutor:
             if refused:
                 # 0.8.65 (ASF3, M1): refused and closed (ABORTED); nothing to roll back.
                 raise
+            if moved:
+                from beatneat.application.bulk_file_recovery import settling_group
+                from beatneat.application.bulk_undo_recovery import in_open_undo
+
+                # A restarted batch owns its unfinished restore. Never compensate by
+                # recreating a missing name or removing an already published original.
+                if settling_group.get() is not None:
+                    latest = self._event_store.load_transaction(operation_id)[-1]
+                    if in_open_undo(latest, self._event_store):
+                        raise
             # 0.8.65: what failed, where, and which of the Undo's paths the system refused,
             # as an Apply records it (0.7.60). Example (production, 2026-12-06): a file's
             # put-back stopped half a second in and its journal kept no reason at all.
@@ -1670,7 +1778,10 @@ class MetadataMutationExecutor:
 
         from beatneat.application.file_recovery import roll_forward_file_apply
 
+        written = None
         try:
+            with contextlib.suppress(OSError):
+                written = target.lstat()
             rolled = roll_forward_file_apply(self._event_store, operation_id)
         except Exception as exc:
             raise MetadataMutationError(
@@ -1680,7 +1791,8 @@ class MetadataMutationExecutor:
         if rolled is None:
             return None
         with contextlib.suppress(OSError):
-            _apply_case_only_rename(target)
+            if _apply_case_only_rename(target, after):
+                written = target.lstat()
         return MetadataMutationReceipt(
             operation_id=operation_id,
             manifest=manifest,
@@ -1691,6 +1803,7 @@ class MetadataMutationExecutor:
             before=before,
             after=after,
             committed_at=rolled.committed_at,
+            written=written,
         )
 
     def latest_undoable_receipt(
@@ -1827,7 +1940,9 @@ def _apply_error(exc: BaseException, failure: dict[str, object]) -> MetadataMuta
             exc.detail = failure
         return exc
     explained = describe_failure(failure)
-    if isinstance(exc, ID3WriteError):
+    if isinstance(exc, exact_files.Changed):
+        message = str(exc)
+    elif isinstance(exc, ID3WriteError):
         message = f"Managed ID3 staging failed safely: {exc}"
         if explained is not None and explained not in message:
             message += f" {explained}"
@@ -1977,14 +2092,8 @@ def _filesystem_committed_at(payload: dict[str, object], *, fallback: datetime) 
     return parsed.astimezone(UTC)
 
 
-def _apply_case_only_rename(target: Path) -> bool:
-    """Give an in-place write its standardized name when only the letter case differs.
-
-    Windows paths compare case-insensitively, so a case-only rename ("In Da Club" to "In da
-    Club") is not a move, and replacing a file keeps the existing directory entry's name on
-    NTFS and SMB. The verified file is renamed through a unique staging name (0.7.11); any
-    failure restores the original name. Returns whether the name changed.
-    """
+def _apply_case_only_rename(target: Path, expected: PathIdentity) -> bool:
+    """Correct only the committed song's letter case in a single exclusive move."""
 
     try:
         actual = next(
@@ -2004,13 +2113,7 @@ def _apply_case_only_rename(target: Path) -> bool:
 
     if wavpack_path_change_refusal(current, target) is not None:
         return False
-    staging = target.parent / f".{uuid4().hex}.case-rename{target.suffix}"
-    os.rename(current, staging)
-    try:
-        os.rename(staging, target)
-    except Exception:
-        os.rename(staging, current)
-        raise
+    exact_files.move(current, target, expected)
     return True
 
 
@@ -2128,24 +2231,23 @@ def _rollback_apply(
                     if notes is not None:
                         notes.append(OLD_NAME_TAKEN)
                     return False
-                if not _restore_from_backup(
+                if not _holds(source, before) and not _restore_from_backup(
                     source=source,
                     backup=backup,
                     before=before,
-                    no_replace=companion_operation_id is not None,
+                    current=None,
                     notes=notes,
                 ):
                     return False
             elif not _holds(source, before):
                 return False
-            if companion_operation_id is None:
-                target.unlink()
-            else:
-                _retire_restored_audio(target, after, operation_id=companion_operation_id)
+            exact_files.retire_after_restore(source, before, target, after)
             return _holds(source, before) and not target.exists()
         if not _holds(source, after):
             return False
-        if not _restore_from_backup(source=source, backup=backup, before=before, notes=notes):
+        if not _restore_from_backup(
+            source=source, backup=backup, before=before, current=after, notes=notes
+        ):
             return False
         return _holds(source, before)
     except (MetadataMutationError, OSError):
@@ -2197,7 +2299,7 @@ def _restore_from_backup(
     source: Path,
     backup: Path,
     before: SourceIdentity,
-    no_replace: bool = False,
+    current: SourceIdentity | None,
     notes: list[str] | None = None,
 ) -> bool:
     """Put the exact original back through the hidden rollback copy (0.7.38).
@@ -2221,12 +2323,17 @@ def _restore_from_backup(
             if notes is not None:
                 notes.append(COPY_NAME_TAKEN)
             return False
-        if no_replace:
-            from beatneat.application.filename_rename import _publish_without_replace
-
-            _publish_without_replace(restore, source)
+        if current is None:
+            exact_files.move(restore, source, before, approved=published)
         else:
-            _retry_access_denied(lambda: os.replace(restore, source))
+            _retry_access_denied(
+                lambda: exact_files.replace(
+                    restore,
+                    source,
+                    current=current,
+                    incoming=before,
+                )
+            )
     except (MetadataMutationError, OSError):
         if published is not None:
             _discard_own_copy(restore, published, before)
@@ -2266,7 +2373,14 @@ def _rollback_undo(
                 if notes is not None:
                     notes.append(COPY_NAME_TAKEN)
                 return False
-            _retry_access_denied(lambda: os.replace(restore, source))
+            _retry_access_denied(
+                lambda: exact_files.replace(
+                    restore,
+                    source,
+                    current=after,
+                    incoming=before,
+                )
+            )
             _retry_access_denied(lambda: _fsync_file(source))
             return _holds(source, before)
 
@@ -2282,73 +2396,41 @@ def _rollback_undo(
             if companion_operation_id is None:
                 _durable_copy(safety, target)
             else:
-                from beatneat.application.filename_rename import _publish_without_replace
-
                 stage = undo_staging_path(target, companion_operation_id, target.suffix)
-                if _copy_or_leftover(safety, stage, before) is None:
+                created = _copy_or_leftover(safety, stage, before)
+                if created is None:
                     if notes is not None:
                         notes.append(COPY_NAME_TAKEN)
                     return False
-                _publish_without_replace(stage, target)
+                exact_files.move(stage, target, before, approved=created)
             _retry_access_denied(lambda: _fsync_file(target))
             target_identity = _identity(target)
         if not _same_file(target_identity, before):
             return False
-        if companion_operation_id is None:
-            source.unlink()
-        else:
-            _retire_restored_audio(source, after, operation_id=companion_operation_id)
+        exact_files.retire_after_restore(target, before, source, after)
         return not source.exists() and _holds(target, before)
     except (MetadataMutationError, OSError):
         return False
 
 
-def _retire_after_restore(receipt: MetadataMutationReceipt, *, operation_id: str) -> None:
-    """Hold the verified original while retiring only the exact applied file."""
-    from beatneat.application.filesystem_safety import open_denying_changes
-
-    source = receipt.source_path
-    _assert_no_reparse_components(source)
-    descriptor = open_denying_changes(source)
-    try:
-        if not _same_content(_identity_from_open_handle(source, descriptor), receipt.before):
-            raise MetadataMutationError(f'Undo stopped because "{source.name}" changed.')
-        _retire_restored_audio(receipt.target_path, receipt.after, operation_id=operation_id)
-    finally:
-        os.close(descriptor)
-
-
-def _retire_restored_audio(path: Path, expected: SourceIdentity, *, operation_id: str) -> None:
-    from beatneat.application.filename_rename import FilenameRenameError, _remove_verified_source
-
-    approved_stat = path.lstat()
-    current = capture_file_identity(path)
-    if (current.size_bytes, current.sha256_hex) != (expected.size_bytes, expected.sha256_hex):
-        raise MetadataMutationError("Recovery refused a changed audio file.")
-    try:
-        _remove_verified_source(path, current, approved_stat, operation_id=operation_id)
-    except FilenameRenameError as exc:
-        raise MetadataMutationError(str(exc)) from exc
-
-
-def _remove_operation_stage(staged: Path) -> bool:
+def _remove_operation_stage(
+    staged: Path, created: os.stat_result | None = None, expected: SourceIdentity | None = None
+) -> bool:
     """Remove one operation-owned staged copy; True when it is gone (0.7.27).
 
-    The name carries the operation ID, so no other file can have it. A brief sharing violation
-    (SMB, a scanner reading the new file) is retried, as the in-place promotion is.
+    After preparation even a saved file under the private name is protected.
     """
 
-    for delay in (0.05, 0.10, 0.20, None):
-        try:
-            staged.unlink(missing_ok=True)
-        except OSError:
-            if delay is not None:
-                time.sleep(delay)
-                continue
-        try:
-            return not staged.exists()
-        except OSError:
-            return False
+    if created is not None:
+        return _discard_own_copy(staged, created, expected)
+    # Before the writer returned successfully even an occupied name can be
+    # the reason it stopped. There is no proof we created the occupant.
+    try:
+        staged.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
     return False
 
 
@@ -2389,11 +2471,20 @@ def set_aside_refused_stage(
     return True
 
 
-def _promote_without_replace(staged: Path, target: Path) -> None:
+def _verify_promoted_copy(current: SourceIdentity, expected: SourceIdentity) -> None:
+    if not _same_file(current, expected):
+        raise MetadataMutationError(
+            "The promoted destination failed exact verification.", kind=VERIFICATION
+        )
+
+
+def _promote_without_replace(staged: exact_files.Held, target: Path) -> None:
     """Atomically publish a moved target without replacing a concurrent file."""
 
     try:
-        os.link(staged, target)
+        exact_files.publish_link(staged, target)
+    except exact_files.Changed as exc:
+        raise MetadataMutationError(str(exc)) from exc
     except FileExistsError as exc:
         raise MetadataMutationError(
             "The standardized destination appeared before atomic promotion."
@@ -2407,15 +2498,8 @@ def _promote_without_replace(staged: Path, target: Path) -> None:
             + (f" ({exc.strerror})" if exc.strerror else "")
             + "; the file keeps its old name, unchanged."
         ) from exc
-    try:
-        staged.unlink()
-    except OSError:
-        # The hard link already published the approved inode atomically.  Never
-        # unlink the mutable target pathname as compensation: another process
-        # could replace it between an ownership check and deletion.  Leaving
-        # the operation-owned staging hard link is safe and recovery can remove
-        # it later under durable cleanup intent.
-        return
+    finally:
+        staged.close()
 
 
 def _replace_current_path_with_retry(
@@ -2424,28 +2508,34 @@ def _replace_current_path_with_retry(
     target: Path,
     expected_source: SourceIdentity,
     expected_staged: SourceIdentity,
+    held_current: exact_files.Held | None = None,
+    held_stage: exact_files.Held | None = None,
 ) -> None:
-    """Retry brief Windows sharing violations without weakening identity checks."""
-
-    delays = (0.05, 0.10, 0.20, 0.40)
-    for delay in delays:
+    """Consume the open proofs once. A retry after a sharing violation needs fresh proofs."""
+    for delay in (0.05, 0.10, 0.20, 0.40, None):
         try:
-            os.replace(staged, target)
+            exact_files.replace(
+                staged,
+                target,
+                current=expected_source,
+                incoming=expected_staged,
+                current_mtime=expected_source.modified_time_ns,
+                held_current=held_current,
+                held_stage=held_stage,
+            )
             return
+        except exact_files.Changed as exc:
+            raise MetadataMutationError(str(exc), kind=SOURCE_CHANGED) from exc
         except PermissionError:
-            try:
-                source_is_current = _identity(target) == expected_source
-                staged_is_current = _same_content(_identity(staged), expected_staged)
-            except (OSError, MetadataMutationError):
-                raise MetadataMutationError(
-                    "The source or staged copy could not be revalidated after a sharing violation."
-                ) from None
-            if not source_is_current or not staged_is_current:
-                raise MetadataMutationError(
-                    "The source or staged copy changed while promotion was waiting for access."
-                ) from None
-            time.sleep(delay)
-    os.replace(staged, target)
+            if delay is None:
+                raise
+        finally:
+            if held_current is not None:
+                held_current.close()
+            if held_stage is not None:
+                held_stage.close()
+        held_current = held_stage = None
+        time.sleep(delay)
 
 
 def _replace_restored_path_with_retry(
@@ -2456,19 +2546,7 @@ def _replace_restored_path_with_retry(
     expected_staged: SourceIdentity,
     checked: _StatKey | None = None,
 ) -> None:
-    """Undo's replace in place, retried through a brief sharing violation (0.8.65).
-
-    After each wait, right before the next replace, both files are read again: the file must
-    still hold exactly the bytes Undo started from, and the staged copy exactly the original's.
-    The program that held the file may have saved it during the wait, so a look taken before
-    the wait proves nothing. Bytes, not times: the written file's time may have been rounded
-    by the share since the Apply recorded it.
-
-    0.8.65 (ASF3, M1): right before the first replace, too, the file must still hold those
-    bytes. ``checked`` is the file's id, size and time when they were last proven: unchanged,
-    the proof stands without another read; changed, the file is read again.
-    """
-
+    """Undo rechecks both files after every wait, including the last one."""
     holds, _checked = _holds_checked(target, checked, expected_current)
     if not holds:
         raise MetadataMutationError(
@@ -2477,35 +2555,52 @@ def _replace_restored_path_with_retry(
         )
     for delay in (0.05, 0.10, 0.20, 0.40, None):
         try:
-            os.replace(staged, target)
+            exact_files.replace(
+                staged,
+                target,
+                current=expected_current,
+                incoming=expected_staged,
+            )
             return
+        except exact_files.Changed as exc:
+            raise MetadataMutationError(
+                f'"{target.name}" or its copy changed while Undo was waiting for access. '
+                + str(exc)
+            ) from exc
         except PermissionError:
             if delay is None:
                 raise
         time.sleep(delay)
-        try:
-            current_is_unchanged = _same_content(_identity(target), expected_current)
-            staged_is_unchanged = _same_content(_identity(staged), expected_staged)
-        except (OSError, MetadataMutationError):
-            raise MetadataMutationError(
-                "The file or its staged original could not be read again after a sharing violation."
-            ) from None
-        if not current_is_unchanged or not staged_is_unchanged:
-            raise MetadataMutationError(
-                "The file or its staged original changed while Undo was waiting for access."
-            ) from None
 
 
-# 0.8.65 (ASF3, M1): a file's volume, file id, size and modification time.
-type _StatKey = tuple[int, int, int, int]
+class _StatKey(NamedTuple):
+    """What tells one version of a file from another without reading it (0.8.65, ASF3 M1).
+
+    ``marks``: size, modification time, and creation time (Windows) or change time. Without a
+    lasting file id the last one shows an exchanged file, if it was ``old`` at this look: the
+    clock of a drive moves in steps, and two files can be made within one step.
+    """
+
+    volume: int
+    file_id: int
+    marks: tuple[int, int, int]
+    old: bool
+
+    def agrees(self, later: _StatKey | None) -> bool:
+        if later is None or later.marks != self.marks:
+            return False
+        same_id = self.file_id and (self.volume, self.file_id) == (later.volume, later.file_id)
+        return bool(same_id) or self.old
 
 
 def _optional_stat_key(path: Path) -> _StatKey | None:
+    step = exact_files.clock_step()
     try:
         metadata = os.stat(path)
     except OSError:
         return None
-    return (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns)
+    marks = exact_files.marks(metadata)
+    return _StatKey(metadata.st_dev, metadata.st_ino, marks, marks[2] < step)
 
 
 def _holds_checked(
@@ -2518,7 +2613,7 @@ def _holds_checked(
     otherwise the file is read whole and compared by size and SHA-256 (0.8.65, ASF3 M1).
     """
 
-    if checked is not None and _optional_stat_key(path) == checked:
+    if checked is not None and checked.agrees(_optional_stat_key(path)):
         return True, checked
     try:
         key = _optional_stat_key(path)
@@ -2532,8 +2627,8 @@ def _holds_checked(
     trusted = (
         key
         if key is not None
-        and (key[2], key[3]) == (current.size_bytes, current.modified_time_ns)
-        and _optional_stat_key(path) == key
+        and key.marks[:2] == (current.size_bytes, current.modified_time_ns)
+        and key.agrees(_optional_stat_key(path))
         else None
     )
     return True, trusted
@@ -2547,13 +2642,11 @@ def _capture_identity[T: PathIdentity](path: Path, identity_type: type[T]) -> T:
     canonical = path.absolute()
     _assert_no_reparse_components(canonical)
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(canonical, flags)
+    descriptor = exact_files.Opened(os.open(canonical, flags))
     digest = hashlib.sha256()
     try:
-        before = os.fstat(descriptor)
-        if not stat_module.S_ISREG(before.st_mode) or not os.path.samestat(
-            canonical.lstat(), before
-        ):
+        before = descriptor.info
+        if not exact_files.readable_version(canonical, before):
             raise MetadataMutationError(
                 "Transaction identity could not bind a regular file handle."
             )
@@ -2561,12 +2654,9 @@ def _capture_identity[T: PathIdentity](path: Path, identity_type: type[T]) -> T:
             for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                 digest.update(chunk)
         after = os.fstat(descriptor)
-        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
-            after.st_dev,
-            after.st_ino,
-            after.st_size,
-            after.st_mtime_ns,
-        ) or not os.path.samestat(canonical.lstat(), after):
+        if exact_files.version(before) != exact_files.version(after) or not exact_files.bound(
+            canonical, descriptor, data=(before.st_size, digest.hexdigest())
+        ):
             raise MetadataMutationError("Transaction file changed while its identity was captured.")
     finally:
         os.close(descriptor)
@@ -2626,24 +2716,41 @@ def _absent(exc: OSError) -> bool:
 
 def _copy_from_stable_handle(
     source: Path, destination: Path, *, created: Callable[[os.stat_result], None] | None = None
-) -> None:
+) -> exact_files.Content | None:
+    """Copy one open file to a free name.
+
+    Returns the copied size and SHA-256 when the drive gives new files no lasting id. Then the
+    bytes have to prove the copy later. Elsewhere it returns None and hashes nothing.
+    """
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(source, flags)
+    descriptor = exact_files.Opened(os.open(source, flags))
+    unfinished: os.stat_result | None = None
     try:
-        before = os.fstat(descriptor)
-        if not stat_module.S_ISREG(before.st_mode) or not os.path.samestat(source.lstat(), before):
+        before = descriptor.info
+        if not exact_files.bound(source, descriptor):
             raise MetadataMutationError("Copy source could not be bound to a regular file handle.")
         with (
             os.fdopen(descriptor, "rb", closefd=False) as input_stream,
             destination.open("xb") as output_stream,
         ):
+            unfinished = opened = os.fstat(output_stream.fileno())
             if created is not None:
-                created(os.fstat(output_stream.fileno()))
-            shutil.copyfileobj(input_stream, output_stream, length=1024 * 1024)
+                created(opened)
+            passed = None
+            if exact_files.same_id(opened, os.fstat(output_stream.fileno())):
+                shutil.copyfileobj(input_stream, output_stream, length=1024 * 1024)
+            else:
+                passed = hashlib.sha256()
+                for chunk in iter(lambda: input_stream.read(1024 * 1024), b""):
+                    passed.update(chunk)
+                    output_stream.write(chunk)
             output_stream.flush()
             os.fsync(output_stream.fileno())
             copied = os.fstat(output_stream.fileno())
-        if not os.path.samestat(copied, destination.lstat()):
+            unfinished = None
+        if not exact_files.looks_same(copied, destination.lstat()) and (
+            exact_files.descriptor_content(descriptor) != exact_files.named_content(destination)
+        ):
             raise MetadataMutationError("The copy changed before its timestamp was set.")
         # 0.8.65: a scanner that opens the new copy at once makes these two steps (each
         # reopens it) fail for a moment; both retry briefly, as promotion does (0.7.38).
@@ -2652,24 +2759,28 @@ def _copy_from_stable_handle(
         )
         _retry_access_denied(lambda: _fsync_file(destination))
         after = os.fstat(descriptor)
-        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
-            after.st_dev,
-            after.st_ino,
-            after.st_size,
-            after.st_mtime_ns,
-        ) or not os.path.samestat(source.lstat(), after):
+        if exact_files.version(before) != exact_files.version(after) or not exact_files.bound(
+            source, descriptor
+        ):
             raise MetadataMutationError("Copy source changed while the verified handle was read.")
+        return None if passed is None else (copied.st_size, passed.hexdigest())
+    except Exception:
+        # Half a copy is of no use to anyone. A complete one stays, whatever happened to its
+        # source. So does another file at this name.
+        if unfinished is not None:
+            with contextlib.suppress(OSError):
+                discard_created_file(destination, unfinished)
+        raise
     finally:
         os.close(descriptor)
 
 
-def _open_stable_source_handle(source: Path) -> int:
+def _open_stable_source_handle(source: Path) -> exact_files.Opened:
     _assert_no_reparse_components(source)
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(source, flags)
-        opened = os.fstat(descriptor)
-        if not stat_module.S_ISREG(opened.st_mode) or not os.path.samestat(source.lstat(), opened):
+        descriptor = exact_files.Opened(os.open(source, flags))
+        if not exact_files.bound(source, descriptor):
             raise MetadataMutationError("Metadata source is not bound to a stable handle.")
         return descriptor
     except Exception:
@@ -2678,15 +2789,15 @@ def _open_stable_source_handle(source: Path) -> int:
         raise
 
 
-def _identity_from_open_handle(source: Path, descriptor: int) -> SourceIdentity:
+def _identity_from_open_handle(source: Path, descriptor: exact_files.Opened) -> SourceIdentity:
     return _path_identity_from_open_handle(source, descriptor, SourceIdentity)
 
 
 def _path_identity_from_open_handle[T: PathIdentity](
-    source: Path, descriptor: int, identity_type: type[T]
+    source: Path, descriptor: exact_files.Opened, identity_type: type[T]
 ) -> T:
     before = os.fstat(descriptor)
-    if not stat_module.S_ISREG(before.st_mode) or not os.path.samestat(source.lstat(), before):
+    if not exact_files.bound(source, descriptor):
         raise MetadataMutationError("Metadata source handle is no longer bound to its path.")
     os.lseek(descriptor, 0, os.SEEK_SET)
     digest = hashlib.sha256()
@@ -2694,17 +2805,9 @@ def _path_identity_from_open_handle[T: PathIdentity](
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
     after = os.fstat(descriptor)
-    if (
-        before.st_dev,
-        before.st_ino,
-        before.st_size,
-        before.st_mtime_ns,
-    ) != (
-        after.st_dev,
-        after.st_ino,
-        after.st_size,
-        after.st_mtime_ns,
-    ) or not os.path.samestat(source.lstat(), after):
+    if exact_files.version(before) != exact_files.version(after) or not exact_files.bound(
+        source, descriptor, data=(before.st_size, digest.hexdigest())
+    ):
         raise MetadataMutationError("Metadata source changed while its handle was verified.")
     return identity_type(
         path=source,
@@ -2714,7 +2817,7 @@ def _path_identity_from_open_handle[T: PathIdentity](
     )
 
 
-def _copy_from_open_handle(source: Path, descriptor: int, destination: Path) -> None:
+def _copy_from_open_handle(source: Path, descriptor: exact_files.Opened, destination: Path) -> None:
     before = os.fstat(descriptor)
     os.lseek(descriptor, 0, os.SEEK_SET)
     with (
@@ -2728,24 +2831,16 @@ def _copy_from_open_handle(source: Path, descriptor: int, destination: Path) -> 
     _retry_access_denied(lambda: os.utime(destination, ns=(before.st_atime_ns, before.st_mtime_ns)))
     _retry_access_denied(lambda: _fsync_file(destination))
     after = os.fstat(descriptor)
-    if (
-        before.st_dev,
-        before.st_ino,
-        before.st_size,
-        before.st_mtime_ns,
-    ) != (
-        after.st_dev,
-        after.st_ino,
-        after.st_size,
-        after.st_mtime_ns,
-    ) or not os.path.samestat(source.lstat(), after):
+    if exact_files.version(before) != exact_files.version(after) or not exact_files.bound(
+        source, descriptor
+    ):
         raise MetadataMutationError("Metadata source changed while its backup was staged.")
 
 
 def _create_or_reuse_verified_backup(
     *,
     source: Path,
-    source_descriptor: int,
+    source_descriptor: exact_files.Opened,
     backup: Path,
     expected_source: SourceIdentity,
 ) -> None:
@@ -2820,7 +2915,7 @@ def _occupied_copy(path: Path) -> MetadataMutationError:
     )
 
 
-def _matches_copy(path: Path, expected: SourceIdentity) -> bool:
+def _matches_copy(path: Path, expected: PathIdentity) -> bool:
     # A hidden rollback file has no audio extension.
     return path.is_file() and _same_content(_capture_identity(path, PathIdentity), expected)
 
@@ -2835,12 +2930,12 @@ def _select_undo_safety(receipt: MetadataMutationReceipt, operation_id: str, suf
 
 
 def _discard_own_copy(
-    path: Path, created: os.stat_result, expected: SourceIdentity | None = None
+    path: Path, created: os.stat_result, expected: PathIdentity | None = None
 ) -> bool:
     """Remove the copy we made, never a successor at its name. True when ours is gone.
 
-    A scanner or a share can hold a new file for a moment. A refused removal is tried three more
-    times, as in 0.7.27.
+    A scanner may hold the stage longer than the first replace retries.
+    Allow the same brief waits as for a just-published file.
     """
     from beatneat.application.file_recovery import _descriptor_matches
     from beatneat.application.filesystem_safety import remove_verified_file_by_handle
@@ -2850,14 +2945,16 @@ def _discard_own_copy(
     def still_ours(fd: int) -> bool:
         nonlocal replaced
         replaced = not (
-            os.path.samestat(os.fstat(fd), created)
-            and (expected is None or _descriptor_matches(fd, expected))
+            exact_files.same_id(os.fstat(fd), created)
+            if expected is None
+            else _descriptor_matches(fd, expected)
         )
         return not replaced
 
-    for delay in (0.05, 0.10, 0.20, None):
+    for delay in (*_POST_PROMOTION_ACCESS_RETRY_DELAYS, None):
         try:
-            if not created.st_ino or not os.path.samestat(path.lstat(), created):
+            # With the expected bytes known, they decide below. One read is enough.
+            if not exact_files.same_id(path.lstat(), created) and expected is None:
                 return False
             if os.name == "nt":
                 if remove_verified_file_by_handle(path, still_ours):
@@ -2895,9 +2992,30 @@ def _left_copy_advice(path: Path, created: os.stat_result | None, expected: Sour
     return "Check that file before you delete it."
 
 
-def _publish_copy(temporary: Path, destination: Path, created: os.stat_result) -> None:
-    if not os.path.samestat(temporary.lstat(), created):
-        raise MetadataMutationError("The staged copy changed before publication.")
+def _publish_copy(
+    temporary: Path,
+    destination: Path,
+    created: os.stat_result,
+    source: Path,
+    data: exact_files.Content | None = None,
+) -> bool:
+    """Give the finished copy its name. True: the bytes at that name are proven as well."""
+    if not exact_files.same_id(temporary.lstat(), created):
+        expected = data or exact_files.named_content(source)
+        try:
+            # Nothing but the bytes can prove the copy here. The verified move reads them once,
+            # through the same open file that gets the name.
+            exact_files.move(temporary, destination, expected)
+        except exact_files.NoSafeMove:
+            # Apply works on such a drive, so its Undo has to. Only a free name is written.
+            _copy_from_stable_handle(temporary, destination)
+            if exact_files.named_content(destination) != expected:
+                raise MetadataMutationError("The published copy was replaced.") from None
+            with contextlib.suppress(OSError):
+                exact_files.retire(temporary, expected)
+        except exact_files.Changed as exc:
+            raise MetadataMutationError("The staged copy changed before publication.") from exc
+        return True
     if os.name == "nt":
         # Windows rename refuses an occupied name, including on shares without hard links.
         os.rename(temporary, destination)
@@ -2907,6 +3025,7 @@ def _publish_copy(temporary: Path, destination: Path, created: os.stat_result) -
         from beatneat.application.database_maintenance import publish_new_file
 
         publish_new_file(temporary, destination)
+    return False
 
 
 def _durable_copy(source: Path, destination: Path) -> os.stat_result:
@@ -2923,23 +3042,26 @@ def _durable_copy(source: Path, destination: Path) -> os.stat_result:
         )
     )
     created: os.stat_result | None = None
+    data: exact_files.Content | None = None
 
     def remember(opened: os.stat_result) -> None:
         nonlocal created
         created = opened
 
     try:
-        _copy_from_stable_handle(source, temporary, created=remember)
+        data = _copy_from_stable_handle(source, temporary, created=remember)
         if created is None:
             raise MetadataMutationError("The staged copy has no file identity.")
         # 0.8.65: the rename into place and the flush that reopens the copy retry a brief
         # sharing violation. Example (production, 2026-12-06): a file's put-back stopped
         # here half a second in, with no retry, and its batch closed needing recovery.
         publish = created
-        _retry_access_denied(lambda: _publish_copy(temporary, destination, publish))
+        proven = _retry_access_denied(
+            lambda: _publish_copy(temporary, destination, publish, source, data)
+        )
         _retry_access_denied(lambda: _fsync_file(destination))
         found = destination.lstat()
-        if not os.path.samestat(publish, found):
+        if not proven and not exact_files.same_id(publish, found):
             # Some shares give a renamed file another file ID (docs/data-safety.md, 0.7.39).
             # The bytes decide whether this is still our copy. Callers get its new identity.
             original, published = (
@@ -2952,7 +3074,11 @@ def _durable_copy(source: Path, destination: Path) -> os.stat_result:
         return found
     finally:
         if created is not None:
-            _discard_own_copy(temporary, created)
+            _discard_own_copy(
+                temporary,
+                created,
+                None if data is None else PathIdentity(temporary, data[0], 0, data[1]),
+            )
 
 
 def _copy_or_leftover(

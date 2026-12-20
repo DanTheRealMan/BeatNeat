@@ -65,9 +65,9 @@ class FileWritePolicySettingsGroup(ScalarSettingsEditors):
                 ("Database history only (no file Undo after commit)", "database_history"),
             ),
             tooltip=(
-                "Full file backup retains an exact recovery copy. Database history only still "
-                "uses a temporary verified staging backup for crash safety, then removes it after "
-                "the transaction and inventory projection commit; file Undo is unavailable."
+                "Full file backup keeps the original for Undo. Database history only normally "
+                "releases the verified backup after the write and library update. Some changes, "
+                "such as removing a field, always keep it."
             ),
         ),
         # 0.8.61: what Review's Apply does with an approved file whose audit found damage.
@@ -146,10 +146,10 @@ class FileWritePolicySettingsGroup(ScalarSettingsEditors):
             "switch",
             text="Apply approved changes immediately (no confirmation window)",
             tooltip=(
-                "When enabled, clicking Apply approved changes is the authorization to write "
-                "the exact reviewed tags, selected artwork, filename, and destination immediately. "
-                "Source revalidation, verified backup, collision refusal, the Activity journal, "
-                "and Undo remain enforced."
+                "A routine Apply or Rename can write or move files without asking again. "
+                "Removing a date, genre, track or disc always asks and keeps a backup. BeatNeat "
+                "still checks the source, verifies a backup, refuses collisions and records the "
+                "change in Activity. File Undo depends on Backup strategy."
             ),
         ),
         # 0.8.61: how long one step of the checks before an Apply may go without progress.

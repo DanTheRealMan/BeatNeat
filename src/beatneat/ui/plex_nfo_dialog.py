@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.domain.plex_music_nfo import MAX_NFO_BYTES, PLEX_NFO_SUPPORT_NOTE
-from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
+from beatneat.ui import review_messages as msg
+from beatneat.ui.action_availability import report_blocker, set_action_blocker
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.tool_server_service import ToolWriteRoute
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
@@ -36,14 +37,14 @@ _WRITE = "plex.nfo.execute"
 _CHECK = "plex.nfo.check"
 _UNDO = "plex.nfo.undo"
 _FIELD_LABELS = {
-    "name": "Artist name",
-    "sortname": "Artist sort name",
-    "musicBrainzArtistID": "MusicBrainz artist ID",
-    "title": "Album title",
-    "musicbrainzalbumid": "MusicBrainz release ID",
-    "musicbrainzreleasegroupid": "MusicBrainz release-group ID",
-    "albumArtistCredits/artist": "Album artist",
-    "albumArtistCredits/musicBrainzArtistID": "MusicBrainz album artist ID",
+    "name": msg.TOOL_NFO_FIELD_NAME,
+    "sortname": msg.TOOL_NFO_FIELD_SORT,
+    "musicBrainzArtistID": msg.TOOL_NFO_FIELD_ID,
+    "title": msg.TOOL_NFO_FIELD_TITLE,
+    "musicbrainzalbumid": msg.TOOL_NFO_FIELD_RELEASE,
+    "musicbrainzreleasegroupid": msg.TOOL_NFO_FIELD_GROUP,
+    "albumArtistCredits/artist": msg.TOOL_NFO_FIELD_ARTIST,
+    "albumArtistCredits/musicBrainzArtistID": msg.TOOL_NFO_FIELD_CREDIT,
 }
 
 
@@ -68,7 +69,7 @@ class PlexNfoDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("plexMusicNfoDialog")
-        self.setWindowTitle("Plex music sidecars")
+        self.setWindowTitle(msg.TOOL_NFO_TITLE())
         self.resize(704, 490)
         self._factory = service_factory
         self._path = path
@@ -84,18 +85,18 @@ class PlexNfoDialog(QDialog):
         self._runner.busy_changed.connect(self._buttons)
 
         layout = QVBoxLayout(self)
-        path_label = "Written sidecar" if self._receipt_only else "Selected track"
+        path_label = msg.TOOL_NFO_WRITTEN() if self._receipt_only else msg.TOOL_NFO_TRACK()
         layout.addWidget(_label(str(path), path_label, self))
-        self.compatibility = _label(PLEX_NFO_SUPPORT_NOTE, "Plex NFO support", self)
+        self.compatibility = _label(msg.TOOL_NFO_SUPPORT_NOTE(), msg.TOOL_NFO_SUPPORT(), self)
         layout.addWidget(self.compatibility)
         form = QFormLayout()
         self.kind = QComboBox(self)
-        self.kind.setAccessibleName("Sidecar type")
+        self.kind.setAccessibleName(msg.TOOL_SERVER_SIDECAR_TYPE())
         self.kind.setMinimumHeight(24)
-        self.kind.addItem("Album", "album")
-        self.kind.addItem("Artist", "artist")
-        form.addRow("&Sidecar type", self.kind)
-        self.replace_checkbox = QCheckBox("Preview replacing an existing sidecar", self)
+        self.kind.addItem(msg.TOOL_SERVER_ALBUM(), "album")
+        self.kind.addItem(msg.TOOL_SERVER_ARTIST(), "artist")
+        form.addRow(msg.TOOL_NFO_KIND(), self.kind)
+        self.replace_checkbox = QCheckBox(msg.TOOL_NFO_REPLACE(), self)
         self.replace_checkbox.setMinimumHeight(24)
         form.addRow(self.replace_checkbox)
         if self._receipt_only:
@@ -105,19 +106,19 @@ class PlexNfoDialog(QDialog):
                 kind_label.hide()
         layout.addLayout(form)
 
-        self.target = _label("", "Sidecar and existing file identity", self)
+        self.target = _label("", msg.TOOL_NFO_IDENTITY(), self)
         self.target.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
             | Qt.TextInteractionFlag.TextSelectableByKeyboard
         )
         layout.addWidget(self.target)
         self.details = QPlainTextEdit(self)
-        self.details.setAccessibleName("Sidecar fields or Plex check")
+        self.details.setAccessibleName(msg.TOOL_NFO_DETAILS())
         self.details.setReadOnly(True)
         layout.addWidget(self.details, 1)
         self.more_button = QToolButton(self)
-        self.more_button.setText("&More")
-        self.more_button.setAccessibleName("More: exact sidecar XML")
+        self.more_button.setText(msg.TOOL_NFO_MORE())
+        self.more_button.setAccessibleName(msg.TOOL_NFO_MORE_SPOKEN())
         self.more_button.setCheckable(True)
         self.more_button.setMinimumHeight(24)
         self.more_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -125,22 +126,18 @@ class PlexNfoDialog(QDialog):
         self.more_button.toggled.connect(self._show_exact_xml)
         self.more_button.hide()
         layout.addWidget(self.more_button, 0, Qt.AlignmentFlag.AlignLeft)
-        prompt = (
-            "Refresh the item in Plex, then check what Plex shows."
-            if self._receipt_only
-            else "Choose a sidecar type and preview it."
-        )
-        self.status = _label(prompt, "Sidecar status", self)
+        prompt = msg.TOOL_NFO_RECEIPT() if self._receipt_only else msg.TOOL_NFO_PROMPT()
+        self.status = _label(prompt, msg.TOOL_NFO_STATUS(), self)
         layout.addWidget(self.status)
 
         actions = QHBoxLayout()
-        self.preview_button = QPushButton("&Preview", self)
-        self.write_button = QPushButton("&Write sidecar", self)
+        self.preview_button = QPushButton(msg.TOOL_NFO_PREVIEW(), self)
+        self.write_button = QPushButton(msg.TOOL_NFO_WRITE_BUTTON(), self)
         self.write_button.setProperty("kind", "write")
-        self.check_button = QPushButton("Check what &Plex shows", self)
-        self.undo_button = QPushButton("&Undo", self)
+        self.check_button = QPushButton(msg.TOOL_NFO_CHECK(), self)
+        self.undo_button = QPushButton(msg.TOOL_NFO_UNDO(), self)
         self.undo_button.setProperty("kind", "write")
-        self.close_button = QPushButton("&Close", self)
+        self.close_button = QPushButton(msg.TOOL_NFO_CLOSE(), self)
         for button in (
             self.preview_button,
             self.write_button,
@@ -170,8 +167,8 @@ class PlexNfoDialog(QDialog):
         self._clear_review()
         self.details.clear()
         self.target.clear()
-        self.status.setText("Preview the selected sidecar to review where it will be written.")
-        self.write_button.setText("&Write sidecar")
+        self.status.setText(msg.TOOL_NFO_CLEAR())
+        self.write_button.setText(msg.TOOL_NFO_WRITE_BUTTON())
         self._buttons()
 
     @Slot()
@@ -186,7 +183,7 @@ class PlexNfoDialog(QDialog):
                 "kind": self.kind.currentData(),
                 "replace_existing": self.replace_checkbox.isChecked(),
             },
-            "Reading the scanned folder and preparing its XML…",
+            msg.TOOL_NFO_READING(),
         )
 
     @Slot()
@@ -197,17 +194,15 @@ class PlexNfoDialog(QDialog):
         if not confirm_write(self, reviewed[1]):
             return
         if self._reviewed is not reviewed:
-            self.status.setText("The sidecar choice changed. Preview it again before writing.")
+            self.status.setText(msg.TOOL_NFO_CHANGED())
             return
-        self._start(_WRITE, {"confirmation_id": reviewed[0]}, "Writing the reviewed sidecar…")
+        self._start(_WRITE, {"confirmation_id": reviewed[0]}, msg.TOOL_NFO_WRITING())
 
     @Slot()
     def _check(self) -> None:
         if report_blocker(self._command_blocker(_CHECK), self.status.setText):
             return
-        self._start(
-            _CHECK, {"operation_id": self._operation_id}, "Reading the current Plex metadata…"
-        )
+        self._start(_CHECK, {"operation_id": self._operation_id}, msg.TOOL_NFO_CHECKING())
 
     @Slot()
     def _undo(self) -> None:
@@ -218,14 +213,10 @@ class PlexNfoDialog(QDialog):
         if route is None or not confirm_write(self, sidecar_undo_spec(self._written_path)):
             return
         if self._operation_id != operation:
-            self.status.setText(
-                "The saved sidecar changed. Check its entry again before undoing it."
-            )
+            self.status.setText(msg.TOOL_NFO_SAVED_CHANGED())
             return
         if route.allows_apply(self.status.setText):
-            self._start(
-                _UNDO, {"operation_id": operation}, "Saving the sidecar to recovery…", route=route
-            )
+            self._start(_UNDO, {"operation_id": operation}, msg.TOOL_NFO_RECOVERING(), route=route)
 
     def _start(
         self,
@@ -263,24 +254,23 @@ class PlexNfoDialog(QDialog):
     def _busy_reason(self) -> str:
         if not self._runner.busy:
             return ""
-        job = {
-            _PREVIEW: "the sidecar preview",
-            _WRITE: "writing the sidecar",
-            _CHECK: "checking the sidecar in Plex",
-            _UNDO: "putting the sidecar in recovery",
-        }.get(self._runner.phase, "the sidecar job")
-        return waits_for(job)
+        return {
+            _PREVIEW: msg.TOOL_NFO_BUSY_PREVIEW,
+            _WRITE: msg.TOOL_NFO_BUSY_WRITE,
+            _CHECK: msg.TOOL_NFO_BUSY_CHECK,
+            _UNDO: msg.TOOL_NFO_BUSY_UNDO,
+        }.get(self._runner.phase, msg.TOOL_NFO_BUSY)()
 
     def _command_blocker(self, operation: str) -> str:
         if reason := self._busy_reason():
             return reason
         has_receipt = self._operation_id is not None
         if operation == _PREVIEW and (has_receipt or self._receipt_only):
-            return "Open a new sidecar preview from a track in Library."
+            return msg.TOOL_NFO_PICK_TRACK()
         if operation == _WRITE and (self._reviewed is None or has_receipt):
-            return "Preview a new sidecar before writing it."
+            return msg.TOOL_NFO_PREVIEW_FIRST()
         if operation in {_CHECK, _UNDO} and not has_receipt:
-            return "Write a sidecar or open a saved sidecar from Activity."
+            return msg.TOOL_NFO_RECEIPT_FIRST()
         return ""
 
     @Slot()
@@ -296,7 +286,7 @@ class PlexNfoDialog(QDialog):
     @Slot(str, object)
     def _finished(self, operation: str, result: object) -> None:
         if not isinstance(result, dict):
-            self._failed(operation, "The sidecar operation returned an unexpected response.")
+            self._failed(operation, msg.TOOL_NFO_UNEXPECTED())
             return
         if operation == _PREVIEW and result.get("status") == "ready":
             self._show_preview(result)
@@ -304,9 +294,7 @@ class PlexNfoDialog(QDialog):
             self._clear_review()
             self._operation_id = str(result["operation_id"])
             self._written_path = str(result["path"])
-            self.status.setText(
-                "Sidecar verified. Refresh the item in Plex, then check what Plex shows."
-            )
+            self.status.setText(msg.TOOL_NFO_VERIFIED())
             self.changed.emit()
         elif operation == _CHECK:
             self._show_check(result)
@@ -314,25 +302,28 @@ class PlexNfoDialog(QDialog):
             self._operation_id = None
             self._written_path = ""
             self.details.clear()
-            self.status.setText("Sidecar Undo complete. The written file is in recovery.")
+            self.status.setText(msg.TOOL_NFO_UNDONE())
             self.changed.emit()
         else:
-            self._failed(operation, "The sidecar operation returned an unexpected response.")
+            self._failed(operation, msg.TOOL_NFO_UNEXPECTED())
         self._buttons()
 
     def _show_preview(self, result: dict[str, Any]) -> None:
         try:
             spec = sidecar_preview_spec(result)
         except (ParseError, ValueError):
-            self._failed(_PREVIEW, "The sidecar preview could not be read. Preview it again.")
+            self._failed(_PREVIEW, msg.TOOL_NFO_REREAD())
             return
-        self.compatibility.setText(str(result["plex_support"]))
+        support = str(result["plex_support"])
+        self.compatibility.setText(
+            msg.TOOL_NFO_SUPPORT_NOTE() if support == PLEX_NFO_SUPPORT_NOTE else support
+        )
         path = str(result["path"])
         previous = result.get("existing")
-        details = [f"{path} · {result['scope_track_count']:,} scanned tracks"]
+        details = [f"{path} · {msg.TOOL_NFO_SCANNED(count=result['scope_track_count'])}"]
         if isinstance(previous, dict):
             identity = previous["identity"]
-            details.append(f"Existing sidecar · {identity['size_bytes']:,} bytes")
+            details.append(msg.TOOL_NFO_EXISTING(size=identity["size_bytes"]))
             details.append(f"SHA-256 {identity['sha256_hex']}")
         self.target.setText("\n".join(details))
         replaces = result["action"] == "replace"
@@ -341,9 +332,7 @@ class PlexNfoDialog(QDialog):
         self.more_button.show()
         self.write_button.setText(f"&{spec.title}")
         self.status.setText(
-            "Review the fields. Replacing the existing file keeps its verified bytes for Undo."
-            if replaces
-            else "Review the fields and destination. Writing this sidecar can be undone."
+            msg.TOOL_NFO_REVIEW_REPLACE() if replaces else msg.TOOL_NFO_REVIEW_CREATE()
         )
 
     def _clear_review(self) -> None:
@@ -356,7 +345,7 @@ class PlexNfoDialog(QDialog):
         if self._reviewed is None:
             return
         spec = self._reviewed[1]
-        self.details.setAccessibleName("Exact sidecar XML" if shown else "Sidecar fields")
+        self.details.setAccessibleName(msg.TOOL_NFO_XML() if shown else msg.TOOL_SERVER_FIELDS())
         self.details.setPlainText(
             spec.extra_details
             if shown
@@ -367,14 +356,21 @@ class PlexNfoDialog(QDialog):
     def _show_check(self, result: dict[str, Any]) -> None:
         lines = []
         for row in result.get("fields", ()):
-            field = _FIELD_LABELS.get(row["field"], row["field"])
+            label = _FIELD_LABELS.get(row["field"])
+            field = label() if label is not None else row["field"]
+            state = {
+                "matched": msg.TOOL_NFO_MATCHED,
+                "different": msg.TOOL_NFO_DIFFERENT,
+                "unavailable": msg.TOOL_NFO_UNAVAILABLE,
+            }.get(row["status"])
+            status = state() if state is not None else row["status"].capitalize()
             actual = row["observed"]
             if isinstance(actual, list):
                 actual = ", ".join(actual)
             lines.append(
-                f"{field} — {row['status'].capitalize()}\n"
-                f"Written: {row['written']}\n"
-                f"Plex: {actual if actual is not None else 'Unavailable'}"
+                f"{field} — {status}\n"
+                f"{msg.TOOL_NFO_WRITTEN_VALUE(value=str(row['written']))}\n"
+                f"Plex: {actual if actual is not None else msg.TOOL_NFO_UNAVAILABLE()}"
             )
         self.details.setPlainText("\n\n".join(lines))
         self.status.setText(
@@ -403,21 +399,19 @@ def _label(text: str, name: str, parent: QWidget) -> QLabel:
 
 
 def sidecar_undo_spec(
-    scope: str, rows: tuple[ChangeRow, ...] = (), *, title: str = "Undo sidecar write"
+    scope: str, rows: tuple[ChangeRow, ...] = (), *, title: str | None = None
 ) -> WriteConfirmationSpec:
     return WriteConfirmationSpec(
-        title=title,
-        summary=(
-            "Move the written sidecar to recovery. If it replaced a sidecar, put the original back."
-        ),
+        title=msg.ACTIVITY_SIDECAR_TITLE() if title is None else title,
+        summary=msg.ACTIVITY_SIDECAR_SUMMARY(),
         rows=rows,
         steps=(
-            "Verify that the sidecar still matches the recorded write.",
-            "Keep the written bytes and restore the verified original when there was one.",
-            "Record the Undo in the journal.",
+            msg.ACTIVITY_SIDECAR_VERIFY(),
+            msg.ACTIVITY_SIDECAR_RESTORE(),
+            msg.ACTIVITY_SIDECAR_RECORD(),
         ),
-        confirm_label="Undo sidecar write",
-        reversibility="The verified copies stay in the recovery folder.",
+        confirm_label=msg.ACTIVITY_SIDECAR_TITLE(),
+        reversibility=msg.ACTIVITY_SIDECAR_COPIES(),
         scope=scope,
     )
 
@@ -425,31 +419,27 @@ def sidecar_undo_spec(
 def sidecar_preview_spec(result: dict[str, Any]) -> WriteConfirmationSpec:
     xml = str(result["xml"])
     replaces = result["action"] == "replace"
-    summary = (
-        "Replace this sidecar after saving its existing bytes to verified recovery."
-        if replaces
-        else "Create this sidecar and verify the written file."
-    )
+    summary = msg.TOOL_NFO_REPLACE_SUMMARY() if replaces else msg.TOOL_NFO_WRITE_SUMMARY()
     if isinstance(previous := result.get("existing"), dict):
         identity = previous["identity"]
         summary += (
-            f"\nExisting sidecar · {identity['size_bytes']:,} bytes\n"
+            f"\n{msg.TOOL_NFO_EXISTING(size=identity['size_bytes'])}\n"
             f"SHA-256 {identity['sha256_hex']}"
         )
     return WriteConfirmationSpec(
-        title="Replace sidecar" if replaces else "Write sidecar",
+        title=msg.TOOL_NFO_REPLACE_TITLE() if replaces else msg.TOOL_NFO_WRITE_TITLE(),
         summary=summary,
         scope=str(result["path"]),
         rows=sidecar_fields(xml),
         steps=(
-            "Check that the scanned folder and destination still match the preview.",
-            "Save any existing sidecar to verified recovery before replacing it.",
-            "Write the exact XML and verify the resulting sidecar.",
+            msg.TOOL_NFO_CHECK_TARGET(),
+            msg.TOOL_NFO_BACKUP(),
+            msg.TOOL_NFO_VERIFY(),
         ),
-        unchanged=("Audio files",),
-        reversibility="Use Undo here or in Activity to recover the sidecar.",
+        unchanged=(msg.TOOL_NFO_AUDIO(),),
+        reversibility=msg.TOOL_NFO_UNDO_NOTE(),
         extra_details=xml,
-        extra_details_name="Exact sidecar XML",
+        extra_details_name=msg.TOOL_NFO_XML(),
     )
 
 
@@ -470,7 +460,7 @@ def sidecar_fields(xml: str) -> tuple[ChangeRow, ...]:
         for key, node in nodes:
             if key not in _FIELD_LABELS or len(node) or node.text is None:
                 raise ValueError("Invalid sidecar field.")
-            rows.append(ChangeRow("", _FIELD_LABELS[key], None, node.text))
+            rows.append(ChangeRow("", _FIELD_LABELS[key](), None, node.text))
     if not rows:
         raise ValueError("The sidecar has no fields.")
     return tuple(rows)

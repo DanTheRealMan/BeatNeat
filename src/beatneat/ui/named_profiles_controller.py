@@ -32,6 +32,7 @@ from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.ui import thread_lifetime
 from beatneat.ui.background_workers import MaintenanceWorker
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
+from beatneat.ui.naming_errors import profile_naming_error
 from beatneat.ui.settings_marks import NAMED_PROFILE_CHANGE, PendingChange
 from beatneat.ui.window_controller import WindowController
 
@@ -387,7 +388,7 @@ class NamedProfilesController(WindowController):
             dialog.set_busy(False)
         if reply is not None and reply.refusal:
             if dialog is not None and dialog.isVisible():
-                dialog.status.setText(reply.refusal)
+                dialog.status.setText(profile_naming_error(reply.refusal))
         elif callback is not None:
             callback(reply.value if reply is not None else None)
         if self._refresh_dialog:

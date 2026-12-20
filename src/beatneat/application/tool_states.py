@@ -15,7 +15,7 @@ final-frame repair receipts and the FLAC conversions. Nothing here writes.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Final
 
@@ -60,6 +60,18 @@ AUDITED_TOOLS: Final = frozenset(
 
 
 @dataclass(frozen=True, slots=True)
+class BadgeFacts:
+    """Numbers and times for rendering a built-in badge, never part of saved results."""
+
+    kind: str
+    moment: datetime | None = None
+    now: datetime | None = None
+    count: int = 0
+    total: int = 0
+    stale: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class ToolState:
     """One tool's badge: a state vocabulary key, its words and a longer tooltip."""
 
@@ -73,6 +85,9 @@ class ToolState:
     # Track metadata, separate from the small-cover audit, which counts albums.
     missing_covers: int | None = None
     unknown_covers: int = 0
+    badge: BadgeFacts | None = field(
+        default=None, compare=False, repr=False, metadata={"serialize": False}
+    )
 
 
 def ago(moment: datetime, now: datetime) -> str:
@@ -97,8 +112,18 @@ def audit_state(record: ToolAuditRecord | None, now: datetime) -> ToolState:
         return ToolState("not_started", "Never run", "No audit from Tools yet.")
     when = ago(record.at, now)
     if record.found:
-        return ToolState("ready", f"{record.found:,} to fix", f"{record.summary} · audited {when}")
-    return ToolState("applied", f"OK · {when}", f"{record.summary} · audited {when}")
+        return ToolState(
+            "ready",
+            f"{record.found:,} to fix",
+            f"{record.summary} · audited {when}",
+            badge=BadgeFacts("audit", record.at, now, record.found),
+        )
+    return ToolState(
+        "applied",
+        f"OK · {when}",
+        f"{record.summary} · audited {when}",
+        badge=BadgeFacts("audit", record.at, now),
+    )
 
 
 _MEASUREMENT_RUNS: Final = {
@@ -127,6 +152,7 @@ def _conversion_state(
             label,
             f"{label}. See Operation runs for the files converted or left out.",
             run_finished_at=completed,
+            badge=BadgeFacts("conversion", completed, now),
         )
     if preset is None:
         return ToolState("not_started", "Never run", "No completed conversion run yet.")
@@ -139,7 +165,12 @@ def _conversion_state(
         "UNDO_FAILED": ("failed", "Undo failed"),
     }.get(preset.state, ("not_started", "Last update"))
     label = f"{words} · {ago(when, now)}"
-    return ToolState(state, label, f"FLAC preset · {label}. See Activity for details.")
+    return ToolState(
+        state,
+        label,
+        f"FLAC preset · {label}. See Activity for details.",
+        badge=BadgeFacts("preset", when, now),
+    )
 
 
 def read_tool_states(
@@ -181,18 +212,30 @@ def read_tool_states(
     states["plex_folder_sync"] = sync
     artist_repairs = PlexArtistRepairEventStore(session_factory).list_recent(limit=1)
     states["plex_artists"] = (
-        ToolState("applied", f"Last repair · {ago(_aware(artist_repairs[0].updated_at), current)}")
+        ToolState(
+            "applied",
+            f"Last repair · {ago(_aware(artist_repairs[0].updated_at), current)}",
+            badge=BadgeFacts("activity", _aware(artist_repairs[0].updated_at), current),
+        )
         if artist_repairs
         else ToolState("not_started", "No repairs yet", "No Plex artist item was repaired yet.")
     )
     merges = PlexAlbumMergeEventStore(session_factory).list_recent(limit=1)
     states["album_duplicates"] = (
-        ToolState("applied", f"Last merge · {ago(_aware(merges[0].updated_at), current)}")
+        ToolState(
+            "applied",
+            f"Last merge · {ago(_aware(merges[0].updated_at), current)}",
+            badge=BadgeFacts("activity", _aware(merges[0].updated_at), current),
+        )
         if merges
         else ToolState("not_started", "No merges yet", "No duplicate album was merged yet.")
     )
     states["folder_art"] = (
-        ToolState("applied", f"Last change · {ago(folder_art, current)}")
+        ToolState(
+            "applied",
+            f"Last change · {ago(folder_art, current)}",
+            badge=BadgeFacts("activity", folder_art, current),
+        )
         if folder_art is not None
         else ToolState("not_started", "No changes yet", "No folder image was moved yet.")
     )
@@ -201,7 +244,11 @@ def read_tool_states(
     # 0.8.63: the files an older version of the integrity audit checked.
     states["integrity_recheck"] = recheck
     states["final_frames"] = (
-        ToolState("applied", f"Last repair · {ago(repairs, current)}")
+        ToolState(
+            "applied",
+            f"Last repair · {ago(repairs, current)}",
+            badge=BadgeFacts("activity", repairs, current),
+        )
         if repairs is not None
         else ToolState("not_started", "No repairs yet", "No final frame was repaired yet.")
     )
@@ -215,7 +262,9 @@ def read_tool_states(
     for key, finished_at in latest_runs.items():
         if finished_at is not None:
             label = f"Last run · {ago(finished_at, current)}"
-            state = states.get(key, ToolState("applied", label))
+            state = states.get(
+                key, ToolState("applied", label, badge=BadgeFacts("activity", finished_at, current))
+            )
             states[key] = replace(state, run_finished_at=finished_at)
     for key, audit in audits.items():
         existing = states.get(key)
@@ -295,6 +344,7 @@ def _recheck_state(outdated: int) -> ToolState:
         "ready",
         f"{outdated:,} to check again",
         f"{outdated:,} {noun} checked by an older version of the integrity audit.",
+        badge=BadgeFacts("outdated", count=outdated),
     )
 
 
@@ -309,8 +359,14 @@ def _integrity_state(
             "blocked",
             f"{damaged:,} damaged",
             f"{damaged:,} of {checked:,} checked tracks need attention{when}.",
+            badge=BadgeFacts("integrity", checked_at, now, damaged, checked),
         )
-    return ToolState("applied", f"OK{when}", f"{checked:,} tracks checked, none damaged.")
+    return ToolState(
+        "applied",
+        f"OK{when}",
+        f"{checked:,} tracks checked, none damaged.",
+        badge=BadgeFacts("integrity", checked_at, now, total=checked),
+    )
 
 
 def _cover_facts_state(coverage: CoverFactsCoverage, now: datetime) -> ToolState:
@@ -331,9 +387,17 @@ def _cover_facts_state(coverage: CoverFactsCoverage, now: datetime) -> ToolState
             f", {coverage.tracks_stale:,} changed since "
             f"{'its' if coverage.tracks_stale == 1 else 'their'} cover facts were read"
         )
+    facts = BadgeFacts(
+        "covers",
+        coverage.last_read_at,
+        now,
+        missing,
+        coverage.tracks_in_scope,
+        coverage.tracks_stale,
+    )
     if missing > 0:
-        return ToolState("ready", f"{missing:,} to read", f"{read}{when}.")
-    return ToolState("applied", f"OK{when}", f"{read}.")
+        return ToolState("ready", f"{missing:,} to read", f"{read}{when}.", badge=facts)
+    return ToolState("applied", f"OK{when}", f"{read}.", badge=facts)
 
 
 def _plex_sync_state(session_factory: sessionmaker[Session], now: datetime) -> ToolState:
@@ -341,12 +405,13 @@ def _plex_sync_state(session_factory: sessionmaker[Session], now: datetime) -> T
         if event.operation_kind != "plex_sync" or "sync" not in event.message.casefold():
             continue
         when = ago(_aware(event.occurred_at), now)
+        badge = BadgeFacts("sync", _aware(event.occurred_at), now)
         if event.event_type == "COMPLETED":
-            return ToolState("applied", f"In sync · {when}", event.message[:200])
+            return ToolState("applied", f"In sync · {when}", event.message[:200], badge=badge)
         if event.event_type == "FAILED":
-            return ToolState("failed", f"Failed · {when}", event.message[:200])
+            return ToolState("failed", f"Failed · {when}", event.message[:200], badge=badge)
         if event.event_type in {"CANCELLED", "BLOCKED"}:
-            return ToolState("not_started", f"Stopped · {when}", event.message[:200])
+            return ToolState("not_started", f"Stopped · {when}", event.message[:200], badge=badge)
     return ToolState("not_started", "Never run", "No Plex sync was recorded yet.")
 
 

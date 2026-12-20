@@ -294,6 +294,26 @@ def test_direct_settlement_refuses_a_closed_group_even_if_the_sequence_matches(
         groups.session_factory.kw["bind"].dispose()
 
 
+def test_open_undo_retries_when_it_could_not_read_the_file_list(tmp_path, monkeypatch):
+    from beatneat.application import bulk_file_recovery
+
+    groups, files, head, paths = _interruption(tmp_path, 1, terminal=False)
+    try:
+        before = [path.read_bytes() for path in paths]
+
+        def unavailable(*_args):
+            raise OSError("Temporary read failure")
+
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(bulk_file_recovery, "bulk_paths", unavailable)
+            assert _recover(groups, files).recovery_required == 1
+        assert groups.load_transaction(head.operation_id)[-1] == head
+        assert [path.read_bytes() for path in paths] == before
+        assert _recover(groups, files).recovered_committed == 1
+    finally:
+        groups.session_factory.kw["bind"].dispose()
+
+
 def test_open_undo_with_wrong_parent_never_resumes(tmp_path, monkeypatch):
     groups, files, head, _ = _interruption(tmp_path, 1, swapped=True, terminal=False)
     try:

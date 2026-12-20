@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from itertools import pairwise
 
 from PySide6.QtCore import Property, QEvent, QObject, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent, QPainter, QPaintEvent, QResizeEvent
+from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent, QPaintEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -51,6 +51,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.action_icons import NO_ACTION_ICON
 from beatneat.ui.deferred_layout import (
     DeferredSteps,
@@ -65,8 +67,11 @@ from beatneat.ui.home_dashboard import (
     freshness,
     ordered_needs,
 )
+from beatneat.ui.home_glyphs import HomeGlyph
 from beatneat.ui.home_health_icons import HealthIcon, IconTile
 from beatneat.ui.layout_items import is_spacer, layout_widgets
+from beatneat.ui.widget_paint import widget_painter
+from beatneat.ui.window_text import local_stamp
 
 # Each group's icon in its line.
 GROUP_ICONS: dict[str, str] = {
@@ -101,12 +106,49 @@ def _group_of(fact: StatusRow) -> str:
     return fact.group if fact.group in STATUS_GROUPS else STATUS_GROUPS[-1]
 
 
+# The shell matches notices and existing rows by their English keys. Translate only
+# the captions in this card, leaving provider names and notice titles intact.
+_CHECK_NAMES = {
+    item.text: item
+    for item in (
+        msg.HOME_WRITING,
+        msg.HOME_SERVER,
+        msg.HOME_PROFILE,
+        msg.HOME_UPDATES,
+        msg.HOME_OTHER_SERVERS,
+        msg.HOME_DATABASE,
+        msg.HOME_DB_BACKUP,
+        msg.HOME_RECOVERY,
+        msg.HOME_DISK_SPACE,
+        msg.HOME_FINGERPRINTS,
+        msg.HOME_ACOUSTID,
+        msg.HOME_ASSISTANT,
+        msg.HOME_LIBRARY_SCAN,
+        msg.HOME_LIBRARY_COVERAGE,
+    )
+}
+_GROUP_NAMES = {
+    item.text: item
+    for item in (
+        msg.HOME_LIBRARY_STORAGE,
+        msg.HOME_IDENTIFICATION,
+        msg.HOME_MEDIA,
+        msg.HOME_COMPUTER,
+    )
+}
+
+
+def _check_name(fact: StatusRow) -> str:
+    item = _CHECK_NAMES.get(fact.label)
+    return item() if item is not None and not fact.banner else fact.label
+
+
 def _key(fact: StatusRow) -> tuple[str, str]:
     return fact.label, fact.destination
 
 
 def _needs_you(count: int) -> str:
-    return f"{count:,} need{'s' if count == 1 else ''} you"
+    return msg.HOME_NEEDS(n=count)
 
 
 def _shown_ages(facts: tuple[StatusRow, ...], now: datetime) -> tuple[tuple[str, bool], ...]:
@@ -138,7 +180,7 @@ class ConfigurationPanel(QFrame):
     def __init__(self) -> None:
         super().__init__()
         self.setObjectName("homeConfiguration")
-        self.setAccessibleName("Configuration and health")
+        self.setAccessibleName(msg.HOME_CONFIGURATION())
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 14, 16, 12)
@@ -146,7 +188,7 @@ class ConfigurationPanel(QFrame):
         self._layout = layout
         header = QHBoxLayout()
         header.setSpacing(8)
-        heading = QLabel("Configuration and health")
+        heading = QLabel(msg.HOME_CONFIGURATION())
         heading.setObjectName("homePanelHeading")
         # 0.8.61: in a narrow card (433 px in a 1600 px window's three columns) the heading
         # wraps under its badge and buttons instead of being cut.
@@ -160,14 +202,14 @@ class ConfigurationPanel(QFrame):
         self._show_all.setProperty("actionIcon", NO_ACTION_ICON)
         self._show_all.clicked.connect(self._toggle_all)
         header.addWidget(self._show_all)
-        self._settings_button = QPushButton("Settings")
+        self._settings_button = QPushButton(msg.HOME_SETTINGS())
         self._settings_button.setObjectName("homeConfigurationSettingsButton")
         self._settings_button.setProperty("kind", "quiet")
-        self._settings_button.setAccessibleName("Open Settings from Configuration and health")
+        self._settings_button.setAccessibleName(msg.HOME_CONFIG_SETTINGS())
         self._settings_button.clicked.connect(lambda: self.activated.emit("profile"))
         header.addWidget(self._settings_button)
         layout.addLayout(header)
-        self._empty = QLabel("Reading configuration…")
+        self._empty = QLabel(msg.HOME_READING_CONFIG())
         layout.addWidget(self._empty)
         # Built with the first facts (never at start-up).
         self._strip: _NeedsStrip | None = None
@@ -324,7 +366,9 @@ class ConfigurationPanel(QFrame):
             (self._narrow and bool(checks))
             or (self._compact and bool(needs or main) and len(needs) + len(main) < len(facts))
         )
-        self._show_all.setText("Show fewer" if self._expanded else f"Show all {len(facts):,}")
+        self._show_all.setText(
+            msg.HOME_FEWER() if self._expanded else msg.HOME_SHOW_ALL(count=len(facts))
+        )
         if not facts:
             self._empty.show()
             for part in (self._strip, self._all_working, *self._groups.values()):
@@ -469,8 +513,9 @@ class _NeedsStrip(QFrame):
         self._title.setText(_needs_you(len(needs)))
         failing = any(need.failing for need in needs)
         self._caption.set_full_text(
-            ("failures first, then the most overdue" if failing else "most overdue first")
-            + " · click a row or its button"
+            (msg.HOME_FAILURES_FIRST() if failing else msg.HOME_OLD_FIRST())
+            + " · "
+            + msg.HOME_CLICK_ROW()
         )
         self._caption.setVisible(len(needs) > 1 and not narrow)
         self.setAccessibleName(_needs_you(len(needs)))
@@ -565,7 +610,7 @@ class NeedRow(QFrame):
             "cross" if need.failing else need.icon or "alert",
             "failing" if need.failing else "need",
         )
-        self._title.setText(need.need or need.label)
+        self._title.setText(need.need or _check_name(need))
         why = need.why or need.detail
         self._why.setText(why)
         self._why.setVisible(bool(why))
@@ -577,8 +622,10 @@ class NeedRow(QFrame):
         self._when.setToolTip(" · ".join(text for text in (need.due, need.due_note) if text))
         opens = bool(need.destination)
         self._fix.setVisible(opens)
-        self._fix.setText(need.action or "Open…")
-        self._fix.setAccessibleName(f"{(need.action or 'Open…').rstrip('…')}: {self._title.text()}")
+        self._fix.setText(need.action or msg.HOME_OPEN())
+        self._fix.setAccessibleName(
+            f"{(need.action or msg.HOME_OPEN()).rstrip('…')}: {self._title.text()}"
+        )
         self._fix.setToolTip(self._title.text())
         self.setCursor(Qt.CursorShape.PointingHandCursor if opens else Qt.CursorShape.ArrowCursor)
         # A need without a button can still be reached and read from the keyboard.
@@ -606,7 +653,10 @@ class NeedRow(QFrame):
             grid.addWidget(self._tile, 0, 0, 2, 1, top)
             grid.addWidget(self._words, 0, 1, 1, 3)
             grid.addWidget(self._when, 1, 1, Qt.AlignmentFlag.AlignVCenter)
-            grid.addWidget(self._fix, 1, 3, Qt.AlignmentFlag.AlignRight)
+            if viewing_draft():
+                grid.addWidget(self._fix, 2, 1, 1, 3, Qt.AlignmentFlag.AlignRight)
+            else:
+                grid.addWidget(self._fix, 1, 3, Qt.AlignmentFlag.AlignRight)
             grid.setColumnStretch(2, 1)
         else:
             self._when_layout.setDirection(QBoxLayout.Direction.TopToBottom)
@@ -660,7 +710,7 @@ class _AllWorking(QFrame):
         layout.addWidget(icon)
         words = QVBoxLayout()
         words.setSpacing(0)
-        title = QLabel("Everything is working", self)
+        title = QLabel(msg.HOME_WORKING(), self)
         title.setObjectName("homeConfigurationAllWorkingTitle")
         words.addWidget(title)
         self._caption = QLabel(self)
@@ -671,12 +721,12 @@ class _AllWorking(QFrame):
 
     def show_summary(self, facts: tuple[StatusRow, ...], now: datetime) -> None:
         checked = [fact.checked_at for fact in facts if fact.checked_at is not None]
-        parts = ["Nothing needs you", f"{len(facts):,} check{'s' if len(facts) != 1 else ''}"]
+        parts = [msg.HOME_NO_NEEDS(), msg.HOME_CHECKS(n=len(facts))]
         if checked:
-            parts.append(f"last checked {freshness(max(checked), now=now).lower()}")
+            parts.append(msg.HOME_LAST_CHECKED(age=freshness(max(checked), now=now).lower()))
         text = " · ".join(parts)
         self._caption.setText(text)
-        self.setAccessibleName(f"Everything is working. {text}")
+        self.setAccessibleName(f"{msg.HOME_WORKING()}. {text}")
 
 
 class _Group(QWidget):
@@ -700,9 +750,11 @@ class _Group(QWidget):
         line.setContentsMargins(4, 8, 4, 3)
         line.setSpacing(8)
         line.addWidget(HealthIcon(GROUP_ICONS.get(name, "laptop"), 14, self._header))
-        title = QLabel(name.upper(), self._header)
+        self._caption = _GROUP_NAMES[name]()
+        title = QLabel(self._caption.upper(), self._header)
+        title.setWordWrap(viewing_draft())
         title.setObjectName("homeConfigurationGroupTitle")
-        title.setAccessibleName(name)
+        title.setAccessibleName(self._caption)
         line.addWidget(title)
         line.addStretch(1)
         self._working = GlyphLabel("✓", "", self._header, gap=4)
@@ -720,8 +772,18 @@ class _Group(QWidget):
                 line.addWidget(dot)
             line.addWidget(part)
         # Narrow cards: the fold's sign at the end of the line.
-        self._chevron = QLabel("▸", self._header)
-        self._chevron.setObjectName("homeConfigurationGroupChevron")
+        self._chevron: QLabel
+        if viewing_draft():
+            self._chevron = HomeGlyph(
+                "chevron_right",
+                name="homeConfigurationGroupChevron",
+                side=16,
+                share=0.9,
+                parent=self._header,
+            )
+        else:
+            self._chevron = QLabel("▸", self._header)
+            self._chevron.setObjectName("homeConfigurationGroupChevron")
         self._chevron.hide()
         line.addWidget(self._chevron)
         layout.addWidget(self._header)
@@ -760,7 +822,10 @@ class _Group(QWidget):
         if self._quiet.wordWrap() != foldable:
             self._quiet.setWordWrap(foldable)
         self._chevron.setVisible(foldable)
-        self._chevron.setText("▸" if folded else "▾")
+        if isinstance(self._chevron, HomeGlyph):
+            self._chevron.set_shape("chevron_right" if folded else "chevron_down")
+        else:
+            self._chevron.setText("▸" if folded else "▾")
         _set_property(self._header, "foldable", foldable)
         self._header.setFocusPolicy(
             Qt.FocusPolicy.StrongFocus if foldable else Qt.FocusPolicy.NoFocus
@@ -769,18 +834,18 @@ class _Group(QWidget):
         if self._header.cursor().shape() != cursor:
             self._header.setCursor(cursor)
         count = len(self._rows)
-        checks = f"{count:,} check{'s' if count != 1 else ''}"
+        checks = msg.HOME_CHECKS(n=count)
         hint = ""
         if folded:
-            hint = f"; {checks} folded, press Enter to show them"
+            hint = "; " + msg.HOME_FOLDED(checks=checks)
         elif foldable:
-            hint = f"; {checks} shown, press Enter to fold them"
+            hint = "; " + msg.HOME_EXPANDED(checks=checks)
         self._header.setAccessibleName(f"{self._summary}{hint}")
         tip = ""
         if folded:
-            tip = f"Show the {checks} of {self._name}"
+            tip = msg.HOME_SHOW_GROUP(checks=checks, group=self._caption)
         elif foldable:
-            tip = f"Fold the checks of {self._name}"
+            tip = msg.HOME_FOLD_GROUP(group=self._caption)
         self._header.setToolTip(tip)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
@@ -815,16 +880,16 @@ class _Group(QWidget):
         needs = sum(fact.tone == "attention" for fact in members)
         quiet = [fact for fact in members if fact.tone == "neutral"]
         off = sum(fact.off for fact in quiet)
-        self._working.setText(f"{working:,} working")
+        self._working.setText(msg.HOME_WORKING_COUNT(count=working))
         self._working.setVisible(bool(working))
         if not quiet:
             quiet_text = ""
         elif off == len(quiet):
-            quiet_text = f"{off:,} off"
+            quiet_text = msg.HOME_OFF_COUNT(n=off)
         elif not off:
-            quiet_text = f"{len(quiet):,} for information"
+            quiet_text = msg.HOME_INFO_COUNT(n=len(quiet))
         else:
-            quiet_text = f"{len(quiet):,} off or for information"
+            quiet_text = msg.HOME_QUIET_COUNT(count=len(quiet))
         self._quiet.setText(quiet_text)
         self._quiet.setVisible(bool(quiet_text))
         self._waiting.setText(f"{_needs_you(needs)} ↑" if needs else "")
@@ -836,13 +901,17 @@ class _Group(QWidget):
         summary = ", ".join(
             text
             for text, visible in zip(
-                (f"{working:,} working", quiet_text, _needs_you(needs) + " above"),
+                (
+                    msg.HOME_WORKING_COUNT(count=working),
+                    quiet_text,
+                    msg.HOME_ABOVE(status=_needs_you(needs)),
+                ),
                 shown,
                 strict=True,
             )
             if visible
         )
-        self._summary = f"{self._name}: {summary}" if summary else self._name
+        self._summary = f"{self._caption}: {summary}" if summary else self._caption
         self._header.setAccessibleName(self._summary)
         wanted = {_key(fact) for fact in listed}
         for key in self._rows.keys() - wanted:
@@ -926,7 +995,7 @@ class _ConfigurationRow(QPushButton):
         self._line = line
         self._icon = HealthIcon(fact.icon or "alert", 16, self)
         line.addWidget(self._icon)
-        self._label = QLabel(fact.label, self)
+        self._label = QLabel(_check_name(fact), self)
         self._label.setObjectName("homeConfigurationLabel")
         self._label.setTextFormat(Qt.TextFormat.PlainText)
         line.addWidget(self._label)
@@ -1032,7 +1101,7 @@ class _ConfigurationRow(QPushButton):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus if opens else Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor if opens else Qt.CursorShape.ArrowCursor)
         self._icon.set_key(fact.icon or "alert")
-        self._label.setText(fact.label)
+        self._label.setText(_check_name(fact))
         self._detail.set_full_text(fact.detail)
         self._detail.setVisible(bool(fact.detail))
         self._show_tag(fact.tag)
@@ -1043,7 +1112,7 @@ class _ConfigurationRow(QPushButton):
         age = freshness(fact.checked_at, now=now) if fact.checked_at is not None else ""
         if tone == "ok" and age:
             self._state.hide()
-            self._age.setText(f"checked {age.lower()}")
+            self._age.setText(msg.HOME_CHECKED(age=age.lower()))
         else:
             self._state.setText(fact.state)
             self._state.show()
@@ -1051,14 +1120,20 @@ class _ConfigurationRow(QPushButton):
             self._age.setText(f"· {age}" if age else "")
         self._age.setVisible(bool(age))
         self._age.setToolTip(
-            fact.checked_at.astimezone().strftime("%c") if fact.checked_at is not None else ""
+            (
+                local_stamp(fact.checked_at, seconds=True)
+                if viewing_draft()
+                else fact.checked_at.astimezone().strftime("%c")
+            )
+            if fact.checked_at is not None
+            else ""
         )
         self._status.setToolTip(fact.state)
-        words = f"{fact.label}. {fact.state}. {fact.detail}"
+        words = f"{_check_name(fact)}. {fact.state}. {fact.detail}"
         if fact.tag:
             words += f" {fact.tag}."
         if age:
-            words += f" Checked {age.lower()}."
+            words += f" {msg.HOME_CHECKED(age=age.lower()).capitalize()}."
         self.setAccessibleName(words)
         self.setToolTip(fact.detail)
 
@@ -1078,7 +1153,7 @@ class _ConfigurationRow(QPushButton):
             self._meter.setRange(0, 1000)
             self._meter.setTextVisible(False)
             self._meter.setFixedSize(64, 6)
-            self._meter.setAccessibleName(f"{self._fact.label} share of its limit")
+            self._meter.setAccessibleName(msg.HOME_METER_LIMIT(name=_check_name(self._fact)))
             position = self._details_layout.count() - 1  # before the stretch
             self._details_layout.insertWidget(
                 position, self._meter, 0, Qt.AlignmentFlag.AlignVCenter
@@ -1126,7 +1201,6 @@ class _ConfigurationRow(QPushButton):
     def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
         if self._guide_color.alpha():
-            painter = QPainter(self)
-            painter.setPen(self._guide_color)
-            painter.drawLine(11, 0, 11, self.height())
-            painter.end()
+            with widget_painter(self) as painter:
+                painter.setPen(self._guide_color)
+                painter.drawLine(11, 0, 11, self.height())

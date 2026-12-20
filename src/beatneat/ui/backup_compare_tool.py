@@ -22,11 +22,14 @@ from pathlib import PureWindowsPath
 from typing import Any, Final
 
 from beatneat.application.backup_comparison import CLASS_LABELS, KIND_LABELS
+from beatneat.application.restored_file import shown_notices
+from beatneat.ui import review_messages as words
 from beatneat.ui.service_task import Progress
 from beatneat.ui.tool_run import (
     ApplyOutcome,
     AuditOutcome,
     PreviewOutcome,
+    RowText,
     ToolFilter,
     ToolOption,
     ToolRow,
@@ -36,12 +39,41 @@ from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 # The rows one audit lists at most (pages of the kept report).
 MAX_ROWS: Final = 20_000
 _PAGE: Final = 1_000
-RECOVERY_LABELS: Final[dict[str, str]] = {
-    "present": "In managed recovery",
-    "changed": "Recovery copy changed",
-    "missing": "Recovery copy missing",
-    "recycle_bin": "In the Recycle Bin",
-    "none": "No recovery copy",
+
+
+_CLASSES: Final = {
+    "unexpected": words.TOOL_META_CLASS_SURPRISE,
+    "removed_by_app": words.TOOL_META_CLASS_REMOVED,
+    "poorer_duplicate": words.TOOL_META_CLASS_DUPLICATE,
+    "before_first_scan": words.TOOL_META_CLASS_BEFORE,
+}
+_KINDS: Final = {
+    "missing": words.TOOL_META_MISSING,
+    "changed": words.TOOL_META_KIND_CHANGED,
+    "zero_length": words.TOOL_META_KIND_EMPTY,
+}
+_RECOVERY: Final = {
+    "present": words.TOOL_META_RECOVERY_PRESENT,
+    "changed": words.TOOL_META_RECOVERY_CHANGED,
+    "missing": words.TOOL_META_RECOVERY_MISSING,
+    "recycle_bin": words.TOOL_META_RECOVERY_BIN,
+    "none": words.TOOL_META_RECOVERY_NONE,
+}
+RECOVERY_LABELS: Final[dict[str, str]] = {key: value.text for key, value in _RECOVERY.items()}
+_NOTES: Final = {
+    message.text: message
+    for message in (
+        words.TOOL_META_NOTE_POORER,
+        words.TOOL_META_NOTE_LOST,
+        words.TOOL_META_NOTE_NONE,
+        words.TOOL_META_NOTE_REMOVED,
+        words.TOOL_META_NOTE_BEFORE,
+        words.TOOL_META_NOTE_UNRECORDED,
+        words.TOOL_META_NOTE_EMPTY,
+        words.TOOL_META_NOTE_UNSCANNED,
+        words.TOOL_META_NOTE_CHANGED,
+        words.TOOL_META_NOTE_LATER,
+    )
 }
 
 
@@ -61,20 +93,45 @@ def _class_match(row: ToolRow, value: str) -> bool:
     return not value or _mapping(row.payload).get("class") == value
 
 
+def _recovery(item: Mapping[str, Any]) -> str:
+    return str(item.get("recovery") or "none") if item.get("removal") else "none"
+
+
+def _row_text(row: ToolRow) -> RowText:
+    """Only the built-in labels and complete stock findings are translated."""
+    item = _mapping(row.payload)
+    klass = _CLASSES.get(str(item.get("class") or ""))
+    kind = _KINDS.get(str(item.get("kind") or ""))
+    recovery = _RECOVERY.get(_recovery(item))
+    cells = (
+        row.cells[0],
+        klass() if klass else row.cells[1],
+        kind() if kind else row.cells[2],
+        recovery() if recovery else row.cells[3],
+    )
+    note = _NOTES.get(row.why)
+    tip = str(item.get("library_path") or "")
+    if item.get("mirror_path"):
+        tip += "\n" + words.TOOL_META_BACKUP_PATH(path=str(item["mirror_path"]))
+    if item.get("current_path"):
+        tip += "\n" + words.TOOL_META_KEPT_PATH(path=str(item["current_path"]))
+    return cells, note() if note else row.why, tip
+
+
 class BackupCompareTool:
     """The comparison's part of the five steps (see the module)."""
 
     key = "backup_compare"
     name = "Compare with backup copies"
-    description = (
-        "Looks for every audio file of your backup copies (the mirror folders in Settings) in the "
-        "Library and says what happened to each one that is missing, changed or empty: removed "
-        "by the app, a poorer duplicate, gone before the first scan, or unexpected. Nothing is "
-        "written; a file managed recovery still holds can be restored after a preview."
-    )
+    description = words.TOOL_META_BACKUP_INTRO.text
     help_topic = "tool-backup-compare"
-    columns = ("File", "Class", "What happened", "Recovery copy")
-    why_column = "Why"
+    columns = (
+        words.TOOL_ADAPTER_FILE.text,
+        words.TOOL_SERVER_CLASS.text,
+        words.TOOL_META_HAPPENED.text,
+        words.TOOL_META_RECOVERY.text,
+    )
+    why_column = words.TOOL_ADAPTER_WHY.text
     noun = "file"
     cancellable = True
     resumable = True
@@ -83,11 +140,11 @@ class BackupCompareTool:
     filters = (
         ToolFilter(
             "class",
-            "Class",
+            words.TOOL_SERVER_CLASS.text,
             kind="choice",
-            tooltip="Show the files of one class",
+            tooltip=words.TOOL_META_CLASS_TIP.text,
             choices=(
-                ("Every class", ""),
+                (words.TOOL_META_CLASS_ALL.text, ""),
                 *(
                     (CLASS_LABELS[key], key)
                     for key in (
@@ -105,9 +162,8 @@ class BackupCompareTool:
     options = (
         ToolOption(
             "manifest_check",
-            "Run a Library manifest check first",
-            "Write an incremental Library manifest and compare it with the previous check "
-            "before comparing with the backup copies (reads the new and changed files).",
+            words.TOOL_META_MANIFEST.text,
+            words.TOOL_META_MANIFEST_TIP.text,
         ),
     )
 
@@ -170,6 +226,12 @@ class BackupCompareTool:
             read=int(result.get("next_offset") or listed) if stopped else listed,
             total=listed,
             lines=lines,
+            display_summary=lambda: (
+                words.TOOL_META_BACKUP_HEAD(n=len(rows), restorable=restorable)
+                if rows
+                else words.TOOL_META_BACKUP_EMPTY(),
+                words.TOOL_META_BACKUP_READ(listed=listed, unchanged=unchanged),
+            ),
         )
 
     def _lines(self, result: Mapping[str, Any]) -> tuple[str, ...]:
@@ -206,7 +268,7 @@ class BackupCompareTool:
         path = str(item.get("library_path") or "")
         klass = str(item.get("class") or "")
         kind = str(item.get("kind") or "")
-        recovery = str(item.get("recovery") or "none") if item.get("removal") else "none"
+        recovery = _recovery(item)
         restore = item.get("restore_operation_id")
         tooltip = path
         if item.get("mirror_path"):
@@ -225,6 +287,7 @@ class BackupCompareTool:
             needs_choice=bool(restore) and klass != "unexpected",
             selectable=bool(restore),
             tooltip=tooltip,
+            display_text=_row_text,
             payload=dict(item),
         )
 
@@ -237,58 +300,55 @@ class BackupCompareTool:
             dict.fromkeys(str(_mapping(row.payload)["restore_operation_id"]) for row in chosen)
         )
         if not ids:
-            return PreviewOutcome(None, 0, "Nothing to restore: tick files with a recovery copy.")
+            return PreviewOutcome(None, 0, words.TOOL_META_RESTORE_TICK())
         preview = _mapping(service.preview_recovery_restore(operation_ids=ids))
         restorable = _entries(preview.get("restorable"))
         refused = _entries(preview.get("refused"))
         if not restorable or not preview.get("confirmation_id"):
-            reason = refused[0].get("message") if refused else "nothing can be restored now"
-            return PreviewOutcome(None, 0, f"Nothing to restore · {reason}")
+            reason = str(refused[0].get("message")) if refused else words.TOOL_META_RESTORE_NONE()
+            return PreviewOutcome(None, 0, words.TOOL_META_RESTORE_REASON(reason=reason))
         count = len(restorable)
         companions = int(preview.get("album_companion_count") or 0)
         rows_out = tuple(
             ChangeRow(
                 PureWindowsPath(str(item.get("path") or "")).name,
-                "File",
-                "Missing",
-                "Restored" + (" (same album)" if item.get("companion") else ""),
+                words.TOOL_ADAPTER_FILE(),
+                words.TOOL_META_MISSING(),
+                words.TOOL_META_COMPANION()
+                if item.get("companion")
+                else words.TOOL_META_RESTORED(),
                 str(item.get("path") or ""),
             )
             for item in restorable
         )
         spec = WriteConfirmationSpec(
-            title=f"Restore {_plural(count, 'file')}",
+            title=words.TOOL_META_RESTORE_TITLE(n=count),
             summary=(
-                f"Each of {_plural(count, 'file')} comes back from managed recovery to the path "
-                "it was removed from, verified against its removal's record and never over "
-                "another file."
-                + (
-                    f" {_plural(companions, 'file')} of the same albums come back with them "
-                    "(Recovery: restore whole albums)."
-                    if companions
-                    else ""
-                )
+                words.TOOL_META_RESTORE_SUMMARY(n=count)
+                + (" " + words.TOOL_META_RESTORE_MORE(n=companions) if companions else "")
             ),
             rows=rows_out,
             steps=(
-                "Check each recovery copy against its removal's record and that its path is free.",
-                "Move each copy back to its path and verify it.",
-                "Undo the carries its removal made (playlist entries, ratings) where all copies "
-                "are back.",
-                "Scan the restored folders and synchronize them with Plex.",
+                words.TOOL_META_RESTORE_CHECK(),
+                words.TOOL_META_RESTORE_MOVE(),
+                words.TOOL_META_RESTORE_CARRIES(),
+                words.TOOL_META_RESTORE_SCAN(),
             ),
             problems=tuple(
                 f"{PureWindowsPath(str(item.get('path') or '')).name}: {item.get('message')}"
                 for item in refused
             ),
-            unchanged=("other files", "tags", "the backup copies"),
-            confirm_label=f"Restore {_plural(count, 'file')}",
+            unchanged=(
+                words.ACTIVITY_TRIM_OTHERS(),
+                words.TOOL_ADAPTER_TAGS(),
+                words.TOOL_META_UNCHANGED_BACKUPS(),
+            ),
+            confirm_label=words.TOOL_META_RESTORE_TITLE(n=count),
         )
         return PreviewOutcome(
             spec,
             count,
-            f"Preview ready: {_plural(count, 'file')} would be restored. Apply… asks once before "
-            "anything moves.",
+            words.TOOL_META_RESTORE_PREVIEW(n=count),
             context={"confirmation_id": str(preview["confirmation_id"]), "operation_ids": ids},
         )
 
@@ -301,15 +361,20 @@ class BackupCompareTool:
                 progress=progress,
             )
         )
-        lines = [f"Restored {item.get('path')}" for item in _entries(result.get("restored"))]
+        back = _entries(result.get("restored"))
+        lines = [f"Restored {item.get('path')}" for item in back]
+        failed = _entries(result.get("failed"))
         problems = [
-            f"{item.get('path')}: {item.get('message') or item.get('code') or 'not restored'}"
-            for item in _entries(result.get("failed"))
+            f"{item.get('path')}: "
+            f"{item.get('message') or item.get('code') or words.TOOL_META_RESTORE_FAILED()}"
+            for item in failed
         ]
+        # The file is back. A recovery copy had to stay, and the text says where.
+        problems += shown_notices([str(item["notice"]) for item in back if item.get("notice")])
         restored = int(result.get("restored_count") or len(lines))
         return ApplyOutcome(
-            message=f"Restored {_plural(restored, 'file')}"
-            + (f" · {len(problems):,} refused" if problems else ""),
+            message=words.TOOL_META_RESTORE_DONE(n=restored)
+            + (" · " + words.TOOL_META_RESTORE_REFUSED(n=len(failed)) if failed else ""),
             undo_operation_id=None,
             count=restored,
             problems=tuple(problems),

@@ -735,6 +735,40 @@ DETAILS: dict[str, SettingDetails] = {
             "copied there and remains beside the other tracks."
         ),
     ),
+    "move_folder_rest": SettingDetails(
+        decides=(
+            "What happens to the files that came with an album, such as scans, logs, cue sheets "
+            "and playlists, when all its songs get one new folder, and to the empty folder."
+        ),
+        options=(
+            on(
+                "They move along after the songs, folders such as Scans included. The empty old "
+                "folder goes. In a folder that isn't clearly the album's own they stay."
+            ),
+            off("They stay in the old folder, and the folder stays too. Rename names them."),
+        ),
+        default="On. A whole album keeps what came with it.",
+        interactions=(
+            "Used by Rename, Apply, Bulk Apply and Full Auto. The preview of a Rename can choose "
+            "otherwise for that one time. A folder is the album's own when its name is the album's "
+            "title, with the artist in the name or as the folder above. Library and Intake "
+            "folders, folders with everyday names such as Documents or Wedding, and folders with "
+            "other songs never are. "
+            "Files of any other kind, such as letters and videos, always stay. "
+            "Songs that wait for Navidrome move without them. A playlist in the folder gets "
+            "entries that fit the new place. A cue sheet or log is never changed."
+        ),
+        when_to_change="Turn it off if you sort these files yourself.",
+        safety=(
+            "The files move on the same drive and never replace another file. Links, files in use "
+            "and names that are taken stay and are named. Undo makes the folder again and brings "
+            "the files back. More than 1,000 files stay, and the preview says so."
+        ),
+        example=(
+            "Coastlines becomes Coastlines (1969). Its rip.log and the Scans folder are in "
+            "Coastlines (1969) afterwards, and the folder Coastlines is gone."
+        ),
+    ),
     "playlist_files_follow_changes": SettingDetails(
         decides="Whether reviewed moves, renames and removals update local M3U and M3U8 entries.",
         options=(

@@ -12,6 +12,8 @@ from collections.abc import Sequence
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Final
 
+from beatneat.ui import review_messages as msg
+
 if TYPE_CHECKING:
     from beatneat.application.recovery_attention import (
         RecoveryAttention,
@@ -20,14 +22,14 @@ if TYPE_CHECKING:
 
 MAX_NAMED: Final = 3
 _KINDS: Final = {
-    "filename_apply": "a Rename",
-    "filename_undo": "an Undo of a Rename",
-    "file_apply": "a tag change",
-    "file_undo": "an Undo of a tag change",
-    "artwork_apply": "a cover change",
-    "artwork_undo": "an Undo of a cover change",
-    "bulk_file_apply": "a batch of tag changes",
-    "bulk_file_undo": "an Undo of a batch of tag changes",
+    "filename_apply": msg.ACTIVITY_RECOVERY_FILENAME_APPLY,
+    "filename_undo": msg.ACTIVITY_RECOVERY_FILENAME_UNDO,
+    "file_apply": msg.ACTIVITY_RECOVERY_FILE_APPLY,
+    "file_undo": msg.ACTIVITY_RECOVERY_FILE_UNDO,
+    "artwork_apply": msg.ACTIVITY_RECOVERY_ARTWORK_APPLY,
+    "artwork_undo": msg.ACTIVITY_RECOVERY_ARTWORK_UNDO,
+    "bulk_file_apply": msg.ACTIVITY_RECOVERY_BULK_FILE_APPLY,
+    "bulk_file_undo": msg.ACTIVITY_RECOVERY_BULK_FILE_UNDO,
 }
 
 
@@ -41,16 +43,16 @@ def entry_label(item: RecoveryAttention) -> str:
     """One entry in plain words: “066 - Easybeats - Friday On My Mind.mp3” (a tag change and
     rename), or a batch's size."""
 
-    kind = _KINDS.get(item.transaction_kind, "a change")
+    kind = _KINDS.get(item.transaction_kind, msg.ACTIVITY_RECOVERY_CHANGE)()
     if item.category == "batch":
         count = len(item.affected_paths)
-        return f"{kind} of {count:,} file{'' if count == 1 else 's'}"
+        return msg.ACTIVITY_RECOVERY_BATCH(kind=kind, n=count)
     path = item.path
     if item.transaction_kind == "file_apply" and len(item.affected_paths) == 2:
         # A rename: the name the file has had all along (its new name never stood).
-        kind, path = "a tag change and rename", item.affected_paths[-1]
-    name = file_name(path) if path else "A file"
-    return f"“{name}” ({kind})"
+        kind, path = msg.ACTIVITY_RECOVERY_RENAME(), item.affected_paths[-1]
+    name = file_name(path) if path else msg.ACTIVITY_RECOVERY_FILE()
+    return msg.ACTIVITY_RECOVERY_ENTRY(name=name, kind=kind)
 
 
 def named_entries(items: Sequence[RecoveryAttention], limit: int = MAX_NAMED) -> str:
@@ -59,10 +61,10 @@ def named_entries(items: Sequence[RecoveryAttention], limit: int = MAX_NAMED) ->
     labels = [entry_label(item) for item in items[:limit]]
     more = len(items) - len(labels)
     if more > 0:
-        labels.append(f"{more:,} more")
+        labels.append(msg.ACTIVITY_RECOVERY_MORE(n=more))
     if len(labels) <= 1:
         return "".join(labels)
-    return ", ".join(labels[:-1]) + " and " + labels[-1]
+    return msg.ACTIVITY_RECOVERY_JOIN(names=", ".join(labels[:-1]), last=labels[-1])
 
 
 def notice_text(report: RecoveryAttentionReport) -> str:
@@ -70,30 +72,32 @@ def notice_text(report: RecoveryAttentionReport) -> str:
 
     count = report.total
     if count <= 0:
-        return "No interrupted change needs attention."
-    lead = (
-        "1 interrupted change needs a check: "
-        if count == 1
-        else f"{count:,} interrupted changes need a check: "
-    )
+        return msg.ACTIVITY_RECOVERY_NONE()
+    lead = msg.ACTIVITY_RECOVERY_CHECK(n=count, names=named_entries(report.items))
     known = []
     required = report.recovery_required
     if required:
-        which = (
-            ("it" if count == 1 else "they")
+        unknown = (
+            msg.ACTIVITY_RECOVERY_UNKNOWN
             if required == count
-            else ("1 of them" if required == 1 else f"{required:,} of them")
+            else msg.ACTIVITY_RECOVERY_UNKNOWN_SOME
         )
-        known.append(f"BeatNeat couldn't prove whether {which} took effect")
+        known.append(unknown(n=required))
     if report.projection_blocked:
-        known.append(
-            ("1 is" if report.projection_blocked == 1 else f"{report.projection_blocked:,} are")
-            + " written but not yet recorded in the library"
-        )
+        known.append(msg.ACTIVITY_RECOVERY_WRITTEN(n=report.projection_blocked))
+    batch = next(
+        (
+            item.detail.partition("\n")[0] + " "
+            for item in report.items
+            if item.transaction_kind == "bulk_file_undo" and item.detail
+        ),
+        "",
+    )
     return (
-        f"{lead}{named_entries(report.items)}. "
+        f"{lead} "
         + ("; ".join(known) + ". " if known else "")
-        + "Check and resolve shows each file as it is now. No file was changed during this check."
+        + batch
+        + msg.ACTIVITY_RECOVERY_GUIDE()
     )
 
 

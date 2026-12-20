@@ -38,12 +38,9 @@ from beatneat.audio.media import read_media_embedded_front_cover
 from beatneat.config import UserSettings
 from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.repositories import InventoryRepository
-from beatneat.ui.action_availability import (
-    read_only_reason,
-    report_blocker,
-    set_action_blocker,
-    waits_for,
-)
+from beatneat.messages import display_number
+from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import report_blocker, set_action_blocker
 from beatneat.ui.cover_only_dialog import (
     CoverOnlyTrack,
     CoverPrefill,
@@ -54,7 +51,7 @@ from beatneat.ui.cover_only_dialog import (
     scaled_pixmap,
     unreadable_cover_notices,
 )
-from beatneat.ui.cover_only_run import COVER_CANCEL_NOTE, wait_for_cover_run
+from beatneat.ui.cover_only_run import wait_for_cover_run
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.image_decode import decode_image
 from beatneat.ui.lastfm_cover_credit import LastFmCoverCredit, preview_source
@@ -78,9 +75,6 @@ if TYPE_CHECKING:
 
 _SCOPE_LIMIT = 500
 _THUMBNAIL_SIDE = 448
-_SERVER_FILE_REASON = "Choose a JPEG or PNG file for the automation server. " + read_only_reason(
-    "use another cover source"
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,7 +93,7 @@ class AuditedCover:
     scope_note: str = ""
     problem: str = ""
     # 0.8.64: the Result of a track with a problem.
-    problem_result: str = "Cannot read"
+    problem_result: str = words.COVERS_WRITE_CANNOT_READ.text
     has_cover: bool = False
     record_id: int | None = None
 
@@ -119,13 +113,52 @@ class ReviewedCover:
     lastfm_source: str | None = None
 
 
+_AUDIT_TEXT = {
+    label.text: label
+    for label in (
+        words.COVERS_WRITE_CANNOT_READ,
+        words.COVERS_WRITE_SCAN,
+        words.COVERS_WRITE_EXACT,
+        words.COVERS_WRITE_NEED_ALBUM,
+        words.COVERS_WRITE_AMBIGUOUS,
+        words.COVERS_WRITE_UNAVAILABLE,
+        words.COVERS_WRITE_EMPTY,
+        words.COVERS_WRITE_TRACK_ERROR,
+        words.COVERS_WRITE_READ_ERROR,
+        words.COVERS_WRITE_RECHECK,
+        words.COVERS_WRITE_NEVER,
+        words.COVERS_WRITE_FILL,
+    )
+}
+
+
+def _audit_text(source: str) -> str:
+    label = _AUDIT_TEXT.get(source)
+    return label() if label else source
+
+
+@dataclass(frozen=True, slots=True)
+class _CoverRow(ToolRow):
+    """The result column can be translated or edited independently of this finding."""
+
+    up_to_date: bool = False
+
+
+def _same_picture(row: ToolRow) -> bool:
+    return isinstance(row, _CoverRow) and row.up_to_date
+
+
 def _size_words(size: tuple[int, int] | None) -> str:
-    return "No cover" if size is None else f"{size[0]:,} \u00d7 {size[1]:,} px"
+    return (
+        words.LIBRARY_NO_COVER()
+        if size is None
+        else f"{display_number(size[0])} \u00d7 {display_number(size[1])} px"
+    )
 
 
 def _current_words(track: AuditedCover) -> str:
     if track.cover_size is None and track.has_cover:
-        return "Unreadable picture"
+        return words.COVERS_WRITE_UNREADABLE()
     return _size_words(track.cover_size)
 
 
@@ -149,36 +182,35 @@ def cover_review_row(
     same = new is not None and skip_identical and current.cover_digest == new.digest
     selectable = bool(new and not current.problem and lock is None and not same)
     if current.problem:
-        result, why = current.problem_result, current.problem
+        result, why = _audit_text(current.problem_result), _audit_text(current.problem)
     elif lock:
-        result, why = "Kept by field policy", lock
+        result, why = words.COVERS_WRITE_POLICY(), _audit_text(lock)
     elif same:
-        result, why = "Up to date", "The track already has this picture."
+        result, why = words.TOOLS_BADGE_UP_TO_DATE(), words.COVERS_WRITE_IDENTICAL()
     elif new is None:
-        result, why = "Needs your choice", "Choose a cover for this album."
+        result, why = words.COVERS_WRITE_CHOICE(), words.COVERS_WRITE_CHOOSE()
     elif larger:
         result, why = (
-            "Needs your choice",
-            (
-                f"The new cover is {_size_words(new.size)}. "
-                f"The current {_size_words(current.cover_size)} cover is larger."
+            words.COVERS_WRITE_CHOICE(),
+            words.COVERS_WRITE_LARGER(
+                new=_size_words(new.size), current=_size_words(current.cover_size)
             ),
         )
     else:
         result, why = (
-            "Gets the new cover",
+            words.COVERS_WRITE_GETS(),
             (
-                "The chosen picture replaces the current front cover."
+                words.COVERS_WRITE_REPLACES()
                 if current.cover_digest
-                else "The track has no front cover."
+                else words.COVERS_WRITE_MISSING()
             ),
         )
     if selectable and current.trim:
-        result += " · Trimmed first"
-        why += " The incomplete final frame is trimmed first. Undo restores it."
+        result += words.COVERS_WRITE_TRIMMED()
+        why += words.COVERS_WRITE_TRIM()
     if current.scope_note:
-        why += f" {current.scope_note}"
-    return ToolRow(
+        why += f" {_audit_text(current.scope_note)}"
+    return _CoverRow(
         normalize_path(current.path),
         (current.album, current.title, _current_words(current), result),
         why,
@@ -186,6 +218,7 @@ def cover_review_row(
         selectable=selectable,
         tooltip=why,
         payload=current,
+        up_to_date=same and not current.problem and lock is None,
     )
 
 
@@ -210,22 +243,22 @@ def _audited_track(
         return AuditedCover(
             path,
             path.stem,
-            "Track without an album",
+            words.COVERS_WRITE_NO_ALBUM(),
             normalize_path(path),
-            problem="Scan this track in Library first.",
+            problem=words.COVERS_WRITE_SCAN.text,
         )
     track = track_hint or CoverOnlyTrack(
         path, record.title, record.artist, record.album, record.album_artist, record.date
     )
-    album = record.album or "Track without an album"
+    album = record.album or words.COVERS_WRITE_NO_ALBUM()
     owner = record.album_artist or record.artist
     note = ""
     if exact:
-        note = "This selection is limited to one file."
+        note = words.COVERS_WRITE_EXACT.text
     elif not record.album or not owner:
-        note = "An album and album artist are needed to share a cover."
+        note = words.COVERS_WRITE_NEED_ALBUM.text
     elif looks_like_compilation_title(record.album) or title_is_catalog_identifier(record.album):
-        note = "This title does not identify one release. Choose a cover for each track."
+        note = words.COVERS_WRITE_AMBIGUOUS.text
     group = (
         normalize_path(path)
         if note
@@ -249,22 +282,22 @@ def _audited_track(
         record_id=record.id,
     )
     if record.status == "unavailable":
-        return replace(audited, problem="The track is unavailable.")
+        return replace(audited, problem=words.COVERS_WRITE_UNAVAILABLE.text)
     try:
         if not path.is_file():
-            return replace(audited, problem="The track is unavailable.")
+            return replace(audited, problem=words.COVERS_WRITE_UNAVAILABLE.text)
         if not path.stat().st_size:
-            return replace(audited, problem="The file is empty.")
+            return replace(audited, problem=words.COVERS_WRITE_EMPTY.text)
         front = read_media_embedded_front_cover(path)
     except OSError:
-        return replace(audited, problem="The track could not be read.")
+        return replace(audited, problem=words.COVERS_WRITE_TRACK_ERROR.text)
     except (ID3WriteError, ValueError):
-        return replace(audited, problem="The track's tags or embedded cover could not be read.")
+        return replace(audited, problem=words.COVERS_WRITE_READ_ERROR.text)
     if trim is None:
         audited = replace(
             audited,
             problem=outdated_cover_refusal(path),
-            problem_result="Check again first",
+            problem_result=words.COVERS_WRITE_RECHECK.text,
         )
     if front is None:
         return audited
@@ -292,45 +325,50 @@ class WriteCoverTool:
     """Review each album's own cover and submit only the checked tracks."""
 
     key = "cover_only"
-    apply_cancel_note = COVER_CANCEL_NOTE
-    name = "Write a cover"
-    description = "Review the current and new front covers before writing."
+    apply_cancel_note = words.COVERS_WRITE_CANCEL_NOTE.text
+    apply_text = words.COVERS_WRITE_WRITE_BUTTON.text
+    undo_text = words.TOOL_RUN_UNDO_BUTTON.text
+    name = words.TOOLS_CATALOG_COVER_ONLY_NAME.text
+    description = words.COVERS_WRITE_INFO.text
     help_topic = "cover-only"
-    columns: tuple[str, ...] = ("Album", "Track", "Cover now", "Result")
+    columns: tuple[str, ...] = (
+        words.FIELD_ALBUM.text,
+        words.TRACK.text,
+        words.COVERS_WRITE_CURRENT.text,
+        words.COVERS_WRITE_RESULT.text,
+    )
     column_widths = (178, 188, 160, 172)
     stretch_why = True
-    why_column = "Why"
+    why_column = words.TOOL_ADAPTER_WHY.text
     noun = "track"
     cancellable = True
     resumable = True
     takes_query = True
     has_full_tool = False
-    apply_text = "Write…"
-    undo_text = "Undo…"
     show_undo = True
     show_footnote = False
     sticky_footer = True
     filters: tuple[ToolFilter, ...] = (
         ToolFilter(
             "show",
-            "Show",
+            words.LIBRARY_SHOW.text,
             kind="choice",
             live=True,
             choices=(
-                ("All", ""),
-                ("Gets the new cover", "new"),
-                ("Up to date", "same"),
-                ("Needs your choice", "choice"),
-                ("Left as it is", "kept"),
+                (words.HOME_ALL.text, ""),
+                (words.COVERS_WRITE_GETS.text, "new"),
+                (words.TOOLS_BADGE_UP_TO_DATE.text, "same"),
+                (words.COVERS_WRITE_CHOICE.text, "choice"),
+                (words.COVERS_WRITE_KEPT.text, "kept"),
             ),
             match=lambda row, value: (
                 row.needs_choice
                 if value == "choice"
-                else row.cells[-1] == "Up to date"
+                else _same_picture(row)
                 if value == "same"
                 else row.selectable and not row.needs_choice
                 if value == "new"
-                else not row.selectable and not row.needs_choice and row.cells[-1] != "Up to date"
+                else not row.selectable and not row.needs_choice and not _same_picture(row)
             ),
         ),
     )
@@ -353,6 +391,9 @@ class WriteCoverTool:
         written: Callable[[frozenset[int]], None] | None = None,
     ) -> None:
         self.settings = settings
+        self.apply_text = words.COVERS_WRITE_WRITE_BUTTON()
+        self.undo_text = words.TOOL_RUN_UNDO_BUTTON()
+        self.apply_cancel_note = words.COVERS_WRITE_CANCEL_NOTE()
         self._factory = service_factory
         self._paths = tuple(dict.fromkeys(Path(path) for path in paths))
         self._record_ids = tuple(dict.fromkeys(record_ids))
@@ -388,35 +429,39 @@ class WriteCoverTool:
         self.options: tuple[ToolOption, ...] = (
             ToolOption(
                 "folder_original",
-                "Keep the full-size Folder image",
-                "When the embedded cover is scaled down, keep an exact copy in its album folder.",
+                words.COVERS_WRITE_ORIGINAL.text,
+                words.COVERS_WRITE_ORIGINAL_TIP.text,
                 settings.artwork_preserve_capped_originals,
             ),
             ToolOption(
                 "all_albums",
-                "Use one cover for every album",
-                "Use the next chosen cover for every album in this audited selection.",
+                words.COVERS_WRITE_ALL.text,
+                words.COVERS_WRITE_ALL_TIP.text,
             ),
         )
         if self.plex_configured:
             self.options += (
                 ToolOption(
-                    "plex", "Update the poster in Plex", "Use the confirmed cover in Plex.", True
+                    "plex", words.COVERS_WRITE_POSTER.text, words.COVERS_WRITE_POSTER_TIP.text, True
                 ),
             )
         if not self._record_ids and len(self._paths) <= 1 and self._prepared is None:
             self.options += (
                 ToolOption(
                     "whole_album",
-                    "Include the track's album on the next audit",
-                    "Audit the files whose tags name the same album and artist.",
+                    words.COVERS_WRITE_INCLUDE.text,
+                    words.COVERS_WRITE_INCLUDE_TIP.text,
                     cohort,
                 ),
             )
         if not self._paths and not self._record_ids and self.anchor is None:
             self.filters = (
                 *self.filters,
-                ToolFilter("path", "Track path", placeholder="Path to a scanned track"),
+                ToolFilter(
+                    "path",
+                    words.COVERS_WRITE_PATH.text,
+                    placeholder=words.COVERS_WRITE_PATH_HINT.text,
+                ),
             )
 
     def build_picture_panel(self, page: ToolRunPage) -> ToolPicturePanel:
@@ -472,10 +517,17 @@ class WriteCoverTool:
         paths = self._scanned
         total = len(paths)
         if total > _SCOPE_LIMIT:
-            raise ValueError(f"Select {_SCOPE_LIMIT:,} tracks or fewer for one cover review.")
+            raise ValueError(words.COVERS_WRITE_LIMIT(count=_SCOPE_LIMIT))
         if not paths:
             return AuditOutcome(
-                (), "No track selected", "Select tracks in Library or enter a track path.", 0
+                (),
+                words.COVERS_WRITE_NO_SELECTION.text,
+                words.COVERS_WRITE_SELECT.text,
+                0,
+                display_summary=lambda: (
+                    words.COVERS_WRITE_NO_SELECTION(),
+                    words.COVERS_WRITE_SELECT(),
+                ),
             )
         rows: list[AuditedCover] = []
         with service.session_factory() as session:
@@ -498,7 +550,7 @@ class WriteCoverTool:
                 )
                 self._facts[normalize_path(path)] = item
                 rows.append(item)
-                progress(offset + len(rows), total, "Reading current front covers")
+                progress(offset + len(rows), total, words.COVERS_WRITE_READING())
         if rows:
             self._read_initial_choices(rows)
         visible = self._review_rows(
@@ -510,12 +562,16 @@ class WriteCoverTool:
         return AuditOutcome(
             visible,
             f"{read:,} tracks in {albums:,} cover group{'' if albums == 1 else 's'}",
-            "Current front covers read",
+            words.COVERS_WRITE_READ.text,
             sum(row.selectable for row in visible),
             cancelled=read < total,
             next_offset=read,
             read=read,
             total=total,
+            display_summary=lambda: (
+                words.COVERS_WRITE_AUDIT(tracks=read, n=albums),
+                words.COVERS_WRITE_READ(),
+            ),
         )
 
     def _read_initial_choices(self, rows: Sequence[AuditedCover]) -> None:
@@ -539,7 +595,9 @@ class WriteCoverTool:
             self._initial_groups.add(group)
             if self._prepared is not None:
                 _, document, image = self._prepared
-                self._choices[group] = _reviewed({}, document, image, row.path, "Reviewed cover")
+                self._choices[group] = _reviewed(
+                    {}, document, image, row.path, words.COVERS_WRITE_REVIEWED()
+                )
                 continue
             prefill = self.prefill if self.anchor and row.path == self.anchor.path else None
             if prefill is None:
@@ -565,13 +623,15 @@ class WriteCoverTool:
                     continue
                 arguments["image_url"] = None
             try:
-                self._choices[group] = self.review_choice(row.path, arguments, "Reviewed cover")
+                self._choices[group] = self.review_choice(
+                    row.path, arguments, words.COVERS_WRITE_REVIEWED()
+                )
             except (OSError, ValueError):
                 continue
 
     def review_choice(self, path: Path, arguments: Mapping[str, Any], label: str) -> ReviewedCover:
         if self.server_file_only() and not _is_file_choice(arguments):
-            raise ValueError(_SERVER_FILE_REASON)
+            raise ValueError(words.COVERS_WRITE_SERVER())
         # Discovery values select an image. They do not widen the album scope at execution.
         document = self.service().preview_cover_only(
             path, preserve_capped_original=False, _include_review_image=True, **arguments
@@ -627,7 +687,7 @@ class WriteCoverTool:
         if not remote:
             service = self.service()
         elif self._server_file_only is None or self._prepared is not None:
-            raise ValueError(read_only_reason("write the chosen cover"))
+            raise ValueError(words.COVERS_WRITE_READ_ONLY())
         query = query or {}
         grouped: dict[str, list[Path]] = defaultdict(list)
         chosen_larger: dict[str, tuple[int, int]] = {}
@@ -644,7 +704,7 @@ class WriteCoverTool:
             expected = set(map(Path, document["cohort_paths"]))
             selected = {path for group in grouped.values() for path in group}
             if expected != selected:
-                return PreviewOutcome(None, 0, "Restore the Assistant's previewed selection.")
+                return PreviewOutcome(None, 0, words.COVERS_WRITE_ASSISTANT())
             documents = (document,)
         else:
             if remote:
@@ -655,7 +715,7 @@ class WriteCoverTool:
                         or not _is_file_choice(choice.arguments)
                         or not (choice.arguments.get("sha256"))
                     ):
-                        raise ValueError(_SERVER_FILE_REASON)
+                        raise ValueError(words.COVERS_WRITE_SERVER())
             planned = []
             for group, paths in grouped.items():
                 choice = self._choice(group, shared=bool(query.get("all_albums")))
@@ -669,7 +729,7 @@ class WriteCoverTool:
                 arguments = dict(choice.arguments)
                 if local_anchor != choice.anchor and "provider_key" in arguments:
                     if choice.release_url is None:
-                        raise ValueError("Choose the cover separately for this album.")
+                        raise ValueError(words.COVERS_WRITE_SEPARATELY())
                     arguments = {"image_url": choice.release_url}
                 if (len(paths) > 1 or local_anchor not in paths) and arguments.get(
                     "reviewer_values"
@@ -677,7 +737,7 @@ class WriteCoverTool:
                     # The choice's alternate search labels identify the image and may differ
                     # from the current tags. Reviewed image URLs keep the original tag scope.
                     if choice.release_url is None:
-                        raise ValueError("Choose a reviewed image URL for these album tracks.")
+                        raise ValueError(words.COVERS_WRITE_URL())
                     arguments = {"image_url": choice.release_url}
                 document = service.preview_cover_only(
                     local_anchor,
@@ -688,14 +748,12 @@ class WriteCoverTool:
                     **arguments,
                 )
                 if document.get("payload_sha256") != choice.digest:
-                    raise ValueError("The chosen cover changed. Review the current image again.")
+                    raise ValueError(words.COVERS_WRITE_CHANGED())
                 if self.settings.cover_write_keep_larger_existing:
                     for cover in document.get("replacing_larger_covers", ()):
                         key = normalize_path(Path(cover["path"]))
                         if chosen_larger.get(key) != (cover["width"], cover["height"]):
-                            raise ValueError(
-                                "A track now has a larger cover than reviewed. Audit again."
-                            )
+                            raise ValueError(words.COVERS_WRITE_NOW_LARGER())
                 if document.get("confirmation_id"):
                     planned.append(document)
                 else:
@@ -705,21 +763,17 @@ class WriteCoverTool:
                 service.held_artwork_plan_image(str(document["confirmation_id"])) is None
                 for document in documents
             ):
-                raise ValueError(
-                    "The preview exceeds the cover cache. Review fewer albums at once."
-                )
+                raise ValueError(words.COVERS_WRITE_CACHE())
         count = sum(int(doc["cohort_count"]) for doc in documents)
         if not count:
-            return PreviewOutcome(
-                None, 0, "The checked tracks have no cover changes to write.", lines=tuple(excluded)
-            )
+            return PreviewOutcome(None, 0, words.COVERS_WRITE_NONE(), lines=tuple(excluded))
         spec = _confirmation(documents, count)
         if excluded:
             spec = replace(spec, problems=(*spec.problems, *excluded))
         return PreviewOutcome(
             spec,
             count,
-            f"Preview ready. {count:,} tracks will get their reviewed cover.",
+            words.COVERS_WRITE_READY(n=count),
             _HeldWrite(service, documents, bool(query.get("plex"))),
             tuple(f"{row.track} · {row.field} · {row.after}" for row in spec.rows),
         )
@@ -731,7 +785,7 @@ class WriteCoverTool:
         held: _HeldWrite = preview.context
         if not isinstance(held.service, ToolServerService):
             if not held.service.derived_writes_allowed():
-                raise ValueError("The Library writer must be ready to write covers.")
+                raise ValueError(words.COVERS_WRITE_WRITER())
             held.service.operation_runs.background = True
         self._active_write_service = held.service
         self._pending_undo = {}
@@ -757,19 +811,19 @@ class WriteCoverTool:
         """Discard the saved position and leave completed covers in place."""
 
         if self._run_id is None:
-            return "Nothing is paused."
+            return words.COVERS_WRITE_NO_PAUSE()
         service = self._active_write_service or self.service()
         service.cancel_operation_run(self._run_id)
         self._run_remaining = ()
         self._run_id = None
         written = len(self._written_paths)
         kept = (
-            f" Front covers written so far: {written:,}. "
+            words.COVERS_WRITE_SO_FAR(count=written)
             + cover_backup_note(written, len(self._pending_undo))
             if written
             else ""
         )
-        return f"Cancelled.{kept}"
+        return words.COVERS_WRITE_CANCELLED(kept=kept)
 
     def on_applied(self, outcome: ApplyOutcome) -> None:
         if self._written is None or not outcome.count:
@@ -790,7 +844,7 @@ class WriteCoverTool:
         if self._run_id is None or (
             not isinstance(service, ToolServerService) and not service.derived_writes_allowed()
         ):
-            raise ValueError("The Library writer must be ready to continue writing covers.")
+            raise ValueError(words.COVERS_WRITE_CONTINUE())
         run = service.resume_operation_run(self._run_id)
         return self._wait_for_apply(service, run, progress)
 
@@ -808,9 +862,7 @@ class WriteCoverTool:
         written = len(self._written_paths)
         paused = run["status"] == "paused"
         message = (
-            f"Paused after writing {written:,} front covers. Continue starts with the next album."
-            if paused
-            else f"Wrote {written:,} front covers."
+            words.COVERS_WRITE_PAUSED(n=written) if paused else words.COVERS_WRITE_WROTE(n=written)
         )
         if len(self._pending_undo) < written:
             message += " " + cover_backup_note(written, len(self._pending_undo))
@@ -827,7 +879,7 @@ class WriteCoverTool:
     def undo(self, service: ToolService, operation_id: str) -> str:
         service = self._active_write_service or service
         if not isinstance(service, ToolServerService) and not service.derived_writes_allowed():
-            raise ValueError("The Library writer changed. Open the current receipt in Activity.")
+            raise ValueError(words.COVERS_WRITE_RECEIPT())
         restored = 0
         errors: list[str] = []
         for key, (operation, path) in reversed(tuple(self._pending_undo.items())):
@@ -839,8 +891,8 @@ class WriteCoverTool:
                 del self._pending_undo[key]
                 restored += 1
         if errors:
-            raise ValueError(f"Restored {restored:,}. " + " ".join(errors))
-        return f"Restored {restored:,} tracks from their verified backups."
+            raise ValueError(words.COVERS_WRITE_RESTORED(count=restored) + " ".join(errors))
+        return words.COVERS_WRITE_RESTORED_TRACKS(n=restored)
 
     def undo_spec(self, outcome: ApplyOutcome) -> WriteConfirmationSpec:
         return cover_undo_spec(len(self._pending_undo))
@@ -892,9 +944,9 @@ def _confirmation(documents: Sequence[dict[str, Any]], count: int) -> WriteConfi
     rows = tuple(
         replace(
             row,
-            track=f"{document.get('cohort_album') or 'Track'} · {row.track}",
+            track=f"{document.get('cohort_album') or words.TRACK()} · {row.track}",
             field=(
-                f"{row.field} (no Undo)"
+                words.COVERS_WRITE_NO_UNDO(field=row.field)
                 if retained and not document.get("backup_retained", True)
                 else row.field
             ),
@@ -914,14 +966,12 @@ def _confirmation(documents: Sequence[dict[str, Any]], count: int) -> WriteConfi
     return replace(
         specs[0],
         credit=credit,
-        title=f"Write covers to {count:,} tracks",
-        summary=(
-            "Each checked track gets the cover reviewed for its album. Every write is verified."
-        ),
+        title=words.COVERS_WRITE_TITLE(n=count),
+        summary=words.COVERS_WRITE_SUMMARY(),
         reversibility=cover_backup_note(count, retained),
         rows=rows,
-        scope=f"{len(documents):,} reviewed cover groups",
-        confirm_label=f"Write covers to {count:,} tracks",
+        scope=words.COVERS_WRITE_GROUPS(n=len(documents)),
+        confirm_label=words.COVERS_WRITE_TITLE(n=count),
         problems=tuple(problem for spec in specs for problem in spec.problems),
     )
 
@@ -932,7 +982,7 @@ class _CoverPanel(ToolPicturePanel):
     def __init__(self, page: ToolRunPage, tool: WriteCoverTool) -> None:
         super().__init__(page)
         self.setObjectName("writeCoverPicturePanel")
-        self.setAccessibleName("Compare front covers")
+        self.setAccessibleName(words.COVERS_WRITE_COMPARE())
         self.page = page
         self.tool = tool
         self._selected: AuditedCover | None = None
@@ -952,38 +1002,38 @@ class _CoverPanel(ToolPicturePanel):
         layout.setContentsMargins(8, 0, 0, 0)
         layout.setSpacing(8)
         top = QHBoxLayout()
-        self.heading = QLabel("Cover")
+        self.heading = QLabel(words.LIBRARY_COVER())
         self.heading.setTextFormat(Qt.TextFormat.PlainText)
         self.heading.setProperty("typeStyle", "bodyStrong")
         top.addWidget(self.heading, 1)
-        self.change = QPushButton("Change…")
-        self.change.setAccessibleName("Change the cover for this album")
+        self.change = QPushButton(words.COVERS_WRITE_CHANGE())
+        self.change.setAccessibleName(words.COVERS_WRITE_CHANGE_TIP())
         self.change.setMinimumHeight(24)
         self.change.clicked.connect(self._change)
         top.addWidget(self.change)
         layout.addLayout(top)
         pictures = QHBoxLayout()
         pictures.setSpacing(16)
-        self.now, self.now_detail = self._picture_column(pictures, "Now")
-        self.new, self.new_detail = self._picture_column(pictures, "New")
+        self.now, self.now_detail = self._picture_column(pictures, words.NOW())
+        self.new, self.new_detail = self._picture_column(pictures, words.COVERS_WRITE_NEW())
         pictures.addStretch(1)
         layout.addLayout(pictures)
         self.lastfm_credit = LastFmCoverCredit()
         layout.addWidget(self.lastfm_credit)
-        self.full = QPushButton("View both full size")
+        self.full = QPushButton(words.COVERS_WRITE_FULL())
         self.full.setMinimumHeight(24)
         self.full.clicked.connect(self._full_size)
         layout.addWidget(self.full, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.result.setAccessibleName("Result of the reviewed cover")
+        self.result.setAccessibleName(words.COVERS_WRITE_SELECTED())
         self.result.setWordWrap(True)
         layout.addWidget(self.result)
         self.reason = QLabel()
         self.reason.setTextFormat(Qt.TextFormat.PlainText)
         self.reason.setWordWrap(True)
-        self.reason.setAccessibleName("Reason for the selected cover result")
+        self.reason.setAccessibleName(words.COVERS_WRITE_REASON())
         self.reason.hide()
         layout.addWidget(self.reason)
-        self.options = QPushButton("More options")
+        self.options = QPushButton(words.COVERS_WRITE_MORE())
         self.options.setCheckable(True)
         self.options.setMinimumHeight(24)
         self.options.toggled.connect(self._show_options)
@@ -994,7 +1044,7 @@ class _CoverPanel(ToolPicturePanel):
             self.folder_option.hide()
         self.more = QLabel()
         self.more.setWordWrap(True)
-        self.more.setAccessibleName("Cover size and backup information")
+        self.more.setAccessibleName(words.COVERS_WRITE_DETAILS())
         self.more.hide()
         layout.addWidget(self.more)
         layout.addStretch(1)
@@ -1008,12 +1058,12 @@ class _CoverPanel(ToolPicturePanel):
         caption.setProperty("typeStyle", "caption")
         column.addWidget(caption)
         picture = QLabel()
-        picture.setAccessibleName(f"{title} front cover")
+        picture.setAccessibleName(words.COVERS_WRITE_SIDE(label=title))
         picture.setAlignment(Qt.AlignmentFlag.AlignCenter)
         picture.setProperty("kind", "card")
         column.addWidget(picture)
         detail = QLabel()
-        detail.setAccessibleName(f"{title} cover size")
+        detail.setAccessibleName(words.COVERS_WRITE_SIZE(label=title))
         detail.setWordWrap(True)
         column.addWidget(detail)
         layout.addLayout(column)
@@ -1052,29 +1102,31 @@ class _CoverPanel(ToolPicturePanel):
         self._paint(
             self.now,
             current.thumbnail if current else None,
-            _current_words(current) if current else "No cover",
+            _current_words(current) if current else words.LIBRARY_NO_COVER(),
             side,
         )
-        self._paint(self.new, new.thumbnail if new else None, "Choose a cover", side)
+        self._paint(
+            self.new, new.thumbnail if new else None, words.COVERS_WRITE_SELECT_COVER(), side
+        )
         self.lastfm_credit.set_source(new.lastfm_source if new else None)
         self.now_detail.setText(_current_words(current) if current else "")
         self.new_detail.setText(_size_words(new.size) if new else "")
-        self.heading.setText(current.album if current else "Front covers")
+        self.heading.setText(current.album if current else words.COVERS_WRITE_COVERS())
         if current is None:
-            self.result.setText("Audit the selected tracks to see their covers.")
+            self.result.setText(words.COVERS_WRITE_AUDIT_FIRST())
         elif new is None:
-            self.result.setText("Choose a cover for this album.")
+            self.result.setText(words.COVERS_WRITE_CHOOSE())
         else:
             group = tuple(row for row in self.page.rows if row.payload.group == current.group)
             ready = sum(row.selectable and not row.needs_choice for row in group)
-            same = sum(row.cells[-1] == "Up to date" for row in group)
+            same = sum(_same_picture(row) for row in group)
             bigger = sum(row.selectable and row.needs_choice for row in group)
             pictures = len({row.payload.cover_digest for row in group if row.payload.cover_digest})
-            text = f"{ready:,} tracks can get this cover. {same:,} already have it."
+            text = words.COVERS_WRITE_READY_COUNT(n=ready, same=same)
             if pictures > 1:
-                text += f" Mixed covers · {pictures:,} pictures."
+                text += words.COVERS_WRITE_MIXED(n=pictures)
             if bigger:
-                text += f" {bigger:,} tracks with larger covers start unticked."
+                text += words.COVERS_WRITE_UNTICKED(n=bigger)
             self.result.setText(text)
         self._show_options(self.options.isChecked())
         self._update_actions()
@@ -1103,15 +1155,15 @@ class _CoverPanel(ToolPicturePanel):
         if not show:
             return
         settings = self.tool.settings
-        text = f"Largest embedded size: {settings.artwork_max_dimension:,} px."
+        text = words.COVERS_WRITE_MAXIMUM(value=settings.artwork_max_dimension)
         choice = self._choice()
         if choice and choice.selected_size and choice.selected_size != choice.size:
-            text += (
-                f" Found {_size_words(choice.selected_size)}. Writes {_size_words(choice.size)}."
+            text += words.COVERS_WRITE_ORIGINAL_SIZE(
+                source=_size_words(choice.selected_size), target=_size_words(choice.size)
             )
             if self.page.option("folder_original"):
-                text += " Preview lists the full-size Folder image and its exact filename."
-        text += " The confirmation shows which cover writes can be undone."
+                text += words.COVERS_WRITE_FOLDER()
+        text += words.COVERS_WRITE_UNDO_INFO()
         self.more.setText(text)
 
     def show_row(self, row: ToolRow | None) -> None:
@@ -1142,17 +1194,17 @@ class _CoverPanel(ToolPicturePanel):
 
     def _cover_blocker(self) -> str:
         if self._runner.busy:
-            return waits_for("the cover comparison")
+            return words.COVERS_WRITE_WAIT_COMPARE()
         if self.page.busy:
-            return waits_for("the front-cover job")
+            return words.COVERS_WRITE_WAIT_JOB()
         if self._selected is None:
-            return "Select a track to see its cover."
+            return words.COVERS_WRITE_SELECT_ONE()
         return ""
 
     @Slot(bool)
     def _update_actions(self, _busy: bool = False) -> None:
         reason = self._cover_blocker()
-        prepared_reason = "Apply or clear the current cover preview before choosing another image."
+        prepared_reason = words.COVERS_WRITE_APPLY_FIRST()
         set_action_blocker(self.change, reason or (prepared_reason if self.tool._prepared else ""))
         set_action_blocker(self.full, reason)
 
@@ -1168,7 +1220,7 @@ class _CoverPanel(ToolPicturePanel):
         current = self._selected
         reason = self._cover_blocker()
         if current is not None and current.track is None and not reason:
-            reason = "Read the selected track before choosing a cover."
+            reason = words.COVERS_WRITE_READ_FIRST()
         if report_blocker(reason, self.result.setText) or current is None:
             return
         picker = _ChooseCover(self.tool, current, self)
@@ -1177,20 +1229,18 @@ class _CoverPanel(ToolPicturePanel):
         def review(cover: ReviewedCover) -> None:
             if self.page.adapter is not self.tool:
                 self.page._set_message(
-                    f"The cover chosen for {current.path.name} was not applied. The tool changed.",
+                    words.COVERS_WRITE_MOVED(name=current.path.name),
                     "neutral",
                 )
                 return
-            reason = (
-                waits_for("the front-cover job")
-                if self.page.busy
-                else "Apply or clear the current cover preview first."
-                if self.tool._prepared
-                else ""
-            )
-            if reason:
+            if self.page.busy or self.tool._prepared:
+                reason = (
+                    words.COVERS_WRITE_WAIT_JOB()
+                    if self.page.busy
+                    else words.COVERS_WRITE_PREVIEW_FIRST()
+                )
                 self.result.setText(
-                    f"The cover chosen for {current.path.name} was not applied. {reason}"
+                    words.COVERS_WRITE_NOT_APPLIED(name=current.path.name, reason=reason)
                 )
                 return
             checked = {
@@ -1228,7 +1278,7 @@ class _CoverPanel(ToolPicturePanel):
                 new_data = self.tool._prepared[2]
             else:
                 if choice.anchor is None:
-                    raise ValueError("Choose the cover again to see it at full size.")
+                    raise ValueError(words.COVERS_WRITE_CHOOSE_AGAIN())
                 preview = self.tool.service().preview_cover_only(
                     choice.anchor,
                     preserve_capped_original=False,
@@ -1236,7 +1286,7 @@ class _CoverPanel(ToolPicturePanel):
                     **choice.arguments,
                 )
                 if choice.digest != preview.get("payload_sha256"):
-                    raise ValueError("The chosen cover changed. Review the current image again.")
+                    raise ValueError(words.COVERS_WRITE_CHANGED())
                 new_data = preview["_review_image"]
             # 0.8.65: decoded without the interpreter lock in Qt's image locks (ui/image_decode).
             return (
@@ -1256,20 +1306,22 @@ class _CoverPanel(ToolPicturePanel):
         ):
             return
         dialog = QDialog(self)
-        dialog.setWindowTitle("Front covers at full size")
+        dialog.setWindowTitle(words.COVERS_WRITE_FULL_TITLE())
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         columns = QHBoxLayout(dialog)
-        for caption, data in zip(("Now", "New"), result[1:3], strict=True):
+        for index, (caption, data) in enumerate(
+            zip((words.NOW(), words.COVERS_WRITE_NEW()), result[1:3], strict=True)
+        ):
             column = QVBoxLayout()
             column.addWidget(QLabel(caption))
-            picture = QLabel("No cover")
-            picture.setAccessibleName(f"{caption} front cover at full size")
+            picture = QLabel(words.LIBRARY_NO_COVER())
+            picture.setAccessibleName(words.COVERS_WRITE_FULL_IMAGE(label=caption))
             if isinstance(data, QImage) and not data.isNull():
                 picture.setPixmap(QPixmap.fromImage(data))
             scroll = QScrollArea()
             scroll.setWidget(picture)
             column.addWidget(scroll)
-            if caption == "New" and result[3] is not None:
+            if index == 1 and result[3] is not None:
                 credit = LastFmCoverCredit()
                 column.addWidget(credit)
                 credit.set_source(result[3])
@@ -1283,7 +1335,7 @@ class _ChooseCover(QDialog):
 
     def __init__(self, tool: WriteCoverTool, current: AuditedCover, parent: QWidget) -> None:
         super().__init__(parent)
-        self.setWindowTitle(f"Choose a cover for {current.album}")
+        self.setWindowTitle(words.COVERS_WRITE_PICKER(album=current.album))
         self.setObjectName("writeCoverSourceDialog")
         self.tool = tool
         self.current = current
@@ -1308,18 +1360,18 @@ class _ChooseCover(QDialog):
         self.picker.changed.connect(self._source_changed)
         self.picker.search_requested.connect(self._search)
         layout.addWidget(self.picker)
-        self.status.setAccessibleName("Cover source status")
+        self.status.setAccessibleName(words.COVERS_WRITE_STATUS())
         self.status.setWordWrap(True)
         if file_only:
-            self.status.setText(_SERVER_FILE_REASON)
+            self.status.setText(words.COVERS_WRITE_SERVER())
         layout.addWidget(self.status)
         buttons = QHBoxLayout()
         buttons.addStretch(1)
-        cancel = QPushButton("Cancel")
+        cancel = QPushButton(words.CANCEL())
         cancel.setMinimumHeight(24)
         cancel.clicked.connect(self.reject)
         buttons.addWidget(cancel)
-        self.use = QPushButton("Review this cover")
+        self.use = QPushButton(words.COVERS_WRITE_REVIEW())
         self.use.setMinimumHeight(24)
         self.use.clicked.connect(self._review)
         buttons.addWidget(self.use)
@@ -1347,11 +1399,11 @@ class _ChooseCover(QDialog):
     def _source_blocker(self) -> str:
         if not self._runner.busy:
             return ""
-        job = {
-            "saved": "reading the saved covers",
-            "search": "the cover search",
-        }.get(self._runner.phase, "validating the selected cover")
-        return waits_for(job)
+        notice = {
+            "saved": words.COVERS_WRITE_WAIT_SAVED,
+            "search": words.COVERS_WRITE_WAIT_SEARCH,
+        }.get(self._runner.phase, words.COVERS_WRITE_WAIT_CHECK)
+        return notice()
 
     def _enable(self, busy: bool) -> None:
         self.picker.setEnabled(not busy)
@@ -1361,7 +1413,7 @@ class _ChooseCover(QDialog):
         if self.picker.source() != "store" or self._loaded_saved or self._runner.busy:
             return
         self._loaded_saved = True
-        self.status.setText("Reading saved cover pictures…")
+        self.status.setText(words.COVERS_WRITE_SAVED())
 
         def work(_progress: Progress) -> object:
             store = self.tool.service()._reviewed_cover_store()
@@ -1384,13 +1436,13 @@ class _ChooseCover(QDialog):
     def _search(self, values: object) -> None:
         reason = self._source_blocker()
         if not isinstance(values, Mapping) and not reason:
-            reason = "Choose what to search for first."
+            reason = words.COVERS_WRITE_WHAT()
         if report_blocker(reason, self.status.setText) or not isinstance(values, Mapping):
             return
         if not self.tool.settings.online_lookup_enabled:
-            self.status.setText("Online lookups are off. Choose an image file or a saved cover.")
+            self.status.setText(words.COVERS_WRITE_OFFLINE())
             return
-        self.status.setText("Searching for covers…")
+        self.status.setText(words.COVERS_WRITE_SEARCHING())
         path = self.current.path
         track = self.current.track
 
@@ -1419,7 +1471,7 @@ class _ChooseCover(QDialog):
             self.status.setText(problem)
             return
         arguments, label = self.picker.cover_only_arguments(), self.picker.describe()
-        self.status.setText("Validating the cover…")
+        self.status.setText(words.COVERS_WRITE_VALIDATING())
         self._runner.start(
             "review",
             lambda _progress: self.tool.review_choice(self.current.path, arguments, label),
@@ -1433,9 +1485,11 @@ class _ChooseCover(QDialog):
             discovery, values, representative = result
             count = len(discovery.candidates) if discovery else 0
             if representative:
-                text = f"{count:,} representative images found."
+                text = words.COVERS_WRITE_REPRESENTATIVES(n=count)
             else:
-                text = f"{count:,} pictures found." if count else "No covers found."
+                text = (
+                    words.COVERS_WRITE_PICTURES(n=count) if count else words.COVERS_WRITE_NOTHING()
+                )
             self.picker.set_discovery(discovery, values, text)
             self.status.setText(text)
         elif phase == "saved" and isinstance(result, tuple):
@@ -1447,7 +1501,7 @@ class _ChooseCover(QDialog):
                     item.setIcon(QIcon(pixmap))
                 self.picker.saved_list.addItem(item)
             self.status.setText(
-                "Choose a saved picture." if result else "No saved covers are available."
+                words.COVERS_WRITE_CHOOSE_SAVED() if result else words.COVERS_WRITE_NO_SAVED()
             )
             if result:
                 self.picker.saved_list.setCurrentRow(0)

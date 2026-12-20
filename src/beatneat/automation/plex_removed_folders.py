@@ -28,6 +28,9 @@ as well (``kind`` ``moved``, through ``AutomationService.rescan_former_plex_fold
 desktop's automatic sync and ``review.apply.execute``'s). Only the scans are requested
 (``wait=False``): the sync has already waited for its own scan, and Plex drops the old items as it
 finishes; the report says ``requested``.
+
+0.9.2: an album that gets a new folder leaves none behind. Such a folder is scanned through its
+parent, also when that is the library folder itself.
 """
 
 from __future__ import annotations
@@ -183,15 +186,16 @@ class PlexFolderRescan:
         return floors
 
     @staticmethod
-    def _existing_folder(folder: Path, floors: Sequence[Path]) -> Path:
-        """The folder, or its nearest existing parent strictly inside a library root."""
+    def _existing_folder(folder: Path, floors: Sequence[Path], *, moved: bool) -> Path:
+        """The folder, or its nearest existing parent inside a library root. The root itself
+        only for a folder that a moved album left: nothing else tells Plex that it is gone."""
 
         if folder.is_dir():
             return folder
         current = folder.parent
         while current != current.parent:
             if any(_key(current) == _key(floor) for floor in floors):
-                break
+                return current if moved and current.is_dir() else folder
             if not any(current.is_relative_to(floor) for floor in floors):
                 break
             if current.is_dir():
@@ -206,6 +210,7 @@ class PlexFolderRescan:
         covered: Collection[Path],
         floors: Sequence[Path],
         report: dict[str, Any],
+        moved: bool = False,
     ) -> list[Path]:
         folders = sorted({_key(path.parent): path.parent for path in files}.values(), key=_key)
         report["folder_count"] = len(folders)
@@ -217,7 +222,7 @@ class PlexFolderRescan:
             ):
                 report["covered_by_sync"].append(str(folder))
                 continue
-            target = self._existing_folder(folder, floors)
+            target = self._existing_folder(folder, floors, moved=moved)
             targets.setdefault(_key(target), target)
         ordered = sorted(targets.values(), key=lambda path: (len(path.parts), _key(path)))
         shallow: list[Path] = []
@@ -241,7 +246,11 @@ class PlexFolderRescan:
         wait: bool = True,
     ) -> dict[str, Any]:
         targets = self._targets(
-            files, covered=covered, floors=self._floors(settings), report=report
+            files,
+            covered=covered,
+            floors=self._floors(settings),
+            report=report,
+            moved=kind == "moved",
         )
         requested = False
         for target in targets:

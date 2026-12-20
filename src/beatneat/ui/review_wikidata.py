@@ -8,10 +8,8 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Slot
 
-from beatneat.application.release_corroboration import (
-    READ_ONLY_REASON,
-    review_release_corroboration,
-)
+from beatneat.application.release_corroboration import review_release_corroboration
+from beatneat.ui import review_messages as words
 from beatneat.ui.navigation_map import Workspace
 from beatneat.ui.service_task import Progress, TaskRunner
 
@@ -27,6 +25,7 @@ class ReviewWikidataController(QObject):
         self._panel = panel
         self._candidate_id: str | None = None
         self._cancel: Event | None = None
+        self._showing_read_only = False
         self._runner = TaskRunner(self)
         self._runner.succeeded.connect(self._finished)
         self._runner.failed.connect(self._failed)
@@ -74,11 +73,12 @@ class ReviewWikidataController(QObject):
         self._panel.wikidata_release_actions.setVisible(eligible)
         self._panel.wikidata_release_lookup.setEnabled(available and not self._runner.busy)
         if eligible and not available:
-            self._show(READ_ONLY_REASON)
-        elif self._panel.wikidata_release_status.text() == READ_ONLY_REASON:
+            self._show(words.WIKIDATA_READONLY(), read_only=True)
+        elif self._showing_read_only:
             self._show("")
 
-    def _show(self, text: str) -> None:
+    def _show(self, text: str, *, read_only: bool = False) -> None:
+        self._showing_read_only = read_only
         label = self._panel.wikidata_release_status
         label.setText(text)
         label.setVisible(bool(text))
@@ -92,7 +92,7 @@ class ReviewWikidataController(QObject):
         settings = self._window._user_settings
         cancelled = Event()
         self._cancel = cancelled
-        self._show("Checking Wikidata…")
+        self._show(words.WIKIDATA_CHECKING())
 
         def work(_progress: Progress) -> object:
             return review_release_corroboration(
@@ -111,23 +111,26 @@ class ReviewWikidataController(QObject):
                 title, artist = escape(response["title"]), escape(response["artist"])
                 statement_url = escape(response["statement_url"], quote=True)
                 urls = response["source_urls"]
-                sources = [
-                    f'<a href="{escape(url, quote=True)}">Cited source'
-                    f"{' ' + str(number) if len(urls) > 1 else ''}</a>"
-                    for number, url in enumerate(urls, 1)
-                ]
+                sources = []
+                for number, url in enumerate(urls, 1):
+                    caption = (
+                        words.WIKIDATA_NUMBERED(number=number)
+                        if len(urls) > 1
+                        else words.WIKIDATA_CITED()
+                    )
+                    sources.append(f'<a href="{escape(url, quote=True)}">{escape(caption)}</a>')
+                summary = words.WIKIDATA_MATCHED(title=title, artist=artist)
                 self._show(
-                    f"Wikidata lists {title} by {artist} (CC0). "
-                    "This track's place on the release remains unverified.<br>"
-                    f'<a href="{statement_url}">Wikidata statement</a>'
+                    f"{summary}<br>"
+                    f'<a href="{statement_url}">{escape(words.WIKIDATA_STATEMENT())}</a>'
                     f" · {' · '.join(sources)}"
                 )
             case "no_match":
-                self._show("Wikidata returned no exact, sourced release match.")
+                self._show(words.WIKIDATA_NO_MATCH())
             case "unavailable":
-                self._show("Wikidata could not complete the check. Try again later.")
+                self._show(words.WIKIDATA_UNAVAILABLE())
             case _:
-                self._show("This proposal no longer needs a Wikidata release check.")
+                self._show(words.WIKIDATA_STALE())
 
     @Slot(str, str)
     def _failed(self, _phase: str, _message: str) -> None:

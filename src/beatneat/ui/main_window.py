@@ -168,10 +168,13 @@ from beatneat.domain.scope import ScanRoot
 from beatneat.environment_names import take_desktop_reminder
 from beatneat.logging import diagnostic_event
 from beatneat.providers.acoustid_keys import application_key_configured
+from beatneat.ui import review_messages as words
 from beatneat.ui import thread_lifetime
 from beatneat.ui.accuracy_controller import AccuracyController
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.action_icons import decorate_action_buttons
+from beatneat.ui.activity_jobs import closing_notice
+from beatneat.ui.activity_strip import StripStatusLabel
 from beatneat.ui.activity_wiring import ActivityController  # 0.8.9: Activity
 from beatneat.ui.activity_workspace import ActivityCallbacks, ActivityWorkspace
 from beatneat.ui.albums_controller import AlbumsController
@@ -239,7 +242,7 @@ from beatneat.ui.library_delete_controller import LibraryDeleteController
 from beatneat.ui.library_page import LibraryPage
 from beatneat.ui.library_processing_controller import LibraryProcessingController
 from beatneat.ui.library_workspace import LibraryWorkspace
-from beatneat.ui.list_layout_store import LAYOUT_READ_NOTICE, layout_store
+from beatneat.ui.list_layout_store import layout_store
 from beatneat.ui.look_alikes_controller import LookAlikesController
 from beatneat.ui.maintenance_controller import MaintenanceController
 from beatneat.ui.motion import apply_reduced_motion
@@ -297,7 +300,6 @@ from beatneat.ui.settings_workspace import (
 from beatneat.ui.shell_wiring import ShellWiring  # 0.8.4 part B
 from beatneat.ui.sqlite_updates import DesktopSqliteMonitor  # 0.7.95
 from beatneat.ui.table_widgets import (
-    LAYOUT_SAVE_NOTICE,
     PersistentTableBehavior,
     layout_save_feedback,
     retry_list_preferences,
@@ -967,8 +969,10 @@ class MainWindow(QMainWindow):
         )
         self.inventory_model.set_background_reads(lambda: bool(self._defer_startup_work))
 
-        self.status_label = QLabel(
-            LAYOUT_READ_NOTICE if layout_store(session_factory).read_failed else "Ready"
+        self.status_label = StripStatusLabel(
+            words.ACTIVITY_STRIP_LAYOUT_READ()
+            if layout_store(session_factory).read_failed
+            else words.ACTIVITY_STRIP_READY()
         )
         self.status_label.setObjectName("scanStatusLabel")
         layout_save_feedback().changed.connect(
@@ -977,13 +981,13 @@ class MainWindow(QMainWindow):
         if defer_startup_work:
             QTimer.singleShot(0, self, self._retry_list_layouts)
         self.progress_bar = AccessibleProgressBar()
-        self.progress_bar.setAccessibleName("Active job progress and estimated time remaining")
+        self.progress_bar.setAccessibleName(words.ACTIVITY_STRIP_PROGRESS())
         self.progress_bar.setMinimumWidth(180)
         self.progress_bar.setRange(0, 0)
         self.progress_bar.setTextVisible(False)
         self.progress_percent_label = QLabel("")
         self.progress_percent_label.setObjectName("jobProgressReadout")
-        self.progress_percent_label.setAccessibleName("Active job percent complete")
+        self.progress_percent_label.setAccessibleName(words.ACTIVITY_STRIP_COMPLETE())
         self.progress_percent_label.setMinimumWidth(52)
         # 0.8.4: the boxed readout shows only while a job reports progress (empty, it read as a
         # stray box beside Transaction History).
@@ -1364,9 +1368,7 @@ class MainWindow(QMainWindow):
         if not enabled:
             return
         self.writer_lease_controller.refresh_window_title()
-        self.status_label.setText(
-            "Safe Mode · online lookup, automatic processing, and media writes are disabled"
-        )
+        self.status_label.setText(words.ACTIVITY_STRIP_SAFE())
         self.status_label.setProperty("tone", "neutral")
         if hasattr(self.settings_controls, "safe_mode_status"):
             self.settings_controls.safe_mode_status.setText(
@@ -1574,15 +1576,9 @@ class MainWindow(QMainWindow):
         if self._user_settings.automatic_fingerprinting and not self._safe_mode:
             self._automatic_fingerprint_cycle = True
             QTimer.singleShot(0, self.fingerprint_controller.start_next_automatic_fingerprint_batch)
-            self.status_label.setText(
-                f"Recovered {recovered_count:,} interrupted processing "
-                f"{'item' if recovered_count == 1 else 'items'} · resuming local work"
-            )
+            self.status_label.setText(words.ACTIVITY_STRIP_RECOVERED(n=recovered_count))
             return
-        self.status_label.setText(
-            f"Recovered {recovered_count:,} interrupted processing "
-            f"{'item' if recovered_count == 1 else 'items'} · queued for explicit retry"
-        )
+        self.status_label.setText(words.ACTIVITY_STRIP_RETRY(n=recovered_count))
 
     # ---- 0.7.88 (part A): the library coverage (application/library_coverage.py) ----------
 
@@ -1771,30 +1767,30 @@ class MainWindow(QMainWindow):
             self._plex_sync_cancellation.request_cancel()
         self.cancel_button.setEnabled(False)
         if self._plex_sync_cancellation is not None:
-            self.status_label.setText("Cancelling Plex Sync after the active bounded request...")
+            self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_PLEX())
         elif self._cover_art_cancellation is not None:
-            self.status_label.setText("Cancelling artwork search after the active request...")
+            self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_ART())
             self.review_page.cover_art_metadata_status.setText(
                 "Cancelling artwork search; discovered previews remain visible."
             )
         elif self.full_auto_controller.job.cancellation is not None:
             self.status_label.setText(
-                "Cancelling active background batches after their current track..."
+                words.ACTIVITY_STRIP_CANCEL_BATCHES()
                 if self._library_processing_cancellation is not None
-                else "Cancelling Full Auto Process after its current track..."
+                else words.ACTIVITY_STRIP_CANCEL_AUTO()
             )
         elif self._library_processing_cancellation is not None:
-            self.status_label.setText("Cancelling automated processing after the current file...")
+            self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_PROCESSING())
         elif self.audio_tools_controller.integrity_job.cancellation is not None:
-            self.status_label.setText("Cancelling integrity audit after the current file...")
+            self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_INTEGRITY())
             self.library_page.audio_integrity_status.setText("Cancelling integrity audit…")
         elif self._exact_duplicate_cancellation is not None:
-            self.status_label.setText("Cancelling exact-byte verification...")
+            self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_BYTES())
             self.look_alikes_controller.exact_duplicate_status.setText(
                 "Cancelling exact-byte verification…"
             )
         elif self._identification_cancellation is not None:
-            self.status_label.setText("Cancelling identification after the current file...")
+            self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_IDENTIFY())
             self._identification_pause_requested = False
             self.library_workspace.set_identification_activity(
                 "Cancelling the active provider request; completed results remain saved.",
@@ -1803,9 +1799,9 @@ class MainWindow(QMainWindow):
             self.library_page.pause_identification_button.setEnabled(False)
             self.library_page.cancel_identification_button.setEnabled(False)
         elif self.fingerprint_controller.job.cancellation is not None:
-            self.status_label.setText("Cancelling fingerprinting after the current file...")
+            self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_FINGERPRINT())
         else:
-            self.status_label.setText("Cancelling after the current file...")
+            self.status_label.setText(words.ACTIVITY_STRIP_CANCEL_FILE())
 
     @staticmethod
     def _plex_configuration_signature(
@@ -2144,10 +2140,7 @@ class MainWindow(QMainWindow):
     def _list_layout_save_changed(self, factory: object, failed: bool) -> None:
         if factory is not self._session_factory:
             return
-        if failed:
-            self.status_label.setText(LAYOUT_SAVE_NOTICE)
-        elif self.status_label.text() == LAYOUT_SAVE_NOTICE:
-            self.status_label.setText("List layouts saved.")
+        self.status_label.layout_save_changed(failed)
         if hasattr(self, "activity_workspace"):
             self.activity_workspace.set_list_layout_save_failed(failed)
 
@@ -2164,9 +2157,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         if self.install_offers.busy:
-            self.status_label.setText(
-                "Waiting for the shortcuts and command to update before exit…"
-            )
+            self.status_label.setText(words.ACTIVITY_EXIT_SHORTCUTS())
             event.ignore()
             return
         # 0.8.22: every job is on the job base, so closing asks each controller's jobs
@@ -2183,35 +2174,33 @@ class MainWindow(QMainWindow):
         if home_cards is not None and home_cards.recovering:
             home_cards.stop_recovery()
             self._close_after_scan = True
-            self.status_label.setText("Waiting for the interrupted file change before exit...")
+            self.status_label.setText(words.ACTIVITY_EXIT_INTERRUPTED())
             event.ignore()
             return
         # 0.8.10: a removal or restore of duplicate copies finishes first.
         if hasattr(self, "duplicates_controller") and self.duplicates_controller.write_running():
-            self.status_label.setText("Waiting for the duplicate removal before exit...")
+            self.status_label.setText(words.ACTIVITY_EXIT_DUPLICATES())
             event.ignore()
             return
         # 0.8.17: the Albums view's cover write finishes first too.
         albums = self.__dict__.get("albums_controller")
         if albums is not None and albums.writing:
-            self.status_label.setText("Waiting for the album covers' write before exit...")
+            self.status_label.setText(words.ACTIVITY_EXIT_COVERS())
             event.ignore()
             return
         # 0.8.9: a tool's write or an Activity Undo of a tool's write finishes first.
         if hasattr(self, "tools_workspace") and self.tools_workspace.writing:
-            self.status_label.setText("Waiting for the tool's write to finish before exit...")
+            self.status_label.setText(words.ACTIVITY_EXIT_TOOL())
             event.ignore()
             return
         if hasattr(self, "activity_controller") and self.activity_controller.busy:
-            self.status_label.setText("Waiting for the Undo to finish before exit...")
+            self.status_label.setText(words.ACTIVITY_EXIT_UNDO())
             event.ignore()
             return
         # 0.8.59: a hand-over to the automation server that has started finishes first (it
         # takes at most about a minute; a wait for this window's work just ends).
         if self.writer_lease_controller.handover_running():
-            self.status_label.setText(
-                "Waiting for the hand-over to the automation server to finish before exit..."
-            )
+            self.status_label.setText(words.ACTIVITY_EXIT_HANDOVER())
             event.ignore()
             return
         # 0.8.62: one policy for every job this window started: its own runs pause at their
@@ -2219,7 +2208,7 @@ class MainWindow(QMainWindow):
         # server job" (keep running there, or pause). The window's own jobs paused above.
         if self.review_apply_controller.recording_queued_server_approval():
             self._close_after_scan = True
-            self.status_label.setText("Waiting for the approval to be recorded before exit.")
+            self.status_label.setText(words.ACTIVITY_EXIT_APPROVAL())
             event.ignore()
             return
         # Giving up a preview detaches its worker. Do so only once the other
@@ -2234,18 +2223,14 @@ class MainWindow(QMainWindow):
         cover_count = self.artwork_apply_controller.waiting_cover_count()
         messages = []
         if queued_count:
-            messages.append(
-                f"{queued_count:,} queued Apply will wait in Approved when you reopen."
-                if queued_count == 1
-                else f"{queued_count:,} queued Applies will wait in Approved when you reopen."
-            )
+            messages.append(words.ACTIVITY_STRIP_APPROVED(n=queued_count))
         if cover_count:
-            messages.append(f"{plural(cover_count, 'cover')} will wait in Review when you reopen.")
+            messages.append(words.ACTIVITY_STRIP_COVERS(n=cover_count))
         if messages:
             message = "\n".join(messages)
             self.status_label.setText(message)
             if callable(spontaneous) and spontaneous():
-                QMessageBox.information(self, "Approved files are waiting", message)
+                QMessageBox.information(self, words.ACTIVITY_STRIP_WAITING_APPROVAL(), message)
         for behavior in self.findChildren(PersistentTableBehavior):
             behavior.flush()
         self._shut_down_components()
@@ -2277,7 +2262,7 @@ class MainWindow(QMainWindow):
         self._close_after_scan = True
         if job.disables_cancel_button:
             self.cancel_button.setEnabled(False)
-        self.status_label.setText(job.closing_status)
+        self.status_label.setText(closing_notice(job.closing_status))
         event.ignore()
         return True
 
@@ -2451,21 +2436,19 @@ class MainWindow(QMainWindow):
         navigation_layout = QVBoxLayout(self.navigation_panel)
         navigation_layout.setContentsMargins(0, 0, 0, 0)
         navigation_layout.setSpacing(0)
-        self.navigation_collapse_button = QPushButton("Collapse menu")
+        self.navigation_collapse_button = QPushButton(words.NAV_COLLAPSE())
         self.navigation_collapse_button.setObjectName("navigationCollapseButton")
         # 0.8.4: a double chevron toward the side the rail moves (it flips when collapsed).
         self.navigation_collapse_button.setProperty("actionIcon", "collapse")
-        self.navigation_collapse_button.setAccessibleName("Collapse workspace menu")
-        self.navigation_collapse_button.setToolTip(
-            "Collapse the workspace menu to icons; select again to restore labels."
-        )
+        self.navigation_collapse_button.setAccessibleName(words.NAV_COLLAPSE_NAME())
+        self.navigation_collapse_button.setToolTip(words.NAV_COLLAPSE_TIP())
         self.navigation_collapse_button.clicked.connect(
             self.job_surface_controller.toggle_navigation_panel
         )
         navigation_layout.addWidget(self.navigation_collapse_button)
         self.navigation = QListWidget()
         self.navigation.setObjectName("navigationRail")
-        self.navigation.setAccessibleName("Workspace navigation")
+        self.navigation.setAccessibleName(words.NAV_RAIL())
         self.navigation.setToolTip(shortcut_hint())
         self.navigation.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.navigation.setMovement(QListView.Movement.Static)
@@ -2479,7 +2462,7 @@ class MainWindow(QMainWindow):
         # 0.8.37 (part UX): never asks the hidden pages for a height that follows the width.
         self.workspace_stack = WorkspaceStack()
         self.workspace_stack.setObjectName("workspaceStack")
-        self.workspace_stack.setAccessibleName("Workspace stack")
+        self.workspace_stack.setAccessibleName(words.NAV_STACK())
         # The workspace column: the workspace stack beside the rail (and beside the Help and
         # Assistant panels, which stay full height). 0.8.62: the Needs you list opens over it.
         self.workspace_column = QWidget()
@@ -3022,7 +3005,7 @@ class MainWindow(QMainWindow):
     def _play_selected_inventory_file(self) -> None:
         paths = self.library_actions_controller.selected_inventory_paths()
         if len(paths) != 1:
-            self.status_label.setText("Select one track to play.")
+            self.status_label.setText(words.ACTIVITY_STRIP_SELECT_TRACK())
             return
         self._playback_surface = "library"
         self._desktop_playback().play(paths[0])

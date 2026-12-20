@@ -43,16 +43,19 @@ _CONTINUED = re.compile(r"\s*(?:&amp;|&)(?=\s)")
 WORKSPACE_PLACES = ("Profile", "Always show advanced")
 # Other programs' Settings pages that the text sends people to (Plex Web, GitHub, Windows;
 # 0.8.63: Kodi's Settings > Services > Control and Settings > Media > Music; 0.8.67: the Claude
-# app's Settings > Developer).
+# app's Settings > Developer; 0.9.2: its Settings > Extensions, and
+# Windows' Settings > Apps).
 EXTERNAL_PLACES = (
     "Scheduled Tasks",
     "Troubleshooting",
     "Developer",
     "Developer settings",
+    "Extensions",
     "Personalization",
     "Accessibility",
     "Services",
     "Media",
+    "Apps",
 )
 
 # The group names before the 13 categories (0.8.56), and the tab names before them.

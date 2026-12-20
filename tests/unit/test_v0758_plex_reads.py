@@ -314,7 +314,7 @@ def test_a_file_the_folder_page_does_not_hold_keeps_its_own_query(
     folder = f"{ROOT}/Unfiled"
     wanted = [f"{folder}/A - {n}.mp3" for n in range(3)]
     library = _Library([*(f"{folder}/Z - {n}.mp3" for n in range(5)), *wanted])
-    monkeypatch.setattr(plex, "_PAGE_SIZE", 4)
+    monkeypatch.setattr(plex, "_PAGE_SIZE", 2)
     client = PlexClient(SERVER, token="t", transport=library)
 
     found = client.list_tracks_for_paths(
@@ -322,9 +322,9 @@ def test_a_file_the_folder_page_does_not_hold_keeps_its_own_query(
     )
 
     assert [track.matched_path for track in found] == wanted
-    # The folder's first page (4 tracks) held none of them: each got its exact-path query.
-    assert library.file_queries[0] == folder + "/"
-    assert sorted(library.file_queries[1:]) == sorted(wanted)
+    # The folder's first two pages (4 tracks) held none of them: each got its exact-path query.
+    assert library.file_queries[:2] == [folder + "/"] * 2
+    assert sorted(library.file_queries[2:]) == sorted(wanted)
 
 
 def test_a_same_named_file_in_a_subfolder_is_not_taken_for_a_requested_one() -> None:

@@ -55,10 +55,13 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.charts import nice_ticks
 from beatneat.ui.genre_palette import MIN_PATTERN_RADIUS
 from beatneat.ui.genres_time_models import (
     FAMILY_SERIES,
+    OTHER_KEY,
     SUBGENRE_SERIES,
     EveryGenre,
     GenreCount,
@@ -80,13 +83,13 @@ from beatneat.ui.genres_time_style import (
     GEOMETRY,
     FamilyColours,
     depth_colour,
-    depth_name,
     faded,
     fill_patterned,
     label_ink,
     theme_of,
     tokens_of,
 )
+from beatneat.ui.widget_paint import widget_painter
 
 type Drill = dict[str, Any]
 type PickKey = tuple[str, ...]
@@ -122,6 +125,8 @@ class Pick:
     played_ids: tuple[int, ...] | None = None
     # What it holds, a line each: the selection panel shows them in place of ``detail``.
     facts: tuple[str, ...] = ()
+    # Only for presentation. Library openings keep the original label.
+    display_label: str = ""
 
     @property
     def kind(self) -> str:
@@ -149,11 +154,44 @@ class Target:
     centre: QPointF = field(default_factory=QPointF)
 
 
+def _unit(measure: str) -> str:
+    return {
+        "albums": msg.GTIME_ALBUMS_WORD,
+        "artists": msg.GTIME_ARTISTS_WORD,
+        "plays": msg.GTIME_PLAYS_WORD,
+    }.get(measure, msg.GTIME_TRACKS_WORD)()
+
+
+def _series_name(series: GenreSeries) -> str:
+    # A real genre can itself be called "Other".
+    if viewing_draft() and series.other and series.key == OTHER_KEY:
+        return msg.GTIME_OTHER()
+    return series.label
+
+
+def _depth_name(depth: int) -> str:
+    labels = (
+        msg.GTIME_FAMILY,
+        msg.GTIME_SUBGENRE,
+        msg.GTIME_STYLE_WITHIN,
+        msg.GTIME_DEEPER,
+    )
+    return labels[min(max(depth, 0), len(labels) - 1)]()
+
+
 def short_count(value: float) -> str:
     """A count where room is short: in full under 10,000 (``9,405``), else ``12.3K``, ``184K``,
     ``1.2M``."""
 
     amount = abs(value)
+    if viewing_draft():
+        if amount < 10_000:
+            return display_number(value, decimals=0)
+        scale = 1000 if amount < 1_000_000 else 1_000_000
+        scaled = value / scale
+        digits = 0 if 100_000 <= amount < 1_000_000 or round(scaled, 1).is_integer() else 1
+        label = msg.GTIME_THOUSAND if scale == 1000 else msg.GTIME_MILLION
+        return label(amount=display_number(scaled, decimals=digits))
     if amount < 10_000:
         return f"{value:,.0f}"
     if amount < 100_000:
@@ -210,9 +248,14 @@ def cell_pick(timeline: GenreTimeline, series: GenreSeries, period: int) -> Pick
         drill = {**drill, "label": label}
     mark = series.cell_mark(period)
     share = timeline.share(series.values[period], period)
-    noun = measure_nouns(timeline.measure)[1]
     detail = (
-        "" if share is None else f"{share_text(share)} of {timeline.periods[period].label}'s {noun}"
+        ""
+        if share is None
+        else msg.GTIME_PERIOD_SHARE(
+            share=share_text(share),
+            period=timeline.periods[period].display_label,
+            unit=_unit(timeline.measure),
+        )
     )
     return Pick(
         cell_key(series, timeline, period),
@@ -221,6 +264,9 @@ def cell_pick(timeline: GenreTimeline, series: GenreSeries, period: int) -> Pick
         drill,
         marks=() if mark is None else (mark,),
         detail=detail,
+        display_label=f"{_series_name(series)}, {timeline.periods[period].display_label}"
+        if viewing_draft() and (series.other or timeline.grain == "decade")
+        else "",
     )
 
 
@@ -232,7 +278,9 @@ def series_pick(series: GenreSeries) -> Pick | None:
     return Pick(genre_key(series.key), series.label, series.total_tracks, drill, marks=marks)
 
 
-def monotone_segments(points: Sequence[QPointF]) -> list[tuple[QPointF, QPointF, QPointF]]:
+def monotone_segments(
+    points: Sequence[QPointF],
+) -> list[tuple[QPointF, QPointF, QPointF]]:
     """Cubic segments (control 1, control 2, end) of a monotone curve through ``points`` (x
     ascending; Fritsch-Carlson tangents, so the curve never overshoots a value)."""
 
@@ -394,7 +442,7 @@ class GenreChart(QWidget):
     zoom_requested = Signal(int, int)
     zoom_back_requested = Signal()
 
-    title = "Genres over time"
+    title = msg.GTIME_GENRES_OVER.text
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -444,7 +492,7 @@ class GenreChart(QWidget):
         return False
 
     def empty_text(self) -> str:
-        return "Nothing to show yet."
+        return msg.GTIME_NOTHING()
 
     def set_unavailable(self, note: str) -> None:
         """0.8.64 (review T1016g): the figure's plays couldn't be read (``note`` says so; ""
@@ -571,7 +619,7 @@ class GenreChart(QWidget):
         years = self.zoom_years(self._drag_from.x(), self._drag_to.x())
         if years is not None:
             first, last = years
-            text = f"{first} to {last}" if first != last else f"{first}"
+            text = msg.GTIME_SPAN(first=str(first), last=str(last)) if first != last else str(first)
             painter.setFont(self._small_font())
             metrics = QFontMetricsF(painter.font())
             width = metrics.horizontalAdvance(text) + 12
@@ -692,17 +740,17 @@ class GenreChart(QWidget):
 
     def _selected_labels(self) -> list[str]:
         return [
-            target.pick.label
+            target.pick.display_label or target.pick.label
             for target in self._targets
             if target.pick is not None and target.pick.key in self._selected
         ]
 
     def _announce(self) -> None:
-        self.setAccessibleName(self.title)
+        self.setAccessibleName(msg.GTIME_GENRES_OVER() if type(self) is GenreChart else self.title)
         text = self.describe()
         picked = self._selected_labels() if self._selected else []
         if picked:
-            text += f" {len(picked):,} selected: {', '.join(picked[:DESCRIBED])}."
+            text += " " + msg.GTIME_PICKED(count=len(picked), names=", ".join(picked[:DESCRIBED]))
         self.setAccessibleDescription(text)
 
     def _is_selected(self, target: Target) -> bool:
@@ -772,30 +820,28 @@ class GenreChart(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         self.paints += 1
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        tokens = tokens_of(self)
-        if not self.has_figure():
-            painter.setPen(QColor(tokens["muted"]))
-            painter.drawText(
-                QRectF(self.rect()).adjusted(4, 0, -4, 0),
-                int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-                | int(Qt.TextFlag.TextWordWrap),
-                self._unavailable or self.empty_text(),
-            )
-            painter.end()
-            return
-        if self.cache_idle_picture:
-            self._paint_from_idle_picture(painter, tokens)
-        else:
-            self._paint(painter, tokens)
-        self._paint_drag(painter, tokens)
-        if self.hasFocus() and self._targets:
-            target = self._targets[self._focus]
-            painter.setPen(QPen(QColor(tokens["focus"]), 2))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawRoundedRect(self._focus_rect(target), 4, 4)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            tokens = tokens_of(self)
+            if not self.has_figure():
+                painter.setPen(QColor(tokens["muted"]))
+                painter.drawText(
+                    QRectF(self.rect()).adjusted(4, 0, -4, 0),
+                    int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                    | int(Qt.TextFlag.TextWordWrap),
+                    self._unavailable or self.empty_text(),
+                )
+                return
+            if self.cache_idle_picture:
+                self._paint_from_idle_picture(painter, tokens)
+            else:
+                self._paint(painter, tokens)
+            self._paint_drag(painter, tokens)
+            if self.hasFocus() and self._targets:
+                target = self._targets[self._focus]
+                painter.setPen(QPen(QColor(tokens["focus"]), 2))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(self._focus_rect(target), 4, 4)
 
     def _target_rect(self, target: Target) -> QRectF:
         """A hit area in pixels. Large grids can keep targets in row and column units."""
@@ -831,7 +877,8 @@ class GenreChart(QWidget):
             self.finish_picture()
         if self._idle is None or self._idle_key != key:
             picture = QPixmap(
-                max(1, round(self.width() * ratio)), max(1, round(self.height() * ratio))
+                max(1, round(self.width() * ratio)),
+                max(1, round(self.height() * ratio)),
             )
             picture.setDevicePixelRatio(ratio)
             picture.fill(Qt.GlobalColor.transparent)
@@ -933,12 +980,15 @@ class GenreChart(QWidget):
         if pick is None:
             return []
         if self._plain_click_selects:
-            return [f"Click to select, {SELECT_MODIFIER}+click to add; double-click opens it"]
+            return [msg.GTIME_SELECT(modifier=SELECT_MODIFIER)]
         return [
-            f"Click or press Enter to open its {pick.tracks:,} "
-            + ("track" if pick.tracks == 1 else "tracks"),
-            f"{SELECT_MODIFIER}+click or Space selects it",
+            msg.GTIME_OPEN_MARK(tracks=msg.GTIME_N_TRACKS(n=pick.tracks)),
+            msg.GTIME_SELECT_MARK(modifier=SELECT_MODIFIER),
         ]
+
+    def _caption_tooltip(self, position: QPointF) -> str:
+        """Full text for chart captions that may need elision on narrow screens."""
+        return ""
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -971,11 +1021,21 @@ class GenreChart(QWidget):
             self._hover = index
             self.update()
         if index is None:
-            QToolTip.hideText()
+            caption = self._caption_tooltip(position) if viewing_draft() else ""
+            if caption:
+                QToolTip.showText(
+                    event.globalPosition().toPoint(),
+                    f"<span>{html.escape(caption)}</span>",
+                    self,
+                )
+            else:
+                QToolTip.hideText()
             self.unsetCursor()
         else:
             QToolTip.showText(
-                event.globalPosition().toPoint(), self._pointer_tooltip(index, position), self
+                event.globalPosition().toPoint(),
+                self._pointer_tooltip(index, position),
+                self,
             )
             if self._targets[index].pick is not None:
                 self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1273,7 +1333,7 @@ class StreamChart(GenreChart):
     def __init__(self, mode: str = "wiggle", parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.mode = "expand" if mode == "expand" else "wiggle"
-        self.title = "Genre streams" if self.mode == "wiggle" else "Share of each genre"
+        self.title = msg.GTIME_STREAMS_TITLE() if self.mode == "wiggle" else msg.GTIME_SHARE_TITLE()
         self._figure: StreamFigure | None = None
         self._plot = QRectF()
         self._xs: list[float] = []
@@ -1319,7 +1379,9 @@ class StreamChart(GenreChart):
         if figure is not None:
             # The figure says which: the stream (Counts) or the 100 % stack (Share).
             self.mode = "expand" if figure.layout.mode == "expand" else "wiggle"
-            self.title = "Genre streams" if self.mode == "wiggle" else "Share of each genre"
+            self.title = (
+                msg.GTIME_STREAMS_TITLE() if self.mode == "wiggle" else msg.GTIME_SHARE_TITLE()
+            )
         self._figure_changed()
 
     def _is_selected(self, target: Target) -> bool:
@@ -1335,8 +1397,8 @@ class StreamChart(GenreChart):
     def empty_text(self) -> str:
         figure = self._figure
         if figure is not None and figure.timeline.note:
-            return figure.timeline.note
-        return "No genres to show for these filters."
+            return figure.timeline.display_note
+        return msg.GTIME_NO_GENRES()
 
     def preferred_height(self) -> int:
         return self._filled(self._line() * GEOMETRY.plot_lines + self._line() * 2 + 12)
@@ -1358,7 +1420,12 @@ class StreamChart(GenreChart):
         left = 8.0
         if self.mode == "expand":
             left = self._metrics().horizontalAdvance("100%") + 12
-        plot = QRectF(left, 6, max(10.0, self.width() - left - 10), self.height() - line * 1.6 - 12)
+        plot = QRectF(
+            left,
+            6,
+            max(10.0, self.width() - left - 10),
+            self.height() - line * 1.6 - 12,
+        )
         self._plot = plot
         periods = len(timeline.periods)
         if periods == 1:
@@ -1432,7 +1499,7 @@ class StreamChart(GenreChart):
                 thickness = lower[anchor] - upper[anchor]
                 pixels = min(base * GEOMETRY.stream_label_max, thickness * 0.55)
                 while found is None and pixels >= smallest:
-                    found = self._label_at(i, item.label, anchor, pixels, placed)
+                    found = self._label_at(i, _series_name(item), anchor, pixels, placed)
                     pixels *= 0.85
                 if found is not None:
                     break
@@ -1441,7 +1508,12 @@ class StreamChart(GenreChart):
                 self._labels.append(found)
 
     def _label_at(
-        self, series: int, text: str, anchor: int, pixels: float, placed: Sequence[QRectF]
+        self,
+        series: int,
+        text: str,
+        anchor: int,
+        pixels: float,
+        placed: Sequence[QRectF],
     ) -> _StreamLabel | None:
         size = max(6, round(pixels))
         metrics = self._label_metrics.get(size)
@@ -1539,7 +1611,8 @@ class StreamChart(GenreChart):
             return
         if self._base is None or self._base_key != key:
             base = QPixmap(
-                max(1, round(self.width() * ratio)), max(1, round(self.height() * ratio))
+                max(1, round(self.width() * ratio)),
+                max(1, round(self.height() * ratio)),
             )
             base.setDevicePixelRatio(ratio)
             base.fill(Qt.GlobalColor.transparent)
@@ -1663,24 +1736,42 @@ class StreamChart(GenreChart):
         if share is not None:
             lines[0] += f" · {html.escape(share_text(share))}"
         lines[0] += "</b>"
-        lines.append(f"{html.escape(item.label)}, {html.escape(timeline.periods[period].label)}")
+        lines.append(
+            f"{html.escape(_series_name(item))}, "
+            f"{html.escape(timeline.periods[period].display_label)}"
+        )
         whole = timeline.totals[period] if period < len(timeline.totals) else 0
         lines.append(
             html.escape(
-                f"Of {counted_text(whole, timeline.measure)} in {timeline.periods[period].label}"
+                msg.GTIME_PERIOD_TOTAL(
+                    amount=counted_text(whole, timeline.measure),
+                    period=timeline.periods[period].display_label,
+                )
             )
         )
         if item.other and item.members:
             names = ", ".join(name for name, _total in item.members[:6])
             more = len(item.members) - 6
-            lines.append(html.escape(names + (f" and {more:,} more" if more > 0 else "")))
+            lines.append(
+                html.escape(
+                    msg.GTIME_AND(first=names, second=msg.GTIME_MORE(count=more))
+                    if more > 0
+                    else names
+                )
+            )
         if timeline.measure == "plays":
             for source, plays in item.source_plays(period):
-                lines.append(html.escape(f"{source}: {plays:,.0f} plays"))
+                lines.append(
+                    html.escape(
+                        msg.GTIME_SOURCE_PLAYS(
+                            source=source, amount=display_number(plays, decimals=0)
+                        )
+                    )
+                )
         if timeline.measure != "tracks" and target.pick is not None:
-            lines.append(html.escape(f"{target.pick.tracks:,} tracks"))
+            lines.append(html.escape(msg.GTIME_TOOLTIP_TRACKS(count=target.pick.tracks)))
         if target.pick is not None and target.pick.key in self._selected:
-            lines.append(html.escape(f"Selected ({len(self._selected):,} in all)"))
+            lines.append(html.escape(msg.GTIME_SELECTED(count=len(self._selected))))
         lines.extend(html.escape(text) for text in self._actions_text(target.pick))
         return "<br>".join(lines)
 
@@ -1689,28 +1780,36 @@ class StreamChart(GenreChart):
         if figure is None or len(figure.timeline.series) < 2:
             return []
         colours = series_colours(figure.timeline, self.colours(figure.timeline.families))
-        return [(item.label, colours[i], False) for i, item in enumerate(figure.timeline.series)]
+        return [
+            (_series_name(item), colours[i], False) for i, item in enumerate(figure.timeline.series)
+        ]
 
     def legend_patterns(self) -> dict[str, str]:
         figure = self._figure
         if figure is None:
             return {}
         patterns = series_patterns(figure.timeline, self.colours(figure.timeline.families))
-        return {item.label: patterns[i] for i, item in enumerate(figure.timeline.series)}
+        return {_series_name(item): patterns[i] for i, item in enumerate(figure.timeline.series)}
 
     def describe(self) -> str:
         figure = self._figure
         if figure is None or figure.timeline.empty:
             return self.empty_text()
         timeline = figure.timeline
-        first, last = timeline.periods[0].label, timeline.periods[-1].label
+        first, last = (
+            timeline.periods[0].display_label,
+            timeline.periods[-1].display_label,
+        )
         ranked = sorted(timeline.series, key=lambda item: item.total, reverse=True)
-        parts = [f"{len(timeline.series):,} genres from {first} to {last}."]
+        parts = [msg.GTIME_FROM_TO(count=len(timeline.series), first=first, last=last)]
         for item in ranked[:DESCRIBED]:
             peak = max(range(len(item.values)), key=lambda j: item.values[j])
             parts.append(
-                f"{item.label}: {counted_text(item.total, timeline.measure)}, most in "
-                f"{timeline.periods[peak].label}."
+                msg.GTIME_MOST(
+                    name=_series_name(item),
+                    amount=counted_text(item.total, timeline.measure),
+                    period=timeline.periods[peak].display_label,
+                )
             )
         return " ".join(parts)
 
@@ -1728,7 +1827,7 @@ def timeline_table(timeline: GenreTimeline, *, share: bool = False) -> TableMode
     rows: list[tuple[tuple[str, float | str], ...]] = []
     picks: list[tuple[Pick | None, ...]] = []
     for j, period in enumerate(timeline.periods):
-        cells: list[tuple[str, float | str]] = [(period.label, float(period.order))]
+        cells: list[tuple[str, float | str]] = [(period.display_label, float(period.order))]
         row_picks: list[Pick | None] = [None]
         for item in timeline.series:
             value = item.values[j] if j < len(item.values) else 0.0
@@ -1736,10 +1835,10 @@ def timeline_table(timeline: GenreTimeline, *, share: bool = False) -> TableMode
                 fraction = timeline.share(value, j) or 0.0
                 cells.append((share_text(fraction), fraction))
             else:
-                cells.append((f"{value:,.0f}", float(value)))
+                cells.append((display_number(value, decimals=0), float(value)))
             row_picks.append(cell_pick(timeline, item, j))
         total = timeline.totals[j] if j < len(timeline.totals) else 0.0
-        cells.append((f"{total:,.0f}", float(total)))
+        cells.append((display_number(total, decimals=0), float(total)))
         row_picks.append(None)
         rows.append(tuple(cells))
         picks.append(tuple(row_picks))
@@ -1818,11 +1917,12 @@ class LifecycleChart(GenreChart):
 
     time_axis = True
 
-    title = "Genre lifecycles"
+    title = msg.GTIME_LINES_TITLE.text
     cache_idle_picture = True
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.title = msg.GTIME_LINES_TITLE()
         self._figure: LifecycleFigure | None = None
         self._chosen: tuple[str, ...] = ()
         self._plot = QRectF()
@@ -1859,8 +1959,8 @@ class LifecycleChart(GenreChart):
 
     def empty_text(self) -> str:
         if self._figure is not None and not self._chosen:
-            return "Choose one or more genres beside the chart."
-        return "No genres to show for these filters."
+            return msg.GTIME_SELECT_GENRES()
+        return msg.GTIME_NO_GENRES()
 
     def preferred_height(self) -> int:
         return self._filled(self._line() * (GEOMETRY.plot_lines - 2) + self._line() * 2 + 12)
@@ -1892,7 +1992,7 @@ class LifecycleChart(GenreChart):
         self._top = ticks[-1] / 100 if ticks[-1] else 1.0
         label_room = min(
             self.width() * 0.22,
-            max(metrics.horizontalAdvance(timeline.series[i].label) for i in shown) + 16,
+            max(metrics.horizontalAdvance(_series_name(timeline.series[i])) for i in shown) + 16,
         )
         left = metrics.horizontalAdvance(f"{ticks[-1]:.0f}%") + 12
         plot = QRectF(
@@ -1936,7 +2036,11 @@ class LifecycleChart(GenreChart):
                 rect = QRectF(point.x() - reach, point.y() - 8, reach * 2, 16)
                 self._targets.append(
                     Target(
-                        self._cell_pick(timeline, item, j), rect, row=row, column=j, centre=point
+                        self._cell_pick(timeline, item, j),
+                        rect,
+                        row=row,
+                        column=j,
+                        centre=point,
                     )
                 )
         # End labels at each line's last point, nudged apart.
@@ -2016,10 +2120,14 @@ class LifecycleChart(GenreChart):
         for i, rect in self._end_labels:
             painter.setPen(QColor(tokens["text2"]))
             text = metrics.elidedText(
-                timeline.series[i].label, Qt.TextElideMode.ElideRight, rect.width()
+                _series_name(timeline.series[i]),
+                Qt.TextElideMode.ElideRight,
+                rect.width(),
             )
             painter.drawText(
-                rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), text
+                rect,
+                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                text,
             )
         self._paint_axis_x(painter, tokens, plot, ticks_x, grid=False)
         self._paint_marks(painter, tokens)
@@ -2104,7 +2212,8 @@ class LifecycleChart(GenreChart):
         lines = [
             f"<b>{html.escape(share_text(figure.shares[series_index][period]))} · "
             f"{html.escape(counted_text(value, timeline.measure))}</b>",
-            f"{html.escape(item.label)}, {html.escape(timeline.periods[period].label)}",
+            f"{html.escape(_series_name(item))}, "
+            f"{html.escape(timeline.periods[period].display_label)}",
         ]
         others = sorted(
             (i for i in shown if i != series_index),
@@ -2113,10 +2222,12 @@ class LifecycleChart(GenreChart):
         )
         for i in others[:6]:
             lines.append(
-                html.escape(f"{share_text(figure.shares[i][period])} · {timeline.series[i].label}")
+                html.escape(
+                    f"{share_text(figure.shares[i][period])} · {_series_name(timeline.series[i])}"
+                )
             )
         if target.pick is not None and target.pick.key in self._selected:
-            lines.append(html.escape(f"Selected ({len(self._selected):,} in all)"))
+            lines.append(html.escape(msg.GTIME_SELECTED(count=len(self._selected))))
         lines.extend(html.escape(text) for text in self._actions_text(target.pick))
         return "<br>".join(lines)
 
@@ -2128,7 +2239,7 @@ class LifecycleChart(GenreChart):
         colours = self.colours(figure.timeline.families)
         return [
             (
-                figure.timeline.series[i].label,
+                _series_name(figure.timeline.series[i]),
                 colours.family(figure.timeline.series[i].family),
                 True,
             )
@@ -2140,13 +2251,16 @@ class LifecycleChart(GenreChart):
         if figure is None or not self._shown():
             return self.empty_text()
         timeline = figure.timeline
-        parts = [f"The share of each period's {measure_nouns(timeline.measure)[1]} per genre."]
+        parts = [msg.GTIME_SHARE_INTRO(unit=_unit(timeline.measure))]
         for i in self._shown()[:DESCRIBED]:
             shares = figure.shares[i]
             peak = max(range(len(shares)), key=lambda j: shares[j])
             parts.append(
-                f"{timeline.series[i].label} peaks at {share_text(shares[peak])} in "
-                f"{timeline.periods[peak].label}."
+                msg.GTIME_PEAKS(
+                    name=_series_name(timeline.series[i]),
+                    share=share_text(shares[peak]),
+                    period=timeline.periods[peak].display_label,
+                )
             )
         return " ".join(parts)
 
@@ -2198,10 +2312,11 @@ class DecadeGrid(GenreChart):
 
     time_axis = True
 
-    title = "Genres by decade"
+    title = msg.GTIME_GRID_TITLE.text
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.title = msg.GTIME_GRID_TITLE()
         self._figure: GridFigure | None = None
         self._label_width = 0.0
         self._cell = QSize()
@@ -2250,7 +2365,7 @@ class DecadeGrid(GenreChart):
         metrics = self._metrics()
         self._label_width = min(
             self.width() * 0.3,
-            max(metrics.horizontalAdvance(item.label) for item in timeline.series) + 16,
+            max(metrics.horizontalAdvance(_series_name(item)) for item in timeline.series) + 16,
         )
         self._header = self._line() * 1.8
         columns = max(1, len(timeline.periods))
@@ -2316,7 +2431,14 @@ class DecadeGrid(GenreChart):
         for j, period in enumerate(timeline.periods):
             x = self._label_width + cell_w * (j + 0.5)
             painter.setPen(QColor(tokens["muted"]))
-            text = small.elidedText(period.label, Qt.TextElideMode.ElideRight, cell_w - 2)
+            label = period.display_label
+            if (
+                viewing_draft()
+                and period.label == f"{period.order}s"
+                and small.horizontalAdvance(label) > cell_w - 2
+            ):
+                label = str(period.order)
+            text = small.elidedText(label, Qt.TextElideMode.ElideRight, cell_w - 2)
             painter.drawText(
                 QRectF(x - cell_w / 2, 0, cell_w, self._header),
                 int(Qt.AlignmentFlag.AlignCenter),
@@ -2334,7 +2456,11 @@ class DecadeGrid(GenreChart):
             painter.drawText(
                 QRectF(0, y, self._label_width - 10, cell_h),
                 int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-                metrics.elidedText(item.label, Qt.TextElideMode.ElideRight, self._label_width - 12),
+                metrics.elidedText(
+                    _series_name(item),
+                    Qt.TextElideMode.ElideRight,
+                    self._label_width - 12,
+                ),
             )
         dimmed = self._dimmed()
         surface = QColor(tokens["surface"])
@@ -2379,6 +2505,19 @@ class DecadeGrid(GenreChart):
                     ),
                 )
 
+    def _caption_tooltip(self, position: QPointF) -> str:
+        figure = self._figure
+        if figure is None or not figure.timeline.periods or position.y() >= self._header:
+            return ""
+        periods = figure.timeline.periods
+        cell_width = (self.width() - self._label_width - 8) / len(periods)
+        if cell_width <= 0:
+            return ""
+        index = math.floor((position.x() - self._label_width) / cell_width)
+        if 0 <= index < len(periods):
+            return periods[index].display_label
+        return ""
+
     def tooltip_html(self, index: int) -> str:
         figure = self._figure
         if figure is None or not 0 <= index < len(self._targets):
@@ -2393,16 +2532,19 @@ class DecadeGrid(GenreChart):
             f"<b>{html.escape(counted_text(value, timeline.measure))}"
             + (f" · {html.escape(share_text(share))}" if share is not None else "")
             + "</b>",
-            f"{html.escape(item.label)}, {html.escape(timeline.periods[target.column].label)}",
+            f"{html.escape(_series_name(item))}, "
+            f"{html.escape(timeline.periods[target.column].display_label)}",
         ]
         note = timeline.periods[target.column].note
         if note:
             # A decade only partly inside the year range says so.
             lines.append(html.escape(note))
         if own is not None:
-            lines.append(html.escape(f"{share_text(own)} of all {item.label}"))
+            lines.append(
+                html.escape(msg.GTIME_OWN_SHARE(share=share_text(own), name=_series_name(item)))
+            )
         if target.pick is not None and target.pick.key in self._selected:
-            lines.append(html.escape(f"Selected ({len(self._selected):,} in all)"))
+            lines.append(html.escape(msg.GTIME_SELECTED(count=len(self._selected))))
         lines.extend(html.escape(text) for text in self._actions_text(target.pick))
         return "<br>".join(lines)
 
@@ -2430,7 +2572,7 @@ class DecadeGrid(GenreChart):
         }
         found.update(
             {
-                item.label: colours.pattern("" if item.other else item.family)
+                _series_name(item): colours.pattern("" if item.other else item.family)
                 for item in figure.timeline.series
             }
         )
@@ -2441,10 +2583,14 @@ class DecadeGrid(GenreChart):
         if figure is None or figure.timeline.empty:
             return self.empty_text()
         timeline = figure.timeline
-        parts = [f"{len(timeline.series):,} genres across {len(timeline.periods):,} decades."]
+        parts = [msg.GTIME_DECADES_INTRO(count=len(timeline.series), total=len(timeline.periods))]
         for item in timeline.series[:DESCRIBED]:
             peak = max(range(len(item.values)), key=lambda j: item.values[j])
-            parts.append(f"{item.label}: most in the {timeline.periods[peak].label}.")
+            parts.append(
+                msg.GTIME_MOST_DECADE(
+                    name=_series_name(item), period=timeline.periods[peak].display_label
+                )
+            )
         return " ".join(parts)
 
     def table_model(self) -> TableModel:
@@ -2499,11 +2645,12 @@ class FamilyMultiples(GenreChart):
 
     time_axis = True
 
-    title = "Families side by side"
+    title = msg.GTIME_FAMILIES_TITLE.text
     cache_idle_picture = True
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.title = msg.GTIME_FAMILIES_TITLE()
         self._figure: MultiplesFigure | None = None
         self._panels: list[QRectF] = []
         self._plots: list[QRectF] = []
@@ -2674,17 +2821,33 @@ class FamilyMultiples(GenreChart):
             title_font.setWeight(QFont.Weight.DemiBold)
             painter.setFont(title_font)
             peak = max(range(len(item.values)), key=lambda j: figure.shares[index][j])
+            peak_text = msg.GTIME_PEAK(
+                share=share_text(figure.shares[index][peak]),
+                period=timeline.periods[peak].display_label,
+            )
+            name_width = panel.width() * 0.6
+            if viewing_draft():
+                small_metrics = QFontMetricsF(self._small_font())
+                peak_width = min(
+                    small_metrics.horizontalAdvance(peak_text) + 2, panel.width() * 0.55
+                )
+                name_width = max(0.0, panel.width() - peak_width - 14)
+                peak_text = small_metrics.elidedText(
+                    peak_text, Qt.TextElideMode.ElideRight, peak_width
+                )
             painter.drawText(
                 QRectF(panel.left(), panel.top(), panel.width(), self._line() * 1.4),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                metrics.elidedText(item.label, Qt.TextElideMode.ElideRight, panel.width() * 0.6),
+                (QFontMetricsF(title_font) if viewing_draft() else metrics).elidedText(
+                    _series_name(item), Qt.TextElideMode.ElideRight, name_width
+                ),
             )
             painter.setFont(self._small_font())
             painter.setPen(QColor(tokens["muted"]))
             painter.drawText(
                 QRectF(panel.left(), panel.top(), panel.width() - 6, self._line() * 1.4),
                 int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-                f"peak {share_text(figure.shares[index][peak])} in {timeline.periods[peak].label}",
+                peak_text,
             )
             for tick in (0.0, self._top / 2, self._top):
                 y = plot.bottom() - tick / self._top * plot.height()
@@ -2701,19 +2864,25 @@ class FamilyMultiples(GenreChart):
                 painter.drawText(
                     QRectF(plot.left(), plot.bottom() + 2, plot.width() / 2, self._line()),
                     int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop),
-                    timeline.periods[0].label,
+                    timeline.periods[0].display_label,
                 )
                 painter.drawText(
-                    QRectF(plot.center().x(), plot.bottom() + 2, plot.width() / 2, self._line()),
+                    QRectF(
+                        plot.center().x(),
+                        plot.bottom() + 2,
+                        plot.width() / 2,
+                        self._line(),
+                    ),
                     int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop),
-                    timeline.periods[-1].label,
+                    timeline.periods[-1].display_label,
                 )
             painter.setFont(self.font())
             colour = colours[index]
             if len(points) > 1:
                 area, curve = self._paths[index]
                 painter.fillPath(
-                    area, faded(colour, AREA_WASH * (1.6 if index == hovered_row else 1))
+                    area,
+                    faded(colour, AREA_WASH * (1.6 if index == hovered_row else 1)),
                 )
                 if patterns[index] != "plain":
                     # The texture pass needs no antialiasing (its tiles are smooth already).
@@ -2757,7 +2926,8 @@ class FamilyMultiples(GenreChart):
                 continue
             painter.setPen(QPen(QColor(tokens["line_strong"]), GEOMETRY.hairline))
             painter.drawLine(
-                QPointF(points[column].x(), plot.top()), QPointF(points[column].x(), plot.bottom())
+                QPointF(points[column].x(), plot.top()),
+                QPointF(points[column].x(), plot.bottom()),
             )
             painter.setPen(QPen(surface, 2))
             painter.setBrush(colours[index])
@@ -2765,6 +2935,22 @@ class FamilyMultiples(GenreChart):
 
     def _focus_rect(self, target: Target) -> QRectF:
         return QRectF(target.centre.x() - 7, target.centre.y() - 7, 14, 14)
+
+    def _caption_tooltip(self, position: QPointF) -> str:
+        figure = self._figure
+        if figure is None:
+            return ""
+        for index, panel in enumerate(self._panels):
+            if panel.contains(position) and position.y() < panel.top() + self._line() * 1.4:
+                shares = figure.shares[index]
+                peak = max(range(len(shares)), key=lambda j: shares[j])
+                period = figure.timeline.periods[peak].display_label
+                return msg.GTIME_PEAKS(
+                    name=_series_name(figure.timeline.series[index]),
+                    share=share_text(shares[peak]),
+                    period=period,
+                )
+        return ""
 
     def tooltip_html(self, index: int) -> str:
         figure = self._figure
@@ -2777,12 +2963,13 @@ class FamilyMultiples(GenreChart):
         lines = [
             f"<b>{html.escape(share_text(figure.shares[target.row][target.column]))} · "
             f"{html.escape(counted_text(value, timeline.measure))}</b>",
-            f"{html.escape(item.label)}, {html.escape(timeline.periods[target.column].label)}",
+            f"{html.escape(_series_name(item))}, "
+            f"{html.escape(timeline.periods[target.column].display_label)}",
         ]
         if item.other and item.members:
             lines.append(html.escape(", ".join(name for name, _t in item.members[:6])))
         if target.pick is not None and target.pick.key in self._selected:
-            lines.append(html.escape(f"Selected ({len(self._selected):,} in all)"))
+            lines.append(html.escape(msg.GTIME_SELECTED(count=len(self._selected))))
         lines.extend(html.escape(text) for text in self._actions_text(target.pick))
         return "<br>".join(lines)
 
@@ -2795,13 +2982,16 @@ class FamilyMultiples(GenreChart):
         if figure is None or figure.timeline.empty:
             return self.empty_text()
         timeline = figure.timeline
-        parts = [f"{len(timeline.series):,} families, each its share of every period."]
+        parts = [msg.GTIME_FAMILIES_INTRO(count=len(timeline.series))]
         for index, item in enumerate(timeline.series[:DESCRIBED]):
             shares = figure.shares[index]
             peak = max(range(len(shares)), key=lambda j: shares[j])
             parts.append(
-                f"{item.label} peaks at {share_text(shares[peak])} in "
-                f"{timeline.periods[peak].label}."
+                msg.GTIME_PEAKS(
+                    name=_series_name(item),
+                    share=share_text(shares[peak]),
+                    period=timeline.periods[peak].display_label,
+                )
             )
         return " ".join(parts)
 
@@ -2875,7 +3065,7 @@ class GenreSwarm(GenreChart):
     """Every genre's count on a log axis, one dot each, coloured by its depth in the tree; the
     median as a line and the ten largest beside it."""
 
-    title = "Every genre"
+    title = msg.GTIME_EVERY_TITLE.text
     # The width the swarm was packed for differs from the shown one: the section packs it again.
     relayout_wanted = Signal(float)
     # A hover rings its dot (and lights its row) over the idle picture of every dot.
@@ -2883,6 +3073,7 @@ class GenreSwarm(GenreChart):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.title = msg.GTIME_EVERY_TITLE()
         self._figure: SwarmFigure | None = None
         self._plot = QRectF()
         self._list = QRectF()
@@ -2904,7 +3095,10 @@ class GenreSwarm(GenreChart):
         return min(260.0 * self._scale(), max(180.0, self.width() * 0.24))
 
     def axis_width(self, width: float | None = None) -> float:
-        return max(120.0, (width if width is not None else self.width()) - self.list_width() - 40)
+        return max(
+            120.0,
+            (width if width is not None else self.width()) - self.list_width() - 40,
+        )
 
     def preferred_height(self) -> int:
         figure = self._figure
@@ -2914,6 +3108,26 @@ class GenreSwarm(GenreChart):
         swarm = figure.layout.rows * figure.diameter + line * 5.2
         listing = (TOP_LIST + 2) * (line + 6)
         return round(max(swarm, listing, line * 14))
+
+    def _axis_title(self, figure: SwarmFigure) -> str:
+        unit = _unit(figure.every.measure)
+        return msg.GTIME_AXIS(unit=unit[:1].upper() + unit[1:])
+
+    def _median_title(self, figure: SwarmFigure) -> str:
+        return msg.GTIME_MEDIAN(amount=counted_text(figure.median, figure.every.measure))
+
+    def _caption_tooltip(self, position: QPointF) -> str:
+        figure = self._figure
+        if figure is None:
+            return ""
+        if position.y() < self._plot.top():
+            if position.x() >= self._list.left():
+                return msg.GTIME_TEN()
+            if figure.median > 0:
+                return self._median_title(figure)
+        if position.y() > self._plot.bottom() and position.x() < self._list.left():
+            return self._axis_title(figure)
+        return ""
 
     def _relayout(self) -> None:
         self._targets = []
@@ -2952,7 +3166,10 @@ class GenreSwarm(GenreChart):
         top = line * 1.6
         for rank, item in enumerate(figure.largest):
             rect = QRectF(
-                self._list.left() + 4, top + rank * row_height, list_width - 8, row_height
+                self._list.left() + 4,
+                top + rank * row_height,
+                list_width - 8,
+                row_height,
             )
             self._targets.append(
                 Target(self._pick(item), rect, row=1, column=rank, centre=rect.center())
@@ -2999,11 +3216,18 @@ class GenreSwarm(GenreChart):
                 text,
             )
             power *= 10
-        noun = measure_nouns(figure.every.measure)[1]
+        axis = self._axis_title(figure)
+        if viewing_draft():
+            axis = small.elidedText(axis, Qt.TextElideMode.ElideRight, max(0.0, plot.width() - 4))
         painter.drawText(
-            QRectF(plot.left(), plot.bottom() + small.height() + 6, plot.width(), small.height()),
+            QRectF(
+                plot.left(),
+                plot.bottom() + small.height() + 6,
+                plot.width(),
+                small.height(),
+            ),
             int(Qt.AlignmentFlag.AlignCenter),
-            f"{noun.capitalize()} per genre (log scale)",
+            axis,
         )
         painter.setFont(self.font())
         # The median.
@@ -3013,9 +3237,19 @@ class GenreSwarm(GenreChart):
             painter.setPen(pen)
             painter.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()))
             painter.setPen(QColor(tokens["text2"]))
-            text = f"Median {counted_text(figure.median, figure.every.measure)}"
+            text = self._median_title(figure)
+            left = x + 4
+            if viewing_draft():
+                metrics = self._metrics()
+                text = metrics.elidedText(
+                    text, Qt.TextElideMode.ElideRight, max(0.0, plot.width() - 4)
+                )
+                left = max(
+                    plot.left(),
+                    min(left, plot.right() - metrics.horizontalAdvance(text) - 2),
+                )
             painter.drawText(
-                QRectF(x + 4, 0, plot.right() - x, self._line() * 1.3),
+                QRectF(left, 0, plot.right() - left + 4, self._line() * 1.3),
                 int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
                 text,
             )
@@ -3041,14 +3275,25 @@ class GenreSwarm(GenreChart):
         painter.drawText(
             QRectF(self._list.left() + 4, 0, self._list.width() - 8, self._line() * 1.4),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            "The ten largest",
+            QFontMetricsF(bold).elidedText(
+                msg.GTIME_TEN(),
+                Qt.TextElideMode.ElideRight,
+                max(0.0, self._list.width() - 10),
+            )
+            if viewing_draft()
+            else msg.GTIME_TEN(),
         )
         painter.setFont(self.font())
         for target in self._targets[len(figure.every.genres) :]:
             self._paint_row(painter, tokens, target, hovered=False)
 
     def _paint_row(
-        self, painter: QPainter, tokens: dict[str, str], target: Target, *, hovered: bool
+        self,
+        painter: QPainter,
+        tokens: dict[str, str],
+        target: Target,
+        *,
+        hovered: bool,
     ) -> None:
         figure = self._figure
         if figure is None:
@@ -3063,11 +3308,16 @@ class GenreSwarm(GenreChart):
         painter.setBrush(depth_colour(item.depth, tokens))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.drawEllipse(QPointF(rect.left() + 8, rect.center().y()), 4.0, 4.0)
-        value = f"{item.value:,.0f}"
+        value = display_number(item.value, decimals=0)
         value_width = metrics.horizontalAdvance(value) + 6
         painter.setPen(QColor(tokens["text2"]))
         painter.drawText(
-            QRectF(rect.left() + 18, rect.top(), rect.width() - 20 - value_width, rect.height()),
+            QRectF(
+                rect.left() + 18,
+                rect.top(),
+                rect.width() - 20 - value_width,
+                rect.height(),
+            ),
             int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
             metrics.elidedText(
                 f"{target.column + 1}. {item.label}",
@@ -3122,19 +3372,22 @@ class GenreSwarm(GenreChart):
             rank = figure.ranks[index_of]
         else:
             order = sorted(ranked, key=lambda genre: genre.value, reverse=True)
-            rank = next((n for n, genre in enumerate(order, start=1) if genre.key == item.key), 0)
+            rank = next(
+                (n for n, genre in enumerate(order, start=1) if genre.key == item.key),
+                0,
+            )
         family = figure.every.family_labels.get(item.family, item.family)
-        kind = depth_name(item.depth)
+        kind = _depth_name(item.depth)
         lines = [
             f"<b>{html.escape(counted_text(item.value, figure.every.measure))}</b>",
             html.escape(item.label),
-            html.escape(kind if item.depth == 0 else f"{kind} of {family}"),
-            html.escape(f"Number {rank:,} of {len(ranked):,} genres"),
+            html.escape(kind if item.depth == 0 else msg.GTIME_PART_OF(kind=kind, family=family)),
+            html.escape(msg.GTIME_POSITION(number=rank, count=len(ranked))),
         ]
         if figure.every.measure != "tracks":
-            lines.append(html.escape(f"{item.tracks:,} tracks"))
+            lines.append(html.escape(msg.GTIME_TOOLTIP_TRACKS(count=item.tracks)))
         if target.pick is not None and target.pick.key in self._selected:
-            lines.append(html.escape(f"Selected ({len(self._selected):,} in all)"))
+            lines.append(html.escape(msg.GTIME_SELECTED(count=len(self._selected))))
         lines.extend(html.escape(text) for text in self._actions_text(target.pick))
         return "<br>".join(lines)
 
@@ -3146,7 +3399,7 @@ class GenreSwarm(GenreChart):
         depths = sorted({item.depth for item in figure.every.genres})
         if len(depths) < 2:
             return []
-        return [(depth_name(depth), depth_colour(depth, tokens), False) for depth in depths[:4]]
+        return [(_depth_name(depth), depth_colour(depth, tokens), False) for depth in depths[:4]]
 
     def describe(self) -> str:
         figure = self._figure
@@ -3154,8 +3407,10 @@ class GenreSwarm(GenreChart):
             return self.empty_text()
         every = figure.every
         parts = [
-            f"{len(every.genres):,} genres; the median genre has "
-            f"{counted_text(figure.median, every.measure)}. The largest:"
+            msg.GTIME_EVERY_INTRO(
+                count=len(every.genres),
+                amount=counted_text(figure.median, every.measure),
+            )
         ]
         parts.extend(
             f"{item.label} {counted_text(item.value, every.measure)}." for item in figure.largest
@@ -3174,11 +3429,11 @@ class GenreSwarm(GenreChart):
         for rank, item in enumerate(ranked, start=1):
             rows.append(
                 (
-                    (f"{rank:,}", float(rank)),
+                    (display_number(rank), float(rank)),
                     (item.label, item.label.casefold()),
                     (every.family_labels.get(item.family, item.family), item.family),
-                    (depth_name(item.depth), float(item.depth)),
-                    (f"{item.value:,.0f}", float(item.value)),
+                    (_depth_name(item.depth), float(item.depth)),
+                    (display_number(item.value, decimals=0), float(item.value)),
                 )
             )
             pick = self._pick(item)

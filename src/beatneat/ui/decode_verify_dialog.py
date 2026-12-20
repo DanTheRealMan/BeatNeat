@@ -57,9 +57,12 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.job_progress import ScopeProgress, job_line
-from beatneat.automation.desktop_server import SERVER_MODE_LABEL, DesktopServer
-from beatneat.domain.decode_verify import GLITCH_CODE, GLITCH_LABEL, VERDICT_LABELS
-from beatneat.ui.action_availability import report_blocker, waits_for
+from beatneat.automation.desktop_server import DesktopServer
+from beatneat.domain.decode_verify import GLITCH_CODE, VERDICT_LABELS
+from beatneat.messages import Catalog, Message, using_catalog, viewing_draft
+from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import report_blocker
+from beatneat.ui.activity_jobs import job_progress
 from beatneat.ui.job_choices import confirm_cancel
 from beatneat.ui.service_task import Progress, TaskRunner, Work
 from beatneat.ui.table_widgets import fit_table_contents, remember_table_layout
@@ -68,23 +71,29 @@ from beatneat.ui.tool_common import plural
 from beatneat.ui.tool_run import STEP_CHOOSE, STEP_RESULTS, STEP_RUN, StepIndicator
 from beatneat.ui.tool_server_service import ToolWritePreview, ToolWriteRoute
 
-INTRO: Final = (
-    "BeatNeat decodes each file from its first frame to its last, as a player does, to find "
-    "damage inside the audio: decoder errors, a FLAC whose audio no longer matches its MD5 "
-    "signature, runs of digital silence and audio cut short. It also finds MP3 files that play "
-    "with glitches: the music jumps where frames are missing or damaged. Files are only read. "
-    "A file verified before is decoded again only when it changed, or once when it is an MP3 "
-    "whose earlier check showed an old encoder's warnings (for the glitch check) or wrong "
-    "checksums (to see whether the encoder left them empty)."
+INTRO: Final = words.DECODE_INTRO.text
+# Layout keys and mode values are independent of the language shown on screen.
+_COLUMNS: Final = (
+    words.DECODE_FILE,
+    words.DECODE_VERDICT,
+    words.DECODE_FINDINGS,
+    words.DECODE_VERIFIED_AT,
 )
-HEADERS: Final = ("File", "Verdict", "What the decode found", "Verified")
-MODES: Final = (
-    ("Files not verified yet", "missing"),
-    ("Also files not verified since…", "not_verified_since"),
-    ("Every file again", "all"),
-    # 0.8.64: the glitch check alone, for the MP3s checked before it existed.
-    ("MP3s not checked for glitches yet (no decode)", "stream_only"),
+HEADERS: Final = tuple(label.text for label in _COLUMNS)
+_MODES: Final = (
+    (words.DECODE_MISSING, "missing"),
+    (words.DECODE_SINCE, "not_verified_since"),
+    (words.DECODE_ALL, "all"),
+    (words.DECODE_STREAM, "stream_only"),
 )
+MODES: Final = tuple((label.text, value) for label, value in _MODES)
+_VERDICT_NAMES: Final = {
+    "verified": words.DECODE_VERIFIED,
+    "attention": words.DECODE_ATTENTION,
+    "damaged": words.DECODE_DAMAGED,
+    "undecodable": words.DECODE_UNDECODABLE,
+    "decoder_missing": words.DECODE_DECODER_MISSING,
+}
 # 0.8.64: the files the glitch check alone reads at once, by default and at most.
 STREAM_WORKERS: Final = 2
 MAX_STREAM_WORKERS: Final = 8
@@ -101,7 +110,7 @@ _NOT_READ: Final = (
 _UNREAD_IN_A_ROW: Final = 8
 LISTED: Final = ("damaged", "undecodable", "attention")
 # Review T1008t: the Verdict of a saved result judged with an earlier header finding.
-HEADER_RECHECK_SUFFIX: Final = "(awaits a header recheck)"
+HEADER_RECHECK_SUFFIX: Final = words.DECODE_RECHECK.text
 # Review T1008q: the states of saved results a run's totals give per file (a decode's verdicts, or
 # the glitch check alone's walk states); a part's other states are its files without a result.
 _VERDICTS: Final = frozenset({*VERDICT_LABELS, "decoded_not_fully_checked"})
@@ -117,34 +126,34 @@ def summary_text(summary: Mapping[str, Any] | None) -> str:
     verified"."""
 
     if not summary:
-        return "Reading how far the Library is verified…"
+        return words.DECODE_RESULT_LOADING()
     verified = int(summary.get("verified_current") or 0)
     unchecked = int(summary.get("not_fully_checked") or 0)
     total = int(summary.get("in_scope") or 0)
-    parts = [f"Verified {verified:,} of {total:,} files"]
+    parts = [words.DECODE_RESULT_VERIFIED(done=verified, total=total)]
     if unchecked:
-        parts.append(f"{unchecked:,} decoded, not fully checked for glitches")
+        parts.append(words.DECODE_RESULT_PARTIAL(count=unchecked))
     undecodable = int(summary.get("undecodable") or 0)
     damaged = int(summary.get("damaged") or 0) - undecodable
     if damaged > 0:
-        parts.append(f"{damaged:,} damaged")
+        parts.append(words.DECODE_RESULT_DAMAGE(n=damaged))
     if undecodable:
-        parts.append(f"{undecodable:,} can't be decoded")
+        parts.append(words.DECODE_RESULT_UNDECODABLE(n=undecodable))
     # 0.8.64: information, apart from the damage.
     glitches = int(summary.get("glitches") or 0)
     if glitches:
-        parts.append(f"{glitches:,} {'plays' if glitches == 1 else 'play'} with glitches")
+        parts.append(words.DECODE_RESULT_GLITCH(n=glitches))
     coverage = summary.get("glitch_check")
     if isinstance(coverage, Mapping):
         songs, checked = int(coverage.get("mp3") or 0), int(coverage.get("checked") or 0)
         if checked < songs:
-            parts.append(f"checked for glitches: {checked:,} of {songs:,} MP3 files")
+            parts.append(words.DECODE_RESULT_COVERAGE(done=checked, total=songs))
     changed = int(summary.get("changed_since_verified") or 0)
     if changed:
-        parts.append(f"{changed:,} changed since verified")
+        parts.append(words.DECODE_RESULT_CHANGED(count=changed))
     oldest = summary.get("oldest_verified_at")
     if isinstance(oldest, str) and oldest and int(summary.get("current_results") or 0):
-        parts.append(f"oldest check {oldest[:10]}")
+        parts.append(words.DECODE_RESULT_OLDEST(date=oldest[:10]))
     return " · ".join(parts)
 
 
@@ -189,10 +198,18 @@ def _in_run(result: Mapping[str, Any]) -> int:
     return int(result.get("selected") or 0)
 
 
-_NOT_ANSWERING_TEXT: Final = (
-    "Paused: a file on the share did not answer while the check looked at the files it counted "
-    "on disk; Continue when the share answers."
-)
+def _display_step(sentence: str, result: Mapping[str, Any]) -> str:
+    """Only localize an exact service offer. Other advice stays as received."""
+    if sentence == words.DECODE_RESULT_CONTINUE_STREAM.text:
+        return words.DECODE_RESULT_CONTINUE_STREAM()
+    limit = result.get("limit")
+    if (
+        type(limit) is int
+        and limit > 0
+        and sentence == f"Continue checks up to {plural(limit, 'more file')}."
+    ):
+        return words.DECODE_RESULT_LIMIT(n=limit)
+    return sentence
 
 
 def _step_text(result: Mapping[str, Any], said: str) -> str:
@@ -204,9 +221,13 @@ def _step_text(result: Mapping[str, Any], said: str) -> str:
     step = result.get("next_step")
     if not isinstance(step, str) or not step.strip():
         return ""
+    # Compare the service's English sentences with our English summary, never a draft.
+    if viewing_draft():
+        with using_catalog(Catalog("en")):
+            said = _stream_summary(result)
     known = said.casefold()
     extra = [
-        sentence
+        _display_step(sentence, result)
         for sentence in re.split(r"(?<=[.!?])\s+", step.strip())
         if sentence.casefold() not in known
         and not (sentence.startswith("Continue the Full decode check") and "continue" in known)
@@ -218,80 +239,64 @@ def stream_result_text(result: Mapping[str, Any]) -> str:
     """0.8.64: one plain sentence about a run of the glitch check alone (mode ``stream_only``)."""
 
     result = _cumulative(result)
+    text = _stream_summary(result)
+    return text + _step_text(result, text) + words.INTEGRITY_RECHECK_UNCHANGED()
+
+
+def _stream_summary(result: Mapping[str, Any]) -> str:
     statuses = result.get("by_status")
     counts = statuses if isinstance(statuses, Mapping) else {}
     stored = int(result.get("stored") or 0)
     glitches = int(result.get("glitches") or 0)
-    said = "none plays" if not glitches else f"{glitches:,} {'plays' if glitches == 1 else 'play'}"
+    said = words.DECODE_RESULT_GLITCH(n=glitches) if glitches else words.DECODE_RESULT_NONE()
     if result.get("status") in {"stopped", "paused"}:
         reason = result.get("stop_reason")
-        verb = "was" if stored == 1 else "were"
-        done = (
-            f"{plural(stored, 'MP3')} {verb} checked for glitches ({said} with glitches) and kept"
-        )
+        done = words.DECODE_RESULT_STREAM_SAVED(n=stored, detail=said)
         if reason == "source_unreachable":
-            text = (
-                f"Paused: the network share could not be reached. {done}. When the share is "
-                "back, Continue or the next check goes on with the rest, starting with the files "
-                "it could not read."
-            )
+            text = words.DECODE_RESULT_OUTAGE(detail=done)
         elif reason == "share_unavailable" and result.get("share_not_answering"):
             # Review T1008r: the check of the run's walks on disk met a share that did not answer
             # (review T1008s: the step, added below, says so and what to do).
             text = (
-                f"Paused. {done}." if result.get("next_step") else f"{_NOT_ANSWERING_TEXT} {done}."
+                words.DECODE_RESULT_PAUSED(detail=done)
+                if result.get("next_step")
+                else f"{words.DECODE_RESULT_NOT_ANSWERING()} {done}."
             )
         elif reason == "share_unavailable":
-            text = (
-                f"Paused: {_UNREAD_IN_A_ROW} files in a row could not be read. {done}. Continue "
-                "reads them again, a few times at most, and goes on with the rest."
-            )
+            text = words.DECODE_RESULT_ROW(count=_UNREAD_IN_A_ROW, detail=done)
         elif reason == "read_again":
             # Review T1008l: files left to read again, each under its few tries (review T1008s:
             # in the step's words, which the summary then adds to: a scan first, say).
             again = int(result.get("read_again") or 0)
-            them = "it" if again == 1 else "them"
-            text = (
-                f"Paused: {plural(again, 'MP3')} couldn't be checked yet; Continue tries {them} "
-                f"again. {done}."
-            )
+            text = words.DECODE_RESULT_RETRY_STREAM(n=again, detail=done)
         else:
-            text = f"Cancelled. {done}; Continue or the next check goes on with the rest."
+            text = words.DECODE_RESULT_STREAM_CANCELLED(detail=done)
     elif not _in_run(result):
         text = (
-            "No MP3 to check for glitches now."
+            words.DECODE_RESULT_NO_STREAM()
             if int(result.get("waiting_for_full_check") or 0)
-            else "Every MP3 is checked for glitches; nothing to do."
+            else words.DECODE_RESULT_ALL_STREAM()
         )
     elif not stored and _unsaved(counts):
-        text = "No glitch check was saved."
+        text = words.DECODE_RESULT_STREAM_MISSING()
     elif not stored and _changed(result):
         # Review T1008s: every walk of the run is of bytes no longer on disk (the step says why).
-        text = "No glitch check of this run is current now."
+        text = words.DECODE_RESULT_STREAM_OLD()
     else:
-        them = "it" if stored == 1 else "them"
-        text = (
-            f"Checked {plural(stored, 'MP3')} for glitches without decoding {them}; "
-            f"{said} with glitches."
-        )
+        text = words.DECODE_RESULT_STREAM(n=stored, detail=said)
     part = sum(int(counts.get(state) or 0) for state in _NOT_WHOLE)
     if part:
-        text += f" {plural(part, 'file')} could be checked only in part."
+        text += " " + words.DECODE_RESULT_ONLY_PART(n=part)
     unread = sum(int(counts.get(state) or 0) for state in _NOT_READ)
     if unread:
-        text += f" {plural(unread, 'file')} could not be read as scanned; a later check takes them."
-    text += _unsaved_text(counts, "MP3")
+        text += " " + words.DECODE_RESULT_UNREAD(n=unread)
+    text += _unsaved_text(counts, words.DECODE_RESULT_MP3)
     # Review T1008h: their decode was judged under another sensitivity; the full check judges
     # them again under the chosen one, and the glitch check alone takes them after.
     waiting = int(result.get("waiting_for_full_check") or 0)
     if waiting:
-        verb, their = ("waits", "its") if waiting == 1 else ("wait", "their")
-        text += (
-            f" {plural(waiting, 'MP3')} {verb} for the next Full decode check: {their} findings "
-            "were judged under another sensitivity."
-        )
-    # Review T1008s: the service's step (it carries the limit of each Continue too).
-    return text + _step_text(result, text) + " No file changed."
+        text += " " + words.DECODE_RESULT_WAITING(n=waiting)
+    return text
 
 
 def _changed(result: Mapping[str, Any]) -> int:
@@ -307,30 +312,18 @@ def _unsaved(counts: Mapping[str, Any]) -> int:
     return sum(int(counts.get(state) or 0) for state in ("not_saved", "superseded", "needs_scan"))
 
 
-def _unsaved_text(counts: Mapping[str, Any], noun: str) -> str:
+def _unsaved_text(counts: Mapping[str, Any], noun: Message) -> str:
     """Review T1008j: why measured files have no result, in words ("" when none)."""
 
     text = ""
-    scan = int(counts.get("needs_scan") or 0)
-    if scan:
-        it = "it" if scan == 1 else "them"
-        text += (
-            f" {plural(scan, noun)} changed since the Library last scanned {it}: scan {it} "
-            f"again, then check {it}."
-        )
-    newer = int(counts.get("superseded") or 0)
-    if newer:
-        verb, it = ("was", "it") if newer == 1 else ("were", "them")
-        text += (
-            f" {plural(newer, noun)} {verb} not saved: a newer scan or result of {it} came first."
-        )
-    refused = int(counts.get("not_saved") or 0)
-    if refused:
-        verb, it = ("was", "it") if refused == 1 else ("were", "them")
-        text += (
-            f" {plural(refused, noun)} {verb} not saved: the sensitivity kept changing while "
-            f"{it} {'was' if refused == 1 else 'were'} saved; the next check takes {it} again."
-        )
+    for state, reason in (
+        ("needs_scan", words.DECODE_RESULT_SCAN),
+        ("superseded", words.DECODE_RESULT_NEWER),
+        ("not_saved", words.DECODE_RESULT_REFUSED),
+    ):
+        count = int(counts.get(state) or 0)
+        if count:
+            text += " " + reason(n=count, files=noun(n=count))
     return text
 
 
@@ -352,71 +345,53 @@ def result_text(result: Mapping[str, Any]) -> str:
     done = max(0, int(result.get("stored") or 0) - unchecked - undecodable)
     damaged = int(counts.get("damaged") or 0)
     if result.get("status") == "stopped":
-        text = (
-            f"Cancelled after {plural(done, 'file')}; the results so far are kept and Verify "
-            "checks the rest."
-        )
+        text = words.DECODE_RESULT_CANCELLED(n=done)
     elif result.get("share_not_answering"):
         # Review T1008r: the check of the run's credits on disk met a share that did not answer.
-        text = f"{_NOT_ANSWERING_TEXT} Verified {plural(done, 'file')} so far."
+        text = words.DECODE_RESULT_NOT_ANSWERING() + " " + words.DECODE_RESULT_SO_FAR(n=done)
     elif not _in_run(result):
-        text = "Every file has a result; nothing changed since."
+        text = words.DECODE_RESULT_CURRENT()
     elif not int(result.get("stored") or 0) and _unsaved(counts):
-        text = "No result was saved."
+        text = words.DECODE_RESULT_NO_RESULT()
     else:
-        text = f"Verified {plural(done, 'file')}."
+        text = words.DECODE_RESULT_DONE(n=done)
     if unchecked:
-        verb = "was" if unchecked == 1 else "were"
-        text += f" {plural(unchecked, 'file')} {verb} decoded but not fully checked for glitches."
+        text += " " + words.DECODE_RESULT_INCOMPLETE(n=unchecked)
     if failed:
-        text += f" {plural(failed, 'file')} could not be checked: the decode was not completed."
+        text += " " + words.DECODE_RESULT_FAILED(n=failed)
     if gone:
-        noun = plural(gone, "file")
-        text += f" {noun} could not be found (moved, deleted or its drive is offline)."
+        text += " " + words.DECODE_RESULT_GONE(n=gone)
     if changed:
-        noun, has = plural(changed, "file"), "has" if changed == 1 else "have"
-        text += f" {noun} changed while it was checked and {has} no new result."
+        text += " " + words.DECODE_RESULT_CHANGED_DURING(n=changed)
     to_do = int(result.get("still_to_do") or 0)
     if to_do:
-        # Review T1008t: counted in an earlier part, not checked again now: not counted as checked.
-        are = "is" if to_do == 1 else "are"
-        text += (
-            f" {plural(to_do, 'file')} this check counted before could not be checked again and "
-            f"{are} not counted as checked yet."
-        )
-    text += _unsaved_text(counts, "file")
+        # Review T1008t: counted in an earlier part, not checked again now.
+        text += " " + words.DECODE_RESULT_TO_DO(n=to_do)
+    text += _unsaved_text(counts, words.DECODE_RESULT_FILES)
     if damaged:
-        text += f" {damaged:,} damaged."
+        text += " " + words.DECODE_RESULT_DAMAGE(n=damaged) + "."
     if undecodable:
-        text += f" {undecodable:,} can't be decoded."
-    # 0.8.64: the MP3s checked again for glitches, and the files found playing with glitches.
+        text += " " + words.DECODE_RESULT_UNDECODABLE(n=undecodable) + "."
     rechecked = int(result.get("glitch_recheck") or 0)
     if rechecked:
-        noun = "MP3 was" if rechecked == 1 else "MP3s were"
-        text += f" {rechecked:,} {noun} checked again for glitches."
+        text += " " + words.DECODE_RESULT_GLITCH_AGAIN(n=rechecked)
     checked = int(result.get("checksum_recheck") or 0)
     if checked:
-        noun = "MP3 was" if checked == 1 else "MP3s were"
-        text += f" {checked:,} {noun} checked again for the checksums."
+        text += " " + words.DECODE_RESULT_CHECKSUM(n=checked)
     glitches = int(result.get("glitches") or 0)
     if glitches:
-        text += f" {glitches:,} {'plays' if glitches == 1 else 'play'} with glitches."
+        text += " " + words.DECODE_RESULT_GLITCH(n=glitches) + "."
     if kept:
-        noun = "file keeps its" if kept == 1 else "files keep their"
-        text += f" {kept:,} {noun} earlier result: the check could not be completed."
+        text += " " + words.DECODE_RESULT_KEPT(n=kept)
     if not result.get("decoder_available", True):
-        text += (
-            " ffmpeg was not found: set it in "
-            "Settings > Audio and formats > Formats and conversion."
-        )
+        text += " " + words.DECODE_RESULT_FFMPEG()
     if result.get("stop_reason") == "read_again":
         # Review T1008l: the run paused for the files it left to check again.
         again = int(result.get("read_again") or 0)
-        them = "it" if again == 1 else "them"
-        text += f" {plural(again, 'file')} couldn't be checked yet; Continue tries {them} again."
+        text += " " + words.DECODE_RESULT_RETRY(n=again)
     if note := result.get("scan_error_note"):
         text += f" {note}"
-    return text + _limit_text(result) + " No file changed."
+    return text + _limit_text(result) + words.INTEGRITY_RECHECK_UNCHANGED()
 
 
 def _limit_text(result: Mapping[str, Any]) -> str:
@@ -430,7 +405,11 @@ def _limit_text(result: Mapping[str, Any]) -> str:
     if not isinstance(limit, int) or limit < 1:
         return ""
     sentence = f"Continue checks up to {plural(limit, 'more file')}."
-    return f" {sentence}" if sentence in str(result.get("next_step") or "") else ""
+    return (
+        " " + words.DECODE_RESULT_LIMIT(n=limit)
+        if sentence in str(result.get("next_step") or "")
+        else ""
+    )
 
 
 class RunToken:
@@ -587,8 +566,8 @@ class DecodeVerifyDialog(QDialog):
             self.setWindowFlags(Qt.WindowType.Widget)
         self._window = window
         self.setObjectName("decodeVerifyDialog")
-        self.setWindowTitle("Full decode check")
-        self.setAccessibleName("Full decode check")
+        self.setWindowTitle(words.TOOLS_CATALOG_DECODE_VERIFY_NAME())
+        self.setAccessibleName(words.TOOLS_CATALOG_DECODE_VERIFY_NAME())
         self.setModal(False)
         self.resize(960, 600)
         self._service: Any = None
@@ -625,11 +604,11 @@ class DecodeVerifyDialog(QDialog):
             layout.setContentsMargins(0, 0, 0, 0)
         else:
             layout.setContentsMargins(16, 16, 16, 16)
-            heading = QLabel("Full decode check")
+            heading = QLabel(words.TOOLS_CATALOG_DECODE_VERIFY_NAME())
             heading.setProperty("typeStyle", "title")
             layout.addWidget(heading)
             layout.addWidget(self.steps)
-        intro = QLabel(INTRO)
+        intro = QLabel(words.DECODE_INTRO())
         intro.setObjectName("decodeVerifyIntro")
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -639,19 +618,19 @@ class DecodeVerifyDialog(QDialog):
         self.summary_label.setWordWrap(True)
         layout.addWidget(self.summary_label)
         choose = QHBoxLayout()
-        which = QLabel("Which files")
+        which = QLabel(words.DECODE_WHICH())
         choose.addWidget(which)
         self.mode = QComboBox()
         which.setBuddy(self.mode)
         self.mode.setObjectName("decodeVerifyModeComboBox")
-        self.mode.setAccessibleName("Which files the Full decode check verifies")
-        for label, value in MODES:
-            self.mode.addItem(label, value)
+        self.mode.setAccessibleName(words.DECODE_SCOPE())
+        for label, value in _MODES:
+            self.mode.addItem(label(), value)
         self.mode.currentIndexChanged.connect(self._mode_changed)
         choose.addWidget(self.mode)
         self.since = QDateEdit()
         self.since.setObjectName("decodeVerifySinceDateEdit")
-        self.since.setAccessibleName("Verify again the files last verified before this date")
+        self.since.setAccessibleName(words.DECODE_DATE())
         self.since.setCalendarPopup(True)
         self.since.setDisplayFormat("yyyy-MM-dd")
         self.since.setDate(QDate.currentDate().addMonths(-6))
@@ -659,10 +638,10 @@ class DecodeVerifyDialog(QDialog):
         # 0.8.64: the files the glitch check alone reads at once (gentle on a network share).
         self.workers = QSpinBox()
         self.workers.setObjectName("decodeVerifyStreamWorkersSpinBox")
-        self.workers.setAccessibleName("MP3s the glitch check reads at once")
+        self.workers.setAccessibleName(words.DECODE_WORKERS())
         self.workers.setRange(1, MAX_STREAM_WORKERS)
         self.workers.setValue(STREAM_WORKERS)
-        self.workers.setPrefix("Read at once: ")
+        self.workers.setPrefix(words.DECODE_READ())
         self.workers.setVisible(False)
         choose.addWidget(self.since)
         choose.addWidget(self.workers)
@@ -670,18 +649,18 @@ class DecodeVerifyDialog(QDialog):
         layout.addLayout(choose)
         self.progress_bar = QProgressBar()
         self.progress_bar.setObjectName("decodeVerifyProgressBar")
-        self.progress_bar.setAccessibleName("Full decode check progress")
+        self.progress_bar.setAccessibleName(words.DECODE_PROGRESS())
         self.progress_bar.setVisible(False)
         layout.addWidget(self.progress_bar)
         self.status_label = QLabel("")
         self.status_label.setObjectName("decodeVerifyStatusLabel")
         self.status_label.setWordWrap(True)
-        self.status_label.setAccessibleName("Full decode check status")
+        self.status_label.setAccessibleName(words.DECODE_STATUS())
         layout.addWidget(self.status_label)
         self.table = QTableWidget(0, len(HEADERS))
         self.table.setObjectName("decodeVerifyTable")
-        self.table.setAccessibleName("Files the full decode found damaged or worth a look")
-        self.table.setHorizontalHeaderLabels(HEADERS)
+        self.table.setAccessibleName(words.DECODE_TABLE())
+        self.table.setHorizontalHeaderLabels([label() for label in _COLUMNS])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -690,45 +669,48 @@ class DecodeVerifyDialog(QDialog):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemSelectionChanged.connect(self._update_buttons)
         remember_table_layout(
-            self.table, getattr(window, "_session_factory", None), "decode-verification-findings"
+            self.table,
+            getattr(window, "_session_factory", None),
+            "decode-verification-findings",
+            column_ids=HEADERS,
         )
         layout.addWidget(self.table, 1)
         buttons = QHBoxLayout()
         self.start_button = self._button(
-            "Verify", "decodeVerifyStartButton", "primary", "Decode files and save the results."
+            words.DECODE_VERIFY(), "decodeVerifyStartButton", "primary", words.DECODE_VERIFY_TIP()
         )
         self.start_button.clicked.connect(self.start)
         buttons.addWidget(self.start_button)
         self.pause_button = self._button(
-            "Pause",
+            words.TOOL_RUN_PAUSE(),
             "decodeVerifyPauseButton",
             "quiet",
-            "Hold the check before the next file; Continue goes on.",
+            words.DECODE_PAUSE_TIP(),
         )
         self.pause_button.clicked.connect(self.toggle_pause)
         buttons.addWidget(self.pause_button)
         # 0.8.61: Cancel (it asks first) instead of Stop; Pause keeps the run for Continue.
         self.cancel_button = self._button(
-            "Cancel…",
+            words.TOOL_RUN_CANCEL(),
             "decodeVerifyCancelButton",
             "quiet",
-            "End the check and discard its run (it asks first); every result so far is kept "
-            "and Verify checks the rest.",
+            words.DECODE_CANCEL_TIP(),
         )
         self.cancel_button.clicked.connect(self.cancel)
         buttons.addWidget(self.cancel_button)
         buttons.addStretch(1)
         self.replace_button = self._button(
-            "Replace from backup…",
+            words.DECODE_REPLACE(),
             "decodeVerifyReplaceButton",
             "write",
-            "Look for cleaner copies of the selected damaged MP3 and FLAC files in the mirror "
-            "folders and take their audio under the files' own tags (asks first).",
+            words.DECODE_REPLACE_TIP(),
         )
         self.replace_button.clicked.connect(self.replace_from_backup)
         buttons.addWidget(self.replace_button)
         if not embedded:
-            close = self._button("Close", "decodeVerifyCloseButton", "quiet", "Hide this window.")
+            close = self._button(
+                words.CLOSE(), "decodeVerifyCloseButton", "quiet", words.DECODE_HIDE()
+            )
             close.clicked.connect(self.close)
             buttons.addWidget(close)
         layout.addLayout(buttons)
@@ -786,10 +768,12 @@ class DecodeVerifyDialog(QDialog):
 
         route = ToolWriteRoute(lease, holder)
 
+        changed_message = words.DECODE_WRITER_CHANGED()
+
         def read(_progress: Progress) -> object:
             server = route.connect_server()
             if server is None:
-                raise RuntimeError("The database writer changed. Reopen Full decode check.")
+                raise RuntimeError(changed_message)
             return server.call(_FINDINGS, {"statuses": list(LISTED), "limit": 1_000})
 
         self._reader.start("findings", read)
@@ -804,29 +788,31 @@ class DecodeVerifyDialog(QDialog):
 
     def _on_read_failed(self, _phase: str, message: str) -> None:
         if not self._closed:
-            self.summary_label.setText(f"The results could not be read: {message[:300]}")
+            self.summary_label.setText(words.DECODE_READ_FAILED(message=message[:300]))
 
     def show_items(self, items: list[dict[str, Any]]) -> None:
         self._items = items
         self.table.setRowCount(len(items))
         for row, item in enumerate(items):
             findings = [str(entry.get("text") or "") for entry in item.get("findings") or []]
-            label = VERDICT_LABELS.get(str(item.get("status")), str(item.get("status")))
+            status = str(item.get("status"))
+            verdict = _VERDICT_NAMES.get(status)
+            label = verdict() if verdict is not None else VERDICT_LABELS.get(status, status)
             if item.get("status") == "attention" and any(
                 entry.get("code") == GLITCH_CODE for entry in item.get("findings") or []
             ):
-                label = GLITCH_LABEL  # 0.8.64: worth a look, because it plays with glitches
+                label = words.DECODE_GLITCH()  # Worth a look, not damaged.
             if item.get("header_recheck"):
                 # Review T1008t: saved under an earlier header finding; the next check redoes it.
-                label = f"{label} {HEADER_RECHECK_SUFFIX}"
+                label = f"{label} {words.DECODE_RECHECK()}"
                 findings.append(str(item.get("header_recheck_note") or ""))
-            words = (
+            cells = (
                 str(item.get("path") or ""),
                 label,
                 "; ".join(findings) or "—",
                 str(item.get("verified_at") or "")[:16].replace("T", " "),
             )
-            for column, text in enumerate(words):
+            for column, text in enumerate(cells):
                 cell = QTableWidgetItem(text)
                 cell.setToolTip("\n".join([str(item.get("path") or ""), *findings]))
                 self.table.setItem(row, column, cell)
@@ -852,10 +838,10 @@ class DecodeVerifyDialog(QDialog):
         if self._closed:
             return False
         if self._runner.busy:
-            self.status_label.setText(waits_for("the current decode check"))
+            self.status_label.setText(words.DECODE_WAIT())
             return False
         if self._paused_run is not None:
-            self.status_label.setText("Continue or cancel the paused decode check first.")
+            self.status_label.setText(words.DECODE_PAUSED_FIRST())
             return False
         lease = getattr(self._window, "writer_lease_controller", None)
         route = ToolWriteRoute.begin(lease, self.status_label.setText)
@@ -881,10 +867,12 @@ class DecodeVerifyDialog(QDialog):
             if workers is not None:
                 arguments["workers"] = workers
 
+            changed_message = words.DECODE_NEW_CHECK()
+
             def run_server(progress: Progress) -> object:
                 server = route.connect_server()
                 if server is None:
-                    raise RuntimeError("The database writer changed. Start a new check.")
+                    raise RuntimeError(changed_message)
                 return _follow_server(server, arguments, token, progress)
 
             return self._start_verify(run_server, token, on_server=True)
@@ -973,14 +961,14 @@ class DecodeVerifyDialog(QDialog):
         if started:
             self.progress_bar.setRange(0, 0)
             self.progress_bar.setVisible(True)
-            self._show_verify_status("Choosing the files to verify…")
+            self._show_verify_status(words.DECODE_CHOOSING())
             self._ticker.start()
         self._update_buttons()
         return started
 
     def _show_verify_status(self, text: str) -> None:
         self.status_label.setText(
-            f"{SERVER_MODE_LABEL} · {text}" if self._verify_on_server else text
+            f"{words.HOME_RUNNING_SERVER()} · {text}" if self._verify_on_server else text
         )
 
     def toggle_pause(self) -> None:
@@ -1021,7 +1009,7 @@ class DecodeVerifyDialog(QDialog):
             token.pause()
             self._progress.pause()
         if self._verify_on_server:
-            self._show_verify_status("Pausing after the files being decoded…")
+            self._show_verify_status(words.DECODE_PAUSE_DECODE())
         else:
             self._show_progress()
         self._update_buttons()
@@ -1034,7 +1022,7 @@ class DecodeVerifyDialog(QDialog):
         progress = self._progress
         if not confirm_cancel(
             self,
-            "Replacing from backup" if replacing else "Full decode check",
+            words.DECODE_REPLACE_JOB() if replacing else words.TOOLS_CATALOG_DECODE_VERIFY_NAME(),
             done=progress.done if progress.started and not replacing else 0,
             total=progress.total if not replacing else None,
             unit="files",
@@ -1048,12 +1036,10 @@ class DecodeVerifyDialog(QDialog):
         paused_run = self._paused_run
         if isinstance(paused_run, _PausedLocal) and not self._runner.busy:
             self._paused_run = None
-            self.status_label.setText(
-                "Cancelled. Every result so far is kept; the next check takes the rest."
-            )
+            self.status_label.setText(words.DECODE_CANCELLED())
         elif isinstance(paused_run, _PausedDecode) and not self._runner.busy:
             self._paused_run = None
-            self._show_verify_status("Cancelling the paused check…")
+            self._show_verify_status(words.DECODE_CANCEL_PAUSED())
             server_run = paused_run
             self._runner.start(
                 "stop_paused",
@@ -1061,7 +1047,7 @@ class DecodeVerifyDialog(QDialog):
             )
         elif self._token is not None and self.running:
             self._token.cancel()
-            self._show_verify_status("Cancelling after the files being decoded…")
+            self._show_verify_status(words.DECODE_CANCELLING())
         elif self._runner.phase == "replace":
             self._replace_stop.set()
         self._update_buttons()
@@ -1070,7 +1056,9 @@ class DecodeVerifyDialog(QDialog):
         if self._closed:
             return
         if phase != "verify":
-            self.status_label.setText(f"{text} · {done:,} of {total:,}" if total else text)
+            self.status_label.setText(
+                words.DECODE_COUNT(detail=text, done=done, total=total) if total else text
+            )
             return
         if total > 0:
             if not self._progress.started:
@@ -1096,7 +1084,11 @@ class DecodeVerifyDialog(QDialog):
         if self._verify_on_server and self.paused:
             return
         state = "paused" if self.paused else "running"
-        self._show_verify_status(job_line(self._progress, unit="files", state=state))
+        self._show_verify_status(
+            job_progress(self._progress, "files", state, None)
+            if viewing_draft()
+            else job_line(self._progress, unit="files", state=state)
+        )
 
     def _on_succeeded(self, phase: str, result: object) -> None:
         self._ticker.stop()
@@ -1114,7 +1106,7 @@ class DecodeVerifyDialog(QDialog):
                 if discard:
                     self._send_cancel()
                     return
-                self.status_label.setText("Paused on the automation server. Continue when ready.")
+                self.status_label.setText(words.DECODE_PAUSED_SERVER())
             elif phase == "verify" and local is not None and value.get("paused") is True:
                 # 0.8.64 (review T1008f): it paused itself; Continue goes on from there.
                 arguments, started_at, before, earlier = local
@@ -1136,7 +1128,7 @@ class DecodeVerifyDialog(QDialog):
                 self.status_label.setText(result_text(done))
             elif phase == "stop_paused":
                 if value.get("status") != "cancelled":
-                    self._on_failed(phase, "Check the run in Activity.")
+                    self._on_failed(phase, words.DECODE_SEE_ACTIVITY())
                     return
                 previous = value.get("result")
                 saved = previous if isinstance(previous, Mapping) else {}
@@ -1169,17 +1161,13 @@ class DecodeVerifyDialog(QDialog):
         on_server, self._verify_on_server = self._verify_on_server, False
         self._finished = self._finished or phase == "verify"
         self.progress_bar.setVisible(False)
-        words = {
-            "verify": (
-                "The check could not be followed on the automation server. Check Activity"
-                if on_server
-                else "The check ended; every result so far is kept"
-            ),
-            "stop_paused": "The paused check could not be cancelled",
-            "replace_preview": "The comparison ended safely · nothing changed",
-            "replace": "The replacement ended",
-        }.get(phase, "Ended")
-        self.status_label.setText(f"{words}: {message[:300]}")
+        prefix = {
+            "verify": (words.DECODE_SERVER_FAILED() if on_server else words.DECODE_ENDED()),
+            "stop_paused": words.DECODE_CANCEL_FAILED(),
+            "replace_preview": words.DECODE_PREVIEW_FAILED(),
+            "replace": words.DECODE_REPLACE_ENDED(),
+        }.get(phase, words.DECODE_OTHER_ENDED())
+        self.status_label.setText(f"{prefix}: {message[:300]}")
         self.refresh()
         self._update_buttons()
 
@@ -1199,22 +1187,22 @@ class DecodeVerifyDialog(QDialog):
         if self._closed:
             return
         if report_blocker(
-            waits_for("the decode check or backup comparison") if self._runner.busy else "",
+            words.DECODE_WAIT_COMPARE() if self._runner.busy else "",
             self.status_label.setText,
         ):
             return
         if self._paused_run is not None:
-            self.status_label.setText("Continue or cancel the paused decode check first.")
+            self.status_label.setText(words.DECODE_PAUSED_FIRST())
             return
         if not files:
-            self.status_label.setText("Select damaged MP3 or FLAC files to replace from backup.")
+            self.status_label.setText(words.DECODE_CHOOSE())
             return
         route = ToolWriteRoute.begin(controller, self.status_label.setText)
         if route is None:
             return
         paths = [Path(str(item["path"])) for item in files][:256]
         local = self._automation()
-        self.status_label.setText(f"Comparing the backup copies of {len(paths):,} file(s)…")
+        self.status_label.setText(words.DECODE_COMPARING(n=len(paths)))
         self._runner.start(
             "replace_preview",
             lambda _progress: route.preview(
@@ -1225,9 +1213,7 @@ class DecodeVerifyDialog(QDialog):
 
     def _confirm_replace(self, prepared: ToolWritePreview) -> None:
         if self._embedded and not self.isVisible():
-            self.status_label.setText(
-                "Return to Full decode check and preview the replacement again."
-            )
+            self.status_label.setText(words.DECODE_RETURN())
             return
         from beatneat.ui import lossless_repair_flow
         from beatneat.ui.write_confirmation import confirm_write
@@ -1244,7 +1230,7 @@ class DecodeVerifyDialog(QDialog):
         if not confirm_write(
             self, lossless_repair_flow.confirmation("backup_replacement", preview)
         ):
-            self.status_label.setText("Replacement cancelled · nothing changed")
+            self.status_label.setText(words.DECODE_REPLACE_CANCELLED())
             return
         if not prepared.route.allows_apply(self.status_label.setText):
             return
@@ -1261,7 +1247,7 @@ class DecodeVerifyDialog(QDialog):
                 progress=lambda done, total, text: progress(done, total, text),
             )
 
-        self.status_label.setText(f"Replacing the audio of {len(paths):,} file(s)…")
+        self.status_label.setText(words.DECODE_REPLACING(n=len(paths)))
         self._runner.start("replace", work)
 
     # -- state -------------------------------------------------------------------------------
@@ -1281,7 +1267,11 @@ class DecodeVerifyDialog(QDialog):
         self.since.setEnabled(ready)
         self.workers.setEnabled(ready)
         self.pause_button.setEnabled(paused_run or (running and not pausing and not stopping))
-        pause_text = "Pausing…" if pausing else ("Continue" if self.paused else "Pause")
+        pause_text = (
+            words.DECODE_PAUSING()
+            if pausing
+            else (words.TOOL_RUN_CONTINUE() if self.paused else words.TOOL_RUN_PAUSE())
+        )
         self.pause_button.setText(pause_text)
         self.pause_button.setAccessibleName(pause_text.rstrip("…"))
         self.cancel_button.setEnabled(
@@ -1290,7 +1280,7 @@ class DecodeVerifyDialog(QDialog):
         self.replace_button.setEnabled(ready and bool(self._replaceable()))
         # 0.8.64: no number. The run also takes changed files and files due to be checked again,
         # which the summary does not count (review T1008d); counting them takes a whole selection.
-        self.start_button.setText("Verifying…" if running else "Verify")
+        self.start_button.setText(words.DECODE_VERIFYING() if running else words.DECODE_VERIFY())
 
     def showEvent(self, event: Any) -> None:
         super().showEvent(event)

@@ -91,10 +91,15 @@ def test_full_auto_naming_preflight_accepts_a_long_album(tmp_path: Path) -> None
         proposed_album=LONG_ALBUM,
         current_album="Synthetic Album",
         proposed_title="Synthetic Title",
+        proposed_date=None,
+        current_date="1987-05-02",
+        proposed_genre=None,
+        current_genre=None,
     )
     for template in (
         "{artist} - {title}.mp3",
         "{album_artist}/{album}/{disc_track} - {title}.mp3",
+        "{album_artist}/{album}< ({year})>/<{genre} - >{disc_track} - {title}.mp3",
     ):
         automation_module._preflight_full_auto_naming(
             tmp_path / "source.mp3",

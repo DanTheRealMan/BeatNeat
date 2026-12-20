@@ -25,6 +25,7 @@ from beatneat.application.settings_profile import (
     V0864_PROFILE_FIELDS,
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
     V0910_PROFILE_FIELDS,
+    V0920_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -32,7 +33,7 @@ from beatneat.config import UserSettings
 
 
 def test_v102_joins_every_topic_and_exports_them() -> None:
-    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v109"
+    assert PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v110"
     assert V0859_EVIDENCE_NAMING_PROFILE_FIELDS <= V0859_PROFILE_FIELDS
     assert {
         "library_container_folders",
@@ -77,6 +78,7 @@ def _v101_document(settings: UserSettings) -> dict[str, object]:
         | V0864_PROFILE_FIELDS
         | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
         | V0910_PROFILE_FIELDS
+        | V0920_PROFILE_FIELDS
     ):
         values.pop(field)
     return document

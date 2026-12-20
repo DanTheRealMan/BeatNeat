@@ -28,6 +28,7 @@ from beatneat.db.artwork_transaction_repository import (
 from beatneat.db.engine import SessionFactory
 from beatneat.db.identification_repository import IdentificationWorkRepository
 from beatneat.db.repositories import InventoryRepository
+from beatneat.domain.pipeline import ReviewState
 
 
 class ArtworkProjectionError(RuntimeError):
@@ -179,8 +180,8 @@ class ArtworkProjectionService:
         with self._session_factory.begin() as session:
             inventory = InventoryRepository(session)
             inventory_path = source
+            before = _identity_from_event(event.payload.get("before"))
             if inventory.get_by_path(source) is None:
-                before = _identity_from_event(event.payload.get("before"))
                 aliases = tuple(
                     candidate
                     for candidate in inventory.list_equivalent_path_candidates(
@@ -195,14 +196,28 @@ class ArtworkProjectionService:
                         "Artwork source does not resolve to one known inventory path."
                     )
                 inventory_path = aliases[0]
-            inventory.project_artwork_source_identity(
+            projected = inventory.project_artwork_source_identity(
                 path=inventory_path,
                 size_bytes=current.size_bytes,
                 modified_time_ns=current.modified_time_ns,
                 status=inspection.status,
+                previous=(before.size_bytes, before.modified_time_ns),
+                inspection=inspection,
             )
-            inventory.mark_inspected(path=inventory_path, **inspection.to_record())
-            if event.payload.get("truncated_frame_trimmed") is True:
+            trimmed = event.payload.get("truncated_frame_trimmed") is True
+            if projected is not None:
+                fields = inspection.to_record()
+                if (
+                    not trimmed
+                    and projected.review_state == ReviewState.APPROVED
+                    and not projected.recording_check_pending
+                ):
+                    # Picture bytes can change the container's estimated length. Keep the
+                    # lengths used to check the approved recording through repeated edits.
+                    fields["duration_seconds"] = projected.duration_seconds
+                    fields["header_duration_seconds"] = projected.header_duration_seconds
+                inventory.mark_inspected(path=inventory_path, **fields)
+            if projected is not None and trimmed:
                 record = inventory.get_by_path(inventory_path)
                 if record is not None:
                     audit = inspect_audio_integrity(record, inspector=lambda _path: inspection)
@@ -223,11 +238,10 @@ class ArtworkProjectionService:
                         audit_version=AUDIT_VERSION,
                         checked_at=audit.checked_at,
                     )
-                    earlier = _identity_from_event(event.payload.get("before"))
                     IdentificationWorkRepository(session).rebind_runs_to_source_snapshot(
                         inventory_record_id=record.id,
-                        previous_size_bytes=earlier.size_bytes,
-                        previous_modified_time_ns=earlier.modified_time_ns,
+                        previous_size_bytes=before.size_bytes,
+                        previous_modified_time_ns=before.modified_time_ns,
                         size_bytes=current.size_bytes,
                         modified_time_ns=current.modified_time_ns,
                     )

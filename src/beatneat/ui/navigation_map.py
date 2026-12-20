@@ -19,7 +19,7 @@ shows only while there is something to do (Review's queue, Duplicates' groups).
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum
 from typing import Final
 
@@ -35,6 +35,9 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem,
     QWidget,
 )
+
+from beatneat.messages import Message, viewing_draft
+from beatneat.ui import review_messages as words
 
 
 class Workspace(IntEnum):
@@ -159,6 +162,38 @@ NAV_ENTRIES: Final[tuple[NavEntry, ...]] = (
     ),
 )
 
+# Leave NAV_ENTRIES in English for non-visual callers. A trial rail owns its display entries.
+_WORKSPACE_TEXT: Final[dict[Workspace, tuple[Message, Message]]] = {
+    Workspace.HOME: (words.NAV_HOME, words.NAV_HOME_TIP),
+    Workspace.LIBRARY: (words.NAV_LIBRARY, words.NAV_LIBRARY_TIP),
+    Workspace.REVIEW: (words.REVIEW_NAME, words.NAV_REVIEW_TIP),
+    Workspace.DUPLICATES: (words.NAV_DUPLICATES, words.NAV_DUPLICATES_TIP),
+    Workspace.TOOLS: (words.NAV_TOOLS, words.NAV_TOOLS_TIP),
+    Workspace.ACTIVITY: (words.NAV_ACTIVITY, words.NAV_ACTIVITY_TIP),
+    Workspace.RESEARCH: (words.NAV_RESEARCH, words.NAV_RESEARCH_TIP),
+    Workspace.ANALYTICS: (words.NAV_ANALYTICS, words.NAV_ANALYTICS_TIP),
+    Workspace.SETTINGS: (words.SETTINGS, words.NAV_SETTINGS_TIP),
+    Workspace.DOCUMENTATION: (words.NAV_DOCUMENTATION, words.NAV_DOCUMENTATION_TIP),
+}
+_COMPACT: Final = {Workspace.DUPLICATES: words.NAV_DUPES, Workspace.DOCUMENTATION: words.NAV_DOCS}
+
+
+def workspace_label(workspace: Workspace) -> str:
+    """Name a workspace in the rail and the navigation history from its ID."""
+
+    return _WORKSPACE_TEXT[workspace][0]()
+
+
+def _display_entry(entry: NavEntry) -> NavEntry:
+    label, tooltip = _WORKSPACE_TEXT[entry.workspace]
+    return replace(
+        entry,
+        label=label(),
+        compact_label=_COMPACT.get(entry.workspace, label)(),
+        tooltip=tooltip(),
+    )
+
+
 # The workspaces Ctrl+1, Ctrl+2... open: the visible rail rows, in rail order.
 SHORTCUT_WORKSPACES: Final[tuple[Workspace, ...]] = tuple(
     entry.workspace for entry in NAV_ENTRIES if not entry.hidden
@@ -177,7 +212,7 @@ def workspace_shortcuts() -> tuple[tuple[str, Workspace], ...]:
 def shortcut_hint() -> str:
     """The rail's tooltip: which keys open the workspaces."""
 
-    return f"Switch workspaces with Ctrl+1 through Ctrl+{len(SHORTCUT_WORKSPACES)}."
+    return words.NAV_KEYS(last=len(SHORTCUT_WORKSPACES))
 
 
 # The rail row's role holding its count (an int; 0 shows no chip).
@@ -187,6 +222,10 @@ NAV_WORKSPACE_ROLE: Final = int(Qt.ItemDataRole.UserRole) + 3
 COUNT_NOUNS: Final[dict[Workspace, tuple[str, str]]] = {
     Workspace.REVIEW: ("proposal waiting", "proposals waiting"),
     Workspace.DUPLICATES: ("duplicate group", "duplicate groups"),
+}
+_COUNTS: Final = {
+    Workspace.REVIEW: words.NAV_WAITING,
+    Workspace.DUPLICATES: words.NAV_DUPLICATE_GROUPS,
 }
 # The expanded rail is never narrower than this; it widens so every label and its count chip
 # show whole at the Text size in use (0.8.10: "Duplicates" and its count at Large text).
@@ -243,7 +282,7 @@ class NavItemOverlay(QWidget):
         shown = chip.text()
         frame = chip.sizeHint().width() - metrics.horizontalAdvance(shown) if shown else 16
         text = max(
-            metrics.horizontalAdvance(f"{self._count:,}"),
+            metrics.horizontalAdvance(shown),
             metrics.horizontalAdvance(CHIP_RESERVE_TEXT),
         )
         layout = self.layout()
@@ -252,7 +291,7 @@ class NavItemOverlay(QWidget):
 
     def _render(self) -> None:
         # Never "0": a chip says there is something to do. The collapsed rail has no room.
-        self.chip.setText(f"{self._count:,}")
+        self.chip.setText(words.NAV_COUNT(count=self._count))
         self.chip.setVisible(self._count > 0 and not self._collapsed)
 
 
@@ -264,7 +303,13 @@ class NavigationRail:
         self._collapsed = False
         self._fitter: _RailFitter | None = None
         self.overlays: dict[Workspace, NavItemOverlay] = {}
-        for entry in NAV_ENTRIES:
+        self._entries = (
+            tuple(_display_entry(entry) for entry in NAV_ENTRIES)
+            if viewing_draft()
+            else NAV_ENTRIES
+        )
+        self._tooltips = {entry.workspace: entry.tooltip for entry in self._entries}
+        for entry in self._entries:
             item = QListWidgetItem(icon_loader(entry.icon), entry.label)
             item.setData(Qt.ItemDataRole.UserRole, entry.label)
             item.setData(Qt.ItemDataRole.UserRole + 1, entry.compact_label)
@@ -282,7 +327,26 @@ class NavigationRail:
                 item.setHidden(True)
 
     def entry(self, workspace: Workspace) -> NavEntry:
-        return next(entry for entry in NAV_ENTRIES if entry.workspace == workspace)
+        return self._entries[workspace]
+
+    def _set_tooltip(self, entry: NavEntry, tooltip: str) -> None:
+        # Keep the full tip outside the Qt roles. UserRole + 2 holds the numeric count.
+        self._tooltips[entry.workspace] = tooltip
+        item = self._navigation.item(entry.workspace)
+        item.setToolTip(f"{entry.label}\n{tooltip}" if self._collapsed else tooltip)
+
+    def set_duplicate_counts(self, groups: int, past: int) -> None:
+        """A change to either group can leave the chip total unchanged."""
+
+        self.set_count(Workspace.DUPLICATES, groups + past)
+        entry = self.entry(Workspace.DUPLICATES)
+        detail = words.NAV_PENDING(groups=words.NAV_COPIES(n=groups), past=words.NAV_PAST(n=past))
+        self._set_tooltip(entry, f"{entry.tooltip}\n{detail}")
+        if viewing_draft() and groups + past:
+            spoken = f"{entry.label}, {detail}"
+            item = self._navigation.item(Workspace.DUPLICATES)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, spoken)
+            self.overlays[Workspace.DUPLICATES].setAccessibleName(spoken)
 
     def set_count(self, workspace: Workspace, count: int) -> None:
         """Show ``count`` beside a row (none for 0) and name it to assistive technology."""
@@ -299,16 +363,16 @@ class NavigationRail:
         if self._fitter is not None:
             self._fitter.request()
         entry = self.entry(workspace)
-        nouns = COUNT_NOUNS.get(workspace)
-        if count and nouns is not None:
-            noun = nouns[0] if count == 1 else nouns[1]
-            spoken = f"{entry.label}, {count:,} {noun}"
+        message = _COUNTS.get(workspace)
+        if count and message is not None:
+            detail = message(n=count)
+            spoken = f"{entry.label}, {detail}"
             item.setData(Qt.ItemDataRole.AccessibleTextRole, spoken)
-            item.setToolTip(f"{entry.tooltip}\n{count:,} {noun}.")
+            self._set_tooltip(entry, f"{entry.tooltip}\n{detail}.")
             overlay.setAccessibleName(spoken)
         else:
             item.setData(Qt.ItemDataRole.AccessibleTextRole, entry.label)
-            item.setToolTip(entry.tooltip)
+            self._set_tooltip(entry, entry.tooltip)
             overlay.setAccessibleName(entry.label)
 
     def count(self, workspace: Workspace) -> int:
@@ -319,8 +383,11 @@ class NavigationRail:
         # The view keeps each overlay over its row (an item widget follows its row's rectangle;
         # a hidden row hides it).
         self._collapsed = collapsed
-        for overlay in self.overlays.values():
-            overlay.set_collapsed(collapsed)
+        for entry in self._entries:
+            item = self._navigation.item(entry.workspace)
+            item.setText("" if collapsed else entry.label)
+            self._set_tooltip(entry, self._tooltips[entry.workspace])
+            self.overlays[entry.workspace].set_collapsed(collapsed)
         if self._fitter is not None and not collapsed:
             self._fitter.request()
 
@@ -338,7 +405,7 @@ class NavigationRail:
         style = navigation.style()
         delegate = navigation.itemDelegate()
         widest = 0
-        for entry in NAV_ENTRIES:
+        for entry in self._entries:
             if entry.hidden:
                 continue
             option = QStyleOptionViewItem()
@@ -426,5 +493,6 @@ __all__ = [
     "NavigationRail",
     "Workspace",
     "shortcut_hint",
+    "workspace_label",
     "workspace_shortcuts",
 ]

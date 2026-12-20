@@ -72,6 +72,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.config import UserSettings
 from beatneat.db.ui_state_repository import HELP_PANEL_MAX_WIDTH, HELP_PANEL_MIN_WIDTH
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import _theme_tokens, add_line_edit_icon, set_action_icon
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.design_system import LegendView
@@ -124,6 +125,7 @@ from beatneat.ui.help_widgets import (
 from beatneat.ui.layout_items import layout_widgets
 from beatneat.ui.related_settings import RelatedSetting
 from beatneat.ui.related_settings_widgets import RelatedSettings
+from beatneat.ui.review_keys import REVIEW_KEYS, ReviewKey
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.setting_details.render import choices_summary, location
 from beatneat.ui.setting_info import SettingScriptNameButton
@@ -221,16 +223,23 @@ class KeyHint(QWidget):
         layout.addStretch(1)
 
 
-def _key_grid(specs: tuple[KeyHintSpec, ...]) -> QWidget:
+def _key_grid(specs: tuple[KeyHintSpec | ReviewKey, ...]) -> QWidget:
     grid_widget = QWidget()
     grid_widget.setObjectName("helpKeyHints")
     column = QVBoxLayout(grid_widget)
     column.setContentsMargins(0, 0, 0, 0)
     column.setSpacing(8)
-    group = ""
-    for spec in specs:
-        if spec.group and spec.group != group:
-            # 0.8.65: keys grouped by task (Review's) get the task's heading above them.
+    previous_group = ""
+    for item in specs:
+        if isinstance(item, ReviewKey):
+            group_id = item.group_message.context
+            spec = KeyHintSpec(item.keys, item.action_message(), item.group_message())
+        else:
+            spec = item
+            group_id = spec.group
+        if group_id and group_id != previous_group:
+            # Group by the identifier even when two translations happen to be identical.
+            previous_group = group_id
             group = spec.group
             heading = QLabel(group)
             heading.setObjectName("helpKeyGroup")
@@ -314,7 +323,7 @@ class HelpPanel(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("helpPanel")
-        self.setAccessibleName("Help")
+        self.setAccessibleName(words.HELP_NAME())
         self._current_settings = current_settings or default_settings
         self._assistant_available = assistant_available or (lambda: False)
         self._preferred_width = PANEL_WIDTH
@@ -331,8 +340,8 @@ class HelpPanel(QFrame):
 
         self.search_box = QLineEdit()
         self.search_box.setObjectName("helpSearchEdit")
-        self.search_box.setAccessibleName("Search help")
-        self.search_box.setPlaceholderText("Search topics, settings and keys")
+        self.search_box.setAccessibleName(words.HELP_SEARCH())
+        self.search_box.setPlaceholderText(words.HELP_HINT())
         self.search_box.setClearButtonEnabled(True)
         self.search_box.setToolTip(
             "Search every Help topic, setting and key by its words. Up and Down move through "
@@ -444,7 +453,7 @@ class HelpPanel(QFrame):
         row.addWidget(self.crumb_rest, 1)
         self.more_button = QToolButton()
         self.more_button.setObjectName("helpMoreButton")
-        self.more_button.setText("More")
+        self.more_button.setText(words.HELP_MORE())
         self.more_button.setAccessibleName("More Help")
         self.more_button.setToolTip("The tour, the setup, the state badges and About.")
         self.more_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -468,7 +477,7 @@ class HelpPanel(QFrame):
         self.close_button = _icon_button(
             "cancel",
             "helpCloseButton",
-            "Close Help",
+            words.HELP_CLOSE(),
             "Close Help (Esc) and return to where you were.",
         )
         self.close_button.clicked.connect(self.close_panel)
@@ -563,7 +572,7 @@ class HelpPanel(QFrame):
         footer_layout = QHBoxLayout(footer)
         footer_layout.setContentsMargins(0, 10, 0, 0)
         footer_layout.setSpacing(8)
-        self.full_guide_button = QPushButton("Open the full guide")
+        self.full_guide_button = QPushButton(words.HELP_GUIDE())
         self.full_guide_button.setObjectName("helpFullGuideButton")
         # A book (ui/action_icons.py), as every other way into the guide.
         self.full_guide_button.setProperty("actionIcon", "docs")
@@ -655,7 +664,9 @@ class HelpPanel(QFrame):
         tip = f"Open the full guide at {place} ({FULL_GUIDE_KEY.text})."
         self.full_guide_button.setToolTip(tip)
         self.full_guide_button.setAccessibleDescription(tip)
-        self.full_guide_place.setText(f"at {short}")
+        self.full_guide_place.setText(
+            words.HELP_AT(page=words.REVIEW_NAME() if _target == "review" else short)
+        )
 
     # -- what the panel reads from the window ---------------------------------------------------
 
@@ -1074,6 +1085,13 @@ class HelpPanel(QFrame):
                 rest = f"{_CRUMB} {topic.title}"
             else:
                 rest = ""
+            if page.kind == "topic" and topic.topic_id == "review":
+                place = words.REVIEW_NAME()
+                rest = (
+                    words.HELP_CRUMB()
+                    if topic.topic_id == self._context_topic
+                    else f"{_CRUMB} {words.HELP_TITLE()}"
+                )
             self._set_crumb(place, rest)
 
     def _set_crumb(self, place: str, rest: str) -> None:
@@ -1180,21 +1198,22 @@ class HelpPanel(QFrame):
     def _topic_caption(self, topic: HelpTopic) -> str:
         parts: list[str] = []
         if is_workspace_topic(topic.topic_id):
-            parts.append("This page" if topic.topic_id == self._context_topic else "Page")
+            parts.append(words.HELP_PAGE() if topic.topic_id == self._context_topic else "Page")
         elif topic.topic_id.startswith("tool-"):
             parts.append("Tool")
         else:
             parts.append("Topic")
         if topic.keys:
-            parts.append(f"{len(topic.keys)} {'key' if len(topic.keys) == 1 else 'keys'}")
+            parts.append(words.HELP_KEYS(n=len(topic.keys)))
         count = len(topic.settings)
         if count:
-            parts.append(f"{count} {'setting' if count == 1 else 'settings'}")
+            parts.append(words.HELP_SETTINGS(n=count))
         return " · ".join(parts)
 
     def _topic_page(self, topic: HelpTopic) -> list[Callable[[], None]]:
-        card = topic_card(topic.topic_id, topic.intro)
-        self._title_block(topic.icon_name, topic.title, self._topic_caption(topic))
+        card = topic_card(topic.topic_id, topic.intro, display=True)
+        title = words.HELP_TITLE() if topic.topic_id == "review" else topic.title
+        self._title_block(topic.icon_name, title, self._topic_caption(topic))
         self._answer(card.answer)
         self._points(card.points)
         rest: list[Callable[[], None]] = []
@@ -1208,13 +1227,13 @@ class HelpPanel(QFrame):
         return rest
 
     def _keys_section(self, topic: HelpTopic) -> None:
-        own = topic.keys
+        own = REVIEW_KEYS if topic.topic_id == "review" else topic.keys
         workspace = is_workspace_topic(topic.topic_id) or topic.topic_id == HELP_TOPIC_ID
         if not own and not workspace:
             return
         specs = own or EVERYWHERE_KEYS
         title = (
-            "Keys on this page"
+            words.KEYS_PAGE()
             if own and is_workspace_topic(topic.topic_id)
             else "Keys"
             if own
@@ -1238,7 +1257,7 @@ class HelpPanel(QFrame):
 
         link = (
             (
-                "Keys everywhere",
+                words.KEYS_ALL(),
                 "helpEverywhereKeysLink",
                 "Show the keys every page shares.",
                 toggle_everywhere,
@@ -1254,7 +1273,7 @@ class HelpPanel(QFrame):
         column.addWidget(grid)
         if limit < len(specs):
             more = HelpLink(
-                f"Show all {len(specs)} keys", "helpShowAllKeysLink", "List every key of this page."
+                words.KEY_ALL(n=len(specs)), "helpShowAllKeysLink", "List every key of this page."
             )
             more.setProperty("small", True)
 
@@ -1288,7 +1307,7 @@ class HelpPanel(QFrame):
         related = help_topic(topic_id)
         card = HelpCard(
             related.title,
-            topic_card(related.topic_id, related.intro).blurb,
+            topic_card(related.topic_id, related.intro, display=True).blurb,
             related.icon_name,
             accent=accent,
         )

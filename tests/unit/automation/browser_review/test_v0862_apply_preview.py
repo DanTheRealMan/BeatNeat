@@ -55,6 +55,36 @@ def test_single_preview_matches_shared_apply_and_activity_can_undo(review: Revie
     assert seed.source_path.read_bytes() == old
 
 
+def test_the_browser_says_which_year_a_new_album_folder_gets(
+    review: Review, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.9.2: the line of the shared preview, which ``test_v0920_pattern_changes`` checks."""
+
+    service, seed = review.service, review.seeded
+    review.settings(path_update_mode="keep_current")
+    service.approve(seed.source_path, seed.candidate_id)
+    with service.session_factory() as db:
+        item = IdentificationReviewRepository(db).get_queue_item(seed.source_path)
+    assert item is not None
+    ref = review.runtime.refs.row(item.inventory_record_id)
+    planner = BrowserApplyPreview(service, review.runtime.model)
+    assert planner.prepare([ref], service._settings())[1]["album_years"] == []
+
+    says = '"Coastlines" gets the year 1973: 11 of 12 songs say 1973.'
+    invoke = service.invoke
+    monkeypatch.setattr(
+        service,
+        "invoke",
+        lambda operation, arguments: {
+            **invoke(operation, arguments),
+            "album_years": [{"album": "Coastlines", "message": says}],
+        },
+    )
+    assert planner.prepare([ref], service._settings())[1]["album_years"] == [says]
+    script = review.runtime.assets["review.js"].data.decode("utf-8")
+    assert "plan.album_years" in script
+
+
 def test_changed_review_and_ambiguous_selections_are_refused(review: Review) -> None:
     seed = review.seeded
     service = review.service
@@ -270,3 +300,47 @@ def test_a_withdrawn_approval_stales_the_exact_browser_plan(review: Review) -> N
     assert service.unapprove(seed.source_path)["withdrawn"]
     with pytest.raises(ApplyRefused, match="selected tracks"):
         planner.recheck(plan)
+
+
+@pytest.mark.parametrize("log", (True, False))
+def test_the_browser_shows_what_moves_along_with_the_last_song(review: Review, log: bool) -> None:
+    """0.9.2: the browser's confirmation covers these files, so its preview lists them."""
+
+    service = review.service
+    own = "Fixture artist - Fixture album [FLAC]"
+    song = review.seeded.source_path.parent / own / "only.mp3"
+    song.parent.mkdir()
+    song.write_bytes(review.seeded.source_path.read_bytes())
+    if log:
+        (song.parent / "rip.log").write_bytes(b"log")
+        (song.parent / "letter.docx").write_bytes(b"private")
+    service.scan(selected_files=[song])
+    review.settings(
+        path_update_mode="standardized",
+        naming_template="{album_artist}/{album}/{title}.mp3",
+        backup_strategy="full_file",
+    )
+    approved = service.approve_values(
+        song, album="Fixture album", artist="Fixture artist", evidence_note="Synthetic."
+    )
+    assert approved["candidate_id"]
+    with service.session_factory() as db:
+        item = IdentificationReviewRepository(db).get_queue_item(song)
+    assert item is not None
+    ref = review.runtime.refs.row(item.inventory_record_id)
+    plan, projection = BrowserApplyPreview(service, review.runtime.model).prepare(
+        [ref], service._settings()
+    )
+    (row,) = projection["rows"]
+    (line,) = row["companions"]
+    assert line["source"].endswith(own)
+    lists = projection["other_files"]
+    assert [entry["names"] for entry in lists] == ([["rip.log"], ["letter.docx"]] if log else [])
+    if log:
+        assert lists[0]["what"].startswith("Move to ") and lists[0]["folder"].endswith(own)
+        assert lists[1]["what"] == "Stay. Only files that come with an album move along."
+    assert line["action"] == ("Move 1 other file from" if log else "Remove the old folder")
+    service.invoke(plan.operation, plan.arguments())
+    assert song.parent.exists() == log
+    if log:
+        assert line["target"].endswith("Fixture album")

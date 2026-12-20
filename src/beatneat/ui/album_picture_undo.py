@@ -7,14 +7,18 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from beatneat.application.kodi_cover_guidance import UNDO_GUIDANCE
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.service_task import Progress
-from beatneat.ui.tool_common import plural
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
 GROUP: Final = "media_servers.kodi.album_covers.group."
 REVIEW: Final = GROUP + "undo.preview"
 UNDO: Final = GROUP + "undo.execute"
-_AGAIN = "The picture selection changed. Review it again in Activity."
+
+
+def _guidance() -> str:
+    return msg.ACTIVITY_PICTURES_GUIDANCE() if viewing_draft() else UNDO_GUIDANCE
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,16 +41,16 @@ class PictureReview:
 
     def result(self, value: object) -> str:
         done, problems = verified_pictures(self.group, self.operations, value, undo=True)
-        message = f"Undid {done:,} of {plural(len(self.operations), 'picture')}."
+        message = msg.ACTIVITY_PICTURES_RESULT(done=done, n=len(self.operations))
         if done != len(self.operations):
-            return " ".join((message, *problems, "Review the remaining pictures in Activity."))
-        return f"{message} {UNDO_GUIDANCE}"
+            return " ".join((message, *problems, msg.ACTIVITY_PICTURES_REMAINING()))
+        return f"{message} {_guidance()}"
 
 
 def verified_pictures(
     group: str, expected: tuple[str, ...], value: object, *, undo: bool
 ) -> tuple[int, tuple[str, ...]]:
-    error = "The picture receipts could not be verified. Check Activity."
+    error = msg.ACTIVITY_PICTURES_RECEIPTS()
     if not isinstance(value, dict):
         raise ValueError(error)
     done = value.get("done_count")
@@ -70,7 +74,7 @@ def verified_pictures(
 
 def picture_review(group: str, expected: dict[str, str], value: object) -> PictureReview:
     if not isinstance(value, dict) or value.get("group_id") != group:
-        raise ValueError(_AGAIN)
+        raise ValueError(msg.ACTIVITY_PICTURES_CHANGED())
     items, skipped = value.get("items"), value.get("skipped")
     if (
         not isinstance(items, list)
@@ -79,14 +83,14 @@ def picture_review(group: str, expected: dict[str, str], value: object) -> Pictu
         or value["count"] != len(items)
         or value.get("total") != len(items) + len(skipped)
     ):
-        raise ValueError(_AGAIN)
+        raise ValueError(msg.ACTIVITY_PICTURES_CHANGED())
     rows: list[ChangeRow] = []
     problems: list[str] = []
     operations: list[str] = []
     seen: set[str] = set()
     for index, item in enumerate([*items, *skipped]):
         if not isinstance(item, dict):
-            raise ValueError(_AGAIN)
+            raise ValueError(msg.ACTIVITY_PICTURES_CHANGED())
         operation, target, album = item.get("operation_id"), item.get("target"), item.get("album")
         if (
             not isinstance(operation, str)
@@ -97,45 +101,56 @@ def picture_review(group: str, expected: dict[str, str], value: object) -> Pictu
             or not isinstance(album, str)
             or not album
         ):
-            raise ValueError(_AGAIN)
+            raise ValueError(msg.ACTIVITY_PICTURES_CHANGED())
         seen.add(operation)
         # A partial Tools result keeps only the prefix proved by the Save reply.
         if expected.get(operation) != target and not (
             index >= len(items) and operation not in expected and item.get("state") == "not_saved"
         ):
-            raise ValueError(_AGAIN)
+            raise ValueError(msg.ACTIVITY_PICTURES_CHANGED())
         if index < len(items):
             operations.append(operation)
             rows.append(
-                ChangeRow(album, "Album picture", target, "Move to managed recovery", target)
+                ChangeRow(
+                    album,
+                    msg.ACTIVITY_PICTURES_FIELD(),
+                    target,
+                    msg.ACTIVITY_PICTURES_MOVE(),
+                    target,
+                    kind="tags",
+                )
             )
         else:
             reason = item.get("reason")
             if not isinstance(reason, str) or not reason.strip():
-                raise ValueError(_AGAIN)
+                raise ValueError(msg.ACTIVITY_PICTURES_CHANGED())
             problems.append(f"{target} · {reason}")
     chosen = set(operations)
     if not expected.keys() <= seen or operations != [
         key for key in reversed(expected) if key in chosen
     ]:
-        raise ValueError(_AGAIN)
+        raise ValueError(msg.ACTIVITY_PICTURES_CHANGED())
     if not rows:
-        raise ValueError("No matching pictures to undo. " + " ".join(problems))
+        raise ValueError(msg.ACTIVITY_PICTURES_NONE() + " " + " ".join(problems))
     confirmation = value.get("confirmation_id")
     if (
         not isinstance(confirmation, str)
         or not confirmation.strip()
         or value.get("status") != "ready"
     ):
-        raise ValueError(_AGAIN)
-    count = plural(len(rows), "picture")
+        raise ValueError(msg.ACTIVITY_PICTURES_CHANGED())
+    count = len(rows)
     spec = WriteConfirmationSpec(
-        title=f"Undo {count}",
-        confirm_label=f"Undo {count}",
-        summary=f"Move {count} into managed recovery. Leave all other files in place.",
+        title=msg.ACTIVITY_PICTURES_CONFIRM(n=count),
+        confirm_label=msg.ACTIVITY_PICTURES_CONFIRM(n=count),
+        summary=msg.ACTIVITY_PICTURES_SUMMARY(n=count),
         rows=tuple(rows),
         problems=tuple(problems),
-        steps=("Verify a recovery copy before removing each matching picture.", UNDO_GUIDANCE),
-        unchanged=("songs", "other pictures", "Kodi's cache"),
+        steps=(msg.ACTIVITY_PICTURES_VERIFY(), _guidance()),
+        unchanged=(
+            msg.ACTIVITY_PICTURES_SONGS(),
+            msg.ACTIVITY_PICTURES_OTHERS(),
+            msg.ACTIVITY_PICTURES_CACHE(),
+        ),
     )
     return PictureReview(group, confirmation, tuple(operations), spec)

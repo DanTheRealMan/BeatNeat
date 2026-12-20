@@ -38,6 +38,7 @@ from beatneat.providers.lastfm_top_tags import (
     LASTFM_ARTWORK_WARNING,
     LASTFM_PERSONAL_USE,
 )
+from beatneat.ui import review_messages as msg
 from beatneat.ui.appearance import style_sheet_notifier
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.documentation_ai_examples import AI_EXAMPLES_SECTION
@@ -135,7 +136,8 @@ DOCUMENTATION_SECTIONS = (
             "Amber controls are the only controls that can begin a write. Every write checks "
             "the source again, creates and verifies a backup, records what it is about to do "
             "before any file changes, moves the new file into place without overwriting another, "
-            "verifies the result, and records an event for Undo.",
+            "verifies the result and records it in Activity. Full file backup (the default) "
+            "keeps the originals for Undo.",
             "Optional Full Auto Process applies strong evidence automatically and, by default, "
             "writes only the proven fields of moderate evidence. The same services back the "
             "desktop, the terminal, the local HTTP API, and MCP.",
@@ -584,11 +586,8 @@ DOCUMENTATION_SECTIONS = (
                 "It accepts 1-256 selected rows and always asks first."
             ),
             DocText(
-                "Undo is available only when Settings > Backups and recovery > Backups and Undo "
-                "> Backup strategy is Full file backup: the original is kept and "
-                "Undo repair restores it after checking the current bytes. "
-                "With Database history only, the backup is released and the repair cannot be "
-                "undone. Full Auto follows "
+                "Undo works with either backup strategy because the repair keeps the few bytes "
+                "it removed. Undo any later change to that file first. Full Auto follows "
                 + '<a href="settings:safety/truncatedFrameHandlingComboBox">'
                 "Safety > Truncated final MP3 frame</a>: repair (default), write tags without "
                 "repairing, or skip the file. Repair trims only a file Full Auto actually "
@@ -984,12 +983,13 @@ DOCUMENTATION_SECTIONS = (
                 "confirms them one at a time; a song that has something to change by then is "
                 "left out and named.",
                 "A cover you approve stays with the approval. The State reads <b>Approved · "
-                "Cover</b> (or <b>Cover only</b>). Apply writes the cover named in the "
-                "confirmation when the Cover setting and the file allow it. "
+                "Cover</b> (or <b>Cover only</b>). Apply writes the approved cover when the "
+                "Cover setting and the file allow it. "
                 "<b>Undo the decision</b> withdraws "
                 "the cover. An approved cover that waits after Apply shows <b>Applied · Cover "
                 "waiting</b>. Activity lists waiting covers and offers <b>Write them now</b>.",
-                "The window can put back the cover, tags and file name after a single Apply. "
+                "With <b>Full file backup</b> (the default), you can put back the cover, tags "
+                "and file name after a single Apply. "
                 "After a restart or after a Bulk Apply that wrote covers, use <b>Undo</b> in "
                 "Activity. After Undo the State reads <b>Undone · Cover kept</b>. The saved cover "
                 "stays. It is used only if you choose it in a new approval.",
@@ -1032,12 +1032,14 @@ DOCUMENTATION_SECTIONS = (
                 "in Activity."
             ),
             bullets(
-                "One confirmation covers up to 256 approved files. A single file uses its own "
-                "Apply.",
-                "A Bulk Apply that stops keeps the completed files. Its Activity row offers "
-                "<b>Undo all it wrote…</b> to restore those files from their verified backups.",
+                "By default, one confirmation covers up to 256 approved files, including moves. "
+                "With immediate Apply on, <code>Ctrl+Enter</code> can write without asking. "
+                "BeatNeat always asks before removing a date, genre, track or disc number and "
+                "keeps a backup of that file.",
+                "A Bulk Apply that stops keeps the completed files. When all their backups "
+                "are kept, Activity can offer <b>Undo everything this batch wrote…</b>.",
                 (
-                    "Every write asks once, in one confirmation:",
+                    "When Apply asks, the window shows",
                     (
                         "problems first (what is left out and why);",
                         "the before and after values. For a large batch, <b>Show every change</b> "
@@ -1069,7 +1071,7 @@ DOCUMENTATION_SECTIONS = (
                 "decoded preview's size, beneath the image.",
                 "<b>Approve and apply now</b> records the choices you see, including the chosen "
                 "cover. It stops the rest of the artwork search and checks the approved file "
-                "before writing. Confirm the write when you click, even if Apply must wait for "
+                "before writing. By default it asks when you click, even if Apply must wait for "
                 "a conflicting job. A waiting Apply keeps your place in Review. Closing the "
                 "window leaves the recorded approvals in Approved.",
                 "Reusing the exact album's artwork takes a bounded database lookup instead of a "
@@ -1094,8 +1096,8 @@ DOCUMENTATION_SECTIONS = (
             bullets(
                 "<b>Yes</b> writes the same verified image bytes to that whole group; <b>No</b> "
                 "keeps the write to the selected track.",
-                "Each file written gets its own verified backup, Activity journal event and Undo "
-                "evidence. An album title alone is never enough.",
+                "BeatNeat verifies a backup of each file and records the change in Activity. "
+                "File Undo needs the kept backups. An album title alone is never enough.",
             ),
             DocHeading("Every Review control", anchor="review/controls"),
             DocTable(
@@ -1108,8 +1110,7 @@ DOCUMENTATION_SECTIONS = (
                     ),
                     (
                         "<b>Apply 3 changes…</b> (the apply bar, Ctrl+Enter)",
-                        "Write every approved change not written yet as one batch, after one "
-                        "confirmation.",
+                        "Write the approved changes as one batch. By default, Apply asks first.",
                     ),
                     (
                         "<b>Keep as is</b> (K)",
@@ -2697,8 +2698,8 @@ DOCUMENTATION_SECTIONS = (
         "Apply, artwork, backups, and Undo",
         "review",
         (
-            "Approved changes use exact previews, verified backups, a durable journal in "
-            "Activity, and Undo; desktop confirmation windows are an adjustable preference."
+            "Apply uses an exact preview, verifies a backup and records the write in Activity. "
+            "Full file backup (the default) keeps originals for Undo."
         ),
         (),
         Workspace.REVIEW,
@@ -2733,17 +2734,19 @@ DOCUMENTATION_SECTIONS = (
                 "damaged</b> says. A repair is its own <b>Repair first</b> row in the "
                 "confirmation, which always opens for it. In a batch the repairs run one file "
                 "at a time with Pause, Continue and Cancel; Cancel writes no tags, and the "
-                "files repaired before it stay repaired, each with its Undo. Activity's details "
-                "for the tag change offer <b>Undo the change and its repair…</b>, tags first.",
+                "files repaired before it stay repaired. If the tag write keeps its backup, "
+                "Activity can offer <b>Undo the change and its repair…</b>, tags first. A later "
+                "change to the same file that you cannot undo also blocks Undo of the repair.",
             ),
             DocCallout(
                 "tip",
                 "Apply approved changes immediately",
                 "Settings &gt; Backups and recovery &gt; Writes can opt into <b>Apply approved "
-                "changes immediately</b>. It is off by default; when enabled, the count-aware "
-                "Apply click authorizes the exact desktop selection without pop-ups. Verified "
-                "backup, source identity checks, collision refusal, the Activity journal and "
-                "Undo remain enforced, and automation confirmation IDs remain mandatory.",
+                "changes immediately (no confirmation window)</b>. It is off by default. With it "
+                "on, Apply and Rename can write or move files without asking. Removing a date, "
+                "genre, track or disc number always asks and keeps a backup of that file. "
+                "BeatNeat still asks when companion files move, a playlist changes or you need "
+                "to make a choice. Automation still requires confirmation IDs.",
             ),
             DocHeading("How a write stays safe", anchor="apply/safety"),
             DocDiagram(
@@ -2808,20 +2811,20 @@ DOCUMENTATION_SECTIONS = (
                 "Matching-album writes publish each member's Started, Completed or Failed file "
                 "operation in Activity and retain an individual transaction receipt in its "
                 "journal.",
-                "The optional replacement prompt is off by default in Artwork settings; source "
-                "validation, verified backup, transaction history, recovery and Undo remain "
-                "enforced.",
+                "For direct cover writes in Review, <b>Confirm before replacing embedded "
+                "artwork</b> is off by default. Writing linked album images always asks and "
+                "keeps a backup. File Undo needs the kept backups.",
             ),
             DocHeading("Undo and backups", anchor="apply/undo"),
             bullets(
-                "Undo uses the durable transaction record and exact source identity. Bulk Undo "
-                "restores every exact backup from the latest committed batch in reverse order, "
-                "including after a restart.",
+                "Undo checks the transaction record and exact file identity. When all the backups "
+                "are kept, Bulk Undo restores them in reverse order, even after a restart.",
                 "<b>Backup strategy</b> decides whether Undo remains possible. <i>Full file "
                 "backup</i> (the default) keeps each verified original until manual cleanup. "
                 "<i>Database history only</i> still creates and verifies a temporary backup for "
-                "crash safety, then releases it after the write and inventory projection commit, "
-                "so file Undo (including Undo of a truncated-frame repair) is unavailable.",
+                "crash safety. It usually releases the copy after the write and library update, "
+                "so file Undo is then unavailable. A truncated final frame repair keeps the few "
+                "bytes it removed for Undo with either setting.",
             ),
             DocCallout(
                 "warning",
@@ -2982,10 +2985,9 @@ DOCUMENTATION_SECTIONS = (
             DocCallout(
                 "safety",
                 "No new way to change files",
-                "A cover is written only by Write a cover, Review or Use the album's main cover, "
-                "after one confirmation that lists every file, through the same cover write with "
-                "a verified backup and Undo; files leave the library only through the Recycle "
-                "Bin's remove confirmation.",
+                "Write a cover, Review and Use the album's main cover all verify a backup before "
+                "writing. Full file backup (the default) keeps the originals for Undo. Removing "
+                "files from Albums always asks first.",
             ),
         ),
         settings_links=_fields(
@@ -3018,8 +3020,9 @@ DOCUMENTATION_SECTIONS = (
                 "Preview shows the selected and embedded sizes, files that will change, and any "
                 "new album images. Exact matches and tracks kept by the Cover policy stay "
                 "unticked. Tick a track to review replacing its larger cover.",
-                "Write cover… asks first. A previewed final MP3 frame trim shares the cover's "
-                "backup and Undo. "
+                "Write… asks first and shows which files you can restore. Full file backup "
+                "(the default) keeps the originals for Undo. A cover write that trims a final "
+                "MP3 frame or adds a linked album image always keeps the backup. "
                 + _AUTOMATION
                 + ": preview a cover-only write, then carry it out.",
                 "A release without any cover: Find a Representative Image lists images that stand "
@@ -3523,7 +3526,7 @@ DOCUMENTATION_SECTIONS = (
                 "and writes nothing.",
                 "4 Apply… stays off until a preview has run for the checked rows, and asks once "
                 "through the confirmation Review uses, listing every change before and after. 5 "
-                "Undo… restores the files from their verified backups.",
+                "Undo… restores files when their verified backups are kept.",
                 "The step indicator shows where you are. If an action has to wait, its tooltip "
                 "or the tool's message names the job. A shortcut gives the same reason.",
                 "A tool that only reads (Research, Read cover facts, Full decode check) has three "
@@ -3569,9 +3572,9 @@ DOCUMENTATION_SECTIONS = (
             DocCallout(
                 "safety",
                 "Nothing is written before Apply",
-                "Audit and Preview only read. Apply asks once with every change listed, writes "
-                "through the same transactions as Review (verified backup, staged copy, journal) "
-                "and Undo restores the backups.",
+                "Audit and Preview leave your files unchanged. Apply uses a verified backup, "
+                "a staged copy and a journal. Full file backup (the default) keeps the originals "
+                "for Undo.",
             ),
         ),
     ),
@@ -3589,9 +3592,9 @@ DOCUMENTATION_SECTIONS = (
             "review, and two artists who may share a name need your choice.",
             "Apply writes only the artist and album artist tags (backed up and verified), "
             "renames files whose name follows the artist by your template, synchronizes Plex "
-            "and merges the emptied duplicate Plex artists. Undo restores the files; a Plex "
-            "artist merge is not undone. Automation: audit artist names, then preview, carry "
-            "out or undo a unification.",
+            "and merges the emptied duplicate Plex artists. Undo restores the files when their "
+            "backups are kept. A Plex artist merge stays. Automation: audit artist names, then "
+            "preview, carry out or undo a unification.",
         ),
         Workspace.TOOLS,
         "Open Tools",
@@ -3611,9 +3614,9 @@ DOCUMENTATION_SECTIONS = (
                 "was on before, so Plex may group it with the wrong album."
             ),
             bullets(
-                "The audit reads the files BeatNeat wrote; a repair writes the chosen release's "
-                "identifiers and removes the former ones. Nothing else changes, and Undo restores "
-                "the files.",
+                "The audit reads the files BeatNeat wrote. A repair fills in missing identifiers "
+                "and replaces old ones if the album's release changes. Undo restores the files "
+                "when their backups are kept.",
                 _AUTOMATION + ": audit release identities, then preview, carry out or undo a "
                 "repair.",
             ),
@@ -3635,8 +3638,8 @@ DOCUMENTATION_SECTIONS = (
             ),
             bullets(
                 "Where evidence of the original credits remains (the write's journaled tags, its "
-                "retained backup or an identical copy), the repair writes them back exactly; only "
-                "the credits change and Undo restores the files. While the audit reads, Pause "
+                "retained backup or an identical copy), the repair writes them back exactly. Undo "
+                "restores files from kept backups. While the audit reads, Pause "
                 "holds after the files being read and Continue goes on at the next file; Cancel "
                 "ends it and forgets where it was.",
                 "A paused audit keeps what it found and Continue goes on where it paused; Audit "
@@ -3666,8 +3669,8 @@ DOCUMENTATION_SECTIONS = (
                 "whose holiday is clear, with the real genre from MusicBrainz first, then the "
                 "earliest backup, then a mirror copy (Genre repair: sources), and the evidence for "
                 "each. Repair genres… shows the counts and a sample of each source in the write "
-                "confirmation, then writes the genre alone in batches: each file's verified backup "
-                "is kept, every batch is one Activity row with Undo and is synchronized with Plex.",
+                "confirmation, then writes in batches and synchronizes with Plex. Each batch has "
+                "one Activity row with Undo when its backups are kept.",
                 "Audit genre order uses the MusicBrainz genre hierarchy to show when a track's "
                 "existing genres could be ordered more specifically. Turn on More specific genres "
                 "first under Genre order. The audit keeps the full list and counts the tracks "
@@ -3844,9 +3847,9 @@ DOCUMENTATION_SECTIONS = (
         (
             "Writes of older versions saved the ID3v1 trailer's comment as an extra ID3v2 "
             "frame. Where evidence proves a write added it, the repair removes that frame (an "
-            "emptied trailer comment is written back first); the comment stays in the trailer "
-            "and Undo restores the files. Automation: audit comment frames, then preview, carry "
-            "out or undo a repair.",
+            "emptied trailer comment is written back first). The comment stays in the trailer. "
+            "Undo restores files from kept backups. Automation: audit comment frames, then "
+            "preview, carry out or undo a repair.",
         ),
         Workspace.TOOLS,
         "Open Tools",
@@ -4081,8 +4084,8 @@ DOCUMENTATION_SECTIONS = (
         "Review in a browser",
         "review",
         (
-            "Read Review, and if you choose decide it, in a web browser on this computer. "
-            "Apply stays here."
+            "Open Review in a web browser on this computer. You can allow decisions and "
+            "Apply separately."
         ),
         (),
         Workspace.SETTINGS,
@@ -4106,6 +4109,9 @@ DOCUMENTATION_SECTIONS = (
                 "In Approved, select 1 to 256 tracks, preview the exact changes, verify as "
                 "configured, then confirm in the browser. Find the result and Undo in "
                 "desktop Activity. Lyrics and cover tools run from the desktop.",
+                "Apply in the browser needs a kept backup of every selected file. Full file "
+                "backup (the default) does that. With Database history only, the browser "
+                "usually sends you to the BeatNeat window.",
                 "The page lists the automation server's jobs with how many items are done and "
                 "the time left. With Control jobs from browser Review on, Pause and Continue "
                 "work there; Pause keeps the progress.",
@@ -4383,11 +4389,16 @@ DOCUMENTATION_SECTIONS = (
             "the button just before the setting and Space or Enter opens it; Escape closes it "
             "and returns to the button. A setting whose informational adds only its default has "
             "no button: its row shows the default. Settings in detail lists them all.",
-            "Naming templates accept only the documented closed field list. Maximum artwork "
+            "A path template takes ten parts, among them the year, the genre and the first letter. "
+            "Text between &lt; and &gt; is left out when a part in it has no value. All songs of "
+            "an album get the same year and stay in one folder. An album that has a folder keeps "
+            "it until you select all its songs in the Library and choose Rename. Its scans, logs "
+            "and playlists move along, and the empty old folder goes; Undo brings both back.",
+            "Maximum artwork "
             "dimension guidance balances compatibility, quality, and tag size. Required safety "
             "policies are status statements, not switches.",
             "Filename-only naming formats keep every track in its current folder. Formats with "
-            "artist/album folders reorganize from the saved library root. The Naming example and "
+            "artist/album folders reorganize from the saved library root. The Example and "
             "Review target preview state which behavior will occur.",
             "Featured-artist credit defaults to the primary artist only. An opt-in Naming choice "
             "normalizes a sourced guest as Primary featuring Secondary; raw provider credit "
@@ -4543,10 +4554,11 @@ DOCUMENTATION_SECTIONS = (
                 "announced with its release page only) or Final releases only.",
                 "A newer release shows a notice in the activity strip and enables Open Release "
                 "Page. An installer is offered only for an immutable, final, digest-bound, "
-                "attested release, and nothing is ever downloaded or installed automatically.",
-                "The check contacts only GitHub's API and sends no library data; it follows its "
-                "own setting, not Network privacy (which governs music-provider lookups). Safe "
-                "Mode runs no scheduled check.",
+                "attested release. BeatNeat announces new versions without installing them.",
+                "The BeatNeat check uses only GitHub's API. SQLite has a separate check on the "
+                "same schedule. A source installation can update SQLite automatically. Neither "
+                "check sends library data or depends on Network privacy. Safe Mode runs no "
+                "scheduled check.",
             ),
             DocText(
                 "<b>GitHub token</b> (optional): it raises GitHub's rate limit for update checks, "
@@ -4771,8 +4783,8 @@ class DocumentationLinkButton(QPushButton):
         self.setIcon(navigation_icon("documentation"))
         self.setIconSize(QSize(18, 18))
         self.setFixedSize(28, 28)
-        self.setAccessibleName("Open related documentation")
-        self.setToolTip("Open the detailed documentation for this function.")
+        self.setAccessibleName(msg.ACTIVITY_JOURNAL_HELP_NAME())
+        self.setToolTip(msg.ACTIVITY_JOURNAL_HELP_TIP())
         self.clicked.connect(lambda: open_section(section_id))
 
 

@@ -34,6 +34,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QScrollBar, QWidget
 
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.genre_relations.base import (
     LayoutKey,
     LayoutWork,
@@ -83,8 +85,8 @@ class TaxonomyTreeView(RelationView):
     """See the module. ``set_data`` takes the ``GenreGraph``."""
 
     VIEW = VIEW
-    TITLE = "Taxonomy tree"
-    EMPTY_TEXT = "No genres to show yet."
+    TITLE = words.GRELATIONS_TITLE_TREE
+    EMPTY_TEXT = words.GRELATIONS_EMPTY_GENRES
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -106,7 +108,7 @@ class TaxonomyTreeView(RelationView):
         # The tidy tree's scroll bar (shown when the tree is taller than the view).
         self.scroll_bar = QScrollBar(Qt.Orientation.Vertical, self)
         self.scroll_bar.setObjectName("genreTreeScroll")
-        self.scroll_bar.setAccessibleName("Scroll the taxonomy tree")
+        self.scroll_bar.setAccessibleName(words.GRELATIONS_TREE_SCROLL())
         self.scroll_bar.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.scroll_bar.hide()
         self.scroll_bar.valueChanged.connect(self._scrolled)
@@ -238,7 +240,11 @@ class TaxonomyTreeView(RelationView):
         return radius
 
     def _label_text(self, item: TreeItem) -> tuple[str, str]:
-        detail = f"{item.count:,}" if item.count else ""
+        detail = display_number(item.count) if item.count else ""
+        if item.level == "root" and item.label == "Your library":
+            return words.GRELATIONS_TREE_ROOT(), detail
+        if item.level == "more":
+            return words.GRELATIONS_MORE(n=len(item.folded)), detail
         return item.label, detail
 
     def _label_width(self, item: TreeItem, metrics: QFontMetricsF, bold: QFontMetricsF) -> float:
@@ -609,20 +615,35 @@ class TaxonomyTreeView(RelationView):
         if item.level == "more":
             label = f"{item.family}: {len(item.folded):,} smaller subgenres"
             return RelationSelection(
-                VIEW, key, "more", label, item.count, item.query, approximate=True
+                VIEW,
+                key,
+                "more",
+                label,
+                item.count,
+                item.query,
+                approximate=True,
+                display_label=words.GRELATIONS_SMALLER(family=item.family, n=len(item.folded)),
             )
         label = item.label
         if item.level == "artist":
             parent = self._item(item.parent or "")
             label = f"{item.label} ({parent.label})" if parent is not None else item.label
-        return RelationSelection(VIEW, key, item.level, label, item.count, item.query)
+        return RelationSelection(
+            VIEW,
+            key,
+            item.level,
+            label,
+            item.count,
+            item.query,
+            display_label=self._label_text(item)[0] if item.level == "root" else "",
+        )
 
     def _tooltip_for(self, key: str) -> str:
         toggle = key.startswith(TOGGLE)
         item = self._item(key[len(TOGGLE) :] if toggle else key)
         if item is None:
             return ""
-        lines = [f"<b>{html.escape(item.label)}</b>"]
+        lines = [f"<b>{html.escape(self._label_text(item)[0])}</b>"]
         if item.level == "artist":
             parent = self._item(item.parent or "")
             if parent is not None:
@@ -637,11 +658,12 @@ class TaxonomyTreeView(RelationView):
             )
         if item.children:
             state = (
-                "Click the circle to close it"
+                words.GRELATIONS_TREE_CLOSE()
                 if item.key not in self.collapsed()
                 else (
-                    f"Click the circle to show its {len(item.children):,} "
-                    + ("artists" if item.level == "subgenre" else "subgenres")
+                    words.GRELATIONS_TREE_SHOW_ARTISTS(n=len(item.children))
+                    if item.level == "subgenre"
+                    else words.GRELATIONS_TREE_SHOW_SUBGENRES(n=len(item.children))
                 )
             )
             lines.append(state)
@@ -653,15 +675,24 @@ class TaxonomyTreeView(RelationView):
         if plan is None or model is None:
             return ""
         families = sum(1 for item in model.items.values() if item.level == "family")
-        return (
-            f"Taxonomy tree ({plan.mode}): {families} families, {len(plan.visible) - 1:,} "
-            "nodes open."
+        mode = (
+            words.GRELATIONS_TREE_MODE_TIDY()
+            if plan.mode == "tidy"
+            else words.GRELATIONS_TREE_MODE_RADIAL()
         )
+        return words.GRELATIONS_TREE_SPOKEN(mode=mode, number=families, count=len(plan.visible) - 1)
 
     def note(self) -> str:
         if self._mode == "radial" and self._hidden_labels:
-            return f"{self._hidden_labels:,} names would collide; zoom in or hover to read them."
+            return words.GRELATIONS_TREE_HIDDEN(n=self._hidden_labels)
         return ""
+
+    def folded_counts(self) -> dict[str, int]:
+        """Folded marks by ID, for localized display with the original table sort values."""
+        model = self._model
+        if model is None:
+            return {}
+        return {key: len(item.folded) for key, item in model.items.items() if item.level == "more"}
 
     def table(self) -> tuple[list[str], list[list[object]], list[str]]:
         model = self._model
@@ -822,7 +853,7 @@ class TaxonomyTreeView(RelationView):
                 radius = self._radii.get(key)
                 if item is None or point is None or radius is None:
                     continue
-                width = metrics.horizontalAdvance(item.label) + 12
+                width = metrics.horizontalAdvance(self._label_text(item)[0]) + 12
                 extra[key] = QRectF(
                     point.x() + radius + 4,
                     point.y() - metrics.height() / 2,
@@ -850,6 +881,10 @@ class TaxonomyTreeView(RelationView):
                 painter.drawRoundedRect(rect, 4, 4)
                 painter.setFont(font)
                 painter.setPen(colour(theme, "text", alpha))
+                if viewing_draft():
+                    name = font_metrics.elidedText(
+                        name, Qt.TextElideMode.ElideRight, max(0.0, rect.width() - 4)
+                    )
                 painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, name)
                 continue
             painter.setFont(font)

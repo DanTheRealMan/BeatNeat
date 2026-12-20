@@ -27,7 +27,7 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 from tests.unit.application.genre_history_support import Track, build_library
 
 from beatneat.application.genre_history.cube import CUBES
@@ -121,7 +121,7 @@ def test_a_failed_new_range_cannot_open_the_old_ranges_marks(
     section._background = lambda: background  # type: ignore[method-assign]
     section.set_year_range(1990, 1990)
     qtbot.waitUntil(section.error_banner.isVisible, timeout=WAIT)
-    retry = section.error_banner.findChild(type(section.table_button), "genresTimeRetryButton")
+    retry = section.error_banner.findChild(QPushButton, "genresTimeRetryButton")
     assert retry is not None and retry.isVisible()
     assert section.year_range() == (1990, 1990)
     # The failure shows, not a veil; the 1980 chart can't act on the 1990 range.
@@ -239,7 +239,7 @@ def test_a_redrawn_chart_gives_the_focus_back_only_if_it_was_not_moved(
 
 # ---- review T1016e -------------------------------------------------------------------------------
 def _retry(section: GenresTimeSection) -> Any:
-    retry = section.error_banner.findChild(type(section.table_button), "genresTimeRetryButton")
+    retry = section.error_banner.findChild(QPushButton, "genresTimeRetryButton")
     assert retry is not None
     return retry
 

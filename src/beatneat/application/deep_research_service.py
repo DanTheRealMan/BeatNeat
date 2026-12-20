@@ -79,8 +79,10 @@ from beatneat.application.proposal_quality import (
     filename_declares_variant,
     filename_stem_without_copy_marker,
     repeats_researched_song,
+    song_in_filename,
     title_qualifier_names_version,
     title_segments,
+    without_bracketed_genre,
 )
 from beatneat.application.release_policy import (
     ACCURACY_ENGINE_POLICY_MARKER,
@@ -403,7 +405,6 @@ from beatneat.providers.musicbrainz_track_credits import MusicBrainzReleaseCredi
 from beatneat.providers.musicbrainz_works import MusicBrainzWorkCreditsGateway
 from beatneat.providers.wikidata import WikidataOriginalAlbumMatch, catalog_album_disambiguator
 
-_LEADING_TRACK_NUMBER = re.compile(r"^\s*\d{1,3}(?:[._]\s*|\s+-\s+)")
 _BRACKETED_VARIANT = re.compile(r"\s*[\[(]([^\])]+)[\])]\s*$")
 _BRACKETED_YEAR = re.compile(r"\s*[\[(]((?:19|20)\d{2})[\])]\s*$")
 _VARIANT_WORDS = (
@@ -12379,9 +12380,10 @@ def _chart_folder_year(path: Path) -> int | None:
     for folder in list(Path(path).parents)[:3]:
         name = folder.name
         if name and _CHART_FOLDER.search(name):
-            match = _FOLDER_YEAR.search(name)
-            if match is not None:
-                return int(match.group(1))
+            # 0.9.2: the chart's year, also when a naming pattern added the album's.
+            years = [int(year) for year in _FOLDER_YEAR.findall(name)]
+            if years:
+                return min(years)
     return None
 
 
@@ -18786,18 +18788,15 @@ def research_cues(inventory: InventoryRecord) -> tuple[TrackCue, ...]:
     if explicit_identity is not None:
         raw_artist, raw_title = explicit_identity
         cues.append(TrackCue(raw_title, raw_artist, "filename"))
-    current_tags_agree = bool(
-        explicit_identity is None
-        or (
-            inventory.title
-            and inventory.artist
-            and assess_filename_proposal(
-                inventory.path,
-                title=inventory.title,
-                artist=inventory.artist,
-            ).agrees
+    current_tags_agree = explicit_identity is None
+    if explicit_identity is not None and inventory.title and inventory.artist:
+        assessment = assess_filename_proposal(
+            inventory.path, title=inventory.title, artist=inventory.artist
         )
-    )
+        current_tags_agree = assessment.agrees
+        if assessment.state == "no_explicit_filename":
+            # 0.9.2: "Pop - Hello" or "Hello - 1969" names no artist; the tags do.
+            cues.clear()
     if inventory.title and current_tags_agree:
         parsed_artist, parsed_title = _split_artist_title(inventory.title)
         if parsed_title:
@@ -18805,9 +18804,7 @@ def research_cues(inventory: InventoryRecord) -> tuple[TrackCue, ...]:
         else:
             cues.append(TrackCue(inventory.title.strip(), inventory.artist, "current tags"))
     if explicit_identity is None:
-        stem = _LEADING_TRACK_NUMBER.sub(
-            "", filename_stem_without_copy_marker(inventory.path).replace("_", " ")
-        ).strip()
+        stem = song_in_filename(filename_stem_without_copy_marker(inventory.path).replace("_", " "))
         file_artist, file_title = _split_artist_title(stem)
         if file_title:
             cues.append(TrackCue(file_title, file_artist or inventory.artist, "filename"))
@@ -18827,6 +18824,9 @@ def research_cues(inventory: InventoryRecord) -> tuple[TrackCue, ...]:
             variants.append(
                 TrackCue(standard_title, cue.artist, f"{cue.source} with standard spelling")
             )
+        plain_title = without_bracketed_genre(cue.title)
+        if plain_title != cue.title:
+            variants.append(TrackCue(plain_title, cue.artist, f"{cue.source} without the genre"))
         short_title = _without_alternate_title(_without_variant(cue.title))
         if short_title not in {cue.title, _without_variant(cue.title)}:
             variants.append(
@@ -19392,11 +19392,9 @@ def _folder_names_tags(inventory: InventoryRecord) -> bool:
         folded = _normalize(folder)
         if any(key in folded for key in keys):
             return True
-        found = _FOLDER_YEAR.search(folder)
         if (
             year is not None
-            and found is not None
-            and int(found.group(1)) == year
+            and str(year) in _FOLDER_YEAR.findall(folder)
             and _CHART_FOLDER.search(folder)
         ):
             return True

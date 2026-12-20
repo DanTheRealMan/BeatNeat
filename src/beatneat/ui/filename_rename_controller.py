@@ -13,10 +13,11 @@ waits for a running rename.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from PySide6.QtCore import QThread, QTimer, Slot
 
@@ -27,6 +28,8 @@ from beatneat.application.filename_rename import (
     FilenameRenameReceipt,
     FilenameRenameService,
 )
+from beatneat.application.folder_rest import COMES_BACK, moved_along_line
+from beatneat.application.folder_rest_plan import DOUBT, FolderRestChoice, listed
 from beatneat.application.media_server_settings import navidrome_reads_first
 from beatneat.application.move_warnings import preview_moves, warning_lines
 from beatneat.application.over_long_paths import PLEX_NOTE as OVER_LONG_PLEX_NOTE
@@ -45,14 +48,20 @@ from beatneat.automation.desktop_server import (
 from beatneat.automation.move_after_tags import MOVE_ANYWAY, WhenUnread
 from beatneat.db.filename_rename_repository import FilenameRenameEventStore
 from beatneat.ui import thread_lifetime
+from beatneat.ui.album_notes import kept_folder_note, rename_failure, staying_files_note, year_note
 from beatneat.ui.background_workers import FileMutationWorker, FilePreflightWorker
 from beatneat.ui.home_workspace import plural
 from beatneat.ui.playlist_file_confirmation import playlist_exception_dialog_fields
-from beatneat.ui.review_items import KEEP_CURRENT_PATH_MODE, REVIEW_REFRESH_HOLD_TEXT
+from beatneat.ui.review_items import (
+    KEEP_CURRENT_PATH_MODE,
+    REVIEW_REFRESH_HOLD_TEXT,
+    other_files_text,
+)
 from beatneat.ui.window_jobs import JobController, JobControls, WindowJob
 from beatneat.ui.window_text import safe_status_error
 from beatneat.ui.worker_delivery import JobDelivery
 from beatneat.ui.write_confirmation import (
+    PreviewChoice,
     WriteConfirmationSpec,
     confirm_write,
     spec_from_legacy,
@@ -61,6 +70,42 @@ from beatneat.ui.write_dialog import WriteDialogSpec
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
+
+
+MOVE_FOLDER_REST: Final = "Move the other files in the folder along"
+_REST: Final = "files"
+_DOUBTFUL: Final = "doubtful folders"
+
+
+def _folder_choices(
+    preview: FilenameRenamePreview, choice: FolderRestChoice, *, again: bool
+) -> tuple[PreviewChoice, ...]:
+    """The boxes for an album's other files. A folder that doesn't look like the album's own has
+    its own box: off, with the reason, until the person ticks it."""
+
+    doubtful = [folder.source.name for folder in preview.moving_along if folder.doubtful]
+    doubtful += [files.folder.name for files in preview.staying_files if files.can_go]
+    clear = any(not folder.doubtful for folder in preview.moving_along)
+    boxes = []
+    if clear or not choice or (again and not doubtful):
+        boxes.append(PreviewChoice(_REST, MOVE_FOLDER_REST, bool(choice)))
+    if doubtful:
+        named = listed([f'"{name}"' for name in dict.fromkeys(doubtful)])
+        boxes.append(
+            PreviewChoice(
+                _DOUBTFUL,
+                f"Move the other files in {named} along" + (" too" if boxes else ""),
+                choice is True,
+                DOUBT,
+            )
+        )
+    return tuple(boxes)
+
+
+def _chosen(boxes: tuple[PreviewChoice, ...], ticked: frozenset[str]) -> FolderRestChoice:
+    if _REST in {box.key for box in boxes} - ticked:
+        return False
+    return True if _DOUBTFUL in ticked else "own"
 
 
 def rename_job_conflict(window: MainWindow) -> bool:
@@ -98,6 +143,12 @@ class FilenameRenameController(JobController):
         # rename's status when they opened no confirmation.
         self._unasked_folder_line = ""
         self._immediate_history = ""
+        # 0.9.2: the same preview with the other choice for an album's other files, the choice
+        # shown now, and the Rename an Undo puts back.
+        self._preview_again: Callable[..., None] | None = None
+        self._moves_folder_rest: FolderRestChoice = False
+        self._asked_again = False
+        self._undoing: str | None = None
         # 0.8.22: the preview and the rename on the job base.
         self.preflight_job: WindowJob[FilePreflightWorker] = WindowJob(
             "filename_preflight",
@@ -232,7 +283,12 @@ class FilenameRenameController(JobController):
         return FilenameRenameService(self._window._session_factory).committed_receipt(operation_id)
 
     def _rename(
-        self, selected: tuple[Path, ...], selection_source: str, *, over_long_only: bool = False
+        self,
+        selected: tuple[Path, ...],
+        selection_source: str,
+        *,
+        over_long_only: bool = False,
+        move_folder_rest: FolderRestChoice = None,
     ) -> None:
         if self._window._safe_mode:
             self._set_filename_rename_status("Filename updates are disabled in Safe Mode")
@@ -269,6 +325,16 @@ class FilenameRenameController(JobController):
         remote = self._window.database_writer_state != "ready"
         naming_template = self._window._user_settings.naming_template
         include_disc = self._window._user_settings.include_disc_when_single
+        # The person asked for this preview, so it is shown whatever it holds.
+        self._asked_again = move_folder_rest is not None
+        doubtful_folders = move_folder_rest is True
+        if move_folder_rest is None:
+            move_folder_rest = "own" if self._window._user_settings.move_folder_rest else False
+        # 0.9.2: the confirmation can ask for this preview again with the other choice.
+        self._preview_again = partial(
+            self._rename, selected, selection_source, over_long_only=over_long_only
+        )
+        self._moves_folder_rest = move_folder_rest
         backup_root = Path(backup_value).expanduser().absolute()
         if remote:
             backup_root = backup_root.resolve(strict=False)
@@ -285,12 +351,16 @@ class FilenameRenameController(JobController):
                 backup_root=backup_root,
                 over_long_only=over_long_only,
                 include_playlist_files=True,
+                whole_albums=True,
+                move_folder_rest=bool(move_folder_rest),
+                doubtful_folders=doubtful_folders,
             )
             server_plan = None
             if writer is not None:
                 arguments: dict[str, object] = {
                     "paths": [str(path) for path in selected],
                     "over_long_only": over_long_only,
+                    "move_folder_rest": move_folder_rest,
                 }
                 official = writer.call(
                     "library.rename.preview", arguments, timeout=LONG_PREVIEW_TIMEOUT_SECONDS
@@ -398,6 +468,10 @@ class FilenameRenameController(JobController):
                 detail = "\n".join(
                     f"{item.source_path.name}: {item.reason}" for item in result.skipped[:24]
                 )
+            elif result.album_years or result.kept_album_folders:
+                notes = [year_note(album) for album in result.album_years]
+                notes += [kept_folder_note(album) for album in result.kept_album_folders]
+                detail = "\n".join(notes[:24])
             else:
                 detail = "Every selected track already uses the saved naming format."
             self._set_filename_rename_status(summary, detail=detail)
@@ -422,6 +496,15 @@ class FilenameRenameController(JobController):
                 f"Skipped safely · {item.source_path.name} — {item.reason}"
                 for item in result.skipped[:remaining_slots]
             )
+        # 0.9.2: an album whose songs carry different years says which one it gets, and an album
+        # that keeps its folder says why.
+        visible_changes += tuple(year_note(album) for album in result.album_years[:24])
+        visible_changes += tuple(
+            kept_folder_note(album) for album in result.kept_album_folders[:24]
+        )
+        visible_changes += tuple(folder.message for folder in result.moving_along[:24])
+        visible_changes += tuple(staying_files_note(folder) for folder in result.staying_files[:24])
+        visible_changes += result.cue_sheet_notes[:24]
         visible_changes += tuple(
             f"{'Copy album image' if item.copy else 'Companion file'} · "
             f"{item.source.path} → {item.target_path}"
@@ -494,6 +577,8 @@ class FilenameRenameController(JobController):
                 and self._window.review_apply_controller.history_notices.needs_confirmation(history)
             )
             or plan.companion_moves
+            or any(folder.shown for folder in result.moving_along)
+            or self._asked_again
             or plan.playlist_edits
             or problems_needing_choice(result.playlist_problems)
             or not self._window._user_settings.apply_changes_immediately
@@ -506,6 +591,10 @@ class FilenameRenameController(JobController):
                 (
                     *warning_lines(history),
                     playlist_notice_line(result.playlist_problems, result.playlist_notes),
+                    *(year_note(album) for album in result.album_years[:3]),
+                    *(kept_folder_note(album) for album in result.kept_album_folders[:3]),
+                    *(staying_files_note(folder) for folder in result.staying_files[:3]),
+                    *result.cue_sheet_notes[:3],
                 )
             ).strip()
         )
@@ -517,8 +606,40 @@ class FilenameRenameController(JobController):
                 else spec_from_legacy(confirmation),
                 optional_choice=MOVE_ANYWAY,
             )
+        if choices := _folder_choices(result, self._moves_folder_rest, again=self._asked_again):
+            if not isinstance(confirmation, WriteConfirmationSpec):
+                confirmation = spec_from_legacy(confirmation)
+            confirmation = replace(
+                confirmation,
+                problems=(
+                    *confirmation.problems,
+                    *(
+                        f"\"{folder.source.name}\" doesn't look like one album's own folder. Check "
+                        "the list of its files."
+                        for folder in result.moving_along
+                        if folder.doubtful
+                    ),
+                ),
+                preview_choices=choices,
+                other_files=other_files_text(
+                    (folder.document() for folder in result.moving_along),
+                    (folder.document() for folder in result.staying_files),
+                ),
+            )
         move_anyway: list[bool] = []
-        if asks and not confirm_write(self._window, confirmation, on_choice=move_anyway.append):
+        again: list[frozenset[str]] = []
+        confirmed = not asks or confirm_write(
+            self._window,
+            confirmation,
+            on_choice=move_anyway.append,
+            on_preview_again=again.append,
+        )
+        if again and self._preview_again is not None:
+            # Once this preview's room is given back.
+            choice = _chosen(choices, again[0])
+            QTimer.singleShot(0, partial(self._preview_again, move_folder_rest=choice))
+            return
+        if not confirmed:
             self._set_filename_rename_status("Filename update cancelled · files unchanged")
             return
         if asks and history and server_plan is None:
@@ -608,7 +729,7 @@ class FilenameRenameController(JobController):
         self._drop_preview_reservation()  # 0.8.64: no write takes it
         if self.preflight_job.thread is not None:
             self._finish_filename_preflight()
-        detail = safe_status_error(message)
+        detail = rename_failure(safe_status_error(message))
         self._set_filename_rename_status(
             "Filename preview unavailable · files unchanged", detail=detail
         )
@@ -626,16 +747,22 @@ class FilenameRenameController(JobController):
         self._last_filename_receipt = result
         self._pending_filename_plan = None
         action = self._filename_mutation_action
-        if action == "apply" and not self._filename_mutation_remote:
+        if action is not None and not self._filename_mutation_remote:
+            # 0.9.2: after Undo too; the songs are back in the folder they came from.
+            moves = [
+                (member.target_path, member.source.path)
+                if action == "undo"
+                else (member.source.path, member.target_path)
+                for member in result.plan.members
+            ]
+            targets = tuple(target for _source, target in moves)
             self._window.plex_sync_controller.queue_automatic_plex_sync(
-                tuple(member.target_path for member in result.plan.members),
+                targets,
                 scan_required=True,
-                pending_discovery=tuple(member.target_path for member in result.plan.members),
+                pending_discovery=targets,
                 # 0.8.37 (part LA): a file moved to another folder: Plex scans the one it left.
                 former_paths=tuple(
-                    member.source.path
-                    for member in result.plan.members
-                    if member.source.path.parent != member.target_path.parent
+                    source for source, target in moves if source.parent != target.parent
                 ),
             )
         if action is not None and not self._filename_mutation_remote:
@@ -646,6 +773,10 @@ class FilenameRenameController(JobController):
             else f"Filename update completed · {len(result.plan.members):,} file(s) verified"
         )
         detail = f"Operation {result.operation_id}; Undo is available from Activity."
+        undone, self._undoing = self._undoing, None
+        along = moved_along_line(self._window._session_factory, undone or result.operation_id)
+        if along:
+            detail = f"{along} {detail}"
         if action == "apply" and self._unasked_folder_line:
             # 0.8.64: the folders the playlist search could not look in, said here.
             detail = f"{self._unasked_folder_line} {detail}"
@@ -669,9 +800,9 @@ class FilenameRenameController(JobController):
             f"Restored {plural(renamed, 'file name')}."
             if action == "undo"
             else f"Renamed {plural(renamed, 'file')}.",
-            "Every original path is back."
+            f"Every original path is back. {along}".strip()
             if action == "undo"
-            else f"Every file verified. {self._immediate_history}".strip(),
+            else f"Every file verified. {along} {self._immediate_history}".strip(),
             view=self._window.shell.view_history("filename"),
             undo=partial(self._undo_filename_change, result.operation_id)
             if action == "apply"
@@ -683,7 +814,7 @@ class FilenameRenameController(JobController):
     def _on_filename_mutation_failed(self, message: str) -> None:
         self._end_write_reservation(committed=False)
         self._pending_filename_plan = None
-        detail = safe_status_error(message)
+        detail = rename_failure(safe_status_error(message))
         self._filename_terminal_status = ("Filename transaction failed closed", detail)
         self._set_filename_rename_status("Filename transaction failed closed", detail=detail)
         self._window._show_operation_warning(
@@ -762,6 +893,8 @@ class FilenameRenameController(JobController):
         changes += tuple(
             f"Restore the playlist at {edit.path}" for edit in receipt.plan.playlist_edits
         )
+        if receipt.plan.folder_rest is not None:
+            changes += (COMES_BACK,)
         if not confirm_write(
             self._window,
             WriteDialogSpec(
@@ -788,9 +921,12 @@ class FilenameRenameController(JobController):
             self._set_filename_rename_status(reason)
             return
         operation_id = receipt.operation_id
+        self._undoing = operation_id
         self._filename_mutation_action = "undo"
         self._filename_terminal_status = None
         self._filename_mutation_remote = remote
+        if not remote:
+            self._window.plex_sync_controller.note_write_starting()
         self.mutation_job.begin(None)
         self.mutation_job.thread = QThread(self._window)
         renamed = tuple(member.target_path for member in receipt.plan.members)

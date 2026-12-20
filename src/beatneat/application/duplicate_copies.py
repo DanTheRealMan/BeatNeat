@@ -147,6 +147,7 @@ from beatneat.domain.identification import (
     DUPLICATE_COPIES_PROVIDER,
     TRANSACTION_ONLY_PROVIDERS,
 )
+from beatneat.domain.naming_parts import without_leading_year
 from beatneat.domain.source_damage import classify_source_integrity
 from beatneat.filesystem.path_identity import mapped_drive_roots
 
@@ -4023,7 +4024,7 @@ def _filename_position(row: CopyRow) -> tuple[int | None, int] | None:
 def _path_position(path: str) -> tuple[int | None, int] | None:
     """The (disc, track) a file name leads with (0.8.12: worked out once per path)."""
 
-    match = _LEADING_NUMBER.match(PureWindowsPath(path).stem)
+    match = _LEADING_NUMBER.match(without_leading_year(PureWindowsPath(path).stem))
     if match is None:
         return None
     disc = None if match.group(1) is None else int(match.group(1))
@@ -4076,10 +4077,22 @@ def _numbered_apart(a: CopyRow, b: CopyRow) -> dict[str, Any] | None:
 
 
 def rendered_name(row: CopyRow, settings: AuditSettings) -> str | None:
-    """The file name the naming template renders from the copy's own tags (None: none)."""
+    """The file name the naming template renders from the copy's own tags (None: none).
+
+    0.9.2: a name that holds the album's year or genre is standard with the copy's own value and
+    without one, since an album whose songs disagree has none."""
 
     from beatneat.domain.naming import NamingError, NamingMetadata, render_relative_media_path
+    from beatneat.domain.naming_parts import (
+        AlbumParts,
+        album_genre,
+        album_year,
+        first_letter,
+        parse_naming_pattern,
+    )
 
+    year, genre = album_year(row.date), album_genre(row.genre)
+    names: list[str] = []
     try:
         metadata = NamingMetadata(
             album_artist=row.album_artist,
@@ -4091,14 +4104,27 @@ def rendered_name(row: CopyRow, settings: AuditSettings) -> str | None:
             track_total=row.track_total,
             artist=row.artist,
         )
-        return render_relative_media_path(
-            settings.naming_template,
-            metadata,
-            source_suffix=row.suffix,
-            include_disc_when_single=settings.include_disc_when_single,
-        ).name
+        letter = first_letter(row.album_artist or "Unknown Artist")
+        shared = parse_naming_pattern(settings.naming_template).album_fields
+        for parts in (
+            AlbumParts(shown_year, shown_genre, letter)
+            for shown_genre in (genre, None)
+            for shown_year in (year, None)
+        ):
+            name = render_relative_media_path(
+                settings.naming_template,
+                replace(metadata, album_parts=parts),
+                source_suffix=row.suffix,
+                include_disc_when_single=settings.include_disc_when_single,
+            ).name
+            if name.casefold() == row.name.casefold():
+                return name
+            if not shared:
+                return name
+            names.append(name)
     except (NamingError, TypeError, ValueError):
         return None
+    return names[0]
 
 
 def _channels_differ(a: CopyRow, b: CopyRow) -> bool:

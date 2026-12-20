@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Final
 
+from beatneat.domain.naming_parts import without_leading_year
+
 EMBEDDED_IDENTITY_CONFLICT_MARKER: Final = (
     "embedded tagger identity conflicts with the file and folder names v1"
 )
@@ -102,7 +104,8 @@ class FileNameEvidence:
 
     @classmethod
     def of(cls, filename: str) -> FileNameEvidence:
-        stem = PurePath(filename).stem.replace("_", " ")
+        # 0.9.2: a year a naming pattern wrote first is neither the act nor the title.
+        stem = without_leading_year(PurePath(filename).stem.replace("_", " "))
         stem = _LEADING_NUMBER.sub("", stem, count=1).strip()
         parts = [part.strip() for part in _SEPARATOR.split(stem) if part.strip()]
         if len(parts) < 2:

@@ -382,7 +382,7 @@ What can change in tags, file and folder names, credits and genres.
 | Section | Essential settings | Under Advanced | Explained in |
 |---|---|---:|---|
 | Field write policies | **Field policy: Title**, **Field policy: Artist**, **Field policy: Album**, **Field policy: Date**, **Field policy: Genre** | 7 | [Review and apply](review-and-apply.md) |
-| File and folder names | **Advanced mode**, **Copy shared album images**, **Path template**, **Single-disc numbering**, **Update playlist files when BeatNeat moves or removes files** | 6 | [Renaming files and the naming patterns](review-and-apply.md#renaming-files-and-the-naming-patterns) |
+| File and folder names | **Advanced mode**, **Copy shared album images**, **Move an album's other files**, **Path template**, **Single-disc numbering**, **Update playlist files when BeatNeat moves or removes files** | 6 | [Renaming files and the naming patterns](review-and-apply.md#renaming-files-and-the-naming-patterns) |
 | Artist names | **Artist name spelling**, **Approved credit spelling** | 7 | [Spellings, titles and reviewer values](#spellings-titles-and-reviewer-values) |
 | Featured artists and album artists | **Featured-artist credit**, **Featured-artist format**, **Featured artist as album artist** | 5 | [Album artists](#album-artists) |
 | Joint and band credits | — | 5 | [Duets, bands and credited names](#duets-bands-and-credited-names) |

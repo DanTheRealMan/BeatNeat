@@ -17,7 +17,7 @@ read from the database off the GUI thread; nothing here changes a file.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Slot
@@ -35,21 +35,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.messages import Message, display_date, display_number, load_catalog, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.charts import SortItem, prepare_table
 from beatneat.ui.documentation_rendering import theme_tokens
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.table_widgets import fit_table_contents, remember_table_layout
+from beatneat.ui.widget_paint import widget_painter
 
 if TYPE_CHECKING:
+    from beatneat.config import UserSettings
     from beatneat.db.engine import SessionFactory
     from beatneat.ui.operation_run_job import OperationRunJob
 
 ACCURACY_TAB: Final = "accuracy"
 ACCURACY_TITLE: Final = "Accuracy"
-ACCURACY_DESCRIPTION: Final = (
-    "How often confident proposals were right in your latest decisions, and the model's history."
-)
-SCOPE_NOTE: Final = "The filters do not apply here: the report measures your decisions in Review."
+ACCURACY_DESCRIPTION: Final = words.ANALYTICS_ACCURACY_DESCRIPTION.text
+SCOPE_NOTE: Final = words.ANALYTICS_ACCURACY_SCOPE.text
 # The status chips' tones (the shared state colours; nothing here is amber).
 _TONES: Final[dict[str, str]] = {
     "on_target": "ok",
@@ -57,7 +59,39 @@ _TONES: Final[dict[str, str]] = {
     "behind": "danger",
     "too_few": "neutral",
 }
-_COLUMNS: Final = ("Right", "95 % interval", "Decisions", "Verdict")
+_COLUMNS: Final = (
+    words.ACCURACY_RIGHT,
+    words.ACCURACY_INTERVAL,
+    words.ACCURACY_DECISIONS,
+    words.ACCURACY_VERDICT,
+)
+_VERDICTS = {
+    "on_target": words.ACCURACY_ON_TARGET,
+    "near": words.ACCURACY_NEAR,
+    "behind": words.ACCURACY_BEHIND,
+    "too_few": words.ACCURACY_TOO_FEW,
+}
+_FIELDS = {
+    "title": words.ANALYTICS_LABEL_TITLE,
+    "artist": words.ANALYTICS_LABEL_ARTIST,
+    "album": words.ANALYTICS_LABEL_ALBUM,
+    "date": words.ANALYTICS_LABEL_DATE,
+    "genre": words.ANALYTICS_LABEL_GENRE,
+}
+_EVIDENCE = {
+    "file": words.WHY_PROOF_KIND_FILE,
+    "fingerprint": words.WHY_PROOF_KIND_FINGERPRINT,
+    "musicbrainz": words.WHY_PROOF_KIND_MUSICBRAINZ,
+    "discogs": words.WHY_PROOF_KIND_DISCOGS,
+    "store": words.WHY_PROOF_KIND_STORE,
+    "wikidata": words.WHY_PROOF_KIND_WIKIDATA,
+    "length": words.WHY_PROOF_KIND_LENGTH,
+    "lyrics": words.WHY_PROOF_KIND_LYRICS,
+    "archive": words.WHY_PROOF_KIND_ARCHIVE,
+    "backup": words.WHY_PROOF_KIND_BACKUP,
+    "sequence": words.WHY_PROOF_KIND_SEQUENCE,
+    "decisions": words.WHY_PROOF_KIND_DECISIONS,
+}
 
 type AccuracyRead = Callable[[], dict[str, Any]]
 
@@ -75,15 +109,56 @@ def read_accuracy(session_factory: SessionFactory, *, limit: int = 24) -> dict[s
 
 def percent(value: object) -> str:
     if value is None:
-        return "No value"
+        return words.ANALYTICS_CHART_NO_VALUE()
     return f"{float(str(value)) * 100:.0f} %"
 
 
 def interval_text(measure: Mapping[str, Any]) -> str:
     low, high = measure.get("low"), measure.get("high")
     if low is None or high is None:
-        return "No value"
-    return f"{float(low) * 100:.0f} to {float(high) * 100:.0f} %"
+        return words.ANALYTICS_CHART_NO_VALUE()
+    return words.ACCURACY_RANGE(low=f"{float(low) * 100:.0f}", high=f"{float(high) * 100:.0f}")
+
+
+def report_schedule_text(settings: UserSettings) -> str:
+    """Present the configured schedule. Only its ID signifies that it is off."""
+
+    from beatneat.application.accuracy_report import describe_schedule, month_day, report_schedule
+
+    schedule = report_schedule(settings)
+    if schedule.schedule == "off":
+        return ""
+    if not viewing_draft():
+        return describe_schedule(settings)
+    return words.ACCURACY_SCHEDULE(day=str(month_day(schedule)), time=schedule.time)
+
+
+def _original(text: str, default: Message | None) -> str:
+    return default() if default is not None and text == default.text else text
+
+
+def _verdict(measure: Mapping[str, Any]) -> str:
+    return _original(
+        str(measure.get("status_text") or ""), _VERDICTS.get(str(measure.get("status")))
+    )
+
+
+def _refit_reason(suggestion: Mapping[str, Any]) -> str:
+    """Only translate a complete, known explanation that agrees with the saved figures."""
+
+    reason = str(suggestion.get("reason") or "")
+    if not reason:
+        return words.ACCURACY_SUGGESTED()
+    if not viewing_draft() or type(suggestion.get("count")) is not int:
+        return reason
+    keys = ("accuracy", "low", "high", "target")
+    if not all(type(suggestion.get(key)) in (float, int) for key in keys):
+        return reason
+    fields: dict[str, object] = {key: percent(suggestion[key]) for key in keys}
+    fields["count"] = suggestion["count"]
+    if load_catalog("en").render(words.ACCURACY_BELOW_TARGET, **fields) == reason:
+        return words.ACCURACY_BELOW_TARGET(**fields)
+    return reason
 
 
 def _label(text: str, name: str, *, wrap: bool = False) -> QLabel:
@@ -106,7 +181,12 @@ def status_chip(status: str, text: str) -> QLabel:
 
 def _when(value: object) -> str:
     try:
-        moment = datetime.fromisoformat(str(value)).astimezone()
+        moment = datetime.fromisoformat(str(value))
+        if viewing_draft():
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=UTC)
+            return display_date(moment.astimezone().date())
+        moment = moment.astimezone()
     except (TypeError, ValueError):
         return str(value or "")
     return f"{moment.day} {moment:%b %Y}"
@@ -134,10 +214,8 @@ class Sparkline(QWidget):
         self._points = list(points)
         self._target = target
         judged = [f"{label} {percent(value)}" for label, value, too_few in points if not too_few]
-        self.setAccessibleName("Confident proposals right, by report")
-        self.setAccessibleDescription(
-            "; ".join(judged) if judged else "No report with enough decisions yet."
-        )
+        self.setAccessibleName(words.ACCURACY_GRAPH())
+        self.setAccessibleDescription("; ".join(judged) if judged else words.ACCURACY_GRAPH_EMPTY())
         self.update()
 
     def points(self) -> list[tuple[str, float | None, bool]]:
@@ -153,62 +231,61 @@ class Sparkline(QWidget):
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         tokens = theme_tokens(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        area = QRectF(self.rect()).adjusted(6, 6, -6, -6)
-        values = [value for _label, value, _few in self._points if value is not None]
-        if not values:
-            painter.setPen(QColor(tokens["muted"]))
-            painter.drawText(area, Qt.AlignmentFlag.AlignCenter, "No reports yet")
-            painter.end()
-            return
-        low, high = self._scale(values)
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            area = QRectF(self.rect()).adjusted(6, 6, -6, -6)
+            values = [value for _label, value, _few in self._points if value is not None]
+            if not values:
+                painter.setPen(QColor(tokens["muted"]))
+                painter.drawText(area, Qt.AlignmentFlag.AlignCenter, "No reports yet")
+                return
+            low, high = self._scale(values)
 
-        def y_of(value: float) -> float:
-            return area.bottom() - (value - low) / (high - low) * area.height()
+            def y_of(value: float) -> float:
+                return area.bottom() - (value - low) / (high - low) * area.height()
 
-        count = len(self._points)
-        step = area.width() / max(1, count - 1)
+            count = len(self._points)
+            step = area.width() / max(1, count - 1)
 
-        def x_of(index: int) -> float:
-            return area.center().x() if count == 1 else area.left() + index * step
+            def x_of(index: int) -> float:
+                return area.center().x() if count == 1 else area.left() + index * step
 
-        if self._target is not None:
-            pen = QPen(QColor(tokens["line_strong"]), 1, Qt.PenStyle.DashLine)
-            painter.setPen(pen)
-            y = y_of(self._target)
-            painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
-        line = QColor(tokens["chart_1"])
-        path = QPainterPath()
-        started = False
-        for index, (_label, value, _few) in enumerate(self._points):
-            if value is None:
-                continue
-            point = QPointF(x_of(index), y_of(value))
-            if started:
-                path.lineTo(point)
-            else:
-                path.moveTo(point)
-                started = True
-        painter.setPen(QPen(line, 2))
-        painter.drawPath(path)
-        for index, (_label, value, too_few) in enumerate(self._points):
-            if value is None:
-                continue
-            point = QPointF(x_of(index), y_of(value))
+            if self._target is not None:
+                pen = QPen(QColor(tokens["line_strong"]), 1, Qt.PenStyle.DashLine)
+                painter.setPen(pen)
+                y = y_of(self._target)
+                painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
+            line = QColor(tokens["chart_1"])
+            path = QPainterPath()
+            started = False
+            for index, (_label, value, _few) in enumerate(self._points):
+                if value is None:
+                    continue
+                point = QPointF(x_of(index), y_of(value))
+                if started:
+                    path.lineTo(point)
+                else:
+                    path.moveTo(point)
+                    started = True
             painter.setPen(QPen(line, 2))
-            painter.setBrush(QColor(tokens["surface"]) if too_few else line)
-            painter.drawEllipse(point, 3.5, 3.5)
-        painter.end()
+            painter.drawPath(path)
+            for index, (_label, value, too_few) in enumerate(self._points):
+                if value is None:
+                    continue
+                point = QPointF(x_of(index), y_of(value))
+                painter.setPen(QPen(line, 2))
+                painter.setBrush(QColor(tokens["surface"]) if too_few else line)
+                painter.drawEllipse(point, 3.5, 3.5)
 
 
-def _table(name: str, first: str, list_id: str) -> QTableWidget:
+def _table(name: Message, first: Message, list_id: str) -> QTableWidget:
     table = QTableWidget(0, 1 + len(_COLUMNS))
     table.setObjectName("chartTable")
-    table.setProperty("accuracyTable", name)
+    table.setProperty("accuracyTable", name.text)
     table.setProperty("listLayoutId", list_id)
-    table.setAccessibleName(name)
-    table.setHorizontalHeaderLabels([first, *_COLUMNS])
+    table.setAccessibleName(name())
+    table.setProperty("accuracyColumns", [first.text, *(label.text for label in _COLUMNS)])
+    table.setHorizontalHeaderLabels([first(), *(label() for label in _COLUMNS)])
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -228,8 +305,8 @@ def _fill(table: QTableWidget, rows: Sequence[tuple[str, Mapping[str, Any]]]) ->
             SortItem(name, row=index),
             SortItem(percent(accuracy), -1.0 if accuracy is None else float(accuracy)),
             SortItem(interval_text(measure), float(measure.get("low") or -1.0)),
-            SortItem(f"{count:,}", count),
-            SortItem(str(measure.get("status_text") or "")),
+            SortItem(display_number(count), count),
+            SortItem(_verdict(measure)),
         )
         for column, cell in enumerate(cells):
             if 1 <= column <= 3:
@@ -240,7 +317,12 @@ def _fill(table: QTableWidget, rows: Sequence[tuple[str, Mapping[str, Any]]]) ->
     if not table.property("listLayoutBound"):
         factory = getattr(table.window(), "_session_factory", None)
         if factory is not None:
-            remember_table_layout(table, factory, table.property("listLayoutId"))
+            remember_table_layout(
+                table,
+                factory,
+                table.property("listLayoutId"),
+                column_ids=table.property("accuracyColumns"),
+            )
             table.setProperty("listLayoutBound", True)
     height = table.horizontalHeader().height() + 2 * table.frameWidth()
     height += sum(table.rowHeight(row) for row in range(table.rowCount()))
@@ -275,7 +357,7 @@ class AccuracyReportPanel(QScrollArea):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("analyticsScroll")
-        self.setAccessibleName("Accuracy report")
+        self.setAccessibleName(words.ACCURACY_REPORT())
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self._read = read
@@ -300,20 +382,18 @@ class AccuracyReportPanel(QScrollArea):
 
         header = QHBoxLayout()
         header.setSpacing(12)
-        words = QVBoxLayout()
-        words.setSpacing(3)
-        self.title = _label("Accuracy of confident proposals", "chartCardTitle", wrap=True)
-        words.addWidget(self.title)
-        self.status = _label("Reading the reports…", "chartCardSubtitle", wrap=True)
-        words.addWidget(self.status)
-        header.addLayout(words, 1)
-        self.run_button = QPushButton("Run report now")
+        heading = QVBoxLayout()
+        heading.setSpacing(3)
+        self.title = _label(words.ACCURACY_TITLE(), "chartCardTitle", wrap=True)
+        heading.addWidget(self.title)
+        self.status = _label(words.ACCURACY_READING(), "chartCardSubtitle", wrap=True)
+        heading.addWidget(self.status)
+        header.addLayout(heading, 1)
+        self.run_button = QPushButton(words.ACCURACY_RUN())
         self.run_button.setObjectName("accuracyRunButton")
         self.run_button.setProperty("actionIcon", "none")
-        self.run_button.setAccessibleName("Run the accuracy report now")
-        self.run_button.setToolTip(
-            "Measure your latest decisions now. It reads the database only and changes no file."
-        )
+        self.run_button.setAccessibleName(words.ACCURACY_RUN_ACCESS())
+        self.run_button.setToolTip(words.ACCURACY_RUN_TIP())
         self.run_button.clicked.connect(self.run_report)
         if job is None:
             # Hidden while it has no parent yet (showing a parentless widget opens a window).
@@ -328,14 +408,19 @@ class AccuracyReportPanel(QScrollArea):
         bar.addWidget(self.job_line, 1)
         self._job_buttons: list[tuple[QPushButton, str]] = []
         if job is not None:
-            for text, control, callback in (
-                ("Pause", "pause", job.pause),
-                ("Continue", "resume", job.resume),
-                ("Cancel…", "cancel", self._cancel_report),
+            for text, spoken, control, callback in (
+                (words.ACCURACY_PAUSE, words.ACCURACY_PAUSE_ACCESS, "pause", job.pause),
+                (words.ACCURACY_RESUME, words.ACCURACY_RESUME_ACCESS, "resume", job.resume),
+                (
+                    words.ACCURACY_CANCEL,
+                    words.ACCURACY_CANCEL_ACCESS,
+                    "cancel",
+                    self._cancel_report,
+                ),
             ):
-                button = QPushButton(text)
+                button = QPushButton(text())
                 button.setProperty("actionIcon", "none")
-                button.setAccessibleName(f"{text.rstrip('…')} the accuracy report")
+                button.setAccessibleName(spoken())
                 button.clicked.connect(callback)
                 bar.addWidget(button)
                 self._job_buttons.append((button, control))
@@ -346,12 +431,12 @@ class AccuracyReportPanel(QScrollArea):
 
         self.refit_banner = QFrame()
         self.refit_banner.setObjectName("chartCard")
-        self.refit_banner.setAccessibleName("Refit suggestion")
+        self.refit_banner.setAccessibleName(words.ACCURACY_SUGGESTION())
         banner = QHBoxLayout(self.refit_banner)
         banner.setContentsMargins(16, 12, 16, 12)
         self.refit_text = _label("", "chartCardNote", wrap=True)
         banner.addWidget(self.refit_text, 1)
-        self.refit_button = QPushButton("Preview refit…")
+        self.refit_button = QPushButton(words.ACCURACY_PREVIEW())
         self.refit_button.setObjectName("accuracyRefitButton")
         self.refit_button.setProperty("kind", "primary")
         self.refit_button.setProperty("actionIcon", "none")
@@ -365,14 +450,14 @@ class AccuracyReportPanel(QScrollArea):
         self.empty.hide()
         layout.addWidget(self.empty)
 
-        self.headline_card, headline = _card("Confident proposals right")
+        self.headline_card, headline = _card(words.ACCURACY_HEADLINE())
         row = QHBoxLayout()
         row.setSpacing(12)
-        self.headline_value = _label("No value", "statTileValue")
+        self.headline_value = _label(words.ANALYTICS_CHART_NO_VALUE(), "statTileValue")
         row.addWidget(self.headline_value, 0, Qt.AlignmentFlag.AlignBaseline)
         self.headline_detail = _label("", "chartCardSubtitle", wrap=True)
         row.addWidget(self.headline_detail, 1, Qt.AlignmentFlag.AlignBaseline)
-        self.headline_status = status_chip("too_few", "Too few to judge")
+        self.headline_status = status_chip("too_few", words.ACCURACY_TOO_FEW())
         row.addWidget(self.headline_status, 0, Qt.AlignmentFlag.AlignVCenter)
         headline.addLayout(row)
         self.headline_note = _label("", "chartCardNote", wrap=True)
@@ -384,20 +469,24 @@ class AccuracyReportPanel(QScrollArea):
         layout.addWidget(self.headline_card)
 
         self.fields_card, fields = _card(
-            "By field",
-            "Title and artist take the song's confidence; the genre the whole proposal's.",
+            words.ACCURACY_FIELDS(),
+            words.ACCURACY_FIELDS_DETAIL(),
         )
-        self.fields_table = _table("Accuracy by field", "Field", "accuracy-fields")
+        self.fields_table = _table(
+            words.ACCURACY_FIELDS_NAME, words.ACCURACY_FIELD, "accuracy-fields"
+        )
         fields.addWidget(self.fields_table)
         self.not_measured = _label("", "chartCardNote", wrap=True)
         fields.addWidget(self.not_measured)
         layout.addWidget(self.fields_card)
 
         self.kinds_card, kinds = _card(
-            "By evidence kind",
-            "Confident proposals each kind of evidence supported, right as a whole.",
+            words.ACCURACY_KINDS(),
+            words.ACCURACY_KINDS_DETAIL(),
         )
-        self.kinds_table = _table("Accuracy by evidence kind", "Evidence", "accuracy-evidence")
+        self.kinds_table = _table(
+            words.ACCURACY_KINDS_NAME, words.ACCURACY_EVIDENCE, "accuracy-evidence"
+        )
         kinds.addWidget(self.kinds_table)
         layout.addWidget(self.kinds_card)
         layout.addStretch(1)
@@ -451,7 +540,7 @@ class AccuracyReportPanel(QScrollArea):
             self._show_error(message)
 
     def _show_error(self, message: str) -> None:
-        self.status.setText(f"Could not read the accuracy reports: {message[:200]}.")
+        self.status.setText(words.ACCURACY_ERROR(error=message[:200]))
 
     # -- showing -------------------------------------------------------------------------------
 
@@ -463,21 +552,18 @@ class AccuracyReportPanel(QScrollArea):
         report = latest.get("report")
         history = list((document.get("history") or {}).get("items") or [])
         schedule = self._schedule_text()
+        if schedule == "Off":
+            schedule = ""
         self._show_refit(latest)
         if not isinstance(report, Mapping):
             self.status.setText(
-                "No report yet. "
-                + (
-                    f"The automation server makes one {schedule.lower()}; "
-                    if schedule and schedule != "Off"
-                    else ""
+                words.ACCURACY_NO_REPORT_SCHEDULE(
+                    schedule=schedule if viewing_draft() else schedule.lower()
                 )
-                + "Run report now measures your latest decisions."
+                if schedule
+                else words.ACCURACY_NO_REPORT()
             )
-            self.empty.setText(
-                "The report measures how often the proposals the evidence confidence called "
-                "confident were accepted as right in Review, kept as they were or corrected."
-            )
+            self.empty.setText(words.ACCURACY_EMPTY())
             self.empty.show()
             for card in (self.headline_card, self.fields_card, self.kinds_card):
                 card.hide()
@@ -485,30 +571,38 @@ class AccuracyReportPanel(QScrollArea):
         self.empty.hide()
         decisions = report.get("decisions") or {}
         self.status.setText(
-            f"Latest report {_when(report.get('created_at'))} · the last "
-            f"{int(report.get('window_days') or 0):,} days · "
-            f"{int(decisions.get('judged') or 0):,} decisions judged"
-            + (f" · next: {schedule}" if schedule and schedule != "Off" else "")
+            words.ACCURACY_LATEST(
+                when=_when(report.get("created_at")),
+                days=display_number(int(report.get("window_days") or 0)),
+                count=int(decisions.get("judged") or 0),
+            )
+            + (words.ACCURACY_NEXT(schedule=schedule) if schedule else "")
         )
         confident = report.get("confident") or {}
         target = report.get("target")
         self.headline_value.setText(percent(confident.get("accuracy")))
         self.headline_detail.setText(
-            f"{interval_text(confident)} (95 % interval) · "
-            f"{int(confident.get('count') or 0):,} confident proposals · target {percent(target)}"
+            words.ACCURACY_DETAIL(
+                interval=interval_text(confident),
+                count=int(confident.get("count") or 0),
+                target=percent(target),
+            )
         )
         status = str(confident.get("status") or "too_few")
-        self.headline_status.setText(str(confident.get("status_text") or ""))
+        self.headline_status.setText(_verdict(confident))
         self.headline_status.setAccessibleName(self.headline_status.text())
         self.headline_status.setProperty("tone", _TONES.get(status, "neutral"))
         self.headline_status.style().unpolish(self.headline_status)
         self.headline_status.style().polish(self.headline_status)
         other = report.get("not_confident") or {}
         self.headline_note.setText(
-            f"Accepted {int(decisions.get('accepted') or 0):,}, kept as they were "
-            f"{int(decisions.get('kept') or 0):,}, corrected "
-            f"{int(decisions.get('corrected') or 0):,}. Proposals not called confident: "
-            f"{percent(other.get('accuracy'))} right of {int(other.get('count') or 0):,}."
+            words.ACCURACY_NOTE(
+                accepted=display_number(int(decisions.get("accepted") or 0)),
+                kept=display_number(int(decisions.get("kept") or 0)),
+                corrected=display_number(int(decisions.get("corrected") or 0)),
+                accuracy=percent(other.get("accuracy")),
+                total=int(other.get("count") or 0),
+            )
         )
         points = [
             (
@@ -519,24 +613,38 @@ class AccuracyReportPanel(QScrollArea):
             for item in reversed(history)
         ]
         self.sparkline.set_points(points, None if target is None else float(target))
-        self.sparkline_note.setText(
-            f"{len(points):,} {'report' if len(points) == 1 else 'reports'}, oldest first · "
-            "the dashed line is the target · a hollow point had too few decisions to judge"
-        )
+        self.sparkline_note.setText(words.ACCURACY_HISTORY(n=len(points)))
         self.headline_card.show()
         _fill(
             self.fields_table,
             [
-                (str(item.get("label") or item.get("field")), item.get("confident") or {})
+                (
+                    _original(
+                        str(item.get("label") or item.get("field")),
+                        _FIELDS.get(str(item.get("field"))),
+                    ),
+                    item.get("confident") or {},
+                )
                 for item in report.get("fields") or []
             ],
         )
         self.not_measured.setText(
-            " ".join(str(item.get("reason") or "") for item in report.get("not_measured") or [])
+            " ".join(
+                _original(
+                    str(item.get("reason") or ""),
+                    words.ACCURACY_COVERS if item.get("field") == "cover" else None,
+                )
+                for item in report.get("not_measured") or []
+            )
         )
         self.fields_card.show()
         kinds = [
-            (str(item.get("label") or item.get("kind")), item.get("confident") or {})
+            (
+                _original(
+                    str(item.get("label") or item.get("kind")), _EVIDENCE.get(str(item.get("kind")))
+                ),
+                item.get("confident") or {},
+            )
             for item in report.get("kinds") or []
         ]
         _fill(self.kinds_table, kinds)
@@ -547,15 +655,15 @@ class AccuracyReportPanel(QScrollArea):
         applied = latest.get("last_refit") or {}
         if isinstance(suggestion, Mapping):
             self._refit_mode = "preview"
-            self.refit_text.setText(str(suggestion.get("reason") or "A refit is suggested."))
-            self.refit_button.setText("Preview refit…")
-            self.refit_button.setAccessibleName("Preview the suggested refit")
+            self.refit_text.setText(_refit_reason(suggestion))
+            self.refit_button.setText(words.ACCURACY_PREVIEW())
+            self.refit_button.setAccessibleName(words.ACCURACY_PREVIEW_ACCESS())
         elif applied.get("status") == "active":
             self._refit_mode = "undo"
             when = _when(applied.get("applied_at"))
-            self.refit_text.setText(f"The confidence model was refitted on your decisions {when}.")
-            self.refit_button.setText("Undo refit…")
-            self.refit_button.setAccessibleName("Undo the refit")
+            self.refit_text.setText(words.ACCURACY_REFITTED(when=when))
+            self.refit_button.setText(words.ACCURACY_UNDO())
+            self.refit_button.setAccessibleName(words.ACCURACY_UNDO_ACCESS())
         else:
             self.refit_banner.hide()
             return
@@ -614,5 +722,6 @@ __all__ = [
     "interval_text",
     "percent",
     "read_accuracy",
+    "report_schedule_text",
     "status_chip",
 ]

@@ -72,7 +72,10 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         interactions="The comparison uses the size the new embedded cover will have after scaling.",
         when_to_change="Choose Replace anyway in one preview when a smaller cover is correct.",
-        safety="Replace anyway makes a new preview. Writing still requires confirmation and Undo.",
+        safety=(
+            "Replace anyway makes a new preview. Writing still requires confirmation. "
+            "Undo needs the saved backup."
+        ),
         example=(
             "A track has a 2,000 by 2,000 cover and you select a 1,000 by 1,000 image. With "
             "this on, the larger cover stays."
@@ -282,8 +285,8 @@ DETAILS: dict[str, SettingDetails] = {
             "An album-group cover is only a candidate: its preview passes the same validation "
             "as every cover (JPEG, PNG or WebP, decoded within 16,384 px a side and 40 MP), "
             "requests use HTTPS to the Cover Art Archive (and its archive.org redirects) only, "
-            "and every embed needs the "
-            "exact image preview, a verified backup and the write transaction with Undo."
+            "and every embed needs the exact image preview, a verified backup and the write "
+            "transaction. Undo needs the saved backup."
         ),
         example=(
             "When an exact edition has no front scan, the Cover Art Archive can still offer the "
@@ -337,7 +340,8 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "Discovery never reads outside the track's folder, skips links, reads at most 2,000 "
             "directory entries and never offers the file its own cover. Every embed still needs "
-            "the exact image preview, a verified backup and the write transaction with Undo."
+            "the exact image preview, a verified backup and the write transaction. "
+            "Undo needs the saved backup."
         ),
         example=(
             "When the file is in a folder named Coastlines, a matching Folder.jpg there can "
@@ -395,7 +399,7 @@ DETAILS: dict[str, SettingDetails] = {
             "The poster of another album or another act is never offered, nor the file's own "
             "cover; discovery only reads from the configured Plex server and changes nothing "
             "there. Every embed still needs the exact image preview, a verified backup and the "
-            "write transaction with Undo."
+            "write transaction. Undo needs the saved backup."
         ),
         example=(
             "A file and its matched Plex entry belong to the same album. With this on, the "
@@ -508,7 +512,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Only releases an exact MusicBrainz release links are read. Their images are "
             "candidates ranked with every other cover, a label scan is never recommended, and "
             "every embed needs the exact image preview, a verified backup and the write "
-            "transaction with Undo."
+            "transaction. Undo needs the saved backup."
         ),
         example=(
             "A 1962 single already has three store images. This option also asks its linked "
@@ -565,7 +569,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Images come only from Discogs' image host over HTTPS with the stored token, never "
             "logged; another act's single is never offered, and a found image is a candidate "
             "like any other: every embed needs the exact image preview, a verified backup and "
-            "the write transaction with Undo."
+            "the write transaction. Undo needs the saved backup."
         ),
         example=(
             "For Alder's original single Low Tide, the search can offer a Discogs scan of the "
@@ -625,7 +629,8 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "Only Discogs' search with the stored token over HTTPS, at most one request per "
             "second; found images are candidates like any other, and every embed needs the "
-            "exact image preview, a verified backup and the write transaction with Undo."
+            "exact image preview, a verified backup and the write transaction. "
+            "Undo needs the saved backup."
         ),
         example=(
             "For a 1958 single, a limit of one allows the first format-filtered search. More "
@@ -673,7 +678,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "The order of the offers changes, nothing else: a cover is embedded only through "
-            "the exact image preview, a verified backup and the write transaction with Undo."
+            "the exact image preview, a verified backup and the write transaction. "
+            "Undo needs the saved backup."
         ),
         example=(
             "With EPs after singles and 78s, an EP cover stays behind a qualifying original "
@@ -710,8 +716,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "An offered reissue is a candidate like any other: a reviewer sees it, and every "
-            "embed needs the exact image preview, a verified backup and the write transaction "
-            "with Undo."
+            "embed needs the exact image preview, a verified backup and the write transaction. "
+            "Undo needs the saved backup."
         ),
         example=(
             "If the original 1961 pressing and an eligible 1962 repress both appear, this "
@@ -747,7 +753,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "An undated release is a candidate like any other; nothing is embedded without the "
-            "exact image preview, a verified backup and the write transaction with Undo."
+            "exact image preview, a verified backup and the write transaction. "
+            "Undo needs the saved backup."
         ),
         example=(
             "If all dated pressings were filtered out, this option can still offer an undated "
@@ -786,7 +793,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "The window only decides which releases are offered; every embed needs the exact "
-            "image preview, a verified backup and the write transaction with Undo."
+            "image preview, a verified backup and the write transaction. "
+            "Undo needs the saved backup."
         ),
         example=(
             "With a two-year window and a 1961 original, a 1963 pressing can qualify. A 1964 "
@@ -830,7 +838,8 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "It only reorders the offers and costs no request; every embed needs the exact "
-            "image preview, a verified backup and the write transaction with Undo."
+            "image preview, a verified backup and the write transaction. "
+            "Undo needs the saved backup."
         ),
         example=(
             "If the release's own country is Canada, the order US, UK ranks Canada first among "
@@ -918,8 +927,9 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "No value removes a cover or embeds without the exact image preview, a verified "
-            "backup and the write transaction with Undo; the tags follow their own evidence "
-            "rules whatever the value, and a reviewer's approval is never removed."
+            "backup and the write transaction. Undo needs the saved backup. The tags follow "
+            "their own evidence rules whatever the value, and a reviewer's approval is never "
+            "removed."
         ),
         example=(
             "A 1965 single has a label scan in its tags and the best search result is a store "
@@ -971,7 +981,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "Reporting only: the old cover is never removed and nothing else is written or "
             "skipped whatever the value; a new cover still needs the exact image preview, a "
-            "verified backup and the write transaction with Undo."
+            "verified backup and the write transaction. Undo needs the saved backup."
         ),
         example=(
             "If an album changes and the previous cover stays under the store-graphic rule, the "
@@ -1025,8 +1035,8 @@ DETAILS: dict[str, SettingDetails] = {
             "kept row's current one."
         ),
         safety=(
-            "Keeping the current cover writes nothing; a replacement is the usual cover write "
-            "(preview, verified backup, journal, Undo)."
+            "Keeping the current cover writes nothing. A replacement uses the usual preview, "
+            "verified backup and journal. Undo needs the saved backup."
         ),
     ),
     "artwork_original_country_front": SettingDetails(
@@ -1081,9 +1091,9 @@ DETAILS: dict[str, SettingDetails] = {
             "save the browse on a slow connection."
         ),
         safety=(
-            "Only the order of the offered covers changes; a cover is written after a reviewer's "
-            "choice or a Full Auto cover route, with the exact image preview, a verified backup "
-            "and Undo."
+            "Only the order of the offered covers changes. A cover is written after a reviewer's "
+            "choice or a Full Auto cover route, with the exact image preview and a verified "
+            "backup. Undo needs the saved backup."
         ),
     ),
     "artwork_edition_ranking": SettingDetails(
@@ -1137,7 +1147,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "Ranking only reorders: every candidate stays on offer, a non-front scan is never "
             "recommended, and every embed needs the exact image preview, a verified backup and "
-            "the write transaction with Undo."
+            "the write transaction. Undo needs the saved backup."
         ),
         example=(
             "When the same cover design appears for an original issue and an anniversary "
@@ -1235,7 +1245,7 @@ DETAILS: dict[str, SettingDetails] = {
             "Only covers of the exact album group are kept, images come only from "
             "assets.fanart.tv over HTTPS, the key is never stored in settings or profiles, and "
             "every embed needs the exact image preview, a verified backup and the write "
-            "transaction with Undo."
+            "transaction. Undo needs the saved backup."
         ),
         title="Fanart.tv source",
         example=(
@@ -1323,7 +1333,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "Only tight artist and album matches are kept, images come only from TheAudioDB's "
             "album image path over HTTPS, and every embed needs the exact image preview, a "
-            "verified backup and the write transaction with Undo."
+            "verified backup and the write transaction. Undo needs the saved backup."
         ),
         title="TheAudioDB source",
         example=(
@@ -1402,7 +1412,7 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "Switching this on does not write music files. Embedding a cover requires an "
-            "exact preview, a verified backup and a write with Undo."
+            "exact preview and a verified backup. Undo needs the saved backup."
         ),
         title="Last.fm source",
         example=(
@@ -1582,7 +1592,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "Full Auto never embeds an unreviewed web result or a folder, sibling or Plex "
             "cover, whatever the value. A reviewed web cover is written only with the bound "
-            "preview, a verified backup and the write transaction with Undo."
+            "preview, a verified backup and the write transaction. Undo needs the saved backup."
         ),
         example=(
             "You explicitly chose a Brave image in Review. With this on, Full Auto can embed "
@@ -1638,7 +1648,7 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "Scaling keeps the aspect ratio and never touches text tags or audio. The decode "
             "limits (16,384 px a side, 40 MP, 25 MB download) apply whatever the maximum, and "
-            "every embed keeps its preview, verified backup and Undo."
+            "every embed needs a preview and a verified backup. Undo needs the saved backup."
         ),
         example=(
             "A limit of 2,000 pixels scales a 3,000 by 1,500 picture to 2,000 by 1,000 before "
@@ -1670,8 +1680,8 @@ DETAILS: dict[str, SettingDetails] = {
             off(
                 "Those operations refuse before anything is written, Full Auto cannot run, and "
                 "Apply and Approve & Apply write a reviewed track's tags without its selected "
-                "cover. Covers already embedded stay as they are, and Undo of earlier artwork "
-                "writes still works."
+                "cover. Covers already embedded stay as they are. Turning this off does not "
+                "block Undo of earlier artwork writes if you kept the backups."
             ),
         ),
         default=(
@@ -1693,8 +1703,8 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "On never embeds anything by itself: every embed needs a chosen or recommended "
             "cover, the exact image preview bound to its SHA-256, a verified backup and the "
-            "write transaction with Undo, and Embed and cover-only writes change only the "
-            "cover."
+            "write transaction. Embed and cover-only writes change only the cover. "
+            "Undo needs the saved backup."
         ),
         example=(
             "With embedding off, you can still search for a cover and select it. Apply writes "
@@ -1717,13 +1727,13 @@ DETAILS: dict[str, SettingDetails] = {
                 "cancellation in the activity."
             ),
             off(
-                "Embed writes after its background preflight (source inspection, recovery "
-                "capacity) without that dialog."
+                "Embed checks the source and recovery space in the background. It still asks "
+                "for confirmation if it will create image files in the album folder."
             ),
         ),
         default=(
-            "Off: exact source validation, the verified backup and the transaction history are "
-            "enforced without the dialog, and the Embed click is already the decision."
+            "Off. Clicking Embed is enough unless it will create image files in the album "
+            "folder. BeatNeat still checks the source, verifies the backup and records the write."
         ),
         interactions=(
             "Applies only while Embedding is on. Full Auto's own desktop confirmation is Full "
@@ -1735,8 +1745,9 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=(
             "With or without the dialog, Embed revalidates each exact source, creates and "
-            "verifies a backup for every file, writes through a staged copy and can be undone, "
-            "also after a restart."
+            "verifies a backup for every file and writes through a staged copy. Full file "
+            "backup keeps the original for Undo, even after a restart. Database history only "
+            "normally releases the temporary backup after the write and library update."
         ),
         example=(
             "With this on, Embed selected artwork shows how many matching tracks already have a "
@@ -1803,7 +1814,8 @@ DETAILS: dict[str, SettingDetails] = {
         safety=(
             "Discovery writes nothing: a Discogs image is offered like any candidate, ranked by "
             "the edition rules and embedded only through a reviewed pin or Full Auto's own "
-            "cover rules, with the image checks, backup, verification and Undo."
+            "cover rules, with the image checks, backup and verification. Undo needs the saved "
+            "backup."
         ),
     ),
     "artwork_a_side_album_search": SettingDetails(

@@ -32,6 +32,7 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 from unittest import mock
 
+from beatneat.application.album_name_parts import NamedSong, own_album_parts
 from beatneat.application.path_readiness import (
     filename_limits,
     planned_path_violations,
@@ -153,7 +154,7 @@ def audit_inventory(
 
     rows = connection.execute(
         "SELECT path, title, artist, album_artist, album, track_number, track_total, "
-        "disc_number, disc_total FROM inventory_records"
+        "disc_number, disc_total, coalesce(date, year), genre FROM inventory_records"
     )
     for row in rows:
         path = Path(row[0])
@@ -345,6 +346,13 @@ def _rendered_target(
             artist=_text(row[2]),
         )
         limits = filename_limits(settings, root)
+        # The album's year and genre from the row itself: only the length matters here.
+        metadata = own_album_parts(
+            NamedSong(path, metadata, row[9], _text(row[10])),
+            template=settings.naming_template,
+            library_root=root,
+            limits=limits,
+        )
         with character_only_renderer() if character_only else _nothing():
             rendered = render_relative_media_path(
                 settings.naming_template,

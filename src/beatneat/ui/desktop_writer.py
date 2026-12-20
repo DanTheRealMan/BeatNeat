@@ -53,6 +53,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import PurePath
 from typing import Any, Final, Literal, Protocol
 
 from beatneat.application.upgrade_reservation import (
@@ -142,6 +143,8 @@ class DesktopWriter:
         self._after_release: Callable[[], None] | None = None
         self._progress = ""
         self._unclosed: tuple[str, ...] = ()
+        # 0.9.2: files this recovery couldn't move after their album.
+        self.album_files_left: tuple[str, ...] = ()
         self.failed_checks: tuple[str, ...] = ()
         self.recovery_started_at: datetime | None = None
         self._lock = threading.Lock()
@@ -248,6 +251,9 @@ class DesktopWriter:
     def warn_unclosed(self, names: tuple[str, ...]) -> None:
         self._unclosed = names
 
+    def warn_left(self, names: tuple[str, ...]) -> None:
+        self.album_files_left = names
+
     def warn_checks(self, checks: tuple[str, ...]) -> None:
         """Plain names only, including checks which do not block writes."""
         self.failed_checks = checks
@@ -273,6 +279,7 @@ class DesktopWriter:
             # Marked before the thread starts, so the write that took the lease is refused too.
             self._state = "recovering"
             self._unclosed = ()
+            self.album_files_left = ()
             self.failed_checks = ()
             self.recovery_started_at = datetime.now(UTC)
         if at_start:
@@ -598,6 +605,18 @@ def unclosed_changes_message(names: tuple[str, ...]) -> str:
     return (
         f"BeatNeat could not close the interrupted {change} of {shown}. {it} in Activity, "
         "and the next start tries again; every other interrupted change was recovered."
+    )
+
+
+def album_files_left_message(names: tuple[str, ...]) -> str:
+    """The start-up notice of files that didn't follow their album after a crash (0.9.2)."""
+
+    shown = ", ".join(PurePath(name).name for name in names[:3])
+    more = f" and {len(names) - 3:,} more" if len(names) > 3 else ""
+    stays = "stays in its" if len(names) == 1 else "stay in the"
+    return (
+        f"BeatNeat finished moving an album. {shown}{more} {stays} old folder. "
+        "Activity says why, at the change that moved the album."
     )
 
 

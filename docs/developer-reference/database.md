@@ -61,6 +61,10 @@ mark releases the path. If the startup index read failed, the guard checks all o
 This includes local folder files. They use their own recovery and settlement journals,
 so a song or batch resolution cannot retire them.
 It refuses paths belonging to a waiting group before attempting any individual check.
+For Bulk Undo a committed file and its matching `MEMBER_UNDONE` release that member's
+paths. The same paths can still belong to another unfinished member. Marking a waiting
+Bulk Undo pauses its open file restores in the same transaction. A retry with a new
+operation ID still belongs to its original Apply parent.
 Only startup and an explicit retry can continue that group. For older terminal Bulk Undo
 entries, the repository and SQLite require each committed Undo to name its original
 member before recording completion. Another committed Undo of the same member counts in place of a

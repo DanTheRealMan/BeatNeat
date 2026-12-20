@@ -2249,7 +2249,7 @@ An album-artist tag that names an act (a composer's soundtrack under the one-com
 <details>
 <summary><b>Plex agent mismatch: fix</b> · <code>plex_agent_mismatch_fix</code> · default: Match the right entry, else unmatch</summary>
 
-**What it decides.** How Plex artists agent mismatch preview and confirmation fix an artist whose agent match names another act: matched to the right agent entry, unmatched, or only reported. Every fix needs the preview's confirmation and can be undone.
+**What it decides.** How Plex artists agent mismatch preview and confirmation fix an artist whose agent match names another act: matched to the right agent entry, unmatched, or only reported. Every fix needs the preview's confirmation.
 
 **Choices and their effect**
 
@@ -2261,11 +2261,11 @@ An album-artist tag that names an act (a composer's soundtrack under the one-com
 
 **Example.** 'The Other Ones': the search lists two entries; the one carrying the offshoot's MusicBrainz id is matched. A reviewer can pick another listed entry with guids.
 
-**Works with other settings.** Each fix is journaled (Plex artists agent mismatch journal); Plex artists agent mismatch undo matches the guid the artist had again.
+**Works with other settings.** The Plex artists agent mismatch journal records each fix. Undo asks Plex to restore the previous match if the journal has the artist's previous identifier and title.
 
 **When to change it.** Choose Unmatch to keep only the tags' identity in Plex.
 
-**What never changes.** Only the artist's Plex match changes (journaled with the guid it had, read back, undoable); media files are never touched.
+**What never changes.** Only the artist's Plex match changes. BeatNeat checks the result in Plex. Undo can fail if Plex refuses the old match or reports a different one. Media files are never touched.
 
 *Settings → Plex and media servers → Artists and agent matches → Advanced → Plex agent mismatch: fix · exported and imported with settings profiles.*
 

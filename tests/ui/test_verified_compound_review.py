@@ -205,7 +205,14 @@ def test_combined_review_on_verified_writer_preserves_both_consents(
             assert "Apply finished." not in window.status_label.text()
             if case.startswith("between_"):
                 assert len(seen) == 1
-                assert "approval or its file changed" in window.status_label.text()
+                if case == "between_file_changed":
+                    detail = window.status_label.text()
+                    assert target.path.name in detail and str(target.path.parent) not in detail
+                    assert "refused before it started" in detail and "recording" in detail
+                    assert approval_id() == recorded_approval[0]
+                    assert target.path.read_bytes() == changed
+                else:
+                    assert "approval or its file changed" in window.status_label.text()
 
 
 @pytest.mark.allow_loopback

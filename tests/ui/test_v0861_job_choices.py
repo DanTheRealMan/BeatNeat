@@ -2,9 +2,9 @@
 
 Start, Pause, Continue and Cancel for every long-running operation (never Stop
 or Restart). Cancel asks first and, for a file-writing job, says plainly that the files already
-written stay written, with their Undo. Start asks "Continue from N of M" (the default) or "Start
-over" when the job is paused with its work kept. The words are plain: the job's name and counts,
-never an id.
+written stay written and points to Activity for available Undo actions. Start asks "Continue
+from N of M" (the default) or "Start over" when the job is paused with its work kept. The words
+are plain: the job's name and counts, never an id.
 """
 
 from __future__ import annotations
@@ -58,8 +58,8 @@ def test_cancel_asks_in_plain_words_and_a_writer_says_its_writes_stay() -> None:
     )
     assert "ends now" in writer.text
     assert writer.detail == (
-        "No more files are written. The files already written stay written, and Undo can still "
-        "put them back."
+        "No more files are written. The files already written stay written. Check Activity for "
+        "available Undo actions."
     )
     _plain(reader.title, reader.text, reader.detail, writer.text, writer.detail)
 
@@ -158,7 +158,7 @@ def test_a_job_that_cant_hold_part_way_says_so() -> None:
     assert not cancel_only.can_pause and cancel_only.cancel
     assert "can't hold part-way" in cancel_only.pause_tooltip()
     writer = JobControls(pause=True, stop=True, continue_after_stop=True, writes_files=True)
-    assert "stay written, with their Undo" in writer.cancel_tooltip()
+    assert "stay written. Check Activity for available Undo actions." in writer.cancel_tooltip()
 
 
 def test_a_server_runs_cancel_question_reads_its_document() -> None:

@@ -83,11 +83,16 @@ already read new tags before the move was held, those tags keep their own Undo.
 A cue sheet (`.cue`) tells a player which files to play. By default, Full Auto keeps the name
 and folder of a song listed in a nearby cue sheet, also when the sheet lists it in another audio
 format (`Song.wav` for `Song.mp3`). It also keeps the path if it cannot check the sheet. A sheet that names only a single long album file leaves the separate songs free to
-move. Tags can still change in place. Full Auto never edits or moves the sheet.
+move. Tags can still change in place. Full Auto never edits the sheet.
 
 When every track in an album folder is confirmed to go to one directory, the last track to leave
 carries the shared folder images. Activity identifies that track. Undo the other tracks first,
 then Undo the track with the shared images to put them back.
+
+**Scans, logs and playlists** in an album's own folder follow its last track, and the empty folder
+goes. In a folder that isn't clearly the album's own they stay. The confirmation lists the files first,
+and the result says how many moved. See
+[Scans, logs and playlists](review-and-apply.md#scans-logs-and-playlists).
 
 A confirmed partial move can copy the front, back and disc images into one folder for the same
 album. **Copy shared album images** in **Settings > Tags and names** controls this and defaults

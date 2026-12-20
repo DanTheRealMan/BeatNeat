@@ -77,6 +77,7 @@ from PySide6.QtWidgets import (
 from beatneat.ui.action_icons import NO_ACTION_ICON, lock_icon, paint_state_glyph
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.toast import announce
+from beatneat.ui.widget_paint import widget_painter
 
 BannerTone = Literal["neutral", "info", "warning", "danger"]
 BANNER_TONES: Final[tuple[str, ...]] = get_args(BannerTone)
@@ -194,16 +195,15 @@ class BannerIcon(QLabel):
         del event
         side = float(self._side())
         color = self.palette().color(QPalette.ColorRole.WindowText)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        box = QRectF(0.0, 0.0, side, side)
-        if self._icon == "lock":
-            lock_icon(color, size=int(side)).paint(painter, box.toRect())
-        elif self._icon == "info":
-            _paint_info(painter, box, color)
-        else:
-            paint_state_glyph(painter, self._icon, box, color)
-        painter.end()
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            box = QRectF(0.0, 0.0, side, side)
+            if self._icon == "lock":
+                lock_icon(color, size=int(side)).paint(painter, box.toRect())
+            elif self._icon == "info":
+                _paint_info(painter, box, color)
+            else:
+                paint_state_glyph(painter, self._icon, box, color)
 
 
 def _paint_info(painter: QPainter, box: QRectF, color: QColor) -> None:

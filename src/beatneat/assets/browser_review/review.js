@@ -843,6 +843,15 @@
     return card;
   }
 
+  function otherFiles(list) {
+    var card = el("details", { class: "apply-track" });
+    card.appendChild(el("summary", null,
+      list.count + (list.count === 1 ? " other file" : " other files") + " in " + list.folder));
+    card.appendChild(el("p", null, list.what));
+    list.names.forEach(function (name) { addPath(card, "File", name); });
+    return card;
+  }
+
   async function openApply(single, button) {
     var refs = applySelection(single);
     if (!canApply() || !app.writable || app.applyOpening || !refs.length || refs.length > 256) { return; }
@@ -872,6 +881,7 @@
       var tracks = $("apply-tracks");
       clear(tracks);
       plan.rows.forEach(function (row) { tracks.appendChild(applyTrack(row, plan.count === 1)); });
+      (plan.other_files || []).forEach(function (list) { tracks.appendChild(otherFiles(list)); });
       plan.occupied_locations.forEach(function (path) {
         addPath(tracks, "Name already in use", path);
       });
@@ -883,6 +893,9 @@
       }
       if (plan.navidrome_warning) {
         tracks.appendChild(el("p", {}, plan.navidrome_warning));
+      }
+      for (const line of plan.album_years || []) {
+        tracks.appendChild(el("p", { class: "muted" }, line));
       }
       if (plan.covers_note) {
         tracks.appendChild(el("p", { class: "muted" }, plan.covers_note));

@@ -22,6 +22,10 @@ from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any, Final
 
 from beatneat.domain.duplicate_copies import compilation_reasons, criterion_label
+from beatneat.messages import Message, display_number, load_catalog, using_catalog, viewing_draft
+from beatneat.ui import review_messages as msg
+from beatneat.ui.duplicate_explanations import chosen_sentence, comparison_reason, loss_reason
+from beatneat.ui.duplicate_ranking_text import decision_fact
 
 KEEP_RANKED: Final = "Keep · best copy"
 KEEP_CHOSEN: Final = "Keep · your choice"
@@ -32,17 +36,17 @@ REMOVAL_DESTINATION_LABELS: Final[Mapping[str, str]] = {
     "windows_recycle_bin": TRASH_LABEL,
     "managed_recovery": "Recovery folder",
 }
-CHOSEN_SENTENCE: Final = "You chose this copy."
+CHOSEN_SENTENCE: Final = msg.DUP_PROOF_CHOSEN_REASON.text
 # A setting key or a rule code in parentheses ("(duplicate_copies_keep_per_format_class)",
 # "ruling dc"): the comparison names settings by their Settings labels, never by key.
 _SETTING_KEY: Final = re.compile(r"\s*\((?:[a-z0-9]+_)+[a-z0-9]+\)")
 _RULE_CODE: Final = re.compile(r",?\s*ruling [a-z]{1,3}\b")
-_PROOF_WORDS: Final[Mapping[str, str]] = {
-    "identical_file": "Identical files",
-    "identical_audio": "Identical audio",
-    "same_fingerprint": "The same fingerprint",
-    "matching_fingerprint": "Matching fingerprints",
-    "same_recording": "The same reviewed recording",
+_PROOF_WORDS: Final[Mapping[str, Message]] = {
+    "identical_file": msg.DUP_PROOF_SAME_FILE,
+    "identical_audio": msg.DUP_PROOF_SAME_AUDIO,
+    "same_fingerprint": msg.DUP_PROOF_SAME_PRINT,
+    "matching_fingerprint": msg.DUP_PROOF_MATCHING,
+    "same_recording": msg.DUP_PROOF_REVIEWED,
 }
 _LOSSLESS_FORMATS: Final = frozenset({"flac", "ape", "wav", "wv", "aif", "aiff"})
 
@@ -60,8 +64,8 @@ def _entries(value: object) -> list[Mapping[str, Any]]:
 def megabytes(value: object) -> str:
     number = value if isinstance(value, int | float) and not isinstance(value, bool) else 0
     if number >= 1_000_000_000:
-        return f"{number / 1_000_000_000:,.1f} GB"
-    return f"{number / 1_000_000:,.1f} MB"
+        return f"{display_number(number / 1_000_000_000, decimals=1)} GB"
+    return f"{display_number(number / 1_000_000, decimals=1)} MB"
 
 
 def _path_parts(path: str) -> tuple[str, ...]:
@@ -84,18 +88,28 @@ def copy_heading(path: str) -> str:
     return " / ".join(folders[-2:])
 
 
+def _metric(value: float) -> str:
+    return display_number(value) if viewing_draft() else f"{value:g}"
+
+
 def quality_text(member: Mapping[str, Any]) -> str:
     """Format · bit rate · sample rate ("MP3 · 192 kbps · 44.1 kHz"; lossless says so)."""
 
     fmt = str(member.get("format") or "?").casefold()
     parts = [fmt.upper()]
     if member.get("lossless") or fmt in _LOSSLESS_FORMATS:
-        parts.append("lossless")
+        parts.append(msg.DUP_PROOF_LOSSLESS())
     elif member.get("bitrate_kbps"):
-        parts.append(f"{member['bitrate_kbps']} kbps")
+        measured = member["bitrate_kbps"]
+        bitrate = (
+            display_number(measured)
+            if viewing_draft() and type(measured) in (int, float)
+            else str(measured)
+        )
+        parts.append(f"{bitrate} kbps")
     rate = member.get("sample_rate")
     if isinstance(rate, int | float) and rate:
-        parts.append(f"{rate / 1000:g} kHz")
+        parts.append(f"{_metric(rate / 1000)} kHz")
     return " · ".join(parts)
 
 
@@ -115,17 +129,19 @@ def _bitrate(member: Mapping[str, Any]) -> int:
 
 
 def _format_line(member: Mapping[str, Any], header: Mapping[str, Any]) -> str:
-    name = str(member.get("format") or "Unknown format").upper()
+    name = str(member.get("format") or msg.DUP_PROOF_UNKNOWN()).upper()
     bits = header.get("bits_per_sample")
     if _lossless(member):
-        parts = [f"{name} lossless"]
+        parts = [msg.DUP_PROOF_LOSSLESS_FORMAT(name=name)]
         if type(bits) is int and bits > 0:
-            parts.append(f"{bits}-bit")
+            parts.append(msg.DUP_PROOF_BITS(depth=bits))
     else:
-        parts = [f"{name} {rate} kbps" if (rate := _bitrate(member)) else name]
+        rate = _bitrate(member)
+        shown = display_number(rate) if viewing_draft() else str(rate)
+        parts = [f"{name} {shown} kbps" if rate else name]
     sample = member.get("sample_rate") or header.get("sample_rate")
     if isinstance(sample, int | float) and isfinite(sample) and sample > 0:
-        parts.append(f"{sample / 1000:g} kHz")
+        parts.append(f"{_metric(sample / 1000)} kHz")
     return " · ".join(parts)
 
 
@@ -133,17 +149,22 @@ def _encoding_facts(profile: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:
     header = _mapping(profile.get("header"))
     decoded = _mapping(profile.get("decoded"))
     facts = (
-        ("Encoder", header.get("encoder")),
+        (msg.DUP_PROOF_ENCODER(), header.get("encoder")),
         (
-            "Mode",
-            {"cbr": "Constant bit rate", "vbr": "Variable bit rate", "abr": "Average bit rate"}.get(
-                str(header.get("bitrate_mode") or "")
-            ),
+            msg.DUP_PROOF_MODE(),
+            {
+                "cbr": msg.DUP_PROOF_CBR(),
+                "vbr": msg.DUP_PROOF_VBR(),
+                "abr": msg.DUP_PROOF_ABR(),
+            }.get(str(header.get("bitrate_mode") or "")),
         ),
-        ("Channels", str(header.get("channel_mode") or "").replace("_", " ").capitalize()),
         (
-            "Loudness",
-            f"{level:g} LUFS"
+            msg.DUP_PROOF_CHANNELS(),
+            str(header.get("channel_mode") or "").replace("_", " ").capitalize(),
+        ),
+        (
+            msg.DUP_PROOF_LEVEL(),
+            f"{_metric(level)} LUFS"
             if isinstance(level := decoded.get("loudness_lufs"), int | float)
             else "",
         ),
@@ -158,14 +179,14 @@ def _deciding_fact(
 ) -> tuple[str, str]:
     criterion = str(winner.get("decided_by") or "")
     stage = str(winner.get("deciding_stage") or criterion)
-    reason = criterion_label(stage)
+    reason = decision_fact(stage, criterion_label(stage))
     if not runner_up:
         return "", reason
 
     # The ranking supplies the outcome. A chip requires the deciding fact to be visible
     # on both cards and different at their display precision.
     match criterion:
-        case "tags" if tags_text(winner) != tags_text(runner_up):
+        case "tags" if _tag_facts(winner) != _tag_facts(runner_up):
             return "Tags", reason
         case "bitrate" if (
             not _lossless(winner)
@@ -200,7 +221,10 @@ def _duration_difference(member: Mapping[str, Any], keeper: Mapping[str, Any]) -
     ):
         return ""
     delta = round(round(measured, 1) - round(reference, 1), 1)
-    return f"{abs(delta):,.1f} s {'longer' if delta > 0 else 'shorter'}" if delta else ""
+    if not delta:
+        return ""
+    change = msg.DUP_PROOF_LONGER if delta > 0 else msg.DUP_PROOF_SHORTER
+    return change(seconds=display_number(abs(delta), decimals=1))
 
 
 def _carried_plays(user_data: Sequence[Mapping[str, Any]]) -> dict[str, int]:
@@ -260,25 +284,34 @@ def _compilation(member: Mapping[str, Any]) -> bool:
 
 
 def tags_text(member: Mapping[str, Any]) -> str:
+    state, place, reviewed = _tag_facts(member)
+    parts = [state()]
+    if place is not None:
+        parts.append(place())
+    if reviewed:
+        parts.append(msg.DUP_PROOF_VERIFIED())
+    return " · ".join(parts)
+
+
+def _tag_facts(member: Mapping[str, Any]) -> tuple[Message, Message | None, bool]:
     """How complete the copy's tags are and which album they place it on."""
 
     title, artist, album = (
         str(member.get(key) or "").strip() for key in ("title", "artist", "album")
     )
     if title and artist and album:
-        words = "complete"
+        words = msg.DUP_PROOF_COMPLETE
     elif title and artist:
-        words = "title and artist only"
+        words = msg.DUP_PROOF_PARTIAL
     elif title or artist:
-        words = "incomplete"
+        words = msg.DUP_PROOF_INCOMPLETE
     else:
-        words = "no title or artist"
+        words = msg.DUP_PROOF_MISSING_TAGS
+    place = None
     if album:
         compilation = compilation_reasons(album=album, album_artist=member.get("album_artist"))
-        words += " · compilation album" if compilation else " · on its album"
-    if member.get("tag_status") in {"written", "verified"}:
-        words += " · reviewed"
-    return words
+        place = msg.DUP_PROOF_COMPILATION if compilation else msg.DUP_PROOF_ALBUM
+    return words, place, member.get("tag_status") in {"written", "verified"}
 
 
 def length_text(member: Mapping[str, Any], format_duration: Callable[[float], str]) -> str:
@@ -292,15 +325,15 @@ def stars(rating: object) -> str:
     """A Plex rating (0-10) in words: "4 stars", "4.5 stars"."""
 
     if not isinstance(rating, int | float) or isinstance(rating, bool) or rating <= 0:
-        return "no rating"
+        return msg.DUP_PROOF_NO_STARS()
     value = rating / 2
-    shown = f"{value:g}"
-    return f"{shown} star" if value == 1 else f"{shown} stars"
+    message = msg.DUP_PROOF_STAR if value == 1 else msg.DUP_PROOF_STARS
+    return message(value=_metric(value))
 
 
 def plays(count: object) -> str:
     number = count if isinstance(count, int) and not isinstance(count, bool) else 0
-    return "no plays" if number == 0 else "1 play" if number == 1 else f"{number:,} plays"
+    return msg.DUP_PROOF_NO_PLAYS() if number == 0 else msg.DUP_PROOF_PLAYS(n=number)
 
 
 def ranking_reason(item: Mapping[str, Any]) -> str:
@@ -311,8 +344,10 @@ def ranking_reason(item: Mapping[str, Any]) -> str:
     if item.get("kept_by") == "you":
         # "You chose this copy." and, with one copy per format class, the other class's kept
         # copy ("…; Love Shack.mp3 is kept as the best MP3 copy.").
-        return text if text.startswith(CHOSEN_SENTENCE[:-1]) else CHOSEN_SENTENCE
-    return text or "The ranking keeps the copy with the best audio, then the preferred place."
+        if text and text != CHOSEN_SENTENCE and text.startswith(CHOSEN_SENTENCE[:-1]):
+            return chosen_sentence(text, _entries(item.get("members"))) if viewing_draft() else text
+        return msg.DUP_PROOF_CHOSEN_REASON()
+    return comparison_reason(item, text) if text else msg.DUP_PROOF_RANKING()
 
 
 def not_removable_text(item: Mapping[str, Any], messages: Mapping[str, str]) -> str:
@@ -344,6 +379,8 @@ class CopyView:
     # Shown with "Remove this copy" checked (the user may clear it to keep the copy).
     removable: bool = False
     decoded: str = ""
+    needs_analysis: bool = False
+    chosen_by_user: bool = False
     waveform: tuple[float, ...] | None = None
     format_line: str = ""
     bitrate: int = 0
@@ -392,15 +429,15 @@ def plex_words(
     """The copy's Plex rating and plays, and whether the removal carries them to the kept copy."""
 
     if plex_status in {"off", "plex_off", "not_configured"}:
-        return "Plex not set up"
+        return msg.DUP_PROOF_NO_PLEX()
     if plex_status == "unreadable":
-        return "Plex could not be read"
+        return msg.DUP_PROOF_PLEX_FAILED()
     key = path.casefold()
     for carry in user_data:
         if kept and str(carry.get("target_path") or "").casefold() == key:
             target = _mapping(carry.get("plex_target"))
             if not target:
-                return "not in Plex"
+                return msg.DUP_PROOF_PLEX_ABSENT()
             return f"{stars(target.get('user_rating'))} · {plays(target.get('view_count'))}"
         if kept:
             continue
@@ -409,28 +446,33 @@ def plex_words(
             if str(source.get("path") or "").casefold() != key:
                 continue
             if not source.get("rating_key"):
-                return "not in Plex"
+                return msg.DUP_PROOF_PLEX_ABSENT()
             rating = source.get("user_rating")
             count = source.get("view_count")
             return f"{stars(rating)} · {plays(count)}"
-    return "—" if user_data or plex_status is None else "no rating or plays"
+    return "—" if user_data or plex_status is None else msg.DUP_PROOF_PLEX_EMPTY()
 
 
 def decoded_summary(member: Mapping[str, Any]) -> str:
     quality = _mapping(member.get("quality"))
     decoded = _mapping(_mapping(quality.get("profile")).get("decoded"))
     if not decoded:
-        return "Not measured"
+        return msg.DUP_PROOF_UNMEASURED()
     words: list[str] = []
     if cutoff := decoded.get("cutoff_hz"):
-        words.append(f"up to {float(cutoff) / 1000:.1f} kHz")
+        words.append(msg.DUP_PROOF_LIMIT(cutoff=display_number(float(cutoff) / 1000, decimals=1)))
     errors = int(decoded.get("decode_errors") or 0)
-    words.append(f"{errors:,} decoder errors" if errors else "No decoder errors")
+    words.append(msg.DUP_PROOF_ERRORS(n=errors) if errors else msg.DUP_PROOF_NO_ERRORS())
     if (level := decoded.get("loudness_lufs")) is not None:
-        words.append(f"{float(level):.1f} LUFS")
+        words.append(f"{display_number(float(level), decimals=1)} LUFS")
     if (dynamic := decoded.get("dynamic_range_db")) is not None:
-        words.append(f"DR {float(dynamic):.1f} dB")
+        words.append(f"DR {display_number(float(dynamic), decimals=1)} dB")
     return " \u00b7 ".join(words)
+
+
+def _legacy_count(message: Message, **values: object) -> str:
+    """These original English labels used ungrouped integers, even above 999."""
+    return message(**values) if viewing_draft() else message.text.format(**values)
 
 
 def group_view(
@@ -495,23 +537,23 @@ def group_view(
         key = path.casefold()
         kept = bool(member.get("kept")) or key in unchecked_keys
         if key == best.casefold():
-            tag = KEEP_CHOSEN if kept_by == "you" else KEEP_RANKED
+            tag = msg.DUP_PROOF_CHOSEN() if kept_by == "you" else msg.DUP_PROOF_BEST()
         elif kept:
-            tag = KEEP_ALSO
+            tag = msg.DUP_PROOF_ALSO()
         else:
-            tag = REMOVE
+            tag = msg.DUP_CARD_REMOVE_CHECK()
         if ranking and kept and key in ranked and kept_by != "you":
             if member.get("decided_by") == "album":
-                tag = "Keep \u00b7 whole album"
+                tag = msg.DUP_PROOF_WHOLE()
             else:
                 tag = (
-                    "Keep \u00b7 best lossless"
+                    msg.DUP_PROOF_BEST_LOSSLESS()
                     if member.get("lossless")
-                    else "Keep \u00b7 best lossy"
+                    else msg.DUP_PROOF_BEST_LOSSY()
                 )
         plex = plex_words(path, kept=kept, user_data=user_data, plex_status=plex_status)
         if playlists := playlist_membership.get(path):
-            plex += f" \u00b7 {len(playlists)} playlists"
+            plex += " · " + _legacy_count(msg.DUP_PROOF_PLAYLISTS, n=len(playlists))
         profile = _profile(member)
         header = _mapping(profile.get("header"))
         lossless = _lossless(member)
@@ -526,10 +568,9 @@ def group_view(
         added_plays = carried_plays.get(key, 0) if not kept else 0
         plex_notes = []
         if added_plays:
-            verb = "carries" if added_plays == 1 else "carry"
-            plex_notes.append(f"{plays(added_plays)} {verb} to the kept copy")
+            plex_notes.append(msg.DUP_PROOF_CARRY_PLAYS(n=added_plays))
         if not kept and (rating := carried_ratings.get(key)) is not None:
-            plex_notes.append(f"A rating of {stars(rating)} carries to the kept copy")
+            plex_notes.append(msg.DUP_PROOF_CARRY_STARS(rating=stars(rating)))
         plex_difference = " · ".join(plex_notes)
         revision = member.get("modified_time_ns")
         copies.append(
@@ -545,6 +586,8 @@ def group_view(
                 cover=covers.get(key, "…"),
                 plex=plex,
                 decoded=decoded_summary(member) if ranking else "",
+                needs_analysis=bool(ranking and not _mapping(profile.get("decoded"))),
+                chosen_by_user=kept_by == "you" and key == best.casefold(),
                 ranked_keep=key in ranked,
                 removable=not kept or key in unchecked_keys,
                 format_line=_format_line(member, header),
@@ -556,7 +599,7 @@ def group_view(
                 plex_difference=plex_difference,
                 compilation=not kept and _compilation(member) and not _compilation(reference),
                 size=megabytes(member["size_bytes"]) if member.get("size_bytes") else "",
-                reason=str(member.get("quality_reason") or member.get("removed_because") or ""),
+                reason=loss_reason(member),
                 cover_revision=revision if type(revision) is int else None,
                 encoding_facts=_encoding_facts(profile),
             )
@@ -570,9 +613,11 @@ def group_view(
     note = not_removable_text(source, refusal_messages or {}) if not removable else ""
     return GroupView(
         group_id=str(item.get("group_id") or ""),
-        title=str(lead.get("title") or file_name(str(lead.get("path") or "")) or "Untitled"),
-        artist=str(lead.get("artist") or "Unknown artist"),
-        proof=_PROOF_WORDS.get(str(item.get("proof_kind") or ""), "Proven copies"),
+        title=str(
+            lead.get("title") or file_name(str(lead.get("path") or "")) or msg.DUP_PROOF_UNTITLED()
+        ),
+        artist=str(lead.get("artist") or msg.DUP_PROOF_UNKNOWN_ARTIST()),
+        proof=_PROOF_WORDS.get(str(item.get("proof_kind") or ""), msg.DUP_PROOF_FALLBACK)(),
         copies=tuple(copies),
         why=ranking_reason(source),
         removable=removable,
@@ -592,16 +637,30 @@ def list_entry(item: Mapping[str, Any], *, artist_only: bool = False) -> tuple[s
 
     members = _entries(item.get("members"))
     lead = next((member for member in members if member.get("kept")), members[0] if members else {})
-    title = str(lead.get("title") or file_name(str(lead.get("path") or "")) or "Untitled")
-    artist = str(lead.get("artist") or "Unknown artist")
+    title = str(
+        lead.get("title") or file_name(str(lead.get("path") or "")) or msg.DUP_PROOF_UNTITLED()
+    )
+    artist = str(lead.get("artist") or msg.DUP_PROOF_UNKNOWN_ARTIST())
     if artist_only:
         return title, artist
-    detail = f"{artist} · {len(members)} copies"
+    detail = _legacy_count(msg.DUP_PROOF_COPIES, artist=artist, n=len(members))
     if item.get("removable"):
-        detail += f" · {megabytes(item.get('bytes_freed'))} to free"
+        detail += " · " + msg.DUP_CARD_SAVING(size=megabytes(item.get("bytes_freed")))
     else:
-        detail += " · kept"
+        detail += " · " + msg.DUP_PROOF_KEPT()
     return title, detail
+
+
+def group_sort_cells(
+    item: Mapping[str, Any], title: str, displayed: tuple[str, ...]
+) -> tuple[str, int, tuple[str, ...]]:
+    """Never infer counts or saved sort order from a translated column."""
+    count = len(_entries(item.get("members")))
+    if viewing_draft():
+        with using_catalog(load_catalog("en")):
+            title, _ = list_entry(item, artist_only=True)
+            displayed = group_table_cells(item)
+    return title, count, displayed[1:-1]
 
 
 def group_table_cells(item: Mapping[str, Any]) -> tuple[str, ...]:
@@ -616,12 +675,12 @@ def group_table_cells(item: Mapping[str, Any]) -> tuple[str, ...]:
     if not item.get("removable"):
         removed = []
     return (
-        str(len(members)),
-        ", ".join(kept) or "Every copy",
-        ", ".join(removed) or "None",
+        display_number(len(members)) if viewing_draft() else str(len(members)),
+        ", ".join(kept) or msg.DUP_PROOF_EVERY(),
+        ", ".join(removed) or msg.DUP_PROOF_NONE(),
         ranking_reason(item),
-        "Read in preview" if removed else "None",
-        megabytes(item.get("bytes_freed")) if removed else "None",
+        msg.DUP_PAGE_READ_PREVIEW() if removed else msg.DUP_PROOF_NONE(),
+        megabytes(item.get("bytes_freed")) if removed else msg.DUP_PROOF_NONE(),
     )
 
 
@@ -636,7 +695,7 @@ def removal_preview_refusal(preview: Mapping[str, Any]) -> str | None:
         for group in _entries(preview.get("groups"))
         for path in group.get("remove_paths") or []
     ):
-        return "The app could not verify where to move the copies."
+        return msg.DUP_PROOF_DESTINATION_ERROR()
     capacity = _mapping(preview.get("recovery_capacity"))
     needs_recovery = (
         preview.get("recovery_need")
@@ -644,10 +703,20 @@ def removal_preview_refusal(preview: Mapping[str, Any]) -> str | None:
         or "managed_recovery" in destinations.values()
     )
     if capacity.get("allowed") is False or (needs_recovery and capacity.get("allowed") is not True):
-        return str(
-            capacity.get("message") or "The app could not check space in the recovery folder."
-        )
+        return str(capacity.get("message") or msg.DUP_PROOF_SPACE_ERROR())
     return None
+
+
+def trash_label() -> str:
+    return msg.DUP_INFO_BIN() if sys.platform == "win32" else msg.DUP_INFO_TRASH()
+
+
+def removal_destination(code: str) -> str:
+    if code == "windows_recycle_bin":
+        return trash_label()
+    if code == "managed_recovery":
+        return msg.DUP_INFO_RECOVERY()
+    return code
 
 
 def removal_destination_summary(preview: Mapping[str, Any]) -> str:
@@ -656,14 +725,13 @@ def removal_destination_summary(preview: Mapping[str, Any]) -> str:
     audio = Counter(_mapping(preview.get("removal_destinations")).values())
     companions = Counter(entry.get("destination") for entry in _entries(preview.get("companions")))
     words: list[str] = []
-    for counts, singular, plural in (
-        (audio, "copy", "copies"),
-        (companions, "companion", "companions"),
-    ):
-        for code, label in REMOVAL_DESTINATION_LABELS.items():
+    for counts, label in ((audio, msg.DUP_INFO_AUDIO), (companions, msg.DUP_INFO_COMPANION)):
+        for code in REMOVAL_DESTINATION_LABELS:
             if count := counts[code]:
-                destination = TRASH_LABEL if code == "windows_recycle_bin" else label.lower()
-                words.append(f"{count:,} {singular if count == 1 else plural} to the {destination}")
+                destination = removal_destination(code)
+                if code == "managed_recovery" and not viewing_draft():
+                    destination = destination.lower()
+                words.append(label(n=count, destination=destination))
     return " · ".join(words)
 
 
@@ -699,31 +767,16 @@ def video_note_text(count: int, unknown: int = 0) -> str:
 
     videos = max(0, count - unknown)
     parts: list[str] = []
-    if videos == 1:
-        parts.append(
-            "1 file with a video track was left out of Duplicates. It stays in Library and is "
-            "never grouped, kept or removed as a copy of a song."
-        )
-    elif videos:
-        parts.append(
-            f"{videos:,} files with a video track were left out of Duplicates. They stay in "
-            "Library and are never grouped, kept or removed as copies of a song."
-        )
-    if unknown == 1:
-        parts.append(
-            "1 file could not be checked for a video track, so it is left out until it can be read."
-        )
-    elif unknown:
-        parts.append(
-            f"{unknown:,} files could not be checked for a video track, so they are left out "
-            "until they can be read."
-        )
+    if videos:
+        parts.append(msg.DUP_INFO_VIDEO(n=videos))
+    if unknown > 0:
+        parts.append(msg.DUP_INFO_VIDEO_UNKNOWN(n=unknown))
     return " ".join(parts)
 
 
 def removal_title(files_removed: int) -> str:
     """The same file count on the comparison action and its confirmation."""
-    return "Remove 1 copy" if files_removed == 1 else f"Remove {files_removed:,} copies"
+    return msg.DUP_INFO_REMOVE(n=files_removed)
 
 
 def summary_text(
@@ -733,10 +786,9 @@ def summary_text(
 
     count = len(items)
     freed = sum(int(item.get("bytes_freed") or 0) for item in items if item.get("removable"))
-    groups = "1 group" if count == 1 else f"{count:,} groups"
-    summary = f"{groups} · {megabytes(freed)} could be freed"
+    summary = msg.DUP_INFO_GROUPS(n=count, size=megabytes(freed))
     if preview is not None and (destinations := removal_destination_summary(preview)):
-        summary += f" · Selected removal · {destinations}"
+        summary += " · " + msg.DUP_INFO_SELECTED(destinations=destinations)
     return summary
 
 
@@ -744,27 +796,25 @@ def byte_check_text(result: Mapping[str, Any], copies: int) -> str:
     """The exact-byte check of a group's copies in words."""
 
     if result.get("cancelled"):
-        return "The byte check stopped before it finished."
+        return msg.DUP_INFO_CANCELLED()
     groups = _entries(result.get("exact_groups"))
     stale = len(result.get("stale_paths") or [])
     unavailable = len(result.get("unavailable_paths") or [])
     largest = max((len(group.get("members") or []) for group in groups), default=0)
     if largest == copies and copies:
-        words = f"All {copies} copies are byte-identical."
+        words = _legacy_count(msg.DUP_INFO_ALL, copies=copies)
     elif largest >= 2:
-        words = (
-            f"{largest} of {copies} copies are byte-identical; the others differ in their bytes."
-        )
+        words = _legacy_count(msg.DUP_INFO_SOME, largest=largest, copies=copies)
     else:
-        words = "No two copies have the same bytes (their tags or audio data differ)."
+        words = msg.DUP_INFO_NONE()
     if stale:
-        words += f" {stale} changed since the scan."
+        words += " " + msg.DUP_INFO_CHANGED(n=stale)
     if unavailable:
-        words += f" {unavailable} could not be read."
+        words += " " + msg.DUP_INFO_UNAVAILABLE(n=unavailable)
     # 0.8.62 (T0994): the copies Duplicates leaves out are not checked.
     left_out = len(result.get("left_out_video_paths") or [])
     if left_out:
-        words += f" {left_out} left out: a video track, or a track list that could not be read."
+        words += " " + msg.DUP_INFO_OMITTED(n=left_out)
     return words
 
 

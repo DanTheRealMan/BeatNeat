@@ -66,6 +66,8 @@ from beatneat.db.duplicate_recovery_repository import (
     DuplicateRecoveryEventType,
     DuplicateRecoveryKind,
 )
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui import thread_lifetime
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.background_workers import (
@@ -82,6 +84,7 @@ from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.shell_wiring import job_seconds
 from beatneat.ui.table_widgets import first_selected_row, selected_row_count
 from beatneat.ui.tool_run import STEP_APPLY, STEP_AUDIT, STEP_REVIEW, STEP_UNDO
+from beatneat.ui.tool_run_labels import back_to
 from beatneat.ui.window_jobs import (
     NOTE_ONE_ITEM,
     JobController,
@@ -235,6 +238,20 @@ DUPLICATES_PAGE_ALIASES = frozenset(
 )
 
 
+def _moved_copy(receipt: DuplicateRecycleReceipt, english: str) -> str:
+    if not viewing_draft():
+        return english
+    detail = (
+        msg.RECOVER_SINGLE()
+        if receipt.remaining_group_members < 2
+        else msg.RECOVER_REMAINING(n=receipt.remaining_group_members)
+    )
+    moved = (
+        msg.RECOVER_MANAGED if receipt.destination == "managed_recovery" else msg.RECOVER_RECYCLED
+    )
+    return moved(name=receipt.path.name, detail=detail)
+
+
 class LookAlikesController(JobController):
     """Builds Duplicates and runs its fingerprint look-alikes view."""
 
@@ -370,14 +387,11 @@ class LookAlikesController(JobController):
             )
 
         self._show_removal_preview(
-            "Confirm Auto Deduplicate",
+            msg.LOOK_PLAN_CONFIRM(),
             self._dedupe_preview_message(
                 plans,
                 destinations,
-                intro=(
-                    f"Continue Auto Deduplicate: {plural(len(plans), 'group')} not started when "
-                    "it paused. Check them before you confirm.\n\n"
-                ),
+                intro=msg.LOOK_PLAN_CONTINUE(groups=msg.LOOK_PLAN_GROUPS(n=len(plans))) + "\n\n",
             ),
             lambda: self._start_auto_deduplicate(plans, destinations, carried=True),
             declined,
@@ -622,12 +636,12 @@ class LookAlikesController(JobController):
             ):
                 self._look_alikes_origin = Workspace.TOOLS if from_tools else Workspace.DUPLICATES
             back = duplicates.look_alikes.back_button
-            back.setText(f"Back to {self._look_alikes_origin.name.title()}")
+            back.setText(back_to(self._look_alikes_origin.name.title()))
             back.setToolTip(
                 {
-                    Workspace.LIBRARY: "Return to the selected Library track.",
-                    Workspace.TOOLS: "Return to the Library check-up.",
-                    Workspace.DUPLICATES: "Return to the groups of copies.",
+                    Workspace.LIBRARY: msg.LOOK_TO_LIBRARY(),
+                    Workspace.TOOLS: msg.LOOK_TO_TOOLS(),
+                    Workspace.DUPLICATES: msg.LOOK_BACK_HINT(),
                 }[self._look_alikes_origin]
             )
             window.tools_workspace.show_look_alikes(page)
@@ -739,7 +753,7 @@ class LookAlikesController(JobController):
         read = self._duplicate_group_reader()
         mark = self._operation_status_count
         if not getattr(self, "_duplicate_groups", ()):
-            self.duplicate_status_label.setText("Reading the fingerprint look-alikes…")
+            self.duplicate_status_label.setText(msg.LOOK_READING())
             self.duplicate_status_label.setToolTip("")
 
         def work(_progress: object) -> _LookAlikesRead:
@@ -763,9 +777,7 @@ class LookAlikesController(JobController):
 
     @Slot(str, str)
     def _on_look_alikes_failed(self, _phase: str, message: str) -> None:
-        self.duplicate_status_label.setText(
-            "The fingerprint look-alikes could not be read · open them again"
-        )
+        self.duplicate_status_label.setText(msg.LOOK_RETRY())
         self.duplicate_status_label.setToolTip(safe_status_error(message))
         self._start_look_alikes_read()
 
@@ -774,7 +786,7 @@ class LookAlikesController(JobController):
     ) -> None:
         self._clear_removal_preview()
         view = self._window.duplicates_workspace.look_alikes
-        view.audit_button.setText("Audit again")
+        view.audit_button.setText(msg.LOOK_AGAIN())
         view.steps.set_current(
             STEP_UNDO if self._last_duplicate_recovery_receipt is not None else STEP_REVIEW
         )
@@ -790,16 +802,13 @@ class LookAlikesController(JobController):
         self.recycle_duplicate_member_button.setEnabled(False)
         self.duplicate_member_table.setVisible(False)
         self.duplicate_keep_explanation.setVisible(False)
-        self.duplicate_member_help.setText(
-            "Select one duplicate group above to inspect its files. Shift-click another group "
-            "to compare and recycle lower-scored copies in one confirmed batch."
-        )
+        self.duplicate_member_help.setText(msg.LOOK_BATCH())
         for group in groups:
             count_item = QStandardItem()
             count_item.setData(group.total_members, Qt.ItemDataRole.DisplayRole)
             count_item.setData(group.fingerprint_digest, Qt.ItemDataRole.UserRole)
             sample_paths = "\n".join(str(member.path) for member in group.members)
-            member_state = "Not verified · select this group to compare full-file bytes"
+            member_state = msg.LOOK_UNCHECKED()
             row = (
                 count_item,
                 QStandardItem(sample_paths),
@@ -814,15 +823,14 @@ class LookAlikesController(JobController):
             for item in row:
                 item.setEditable(False)
             self.duplicate_groups_model.appendRow(list(row))
-        noun = "candidate group" if total == 1 else "candidate groups"
-        bounded = " · showing first 100" if total > len(groups) else ""
         self.duplicate_status_label.setText(
-            f"{total} {noun}{bounded} · identical fingerprint evidence is not proof "
-            "of byte identity."
+            msg.LOOK_GROUPS_FOUND(n=total, limit=msg.LOOK_LIMIT() if total > len(groups) else "")
+            if viewing_draft()
+            else f"{total} {'candidate group' if total == 1 else 'candidate groups'}"
+            f"{' · showing first 100' if total > len(groups) else ''} · identical fingerprint "
+            "evidence is not proof of byte identity."
         )
-        self.exact_duplicate_status.setText(
-            "Select one fingerprint candidate group to verify full-file bytes on demand."
-        )
+        self.exact_duplicate_status.setText(msg.LOOK_INSPECT())
         self._update_exact_duplicate_action()
         if groups and self._look_alikes_anchor is not None:
             self.duplicate_groups_table.selectRow(0)
@@ -843,13 +851,13 @@ class LookAlikesController(JobController):
     def _selected_group_removal_blocked_reason(self) -> str:
         window = self._window
         if window._safe_mode:
-            return "Auto deduplicate is unavailable in Safe Mode."
+            return msg.LOOK_SAFE()
         if not window._has_active_job(ignore_identification=True):
             return ""
         if window.duplicates_controller.write_running():
-            return "Available when Removing duplicate copies finishes."
+            return msg.LOOK_REMOVING()
         if window.job_thread("full_auto_end") is not None:
-            return "Available when Full Auto finishes."
+            return msg.LOOK_AUTO_WAIT()
         name = next(
             (
                 job.label
@@ -861,11 +869,7 @@ class LookAlikesController(JobController):
         return f"Available when {name} finishes."
 
     def _all_groups_removal_blocked_reason(self) -> str:
-        return (
-            "Open the full list of look-alikes to remove across all groups."
-            if self._look_alikes_anchor is not None
-            else ""
-        )
+        return msg.LOOK_FULL() if self._look_alikes_anchor is not None else ""
 
     @Slot()
     def refresh_selected_group_removal_action(self) -> None:
@@ -876,11 +880,9 @@ class LookAlikesController(JobController):
         self.auto_deduplicate_button.setEnabled(bool(selected) and not reason)
         all_reason = reason or self._all_groups_removal_blocked_reason()
         if not all_reason and not self._duplicate_groups:
-            all_reason = "Compare look-alikes to find groups first."
+            all_reason = msg.LOOK_FIRST()
         self.auto_deduplicate_all_button.setEnabled(not all_reason)
-        self.auto_deduplicate_all_button.setToolTip(
-            all_reason or "Preview a recoverable removal across all current groups."
-        )
+        self.auto_deduplicate_all_button.setToolTip(all_reason or msg.LOOK_ALL_PREVIEW())
         self.selected_removal_blocked.setText(reason)
         self.selected_removal_blocked.setVisible(bool(reason))
 
@@ -1037,7 +1039,7 @@ class LookAlikesController(JobController):
             )
 
         self._show_removal_preview(
-            "Confirm Auto Deduplicate",
+            msg.LOOK_PLAN_CONFIRM(),
             message,
             lambda: self._start_auto_deduplicate(tuple(plans), destinations),
             declined,
@@ -1055,27 +1057,28 @@ class LookAlikesController(JobController):
         removal_count = sum(len(plan.remove_paths) for plan in plans)
         details = []
         for number, plan in enumerate(plans, start=1):
-            choice = " · highest score tied; duplicate ranking applied" if plan.tied_choice else ""
             details.append(
-                f"Group {number}: KEEP {plan.keep_path} (score {plan.keep_score}){choice}"
-            )
-            details.extend(
-                f"    MOVE {path} → "
-                + (
-                    "Recovery folder"
-                    if destinations[path] == "managed_recovery"
-                    else "Windows Recycle Bin"
+                msg.LOOK_PLAN_KEPT(
+                    number=number,
+                    path=str(plan.keep_path),
+                    score=str(plan.keep_score),
+                    choice=msg.LOOK_PLAN_TIED() if plan.tied_choice else "",
                 )
-                for path in plan.remove_paths
             )
-        return (
-            intro + f"Move {plural(removal_count, 'duplicate copy', 'duplicate copies')} from "
-            f"{plural(len(plans), 'group')} to recoverable storage.\n\n"
-            + "\n".join(details)
-            + "\n\nUndo managed recovery batches from History. Restore any Recycle Bin files "
-            "in Windows. Each group keeps its highest-scored copy. The preview marks "
-            "groups whose tied scores were resolved by the saved duplicate ranking and path."
+            for path in plan.remove_paths:
+                destination = (
+                    msg.LOOK_PLAN_FOLDER()
+                    if destinations[path] == "managed_recovery"
+                    else msg.LOOK_PLAN_WINDOWS()
+                )
+                details.append(
+                    "    " + msg.LOOK_PLAN_MOVED(path=str(path), destination=destination)
+                )
+        summary = msg.LOOK_PLAN_MOVE_SUMMARY(
+            copies=msg.LOOK_PLAN_COPIES(n=removal_count),
+            groups=msg.LOOK_PLAN_GROUPS(n=len(plans)),
         )
+        return intro + "\n\n".join((summary, "\n".join(details), msg.LOOK_PLAN_INSTRUCTIONS()))
 
     def _recovery_options(self) -> tuple[str | None, bool, RemovalDestination]:
         settings = self._window._user_settings
@@ -1340,16 +1343,12 @@ class LookAlikesController(JobController):
             self._window._show_operation_warning("Auto Deduplicate stopped", message)
         else:
             self.dedupe_durable.finished()
-            message = (
-                f"Auto Deduplicate completed · {len(result.receipts)} duplicate file(s) moved "
-                "to recoverable storage."
-            )
-            self.set_duplicate_operation_status(message)
+            self.set_duplicate_operation_status(msg.RECOVER_COMPLETED(n=len(result.receipts)))
             # 0.8.4 (part B): a completion message instead of a dialog. Undo restores one file,
             # so it is offered only when one was moved.
             self._window.shell.announce(
-                f"Recycled {plural(len(result.receipts), 'duplicate copy', 'duplicate copies')}.",
-                "Moved to recoverable storage; the kept copies are unchanged.",
+                msg.RECOVER_COPIES(n=len(result.receipts)),
+                msg.RECOVER_SAFE(),
                 view=self._window.shell.view_workspace(Workspace.DUPLICATES),
                 undo=(
                     self.undo_last_duplicate_recovery
@@ -1385,22 +1384,14 @@ class LookAlikesController(JobController):
             self.duplicate_member_table.setVisible(False)
             self.duplicate_keep_explanation.setVisible(False)
             self.duplicate_member_help.setText(
-                f"{selected_group_count} groups selected. Use a batch action above; "
-                "the file inspector opens when exactly one group is selected."
+                msg.LOOK_SELECTED_GROUPS(count=selected_group_count)
                 if selected_group_count > 1
-                else "Select exactly one duplicate group to inspect every file, "
-                "compare quality and keep scores, play a file, or move one copy to "
-                "recoverable storage."
+                else msg.LOOK_ONE()
             )
-            self.duplicate_keep_explanation.setText(
-                "Select one group file to see the keep score and every contributing factor."
-            )
+            self.duplicate_keep_explanation.setText(msg.LOOK_SCORE())
             self.update_duplicate_member_actions()
             return
-        self.duplicate_member_help.setText(
-            f"Showing {len(group.members)} files in the selected group. Select one file below "
-            "to play it, review its score, or move that copy to recoverable storage."
-        )
+        self.duplicate_member_help.setText(msg.LOOK_SHOW_FILES(count=len(group.members)))
         self.duplicate_member_table.setVisible(True)
         self.duplicate_keep_explanation.setVisible(True)
         assessments = {
@@ -1411,11 +1402,11 @@ class LookAlikesController(JobController):
             file_item = QStandardItem(member.path.name)
             file_item.setData(str(member.path), Qt.ItemDataRole.UserRole)
             guidance = (
-                f"Recommended keep · {assessment.score}/100"
+                msg.LOOK_RECOMMEND(score=str(assessment.score))
                 if assessment.recommended
-                else f"Tied best · {assessment.score}/100"
+                else msg.LOOK_TIE(score=str(assessment.score))
                 if assessment.tied_best
-                else f"Alternative · {assessment.score}/100 · rank {assessment.rank}"
+                else msg.LOOK_OTHER(score=str(assessment.score), rank=str(assessment.rank))
             )
             explanation = format_duration_mentions(
                 " · ".join(assessment.reasons), self._window._user_settings.duration_display
@@ -1438,35 +1429,39 @@ class LookAlikesController(JobController):
             row = (
                 file_item,
                 QStandardItem(str(member.path.parent)),
-                QStandardItem(member.identified_title or "Unresolved"),
-                QStandardItem(member.identified_artist or "Unresolved"),
-                QStandardItem(member.identified_album or "Unresolved"),
+                QStandardItem(member.identified_title or msg.LOOK_UNRESOLVED()),
+                QStandardItem(member.identified_artist or msg.LOOK_UNRESOLVED()),
+                QStandardItem(member.identified_album or msg.LOOK_UNRESOLVED()),
                 QStandardItem(
                     format_confidence(member.identification_confidence_score)
                     if member.identification_confidence_score is not None
-                    else "Unresolved"
+                    else msg.LOOK_UNRESOLVED()
                 ),
-                QStandardItem(identification_details or "Not identified"),
+                QStandardItem(identification_details or msg.LOOK_UNIDENTIFIED()),
                 QStandardItem(format_bytes(member.size_bytes)),
                 QStandardItem(
                     format_duration(
                         member.duration_seconds, self._window._user_settings.duration_display
                     )
                     if member.duration_seconds is not None
-                    else "Unknown"
+                    else msg.LOOK_UNKNOWN()
                 ),
                 QStandardItem(
-                    f"{member.bitrate / 1000:.0f} kbps" if member.bitrate is not None else "Unknown"
+                    f"{member.bitrate / 1000:.0f} kbps"
+                    if member.bitrate is not None
+                    else msg.LOOK_UNKNOWN()
                 ),
                 QStandardItem(
-                    f"{member.sample_rate / 1000:.1f} kHz"
+                    f"{display_number(member.sample_rate / 1000, decimals=1)} kHz"
                     if member.sample_rate is not None
-                    else "Unknown"
+                    else msg.LOOK_UNKNOWN()
                 ),
-                QStandardItem(str(member.channels) if member.channels is not None else "Unknown"),
+                QStandardItem(
+                    str(member.channels) if member.channels is not None else msg.LOOK_UNKNOWN()
+                ),
                 guidance_item,
                 QStandardItem(explanation),
-                QStandardItem("Not verified"),
+                QStandardItem(msg.LOOK_UNVERIFIED()),
             )
             for item in row:
                 item.setEditable(False)
@@ -1479,9 +1474,7 @@ class LookAlikesController(JobController):
     def _update_duplicate_keep_explanation(self) -> None:
         selected = self.duplicate_member_table.selectionModel().selectedRows()
         if len(selected) != 1:
-            self.duplicate_keep_explanation.setText(
-                "Select one group file to see the keep score and every contributing factor."
-            )
+            self.duplicate_keep_explanation.setText(msg.LOOK_SCORE())
             return
         row = selected[0].row()
         path = self.duplicate_member_model.item(row, 1).text()
@@ -1490,9 +1483,9 @@ class LookAlikesController(JobController):
             Qt.ItemDataRole.UserRole
         )
         if not isinstance(explanation, str):
-            explanation = "No keep-assistance explanation is available."
+            explanation = msg.LOOK_NO_REASON()
         self.duplicate_keep_explanation.setText(
-            f"{path}\n{guidance}. {explanation} Advisory only. Listen before deciding."
+            f"{path}\n{guidance}. {explanation} {msg.LOOK_LISTEN()}"
         )
 
     def _selected_duplicate_member_path(self) -> Path | None:
@@ -1615,18 +1608,13 @@ class LookAlikesController(JobController):
             else not uses_recycle_bin(local)
         )
         if self._duplicate_recycle_action == "remove":
-            self.recycle_duplicate_member_button.setText("Moving to recoverable storage…")
+            self.recycle_duplicate_member_button.setText(msg.LOOK_MOVING())
         else:
             self.recycle_duplicate_member_button.setText(
-                "Move to the recovery folder…" if managed_selected else "Move to the Recycle Bin…"
+                msg.LOOK_RECOVER() if managed_selected else msg.LOOK_BIN()
             )
         self.recycle_duplicate_member_button.setToolTip(
-            ("Verify a recovery copy before removing the source. Undo is available in History.")
-            if managed_selected
-            else (
-                "Revalidate and move one explicitly selected duplicate candidate to the Windows "
-                "Recycle Bin after confirmation. Permanent deletion is never used."
-            )
+            msg.LOOK_RECOVER_HINT() if managed_selected else msg.LOOK_BIN_HELP()
         )
         self.undo_duplicate_recovery_button.setEnabled(
             not self._window._safe_mode
@@ -1638,7 +1626,7 @@ class LookAlikesController(JobController):
     def _play_selected_duplicate_member(self) -> None:
         path = self._selected_duplicate_member_path()
         if path is None:
-            self.exact_duplicate_status.setText("Select one expanded group file to play.")
+            self.exact_duplicate_status.setText(msg.LOOK_CHOOSE_PLAY())
             return
         self._window._playback_surface = "duplicates"
         self._window._desktop_playback().play(path)
@@ -1661,7 +1649,7 @@ class LookAlikesController(JobController):
                 title="Select one duplicate file",
             )
             return
-        verification = "Not verified"
+        verification = msg.LOOK_UNVERIFIED()
         selected = self.duplicate_member_table.selectionModel().selectedRows()
         if selected:
             verification = self.duplicate_member_model.item(
@@ -1671,7 +1659,7 @@ class LookAlikesController(JobController):
                 selected[0].row(), _DUPLICATE_MEMBER_KEEP_COLUMN
             ).text()
         else:
-            guidance = "No keep guidance available"
+            guidance = msg.LOOK_PLAN_NO_ADVICE()
         if not self._window.backup_controls.ensure_removal_location([path]):
             return
         expected_destination = self._removal_destination(path)
@@ -1693,25 +1681,20 @@ class LookAlikesController(JobController):
 
         expected_destination = self._removal_destination(path)
         managed_recovery = expected_destination == "managed_recovery"
-        destination = (
-            "a verified recovery folder inside your configured backup directory"
-            if managed_recovery
-            else "the Windows Recycle Bin"
-        )
-        message = (
-            f"Move this file to {destination}.\n\n{path}\n\n"
-            f"Byte evidence: {verification}\n\n"
-            f"Keep assistance: {guidance}\n\n"
-            + (
-                "The recovery copy is verified before removal. Undo it from History."
-                if managed_recovery
-                else "Restore this file using the Windows Recycle Bin."
+        message = "\n\n".join(
+            (
+                msg.LOOK_PLAN_MANAGED() if managed_recovery else msg.LOOK_PLAN_RECYCLE(),
+                str(path),
+                msg.LOOK_PLAN_EVIDENCE(verification=verification),
+                msg.LOOK_PLAN_ADVICE(guidance=guidance),
+                msg.LOOK_PLAN_VERIFIED() if managed_recovery else msg.LOOK_PLAN_RESTORE(),
             )
         )
 
         def declined() -> None:
             message = "Recoverable removal cancelled · file unchanged"
-            self.set_duplicate_operation_status(message)
+            shown = msg.RECOVER_INTACT()
+            self.set_duplicate_operation_status(shown)
             self._record_duplicate_operation_event(
                 operation_id=uuid4().hex,
                 transaction_kind="duplicate_remove",
@@ -1719,7 +1702,7 @@ class LookAlikesController(JobController):
                 source_path=path,
                 message=message,
             )
-            QMessageBox.information(self._window, "Recoverable removal cancelled", message)
+            QMessageBox.information(self._window, msg.RECOVER_STOP(), shown)
 
         fingerprint_digest = group.fingerprint_digest
         controls = self._window.backup_controls
@@ -1777,7 +1760,7 @@ class LookAlikesController(JobController):
             return receipt
 
         self._show_removal_preview(
-            "Move duplicate candidate to recoverable storage",
+            msg.LOOK_PLAN_ONE(),
             message,
             lambda: self._start_duplicate_recycle(recycle, path, action="remove"),
             declined,
@@ -1932,7 +1915,7 @@ class LookAlikesController(JobController):
                 "Recycle unavailable - Windows returned no verified result; "
                 "file state needs refresh"
             )
-            self.set_duplicate_operation_status(message)
+            self.set_duplicate_operation_status(msg.RECOVER_UNKNOWN())
             if operation_id is not None and operation_path is not None and action == "undo":
                 self._record_duplicate_operation_event(
                     operation_id=operation_id,
@@ -1944,7 +1927,7 @@ class LookAlikesController(JobController):
                     message=message,
                     file_may_have_changed=True,
                 )
-            self._window._show_operation_warning("Recoverable removal unavailable", message)
+            self._window._show_operation_warning(msg.RECOVER_REMOVE_FAILED(), msg.RECOVER_UNKNOWN())
             if close_after:
                 self._window.close()
             return
@@ -1958,7 +1941,11 @@ class LookAlikesController(JobController):
                 f"Restored {result.path.name} from the recovery folder - "
                 "duplicate evidence is available again"
             )
-            self.set_duplicate_operation_status(message)
+            shown = str(msg.RECOVER_BACK(name=result.path.name))
+            if result.notice:
+                message = f"{message}. {result.notice}"
+                shown = f"{shown} {result.notice}"
+            self.set_duplicate_operation_status(shown)
         elif result.destination == "managed_recovery":
             self._last_duplicate_recovery_receipt = result
             self._last_duplicate_recovery_operation = operation_id
@@ -1971,7 +1958,7 @@ class LookAlikesController(JobController):
                 f"Moved {result.path.name} to the recovery folder - {group_message}; "
                 "Undo managed removal is available"
             )
-            self.set_duplicate_operation_status(message)
+            self.set_duplicate_operation_status(_moved_copy(result, message))
         elif result.remaining_group_members < 2:
             self._last_duplicate_recovery_receipt = None
             self._last_duplicate_recovery_operation = None
@@ -1980,7 +1967,7 @@ class LookAlikesController(JobController):
                 "duplicate group removed because "
                 "only one current candidate remains"
             )
-            self.set_duplicate_operation_status(message)
+            self.set_duplicate_operation_status(_moved_copy(result, message))
         else:
             self._last_duplicate_recovery_receipt = None
             self._last_duplicate_recovery_operation = None
@@ -1988,7 +1975,7 @@ class LookAlikesController(JobController):
                 f"Moved {result.path.name} to the Windows Recycle Bin - "
                 f"{result.remaining_group_members} candidate files remain"
             )
-            self.set_duplicate_operation_status(message)
+            self.set_duplicate_operation_status(_moved_copy(result, message))
         if operation_id is not None and action == "undo":
             self._record_duplicate_operation_event(
                 operation_id=operation_id,
@@ -2009,20 +1996,17 @@ class LookAlikesController(JobController):
         # dialog; failures keep their warnings.
         if action == "undo":
             self._window.shell.announce(
-                "Restored 1 duplicate copy.",
-                f"{result.path.name} is back from the recovery folder.",
+                msg.RECOVER_RESTORED(),
+                result.notice or msg.RECOVER_RETURNED(name=result.path.name),
                 view=self._window.shell.view_workspace(Workspace.DUPLICATES),
                 elapsed_seconds=elapsed,
             )
         else:
             self._window.shell.announce(
-                "Removed 1 duplicate copy.",
-                f"{result.path.name} · "
-                + (
-                    "moved to the recovery folder"
-                    if result.destination == "managed_recovery"
-                    else "moved to the Windows Recycle Bin"
-                ),
+                msg.RECOVER_REMOVED(),
+                msg.RECOVER_FOLDER(name=result.path.name)
+                if result.destination == "managed_recovery"
+                else msg.RECOVER_BIN(name=result.path.name),
                 view=self._window.shell.view_workspace(Workspace.DUPLICATES),
                 undo=(
                     self.undo_last_duplicate_recovery
@@ -2038,7 +2022,7 @@ class LookAlikesController(JobController):
     def _on_duplicate_recycle_failed(self, message: str) -> None:
         close_after, action, operation_id, operation_path = self._finish_duplicate_recycle_thread()
         safe_message = safe_status_error(message)
-        label = "Restore" if action == "undo" else "Recoverable removal"
+        title = msg.RECOVER_RESTORE_FAILED() if action == "undo" else msg.RECOVER_REMOVE_FAILED()
         if operation_id is not None and operation_path is not None and action == "undo":
             self._record_duplicate_operation_event(
                 operation_id=operation_id,
@@ -2048,10 +2032,8 @@ class LookAlikesController(JobController):
                 message=safe_message,
                 file_may_have_changed=True,
             )
-        self.set_duplicate_operation_status(
-            f"{label} unavailable - {safe_message}", detail=safe_message
-        )
-        self._window._show_operation_warning(f"{label} unavailable", safe_message)
+        self.set_duplicate_operation_status(f"{title} - {safe_message}", detail=safe_message)
+        self._window._show_operation_warning(title, safe_message)
         if close_after:
             self._window.close()
 
@@ -2060,7 +2042,8 @@ class LookAlikesController(JobController):
         receipt = self._last_duplicate_recovery_receipt
         if receipt is None or receipt.destination != "managed_recovery":
             message = "No managed duplicate removal is available to Undo."
-            self.set_duplicate_operation_status(message)
+            shown = msg.RECOVER_NONE()
+            self.set_duplicate_operation_status(shown)
             self._record_duplicate_operation_event(
                 operation_id=uuid4().hex,
                 transaction_kind="duplicate_restore",
@@ -2068,18 +2051,19 @@ class LookAlikesController(JobController):
                 source_path="No recovery receipt",
                 message=message,
             )
-            QMessageBox.warning(self._window, "Undo unavailable", message)
+            QMessageBox.warning(self._window, msg.RECOVER_UNAVAILABLE(), shown)
             return
         answer = QMessageBox.question(
             self._window,
-            "Undo managed duplicate removal",
-            f"Restore this exact verified file?\n\n{receipt.path}",
+            msg.RECOVER_TITLE(),
+            f"{msg.RECOVER_QUESTION()}\n\n{receipt.path}",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             message = "Restore cancelled - recovery copy retained"
-            self.set_duplicate_operation_status(message)
+            shown = msg.RECOVER_RETAINED()
+            self.set_duplicate_operation_status(shown)
             self._record_duplicate_operation_event(
                 operation_id=uuid4().hex,
                 transaction_kind="duplicate_restore",
@@ -2087,7 +2071,7 @@ class LookAlikesController(JobController):
                 source_path=receipt.path,
                 message=message,
             )
-            QMessageBox.information(self._window, "Restore cancelled", message)
+            QMessageBox.information(self._window, msg.RECOVER_CANCEL(), shown)
             return
 
         def restore(_journal: RemovalJournal | None) -> DuplicateRecycleReceipt:
@@ -2126,11 +2110,11 @@ class LookAlikesController(JobController):
             return
         selected_rows = self.duplicate_groups_table.selectionModel().selectedRows()
         if len(selected_rows) != 1:
-            self.exact_duplicate_status.setText("Select one fingerprint candidate group to verify.")
+            self.exact_duplicate_status.setText(msg.LOOK_CHOOSE_VERIFY())
             return
         digest = self._selected_duplicate_group_digest()
         if digest is None:
-            self.exact_duplicate_status.setText("Selected duplicate evidence is unavailable.")
+            self.exact_duplicate_status.setText(msg.LOOK_UNAVAILABLE())
             return
         self._clear_removal_preview()
         self._exact_duplicate_request_digest = digest
@@ -2155,11 +2139,11 @@ class LookAlikesController(JobController):
         self.exact_job.thread.finished.connect(self._on_exact_duplicate_thread_finished)
         self.exact_job.thread.finished.connect(self.exact_job.thread.deleteLater)
         self.verify_exact_duplicates_button.setEnabled(False)
-        self._window.cancel_button.setText("Cancel Byte Verification")
-        self._window.cancel_button.setAccessibleName("Cancel exact-byte duplicate verification")
-        self._window.cancel_button.setToolTip("End after the current bounded read chunk.")
+        self._window.cancel_button.setText(msg.LOOK_CANCEL())
+        self._window.cancel_button.setAccessibleName(msg.LOOK_CANCEL_NAME())
+        self._window.cancel_button.setToolTip(msg.LOOK_CANCEL_HINT())
         self._window.cancel_button.setEnabled(True)
-        self.exact_duplicate_status.setText("Verifying selected full-file bytes…")
+        self.exact_duplicate_status.setText(msg.LOOK_VERIFYING())
         thread_lifetime.start_worker(self.exact_job.thread, self.exact_job.worker)
 
     @Slot(object)
@@ -2173,9 +2157,7 @@ class LookAlikesController(JobController):
         ):
             self.exact_duplicate_model.removeRows(0, self.exact_duplicate_model.rowCount())
             self._window.duplicates_workspace.look_alikes.fit_evidence_tables()
-            self.exact_duplicate_status.setText(
-                "Exact-byte result discarded because the candidate-group selection changed."
-            )
+            self.exact_duplicate_status.setText(msg.LOOK_CHANGED())
             self.exact_duplicate_status.setToolTip("")
             self._window.cancel_button.setEnabled(False)
             self._window._configure_cancel_action(fingerprinting=False)
@@ -2195,15 +2177,15 @@ class LookAlikesController(JobController):
                 continue
             path = Path(raw_path)
             if path in exact_by_path:
-                state = f"Exact byte match · SHA-256 {exact_by_path[path][:12]}…"
+                state = msg.LOOK_EXACT(digest=exact_by_path[path][:12])
             elif path in stale_paths:
-                state = "Stale · file changed; refresh required"
+                state = msg.LOOK_STALE()
             elif path in unavailable_paths:
-                state = "Unavailable during verification"
+                state = msg.LOOK_ABSENT()
             elif path in left_out_paths:
-                state = "Left out · a video track, or its tracks could not be read"
+                state = msg.LOOK_EXCLUDED()
             else:
-                state = "Hashed · not byte-identical within this group"
+                state = msg.LOOK_DIFFERENT()
             self.duplicate_member_model.item(
                 member_row_index, _DUPLICATE_MEMBER_VERIFICATION_COLUMN
             ).setText(state)
@@ -2219,28 +2201,22 @@ class LookAlikesController(JobController):
             self.exact_duplicate_model.appendRow(list(row))
         self._window.duplicates_workspace.look_alikes.fit_evidence_tables()
         if result.cancelled:
-            summary = f"Exact-byte verification cancelled after {result.hashed_members} file(s)."
-        elif not result.exact_groups:
-            summary = (
-                "No byte-identical files found · "
-                f"{result.hashed_members} of {result.total_candidates} current files hashed. "
-                "This remains an acoustic duplicate candidate group, not an exact-copy group."
-            )
-            if result.stale_paths or result.unavailable_paths:
-                summary += (
-                    f" · {len(result.stale_paths)} stale, "
-                    f"{len(result.unavailable_paths)} unavailable"
-                )
+            summary = msg.LOOK_PLAN_STOP(n=result.hashed_members)
         else:
-            noun = "exact-byte group" if len(result.exact_groups) == 1 else "exact-byte groups"
-            summary = (
-                f"{len(result.exact_groups)} {noun} · {result.hashed_members} of "
-                f"{result.total_candidates} current files hashed"
-            )
+            if result.exact_groups:
+                summary = msg.LOOK_PLAN_MATCHES(
+                    n=len(result.exact_groups),
+                    done=result.hashed_members,
+                    total=result.total_candidates,
+                )
+            else:
+                summary = msg.LOOK_PLAN_NONE(
+                    done=result.hashed_members, total=result.total_candidates
+                )
             if result.stale_paths or result.unavailable_paths:
-                summary += (
-                    f" · {len(result.stale_paths)} stale, "
-                    f"{len(result.unavailable_paths)} unavailable"
+                summary += msg.LOOK_PLAN_EXCEPTIONS(
+                    stale=str(len(result.stale_paths)),
+                    unavailable=str(len(result.unavailable_paths)),
                 )
         self.exact_duplicate_status.setText(summary)
         selected_rows = self.duplicate_groups_table.selectionModel().selectedRows()
@@ -2254,14 +2230,12 @@ class LookAlikesController(JobController):
         if self._exact_duplicate_request_digest != self._selected_duplicate_group_digest():
             self.exact_duplicate_model.removeRows(0, self.exact_duplicate_model.rowCount())
             self._window.duplicates_workspace.look_alikes.fit_evidence_tables()
-            self.exact_duplicate_status.setText(
-                "Exact-byte result discarded because the candidate-group selection changed."
-            )
+            self.exact_duplicate_status.setText(msg.LOOK_CHANGED())
             self.exact_duplicate_status.setToolTip("")
             self._window.cancel_button.setEnabled(False)
             self._window._configure_cancel_action(fingerprinting=False)
             return
-        self.exact_duplicate_status.setText("Exact-byte verification failed safely.")
+        self.exact_duplicate_status.setText(msg.LOOK_FAILED())
         self.exact_duplicate_status.setToolTip(safe_status_error(message))
         self._window.cancel_button.setEnabled(False)
         self._window._configure_cancel_action(fingerprinting=False)

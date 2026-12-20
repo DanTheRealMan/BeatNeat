@@ -64,9 +64,18 @@ def test_an_interrupted_restore_belongs_to_its_waiting_batch(
         assert waiting() == {head.operation_id, restore}
         checks = RecoveryCheckService(factory)
         if mark_batch_first:
-            for operation in (head.operation_id, restore):
+            # Marking a waiting Bulk Undo also pauses its unfinished restores.
+            for operation in (head.operation_id, restore) if compensation else (head.operation_id,):
                 checks.mark_resolved(operation, checks.check(operation).facts_token)
             assert not waiting()
+            if not compensation:
+                from beatneat.application.recovery_check import RecoveryCheckError
+
+                child = checks.check(restore)
+                assert not child.can_undo
+                with pytest.raises(RecoveryCheckError, match="batch"):
+                    checks.undo(restore)
+                assert not waiting()
             checks.undo(head.operation_id)
             assert waiting() == {head.operation_id, restore}
         else:

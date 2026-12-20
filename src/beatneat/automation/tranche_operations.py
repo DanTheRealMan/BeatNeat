@@ -1729,7 +1729,9 @@ class TrancheOperations:
                 ):
                     if decided.get(key) is not None:
                         arguments[key] = decided[key]
-                result = service.record_reviewer_decision(current, kind=item.decision, **arguments)
+                result = service.record_reviewer_decision(
+                    current, kind=item.decision, _individual_review=False, **arguments
+                )
                 recorded.append({"kind": item.decision, "decision_id": _decision_id(result)})
             cover = decided.get("cover")
             if cover is not None:

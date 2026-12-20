@@ -27,11 +27,11 @@ import sqlite3
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Annotated, Any, Final, Literal
 
 from mcp.server import MCPServer
 from mcp.types import ToolAnnotations
-from pydantic import ValidationError
+from pydantic import Field, StrictBool, ValidationError
 from sqlalchemy import Engine, create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -189,6 +189,8 @@ class PlaybackOnlyService:
         start_seconds: float | None = None,
         preview_seconds: float | None = None,
         player: str | None = None,
+        track_id: int | None = None,
+        follow_renames: bool = False,
     ) -> dict[str, Any]:
         return self._operations.play(
             path=path,
@@ -196,6 +198,8 @@ class PlaybackOnlyService:
             start_seconds=start_seconds,
             preview_seconds=preview_seconds,
             player=player,
+            track_id=track_id,
+            follow_renames=follow_renames,
         )
 
     def stop_playback(self) -> dict[str, Any]:
@@ -249,21 +253,34 @@ def add_playback_tools(server: MCPServer, service: Any, *, controls: bool) -> No
         start_seconds: float | None = None,
         preview_seconds: float | None = None,
         player: Literal["builtin", "default_app"] | None = None,
+        track_id: Annotated[int | None, Field(strict=True, ge=1, le=2**63 - 1)] = None,
+        follow_renames: StrictBool = False,
     ) -> dict[str, Any]:
         """Play one library track on this PC (changes no file, database row or Plex item).
 
-        Give ``path`` (a file inside the saved library roots) or a Plex ``rating_key``.
+        Give exactly one of ``path``, BeatNeat's ``track_id`` or a Plex ``rating_key``.
+        Only files inside the library roots can play. If a path is missing, BeatNeat can
+        report the verified path after a rename without starting playback.
+        Set ``follow_renames`` only with a path to play a unique match in the same call.
+        If another song uses the old path, this option refuses playback. Request the song
+        you want by ``track_id`` alone.
         ``player``: ``builtin`` (in-process, one track at a time; ``start_seconds``, and
         ``preview_seconds`` 1-600 played from about one third in by default) or
         ``default_app`` (the Windows registered player, whole file). Default: this server's.
         """
 
+        options: dict[str, Any] = {}
+        if track_id is not None:
+            options["track_id"] = track_id
+        if follow_renames:
+            options["follow_renames"] = follow_renames
         return service.play_library_track(  # type: ignore[no-any-return]
             path=path,
             rating_key=rating_key,
             start_seconds=start_seconds,
             preview_seconds=preview_seconds,
             player=player,
+            **options,
         )
 
     @server.tool(

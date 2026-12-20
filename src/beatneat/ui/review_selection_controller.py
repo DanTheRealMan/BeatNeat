@@ -56,7 +56,6 @@ from beatneat.application.review_rows import (
     filename_disagreement_guidance,
     review_item_approved_not_written,
 )
-from beatneat.application.why_builder import versions_text
 from beatneat.db.review_repository import IdentificationReviewRepository, ReviewDecisionRecord
 from beatneat.db.writer_lease import WriterLeaseUnavailableError
 from beatneat.domain.external_links import build_review_links
@@ -70,9 +69,12 @@ from beatneat.domain.pipeline import ReviewState
 from beatneat.domain.plugin_provider import PLUGIN_REVIEW_REASON, badge_of
 from beatneat.domain.source_damage import DAMAGED_SOURCE_BADGE, DAMAGED_SOURCE_GUIDANCE
 from beatneat.domain.why import WhyDocument, WhyReviewReason, WhySource
+from beatneat.messages import display_date, viewing_draft
 from beatneat.providers.lastfm_top_tags import lastfm_tags_attribution_ready
+from beatneat.ui import review_messages as review_text
 from beatneat.ui.action_availability import waits_for
 from beatneat.ui.desktop_writer import review_status_words
+from beatneat.ui.join_status import display_cue
 from beatneat.ui.recognition_evidence import AUDD_EVIDENCE_LABEL, recognition_evidence_text
 from beatneat.ui.review_bulk import SUMMARY_DETAIL_LIMIT, summarise_selection
 from beatneat.ui.review_confidence import review_confidence
@@ -97,6 +99,7 @@ from beatneat.ui.review_wikidata import ReviewWikidataController
 from beatneat.ui.rule_names import display_evidence, plain_rule_text
 from beatneat.ui.service_task import Progress, TaskRunner
 from beatneat.ui.table_widgets import selection_spans
+from beatneat.ui.why_evidence import display_edition, drawer_versions, evidence_labels
 from beatneat.ui.window_controller import WindowController
 from beatneat.ui.window_text import (
     format_duration_mentions,
@@ -277,7 +280,7 @@ class ReviewSelectionController(WindowController):
 
         page = self._window.review_page
         if item is None:
-            page.review_proposal_title.setText("Select a proposal")
+            page.review_proposal_title.setText(review_text.DETAIL_SELECT())
             page.review_proposal_artist.setText("")
             page.review_proposal_summary.hide()
             page.review_proposal_position.setText("")
@@ -317,7 +320,7 @@ class ReviewSelectionController(WindowController):
             position = f"{spans.count:,} selected of {rows:,}"
         else:
             row = spans.first or 0
-            position = f"{row + 1:,} of {rows:,}"
+            position = review_text.ORDINAL(index=row + 1, total=rows)
         page.review_proposal_position.setText(position)
         page.review_research_button.setEnabled(page.research_selected_review_action.isEnabled())
         self.update_evidence_subject()
@@ -421,10 +424,7 @@ class ReviewSelectionController(WindowController):
             else None,
         )
         page.review_why_panel.show_why(shown)
-        versions = versions_text(document)
-        self._window.review_workspace.evidence_versions.setText(
-            f"Versions: {versions}" if versions else ""
-        )
+        self._window.review_workspace.evidence_versions.setText(drawer_versions(document))
 
     def _show_spectrogram(self, path: Path) -> None:
         from beatneat.ui.lossy_origin_dialog import SpectrogramDialog
@@ -1032,7 +1032,7 @@ class ReviewSelectionController(WindowController):
         page.approve_and_apply_button.setText("Approve && Apply")
         page.keep_unresolved_action.setText(f"Set aside selected proposals ({selected_count})")
         page.reject_button.setText(
-            "Keep as is" if selected_count == 1 else f"Keep {selected_count} as is"
+            review_text.KEEP_IS() if selected_count == 1 else f"Keep {selected_count} as is"
         )
         self.update_review_decision_actions()
         # 0.8.64: a message said after this selection's read was asked for (a refusal shown
@@ -1211,7 +1211,7 @@ class ReviewSelectionController(WindowController):
             if as_is
             else f"Approve {several_as_is:,} as is"
             if several_as_is
-            else "Approve"
+            else review_text.APPROVE()
         )
         page.approve_button.setAccessibleName(
             "Approve with my values"
@@ -1220,7 +1220,7 @@ class ReviewSelectionController(WindowController):
             if as_is
             else "Approve the selected tracks as they are"
             if several_as_is
-            else "Approve selected proposal"
+            else review_text.APPROVE_A11Y()
         )
         page.approve_button.setEnabled(
             decisions_are_actionable
@@ -1325,7 +1325,7 @@ class ReviewSelectionController(WindowController):
             page.reject_button.setToolTip(
                 with_key(
                     "keep",
-                    "Keep as is",
+                    review_text.KEEP_IS(),
                     lease.review_read_only_hint("decide"),
                     k_key=self._window._user_settings.review_k_key,
                 )
@@ -1352,7 +1352,12 @@ class ReviewSelectionController(WindowController):
             if not editing_values:
                 page.approve_button.setToolTip(with_key("approve", "Approve", hint))
             page.reject_button.setToolTip(
-                with_key("keep", "Keep as is", hint, k_key=self._window._user_settings.review_k_key)
+                with_key(
+                    "keep",
+                    review_text.KEEP_IS(),
+                    hint,
+                    k_key=self._window._user_settings.review_k_key,
+                )
             )
             page.keep_unresolved_action.setToolTip(hint)
             page.approve_and_apply_button.setToolTip(hint)
@@ -1484,12 +1489,11 @@ class ReviewSelectionController(WindowController):
                     else "Approved · Apply in the bar below writes at once, with verified backup "
                     "and Undo."
                     if self._window._user_settings.apply_changes_immediately
-                    else "Approved · Apply in the bar below lists every change in one confirmation "
-                    "before writing."
+                    else review_text.APPROVED_HINT()
                 )
                 if item.review_state == ReviewState.APPROVED.value
                 else (
-                    "Decision required · Approve or Keep as is; neither writes the file."
+                    review_text.DECIDE()
                     if (
                         self._window.review_selection.candidate_has_metadata_changes
                         or self._window.review_fields_controller.selected_target_path_has_change()
@@ -2036,15 +2040,21 @@ class ReviewSelectionController(WindowController):
         )
         self._window.review_fields_controller.refresh_review_field_presentation(item, candidate)
         page.original_release_value.setText(
-            candidate.original_release_date or candidate.release_date or "Unknown"
+            candidate.original_release_date
+            or candidate.release_date
+            or review_text.DETAIL_UNKNOWN()
         )
-        page.edition_value.setText(candidate.edition or "Edition not resolved")
         # 0.8.62: a plugin's proposal carries its origin badge, in words (never a colour).
         badge = badge_of(candidate.provider, candidate.query_summary)
+        recorded = why is not None and why.origin == "recorded" and not badge
+        edition = candidate.edition
+        if recorded and edition:
+            edition = display_edition(edition)
+        page.edition_value.setText(edition or review_text.DETAIL_NO_EDITION())
         page.provider_value.setText(badge or candidate.provider)
         page.provider_value.setAccessibleDescription(PLUGIN_REVIEW_REASON if badge else "")
         page.provider_value.setToolTip(PLUGIN_REVIEW_REASON if badge else "")
-        page.source_value.setText(candidate.source_url or "No source URL supplied")
+        page.source_value.setText(candidate.source_url or review_text.DETAIL_NO_SOURCE())
         self._window.review_selection.links = build_review_links(
             title=candidate.title,
             artist=candidate.artist,
@@ -2054,9 +2064,9 @@ class ReviewSelectionController(WindowController):
             self._window.review_selection.links.source_url is not None
         )
         page.open_provider_source_button.setToolTip(
-            "Open the proposal's provider page in your browser."
+            review_text.DETAIL_LINK_OPEN()
             if self._window.review_selection.links.source_url
-            else "This proposal has no approved provider page link."
+            else review_text.DETAIL_LINK_NONE()
         )
         page.search_musicbrainz_button.setEnabled(True)
         page.search_discogs_button.setEnabled(True)
@@ -2075,20 +2085,20 @@ class ReviewSelectionController(WindowController):
         )
         page.lookup_cover_art_button.setEnabled(cover_art_available)
         page.lookup_cover_art_button.setToolTip(
-            "Search approved artwork catalogs and download bounded preview thumbnails."
+            review_text.DETAIL_LOOKUP_HINT()
             if cover_art_available
-            else "Enable online lookup to find a better cover."
+            else review_text.DETAIL_ENABLE()
             if not self._window._user_settings.online_lookup_enabled
-            else "Select a proposal with an artist and an album or track title."
+            else review_text.DETAIL_CHOOSE()
             if not (candidate.artist and (candidate.album or candidate.title))
             else waits_for(cover_blocker or "the background read of this file")
         )
         self._window.artwork_lookup_controller.update_reviewer_artwork_actions()
         if not preserve_artwork:
             page.cover_art_metadata_status.setText(
-                "Multi-source artwork search available; previews download only after this click."
+                review_text.DETAIL_AVAILABLE()
                 if cover_art_available
-                else "Artwork lookup requires artist plus album/title and online lookups."
+                else review_text.DETAIL_REQUIRES()
             )
         if not self._window.artwork_lookup_controller.restore_shared_artwork_proposal(
             item, candidate
@@ -2104,20 +2114,33 @@ class ReviewSelectionController(WindowController):
         self.show_review_why(item, candidate, why, load.ai_evidence, load.recognition_evidence)
         page.evidence_model.removeRows(0, page.evidence_model.rowCount())
         for evidence in map(display_evidence, dossier.evidence):
+            source_label, kind_label = (
+                evidence_labels(evidence.source, evidence.kind)
+                if recorded
+                else (evidence.source, evidence.kind.replace("_", " "))
+            )
             page.evidence_model.appendRow(
                 [
-                    QStandardItem("Supports" if evidence.supports else "Conflicts"),
-                    QStandardItem(evidence.source),
-                    QStandardItem(evidence.kind.replace("_", " ")),
+                    QStandardItem(
+                        review_text.DETAIL_SUPPORTS()
+                        if evidence.supports
+                        else review_text.DETAIL_CONFLICTS()
+                    ),
+                    QStandardItem(source_label),
+                    QStandardItem(kind_label),
                     QStandardItem(f"{evidence.weight:.0%}"),
                     QStandardItem(
                         format_duration_mentions(
                             # A rule_conflict summary names rules by their setting label.
-                            plain_rule_text(evidence.summary),
+                            plain_rule_text(display_cue(evidence.kind, evidence.summary)),
                             self._window._user_settings.duration_display,
                         )
                     ),
-                    QStandardItem(evidence.retrieved_at.date().isoformat()),
+                    QStandardItem(
+                        display_date(evidence.retrieved_at.date())
+                        if viewing_draft()
+                        else evidence.retrieved_at.date().isoformat()
+                    ),
                 ]
             )
 
@@ -2139,7 +2162,7 @@ class ReviewSelectionController(WindowController):
         self._window.review_selection.current_tags = None
         self._window.review_selection.album_artist_keeps = {}
         self._window.review_selection.candidate_has_metadata_changes = False
-        page.review_filename_value.setText("Select a proposal")
+        page.review_filename_value.setText(review_text.DETAIL_SELECT())
         page.review_path_value.setText("—")
         page.target_path_preview_value.setProperty("filenameWouldChange", None)
         page.target_path_preview_value.setProperty("targetPathChanged", None)
@@ -2147,10 +2170,10 @@ class ReviewSelectionController(WindowController):
             page.review_path_value, changed=False
         )
         page.current_cover_art_preview.clear()
-        page.current_cover_art_preview.setText("Select a proposal")
+        page.current_cover_art_preview.setText(review_text.DETAIL_SELECT())
         page.current_cover_art_preview.setEnabled(False)
         page.current_cover_art_preview.unsetCursor()
-        page.current_cover_art_status.setText("No file selected")
+        page.current_cover_art_status.setText(review_text.DETAIL_NO_FILE())
         self._window.artwork_lookup_controller.render_proposed_cover_art(None, approved=False)
         page.review_candidate_combo.blockSignals(True)
         page.review_candidate_combo.clear()
@@ -2213,7 +2236,7 @@ class ReviewSelectionController(WindowController):
         page.cover_art_metadata_status.setToolTip("")
         page.approve_button.setText("Approve")
         page.approve_and_apply_button.setText("Approve && Apply")
-        page.reject_button.setText("Keep as is")
+        page.reject_button.setText(review_text.KEEP_IS())
         page.approve_button.setEnabled(False)
         page.approve_and_apply_button.setEnabled(False)
         page.reject_button.setEnabled(False)

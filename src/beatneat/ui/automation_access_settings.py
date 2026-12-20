@@ -185,19 +185,16 @@ class TagHistorySettingsGroup:
 
     def __init__(self, settings: UserSettings) -> None:
         self.journal_before_state = WrappingCheckBox(
-            "Record the original tags of every write in Activity's journal"
+            "Record earlier tag values in Activity's journal"
         )
         self.journal_before_state.setObjectName("journalTagBeforeStateCheckBox")
         self.journal_before_state.setAccessibleName(
-            "Record the original tags of every write in Activity's journal"
+            "Record earlier tag values in Activity's journal"
         )
         self.journal_before_state.setToolTip(
-            "On by default. Every Apply stores the file's tags as they were before the write "
-            "(compactly: at most 16 KB, credits and multi-valued fields first, pictures and very "
-            "long values by their SHA-256) in its transaction journal. With the 'Database history "
-            "only' backup strategy the backup is released after the write, so this is what makes "
-            "data a write should not have touched recoverable. The tags of your files are "
-            "already in the database; this adds about 1-3 KB per write."
+            "On by default. BeatNeat records the old tags it can read, up to 16,384 characters. "
+            "It skips entries that do not fit. Pictures and values over 2,048 characters have "
+            "only a fingerprint. For file Undo, keep Full file backup (the default)."
         )
         self.set_values(settings)
 

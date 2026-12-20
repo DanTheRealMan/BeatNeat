@@ -18,10 +18,22 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QLineEdit, QListWidget, QMessageBox
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFormLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+)
 
 from beatneat.application.update_check import UpdateCheckResult
-from beatneat.application.update_schedule import STATE_FILE_NAME, UpdateCheckStateStore
+from beatneat.application.update_schedule import (
+    NETWORK_NOTE,
+    STATE_FILE_NAME,
+    UpdateCheckStateStore,
+)
 from beatneat.config import UserSettings
 from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.settings_repository import UserSettingsRepository
@@ -29,8 +41,18 @@ from beatneat.providers.http import ProviderHttpError
 from beatneat.ui.documentation_business_logic import SETTINGS_BY_FIELD
 from beatneat.ui.main_window import MainWindow
 from beatneat.ui.setting_details import SETTING_DETAILS
+from beatneat.ui.update_checks import schedule_text
 
 _PAGE = "https://github.com/DanTheRealMan/beatneat/releases/tag/"
+
+
+@pytest.mark.parametrize(
+    "notice", [NETWORK_NOTE, schedule_text("daily")], ids=["status", "settings"]
+)
+def test_schedule_explains_both_checks(notice: str) -> None:
+    assert "SQLite" in notice and "GitHub" in notice
+    assert "library data" in notice
+    assert "source" in notice
 
 
 def _newer_prerelease(version: str = "9.9.9") -> UpdateCheckResult:
@@ -252,7 +274,7 @@ def test_a_due_check_runs_in_the_background_at_start_and_the_notice_appears(
     window.job_surface_controller.update_notice_button.click()
     assert (
         window.settings_workspace.group_stack.currentWidget().findChild(
-            type(window.settings_controls.open_update_page_button), "openUpdatePageButton"
+            QPushButton, "openUpdatePageButton"
         )
         is window.settings_controls.open_update_page_button
     )

@@ -19,6 +19,7 @@ from beatneat.application.metadata_mutation import (
 from beatneat.application.mutation_plan import (
     CompanionFolderDeparture,
     CompanionMove,
+    FolderRestRef,
     PathIdentity,
 )
 from beatneat.audio.id3_writer import ManagedID3Values
@@ -39,6 +40,8 @@ class ConfirmedCompanionPlan:
     companions: tuple[dict[str, object], ...]
     folder_departures: tuple[CompanionFolderDeparture, ...] = ()
     retains_album_companions: bool = False
+    # 0.9.2: what moves along after this song, the album's last.
+    folder_rest: FolderRestRef | None = None
 
 
 type ConfirmedCompanionMoves = Mapping[str, Sequence[ConfirmedCompanionPlan]]

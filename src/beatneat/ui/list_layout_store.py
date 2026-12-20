@@ -38,13 +38,14 @@ from beatneat.db.ui_state_repository import (
     parse_layout_document,
 )
 from beatneat.logging import diagnostic_event, diagnostics_active
+from beatneat.ui import review_messages as words
 
 _LOG = logging.getLogger(__name__)
 _LAYOUT_FILE: Final = "list-layouts.json"
 _DUPLICATES_LAYOUT_ID: Final = "duplicates-workspace"
 _MAX_LAYOUT_BYTES: Final = 16 * 1024 * 1024
 _LOCK_TIMEOUT_SECONDS: Final = 2.0
-LAYOUT_READ_NOTICE: Final = "Could not read list layouts. The saved file was left in place."
+LAYOUT_READ_NOTICE: Final = words.ACTIVITY_STRIP_LAYOUT_READ.text
 
 _STORE_LOCK = RLock()
 _CONFIGURED: WeakKeyDictionary[SessionFactory, Path] = WeakKeyDictionary()

@@ -30,6 +30,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import review_messages as msg
+from beatneat.ui.widget_paint import widget_painter
+
 
 class ArtworkStatusLabel(QLabel):
     """Maintain programmatic status compatibility while mirroring visible search detail."""
@@ -216,23 +219,23 @@ class MatchScoreBar(QWidget):
         from beatneat.ui.documentation_rendering import theme_tokens
 
         tokens = theme_tokens(self)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        bar = QRectF(0, (self.height() - self.BAR_HEIGHT) / 2, self.width(), self.BAR_HEIGHT)
-        radius = self.BAR_HEIGHT / 2
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(tokens["sunk"]))
-        painter.drawRoundedRect(bar, radius, radius)
-        if self._score is None or self._score <= 0:
-            return
-        painter.setBrush(QColor(tokens["accent"]))
-        filled = QRectF(
-            bar.left(),
-            bar.top(),
-            max(float(self.BAR_HEIGHT), bar.width() * self._score),
-            bar.height(),
-        )
-        painter.drawRoundedRect(filled, radius, radius)
+        with widget_painter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            bar = QRectF(0, (self.height() - self.BAR_HEIGHT) / 2, self.width(), self.BAR_HEIGHT)
+            radius = self.BAR_HEIGHT / 2
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(tokens["sunk"]))
+            painter.drawRoundedRect(bar, radius, radius)
+            if self._score is None or self._score <= 0:
+                return
+            painter.setBrush(QColor(tokens["accent"]))
+            filled = QRectF(
+                bar.left(),
+                bar.top(),
+                max(float(self.BAR_HEIGHT), bar.width() * self._score),
+                bar.height(),
+            )
+            painter.drawRoundedRect(filled, radius, radius)
 
 
 # The name earlier releases used (tests and embedders).
@@ -306,11 +309,11 @@ class AccessibleProgressBar(QProgressBar):
         if not self.isVisible():
             self.readout_changed.emit("")
         elif self.maximum() <= self.minimum():
-            self.readout_changed.emit("Working")
+            self.readout_changed.emit(msg.ACTIVITY_STRIP_WORKING())
         else:
             span = self.maximum() - self.minimum()
             percent = round((self.value() - self.minimum()) * 100 / span)
-            self.readout_changed.emit(f"{max(0, min(100, percent))}%")
+            self.readout_changed.emit(msg.ACTIVITY_STRIP_PERCENT(percent=max(0, min(100, percent))))
 
 
 class ShowWatcher(QObject):

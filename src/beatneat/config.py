@@ -1778,6 +1778,9 @@ class UserSettings(BaseModel):
     artist_unify_plex_sync_all_fields: bool = True
     path_update_mode: Literal["standardized", "keep_current"] = "standardized"
     copy_shared_album_images: bool = True
+    # 0.9.2: when all songs of an album's folder get one new folder, what else is in it, such as
+    # scans, logs and playlists, goes along (application/folder_rest). Off: it stays.
+    move_folder_rest: bool = True
     playlist_files_follow_changes: bool = True
     # 0.8.61 (part playlist-index): how a move or rename finds the playlists that name the file.
     # On: the playlist index (application/playlist_index.py) asks each library folder for its

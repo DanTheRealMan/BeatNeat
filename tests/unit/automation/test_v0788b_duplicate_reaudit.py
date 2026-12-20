@@ -350,7 +350,8 @@ def test_reaudit_requires_an_explicit_recycle_bin_choice_for_local_playlists(
             "local_removal_destination": "windows_recycle_bin",
         }
     )
-    recycled = music.parent / "Simulated recycle"
+    recycled = music.parent / "$Recycle.Bin" / "Recycled.mp3"
+    recycled.parent.mkdir()
     monkeypatch.setattr(duplicate_recycle, "is_network_path", lambda path: False)
     monkeypatch.setattr(duplicate_recycle, "send2trash", lambda path: Path(path).rename(recycled))
     playlist = music / "Order.m3u8"

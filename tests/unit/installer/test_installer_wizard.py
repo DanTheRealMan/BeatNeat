@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 from tests.installer_fixtures import add_fake_tool, make_minimal_source, make_session
 
 from beatneat.installer.environment import InstallerEnvironment
@@ -130,6 +130,13 @@ def test_graphical_wizard_does_not_install_before_the_review_button(
     wizard.show()
     next_button = wizard.findChild(QPushButton, "setupNext")
     assert next_button is not None
+    recovery = next(
+        label
+        for label in wizard.findChildren(QLabel)
+        if "outside your music folders" in label.text()
+    )
+    assert "Full file backup (the default) keeps the originals for Undo." in recovery.text()
+    assert "each library change" not in recovery.text()
     assert next_button.text() == "Next: Programs"
     next_button.click()
     assert next_button.text() == "Next: Extras"

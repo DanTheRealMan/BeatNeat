@@ -345,6 +345,24 @@ def test_projection_retires_old_decision_when_current_inventory_already_has_targ
     assert final.payload["superseded_by_current_inventory"] is True
 
 
+def test_projection_does_not_carry_identification_from_another_snapshot(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, moved=False)
+    receipt = setup.executor.apply(
+        manifest=setup.manifest,
+        authorization=MutationAuthorization(
+            setup.manifest.manifest_id, True, False, setup.candidate_id
+        ),
+    )
+    with setup.session_factory.begin() as session:
+        model = session.scalars(select(InventoryRecordModel)).one()
+        model.size_bytes += 1
+    FileProjectionService(session_factory=setup.session_factory).project(receipt.operation_id)
+    with setup.session_factory() as session:
+        projected = InventoryRepository(session).get_by_path(setup.source)
+    assert projected is not None and projected.title == "Projected title"
+    assert projected.identification_state is IdentificationState.NOT_STARTED
+
+
 def test_projection_unconditionally_invalidates_equal_stat_inventory_state(
     tmp_path: Path,
 ) -> None:

@@ -6,13 +6,13 @@ import os
 from collections import defaultdict
 from collections.abc import Collection, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 from uuid import uuid4
 
 from beatneat import platform_paths
-from beatneat.application import duplicate_recycle
+from beatneat.application import duplicate_recycle, exact_files
 from beatneat.application import recovery_availability as availability
 from beatneat.application.companion_files import (
     TRACK_COMPANION_SUFFIXES,
@@ -26,7 +26,6 @@ from beatneat.application.companion_files import (
 )
 from beatneat.application.filename_rename import (
     FilenameRenameError,
-    _publish_without_replace,
     _remove_verified_source,
 )
 from beatneat.application.intake_inbox import is_manual_lane
@@ -345,28 +344,34 @@ def _recycle_verified_source(
     stage.parent.mkdir(mode=0o700)
     owned_folder = stage.parent.lstat()
     try:
-        os.rename(source, stage)
+        exact_files.move(source, stage, removal.identity, approved=approved_stat)
         try:
-            if (
-                not os.path.samestat(stage.lstat(), approved_stat)
-                or replace(capture_file_identity(stage), path=source) != removal.identity
-            ):
-                raise CompanionFileError("The companion was replaced before recycling.")
             _check_owners(removal)
             if path_present(source):
                 raise CompanionFileError("A new file appeared at the original companion path.")
-            send2trash(str(stage))
-            if path_present(stage):
-                raise CompanionFileError("Windows could not confirm the companion was recycled.")
+            exact_files.recycle(
+                stage, send2trash, approved=approved_stat, expected=removal.identity
+            )
         except Exception:
             if path_present(stage) and not path_present(source):
                 with suppress(OSError, MetadataMutationError):
-                    _publish_without_replace(stage, source)
+                    exact_files.move(stage, source, removal.identity, approved=approved_stat)
             raise
     finally:
         with suppress(OSError):
             if os.path.samestat(stage.parent.lstat(), owned_folder):
                 stage.parent.rmdir()
+
+
+def companion_restore_staging(target: Path, restore_id: str) -> Path:
+    """The hidden name beside ``target`` under which its restore prepares the copy."""
+    return target.parent / bounded_operation_name(
+        stem=target.stem,
+        token=restore_id,
+        marker="companion-restore",
+        suffix=target.suffix,
+        parent=target.parent,
+    )
 
 
 def restore_companion_backup(
@@ -390,18 +395,12 @@ def restore_companion_backup(
     _assert_no_reparse_components(target)
     if not target.parent.is_dir():
         raise CompanionFileError("The companion's original folder no longer exists.")
-    staged = target.parent / bounded_operation_name(
-        stem=target.stem,
-        token=restore_id,
-        marker="companion-restore",
-        suffix=target.suffix,
-        parent=target.parent,
-    )
+    staged = companion_restore_staging(target, restore_id)
     _copy_from_stable_handle(active, staged)
     ready = capture_file_identity(staged)
     if (ready.size_bytes, ready.sha256_hex) != (size_bytes, sha256):
         raise CompanionFileError("The restored companion failed verification before publishing.")
-    _publish_without_replace(staged, target)
+    exact_files.move(staged, target, ready)
     written = capture_file_identity(target)
     if (written.size_bytes, written.sha256_hex) != (size_bytes, sha256):
         raise CompanionFileError(
@@ -517,7 +516,7 @@ def _finish_interrupted_companion(
             staged = capture_file_identity(stage)
             if (staged.size_bytes, staged.sha256_hex) != expected:
                 raise CompanionFileError("The interrupted companion stage changed.")
-            _publish_without_replace(stage, source)
+            exact_files.move(stage, source, expected)
             restored = capture_file_identity(source)
             if (restored.size_bytes, restored.sha256_hex) != expected:
                 raise CompanionFileError("The restored companion did not verify.")

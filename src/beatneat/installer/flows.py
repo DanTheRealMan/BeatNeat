@@ -36,6 +36,7 @@ from beatneat.installer.logs import OperationLog, Secrets, utc_stamp
 from beatneat.installer.mood_models import mood_assets
 from beatneat.installer.options import (
     CREDENTIALS,
+    FILE_UNDO_NOTE,
     SERVER_DETAIL,
     SERVER_USE,
     SHORTCUT_SETTINGS,
@@ -647,9 +648,9 @@ def first_run_settings(session: Session, options: InstallOptions) -> None:
     console.write()
     console.write(f" {_bold(console, 'Recovery folder')}")
     console.paragraph(
-        "Before BeatNeat changes or removes a file it keeps the original here, so every "
-        "change can be undone. Put it on the same drive as your music: a move there is then "
-        "instant and needs no extra space."
+        f"BeatNeat keeps removed songs here. {FILE_UNDO_NOTE} "
+        "Choose a folder on the same drive as your music so a move there is instant "
+        "and needs no extra space."
     )
     suggestion = options.recovery_folder or (
         str(suggested_folder(Path(Path(folders[0]).anchor))) if folders else ""

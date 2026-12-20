@@ -125,8 +125,8 @@ def test_a_rows_tracks_and_journal_fold_open_on_demand(qtbot: Any, seeded: UatSe
         assert row.steps_box.isVisibleTo(row)
         tracks = [
             label.text()
-            for label in row.tracks_box.parentWidget().findChildren(type(row.title_label))
-            if label.objectName() == "activityTrack" and label.text()
+            for label in row.tracks_box.parentWidget().findChildren(QLabel, "activityTrack")
+            if label.text()
         ]
         assert tracks and "tags written" in tracks[0]
         # "Open all journal entries" opens the journal at the file transactions tab.
@@ -190,7 +190,7 @@ def test_filters_and_search_narrow_the_rows(qtbot: Any, seeded: UatSeedResult) -
         workspace.filters.buttons["everything"].click()
         workspace.search.setText("no such words anywhere")
         assert workspace.visible_entries() == []
-        assert workspace.findChild(type(workspace.status_label), "activityEmpty") is not None
+        assert workspace.findChild(QLabel, "activityEmpty") is not None
         workspace.search.setText("synthetic verified")
         assert [entry.title for entry in workspace.visible_entries()] == ["Wrote 1 track"]
     finally:

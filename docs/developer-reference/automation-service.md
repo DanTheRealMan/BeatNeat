@@ -82,6 +82,11 @@ session factory, settings, Plex, engine, default player, optional library roots,
 - validates paths (`validate_library_file`: absolute, no `.`/`..`, inside
   `available_mutation_roots`, a regular supported file, no symbolic link or junction below the
   root);
+- accepts one of `track_id` (the inventory record ID), `path` or `rating_key`.
+  [Following a rename](../automation/playback-and-track-links.md#libraryplay) uses
+  `inventory_path_history` and requires a single track ID and a verified current file.
+  Choosing the latest history entry could play a different song. With `follow_renames`
+  off, an existing path still plays the file there now.
 - resolves rating keys (`list_tracks_by_rating_keys`, `PlexPathMapper.to_windows`, inventory
   spelling first);
 - plays (`builtin` through the engine, `default_app` through `os.startfile`);
@@ -104,12 +109,18 @@ and does not close the shared engine.
 registers the same tools on the full MCP server (with pause and resume). `cli._run_playback_mcp`
 branches before `AutomationService.open()`, so neither the writer lease nor recovery runs.
 `automation/playback_bridge.py` must stay standard-library only, because it is copied out of the
-installation (`playback-bridge --install`).
+installation (`playback-bridge --install`). `automation/bridge_export.py` joins its source files; the
+Windows package names each of them in `packaging/windows/beatneat.spec`.
+
+`automation/claude_extension.py` builds `BeatNeat.mcpb` (`package`) and writes it with a user-only
+permission (`save`). The frozen program is started with `--client`; elsewhere the package carries the
+exported bridge. Its 512-pixel icon comes out of `assets/beatneat.icns`.
 
 Tests: `tests/unit/audio/test_v0747_playback_engine.py`,
 `tests/unit/automation/test_v0747_playback_operations.py`,
 `tests/unit/automation/test_v0747_playback_interfaces.py`,
 `tests/unit/automation/test_v0747_playback_only_server.py`,
+`tests/unit/automation/test_claude_extension.py`, `tests/ui/test_claude_extension_settings.py`,
 `tests/ui/test_v0747_desktop_playback.py`.
 
 </details>

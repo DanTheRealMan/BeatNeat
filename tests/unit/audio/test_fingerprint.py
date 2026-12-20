@@ -136,6 +136,54 @@ def test_full_track_fingerprint_disables_fpcalcs_default_prefix_limit(tmp_path: 
     assert adapter.fingerprint(song, full_track=True).duration_seconds == 310
 
 
+def _chunk(start: float, seconds: float, fingerprint: str) -> str:
+    return json.dumps({"timestamp": start, "duration": seconds, "fingerprint": fingerprint})
+
+
+@pytest.mark.parametrize("tail", [1.0, 30.0])
+def test_review_uses_the_first_print_and_the_whole_decoded_time(tail: float) -> None:
+    chunks = []
+
+    def runner(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert command[4:6] == ["-length", "0"] and command[6] == "-chunk"
+        chunks.append(int(command[7]))
+        if chunks[-1] == 120:
+            output = _chunk(0, 120, "first")
+            # fpcalc omits a last chunk too short to fingerprint.
+            if tail > 3:
+                output += "\n" + _chunk(120, tail, "rest")
+        else:
+            assert chunks[-1] > 120 + tail
+            output = _chunk(0, 120 + tail, "longer")
+        return subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
+
+    adapter = ChromaprintAdapter(which=lambda _name: "fpcalc", runner=runner)
+    adapter.measure_duration = True
+    result = adapter.fingerprint(Path("song.flac"))
+    assert result.fingerprint == "first" and result.duration_seconds == 120 + tail
+    assert len(chunks) == (2 if tail < 3 else 1)
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        '{"duration": 118, "fingerprint": "estimated"}',
+        _chunk(1, 50, "late"),
+        _chunk(0, 120, "first") + "\n" + _chunk(121, 15, "gap"),
+        _chunk(0, 70, "short") + "\n" + _chunk(70, 15, "unexpected"),
+        _chunk(0, 120, "first") + "\n" + _chunk(120, 20, ""),
+    ],
+)
+def test_review_refuses_unmeasured_or_incomplete_fpcalc_results(output: str) -> None:
+    def runner(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(command, 0, stdout=output, stderr="")
+
+    adapter = ChromaprintAdapter(which=lambda _name: "fpcalc", runner=runner)
+    adapter.measure_duration = True
+    with pytest.raises(FingerprintGenerationError):
+        adapter.fingerprint(Path("song.flac"))
+
+
 @pytest.mark.parametrize(
     ("return_code", "stdout", "stderr", "message"),
     [

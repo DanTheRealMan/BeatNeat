@@ -1271,7 +1271,16 @@ def _refused_before_work(state: _RunState, error: Mapping[str, Any]) -> bool:
     item finished and no position saved. 0.8.65: a playlist job says when its write begins;
     until then it has only read, whatever progress it reported."""
 
-    if error.get("error") != REFUSED or state.segment != 1 or state.carried_done is not None:
+    # A changed recording is a structured 409, but the same pre-write refusal as
+    # a stale Review confirmation. Keep the original detail for all clients.
+    detail = error.get("detail")
+    refusal = detail.get("write_refusal") if isinstance(detail, Mapping) else None
+    changed = isinstance(refusal, Mapping) and refusal.get("reason") == "source_changed"
+    if (
+        (error.get("error") != REFUSED and not changed)
+        or state.segment != 1
+        or state.carried_done is not None
+    ):
         return False
     with state.lock:
         if state.spec.stop == "before_write":

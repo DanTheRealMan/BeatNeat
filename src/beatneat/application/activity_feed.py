@@ -71,6 +71,7 @@ from beatneat.application.apply_failure_text import is_plain_failure
 from beatneat.application.artist_image_transactions import ArtistFolderPlan, artist_image_store
 from beatneat.application.artist_plex_posters import ArtistPlexPlan
 from beatneat.application.companion_files import SHARED_COMPANION_UNDO_NOTE, CompanionFileError
+from beatneat.application.folder_rest import FolderRestService
 from beatneat.application.home_overview import (
     BATCH_GAP,
     RecentChange,
@@ -286,6 +287,47 @@ class FieldChange:
         return f"{self.label}: {_shown(self.before)} → {_shown(self.after)}"
 
 
+# Keep the parts of generated captions for the desktop. Search and automation continue
+# to use the original title and detail, including journal messages supplied by a job.
+@dataclass(frozen=True, slots=True)
+class TagWriteDescription:
+    undo: bool
+    album: str | None
+    moved_to: str | None
+    renamed_to: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ScanDescription:
+    status: str
+    completed: int
+    errors: int
+    selected_files: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionDescription:
+    decision: str
+    applied: int
+    albums: tuple[str | None, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class WriteDescription:
+    moved: int
+    unified_artist: str | None
+    already_back: int = 0
+    group_unavailable: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class WorkflowDescription:
+    state: str
+    name: str
+    synced: bool
+    written: int | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class ActivityTrack:
     """One track a row touched: its title and what was done to it."""
@@ -295,6 +337,7 @@ class ActivityTrack:
     path: str | None = None
     # 0.8.37 (part LE): the tags a write changed, old -> new (a row's details only).
     changes: tuple[FieldChange, ...] = ()
+    tag_write: TagWriteDescription | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,6 +404,9 @@ class ActivityEntry:
     # what is left), and (0.8.65 review) why that is not offered now, None when it is.
     batch_undo_operation_id: str | None = None
     batch_undo_blocked: str | None = None
+    description: (
+        ScanDescription | DecisionDescription | WriteDescription | WorkflowDescription | None
+    ) = field(default=None, compare=False)
 
     @property
     def undo_applies(self) -> bool:
@@ -728,6 +774,8 @@ def read_activity_detail(
                     and entry.batch_undo_operation_id.startswith("activity-")
                 ):
                     undo_items = _review_song_items(repository, file_operations, facts, undo_items)
+            if not undo:
+                tracks += _moved_along(session_factory, file_operations or entry.operation_ids)
             return ActivityDetail(entry.key, tracks, steps, undo_items=undo_items)
         if entry.folded_file_operations:
             return ActivityDetail(
@@ -735,7 +783,8 @@ def read_activity_detail(
                 _shared_album_undo_notes(
                     entry.tracks,
                     repository.shared_album_move_targets("file", entry.folded_file_operations),
-                ),
+                )
+                + _moved_along(session_factory, entry.folded_file_operations),
                 (),
             )
     return ActivityDetail(entry.key, entry.tracks, ())
@@ -866,6 +915,17 @@ def _repair_undo_items(
     )
 
 
+def _moved_along(
+    session_factory: sessionmaker[Session], operations: Sequence[str]
+) -> tuple[ActivityTrack, ...]:
+    """0.9.2: the other files of the albums these writes moved."""
+
+    return tuple(
+        ActivityTrack(title, text)
+        for title, text in FolderRestService(session_factory).lists(operations)
+    )
+
+
 def _shared_album_undo_notes(
     tracks: tuple[ActivityTrack, ...], targets: tuple[str, ...]
 ) -> tuple[ActivityTrack, ...]:
@@ -876,7 +936,10 @@ def _shared_album_undo_notes(
     for track in tracks:
         if track.path is not None and track.path in paths:
             paths.remove(track.path)
-            track = replace(track, detail=f"{track.detail} {SHARED_COMPANION_UNDO_NOTE}".strip())
+            # A custom recovery warning takes precedence over a generated tag caption.
+            track = replace(
+                track, detail=f"{track.detail} {SHARED_COMPANION_UNDO_NOTE}".strip(), tag_write=None
+            )
         annotated.append(track)
     annotated.extend(
         ActivityTrack(_file_name(path) or path, SHARED_COMPANION_UNDO_NOTE, path)
@@ -1034,7 +1097,9 @@ def _file_recovery_entries(session_factory: sessionmaker[Session]) -> list[Activ
     for change in waiting_changes(session_factory):
         operation_id, occurred_at = change.operation_id, change.occurred_at
         detail = (
-            f"{change.needs}. A drive, a file or the library could not be used. Reconnect the "
+            f"{change.reason} BeatNeat also tries at the next start."
+            if change.reason
+            else f"{change.needs}. A drive, a file or the library could not be used. Reconnect the "
             "drive, or close the program that uses the file. Then choose Try again now. BeatNeat "
             "also tries at the next start"
             + (
@@ -2281,6 +2346,11 @@ def _review_undo_rows(
         result[index] = replace(
             row,
             title=f"{row.title} · {count:,} already put back" if count else row.title,
+            description=(
+                replace(row.description, already_back=count, group_unavailable=blocked is not None)
+                if isinstance(row.description, WriteDescription)
+                else row.description
+            ),
             detail=" · ".join(part for part in (row.detail, blocked) if part),
             batch_undo_blocked=blocked,
         )
@@ -2387,6 +2457,7 @@ def _change_entry(
     filters: list[str] = ["file_changes"]
     kind: RowKind = "write"
     title = _write_title(change)
+    unified_artist: str | None = None
     detail_parts: list[str] = []
     undo_operation = undo_operation_for(change, targets)
     undo_operation_id = change.operation_id if undo_operation is not None else None
@@ -2403,7 +2474,8 @@ def _change_entry(
                     unification = unify.get(change.operation_id)
                     tool_operation = unification[0] if unification else ""
                     if unification:
-                        title = f"Unified artist names: {unification[1]}"
+                        unified_artist = unification[1]
+                        title = f"Unified artist names: {unified_artist}"
                 undo_operation = TOOL_UNDO_OPERATIONS.get(source) if tool_operation else None
                 undo_operation_id = tool_operation or None
         elif source == DUPLICATE_COPIES_PROVIDER:
@@ -2486,6 +2558,7 @@ def _change_entry(
         undo_operation_id=undo_operation_id,
         change=change,
         batch_undo_operation_id=None if change.undone else group_id,
+        description=WriteDescription(moved, unified_artist),
         tracks=tracks,
     )
 
@@ -2537,11 +2610,20 @@ def _file_track(
         detail = "tags written"
         if fact.album:
             detail += f" (album {fact.album})"
+    moved_to = renamed_to = None
     if moved and fact.target:
-        detail += f"; moved to {short_folder(fact.target)}"
+        moved_to = short_folder(fact.target)
+        detail += f"; moved to {moved_to}"
     elif renamed and fact.target:
-        detail += f"; renamed to {_file_name(fact.target)}"
-    return ActivityTrack(title, detail, fact.target or fact.source, changes)
+        renamed_to = _file_name(fact.target)
+        detail += f"; renamed to {renamed_to}"
+    return ActivityTrack(
+        title,
+        detail,
+        fact.target or fact.source,
+        changes,
+        tag_write=TagWriteDescription(undo, fact.album, moved_to, renamed_to),
+    )
 
 
 # 0.8.37 (part LE): the tags a row's details compare (old -> new), in this order, and their
@@ -2804,6 +2886,9 @@ def _decision_entries(
                 source="review",
                 search_text=search.casefold(),
                 revoke_paths=waiting,
+                description=DecisionDescription(
+                    decision, applied_count, tuple(row.album for row in group[:50])
+                ),
                 tracks=tracks,
             )
         )
@@ -2835,7 +2920,8 @@ def _scan_entries(
     entries: list[ActivityEntry] = []
     for job in jobs[:SCAN_LIMIT]:
         title, outcome = _SCAN_TITLES.get(job.status, ("Scan", "done"))
-        scope = scan_scope_text(job.scope_snapshot)
+        folders = scan_folders(job.scope_snapshot)
+        scope = folders or "Selected files"
         parts = [f"{job.files_completed:,} of {job.files_seen:,} files read"]
         if job.status == "completed":
             parts = [f"{plural(job.files_seen, 'file')} read"]
@@ -2858,6 +2944,9 @@ def _scan_entries(
                 count=job.files_seen,
                 search_text=scope.casefold(),
                 scan_job_id=job.id if job.status in {"queued", "interrupted"} else None,
+                description=ScanDescription(
+                    job.status, job.files_completed, job.error_count, not folders
+                ),
                 tracks=(ActivityTrack("Scanned folders", scope),),
             )
         )
@@ -2867,12 +2956,17 @@ def _scan_entries(
 def scan_scope_text(snapshot: Mapping[str, object] | None) -> str:
     """The folders a scan read, as one line."""
 
+    return scan_folders(snapshot) or "Selected files"
+
+
+def scan_folders(snapshot: Mapping[str, object] | None) -> str:
+    """The supplied folders only, so a selected-files caption never replaces a path."""
+
     raw_roots = (snapshot or {}).get("roots", [])
     roots = raw_roots if isinstance(raw_roots, list) else []
-    scope = ", ".join(
+    return ", ".join(
         str(root.get("path", "")) for root in roots if isinstance(root, dict) and root.get("path")
     )
-    return scope or "Selected files"
 
 
 @dataclass(frozen=True, slots=True)
@@ -3042,6 +3136,17 @@ def _workflow_entries(
                 journal="workflow",
                 operation_ids=(operation_id,),
                 source=kind,
+                description=WorkflowDescription(
+                    state,
+                    _activity_name(
+                        first.message, "Plex change" if kind == "plex_sync" else "Identification"
+                    )
+                    if kind in {"plex_sync", "research"}
+                    else "",
+                    kind == "plex_sync"
+                    and state == "COMPLETED"
+                    and "sync" in head.message.casefold(),
+                ),
                 search_text=f"{first.source_path} {head.message}".casefold(),
                 tracks=tracks,
             )
@@ -3401,6 +3506,9 @@ def _fold_full_auto_runs(
                 entry,
                 title=f"{entry.title} · wrote {plural(written, 'track')}",
                 detail=f"From Full Auto · {plural(written, 'file')} tagged · files verified",
+                description=replace(entry.description, written=written)
+                if isinstance(entry.description, WorkflowDescription)
+                else entry.description,
                 writes_files=True,
                 kind="write" if entry.outcome != "failed" else "stopped",
                 search_text=" ".join([entry.search_text, *(item.search_text for item in writes)]),
@@ -3502,6 +3610,8 @@ def _tool_entries(
                 "read, or it changed after the repair), so both copies of the original are kept; "
                 "BeatNeat tries again at each start"
             )
+        if repair.get("backup_path") and not pending:
+            said += f" · the original is kept at {repair['backup_path']}"
         entries.append(
             ActivityEntry(
                 key=f"audio_repair:{repair['operation_id']}",
@@ -4037,7 +4147,7 @@ def _audio_repairs(session: Session) -> list[dict[str, Any]]:
     rows = session.execute(
         text(
             "SELECT operation_id, path, removed_bytes, created_at, undone_at, state, "
-            "projection_pending, "
+            "projection_pending, backup_path, "
             "(removed_data IS NOT NULL OR backup_path IS NOT NULL) AS undoable "
             "FROM audio_repair_receipts ORDER BY created_at DESC LIMIT :limit"
         ),

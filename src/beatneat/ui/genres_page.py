@@ -34,7 +34,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import PureWindowsPath
 from typing import TYPE_CHECKING, Any, Final
 
@@ -58,17 +58,19 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.job_progress import (
-    ESTIMATING_TEXT,
     ETA_MIN_FRACTION,
     ETA_MIN_ITEMS,
     duration_left_text,
     eta_text,
+    percent_of,
 )
 from beatneat.application.job_progress import progress_text as shared_progress_text
 from beatneat.db.engine import SessionFactory
 from beatneat.domain.genre_hierarchy import HIERARCHY_REASON, HIERARCHY_SOURCE
 from beatneat.domain.genre_restore import REASON_LABELS, SOURCE_LABELS
-from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
+from beatneat.messages import display_date, display_number, viewing_draft
+from beatneat.ui import review_messages as words
+from beatneat.ui.action_availability import report_blocker, set_action_blocker
 from beatneat.ui.job_choices import guard_start
 from beatneat.ui.job_controls import JobControlBar
 from beatneat.ui.service_task import TaskRunner
@@ -92,31 +94,89 @@ if TYPE_CHECKING:
 PAGE_ROWS: Final = 500
 SAMPLE_ROWS: Final = 6
 HIERARCHY_HOLDS: Final = {
-    "content_label": "This track has a protected content label.",
-    "genre_rules": "The existing genre rules hold this track.",
-    "one_genre": "Genres per track is set to One genre.",
+    "content_label": words.GENRE_HOLD_CONTENT,
+    "genre_rules": words.GENRE_HOLD_RULES,
+    "one_genre": words.GENRE_HOLD_SINGLE,
 }
-COLUMNS: Final = ("File", "Current genres", "Proposed genres", "Source", "Evidence")
+_HEADERS: Final = (
+    words.TOOL_ADAPTER_FILE,
+    words.GENRE_CURRENT,
+    words.GENRE_PROPOSED,
+    words.WHY_SOURCE,
+    words.TOOL_ADAPTER_EVIDENCE,
+)
+# Saved table layouts use the original English IDs in every language.
+COLUMNS: Final = tuple(header.text for header in _HEADERS)
 RESULTS_FIT: Final = TableFit(
     elastic={0: 12, 1: 10, 2: 12, 3: 10, 4: 16},
     weights={0: 2.0, 2: 2.0, 4: 3.0},
 )
 # 0.8.36 part LM: how a list of genres reads in the window.
 GENRE_JOINER: Final = " · "
-WHAT_IT_DOES: Final = (
-    "Finds every track whose genre is junk (such as BadMusic), missing, spelled differently "
-    "from its most common spelling, a merged name, several genres in one value, a descriptor or "
-    "a Holiday whose holiday is clear, and the real genre from MusicBrainz, the earliest backup "
-    "or a mirror copy. Planning reads only; repairing writes the genre alone, with a backup and "
-    "Undo."
-)
+WHAT_IT_DOES: Final = words.GENRE_EXPLAIN.text
+
+_REASON_MESSAGES: Final = {
+    "junk": words.GENRE_REASON_JUNK,
+    "missing": words.GENRE_REASON_MISSING,
+    "spelling": words.GENRE_REASON_SPELLING,
+    "merge": words.GENRE_REASON_MERGE,
+    "list": words.GENRE_REASON_LIST,
+    "descriptor": words.GENRE_REASON_DESCRIPTOR,
+    "holiday": words.GENRE_REASON_HOLIDAY,
+    "refused": words.GENRE_REASON_REFUSED,
+    "lost": words.GENRE_REASON_LOST,
+    "hierarchy": words.GENRE_REASON_HIERARCHY,
+}
+_SOURCE_MESSAGES: Final = {
+    "backups": words.GENRE_SOURCE_BACKUPS,
+    "mirrors": words.GENRE_SOURCE_MIRRORS,
+    "spelling": words.GENRE_SOURCE_SPELLING,
+    "merge": words.GENRE_SOURCE_MERGE,
+    "value": words.GENRE_SOURCE_VALUE,
+    "album_title": words.GENRE_SOURCE_ALBUM,
+    "none": words.GENRE_SOURCE_NONE,
+    "musicbrainz_hierarchy": words.GENRE_SOURCE_TREE,
+}
+# Only complete built-in explanations are recognized. Leave other recorded notes whole.
+_NOTES: Final = {
+    note.text: note
+    for note in (
+        words.GENRE_TREE_NOTE,
+        words.GENRE_STYLE_NOTE,
+        words.GENRE_NOTE_MERGE,
+        words.GENRE_NOTE_SPELLING,
+        words.GENRE_NOTE_ID3,
+        words.GENRE_NOTE_NONE,
+        words.GENRE_NOTE_FALLBACK,
+        words.GENRE_NOTE_REFUSED,
+        words.GENRE_NOTE_ONE,
+        words.GENRE_NOTE_HOLIDAY,
+    )
+}
+
+
+def _label(key: str, labels: Mapping[str, str]) -> str:
+    messages = (
+        _REASON_MESSAGES
+        if labels is REASON_LABELS or labels is HIERARCHY_REASON
+        else _SOURCE_MESSAGES
+    )
+    source = labels.get(key, key)
+    message = messages.get(key)
+    return message() if message and message.text == source else source
+
+
+def _counts(counts: Mapping[str, int], labels: Mapping[str, str]) -> str:
+    return ", ".join(
+        f"{_label(key, labels)} {display_number(value)}" for key, value in counts.items()
+    )
 
 
 def duration_text(seconds: float) -> str:
     """'1 h 20 min', '12 min', 'under a minute' (the shared words without "about … left")."""
 
     if seconds < 30:
-        return "under a minute"
+        return words.HOME_UNDER_MINUTE()
     text = duration_left_text(max(60.0, seconds))
     return text.removeprefix("about ").removesuffix(" left")
 
@@ -136,16 +196,35 @@ def progress_text(
     "Estimating…" until about 3% or 20 items are done (0.8.61, the shared rule)."""
 
     if total <= 0:
+        if viewing_draft():
+            from beatneat.ui.home_running import _unit
+
+            unit = "tracks" if noun in {"tracks planned", "tracks checked"} else noun
+            return words.GENRE_EMPTY_PROGRESS(unit=_unit(unit))
         return f"0 of 0 {noun}"
     fraction = min(max(done / total, 0.0), 1.0)
-    text = shared_progress_text(done, total, noun)
+    if viewing_draft():
+        from beatneat.ui.home_running import _progress, eta_words
+
+        template = {
+            "tracks planned": words.GENRE_PLANNED_PROGRESS,
+            "tracks checked": words.GENRE_CHECKED_PROGRESS,
+        }.get(noun)
+        text = (
+            template(done=max(0, done), total=total, percent=percent_of(done, total) or 0)
+            if template
+            else _progress(done, total, noun)
+        )
+    else:
+        text = shared_progress_text(done, total, noun)
     if 0 < fraction < 1 and active_seconds > 0:
         if fraction < ETA_MIN_FRACTION and done < ETA_MIN_ITEMS:
-            return f"{text} · {ESTIMATING_TEXT}"
+            return f"{text} · {words.HOME_ESTIMATING()}"
         left = active_seconds / fraction * (1 - fraction)
-        text += f" · {eta_text(left, now=now)}"
+        estimate = eta_words(left, now) if viewing_draft() else eta_text(left, now=now)
+        text += f" · {estimate}"
     elif fraction < 1:
-        text += f" · {ESTIMATING_TEXT}"
+        text += f" · {words.HOME_ESTIMATING()}"
     return text
 
 
@@ -158,25 +237,41 @@ def evidence_text(row: Mapping[str, Any]) -> str:
         return ""
     source = row.get("source")
     if source == "musicbrainz":
-        release = evidence.get("release") or "the identified recording"
+        release = evidence.get("release") or words.GENRE_RECORDING()
         date = evidence.get("release_date")
         return f"MusicBrainz: {release}" + (f" ({str(date)[:4]})" if date else "")
     if source == "mirrors":
-        return f"Mirror copy in {evidence.get('mirror') or evidence.get('path') or ''}"
+        return words.GENRE_MIRROR(path=str(evidence.get("mirror") or evidence.get("path") or ""))
     if source == "backups":
         if evidence.get("kind") == "lost":
             # 0.8.37 part QX: genres an older write lost.
             lost = ", ".join(str(item) for item in evidence.get("lost") or ())
-            when = str(evidence.get("occurred_at") or "")[:10]
-            return f"Lost by a write{f' on {when}' if when else ''}: {lost}"
+            recorded = str(evidence.get("occurred_at") or "")
+            if not recorded:
+                return words.GENRE_LOST(genres=lost)
+            day = recorded[:10]
+            if viewing_draft():
+                try:
+                    stamp = datetime.fromisoformat(recorded)
+                except ValueError:
+                    pass  # Keep the recorded fallback for older entries.
+                else:
+                    if len(recorded) > 10:
+                        if stamp.tzinfo is None:
+                            stamp = stamp.replace(tzinfo=UTC)
+                        stamp = stamp.astimezone()
+                    day = display_date(stamp.date())
+            return words.GENRE_LOST_ON(day=day, genres=lost)
         if evidence.get("kind") == "journal":
-            return "The tags recorded from the file's first backup"
-        return f"Backup file: {evidence.get('backup') or ''}"
+            return words.GENRE_JOURNAL()
+        return words.GENRE_BACKUP(path=str(evidence.get("backup") or ""))
     if evidence.get("kind") == "most_applicable":
         order = ", ".join(str(item) for item in evidence.get("order") or ())
-        return f"Most applicable first: {order}"
+        return words.GENRE_ORDER(genres=order)
     note = str(evidence.get("note") or "")
-    return note[:1].upper() + note[1:]
+    sentence = note[:1].upper() + note[1:]
+    message = _NOTES.get(sentence)
+    return message() if message else sentence
 
 
 def counts_text(counts: Mapping[str, Any]) -> str:
@@ -184,41 +279,22 @@ def counts_text(counts: Mapping[str, Any]) -> str:
 
     files = int(counts.get("files") or 0)
     if not files:
-        return "Every genre already follows the rules; nothing to repair."
-    reasons = ", ".join(
-        f"{REASON_LABELS.get(key, key)} {value:,}"
-        for key, value in (counts.get("by_reason") or {}).items()
-    )
-    sources = ", ".join(
-        f"{SOURCE_LABELS.get(key, key)} {value:,}"
-        for key, value in (counts.get("by_source") or {}).items()
-    )
+        return words.GENRE_CLEAN()
+    reasons = _counts(counts.get("by_reason") or {}, REASON_LABELS)
+    sources = _counts(counts.get("by_source") or {}, SOURCE_LABELS)
     lines = [
-        f"{files:,} tracks to look at: {reasons}.",
-        f"Where the genres come from: {sources}.",
+        words.GENRE_REVIEW(n=files, reasons=reasons),
+        words.GENRE_SOURCES(sources=sources),
     ]
-    parts = [f"{int(counts.get('fillable') or 0):,} can be repaired now."]
-    several = int(counts.get("several") or 0)
-    if several:
-        parts.append(f"{several:,} get several genres, written as separate genres.")
-    refused = int(counts.get("refused") or 0)
-    if refused:
-        parts.append(
-            f"{refused:,} are left alone because the rules would change their letters or digits "
-            "(listed under Refused)."
-        )
-    replaced = int(counts.get("replaced") or 0)
-    if replaced:
-        parts.append(
-            f"{replaced:,} lost genres to an older write but their first genre changed since; "
-            "they are listed, not repaired (Genre repair: genres an older write lost)."
-        )
-    more = int(counts.get("more_genres_possible") or 0)
-    if more:
-        parts.append(
-            f"{more:,} get their most applicable genre; their evidence names more, which Choose "
-            "genres… adds."
-        )
+    parts = [words.GENRE_FILLABLE(n=int(counts.get("fillable") or 0))]
+    for key, message in (
+        ("several", words.GENRE_SEVERAL),
+        ("refused", words.GENRE_REFUSED),
+        ("replaced", words.GENRE_REPLACED),
+        ("more_genres_possible", words.GENRE_MORE),
+    ):
+        if count := int(counts.get(key) or 0):
+            parts.append(message(n=count))
     lines.append(" ".join(parts))
     return "\n".join(lines)
 
@@ -229,18 +305,18 @@ def recovery_text(recovery: Mapping[str, Any] | None) -> str:
     if not recovery:
         return ""
     needed = int(recovery.get("backup_bytes_needed") or 0)
-    text = f"Backups need {needed / 1e9:,.1f} GB in the recovery folder"
+    text = words.GENRE_NEEDED(size=display_number(needed / 1e9, decimals=1))
     if recovery.get("folder_bytes_now") is not None:
-        text += f" (it holds {int(recovery['folder_bytes_now']) / 1e9:,.1f} GB now"
-        limit = recovery.get("limit_bytes")
-        if limit:
-            text += f", limit {int(limit) / 1e9:,.0f} GB"
+        occupied = int(recovery["folder_bytes_now"]) / 1e9
+        parts = [words.GENRE_OCCUPIED(size=display_number(occupied, decimals=1))]
+        if limit := recovery.get("limit_bytes"):
+            parts.append(words.GENRE_LIMIT(size=display_number(int(limit) / 1e9, decimals=0)))
         free = recovery.get("volume_free_bytes")
         if free is not None:
-            text += f", {int(free) / 1e9:,.0f} GB free on its drive"
-        text += ")"
+            parts.append(words.GENRE_FREE(size=display_number(int(free) / 1e9, decimals=0)))
+        text += " (" + ", ".join(parts) + ")"
     if recovery.get("fits") is False:
-        return text + ". They do not fit: the repair stops at the first batch that cannot be held."
+        return text + ". " + words.GENRE_FULL()
     return text + "."
 
 
@@ -327,20 +403,14 @@ class GenresPage(QWidget):
         # (the repair lets go of the Library); Continue repairs the rest; Cancel forgets it.
         self.job: WindowJob[QObject] = WindowJob(
             "genre_repair",
-            label="Repairing genres",
+            label=words.GENRE_JOB.text,
             controls=JobControls(
                 pause=True,
                 stop=True,
                 continue_after_stop=True,
-                pause_note=(
-                    "Pause after the batch being written: what was written stays, and Continue "
-                    "repairs the rest with the same confirmation."
-                ),
-                stop_note=(
-                    "End after the batch being written and forget the rest of the repair; it "
-                    "asks first. What was written stays and can be undone."
-                ),
-                continue_note="Go on from where the repair paused, with the same confirmation.",
+                pause_note=(words.GENRE_PAUSE_NOTE()),
+                stop_note=(words.GENRE_STOP_NOTE()),
+                continue_note=words.GENRE_CONTINUE_NOTE(),
                 writes_files=True,
             ),
             busy=lambda: (
@@ -361,12 +431,12 @@ class GenresPage(QWidget):
         if callable(register):
             register(self.job)
 
-        heading = QLabel("Genres")
+        heading = QLabel(words.TOOLS_CATALOG_GENRES_NAME())
         heading.setObjectName("toolRunTitle")
-        what = QLabel(WHAT_IT_DOES)
+        what = QLabel(words.GENRE_EXPLAIN())
         what.setObjectName("genresWhatLabel")
         what.setWordWrap(True)
-        self.counts_label = QLabel("Plan the genres to see what would change.")
+        self.counts_label = QLabel(words.GENRE_START())
         self.counts_label.setObjectName("genresCountsLabel")
         self.counts_label.setProperty("typeStyle", "bodyStrong")
         self.counts_label.setWordWrap(True)
@@ -376,17 +446,17 @@ class GenresPage(QWidget):
         self.recovery_label.setWordWrap(True)
         self.reason_filter = QComboBox()
         self.reason_filter.setObjectName("genresReasonFilter")
-        self.reason_filter.setAccessibleName("Show the tracks of one reason")
+        self.reason_filter.setAccessibleName(words.GENRE_REASON())
         self.source_filter = QComboBox()
         self.source_filter.setObjectName("genresSourceFilter")
-        self.source_filter.setAccessibleName("Show the tracks of one source")
+        self.source_filter.setAccessibleName(words.GENRE_SOURCE())
         self._set_audit_filters(hierarchy=False)
         self.reason_filter.currentIndexChanged.connect(self._filter_changed)
         self.source_filter.currentIndexChanged.connect(self._filter_changed)
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setObjectName("genresPlanTable")
-        self.table.setAccessibleName("Tracks the genre repair would change")
-        self.table.setHorizontalHeaderLabels(list(COLUMNS))
+        self.table.setAccessibleName(words.GENRE_CHANGES())
+        self.table.setHorizontalHeaderLabels([header() for header in _HEADERS])
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.verticalHeader().setVisible(False)
@@ -395,63 +465,60 @@ class GenresPage(QWidget):
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         fit_table(self.table, RESULTS_FIT, default_widths=(220, 160, 220, 140, 280))
-        remember_table_layout(self.table, self._session_factory, "genre-repair-results")
+        remember_table_layout(
+            self.table, self._session_factory, "genre-repair-results", column_ids=COLUMNS
+        )
         self.progress_bar = QProgressBar()
         self.progress_bar.setObjectName("genresProgressBar")
-        self.progress_bar.setAccessibleName("Genre repair progress")
+        self.progress_bar.setAccessibleName(words.GENRE_PROGRESS())
         self.progress_bar.setVisible(False)
         self.status_label = QLabel("")
         self.status_label.setObjectName("genresStatusLabel")
         self.status_label.setProperty("typeStyle", "caption")
         self.status_label.setWordWrap(True)
-        self.status_label.setAccessibleName("Genre repair status")
+        self.status_label.setAccessibleName(words.GENRE_STATUS())
         self.preview_label = QLabel()
         self.preview_label.setObjectName("genresPreviewDetails")
         self.preview_label.setTextFormat(Qt.TextFormat.PlainText)
         self.preview_label.setWordWrap(True)
-        self.preview_label.setAccessibleName("Previewed genre changes")
+        self.preview_label.setAccessibleName(words.GENRE_PREVIEW())
         self.preview_label.hide()
 
         self.steps = StepIndicator(write_step="Apply")
-        self.plan_button = QPushButton("Audit")
+        if viewing_draft():
+            for step_label in self.steps.labels:
+                step_label.setWordWrap(True)
+        self.plan_button = QPushButton(words.TOOL_RUN_AUDIT())
         self.plan_button.setObjectName("genresPlanButton")
-        self.plan_button.setToolTip("Read every track's genre and its sources; nothing changes.")
+        self.plan_button.setToolTip(words.GENRE_AUDIT_TIP())
         self.plan_button.clicked.connect(lambda: self.start_plan())
-        self.order_audit_button = QPushButton("Audit genre order")
+        self.order_audit_button = QPushButton(words.GENRE_ORDER_AUDIT())
         self.order_audit_button.setObjectName("genresOrderAuditButton")
-        self.order_audit_button.setToolTip(
-            "Compare the order of stored genres using MusicBrainz relationships."
-        )
+        self.order_audit_button.setToolTip(words.GENRE_ORDER_TIP())
         self.order_audit_button.clicked.connect(lambda: self.start_plan(compare_hierarchy=True))
-        self.preview_button = QPushButton("Preview")
+        self.preview_button = QPushButton(words.TOOL_RUN_PREVIEW())
         self.preview_button.setObjectName("genresPreviewButton")
-        self.preview_button.setToolTip("Check the genre changes for the tracks the filters show.")
+        self.preview_button.setToolTip(words.GENRE_PREVIEW_TIP())
         self.preview_button.clicked.connect(self.start_preview)
-        self.repair_button = QPushButton("Apply…")
+        self.repair_button = QPushButton(words.TOOL_RUN_APPLY_BUTTON())
         self.repair_button.setObjectName("genresRepairButton")
         self.repair_button.setProperty("kind", "write")
-        self.repair_button.setToolTip("Confirm and write the previewed genre changes.")
+        self.repair_button.setToolTip(words.GENRE_APPLY_TIP())
         self.repair_button.clicked.connect(self.apply_preview)
-        self.undo_button = QPushButton("Undo last batch…")
+        self.undo_button = QPushButton(words.GENRE_UNDO_LAST())
         self.undo_button.setObjectName("genresUndoButton")
         self.undo_button.setProperty("kind", "write")
         self.undo_button.clicked.connect(self.undo_last_batch)
         # 0.8.36 part LM: the pre-review's pick of a track's genres.
-        self.choose_button = QPushButton("Choose genres…")
+        self.choose_button = QPushButton(words.GENRE_CHOOSE())
         self.choose_button.setObjectName("genresChooseButton")
-        self.choose_button.setToolTip(
-            "Pick the genres the selected track gets: its proposed genres and the others its "
-            "evidence names. Nothing is written until you repair."
-        )
+        self.choose_button.setToolTip(words.GENRE_CHOOSE_TIP())
         self.choose_button.clicked.connect(lambda: self.choose_genres(self.table.currentRow()))
         self._choices: dict[str, list[str]] = {}
         # 0.8.36 part LM: rows read before 0.8.36 hold their first genre only.
-        self.read_button = QPushButton("Read every genre")
+        self.read_button = QPushButton(words.GENRE_READ())
         self.read_button.setObjectName("genresReadButton")
-        self.read_button.setToolTip(
-            "Read the genres of the tracks scanned before this version, which list only their "
-            "first genre. Only the genre tag is read; no file changes."
-        )
+        self.read_button.setToolTip(words.GENRE_READ_TIP())
         self.read_button.clicked.connect(self.start_read)
         # 0.8.22: the shared controls (genresPauseButton, genresContinueButton,
         # genresCancelButton); the status line below shows the progress.
@@ -459,22 +526,29 @@ class GenresPage(QWidget):
         self.pause_button = self.controls_bar.pause_button
         self.continue_button = self.controls_bar.continue_button
         self.cancel_button = self.controls_bar.cancel_button
-        back = QPushButton("Back to Tools")
+        back = QPushButton(words.TOOL_RUN_BACK())
         back.setObjectName("genresBackButton")
         back.setProperty("kind", "quiet")
         back.clicked.connect(self.back_requested)
-        help_button = QPushButton("More about this tool")
+        help_button = QPushButton(words.TOOL_RUN_HELP())
         help_button.setObjectName("genresHelpButton")
         help_button.setProperty("kind", "quiet")
         help_button.clicked.connect(lambda: self.help_requested.emit("tool-genres"))
 
-        filters = QHBoxLayout()
-        filters.addWidget(QLabel("Show"))
+        if viewing_draft():
+            from beatneat.ui.documentation_rendering import FlowLayout
+
+            filters: QHBoxLayout | FlowLayout = FlowLayout(center_rows=True)
+            buttons: QHBoxLayout | FlowLayout = FlowLayout(center_rows=True)
+        else:
+            filters = QHBoxLayout()
+            buttons = QHBoxLayout()
+        filters.addWidget(QLabel(words.LIBRARY_SHOW()))
         filters.addWidget(self.reason_filter)
         filters.addWidget(self.source_filter)
-        filters.addStretch(1)
+        if isinstance(filters, QHBoxLayout):
+            filters.addStretch(1)
         filters.addWidget(self.order_audit_button)
-        buttons = QHBoxLayout()
         buttons.addWidget(self.read_button)
         buttons.addWidget(self.plan_button)
         buttons.addWidget(self.choose_button)
@@ -482,7 +556,8 @@ class GenresPage(QWidget):
         buttons.addWidget(self.repair_button)
         buttons.addWidget(self.undo_button)
         buttons.addWidget(self.controls_bar)
-        buttons.addStretch(1)
+        if isinstance(buttons, QHBoxLayout):
+            buttons.addStretch(1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
@@ -525,14 +600,13 @@ class GenresPage(QWidget):
     def _busy_reason(self) -> str:
         if not self.running:
             return ""
-        name = {
-            "plan": "the genre audit",
-            "read": "the genre read",
-            "preview": "the genre repair preview",
-            "execute": "the genre repair",
-            "undo": "the genre repair Undo",
-        }.get(self._runner.phase, "the current genre job")
-        return waits_for(name)
+        return {
+            "plan": words.GENRE_WAIT_PLAN,
+            "read": words.GENRE_WAIT_READ,
+            "preview": words.GENRE_WAIT_PREVIEW,
+            "execute": words.GENRE_WAIT_EXECUTE,
+            "undo": words.GENRE_WAIT_UNDO,
+        }.get(self._runner.phase, words.GENRE_WAIT_OTHER)()
 
     def _update_buttons(self) -> None:
         running = self.running
@@ -540,7 +614,9 @@ class GenresPage(QWidget):
         fillable = int((self._plan or {}).get("counts", {}).get("fillable") or 0)
         set_action_blocker(self.plan_button, wait, enabled=not self._closed)
         self.plan_button.setText(
-            "Audit again" if self._plan is not None and not self._hierarchy_plan else "Audit"
+            words.TOOL_RUN_AGAIN()
+            if self._plan is not None and not self._hierarchy_plan
+            else words.TOOL_RUN_AUDIT()
         )
         set_action_blocker(self.order_audit_button, wait, enabled=not self._closed)
         set_action_blocker(self.read_button, wait, enabled=not self._closed)
@@ -589,15 +665,23 @@ class GenresPage(QWidget):
 
     def _set_audit_filters(self, *, hierarchy: bool) -> None:
         for combo, all_label, options in (
-            (self.reason_filter, "Every reason", HIERARCHY_REASON if hierarchy else REASON_LABELS),
-            (self.source_filter, "Every source", HIERARCHY_SOURCE if hierarchy else SOURCE_LABELS),
+            (
+                self.reason_filter,
+                words.GENRE_EVERY_REASON(),
+                HIERARCHY_REASON if hierarchy else REASON_LABELS,
+            ),
+            (
+                self.source_filter,
+                words.GENRE_EVERY_SOURCE(),
+                HIERARCHY_SOURCE if hierarchy else SOURCE_LABELS,
+            ),
         ):
             was_blocked = combo.blockSignals(True)
             try:
                 combo.clear()
                 combo.addItem(all_label, "")
-                for key, label in options.items():
-                    combo.addItem(label, key)
+                for key in options:
+                    combo.addItem(_label(key, options), key)
             finally:
                 combo.blockSignals(was_blocked)
 
@@ -642,11 +726,7 @@ class GenresPage(QWidget):
             self._started_at = time.monotonic()
             self.progress_bar.setRange(0, 0)
             self.progress_bar.setVisible(not plan_id)
-            status = (
-                "Comparing the order of stored genres…"
-                if compare_hierarchy
-                else ("Reading the tracks' genres and their sources…")
-            )
+            status = words.GENRE_COMPARING() if compare_hierarchy else (words.GENRE_READING())
             self.status_label.setText(status if not plan_id else "")
         self._update_buttons()
         return started
@@ -669,7 +749,7 @@ class GenresPage(QWidget):
             self._started_at = time.monotonic()
             self.progress_bar.setRange(0, 0)
             self.progress_bar.setVisible(True)
-            self.status_label.setText("Reading the genres of the tracks scanned earlier…")
+            self.status_label.setText(words.GENRE_READING_OLD())
         self._update_buttons()
         return started
 
@@ -692,11 +772,9 @@ class GenresPage(QWidget):
             total = int(stats.get("total") or 0)
             read_required = int(stats.get("read_required") or 0)
             suggested = int(counts.get("fillable") or 0)
-            summary = (
-                f"Checked {examined:,} of {total:,} tracks. {suggested:,} have a suggested order."
-            )
+            summary = words.GENRE_CHECKED(done=examined, total=total, count=suggested)
             if read_required:
-                summary += f" {read_required:,} need Read every genre."
+                summary += " " + words.GENRE_REQUIRED(n=read_required)
             self.counts_label.setText(summary)
             self.recovery_label.clear()
         else:
@@ -709,26 +787,28 @@ class GenresPage(QWidget):
             picked = self._choices.get(str(row.get("record_id")))
             proposed = GENRE_JOINER.join(str(v) for v in picked or row.get("values") or ()) or "—"
             if picked is not None:
-                proposed += " (your choice)"
+                proposed = words.GENRE_CHOICE(genres=proposed)
             elif row.get("choices"):
-                proposed += f" (+{len(row['choices'])} possible)"
+                proposed = words.GENRE_POSSIBLE(genres=proposed, n=len(row["choices"]))
             if held == "refused":
-                proposed = "Left alone (the rules would change its letters)"
+                proposed = words.GENRE_KEPT()
             elif held == "replaced":
                 # 0.8.37 part QX: lost genres of a file whose first genre changed since.
-                proposed = f"Listed only (would be {proposed}; its first genre changed since)"
+                proposed = words.GENRE_LISTED(genres=proposed)
             current = GENRE_JOINER.join(
                 str(value) for value in row.get("current_genres") or ()
-            ) or str(row.get("current") or "No genre")
+            ) or str(row.get("current") or words.GENRE_REASON_MISSING())
             source = str(row.get("source"))
             details = evidence_text(row)
             if hierarchy and (hold := HIERARCHY_HOLDS.get(str(held))):
-                details = " ".join(part for part in (hold, details) if part)
+                details = " ".join(part for part in (hold(), details) if part)
             cells = (
                 PureWindowsPath(str(row.get("path") or "")).name,
                 current,
-                proposed if hierarchy or row.get("proposed") or held == "refused" else "No source",
-                (HIERARCHY_SOURCE if hierarchy else SOURCE_LABELS).get(source, source),
+                proposed
+                if hierarchy or row.get("proposed") or held == "refused"
+                else words.GENRE_SOURCE_NONE(),
+                _label(source, HIERARCHY_SOURCE if hierarchy else SOURCE_LABELS),
                 details,
             )
             for column, text in enumerate(cells):
@@ -741,7 +821,7 @@ class GenresPage(QWidget):
                 self.table.setItem(index, column, item)
         total = int(plan.get("rows_total") or 0)
         if total > len(rows):
-            self.status_label.setText(f"Showing the first {len(rows):,} of {total:,} tracks.")
+            self.status_label.setText(words.GENRE_SHOWING(done=len(rows), total=total))
         self._update_buttons()
 
     # -- the pre-review's pick (0.8.36 part LM) -------------------------------------------------
@@ -782,7 +862,7 @@ class GenresPage(QWidget):
             return False
         found = self.genre_options(index)
         if found is None:
-            self.status_label.setText("Select a track with genres you can choose.")
+            self.status_label.setText(words.GENRE_SELECT())
             return False
         record, options = found
         single = (
@@ -791,21 +871,17 @@ class GenresPage(QWidget):
         )
         dialog = QDialog(self)
         dialog.setObjectName("genresChooseDialog")
-        dialog.setWindowTitle("Choose genres")
+        dialog.setWindowTitle(words.GENRE_PICK())
         listing = QListWidget(dialog)
         listing.setObjectName("genresChooseList")
-        listing.setAccessibleName("The genres this track gets")
+        listing.setAccessibleName(words.GENRE_OPTIONS())
         for name, ticked in options:
             item = QListWidgetItem(name)
             item.setData(Qt.ItemDataRole.UserRole, name)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Checked if ticked else Qt.CheckState.Unchecked)
             listing.addItem(item)
-        hint = QLabel(
-            "Tick the one genre this track gets (Genres per track is One genre)."
-            if single
-            else "Tick the genres this track gets, in this order; the first is its main genre."
-        )
+        hint = QLabel(words.GENRE_SINGLE() if single else words.GENRE_MULTIPLE())
         hint.setWordWrap(True)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -872,7 +948,7 @@ class GenresPage(QWidget):
                 self._started_at = time.monotonic()
                 self.progress_bar.setRange(0, 0)
                 self.progress_bar.show()
-            self.status_label.setText("Checking the tracks again before the repair…")
+            self.status_label.setText(words.GENRE_CHECKING())
         self._update_buttons()
         return started
 
@@ -904,39 +980,37 @@ class GenresPage(QWidget):
                 rows.append(
                     ChangeRow(
                         PureWindowsPath(path).name,
-                        f"Genre · {source_labels.get(str(source), str(source))}",
+                        words.GENRE_FIELD(source=_label(str(source), source_labels)),
                         GENRE_JOINER.join(sample.get("current_genres") or ())
                         or sample.get("current")
                         or None,
                         GENRE_JOINER.join(sample.get("values") or ())
                         or sample.get("proposed")
                         or None,
+                        kind="genres",
                         tooltip=f"{path}\n{evidence_text(sample)}"
                         if exact_paths
                         else evidence_text(sample),
                     )
                 )
-        sources = ", ".join(
-            f"{source_labels.get(key, key)} {value:,}"
-            for key, value in (preview.get("by_source") or {}).items()
-        )
+        sources = _counts(preview.get("by_source") or {}, source_labels)
         problems: list[str] = []
         recovery = preview.get("recovery") or {}
         if recovery.get("fits") is False:
             problems.append(recovery_text(recovery))
         held_orders = int(preview.get("hierarchy_held_count") or 0)
         if held_orders:
-            problems.append(f"{held_orders:,} tracks were held by the genre order checks.")
+            problems.append(words.GENRE_HELD(n=held_orders))
         changed = int(preview.get("changed_since_plan") or 0)
         if changed:
-            problems.append(f"{changed:,} tracks changed since the plan and are left out.")
+            problems.append(words.GENRE_CHANGED(n=changed))
         # 0.8.x (unreleased; over_long_paths): paths too long to keep, found before any write.
         fitted = list(preview.get("renamed_to_fit") or [])
         for item in fitted[:SAMPLE_ROWS]:
             rows.append(
                 ChangeRow(
                     str(item.get("from") or ""),
-                    "Renamed to fit",
+                    words.GENRE_SHORTENED(),
                     str(item.get("from") or "") or None,
                     str(item.get("to") or "") or None,
                     tooltip=f"{item.get('path')} → {item.get('target_path')}",
@@ -944,49 +1018,40 @@ class GenresPage(QWidget):
             )
         for item in list(preview.get("path_skipped") or [])[:SAMPLE_ROWS]:
             name = PureWindowsPath(str(item.get("path") or "")).name
-            problems.append(f"{name} left out: {item.get('message') or item.get('reason')}")
+            problems.append(
+                words.GENRE_SKIPPED(
+                    file=name, reason=str(item.get("message") or item.get("reason"))
+                )
+            )
         skipped = int(preview.get("path_skipped_count") or 0)
         if skipped > SAMPLE_ROWS:
-            problems.append(f"And {skipped - SAMPLE_ROWS:,} more left out for their path.")
+            problems.append(words.GENRE_SKIPPED_MORE(n=skipped - SAMPLE_ROWS))
         fitted_count = int(preview.get("renamed_to_fit_count") or 0)
         renamed = (
-            (
-                " 1 track is renamed to fit: its path is too long to keep. "
-                if fitted_count == 1
-                else f" {fitted_count:,} tracks are renamed to fit: their paths are too long "
-                "to keep. "
-            )
-            + str(preview.get("rename_note") or "")
+            f" {words.GENRE_RENAME(n=fitted_count)} " + str(preview.get("rename_note") or "")
             if fitted_count
             else ""
         )
-        kept = (
-            "Only the genre changes; every other tag, the file name and the audio stay."
-            if not fitted_count
-            else "Only the genre changes, and the name of a track whose path is too long; every "
-            "other tag and the audio stay."
-        )
+        kept = words.GENRE_KEEP() if not fitted_count else words.GENRE_KEEP_RENAME()
         return WriteConfirmationSpec(
-            title=f"Repair the genres of {count:,} tracks",
+            title=words.GENRE_TITLE(n=count),
             summary=(
-                f"{kept} Where the genres come from: {sources}. {recovery_text(recovery)}{renamed}"
+                f"{kept} {words.GENRE_SOURCES(sources=sources)} {recovery_text(recovery)}{renamed}"
             ),
             rows=tuple(rows),
             steps=(
-                "Write in batches; each file is read again and left alone if it changed.",
-                "Keep each file's verified backup, write the genre, verify it, record the journal.",
-                "Synchronize each batch with Plex; each batch is one Activity row with Undo."
-                if synchronize_plex
-                else "Record each batch in Activity with its Undo.",
+                words.GENRE_BATCH(),
+                words.GENRE_VERIFY(),
+                words.GENRE_SYNC(provider="Plex") if synchronize_plex else words.GENRE_RECORD(),
             ),
-            confirm_label=f"Repair {count:,} genres",
+            confirm_label=words.GENRE_CONFIRM(n=count),
             problems=tuple(problems),
             unchanged=(
-                ("other tags", "file names", "audio")
+                (words.GENRE_TAGS(), words.AUDIO_TRIM_NAMES(), words.TOOL_ADAPTER_AUDIO())
                 if not fitted_count
-                else ("other tags", "the other tracks' file names", "audio")
+                else (words.GENRE_TAGS(), words.GENRE_OTHER_NAMES(), words.TOOL_ADAPTER_AUDIO())
             ),
-            reversibility="Each batch can be undone from Activity (its verified backups).",
+            reversibility=words.GENRE_REVERSIBLE(),
         )
 
     def confirm_preview(
@@ -1001,7 +1066,7 @@ class GenresPage(QWidget):
             return False
         confirmation = preview.get("confirmation_id")
         if not confirmation:
-            self.status_label.setText("Nothing to repair among the tracks shown.")
+            self.status_label.setText(words.GENRE_NONE())
             return False
         if reason := write_blocker():
             self.status_label.setText(reason)
@@ -1013,10 +1078,10 @@ class GenresPage(QWidget):
                 preview, exact_paths=exact_paths, synchronize_plex=synchronize_plex
             ),
         ):
-            self.status_label.setText("Nothing was written.")
+            self.status_label.setText(words.GENRE_NO_WRITE())
             return False
         if page_preview and self._preview is not preview:
-            self.status_label.setText("The selections changed. Preview the changes again.")
+            self.status_label.setText(words.GENRE_STALE())
             return False
         if reason := write_blocker():
             self.status_label.setText(reason)
@@ -1077,14 +1142,14 @@ class GenresPage(QWidget):
         if report_blocker(self._busy_reason(), self.status_label.setText):
             return
         if not self._undo_ids:
-            self.status_label.setText("There is no genre repair batch to undo.")
+            self.status_label.setText(words.GENRE_NO_UNDO())
             return
         spec = WriteConfirmationSpec(
-            title="Undo the last genre repair batch",
-            summary="Restore this batch from its verified backups.",
+            title=words.GENRE_UNDO_TITLE(),
+            summary=words.GENRE_UNDO_SUMMARY(),
             rows=(),
-            steps=("Verify the recovery copies and restore the batch.",),
-            confirm_label="Undo batch",
+            steps=(words.GENRE_UNDO_VERIFY(),),
+            confirm_label=words.GENRE_UNDO_BATCH(),
         )
         operation_id = self._undo_ids[-1]
         if confirm_write(self, spec) and not self.running and self._undo_ids[-1:] == [operation_id]:
@@ -1104,15 +1169,11 @@ class GenresPage(QWidget):
 
     def _job_state_changed(self, state: str) -> None:
         if state == "stopping":
-            self.status_label.setText(
-                "Pausing after the batch being written; what was written stays."
-            )
+            self.status_label.setText(words.GENRE_PAUSING())
         elif state == "cancelling":
-            self.status_label.setText(
-                "Cancelling after the batch being written; what was written stays, with its Undo."
-            )
+            self.status_label.setText(words.GENRE_CANCELLING())
         elif state == "running":
-            self.status_label.setText("Continuing…")
+            self.status_label.setText(words.GENRE_CONTINUING())
         self._update_buttons()
 
     def stop(self) -> None:
@@ -1184,7 +1245,9 @@ class GenresPage(QWidget):
         self.progress_bar.setVisible(False)
         document = result if isinstance(result, Mapping) else {}
         if phase == "plan":
-            self.status_label.setText("Planned." if document.get("status") == "planned" else "")
+            self.status_label.setText(
+                words.GENRE_PLANNED() if document.get("status") == "planned" else ""
+            )
             self.show_plan(document)
         elif phase == "preview":
             self._preview = document
@@ -1193,15 +1256,11 @@ class GenresPage(QWidget):
                 spec = self.confirmation_spec(document)
                 self.preview_label.setText("\n".join((spec.summary, *spec.problems)))
                 self.preview_label.show()
-                self.status_label.setText(
-                    f"{count:,} ready to repair. Review the changes and apply."
-                )
+                self.status_label.setText(words.GENRE_READY(n=count))
             else:
                 held = int(document.get("hierarchy_held_count") or 0)
                 self.status_label.setText(
-                    f"{held:,} checked tracks were held. Run the audit again after resolving them."
-                    if held
-                    else "Nothing to repair among the tracks shown."
+                    words.GENRE_BLOCKED(n=held) if held else words.GENRE_NONE()
                 )
         elif phase == "execute":
             self.status_label.setText(result_text(document, cancelled=self._continuation is None))
@@ -1215,7 +1274,7 @@ class GenresPage(QWidget):
         elif phase == "undo":
             self._undo_ids.pop()
             count = int(document.get("restored_count") or 0)
-            self.status_label.setText(f"Restored {count:,} tracks from the last batch.")
+            self.status_label.setText(words.GENRE_RESTORED(n=count))
             self.wrote.emit()
         self._update_buttons()
 
@@ -1229,8 +1288,18 @@ class GenresPage(QWidget):
         if self._closed:
             return
         self.progress_bar.setVisible(False)
-        verb = {"plan": "plan", "preview": "preview", "execute": "repair"}.get(phase, phase)
-        self.status_label.setText(f"The {verb} stopped: {message}")
+        failure = {
+            "plan": words.GENRE_FAIL_PLAN,
+            "preview": words.GENRE_FAIL_PREVIEW,
+            "execute": words.GENRE_FAIL_EXECUTE,
+            "read": words.GENRE_FAIL_READ,
+            "undo": words.GENRE_FAIL_UNDO,
+        }.get(phase)
+        self.status_label.setText(
+            failure(message=message)
+            if failure
+            else words.GENRE_FAIL_OTHER(phase=phase, message=message)
+        )
         self._update_buttons()
 
     def shutdown(self) -> None:
@@ -1250,14 +1319,12 @@ def read_text(result: Mapping[str, Any]) -> str:
     several = int(result.get("several_genres") or 0)
     remaining = int(result.get("remaining") or 0)
     if not int(result.get("selected") or 0):
-        return "Every track's genres are read already."
-    text = f"Read the genres of {stored:,} tracks; {several:,} have several genres."
+        return words.GENRE_ALL_READ()
+    parts = [words.GENRE_READ_RESULT(count=stored, several=several)]
     if remaining:
-        text += (
-            f" {remaining:,} are left (paused, changed or unreadable); Read every genre "
-            "reads them later."
-        )
-    return text + " Plan genres again to use them."
+        parts.append(words.GENRE_READ_LEFT(n=remaining))
+    parts.append(words.GENRE_READ_NEXT())
+    return " ".join(parts)
 
 
 def result_text(result: Mapping[str, Any], *, cancelled: bool = False) -> str:
@@ -1266,31 +1333,29 @@ def result_text(result: Mapping[str, Any], *, cancelled: bool = False) -> str:
 
     written = int(result.get("written") or 0)
     remaining = int(result.get("remaining") or 0)
-    text = f"Repaired the genres of {written:,} tracks."
+    parts = [words.GENRE_WRITTEN(n=written)]
     outcomes = result.get("outcomes") or {}
     changed = int(outcomes.get("changed_since_preview") or 0)
     if changed:
-        text += f" {changed:,} changed since the preview and were left alone."
+        parts.append(words.GENRE_CHANGED_PREVIEW(n=changed))
     failed = int(outcomes.get("failed") or 0)
     if failed:
-        text += f" {failed:,} could not be written."
+        parts.append(words.GENRE_FAILED(n=failed))
     # 0.8.x (unreleased; over_long_paths): renamed to fit, and left out with a reason.
     fitted = int(result.get("renamed_to_fit_count") or 0)
     if fitted:
-        text += f" {fitted:,} renamed to fit (their path was too long)."
+        parts.append(words.GENRE_FITTED(n=fitted))
     refused = int(result.get("refused_count") or 0) - changed
     if refused > 0:
-        text += f" {refused:,} left out (listed in Activity with their reasons)."
+        parts.append(words.GENRE_EXCLUDED(n=refused))
     if result.get("status") == "stopped" and cancelled and result.get("resume"):
-        text += (
-            f" Cancelled with {remaining:,} left; the files already written stay written, "
-            "with their Undo."
-        )
+        parts.append(words.GENRE_CANCELLED(n=remaining))
     elif result.get("status") == "stopped":
-        text += f" Paused with {remaining:,} left. Choose Continue to repair those tracks."
+        parts.append(words.GENRE_PAUSED(n=remaining))
         if result.get("stop_reason") == "recovery_capacity":
-            text += " The recovery folder cannot hold the next batch's backups."
-    return text + " Each batch can be undone from Activity."
+            parts.append(words.GENRE_CAPACITY())
+    parts.append(words.GENRE_UNDO_INFO())
+    return " ".join(parts)
 
 
 __all__ = [

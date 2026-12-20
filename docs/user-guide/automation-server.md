@@ -353,6 +353,12 @@ When a server (or another desktop window) writes, the window opens read-only:
   for confirmation. You can keep reviewing and apply later from a window that holds writing.
 - If a connection drops or the server reports an internal error while starting a Review job,
   the window checks the original request ID. It never resends the confirmed change.
+- Single, bulk and album Apply previews work even when the desktop or another server holds
+  the writing role. A preview can save a match in the Library if it already has that role.
+  Otherwise Apply checks the recording again. The command line, HTTP API and MCP use the
+  same check. A single refusal returns
+  `source_changed` in `write_refusal` (HTTP 409). A bulk preview lists it in `refused` if at
+  least two files remain. A refused track stops an album preview.
 - **Apply** and **Bulk Apply** keep the backup choice shown in the confirmation, even if
   another window changes Settings while you decide. With a full backup, Activity can put the
   original back. With database history only, you keep a record of the change and lose file Undo.
@@ -613,6 +619,11 @@ genre (`no_genre`; junk genres count as none). All three are read-only and on ev
   waits up to the **Bridge retry window** (`automation_client_retry_seconds`, 45 s) while the server
   restarts. The separate script reads the server connection file without opening a library.
   If it cannot tell which library to use, open the desktop to choose one, then start the server.
+- **Play from the Claude app** saves `BeatNeat.mcpb`. Double-click it and choose **Install** in the
+  Claude app, which then shows BeatNeat with its name, version and icon. Claude and your own pages
+  there can play songs through the running server; they can't change your songs or your library.
+  Save and install it again after a BeatNeat update to show the new version.
+  [More about the extension](../automation/servers-clients-and-runs.md#the-extension-for-the-claude-app).
 - The same group holds the take-over times (see
   [Taking over writing from the server](#taking-over-writing-from-the-server)).
 

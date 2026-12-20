@@ -347,6 +347,7 @@ def test_an_apply_that_repaired_a_final_frame_reads_the_waiting_cleanups(
         mutation_job=SimpleNamespace(thread=None, worker=None),
         _progress_finish=lambda: None,
         _queued_review_applies=[],
+        _kept_backups=[],
         _last_apply_repairs=(repaired,),
         _apply_frame_repairs_planned=False,
     )
@@ -368,6 +369,7 @@ def test_an_apply_that_put_its_trim_back_reads_the_waiting_cleanups(qtbot: Any) 
         mutation_job=SimpleNamespace(thread=None, worker=None),
         _progress_finish=lambda: None,
         _queued_review_applies=[],
+        _kept_backups=[],
         _last_apply_repairs=(),
         _apply_frame_repairs_planned=True,
     )

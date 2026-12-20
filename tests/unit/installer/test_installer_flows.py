@@ -1099,6 +1099,9 @@ def test_the_install_flow_reads_the_answers_interactively(
     assert manifest.options["speech_model"] == "small"
     assert set(_connected(env)) == {"claude_app"}
     assert machine.ai_app_choice == {"may_apply": False, "why": "chosen"}
+    guidance = " ".join(output.split())
+    assert "Full file backup (the default) keeps the originals for Undo." in guidance
+    assert "every change can be undone" not in guidance
     assert "Connected AI apps may look and prepare changes, not apply them" in output
     assert machine.settings["acoustid_enabled"] is True
     if built_in:

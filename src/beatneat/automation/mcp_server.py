@@ -1068,7 +1068,10 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def library_get_inventory(path: str) -> dict[str, Any]:
-        """Read one current inventory record by exact path."""
+        """Read one current inventory record by exact path.
+
+        If recording_check_pending is true, a person must listen before individual approval.
+        """
         return service.get_inventory(Path(path))
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
@@ -1090,6 +1093,7 @@ def create_mcp_server(
         Each item names the reviewer decision that governs its track (``reviewer_decision``);
         ``undecided_only`` leaves out tracks an active keep, hold, values or candidate decision
         governs; ``include_why`` adds each item's structured ``why`` (see review_get_why).
+        If recording_check_pending is true, a person must listen before individual approval.
         """
         return service.list_review(
             limit=limit,
@@ -1134,6 +1138,10 @@ def create_mcp_server(
         clear: list[str] | None = None,
     ) -> dict[str, Any]:
         """Record a durable reviewer decision for a track, by its current or a former path.
+
+        If a recording check is pending, a person must have listened to the current file
+        before choosing candidate or values. The approval accepts that file and returns
+        recording_accepted and a message.
 
         kind: keep (current tags right), hold (never written automatically), values
         (review_approve_values's fields in ``values``, optional MusicBrainz ``release_id``),
@@ -1506,6 +1514,9 @@ def create_mcp_server(
     ) -> dict[str, Any]:
         """Approve tag values, or renew current immutable approval, without writing media.
 
+        If a recording check is pending, a person must have listened to the current file
+        first. This approval accepts that file and returns recording_accepted and a message.
+
         date_choice selects a date offered in Review.
         precondition (from review_queue_page) refuses it when the proposal changed since it
         was shown (review_changed); nothing is recorded then. cover saves the cover chosen
@@ -1596,6 +1607,9 @@ def create_mcp_server(
         lock_disc: bool = False,
     ) -> dict[str, Any]:
         """Approve explicit values research never offered; evidence_note is required.
+
+        If a recording check is pending, a person must have listened to the current file
+        first. This approval accepts that file and returns recording_accepted and a message.
 
         clear names fields the approval clears: date, genre, track, disc.
 
@@ -1690,6 +1704,7 @@ def create_mcp_server(
 
         state: decide (default), approved, applied, kept or all; facets: the filters rail's keys;
         cursor: the previous page's. Each row carries the precondition a decision may send.
+        If recording_check_pending is true, a person must listen before individual approval.
         Read-only.
         """
         return service.review_queue_page(
@@ -4398,12 +4413,18 @@ def create_mcp_server(
             operation_id, with_repairs=with_repairs, navidrome_write_now=navidrome_write_now
         )
 
-    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=True, destructive_hint=False, idempotent_hint=True
+        )
+    )
     def review_apply_bulk_preview(
         selections: list[dict[str, str]], navidrome_write_now: StrictBool = False
     ) -> dict[str, Any]:
         """Plan a Bulk Apply of 2-256 approved selections (``path`` and
         ``candidate_id`` each), with the confirmation id, exact companion moves and path holds.
+        A changed file must match its approved recording. Preview needs no writing role.
+        BeatNeat may keep a matching measurement when it holds the writing role.
 
         To leave out navidrome_unread_moves, preview the smaller selection again.
         Only preview navidrome_write_now if the person accepts losing those songs' plays."""
@@ -4414,7 +4435,11 @@ def create_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
     def review_album_inspect(path: str) -> dict[str, Any]:
-        """Show the folder's album proposals and reasons to review tracks individually."""
+        """Show the folder's album proposals and reasons to review tracks individually.
+
+        If a proposal has recording_check_pending set, a person must listen before
+        individual approval.
+        """
         return service.invoke("review.album.inspect", {"path": path})
 
     @server.tool(
@@ -4426,11 +4451,17 @@ def create_mcp_server(
         """Record the agreeing decisions in one database transaction."""
         return service.invoke("review.album.approve", {"path": path, "review_id": review_id})
 
-    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=True, destructive_hint=False, idempotent_hint=True
+        )
+    )
     def review_album_apply_preview(
         path: str, review_id: str, navidrome_write_now: StrictBool = False
     ) -> dict[str, Any]:
         """Preview exact approved album changes and backup space.
+        A changed file must match its approved recording. Preview needs no writing role.
+        BeatNeat may keep a matching measurement when it holds the writing role.
 
         navidrome_write_now risks losing the plays of songs whose moves are still unread."""
         return service.invoke(
@@ -6846,15 +6877,30 @@ def create_mcp_server(
         return service.execute_full_auto_album_undo(group_id, confirmation_id)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
-    def library_rename_preview(paths: list[str], over_long_only: bool = False) -> dict[str, Any]:
+    def library_rename_preview(
+        paths: list[str],
+        over_long_only: bool = False,
+        move_folder_rest: bool | Literal["own"] | None = None,
+    ) -> dict[str, Any]:
         """Preview renames and exact companion moves, skipping conflicting destinations.
 
-        The preview normalizes legacy track positions.
+        The preview normalizes legacy track positions. An album gets a new folder, such as one
+        with its year, only when all its songs are in ``paths``; ``kept_album_folders`` names
+        the albums that keep theirs and why, ``album_years`` those that get the year most of
+        their songs carry, or none, and why. ``moving_along`` names the other files, such as
+        scans and logs, that go along with a whole album, and ``staying_files`` those that stay
+        and why.
 
         ``over_long_only``: rename only the files whose current path is too long to write.
+        ``move_folder_rest``: whether these other files go along; omit it to follow the setting,
+        and give execute the same value. True also takes them from a folder that doesn't look like
+        one album's own. Show the person that folder and its list first. "own": only from clear
+        ones, whatever the setting says.
         """
         return service.preview_filename_rename(
-            [Path(item) for item in paths], over_long_only=over_long_only
+            [Path(item) for item in paths],
+            over_long_only=over_long_only,
+            move_folder_rest=move_folder_rest,
         )
 
     @server.tool(
@@ -6868,9 +6914,11 @@ def create_mcp_server(
         over_long_only: bool = False,
         playlist_exception_confirmation_id: str | None = None,
         navidrome_unread: Literal["leave", "move"] = "leave",
+        move_folder_rest: bool | Literal["own"] | None = None,
     ) -> dict[str, Any]:
         """Execute a confirmed rename and its listed companion moves or image copies.
 
+        move_folder_rest: as previewed. moved_along says what became of an album's other files.
         navidrome_unread: move also moves songs whose new tags Navidrome hasn't read yet."""
         return service.execute_filename_rename(
             [Path(item) for item in paths],
@@ -6878,6 +6926,7 @@ def create_mcp_server(
             over_long_only=over_long_only,
             playlist_exception_confirmation_id=playlist_exception_confirmation_id,
             navidrome_unread=navidrome_unread,
+            move_folder_rest=move_folder_rest,
         )
 
     @server.tool(
@@ -7311,7 +7360,11 @@ def create_mcp_server(
             "review.lyrics.execute", {"path": path, "confirmation_id": confirmation_id}
         )
 
-    @server.tool(annotations=ToolAnnotations(read_only_hint=True, idempotent_hint=True))
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=True, destructive_hint=False, idempotent_hint=True
+        )
+    )
     def review_apply_preview(
         path: str,
         candidate_id: str,
@@ -7322,6 +7375,8 @@ def create_mcp_server(
         navidrome_write_now: StrictBool = False,
     ) -> dict[str, Any]:
         """Preview album date; flat naming keeps the current folder; track zero is unknown.
+        A changed file must match its approved recording. Preview needs no writing role.
+        BeatNeat may keep a matching measurement when it holds the writing role.
 
         A standardized name another file holds is skipped and named in filename_collision.
         companions lists exact moves and album image copies. path_change_hold explains a refusal.

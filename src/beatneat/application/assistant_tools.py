@@ -329,7 +329,8 @@ TOOL_SPECS: Final[tuple[ToolSpec, ...]] = (
     ToolSpec(
         "track_details",
         "Every stored detail of one track: tags, credits, audio facts, its state and why it is "
-        "unresolved or damaged.",
+        "unresolved or damaged. If recording_check_pending is true, the listener must hear the "
+        "current file before individual approval.",
         _schema({"track": _TRACK}, ["track"]),
     ),
     ToolSpec(
@@ -341,7 +342,8 @@ TOOL_SPECS: Final[tuple[ToolSpec, ...]] = (
     ToolSpec(
         "review_queue",
         "The proposals waiting in Review: each track's current and proposed title, artist, "
-        "album, date and genre, the provider, confidence and why.",
+        "album, date and genre, the provider, confidence and why. If recording_check_pending is "
+        "true, the listener must hear the current file before individual approval.",
         _schema(
             {
                 "limit": _LIMIT,
@@ -710,6 +712,7 @@ class AssistantToolbox:
                     "proposals": record.get("candidate_count"),
                     "confidence": record.get("confidence_score"),
                     "unresolved_reason": record.get("unresolved_reason"),
+                    "recording_check_pending": record.get("recording_check_pending"),
                     "damage_summary": record.get("damage_summary"),
                 }
             )
@@ -895,6 +898,7 @@ class AssistantToolbox:
                 "provider": item.get("provider"),
                 "confidence": item.get("confidence_score"),
                 "change": item.get("effective_change_state"),
+                "recording_check_pending": item.get("recording_check_pending"),
                 "reason": item.get("reason"),
             }
             if self.shows_names:

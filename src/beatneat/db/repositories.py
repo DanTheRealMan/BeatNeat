@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import Select
 
+from beatneat.audio.id3_reader import InspectionResult
 from beatneat.audio.media import is_hidden_or_staging_name, is_supported_media_path
 from beatneat.db.analytics_expressions import (
     LOSSLESS_FORMATS,
@@ -83,11 +84,16 @@ from beatneat.domain.library import (
 )
 from beatneat.domain.musicbrainz_recheck import RECHECK_PROVIDER
 from beatneat.domain.pipeline import (
+    RECORDING_CHECK_REASONS,
+    RECORDING_HOLDS,
+    RECORDING_RETAINED,
     FingerprintState,
     IdentificationState,
     MetadataState,
     ProviderLookupState,
     ReviewState,
+    recording_check_after_write,
+    recording_hold,
 )
 from beatneat.domain.scope import OperationScope, ScanRoot
 from beatneat.domain.source_damage import (
@@ -194,6 +200,7 @@ class InventoryRecord:
     recent_change: Literal["verified", "outside"] | None = None
     similar_tracks: int = field(default=0, metadata={"serialize": False})
     outside_change_observed_at_ns: int | None = field(default=None, metadata={"serialize": False})
+
     # 0.7.40: derived from the stored audit by domain/source_damage.py (never persisted):
     # ``integrity_class`` is not_checked, pass, attention, repairable, damaged or fail, and
     # (0.8.63) outdated for a saved verdict today's audit does not stand behind;
@@ -204,6 +211,11 @@ class InventoryRecord:
     damaged_source: bool = field(init=False, default=False)
     damage_summary: str | None = field(init=False, default=None)
     damage_findings: tuple[str, ...] = field(init=False, default=())
+
+    @property
+    def recording_check_pending(self) -> bool:
+        """The current file facts are newer than the proposal's audio evidence."""
+        return self.unresolved_reason in RECORDING_CHECK_REASONS
 
     def __post_init__(self) -> None:
         # 0.8.63: a saved verdict today's audit does not stand behind is outdated
@@ -592,6 +604,145 @@ class InventoryRepository:
             )
         model.outside_change_observed_at_ns = None
 
+    def review_source_facts(self, paths: Sequence[Path]) -> dict[str, tuple[int, int]]:
+        """The size and time to recheck before executing confirmed desktop manifests."""
+
+        keys = [normalize_path(path) for path in paths]
+        row = InventoryRecordModel
+        facts: dict[str, tuple[int, int]] = {}
+        for start in range(0, len(keys), 500):
+            results = self._session.execute(
+                select(row.normalized_path, row.size_bytes, row.modified_time_ns).where(
+                    row.normalized_path.in_(keys[start : start + 500]),
+                    or_(
+                        row.unresolved_reason.is_(None),
+                        row.unresolved_reason.not_in(RECORDING_CHECK_REASONS),
+                    ),
+                )
+            )
+            facts.update((key, (size, modified)) for key, size, modified in results)
+        return facts
+
+    def pending_recording(self, path: Path) -> InventoryRecord | None:
+        """Find an outstanding recording check for an individual approval."""
+        row = InventoryRecordModel
+        model = self._session.scalar(
+            select(row).where(
+                row.normalized_path == normalize_path(path),
+                row.unresolved_reason.in_(RECORDING_CHECK_REASONS),
+                row.review_state.in_((ReviewState.REQUIRED.value, ReviewState.APPROVED.value)),
+            )
+        )
+        return None if model is None else _inventory_record(model)
+
+    def report_recording_hold(self, expected: InventoryRecord, message: str) -> None:
+        """Remember one Full Auto warning only while the observed approval still stands."""
+        if not expected.recording_check_pending or message not in RECORDING_HOLDS:
+            raise ValueError("Expected a pending recording check and a Review explanation.")
+        self._lock_projection()
+        row = self._session.get(InventoryRecordModel, expected.id, populate_existing=True)
+        if row is not None and _inventory_record(row) == expected:
+            row.unresolved_reason = recording_hold(message, expected.unresolved_reason)
+            self._session.flush()
+
+    def accept_review_recording(
+        self,
+        expected: InventoryRecord,
+        *,
+        fingerprint: str | None,
+        seconds: float | None,
+        engine_version: int,
+    ) -> None:
+        """Replace the Library evidence in the transaction of a person's new approval.
+
+        The research that led to the proposal keeps its own fingerprint. The new
+        measurement must not turn that research into a match for another recording.
+        """
+        from beatneat.db.identification_repository import IdentificationWorkRepository
+
+        self._lock_projection()
+        row = self._session.get(InventoryRecordModel, expected.id, populate_existing=True)
+        if (
+            row is None
+            or not expected.recording_check_pending
+            or _inventory_record(row) != expected
+        ):
+            raise ValueError("The proposal changed during approval. Review the song again.")
+        facts = expected.path.stat()
+        if (facts.st_size, facts.st_mtime_ns) != (expected.size_bytes, expected.modified_time_ns):
+            raise ValueError("The file changed during approval. Review the song again.")
+        work = IdentificationWorkRepository(self._session)
+        now = datetime.now(UTC)
+        if fingerprint is None or seconds is None:
+            row.current_fingerprint_id = work.unavailable_fingerprint_row(
+                inventory_record_id=row.id,
+                size_bytes=row.size_bytes,
+                modified_time_ns=row.modified_time_ns,
+                duration_seconds=max(row.duration_seconds or 0, 0.001),
+                reason="The listener approved this file without a usable fingerprint.",
+                generated_at=now,
+            )
+            row.fingerprint_state = FingerprintState.FAILED.value
+        else:
+            row.current_fingerprint_id = work.fingerprint_row(
+                fingerprint_payload=fingerprint,
+                duration_seconds=seconds,
+                generated_at=now,
+            ).id
+            row.fingerprint_state = FingerprintState.READY.value
+        row.fingerprint = fingerprint
+        row.fingerprint_duration_seconds = seconds
+        row.fingerprinted_at = now
+        row.fingerprint_engine_version = engine_version
+        row.fingerprint_failure_kind = None
+        row.fingerprint_decoded_share = None
+        row.provider_lookup_state = "not_started"
+        row.unresolved_reason = None
+        self._session.flush()
+
+    def refresh_review_observation(
+        self,
+        expected: InventoryRecord,
+        *,
+        size_bytes: int,
+        modified_time_ns: int,
+        fields: Mapping[str, Any],
+        persist: bool = True,
+    ) -> InventoryRecord | None:
+        """Refresh an outside edit that passed Review's recording check.
+
+        Keep the fingerprint, research and approval. Re-read under SQLite's write lock
+        first so a concurrent scan or new fingerprint cannot be overwritten. The caller
+        verifies the approval in this transaction before committing. A reader
+        checks the same snapshot but plans from a detached row, never flushed.
+        """
+
+        if persist:
+            self._lock_projection()
+        model = self._model_for(expected.path)
+        if model is None or _inventory_record(model) != expected:
+            return None
+        if not persist:
+            self._session.expunge(model)
+        model.size_bytes = size_bytes
+        model.modified_time_ns = modified_time_ns
+        model.outside_change_observed_at_ns = time_ns()
+        if model.unresolved_reason in RECORDING_CHECK_REASONS:
+            model.unresolved_reason = None
+        model.playlist_audio_ready = False
+        if persist:
+            self.mark_inspected(path=expected.path, **fields)
+            self._session.flush()
+        else:
+            _apply_inspection(model, **fields)
+        return _inventory_record(model)
+
+    def _lock_projection(self) -> None:
+        """Keep a concurrent scan from changing the row after its snapshot is checked."""
+        connection = self._session.connection()
+        if not getattr(connection.connection.dbapi_connection, "in_transaction", False):
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
     def project_artwork_source_identity(
         self,
         *,
@@ -599,18 +750,28 @@ class InventoryRepository:
         size_bytes: int,
         modified_time_ns: int,
         status: str,
-    ) -> InventoryRecord:
+        previous: tuple[int, int] | None = None,
+        inspection: InspectionResult | None = None,
+    ) -> InventoryRecord | None:
         """Refresh an artwork-only file identity without discarding valid audio evidence.
 
         An APIC-only transaction changes the container size and modification time, but it does
         not change the audio fingerprint or the reviewed text-tag proposal.  The general scan
         upsert correctly invalidates those derived values for an unknown source mutation; this
-        narrower projection is reserved for the verified artwork transaction path.
+        narrower projection is reserved for a verified transaction. Only writers that
+        re-read the file's tags and technical facts may refresh a changed input.
         """
 
+        self._lock_projection()
         model = self._model_for(path)
         if model is None:
             raise ValueError(f"Cannot project artwork for an unknown path: {path}")
+        changed = previous is not None and (model.size_bytes, model.modified_time_ns) != previous
+        if changed:
+            if inspection is None:
+                return None
+            model.playlist_audio_ready = False
+        _preserve_recording_check(model, changed=changed, inspection=inspection)
         _remember_path_left(self._session, model, normalize_path(path), reason="artwork")
         model.path = str(path)
         model.normalized_path = normalize_path(path)
@@ -982,11 +1143,14 @@ class InventoryRepository:
                 found[int(model.id)] = _inventory_record(model)
         return found
 
-    def identification_of(self, path: Path) -> tuple[str, datetime | None] | None:
-        """The record's identification state and time at ``path``, or None (0.8.13, part X)."""
+    def identification_of(
+        self, path: Path, *, previous: tuple[int, int]
+    ) -> tuple[str, datetime | None] | None:
+        """Only carry the identification of the journal's exact input snapshot."""
 
+        self._lock_projection()
         model = self._model_for(path)
-        if model is None:
+        if model is None or (model.size_bytes, model.modified_time_ns) != previous:
             return None
         return str(model.identification_state), model.identified_at
 
@@ -1031,6 +1195,8 @@ class InventoryRepository:
         original_status: str,
         size_bytes: int,
         modified_time_ns: int,
+        previous: tuple[int, int],
+        inspect_changed: Callable[[Path], InspectionResult],
     ) -> None:
         """Reunite an exact recovered file with its row after an intervening scan."""
         old = self._model_for(source_path)
@@ -1053,6 +1219,8 @@ class InventoryRepository:
             target_path=target_path,
             size_bytes=size_bytes,
             modified_time_ns=modified_time_ns,
+            previous=previous,
+            inspect_changed=inspect_changed,
         )
 
     def relocate_filename_only(
@@ -1062,6 +1230,8 @@ class InventoryRepository:
         target_path: Path,
         size_bytes: int,
         modified_time_ns: int,
+        previous: tuple[int, int] | None = None,
+        inspect_changed: Callable[[Path], InspectionResult] | None = None,
     ) -> InventoryRecord:
         """Relocate unchanged bytes while preserving reusable analysis evidence.
 
@@ -1069,6 +1239,7 @@ class InventoryRepository:
         (``_retire_unavailable_occupant``); a target held by an available record is refused.
         """
 
+        self._lock_projection()
         source_normalized = normalize_path(source_path)
         target_normalized = normalize_path(target_path)
         model = self._model_for(source_path)
@@ -1086,6 +1257,16 @@ class InventoryRepository:
         model.path = str(target_path)
         model.normalized_path = target_normalized
         model.filename = target_path.name
+        # Check the old length and approval before replacing the inspection and
+        # reopening Review. An ordinary move preserves any existing warning as is.
+        if (model.size_bytes, model.modified_time_ns) != (
+            previous or (size_bytes, modified_time_ns)
+        ):
+            inspection = inspect_changed(target_path) if inspect_changed else None
+            _preserve_recording_check(model, changed=True, inspection=inspection)
+            model.playlist_audio_ready = False
+            if inspection is not None:
+                _apply_inspection(model, **inspection.to_record())
         model.size_bytes = size_bytes
         model.modified_time_ns = modified_time_ns
         model.outside_change_observed_at_ns = None
@@ -3129,6 +3310,31 @@ def _apply_inspection(
         MetadataState.READ.value
         if status in {"ok", "no_id3", "no_tags"}
         else MetadataState.FAILED.value
+    )
+
+
+def _preserve_recording_check(
+    model: InventoryRecordModel, *, changed: bool, inspection: InspectionResult | None
+) -> None:
+    """Keep the original recording evidence when a verified write updates the file facts."""
+    if model.review_state not in (ReviewState.APPROVED.value, ReviewState.REQUIRED.value):
+        return
+    reason = model.unresolved_reason
+    if not changed and reason not in RECORDING_CHECK_REASONS:
+        return
+    # The original frame count can be more accurate than fpcalc's old
+    # estimate. Once lost, a later write must never make it trusted again.
+    retained = (
+        inspection is not None
+        and (reason not in RECORDING_CHECK_REASONS or reason in RECORDING_RETAINED)
+        and model.duration_seconds is not None
+        and model.duration_seconds == inspection.technical.duration_seconds
+    )
+    model.unresolved_reason = recording_check_after_write(
+        reason,
+        approved=model.review_state == ReviewState.APPROVED.value,
+        changed=changed,
+        retained=retained,
     )
 
 

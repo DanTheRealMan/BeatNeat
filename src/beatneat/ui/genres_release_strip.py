@@ -44,6 +44,8 @@ from beatneat.domain.genre_marks import (
     released_words,
     released_years,
 )
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as msg
 from beatneat.ui.genres_time_charts import (
     SELECT_MODIFIER,
     ZOOM_DRAG_PIXELS,
@@ -122,10 +124,10 @@ class ReleaseTotals:
 
         share = share_text(self.played / self.tracks if self.tracks else 0.0)
         return (
-            f"Tracks owned: {self.tracks:,}",
-            f"Played at least once: {self.played:,} ({share})",
-            f"Plays: {amount_text(self.plays)}",
-            *((f"Most played: {', '.join(self.artists)}",) if self.artists else ()),
+            msg.GCARDS_OWNED_COUNT(n=self.tracks),
+            msg.GCARDS_HEARD(n=self.played, share=share),
+            msg.GCARDS_PLAYS(amount=amount_text(self.plays)),
+            *((msg.GCARDS_MOST_PLAYED(names=", ".join(self.artists)),) if self.artists else ()),
         )
 
 
@@ -169,7 +171,8 @@ def amount_text(amount: float) -> str:
     """Plays in words. A song of several genres shares its plays among them, so a small amount
     keeps a decimal."""
 
-    return f"{amount:,.0f}" if amount >= 10 else f"{amount:.1f}".removesuffix(".0")
+    decimals = 0 if amount >= 10 or round(float(amount), 1).is_integer() else 1
+    return display_number(amount, decimals=decimals)
 
 
 def axis_start(tracks: Mapping[int, float]) -> int | None:
@@ -325,6 +328,20 @@ def _drill(mark: GenreMark, label: str, played: Sequence[int] | None) -> Drill:
     return drill
 
 
+def _selection_label(name: str, first: int | None, last: int | None, heard: bool) -> str:
+    """The selection panel and spoken description. Library drills retain released_words."""
+
+    if first is None or last is None:
+        label = msg.GSTRIP_NO_RELEASE(name=name)
+    elif first == last:
+        label = msg.GSTRIP_RELEASED(name=name, year=str(first))
+    elif first == FIRST_YEAR:
+        label = msg.GSTRIP_RELEASED_BEFORE(name=name, year=str(last + 1))
+    else:
+        label = msg.GSTRIP_RELEASED_SPAN(name=name, first=str(first), last=str(last))
+    return msg.GSTRIP_HEARD(selection=label) if heard else label
+
+
 def release_pick(
     row: OwnedPlayedRowView, released: str, totals: ReleaseTotals, *, played: bool
 ) -> Pick | None:
@@ -335,6 +352,7 @@ def release_pick(
         return None
     heard = played and bool(totals.played)
     years = released_years(released)
+    first, last = years or (None, None)
     whole = row.played_mark if heard else row.mark
     label = f"{row.label}, {released_words(released)}"
     if heard:
@@ -362,9 +380,10 @@ def release_pick(
         None if mark is None else _drill(mark, label, ids if heard else None),
         marks=() if mark is None else (mark,),
         track_ids=ids if heard else (),
-        detail=f"{totals.played:,} played at least once · {amount_text(totals.plays)} plays",
+        detail=msg.GSTRIP_DETAIL(count=totals.played, amount=amount_text(totals.plays)),
         played_ids=ids,
         facts=totals.lines(),
+        display_label=_selection_label(row.label, first, last, heard) if viewing_draft() else "",
     )
 
 
@@ -405,17 +424,19 @@ class _Column:
 class ReleaseStripChart(GenreChart):
     """Each family's tracks or plays by original release year (see the module)."""
 
-    title = "When the music you play was released"
+    title = msg.GCARDS_PLAY_TITLE.text
     field_focused = Signal(QPointF)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self.title = msg.GCARDS_PLAY_TITLE()
         self._figure: OwnedPlayedFigure | None = None
         self._mode: StripMode = "played"
         self._columns: list[_Column] = []
         self._places: dict[tuple[int, int], int] = {}
         self._left = 0.0
         self._head = 0.0
+        self._peak_lines: list[str] = []
         # A press on a year (row, column, where), the fields a drag spans (row, its two ends)
         # and the column the keyboard's range began at.
         self._pressed: tuple[int, int, QPointF] | None = None
@@ -432,6 +453,7 @@ class ReleaseStripChart(GenreChart):
     def set_mode(self, mode: StripMode) -> None:
         if mode != self._mode:
             self._mode = mode
+            self.title = msg.GCARDS_OWN_TITLE() if mode == "owned" else msg.GCARDS_PLAY_TITLE()
             self._figure_changed()
 
     def mode(self) -> StripMode:
@@ -448,7 +470,7 @@ class ReleaseStripChart(GenreChart):
         return self.layout_shown() is not None
 
     def empty_text(self) -> str:
-        return "No songs to place by release year."
+        return msg.GCARDS_EMPTY_STRIP()
 
     # -- geometry ---------------------------------------------------------------------------------
     def _row(self) -> float:
@@ -457,7 +479,22 @@ class ReleaseStripChart(GenreChart):
         return max(24.0, self._line() * 1.5, min(spare, 40.0 * self._scale()))
 
     def _head_height(self) -> float:
-        return self._line() * 1.1 + 10
+        return self._line() * (max(1, len(self._peak_lines)) + 0.1) + 10
+
+    def _wrap_peak(self, metrics: QFontMetricsF) -> list[str]:
+        """Keep the years visible. Reserve another line before shortening a long word."""
+
+        text = self.peak_text()
+        width = self.width() - 2
+        if not viewing_draft() or metrics.horizontalAdvance(text) <= width:
+            return [text]
+        lines: list[str] = []
+        for word in text.split(" "):
+            if lines and metrics.horizontalAdvance(f"{lines[-1]} {word}") <= width:
+                lines[-1] += " " + word
+            else:
+                lines.append(metrics.elidedText(word, Qt.TextElideMode.ElideRight, width))
+        return lines
 
     def _axis_height(self) -> float:
         return QFontMetricsF(self._small_font()).height() * 2 + 8
@@ -470,20 +507,33 @@ class ReleaseStripChart(GenreChart):
         self._targets = []
         self._columns = []
         self._places = {}
+        self._peak_lines = []
         layout = self.layout_shown()
         if layout is None or self.width() <= 0:
             return
         metrics = QFontMetricsF(self._small_font())
+        self._peak_lines = self._wrap_peak(metrics)
         widest = max((metrics.horizontalAdvance(row.label) for row in layout.rows), default=0.0)
         self._left = round(min(widest + 30, max(96.0, self.width() * 0.3)))
         self._head = round(self._head_height())
         left = self._left
         right = float(self.width() - 2)
-        wide = round(max(24.0, metrics.horizontalAdvance("Before") + 4))
+        before = msg.GSTRIP_BEFORE(year=str(layout.first_year))
+        unknown = msg.GSTRIP_NO_YEAR()
+        # The two end captions share a width. Wrap each at the last space, but always
+        # leave room for the years between them, even with a large font.
+        widest_line = max(
+            metrics.horizontalAdvance(line)
+            for caption in (before, unknown)
+            for line in caption.rsplit(maxsplit=1)
+        )
+        wide = round(max(24.0, widest_line + 4))
+        ends = int(layout.before) + int(layout.unknown)
+        if viewing_draft() and ends:
+            wide = min(wide, max(24, int((right - left) / (ends + 1)) - 6))
         if layout.before:
-            name = f"Before {layout.first_year}"
             self._columns.append(
-                _Column(FIRST_YEAR, layout.first_year - 1, name, left, left + wide)
+                _Column(FIRST_YEAR, layout.first_year - 1, before, left, left + wide)
             )
             left += wide + 6
         if layout.unknown:
@@ -496,7 +546,7 @@ class ReleaseStripChart(GenreChart):
             for year, (low, high) in zip(years, pairwise(edges), strict=True)
         )
         if layout.unknown:
-            self._columns.append(_Column(None, None, "No year", right + 6, right + 6 + wide))
+            self._columns.append(_Column(None, None, unknown, right + 6, right + 6 + wide))
         height = self._row()
         for row, fields in enumerate(layout.fields):
             early = any(year is not None and year < layout.first_year for year in fields)
@@ -732,10 +782,10 @@ class ReleaseStripChart(GenreChart):
         low, high = (self._columns[index] for index in sorted((first, last)))
         if low == high:
             years = low.name
-        elif low.early:
-            years = f"Before {int(high.name) + 1}"
+        elif low.early and high.last is not None:
+            years = msg.GSTRIP_BEFORE(year=str(high.last + 1))
         else:
-            years = f"{low.name} to {high.name}"
+            years = msg.GTIME_SPAN(first=low.name, last=high.name)
         totals = layout.totals(row, low.first, high.last)
         return [f"{layout.rows[row].label} · {years}", *totals.lines()]
 
@@ -759,9 +809,22 @@ class ReleaseStripChart(GenreChart):
         if pick is None:
             return []
         return [
-            "Click to select, or drag across years to select them all",
-            f"{SELECT_MODIFIER}+click to add; double-click opens it",
+            msg.GSTRIP_SELECT(),
+            msg.GSTRIP_ADD(modifier=SELECT_MODIFIER),
         ]
+
+    def _caption_tooltip(self, position: QPointF) -> str:
+        if position.y() < self._head:
+            return self.peak_text()
+        row = int((position.y() - self._head) // self._row())
+        if row < len(self.rows()):
+            return self.rows()[row].label if position.x() < self._left else ""
+        for column in self._columns:
+            if column.left <= position.x() < column.right and (
+                column.early or column.first is None
+            ):
+                return column.name
+        return ""
 
     def drag_text(self) -> str:
         """What the years being dragged over hold, as the tooltip shows it."""
@@ -776,21 +839,32 @@ class ReleaseStripChart(GenreChart):
         peak = None if layout is None else layout.peaks[self._mode]
         if peak is None:
             return ""
-        years = f"{peak[0]} to {peak[1]}" if peak[0] != peak[1] else str(peak[0])
-        return f"Most {'played' if self._mode == 'played' else 'owned'}: {years}"
+        years = (
+            msg.GTIME_SPAN(first=str(peak[0]), last=str(peak[1]))
+            if peak[0] != peak[1]
+            else str(peak[0])
+        )
+        caption = msg.GSTRIP_PEAK_PLAYS if self._mode == "played" else msg.GSTRIP_PEAK_TRACKS
+        return caption(years=years)
 
     def describe(self) -> str:
         layout = self.layout_shown()
         if layout is None:
             return self.empty_text()
-        what = "Plays" if self._mode == "played" else "Tracks owned"
-        early = f", earlier songs before {layout.first_year}" if layout.before else ""
-        peak = self.peak_text()
-        return (
-            f"{what} by family and original release year, {layout.first_year} to "
-            f"{layout.last_year}{early}. {peak + '. ' if peak else ''}Stronger shades mean more. "
-            "The arrow keys move between years. Shift with an arrow selects a range of years."
+        if viewing_draft() and not layout.first_year:
+            return (
+                msg.GSTRIP_UNDATED_PLAYS()
+                if self._mode == "played"
+                else msg.GSTRIP_UNDATED_TRACKS()
+            )
+        describe = (
+            msg.GSTRIP_DESCRIBE_PLAYS if self._mode == "played" else msg.GSTRIP_DESCRIBE_TRACKS
         )
+        years = msg.GTIME_SPAN(first=str(layout.first_year), last=str(layout.last_year))
+        if layout.before:
+            years = msg.GSTRIP_EARLY_SPAN(years=years, year=str(layout.first_year))
+        peak = self.peak_text()
+        return f"{describe(years=years)} {peak + '. ' if peak else ''}{msg.GSTRIP_GUIDE()}"
 
     def _selected_labels(self) -> list[str]:
         found = []
@@ -798,23 +872,33 @@ class ReleaseStripChart(GenreChart):
             pick = Pick(key, "", 0)
             row, years = self._row_of(pick), picked_years(pick)
             if row is not None and years is not None:
-                words = released_words(released_text(years[0], years[1]))
-                found.append(f"{self.rows()[row].label}, {words}")
+                name = self.rows()[row].label
+                if viewing_draft():
+                    found.append(_selection_label(name, *years))
+                else:
+                    words = released_words(released_text(years[0], years[1]))
+                    found.append(f"{name}, {words}")
         return found
 
     def legend_entries(self) -> list[tuple[str, QColor, bool]]:
         layout = self.layout_shown()
         if layout is None:
             return []
-        unit = "play" if self._mode == "played" else "track"
+        played = self._mode == "played"
         edges = layout.shades[self._mode]
-        words = [f"Any {unit}s"]
-        if edges:
-            words = [f"Under {edges[0]:,} {unit}s"]
+        if not edges:
+            words = [msg.GSTRIP_ANY_PLAYS() if played else msg.GSTRIP_ANY_TRACKS()]
+        else:
+            under = msg.GSTRIP_UNDER_PLAYS if played else msg.GSTRIP_UNDER_TRACKS
+            between = msg.GSTRIP_RANGE_PLAYS if played else msg.GSTRIP_RANGE_TRACKS
+            over = msg.GSTRIP_OVER_PLAYS if played else msg.GSTRIP_OVER_TRACKS
+            words = [under(count=edges[0])]
             for low, high in pairwise(edges):
-                span = f"{low:,} to {high - 1:,}" if high - 1 > low else f"{low:,}"
-                words.append(f"{span} {unit}s")
-            words.append(f"{edges[-1]:,} or more {unit}s")
+                span = display_number(low)
+                if high - 1 > low:
+                    span = msg.GTIME_SPAN(first=span, last=display_number(high - 1))
+                words.append(between(span=span))
+            words.append(over(count=edges[-1]))
         return [
             (text, shade, False)
             for text, shade in zip(words, self._shades(tokens_of(self), edges), strict=True)
@@ -907,7 +991,10 @@ class ReleaseStripChart(GenreChart):
             if column.first is not None and not column.early:
                 years.append((column.first, middle))
                 continue
-            for row, word in enumerate(column.name.split()):
+            for row, line in enumerate(column.name.rsplit(maxsplit=1)):
+                word = metrics.elidedText(
+                    line, Qt.TextElideMode.ElideRight, column.right - column.left - 2
+                )
                 wide = metrics.horizontalAdvance(word)
                 painter.drawText(
                     QPointF(middle - wide / 2, top + metrics.ascent() + row * metrics.height()),
@@ -941,11 +1028,11 @@ class ReleaseStripChart(GenreChart):
         painter.setBrush(QColor(tokens["chart_seq_4"]))
         painter.drawRoundedRect(bar, 2, 2)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        text = self.peak_text()
-        wide = metrics.horizontalAdvance(text)
+        wide = max(metrics.horizontalAdvance(line) for line in self._peak_lines)
         at = min(max(bar.center().x() - wide / 2, 0.0), self.width() - wide)
         painter.setPen(QColor(tokens["text"]))
-        painter.drawText(QPointF(at, metrics.ascent()), text)
+        for index, line in enumerate(self._peak_lines):
+            painter.drawText(QPointF(at, metrics.ascent() + index * metrics.height()), line)
 
     def _range_rect(self, row: int, first: int, last: int) -> QRectF:
         low, high = sorted((first, last))

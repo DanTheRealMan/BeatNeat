@@ -664,7 +664,7 @@ def test_the_status_document_reports_authenticated_and_the_cause_only() -> None:
 
     assert status["authenticated"] is True
     assert status["last_failure"]["cause"] == "The GitHub token was refused (HTTP 401)."
-    assert "api.github.com only" in status["network"]
+    assert "sent only to api.github.com" in status["network"]
     _no_token_anywhere(status)
     other = update_status_document(
         schedule="daily",

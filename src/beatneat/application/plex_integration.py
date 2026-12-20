@@ -21,7 +21,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from beatneat import __version__
+from beatneat import APP_NAME, __version__
 from beatneat.application.metadata_comparison import repair_lookalike_punctuation
 from beatneat.application.plex_health import observe_answered, observe_unavailable
 from beatneat.domain.plex_user_data import PlexUserData
@@ -29,8 +29,17 @@ from beatneat.providers.credential_health import CREDENTIALS
 from beatneat.providers.server_endpoint import parse_server_endpoint, resolves_to_private_network
 
 _MAX_RESPONSE_BYTES: Final = 16 * 1024 * 1024
+# What Plex shows for BeatNeat in its list of devices. The identifier keeps its first value: a new
+# one would add a second device, and the old one would stay in that list.
+_CLIENT_HEADERS: Final[Mapping[str, str]] = {
+    "X-Plex-Product": APP_NAME,
+    "X-Plex-Version": __version__,
+    "X-Plex-Client-Identifier": "mp3-cleaner-desktop-v1",
+}
 MAX_PLEX_ARTWORK_UPLOAD_BYTES: Final = 10_000_000
-_PAGE_SIZE: Final = 2_000
+# Plex 1.43.6 warns that it will refuse larger pages with HTTP 400.
+PLEX_MAX_PAGE_SIZE: Final = 1_000
+_PAGE_SIZE: Final = PLEX_MAX_PAGE_SIZE
 _MAX_TRACKS: Final = 1_000_000
 _DIRECT_PATH_QUERY_LIMIT: Final = 64
 _MAX_PARALLEL_PATH_QUERIES: Final = 8
@@ -43,10 +52,10 @@ _TARGETED_TITLE_QUERY_LIMIT: Final = 16
 # (measured read-only: an album folder's path returns all of its tracks; each query cost
 # 3.3-5.3 s of server time on a library of about 190,000 tracks while Plex was scanning,
 # whatever the value). One query per folder holding two or more requested files resolves them
-# all from one page instead of one full scan per file; the files it does not resolve keep their
-# own exact-path query.
+# all from at most two pages instead of one full scan per file; the files it does not resolve
+# keep their own exact-path query.
 _FOLDER_QUERY_MIN_PATHS: Final = 2
-_FOLDER_QUERY_MAX_PAGES: Final = 1
+_FOLDER_QUERY_MAX_PAGES: Final = 2
 # 0.7.59: the tracks Plex created after a rating key, read newest first (``sort=id:desc``, the
 # sort Plex accepts for albums since 0.7.49) in pages of this size, at most
 # this many tracks per listing. A batch writer's renamed files are new Plex items (measured
@@ -59,7 +68,7 @@ _TRACK_FIELDS: Final = (
     "ratingKey,parentRatingKey,grandparentRatingKey,title,grandparentTitle,originalTitle,parentTitle,"
     "originallyAvailableAt,year,thumb,parentThumb,file"
 )
-# 0.7.44: album containers. One page of 2,000 albums is about 0.6 MB with these fields.
+# 0.7.44: album containers. One page of 1,000 albums is about 0.3 MB with these fields.
 _ALBUM_FIELDS: Final = (
     "ratingKey,parentRatingKey,parentTitle,title,year,guid,addedAt,updatedAt,viewCount,"
     "userRating,lastViewedAt,originallyAvailableAt,type,thumb"
@@ -67,7 +76,7 @@ _ALBUM_FIELDS: Final = (
 # 0.8.1: Plex's own log download (Settings > Troubleshooting > Download Logs), read
 # for the database-backup task's runs, and its scheduled tasks.
 MAX_PLEX_LOG_DOWNLOAD_BYTES: Final = 64 * 1024 * 1024
-_ALBUM_PAGE_SIZE: Final = 2_000
+_ALBUM_PAGE_SIZE: Final = PLEX_MAX_PAGE_SIZE
 _MAX_ALBUMS: Final = 1_000_000
 _MAX_ARTIST_ALBUMS: Final = 10_000
 # 0.7.46: the artist catalog (artist names): rating key, exact title, agent guid, album count.
@@ -79,7 +88,7 @@ _MAX_ARTISTS: Final = 1_000_000
 _ARTIST_DETAIL_FIELDS: Final = "ratingKey,title,titleSort,guid,type,name,locked"
 # 0.7.62: the track catalog of the artist audit: which artist and album hold each file.
 _MEMBERSHIP_FIELDS: Final = "ratingKey,parentRatingKey,grandparentRatingKey,type,file"
-_MEMBERSHIP_PAGE_SIZE: Final = 2_000
+_MEMBERSHIP_PAGE_SIZE: Final = PLEX_MAX_PAGE_SIZE
 _MAX_ARTIST_MEMBERSHIP: Final = 200_000
 # 0.8.64: the whole-library plays read (``iter_track_plays``): each track's rating key, the
 # token's account's play count, last played time and rating, and its files, one page at a time
@@ -1704,21 +1713,12 @@ class PlexClient:
                 "skipRefresh": 1,
             }
         )
-        container = self._container(
+        metadata = self._whole_listing(
             f"/library/metadata/{key}/allLeaves?{query}",
-            request_headers={
-                "X-Plex-Container-Start": "0",
-                "X-Plex-Container-Size": str(_MAX_ALBUM_TRACKS),
-            },
+            limit=_MAX_ALBUM_TRACKS,
+            kind="artist-track",
+            incomplete=("Plex did not return the complete bounded artist membership."),
         )
-        metadata = container.get("Metadata", [])
-        if not isinstance(metadata, list):
-            raise PlexIntegrationError("Plex returned an invalid artist-track response.")
-        total = _integer(container.get("totalSize"), len(metadata))
-        if total > _MAX_ALBUM_TRACKS or total > len(metadata):
-            raise PlexIntegrationError(
-                "Plex did not return the complete bounded artist membership."
-            )
         tracks = tuple(
             track
             for item in metadata
@@ -2045,7 +2045,7 @@ class PlexClient:
     ) -> tuple[PlexTrackMembership, ...]:
         """Every track below one artist (0.7.62), paged, complete or fail closed.
 
-        Unlike :meth:`list_artist_tracks` (one bounded page of 10,000 with the track fields) this
+        Unlike :meth:`list_artist_tracks` (at most 10,000, with the track fields) this
         pages ``allLeaves`` with only the keys and files, so an artist of any size (Various
         Artists) is read in full; reaching ``max_tracks`` raises instead of returning a part.
         """
@@ -2242,21 +2242,14 @@ class PlexClient:
                 "skipRefresh": 1,
             }
         )
-        container = self._container(
+        metadata = self._whole_listing(
             f"/library/metadata/{key}/children?{query}",
-            request_headers={
-                "X-Plex-Container-Start": "0",
-                "X-Plex-Container-Size": str(_MAX_ALBUM_TRACKS),
-            },
-        )
-        metadata = container.get("Metadata", [])
-        if not isinstance(metadata, list):
-            raise PlexIntegrationError("Plex returned an invalid album-track response.")
-        total = _integer(container.get("totalSize"), len(metadata))
-        if total > _MAX_ALBUM_TRACKS or total > len(metadata):
-            raise PlexIntegrationError(
+            limit=_MAX_ALBUM_TRACKS,
+            kind="album-track",
+            incomplete=(
                 "Plex did not return the complete bounded album membership needed for a safe merge."
-            )
+            ),
+        )
         tracks = tuple(
             track
             for item in metadata
@@ -2485,18 +2478,12 @@ class PlexClient:
         section = _safe_identifier(library_key, "library key")
         key = _safe_identifier(artist_rating_key, "artist rating key")
         query = urlencode({"type": 9, "artist.id": key, "includeFields": _ALBUM_FIELDS})
-        container = self._container(
+        metadata = self._whole_listing(
             f"/library/sections/{section}/all?{query}",
-            request_headers={
-                "X-Plex-Container-Start": "0",
-                "X-Plex-Container-Size": str(_MAX_ARTIST_ALBUMS),
-            },
+            limit=_MAX_ARTIST_ALBUMS,
+            kind="artist-album",
+            incomplete=("Plex did not return the complete bounded artist albums."),
         )
-        metadata = container.get("Metadata", [])
-        if not isinstance(metadata, list):
-            raise PlexIntegrationError("Plex returned an invalid artist-album response.")
-        if len(metadata) >= _MAX_ARTIST_ALBUMS:
-            raise PlexIntegrationError("Plex did not return the complete bounded artist albums.")
         albums = [
             album
             for item in metadata
@@ -2557,9 +2544,7 @@ class PlexClient:
             "Accept": "application/json",
             "Content-Type": clean_mime,
             "Content-Length": str(len(data)),
-            "X-Plex-Product": "MP3 Cleaner",
-            "X-Plex-Version": __version__,
-            "X-Plex-Client-Identifier": "mp3-cleaner-desktop-v1",
+            **_CLIENT_HEADERS,
             "X-Plex-Pms-Api-Version": "1.2.2",
         }
         if self._token is not None:
@@ -2681,9 +2666,7 @@ class PlexClient:
             raise ValueError("Plex artwork size limit must be between 1 byte and 25 MB.")
         headers = {
             "Accept": "image/jpeg, image/png, image/webp",
-            "X-Plex-Product": "MP3 Cleaner",
-            "X-Plex-Version": __version__,
-            "X-Plex-Client-Identifier": "mp3-cleaner-desktop-v1",
+            **_CLIENT_HEADERS,
         }
         if self._token is not None:
             headers["X-Plex-Token"] = self._token
@@ -2764,9 +2747,7 @@ class PlexClient:
             raise ValueError("The Plex log download limit is 1 byte to 64 MB.")
         headers = {
             "Accept": "application/zip, application/octet-stream",
-            "X-Plex-Product": "MP3 Cleaner",
-            "X-Plex-Version": __version__,
-            "X-Plex-Client-Identifier": "mp3-cleaner-desktop-v1",
+            **_CLIENT_HEADERS,
         }
         if self._token is not None:
             headers["X-Plex-Token"] = self._token
@@ -3159,6 +3140,41 @@ class PlexClient:
         entry = _positive_entry_id(playlist_item_id)
         self._command("DELETE", f"/playlists/{key}/items/{entry}")
 
+    def _whole_listing(self, path: str, *, limit: int, kind: str, incomplete: str) -> list[object]:
+        """Every entry of one listing, in pages that Plex accepts, or an error.
+
+        The library can change between two pages. Each page therefore starts with the last entry
+        of the one before: if another entry is there, the listing moved and could have a gap.
+        """
+
+        entries: list[object] = []
+        while True:
+            start = max(0, len(entries) - 1)
+            container = self._container(
+                path,
+                request_headers={
+                    "X-Plex-Container-Start": str(start),
+                    "X-Plex-Container-Size": str(PLEX_MAX_PAGE_SIZE),
+                },
+            )
+            page = container.get("Metadata", [])
+            if not isinstance(page, list):
+                raise PlexIntegrationError(f"Plex returned an invalid {kind} response.")
+            total = _integer(container.get("totalSize"), -1)
+            fresh = page
+            if entries:
+                if not page or not _same_entry(entries[-1], page[0]):
+                    raise PlexIntegrationError(incomplete)
+                fresh = page[1:]
+            entries.extend(fresh)
+            if max(total, len(entries)) > limit:
+                raise PlexIntegrationError(incomplete)
+            # Without a total, a page that isn't full is the last one.
+            if len(entries) >= total if total >= 0 else len(page) < PLEX_MAX_PAGE_SIZE:
+                return entries
+            if not fresh:
+                raise PlexIntegrationError(incomplete)
+
     def _container(
         self,
         path: str,
@@ -3206,9 +3222,7 @@ class PlexClient:
     ) -> bytes:
         headers = {
             "Accept": "application/json",
-            "X-Plex-Product": "MP3 Cleaner",
-            "X-Plex-Version": __version__,
-            "X-Plex-Client-Identifier": "mp3-cleaner-desktop-v1",
+            **_CLIENT_HEADERS,
             "X-Plex-Pms-Api-Version": "1.2.2",
         }
         if self._token is not None:
@@ -4093,6 +4107,13 @@ def _required_text(value: object, label: str) -> str:
     if result is None:
         raise PlexIntegrationError(f"Plex response omitted the {label}.")
     return result
+
+
+def _same_entry(one: object, other: object) -> bool:
+    if not isinstance(one, dict) or not isinstance(other, dict):
+        return False
+    key = one.get("ratingKey")
+    return key is not None and str(key) == str(other.get("ratingKey"))
 
 
 def _integer(value: object, default: int) -> int:

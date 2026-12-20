@@ -277,8 +277,8 @@ def test_hold_recorded_during_preflight_refuses_execution_before_a_file_write(
     originals = first.read_bytes(), second.read_bytes()
     plan = service._build_bulk_plan
 
-    def competing_hold(selections):
-        candidate_plan = plan(selections)
+    def competing_hold(selections, **options):
+        candidate_plan = plan(selections, **options)
         service.record_reviewer_decision(second, kind="hold", note="Listen before deciding")
         return candidate_plan
 

@@ -20,7 +20,9 @@ from beatneat.application.folder_art import FolderArtAuditService, FolderListing
 from beatneat.config import UserSettings
 from beatneat.db.engine import SessionFactory
 from beatneat.domain.cover_facts import PictureFact, picture_fact, picture_groups
+from beatneat.messages import Message, display_number
 from beatneat.providers.reviewer_artwork import ReviewerArtworkError, read_reviewer_image_file
+from beatneat.ui import review_messages as words
 from beatneat.ui.image_decode import decode_image, encode_image
 
 MAX_REVIEW_TRACKS: Final = 256
@@ -47,7 +49,7 @@ class FolderPicture:
 
     @property
     def size(self) -> str:
-        return f"{self.fact[2]:,} × {self.fact[3]:,} px"  # noqa: RUF001
+        return f"{display_number(self.fact[2])} \u00d7 {display_number(self.fact[3])} px"
 
     @property
     def pixels(self) -> int:
@@ -150,26 +152,32 @@ class FolderReview:
         )
 
     @property
-    def reason(self) -> str:
+    def reason_key(self) -> tuple[Message, int | None]:
+        """Compare similar choices by their cause and value, even for matching captions."""
         if self.mixed_albums:
-            return "Several albums share this folder. Review their Plex posters separately."
+            return words.FOLDER_ART_MIXED, None
         if self.facts["manual_lane"]:
-            return "This folder is managed by hand."
+            return words.FOLDER_ART_MANUAL, None
         if self.too_many_tracks:
-            return f"Audit a smaller scope. This folder has more than {MAX_REVIEW_TRACKS} tracks."
+            return words.FOLDER_ART_LARGE, MAX_REVIEW_TRACKS
         if not self.can_choose:
-            return "The audit could not verify that these tracks belong to one album."
+            return words.FOLDER_ART_UNVERIFIED, None
         if self.proposed is None:
-            return "No usable front cover was found."
+            return words.FOLDER_ART_MISSING, None
         if self.proposed.short_side < self.preferred_pixels:
-            return f"No cover meets the preferred minimum of {self.preferred_pixels:,} px."
+            return words.FOLDER_ART_SMALL, self.preferred_pixels
         if self.now_matches_all:
-            return "The tracks already have this cover."
+            return words.FOLDER_ART_ALREADY, None
         if len(self.counts) > 1:
-            return "These tracks embed different covers."
+            return words.FOLDER_ART_DIFFERENT, None
         if self.now is not None and self.now.short_side < self.preferred_pixels:
-            return f"The current cover is under your preferred {self.preferred_pixels:,} px."
-        return "Review the proposed cover before writing it."
+            return words.FOLDER_ART_UNDER, self.preferred_pixels
+        return words.FOLDER_ART_CHECK, None
+
+    @property
+    def reason(self) -> str:
+        message, value = self.reason_key
+        return message() if value is None else message(value=value)
 
 
 def encode_thumbnail(data: bytes, side: int) -> bytes | None:
@@ -216,7 +224,7 @@ def display_cover(picture: FolderPicture) -> QImage | None:
         image = read_front_picture(picture.path)
         data = b"" if image is None else bytes(image.data)
         if sha256(data).hexdigest() != picture.digest:
-            raise ValueError("The cover changed since the audit. Audit again.")
+            raise ValueError(words.FOLDER_ART_CHANGED())
     else:
         offer = picture.offer
         data = offer.thumbnail.data if offer is not None and offer.thumbnail else picture.thumbnail

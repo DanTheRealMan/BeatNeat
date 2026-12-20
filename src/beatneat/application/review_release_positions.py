@@ -6,6 +6,18 @@ from beatneat.domain.identification import MANUAL_VALUES_PROVIDER
 from beatneat.domain.metadata import Positions, normalize_position, reviewer_positions
 
 
+def with_cleared_positions(positions: Positions, cleared_fields: tuple[str, ...]) -> Positions:
+    """Apply the approval's explicit removals after resolving any omitted release positions."""
+    if not cleared_fields:
+        return positions
+    track, track_total, disc, disc_total = positions
+    if "track" in cleared_fields:
+        track = track_total = None
+    if "disc" in cleared_fields:
+        disc = disc_total = None
+    return track, track_total, disc, disc_total
+
+
 def written_positions(
     policy: str,
     *,

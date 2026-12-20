@@ -24,23 +24,26 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from beatneat.application.home_overview import plural
 from beatneat.application.library_checkup import CHECKUP_TOOLS, CheckupRunOverview
-from beatneat.application.tool_states import ToolState, ago
+from beatneat.application.tool_states import ToolState
 from beatneat.db.ui_state_repository import ToolAuditRecord
+from beatneat.messages import display_number
+from beatneat.ui import review_messages as m
 from beatneat.ui.action_availability import report_blocker, set_action_blocker, waits_for
 from beatneat.ui.checkup_job import CheckupJob
 from beatneat.ui.deferred_layout import deferred_layout_timer
 from beatneat.ui.design_system import StateBadge
 from beatneat.ui.documentation_rendering import FlowLayout
 from beatneat.ui.tool_catalog import TOOLS_BY_KEY
+from beatneat.ui.tool_words import tool_age as ago
+from beatneat.ui.tool_words import tool_name
 
 _MEASUREMENT_TOOLS = ("audio_leveling", "tempo_key", "mood")
 Finding = tuple[str, ToolAuditRecord, bool]
 
 
 def _check_name(key: str) -> str:
-    return "Small covers" if key == "cover_only" else TOOLS_BY_KEY[key].name
+    return m.TOOLS_CHECK_SMALL() if key == "cover_only" else tool_name(key, TOOLS_BY_KEY[key].name)
 
 
 def _label(text: str, name: str) -> QLabel:
@@ -59,7 +62,7 @@ def _action(text: str, parent: QWidget | None = None) -> QPushButton:
 
 def _age(audit: ToolAuditRecord, now: datetime, stale: bool) -> str:
     when = ago(audit.at, now)
-    return f"Stale · {when}" if stale else when
+    return m.TOOLS_CHECK_STALE(when=when) if stale else when
 
 
 def _took(elapsed_seconds: int) -> str:
@@ -107,17 +110,20 @@ class _FindingCard(QFrame):
 
     def show_audit(self, audit: ToolAuditRecord, now: datetime, *, stale: bool) -> None:
         checked = _age(audit, now, stale)
-        self.count.setText(f"{audit.found:,}")
+        self.count.setText(display_number(audit.found))
         self._detail.setText(audit.summary)
         self._checked.setText(checked)
-        self._review.setText("Check now \u203a" if stale else f"Review {audit.found:,} \u203a")
+        action = m.TOOLS_CHECK_NOW() if stale else m.TOOLS_CHECK_REVIEW(count=audit.found)
+        self._review.setText(f"{action} \u203a")
         self._review.setAccessibleName(
-            f"Check {self._name} now"
+            m.TOOLS_CHECK_INSPECT(name=self._name)
             if stale
-            else f"Review {audit.found:,} findings in {self._name}"
+            else m.TOOLS_CHECK_ITEMS(count=audit.found, name=self._name)
         )
-        self.setAccessibleName(f"{self._name}, {audit.found:,} findings, {checked}")
-        self.setToolTip(f"Checked {ago(audit.at, now)}")
+        self.setAccessibleName(
+            m.TOOLS_CHECK_SPOKEN(name=self._name, count=audit.found, when=checked)
+        )
+        self.setToolTip(m.TOOLS_CHECK_CHECKED(when=ago(audit.at, now)))
 
 
 REFIT_FINDING = "confidence_refit"
@@ -136,7 +142,7 @@ class _RefitCard(QFrame):
         layout.setSpacing(4)
         heading = QHBoxLayout()
         heading.setSpacing(4)
-        name = _label("Confidence model", "toolsFindingName")
+        name = _label(m.TOOLS_CHECK_CONFIDENCE(), "toolsFindingName")
         name.setWordWrap(True)
         name.setMinimumWidth(0)
         name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -150,18 +156,18 @@ class _RefitCard(QFrame):
         self.detail.setWordWrap(True)
         self.detail.setMinimumHeight(30)
         layout.addWidget(self.detail, 1)
-        self.button = _action("Preview refit \u203a")
+        self.button = _action(m.TOOLS_CHECK_REFIT())
         self.button.setObjectName("toolsFindingReview")
-        self.button.setAccessibleName("Preview the confidence model refit")
+        self.button.setAccessibleName(m.TOOLS_CHECK_REFIT_NAME())
         self.button.clicked.connect(open_refit)
         layout.addWidget(self.button, 0, Qt.AlignmentFlag.AlignLeft)
 
     def show_suggestion(self, suggestion: Mapping[str, Any], now: datetime) -> None:
         accuracy = suggestion.get("accuracy")
-        self.count.setText("Refit suggested" if accuracy is None else f"{accuracy * 100:.0f} %")
-        self.detail.setText(
-            str(suggestion.get("reason") or "The accuracy report suggests a refit.")
+        self.count.setText(
+            m.TOOLS_CHECK_SUGGEST() if accuracy is None else f"{accuracy * 100:.0f} %"
         )
+        self.detail.setText(str(suggestion.get("reason") or m.TOOLS_CHECK_REASON()))
         when = suggestion.get("created_at")
         moment = None
         if isinstance(when, str):
@@ -170,8 +176,8 @@ class _RefitCard(QFrame):
             except ValueError:
                 moment = None
         self._checked.setText("" if moment is None else ago(moment, now))
-        self.setAccessibleName("Confidence model, a refit is suggested")
-        self.setToolTip("From the newest accuracy report in Analytics > Accuracy.")
+        self.setAccessibleName(m.TOOLS_CHECK_REFIT_SPOKEN())
+        self.setToolTip(m.TOOLS_CHECK_REFIT_TIP())
 
 
 class _CheckupRow(QWidget):
@@ -254,22 +260,22 @@ class LibraryCheckup(QWidget):
         header_layout.setSpacing(12)
         words = QVBoxLayout()
         words.setSpacing(3)
-        words.addWidget(_label("Library check-up", "toolsGroupHeading"))
-        self._status = _label("Reading saved tool results…", "toolsCheckupStatus")
+        words.addWidget(_label(m.TOOLS_CHECK_TITLE(), "toolsGroupHeading"))
+        self._status = _label(m.TOOLS_CHECK_READING(), "toolsCheckupStatus")
         self._status.setWordWrap(True)
         words.addWidget(self._status)
         header_layout.addLayout(words, 1)
         self._changed = _label("", "toolsCheckupChanged")
         self._changed.hide()
         header_layout.addWidget(self._changed)
-        self._refresh = _action("Refresh results" if job is None else "Check again")
+        self._refresh = _action(m.TOOLS_CHECK_REFRESH() if job is None else m.TOOLS_CHECK_AGAIN())
         self._refresh.setObjectName("toolsRefreshResults")
         self._refresh.setProperty("kind", "primary")
         if job is None:
-            self._refresh.setToolTip("Refresh saved findings and audit dates.")
+            self._refresh.setToolTip(m.TOOLS_CHECK_REFRESH_TIP())
             self._refresh.clicked.connect(refresh)
         else:
-            self._refresh.setToolTip("Check saved library facts without reading or changing music.")
+            self._refresh.setToolTip(m.TOOLS_CHECK_AGAIN_TIP())
             self._refresh.clicked.connect(lambda: job.start_or_continue(self))
             job.changed.connect(self._show_job)
             job.start_refused.connect(self._status.setText)
@@ -280,10 +286,10 @@ class LibraryCheckup(QWidget):
             self._deep_due_note = QWidget()
             due_layout = QHBoxLayout(self._deep_due_note)
             due_layout.setContentsMargins(0, 0, 0, 0)
-            due_layout.addWidget(_label("Deep check due", "toolsCheckupDetail"))
-            self._deep_button = _action("Check now")
+            due_layout.addWidget(_label(m.TOOLS_CHECK_DEEP(), "toolsCheckupDetail"))
+            self._deep_button = _action(m.TOOLS_CHECK_NOW())
             self._deep_button.setObjectName("toolsDeepCheckNow")
-            self._deep_button.setAccessibleName("Run the scheduled deep check-up now")
+            self._deep_button.setAccessibleName(m.TOOLS_CHECK_DEEP_START())
             self._deep_button.clicked.connect(self._start_due_check)
             due_layout.addWidget(self._deep_button)
             due_layout.addStretch(1)
@@ -298,12 +304,12 @@ class LibraryCheckup(QWidget):
             self._job_buttons = []
             # 0.8.61: Pause, Continue and Cancel (it asks first); no Stop.
             for label, callback in (
-                ("Pause", job.pause),
-                ("Continue", job.resume),
-                ("Cancel…", self._cancel_checkup),
+                (m.TOOLS_CHECK_PAUSE(), job.pause),
+                (m.TOOLS_CHECK_RESUME(), job.resume),
+                (m.TOOLS_CHECK_CANCEL(), self._cancel_checkup),
             ):
                 button = _action(label)
-                button.setAccessibleName(f"{label.rstrip('…')} Library check-up")
+                button.setAccessibleName(m.TOOLS_CHECK_CONTROL(action=label.rstrip("…")))
                 button.clicked.connect(callback)
                 activity.addWidget(button)
                 self._job_buttons.append(button)
@@ -315,12 +321,10 @@ class LibraryCheckup(QWidget):
         self._section = QWidget()
         heading = QHBoxLayout(self._section)
         heading.setContentsMargins(0, 0, 0, 0)
-        self._heading = _label("Needs attention", "toolsCheckupHeading")
+        self._heading = _label(m.TOOLS_CHECK_ATTENTION(), "toolsCheckupHeading")
         heading.addWidget(self._heading)
 
-        key = _label(
-            "Largest first · Review opens the tool on its Review step", "toolsCheckupDetail"
-        )
+        key = _label(m.TOOLS_CHECK_EXPLAIN(), "toolsCheckupDetail")
         key.setWordWrap(True)
         key.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         heading.addWidget(key, 1)
@@ -341,10 +345,10 @@ class LibraryCheckup(QWidget):
         self._missing = _label("", "toolsMissingCovers")
         self._missing.setWordWrap(True)
         missing.addWidget(self._missing, 1)
-        self._show_missing = _action("Show tracks")
+        self._show_missing = _action(m.TOOLS_CHECK_TRACKS())
         self._show_missing.setObjectName("toolsShowMissingCovers")
-        self._show_missing.setAccessibleName("Show tracks without a cover in Library")
-        self._show_missing.setToolTip("Choose tracks in Library, then choose Write a cover.")
+        self._show_missing.setAccessibleName(m.TOOLS_CHECK_TRACKS_NAME())
+        self._show_missing.setToolTip(m.TOOLS_CHECK_TRACKS_TIP())
         self._show_missing.setEnabled(open_missing_covers is not None)
         if open_missing_covers is not None:
             self._show_missing.clicked.connect(open_missing_covers)
@@ -373,7 +377,7 @@ class LibraryCheckup(QWidget):
             return
         from beatneat.ui.job_choices import confirm_run_cancel
 
-        if confirm_run_cancel(self, "Library check-up", job.run, unit=job.job.unit):
+        if confirm_run_cancel(self, m.TOOLS_CHECK_TITLE(), job.run, unit=job.job.unit):
             job.cancel()
 
     def _deep_check_blocker(self) -> str:
@@ -381,7 +385,7 @@ class LibraryCheckup(QWidget):
         if job is None:
             return ""
         if job.can_continue and not job.active:
-            return "Continue or cancel the paused Library check-up first."
+            return m.TOOLS_CHECK_BLOCKED()
         return job.start_blocker
 
     def _start_due_check(self) -> None:
@@ -395,7 +399,7 @@ class LibraryCheckup(QWidget):
         self._show_job()
 
     def read_failed(self) -> None:
-        self._status.setText("Could not load saved tool results. Open Tools again to retry.")
+        self._status.setText(m.TOOLS_CHECK_FAILED())
 
     @Slot()
     def _show_job(self) -> None:
@@ -403,12 +407,12 @@ class LibraryCheckup(QWidget):
         if job is None:
             self._refresh.setEnabled(not self._reading)
             return
-        read_wait = waits_for("reading saved tool results") if self._reading else ""
+        read_wait = waits_for(m.TOOLS_CHECK_WAITING()) if self._reading else ""
         # Check again can resume a paused check-up.
         set_action_blocker(self._refresh, read_wait or job.start_blocker)
         set_action_blocker(self._deep_button, read_wait or self._deep_check_blocker())
         self._job_bar.setVisible(job.active or job.can_continue or bool(job.error))
-        line = job.job.line() or "Counting checks…"
+        line = job.job.line() or m.TOOLS_CHECK_COUNTING()
         if (job.run.get("arguments") or {}).get("deep") is True:
             detail = (job.run.get("progress") or {}).get("message")
             if detail:
@@ -471,9 +475,9 @@ class LibraryCheckup(QWidget):
         unknown = covers.unknown_covers if covers else 0
         notes = []
         if missing:
-            notes.append(f"Missing covers · {plural(missing, 'track')} without an embedded cover.")
+            notes.append(m.TOOLS_CHECK_MISSING(n=missing))
         if unknown:
-            notes.append(f"Cover status unknown for {plural(unknown, 'track')}.")
+            notes.append(m.TOOLS_CHECK_UNKNOWN(n=unknown))
         self._missing.setText(" ".join(notes))
         self._show_missing.setVisible(bool(missing))
         self._missing_row.setVisible(bool(notes))
@@ -490,18 +494,18 @@ class LibraryCheckup(QWidget):
         if clear != self._all_clear:
             self._all_clear = clear
             self._clear_row.replace(
-                f"All clear · {len(clear):,}", [_badge(name, clear=True) for name in clear]
+                m.TOOLS_CHECK_CLEAR(count=len(clear)), [_badge(name, clear=True) for name in clear]
             )
         outside = self._excluded_tools(audited, plex_enabled) if audited else ()
         if outside != self._outside:
             self._outside = outside
             note = _label(
-                "They measure audio or are turned off: start them on their own.",
+                m.TOOLS_CHECK_SEPARATE(),
                 "toolsCheckupDetail",
             )
             note.setWordWrap(True)
             self._outside_row.replace(
-                "Not in the check-up",
+                m.TOOLS_CHECK_EXCLUDED(),
                 [*(_badge(name) for name in outside), note] if outside else [],
             )
 
@@ -511,15 +515,15 @@ class LibraryCheckup(QWidget):
         if empty:
             tracks = overview.scope_tracks if overview is not None else None
             if tracks == 0:
-                self._empty.setText("Add a Library folder and scan it to check the tracks.")
+                self._empty.setText(m.TOOLS_CHECK_EMPTY())
             elif self._automatic():
-                self._empty.setText("The first check-up runs in the background when Tools is idle.")
+                self._empty.setText(m.TOOLS_CHECK_IDLE())
             else:
-                self._empty.setText("Check again to count the saved library facts.")
+                self._empty.setText(m.TOOLS_CHECK_COUNT())
 
     def _show_heading(self) -> None:
         found = len(self._findings) + int(self.refit_card is not None)
-        self._heading.setText(f"Needs attention · {found:,}")
+        self._heading.setText(f"{m.TOOLS_CHECK_ATTENTION()} · {display_number(found)}")
         self._section.setVisible(bool(found))
         self._tiles.setVisible(bool(found))
 
@@ -552,11 +556,11 @@ class LibraryCheckup(QWidget):
                 continue
             entry = TOOLS_BY_KEY[key]
             if (entry.requires_plex and not plex_enabled) or not self._tool_enabled(key):
-                text = "turned off"
+                text = m.TOOLS_CHECK_OFF()
             elif key in (*_MEASUREMENT_TOOLS, "decode_verify"):
-                text = "measures audio"
+                text = m.TOOLS_CHECK_MEASURE()
             else:
-                text = "never run"
+                text = m.TOOLS_CHECK_NEVER()
             names.append(f"{_check_name(key)} · {text}")
         return tuple(names)
 
@@ -571,25 +575,23 @@ class LibraryCheckup(QWidget):
             when = ago(overview.finished_at, now)
             elapsed = _took(overview.elapsed_seconds)
             self._status.setText(
-                f"The read-only audits of {overview.checks:,} tools on {overview.scope_tracks:,} "
-                f"tracks · last run {when}, took {elapsed} · nothing was written"
+                m.TOOLS_CHECK_OVERVIEW(
+                    count=overview.checks, total=overview.scope_tracks, when=when, elapsed=elapsed
+                )
             )
             changed = overview.files_changed
             self._changed.setText(
-                f"Files changed since: {changed:,}"
+                m.TOOLS_CHECK_CHANGED(count=changed)
                 if changed is not None
-                else "Files changed since: unknown"
+                else m.TOOLS_CHECK_NOT_KNOWN()
             )
             self._changed.show()
         elif audits:
             saved = [state.audit.at for state in states.values() if state.audit is not None]
-            self._status.setText(
-                f"Saved results from {audits:,} {'tool' if audits == 1 else 'tools'} · "
-                f"latest check {ago(max(saved), now)}"
-            )
+            self._status.setText(m.TOOLS_CHECK_SAVED(n=audits, when=ago(max(saved), now)))
             self._changed.hide()
         else:
-            self._status.setText("No saved audits yet.")
+            self._status.setText(m.TOOLS_CHECK_NONE())
             self._changed.hide()
 
     def _arrange(self, *, force: bool = False, now: datetime | None = None) -> None:
@@ -623,13 +625,13 @@ class LibraryCheckup(QWidget):
         buttons: list[QWidget] = []
         for key, audit, stale in overflow:
             name = _check_name(key)
-            action = "Check now" if stale else f"Review {audit.found:,}"
+            action = m.TOOLS_CHECK_NOW() if stale else m.TOOLS_CHECK_REVIEW(count=audit.found)
             button = _action(f"{name} · {action} \u203a")
-            button.setAccessibleName(f"{action} in {name}")
+            button.setAccessibleName(m.TOOLS_CHECK_ACTION(action=action, name=name))
             button.setToolTip(_age(audit, now or datetime.now(UTC), stale))
             button.clicked.connect(lambda _checked=False, tool=key: self._review(tool))
             buttons.append(button)
-        self._overflow_row.replace(f"Also found · {len(overflow):,}", buttons)
+        self._overflow_row.replace(m.TOOLS_CHECK_MORE(count=len(overflow)), buttons)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)

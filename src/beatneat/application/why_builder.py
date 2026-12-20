@@ -62,6 +62,7 @@ from beatneat.domain.why import (
     WhySource,
     WhyStep,
     WhyVersion,
+    WhyWording,
     plain_words,
 )
 
@@ -612,52 +613,63 @@ class _Sources:
     """Source rows merged by id: the strongest verdict wins, the most specific detail stays."""
 
     def __init__(self) -> None:
-        self._rows: dict[str, tuple[str, str, str]] = {}
+        self._rows: dict[str, WhySource] = {}
 
-    def add(self, source_id: str, verdict: str, detail: str | None = None) -> None:
+    def add(
+        self,
+        source_id: str,
+        verdict: str,
+        detail: str | None = None,
+        *,
+        kind: str | None = "",
+        value: str = "",
+    ) -> None:
         name, default = _SOURCE_NAMES.get(source_id, (plain_words(source_id), ""))
         current = self._rows.get(source_id)
-        text = detail or (current[1] if current else default)
-        if current is None:
-            self._rows[source_id] = (name, text, verdict)
-            return
-        keep_verdict = (
-            verdict
-            if _VERDICT_RANK.get(verdict, 0) > _VERDICT_RANK.get(current[2], 0)
-            else current[2]
+        if current is not None:
+            rank = _VERDICT_RANK.get(verdict, 0)
+            earlier = _VERDICT_RANK.get(current.verdict, 0)
+            if rank < earlier or (rank == earlier and not detail):
+                return
+            if not detail:
+                # A stronger verdict can leave the earlier explanation in place.
+                detail, kind, value = current.detail, current.detail_kind, current.detail_value
+        self._rows[source_id] = WhySource(
+            source_id,
+            name,
+            detail or default,
+            _source_verdict(verdict),
+            detail_kind=kind if detail else "",
+            detail_value=value,
         )
-        keep_detail = (
-            detail
-            if detail and _VERDICT_RANK.get(verdict, 0) >= _VERDICT_RANK.get(current[2], 0)
-            else current[1]
-        )
-        self._rows[source_id] = (name, keep_detail, keep_verdict)
 
     def add_named(self, source_id: str, name: str, verdict: str, detail: str) -> None:
         """A source whose name is not one of research's (a plugin's): the strongest verdict
         and its detail win, the name stays."""
 
         current = self._rows.get(source_id)
-        if current is None or _VERDICT_RANK.get(verdict, 0) > _VERDICT_RANK.get(current[2], 0):
-            self._rows[source_id] = (current[0] if current else name, detail, verdict)
+        if current is None or _VERDICT_RANK.get(verdict, 0) > _VERDICT_RANK.get(current.verdict, 0):
+            self._rows[source_id] = WhySource(
+                source_id,
+                current.name if current else name,
+                detail,
+                _source_verdict(verdict),
+                detail_kind=None,
+            )
 
     def rows(self) -> tuple[WhySource, ...]:
         rows = dict(self._rows)
         # A named catalog that agrees says more than "another catalog".
         if (
             "catalog" in rows
-            and rows["catalog"][2] == "agrees"
+            and rows["catalog"].verdict == "agrees"
             and any(
-                rows.get(name, ("", "", ""))[2] == "agrees"
+                name in rows and rows[name].verdict == "agrees"
                 for name in ("apple", "wikidata", "discogs")
             )
         ):
             del rows["catalog"]
-        ordered = sorted(rows.items(), key=lambda item: _SOURCE_ORDER.get(item[0], 99))
-        return tuple(
-            WhySource(id=source_id, name=name, detail=detail, verdict=_source_verdict(verdict))
-            for source_id, (name, detail, verdict) in ordered
-        )
+        return tuple(sorted(rows.values(), key=lambda row: _SOURCE_ORDER.get(row.id, 99)))
 
 
 def _source_verdict(value: str) -> SourceVerdict:
@@ -734,13 +746,18 @@ def _evidence_rows(sources: _Sources, evidence: Iterable[WhyEvidence]) -> None:
         source_id = _evidence_source(item) or mapped[0]
         detail = mapped[1] if item.supports else (mapped[2] or mapped[1])
         verdict = mapped[3] or ("agrees" if item.supports else "disagrees")
+        kind: str | None = item.kind
+        value = ""
         if item.kind == EXACT_SOURCE_EDITION and item.summary:
             detail = _short(item.summary, 512)
+            kind = None
         if item.kind in {"manual_values_note", "musicbrainz_recheck"} and item.summary:
             detail = _short(plain_words(plain_summary(item.summary) or item.summary), 220)
+            kind = None
         if mapped[0] == "catalog" and source_id == "catalog" and item.source:
-            detail = f"{plain_words(item.source)}: {detail[0].lower()}{detail[1:]}"
-        sources.add(source_id, verdict, detail or None)
+            value = plain_words(item.source)
+            detail = f"{value}: {detail[0].lower()}{detail[1:]}"
+        sources.add(source_id, verdict, detail or None, kind=kind, value=value)
 
 
 # -- the document --------------------------------------------------------------------------------
@@ -1092,8 +1109,7 @@ def _album_meter(candidate: WhyCandidate, kind: str, parsed: ParsedSummary) -> W
     return WhyMeter("Album choice", "Unsettled", 30, "Weak release evidence")
 
 
-def _format_review(text: str, candidate: WhyCandidate, context: WhyContext | None) -> str:
-    file_name = context.file_name if context is not None else None
+def _format_review(text: str, candidate: WhyCandidate, file_name: str | None) -> str:
     values = {
         "file_name": _quoted(file_name) if file_name else "something else",
         "title": _quoted(candidate.title),
@@ -1111,7 +1127,9 @@ def _verdict(
     candidate: WhyCandidate,
     parsed: ParsedSummary,
     ids: set[str],
-) -> tuple[WhySegment, ...]:
+) -> tuple[tuple[WhySegment, ...], tuple[str, ...]]:
+    """Keep sentence keys beside the exact English segments, including their original breaks."""
+
     def t(value: str) -> WhySegment:
         return WhySegment(value)
 
@@ -1121,6 +1139,8 @@ def _verdict(
     title = _quoted(candidate.title)
     album = candidate.album or ""
     when = display_date(candidate.date)
+    album_suffix = "_album" if album else ""
+    date_suffix = "_dated" if album and when else ""
     tail: list[WhySegment] = []
     if album:
         tail.append(b(album))
@@ -1130,7 +1150,7 @@ def _verdict(
         segments = [t("You supplied these values for "), b(title)]
         if album:
             segments += [t(", on "), b(album)]
-        return (*segments, t("."))
+        return (*segments, t(".")), ("manual" + album_suffix,)
     if kind == "written_twin":
         segments = [
             t(
@@ -1141,7 +1161,7 @@ def _verdict(
         ]
         if album:
             segments += [t(" on "), b(album)]
-        return (*segments, t("."))
+        return (*segments, t(".")), ("written" + album_suffix,)
     if kind in {"library_twin", "library_copy"}:
         segments = [
             t(
@@ -1152,7 +1172,7 @@ def _verdict(
         ]
         if album:
             segments += [t(" on "), b(album)]
-        return (*segments, t("."))
+        return (*segments, t(".")), ("approved" + album_suffix,)
     if kind == "catalog_original_album":
         catalogs = parsed.base.get("catalogs") or "the catalogs"
         segments = [
@@ -1167,12 +1187,14 @@ def _verdict(
             segments.append(t("the album"))
         if parsed.base.get("catalogs_length"):
             segments.append(t(" and its track length agrees with the file"))
-        return (*segments, t("."))
+        key = "catalogs" if parsed.base.get("catalogs") else "catalogs_default"
+        length_suffix = "_length" if parsed.base.get("catalogs_length") else ""
+        return (*segments, t(".")), (key + album_suffix + length_suffix,)
     if kind == "discogs_release_proof":
         segments = [t("Discogs proves the song's original release: ")]
         segments += tail or [b(title)]
         segments.append(t(". MusicBrainz has no release of the song as early."))
-        return tuple(segments)
+        return tuple(segments), ("discogs" + album_suffix + date_suffix,)
     if kind in {"filename_fallback", "filename_duration_fallback"}:
         segments = [
             t("No recording search confirmed the file name, so "),
@@ -1184,34 +1206,44 @@ def _verdict(
         segments.append(t("."))
         if album:
             segments += [t(" The album comes from web research: "), *tail, t(".")]
-        return tuple(segments)
+        first = "filename_length" if kind == "filename_duration_fallback" else "filename"
+        return tuple(segments), ((first, "web" + date_suffix) if album else (first,))
     if kind == "fingerprint_match":
         segments = [t("The fingerprint matched "), b(title), t(f" by {candidate.artist}")]
         if album:
             segments += [t(". MusicBrainz places it on "), *tail]
-        return (*segments, t("."))
+        keys = ("fingerprint", "musicbrainz" + date_suffix) if album else ("fingerprint",)
+        return (*segments, t(".")), keys
     # Research: how the song was identified, then where it belongs.
     if "identity.fingerprint_over_file_name" in ids:
+        first = "fingerprint_tags"
         opening = [t("The fingerprint and the tags agree this is "), b(title)]
     elif "identity.length_and_fingerprint" in ids:
+        first = "length_fingerprint"
         opening = [t("The file's length and fingerprint say this is "), b(title)]
     elif "identity.machine_renamed_file_name" in ids:
+        first = "tags_folder"
         opening = [t("The tags and the folder say this is "), b(title)]
     elif kind == "independent_original_album":
+        first = "independent"
         opening = [t("The file name, its length and two catalogs agree this is "), b(title)]
     else:
+        first = "song"
         opening = [t("This is "), b(title), t(f" by {candidate.artist}")]
     if not album:
-        return (*opening, t("."))
+        return (*opening, t(".")), (first,)
     if "album.original_single" in ids or "album.discogs_single_proof" in ids:
+        second = "single"
         middle = t(". It goes on the song's original single, ")
     elif ids & {"album.va_original", "album.va_original_kept"} or parsed.base.get(
         "no_artist_album"
     ):
+        second = "release"
         middle = t(". It goes on the release that first carried it, ")
     else:
+        second = "album"
         middle = t(". It goes on the song's original album, ")
-    return (*opening, middle, *tail, t("."))
+    return (*opening, middle, *tail, t(".")), (first, second + date_suffix)
 
 
 def _manual_steps(
@@ -1459,20 +1491,19 @@ def render_why(
             sources.add("length", "agrees", "Matches the reference length")
     if parsed.base.get("twin_decision") or parsed.base.get("library_copy"):
         path = parsed.base.get("twin_decision.path") or parsed.base.get("library_copy.path")
-        detail = (
-            f"Same fingerprint, in {PureWindowsPath(path).parent.name}"
-            if path and PureWindowsPath(path).parent.name
-            else None
-        )
-        sources.add("approved_copy", "leads", detail)
+        folder = PureWindowsPath(path).parent.name if path else ""
+        detail = f"Same fingerprint, in {folder}" if folder else None
+        sources.add("approved_copy", "leads", detail, value=folder)
     if kind == "written_twin":
         written = parsed.base.get("written_twin.written")
         detail = f"Its reviewed values were written on {display_date(written)}" if written else None
-        sources.add("written_twin", "leads", detail)
+        sources.add("written_twin", "leads", detail, value=written or "")
     if kind == "manual_values":
         sources.add("reviewer", "used")
         if parsed.reviewer_note:
-            sources.add("reviewer_note", "used", _short(plain_words(parsed.reviewer_note), 220))
+            sources.add(
+                "reviewer_note", "used", _short(plain_words(parsed.reviewer_note), 220), kind=None
+            )
     # Catalog-only proposals name their catalogs in the marker's detail.
     for hit in parsed.hits:
         if hit.spec.id == "album.catalogs_only" and hit.detail:
@@ -1496,7 +1527,7 @@ def render_why(
             detail = None
             if source_id == "file_name" and context is not None and context.file_name:
                 detail = context.file_name
-            sources.add(source_id, verdict, detail)
+            sources.add(source_id, verdict, detail, kind=None)
     _evidence_rows(sources, candidate.evidence)
 
     # Steps.
@@ -1592,9 +1623,14 @@ def render_why(
     for hit in parsed.hits:
         if hit.spec.review is None:
             continue
-        text = _format_review(hit.spec.review, candidate, context)
+        file_name = context.file_name if context and "{file_name}" in hit.spec.review else None
+        text = _format_review(hit.spec.review, candidate, file_name)
         if text not in {reason.text for reason in reasons}:
-            reasons.append(WhyReviewReason(text=text, rule=hit.spec.ref, listen=hit.spec.listen))
+            reasons.append(
+                WhyReviewReason(
+                    text=text, rule=hit.spec.ref, listen=hit.spec.listen, file_name=file_name
+                )
+            )
     if kind in {"manual_values", "written_twin"}:
         required = bool(reasons)
     else:
@@ -1624,12 +1660,30 @@ def render_why(
         facts["research_cue"] = plain_words(parsed.base["research_used.cue"])
     versions = list(parsed.versions)
     notes = list(parsed.notes)
+    segments, sentences = _verdict(kind, candidate, parsed, ids)
+    wording = None
+    if origin == "recorded":
+        wording = WhyWording(
+            sentences=sentences,
+            catalogs=parsed.base.get("catalogs"),
+            edition=candidate.edition,
+            disc=candidate.disc_number,
+            discs=candidate.disc_total,
+            track=candidate.track_number,
+            tracks=candidate.track_total,
+            file_date=context.date if context else None,
+            written=parsed.base.get("written_twin.written"),
+            supplied=candidate.retrieved_on,
+            fields=len(parsed.reviewer_fields),
+            cleared=len(parsed.reviewer_cleared),
+        )
     return WhyDocument(
         kind=kind,
         provider=candidate.provider,
         origin=origin,
         facts=facts,
-        verdict=_verdict(kind, candidate, parsed, ids),
+        verdict=segments,
+        wording=wording,
         song_match=_song_meter(candidate, kind),
         album_choice=_album_meter(candidate, kind, parsed),
         steps=tuple(steps),

@@ -7,6 +7,77 @@
 promotion, projection, recovery and Undo. The user-level contract is in
 [`data-safety.md`](../data-safety.md).
 
+**The final file check.** Use `application/exact_files.py` after the transaction has recorded
+the required intent. Keep the approved size and SHA-256 with the call. A later size and timestamp
+alone cannot identify the file. `hold` reads through an open handle. Pass the surviving handle
+to `retire`, or use `retire_after_restore` for a pair of copies. `move` requires a free name.
+On Windows it renames the open file with replacement disabled. `publish_link` holds a prepared
+song through creation of the new link. A changed destination blocks source removal.
+
+For in-place writes, `replace` checks both files through open handles, then checks each
+name and performs one atomic `os.replace`. There is no intermediate name to recover on
+restart. Windows blocks writers and closes the handles immediately before replacement.
+The creation date is copied to the stage by handle when Windows allows it. No permission
+change or extra stream copy is required. POSIX keeps the handles open.
+
+The last look at a name comes after the last long read. `remove_verified_file_by_handle` asks
+again after its verifier, before it takes off a read-only mark and before it deletes. On a WSL
+drive a deletion by handle removes whatever file has the name by then.
+
+Compare a name only with the file ID from the open: `exact_files.Opened` keeps it, and `Held.info`
+is the same. Never ask an open file for its ID again. Once anybody looks at the name, a WSL drive
+reports the ID of the new file there, while the open file still reads the old bytes.
+`test_exact_files_ledger.py` refuses such a comparison in the write families.
+
+A matching device and nonzero file ID bind a name to an open file. A different or missing
+ID proves nothing. Then the size and SHA-256 of the file at the name decide. Reads of a long
+recording over a network are slow, so `exact_files` asks for them only where they count:
+
+| Question | Without a lasting ID |
+|---|---|
+| Does this name lead to the file that is open here? (`still_named`, `bound`, `Held.reaches`) | No read. Size and times agree at the name and in the open file, and the system knows the open file by this name (Windows, Linux). This is only an early answer. Otherwise the bytes are compared. |
+| May a step now replace this file or remove the other copy? (`Held.check`, `release_for_replace`) | One read by name. An open handle proves nothing, also on Windows: a program on the server or in Linux behind a WSL drive is never asked. |
+| May the last other copy of an original go? (`Held.provable`, `retire` with `last_original`, `restored_file.release_recovery_copy`) | No. It stays, and the notice names it. Equal bytes don't count either: another save can arrive while they are read. |
+| Did the replacement arrive? | One read by name. |
+| May this file be retired? (`recovery_retirement`) | Linux and macOS read the file that was moved into the private folder, not the handle opened before. |
+| Is this copy complete? | The bytes are hashed while they are written. A tag change proves its copy through the move that names it. A cover change reads its copy back once. |
+
+macOS has no name for an open file that BeatNeat relies on, so it compares the bytes more often.
+`tests/unit/application/test_v092_share_reads.py` counts whole reads for ten changes on four
+kinds of drives and allows at most half as many again as 0.9.1 needed.
+
+**Releasing a backup.** `backup_policy.release_committed_backup` needs an answer to one question:
+is the file there that makes this backup an extra copy? `still` has no default. Tag and cover
+writes use `release_after_write(receipt, root)`. It looks once at the name, right before the
+removal, and reads nothing. `receipt.written` is what the drive showed at the name right before
+the last check of the written bytes. If the song has changed or moved since, the backup stays.
+The result lists the texts in `backup_notices`, and the window shows them.
+
+**Interrupted restores.** `interrupted_restores.recover_interrupted_restores` runs at the start and
+lets the files decide. A file that can't be read, or whose folder or drive is away, can't decide
+yet. Then an app setting `interrupted_restore:<operation ID>` keeps the reason, and
+`waiting_restores` shows the restore on Home. A restore that runs now never has this mark. Try
+again now and a second restore of the same removal settle it (`asked`). They also close a restore
+whose folder is gone for good.
+
+`restored_file.shown_notices` cuts a long list of kept copies for a window or a journal entry. It
+names the folder that has them all. The results of an operation keep the full list.
+
+A move never takes back what it finds at the new name. Another program may have saved there
+just after the move. Its file stays visible, also when the change fails.
+A hard link fallback must pass the same checks before retiring the old name.
+Directory handles for private retirement folders still need a reliable identity.
+For rollback of a new shared album copy, also compare the modification time and Windows
+creation time by name with those observed after publication, allowing for drive rounding.
+
+A save between the last check and replacement can still be overwritten without detection. The shell
+also takes names for Recycle Bin moves. See the [user guidance](../data-safety.md#when-another-program-saves-the-file)
+and the reviewed exceptions in `tests/unit/application/test_exact_files_ledger.py`.
+
+A reader of a staged move may deny delete access briefly. Apply and Undo wait for it
+and recheck the stage's identity and contents before publishing. A locked folder picture
+fails the initial access check before a managed recovery folder is created.
+
 After the server can answer requests and the writer accepts work,
 `automation/earlier_failure_count.py` counts candidates once from the journal alone.
 `system.activity` exposes this count by kind and time under `earlier_failures`, without
@@ -51,6 +122,21 @@ Metadata Apply detects companions during shared manifest planning and retains th
 for tag writes. The executor rechecks any path change before intent, before promotion, and before
 source removal. A new companion discovered at execution stops the proposed path change and the
 transaction preserves the original audio.
+
+What else is in an album's folder follows its songs in a step of its own, so one scan that a program
+holds open never puts a whole album back. `application/folder_rest_plan.py` lists the files.
+`domain/album_extras.py` holds the rules and the word lists: which folder is an album's own, and which
+files come with an album. Every doubt leaves the files where they are, and only the confirmation of a
+Rename can decide otherwise, for a folder it names. The confirmation binds that list as `folder_rest`: in the Rename plan, or
+in the manifest of the album's last song. `application/folder_rest.py` runs inside the executors. It
+records the list in `folder_rest_events` before the songs move, lists the folder again right before the
+write, and moves nothing but reviewed files. No file moves before the journal has taken the step
+`MOVING`, and a running write's list is never settled by another one.
+
+`exact_files.move_by_number` renames the files on their drive. It neither reads nor copies them: the
+file's lasting number proves the move. On a drive without such numbers `exact_files.move` reads each one
+once, up to 500 MB in one write. Then the empty folders go. Undo makes them again and brings the files
+back before the songs. A start settles an open step by looking where the songs are.
 
 `application/playlist_file_updates.py` locates matching local playlists in available saved roots.
 Each process keeps a bounded cache of directory listings. Plans check directory identity and times
@@ -254,7 +340,7 @@ never rolled back (`application/metadata_mutation.py`, `application/file_recover
 
 - `_retry_access_denied` retries the promoted file's `_fsync_file` and `_identity` five times on
   `PermissionError`.
-- `apply()` tracks `promotion_intended`. On an `OSError` in an in-place Apply after
+- `apply()` tracks `promotion_intended`. On an access error with no unresolved exchange after
   `PROMOTION_INTENT` it calls `_roll_forward_in_place`, which runs
   `file_recovery.roll_forward_file_apply(store, operation_id)` and returns the receipt. A failure to
   record the commit is raised, never rolled back.
@@ -432,6 +518,32 @@ when_stopped="keep_written")` no longer compensates when one member cannot be fi
   (`batch_settlement.settle_stopped_batch`) close it once the member's own record is settled.
 - A compensation or a Bulk Undo that cannot put a member back records `put_back_failure` (the
   member, its Undo's operation id, the reason) and says so in its message.
+
+**Interrupted Bulk Undo.** The startup file and projection passes leave an open batch's
+prepared and published restores to `bulk_file_recovery` and `bulk_undo_recovery`.
+The intent still binds the same members. An intent alone can settle in the file pass.
+
+- Before publication, verify the stage against the original backup before checking who owns
+  the album art. At promotion intent, keep a verified copy and receipt in `interrupted-stage`.
+  Without a stage, its receipt or the original, recovery cannot distinguish a later move
+  from a cleanup. It leaves the entry open.
+- After publication, keep the restored song. Check the applied bytes and record source
+  removal intent before finishing the playlist and companion moves. Hold the original open
+  while retiring the verified applied file. Windows denies changes through that handle.
+  If the person has removed that second copy, verify the original and finish any
+  pending sidecar moves. A drive or folder error cannot prove absence. An interrupted
+  rollback follows its own durable intent before another attempt.
+- Both exact playlist stages must survive to fill the gap between retirement and
+  publication. An interrupted companion move needs its verified backup, ownership
+  and matching bytes. Once committed, those files can be edited independently.
+- Before projection, verify the original. A later path is read-only evidence when path
+  history resolves to the approved inventory record and size and SHA-256 match. A missing
+  or different song stays in Activity while independent restores continue.
+- Projection records `PROJECTION_UPDATED` in the same transaction as the Library update.
+  After that, the file needs only its final journal entry. To close the group,
+  `restored_members` checks each committed Undo against its Apply parent. Later edits,
+  moves and deletions belong to the listener. An older batch already marked
+  `RECOVERY_REQUIRED` authorizes no new file work.
 
 **Undo grouped Review writes.** Activity hashes the ordered operation IDs of separate Review
 writes folded into one row. The batch planner reconstructs the row from the journals before
@@ -1212,6 +1324,14 @@ retention](database.md).
 - `plan_album_frames(date_cleared=)`; `tag_preservation.before_state_document(early_fields)`.
   Writes that clear keep their backup (single apply, rewrite, bulk apply, isolated writes).
   Setting `reviewer_values_clear`.
+- `renew_approved_candidates` distinguishes explicit Keep and date choices from fallback
+  values. It compares the removal set before reusing an unused decision, records the new
+  binding and reads it back in the same transaction. A mismatch aborts renewal before writing.
+- `application.backup_policy.requires_review_backup` protects each member even when the
+  batch policy allows release. The desktop counts the exact manifests and always confirms
+  removals. `covers_waiting_after_apply` reads the committed tag receipt for that candidate
+  and destination. It carries the backup requirement through the cover write and retries
+  without granting any new write permission.
 
 </details>
 

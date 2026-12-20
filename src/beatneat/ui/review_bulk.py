@@ -39,6 +39,7 @@ from beatneat.domain.review_album_agreement import (
     required_album_matches,
 )
 from beatneat.ui.review_facets import BITS, mask_percent
+from beatneat.ui.review_removals import removal_summary, removed
 
 # Above this many selected rows the summary counts them without comparing their values.
 SUMMARY_DETAIL_LIMIT: Final = 1_000
@@ -86,11 +87,19 @@ def summarise_selection(
         return SelectionSummary(count, confident=confident, detailed=False)
     shared: list[tuple[str, str]] = []
     differs: list[str] = []
+    removals = Counter(name for item in items for name in item.cleared_fields)
+    for name, affected in removals.items():
+        if affected == count:
+            shared.append((REVIEW_FIELD_LABELS[name], removed()))
+        else:
+            differs.append(f"{removal_summary((name,))} · {affected:,}/{count:,}")
     comparisons = [
         {name: (before, after) for name, before, after in review_field_pairs(item)}
         for item in items
     ]
     for name in _ALBUM_FIELDS:
+        if name in removals:
+            continue
         values = [fields[name] for fields in comparisons]
         if not any(review_values_differ(before, after) for before, after in values):
             continue

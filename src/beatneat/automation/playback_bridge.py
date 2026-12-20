@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import IO, Any
 
 # BEGIN shared file checks
+from .. import __version__ as BRIDGE_VERSION
 from ..file_locations import (
     DAMAGED_LIBRARY_HELP,
     DataFolderStartupError,
@@ -49,7 +50,6 @@ from ..loopback_http import open_server
 
 # END shared file checks
 
-BRIDGE_VERSION = "0.7.54"
 DEFAULT_RETRY_SECONDS = 45.0
 REQUEST_TIMEOUT_SECONDS = 20.0
 CONNECTION_FILE_NAME = "automation-api.json"
@@ -261,13 +261,18 @@ TOOLS: tuple[dict[str, Any], ...] = (
         "name": "library_play",
         "description": (
             "Play one library track on this PC (changes no file, database row or Plex item). "
-            "Give path (a file inside the saved library roots) or a Plex rating_key; player "
-            "builtin or default_app; optional start_seconds and preview_seconds (1-600)."
+            "Give exactly one of path (in the library roots), BeatNeat track_id or Plex "
+            "rating_key. Only with a path, set follow_renames to true to play a unique verified "
+            "rename. Otherwise a missing path can return the present path without playback. "
+            "Choose player builtin or "
+            "default_app. Optional start_seconds and preview_seconds (1-600)."
         ),
         "inputSchema": _object_schema(
             {
                 "path": {"type": "string"},
                 "rating_key": {"type": "string"},
+                "track_id": {"type": "integer", "minimum": 1, "maximum": 2**63 - 1},
+                "follow_renames": {"type": "boolean", "default": False},
                 "start_seconds": {"type": "number", "minimum": 0},
                 "preview_seconds": {"type": "number", "minimum": 1, "maximum": 600},
                 "player": {"type": "string", "enum": ["builtin", "default_app"]},
@@ -323,14 +328,22 @@ TOOLS: tuple[dict[str, Any], ...] = (
         "annotations": {"readOnlyHint": True, "idempotentHint": True},
     },
 )
-_PLAY_FIELDS = ("path", "rating_key", "start_seconds", "preview_seconds", "player")
+_PLAY_FIELDS = (
+    "path",
+    "rating_key",
+    "track_id",
+    "follow_renames",
+    "start_seconds",
+    "preview_seconds",
+    "player",
+)
 
 
 def run_tool(client: PlaybackApiClient, name: str, arguments: dict[str, Any]) -> Any:
     """Forward one tool call; raises ``BridgeError`` or ``ValueError``."""
 
     if name == "library_play":
-        body = {key: arguments[key] for key in _PLAY_FIELDS if arguments.get(key) is not None}
+        body = {key: arguments[key] for key in _PLAY_FIELDS if key in arguments}
         return client.call("POST", "/v1/library/play", body)
     if name in {"library_play_stop", "library_play_pause", "library_play_resume"}:
         return client.call("POST", "/v1/library/play/" + name.rsplit("_", 1)[1], {})
@@ -368,7 +381,11 @@ def handle_message(client: PlaybackApiClient, message: dict[str, Any]) -> dict[s
             {
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": False}},
-                "serverInfo": {"name": "beatneat-playback-bridge", "version": BRIDGE_VERSION},
+                "serverInfo": {
+                    "name": "beatneat-playback-bridge",
+                    "title": "BeatNeat",
+                    "version": BRIDGE_VERSION,
+                },
                 "instructions": (
                     "Plays tracks through the running BeatNeat server; never writes media."
                 ),

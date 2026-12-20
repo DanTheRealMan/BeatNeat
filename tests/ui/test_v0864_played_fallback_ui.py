@@ -288,8 +288,9 @@ def test_the_first_successful_year_read_recovers_with_a_check_queued(
         section.check_plays()
         qtbot.waitUntil(lambda: not section._played_runner.busy, timeout=WAIT)
         release[0].set()
-        qtbot.waitUntil(lambda: entered[1].is_set() or not section._years_runner.busy, timeout=WAIT)
-        assert not _range_hidden(section)
+        # The window takes the first read's result a moment after its worker ends. The second
+        # read cannot help: it stays held until the end of this test.
+        qtbot.waitUntil(lambda: not _range_hidden(section), timeout=WAIT)
         assert counted == [0]
     finally:
         for waiting in release:

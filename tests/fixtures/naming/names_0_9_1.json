@@ -1,0 +1,4696 @@
+[
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"Don\u2019t e\u0301toile CON",
+"album":"Tide: Caf\u00e9 e\u0301toile ...",
+"title":"a_b__c .38 Se\u00f1or Caf\u00e9 Caf\u00e9 [1984] [1984] Low .38 Se\u00f1or Low \u6d77\u8fba The Don\u2019t Don\u2019t [1984] Coast? Tide: Se\u00f1or Alder Northgate Caf\u00e9 Low Don\u2019t a_b__c \u6d77\u8fba [1984] AC/DC Caf\u00e9 Tide: 1969 Se\u00f1or ... Don\u2019t AC/DC Alder 1969 AC/DC \"Quoted\"",
+"disc_number":2,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":"\"Quoted\" Don\u2019t"
+},
+"single":true,
+"suffix":".mp3",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3",
+"limit":120,
+"result":null
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"Caf\u00e9 Don\u2019t",
+"album":"1969 Harbour",
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":"Northgate Northgate"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Caf\u00e9 Don\u2019t",
+"1969 Harbour",
+"Unknown Track - Untitled.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"[1984]",
+"album":null,
+"title":"The ... Tide: (Live) \"Quoted\"",
+"disc_number":1,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"[1984]",
+"Unknown Album",
+"01 - The ... Tide_ (Live) _Quoted_.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"\u6d77\u8fba a_b__c",
+"album":"[1984] CON",
+"title":"Northgate CON Harbour Alder",
+"disc_number":1,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":"Kept nnnnn.flac",
+"limit":120,
+"result":[
+"\u6d77\u8fba a_b_c",
+"[1984] CON",
+"Kept nnnnn.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"AC/DC",
+"album":"Se\u00f1or AC/DC Alder CON",
+"title":null,
+"disc_number":1,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":"Tide: The"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"AC_DC",
+"Se\u00f1or AC_DC Alder CON",
+"123 - Untitled.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Caf\u00e9 a_b__c ... .38 ... e\u0301toile e\u0301toile Harbour \u6d77\u8fba (Live) \"Quoted\" Tide: Harbour Coast? \u6d77\u8fba Northgate (Live) CON Caf\u00e9 .38 AC/DC AC/DC Alder Caf\u00e9 CON Coast? 1969 The Don\u2019t \u6d77\u8fba Alder Don\u2019t",
+"title":"Don\u2019t ...",
+"disc_number":1,
+"disc_total":2,
+"track_number":123,
+"track_total":null,
+"artist":"1969"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"Caf\u00e9 a_b_c ... .38 ... \u00e9toile \u00e9toile Harbour \u6d77\u8fba (Live) _Quoted_ Tide_ Harbour Coast_ \u6d77\u8fba Northgate (Live) CON Caf\u00e9 .38 AC_DC AC_DC Alder Caf\u00e9 CON Coast_ 1969 The Don\u2019t \u6d77\u8fba Alder Don\u2019t",
+"01-123 - Don\u2019t.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Caf\u00e9 Coast? \"Quoted\" 1969 AC/DC Tide: (Live) e\u0301toile The Alder \u6d77\u8fba Caf\u00e9 1969 The Coast? Harbour \u6d77\u8fba a_b__c e\u0301toile Low \u6d77\u8fba Se\u00f1or \"Quoted\" 1969 1969 Don\u2019t .38 (Live) e\u0301toile e\u0301toile Northgate Tide:",
+"title":"e\u0301toile Low Don\u2019t 1969 AC/DC e\u0301toile Se\u00f1or \u6d77\u8fba Northgate Tide: The \u6d77\u8fba Low 1969 Don\u2019t a_b__c The Tide: Coast? (Live) Caf\u00e9 a_b__c The Low \u6d77\u8fba a_b__c Northgate (Live) Se\u00f1or Alder The Se\u00f1or Coast? Se\u00f1or AC/DC e\u0301toile \"Quoted\" (Live) ...",
+"disc_number":1,
+"disc_total":1,
+"track_number":null,
+"track_total":null,
+"artist":"\u6d77\u8fba Alder"
+},
+"single":true,
+"suffix":".mp3",
+"kept":"Kept nnnnn.mp3",
+"limit":240,
+"result":[
+"Unknown Artist",
+"Caf\u00e9 Coast_ _Quoted_ 1969 AC_DC Tide_ (Live) \u00e9toile The Alder \u6d77\u8fba Caf\u00e9 1969 The Coast_ Harbour \u6d77\u8fba a_b_c \u00e9toile Low \u6d77\u8fba Se\u00f1or _Quoted_ 1969 1969 Don\u2019t .38 (Live) \u00e9toile \u00e9toile Northgate Tide_",
+"Kept nnnnn.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"1969 Coast?",
+"disc_number":1,
+"disc_total":null,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"Unknown Album",
+"01-01 - 1969 Coast_.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Don\u2019t Harbour Coast? a_b__c \"Quoted\" 1969 .38 \u6d77\u8fba Northgate [1984] \u6d77\u8fba Alder 1969 e\u0301toile .38 Coast? Caf\u00e9 1969 Caf\u00e9 1969 Northgate CON Harbour 1969 Low a_b__c \"Quoted\" e\u0301toile Low The a_b__c Alder \u6d77\u8fba a_b__c",
+"title":"Se\u00f1or (Live)",
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Artist",
+"Don\u2019t Harbour Coast_ a_b_c _Quoted_ 1969 .38 \u6d77\u8fba Northgate [1984] \u6d77\u8fba Alder 1969",
+"02-123 - Se\u00f1or (Live).mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"Don\u2019t Harbour ...",
+"album":"Harbour",
+"title":"(Live) Caf\u00e9 Alder",
+"disc_number":2,
+"disc_total":null,
+"track_number":9,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"Don\u2019t Harbour",
+"Harbour",
+"09 - (Live) Caf\u00e9 Alder.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"(Live) [1984]",
+"album":"1969",
+"title":"Alder .38 The AC/DC The ... .38 [1984] Low \u6d77\u8fba Don\u2019t The \u6d77\u8fba .38 Harbour (Live) Northgate 1969 \"Quoted\" Se\u00f1or e\u0301toile Don\u2019t The \u6d77\u8fba \u6d77\u8fba Se\u00f1or a_b__c Don\u2019t a_b__c (Live) CON",
+"disc_number":1,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"(Live) [1984]",
+"1969",
+"123 - Alder .38 The AC_DC The ... .38 [1984] Low \u6d77\u8fba Don\u2019t The \u6d77\u8fba .38 Harbour (Live) Northgate 1969 _Quoted_ Se\u00f1or \u00e9toile Don\u2019t The \u6d77\u8fba \u6d77\u8fba Se\u00f1or a_b_c Don\u2019t a_b_c (Live) CON.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"[1984] .38 Don\u2019t",
+"album":null,
+"title":"CON ... Alder e\u0301toile (Live) \"Quoted\" .38 .38 Alder AC/DC 1969 (Live) Tide: 1969 Northgate Tide: Coast? Harbour Harbour Alder a_b__c ... Northgate The Don\u2019t \"Quoted\" e\u0301toile .38 (Live) 1969 Don\u2019t",
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"[1984] .38 Don\u2019t",
+"Unknown Album",
+"09 - CON ... Alder \u00e9toile (Live) _Quoted_ .38 .38 Alder AC_DC 1969 (Live) Tide_ 1969 Northgate Tide_ Coast_ Harbour Harbour Alder a_b_c ... Northgate The Don\u2019t _Quoted_ \u00e9toile.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"a_b__c \"Quoted\"",
+"album":"CON a_b__c ... Low (Live) Northgate (Live) AC/DC The e\u0301toile e\u0301toile Coast? AC/DC Tide: [1984] ... e\u0301toile Don\u2019t Tide: Don\u2019t Caf\u00e9 ... ... .38 (Live) .38 Tide: The e\u0301toile Alder Caf\u00e9 Se\u00f1or Tide: .38 The Alder a_b__c .38 \u6d77\u8fba",
+"title":"Low Caf\u00e9 \u6d77\u8fba (Live) ... Caf\u00e9 ... \"Quoted\" .38 \"Quoted\" \"Quoted\" .38 1969 Harbour [1984] \"Quoted\" 1969 .38 The Low Don\u2019t Caf\u00e9 The \"Quoted\" 1969 Don\u2019t Caf\u00e9 (Live) ... \u6d77\u8fba AC/DC",
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"a_b_c _Quoted_",
+"CON a_b_c ... Low (Live) Northgate (Live) AC_DC The \u00e9toile \u00e9toile Coast_ AC_DC Tide_ [1984] ... \u00e9toile",
+"02-123 - Low Caf\u00e9 \u6d77\u8fba (Live) ... Caf\u00e9 ... _Quoted_ .38 _Quoted_ _Quoted_ .38 1969 Harbour [1984] _Quoted_ 1969 .38.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"CON ... AC/DC a_b__c 1969 a_b__c [1984] \u6d77\u8fba Caf\u00e9 \u6d77\u8fba Se\u00f1or .38 Northgate CON Northgate .38 Northgate a_b__c Se\u00f1or a_b__c [1984] Don\u2019t Don\u2019t Caf\u00e9 CON \u6d77\u8fba The Coast? (Live) \"Quoted\" Caf\u00e9 \u6d77\u8fba Se\u00f1or Low Caf\u00e9 Harbour Caf\u00e9 (Live)",
+"title":"AC/DC",
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"CON ... AC_DC a_b_c 1969 a_b_c [1984] \u6d77\u8fba Caf\u00e9 \u6d77\u8fba Se\u00f1or .38 Northgate CON Northgate .38 Northgate a_b_c Se\u00f1or a_b_c [1984] Don\u2019t Don\u2019t Caf\u00e9 CON \u6d77\u8fba The Coast_ (Live) _Quoted_ Caf\u00e9 \u6d77\u8fba Se\u00f1or Low Caf\u00e9 Harbour",
+"02-01 - AC_DC.flac"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":"Alder .38",
+"album":"\"Quoted\" e\u0301toile a_b__c (Live)",
+"title":"Harbour Se\u00f1or a_b__c Don\u2019t",
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":"Caf\u00e9"
+},
+"single":false,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":120,
+"result":null
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":"The",
+"album":"Tide: The AC/DC AC/DC Northgate Tide: \u6d77\u8fba CON Tide: Alder 1969 (Live) Low a_b__c a_b__c a_b__c The .38 ... Harbour Alder CON Alder \"Quoted\" Don\u2019t Don\u2019t (Live) 1969 Don\u2019t Tide: The Coast? (Live) CON Low",
+"title":"Tide: .38 1969 Tide: The Caf\u00e9 e\u0301toile a_b__c Harbour \"Quoted\" \"Quoted\" Don\u2019t Alder Se\u00f1or Tide: (Live) ... \"Quoted\" CON a_b__c Harbour CON Low 1969 Coast? Harbour \u6d77\u8fba [1984] (Live) \u6d77\u8fba CON Caf\u00e9 AC/DC .38 Don\u2019t",
+"disc_number":2,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"Se\u00f1or e\u0301toile Northgate"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"Tide_ .38 1969 Tide_ The Caf\u00e9 \u00e9toile a_b_c Harbour _Quoted_ _Quoted_ Don\u2019t Alder Se\u00f1or - Se\u00f1or \u00e9toile Northgate.flac"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":"a_b__c Tide:",
+"album":"CON",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":200,
+"artist":"Northgate 1969 Alder"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Untitled - Northgate 1969 Alder.m4a"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Coast? (Live) Tide: .38 (Live) Tide: Harbour Harbour ... Se\u00f1or Alder a_b__c Se\u00f1or e\u0301toile Caf\u00e9 1969 Tide: Caf\u00e9 ... Tide: Alder CON Alder AC/DC Don\u2019t Se\u00f1or (Live) [1984] e\u0301toile Don\u2019t Caf\u00e9 .38 [1984] \"Quoted\"",
+"title":"[1984] Alder \"Quoted\" Alder 1969",
+"disc_number":1,
+"disc_total":null,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"[1984] Alder _Quoted_ Alder 1969 - Unknown Artist.mp3"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"CON AC/DC a_b__c \u6d77\u8fba",
+"title":"Se\u00f1or [1984] Alder \u6d77\u8fba ... Harbour Harbour Alder 1969 Harbour e\u0301toile 1969 Caf\u00e9 \"Quoted\" a_b__c \u6d77\u8fba Se\u00f1or The a_b__c a_b__c Harbour Alder Se\u00f1or [1984] ... .38 Se\u00f1or Alder \"Quoted\" (Live) Don\u2019t .38 Low Se\u00f1or",
+"disc_number":1,
+"disc_total":1,
+"track_number":9,
+"track_total":null,
+"artist":"\"Quoted\" ... The"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Se\u00f1or [1984] Alder \u6d77\u8fba ... Harbour Harbour Alder 1969 Harbour \u00e9toile 1969 Caf\u00e9 _Quoted_ a_b_c \u6d77\u8fba Se\u00f1or The a_b_c a_b_c Harbour Alder Se\u00f1or [1984] ... .38 - _Quoted_ ... The.m4a"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":null,
+"disc_number":1,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"Untitled - Unknown Artist.flac"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":"e\u0301toile \"Quoted\" Don\u2019t",
+"album":null,
+"title":"a_b__c Caf\u00e9 1969 .38 The",
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":9,
+"artist":"\u6d77\u8fba \u6d77\u8fba AC/DC"
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"a_b_c Caf\u00e9 1969 .38 The - \u6d77\u8fba \u6d77\u8fba AC_DC.flac"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":"Northgate Se\u00f1or",
+"album":"Alder 1969 Caf\u00e9 \"Quoted\"",
+"title":null,
+"disc_number":1,
+"disc_total":1,
+"track_number":null,
+"track_total":null,
+"artist":"Se\u00f1or"
+},
+"single":true,
+"suffix":".mp3",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3",
+"limit":240,
+"result":[
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":"Don\u2019t ... Alder",
+"album":null,
+"title":"(Live) .38 Caf\u00e9",
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"(Live) .38 Caf\u00e9 - Unknown Artist.flac"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":null,
+"album":".38 \"Quoted\" Tide: AC/DC",
+"title":"CON Tide: Tide: .38 Coast? e\u0301toile ... Se\u00f1or AC/DC Caf\u00e9 Don\u2019t \u6d77\u8fba Tide: .38 Tide: Caf\u00e9 [1984] Northgate AC/DC Northgate Tide: a_b__c The Tide: Harbour (Live) Harbour Caf\u00e9 Harbour \"Quoted\" AC/DC \"Quoted\" Alder Northgate Low",
+"disc_number":2,
+"disc_total":null,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":240,
+"result":[
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":"The",
+"album":"e\u0301toile AC/DC ...",
+"title":"e\u0301toile (Live) \"Quoted\" \u6d77\u8fba Caf\u00e9",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"e\u0301toile"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"\u00e9toile (Live) _Quoted_ \u6d77\u8fba Caf\u00e9 - \u00e9toile.m4a"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":"Se\u00f1or \u6d77\u8fba \u6d77\u8fba",
+"album":null,
+"title":".38 1969 AC/DC e\u0301toile The",
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"\u202438 1969 AC_DC \u00e9toile The - Unknown Artist.m4a"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":"1969",
+"album":"Low",
+"title":"[1984]",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"[1984] - Unknown Artist.flac"
+]
+},
+{
+"pattern":"{title} - {artist}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Tide:",
+"title":".38",
+"disc_number":2,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":"[1984]"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"\u202438 - [1984].flac"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":"The Caf\u00e9",
+"album":"AC/DC Caf\u00e9",
+"title":".38 Caf\u00e9 e\u0301toile a_b__c \"Quoted\" Northgate CON (Live) CON Se\u00f1or a_b__c Northgate \u6d77\u8fba [1984] [1984] ... Tide: Don\u2019t Tide: \u6d77\u8fba Coast? 1969 \"Quoted\" a_b__c Tide: Tide: Tide: Se\u00f1or Don\u2019t e\u0301toile The [1984] e\u0301toile Alder",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"a_b__c"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"a_b_c - \u202438 Caf\u00e9 \u00e9toile a_b_c _Quoted_ Northgate CON (Live) CON Se\u00f1or a_b_c Northgate \u6d77\u8fba [1984] [1984] ... Tide_ Don\u2019t Tide_ \u6d77\u8fba Coast_ 1969 _Quoted_ a_b_c Tide_ Tide_ Tide.mp3"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":"...",
+"album":"Alder",
+"title":"AC/DC The ... Caf\u00e9 Don\u2019t Don\u2019t ... The Caf\u00e9 a_b__c Northgate e\u0301toile \u6d77\u8fba Northgate \u6d77\u8fba AC/DC The Don\u2019t AC/DC .38 \"Quoted\" \"Quoted\" Caf\u00e9 Don\u2019t CON The ... ... CON The Don\u2019t 1969 Low The Coast? The The",
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":9,
+"artist":"Coast?"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Coast_ - AC_DC The ... Caf\u00e9 Don\u2019t Don\u2019t ... The Caf\u00e9 a_b_c Northgate \u00e9toile \u6d77\u8fba Northgate \u6d77\u8fba AC_DC The Don\u2019t AC_DC .38 _Quoted_ _Quoted_ Caf\u00e9 Don\u2019t CON The ... ... CON The Don\u2019t.m4a"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist - Untitled.mp3"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":"...",
+"album":"\"Quoted\" (Live) Don\u2019t Coast? The CON Se\u00f1or Don\u2019t AC/DC Don\u2019t [1984] (Live) a_b__c Low 1969 a_b__c \u6d77\u8fba Coast? Don\u2019t \"Quoted\" \"Quoted\" e\u0301toile Caf\u00e9 ... Northgate The AC/DC [1984] 1969 The a_b__c",
+"title":"The Alder",
+"disc_number":2,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":"1969 \u6d77\u8fba"
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":240,
+"result":[
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":"CON Se\u00f1or",
+"album":"Tide: The",
+"title":"The Coast? \"Quoted\" \u6d77\u8fba",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Artist - The Coast_ _Quoted_ \u6d77\u8fba.mp3"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":"Alder",
+"album":null,
+"title":null,
+"disc_number":1,
+"disc_total":1,
+"track_number":null,
+"track_total":null,
+"artist":"... Coast?"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"\u2024\u2024\u2024 Coast_ - Untitled.m4a"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":"Caf\u00e9 The",
+"album":null,
+"title":"\u6d77\u8fba Tide: Low Se\u00f1or [1984]",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnn.flac",
+"limit":120,
+"result":[
+"Kept nnnnn.flac"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":"Se\u00f1or ... (Live)",
+"album":"1969 CON",
+"title":"Harbour Caf\u00e9 AC/DC AC/DC AC/DC e\u0301toile e\u0301toile (Live) Caf\u00e9 Coast? Harbour Caf\u00e9 Harbour AC/DC Low Tide: \u6d77\u8fba Coast? a_b__c AC/DC (Live) \"Quoted\" Alder ... The [1984] Caf\u00e9 The \u6d77\u8fba CON [1984] Alder Don\u2019t Northgate CON",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"a_b__c Coast?"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"a_b_c Coast_ - Harbour Caf\u00e9 AC_DC AC_DC AC_DC \u00e9toile \u00e9toile (Live) Caf\u00e9 Coast_ Harbour Caf\u00e9 Harbour AC_DC Low Tide.m4a"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"(Live) .38 Coast? Caf\u00e9 The (Live) .38 CON Coast? e\u0301toile Se\u00f1or [1984] The Coast? Northgate 1969 Tide: (Live) Tide: The ... Northgate CON CON The ... e\u0301toile (Live) Caf\u00e9 .38 .38 Tide: \"Quoted\" Don\u2019t .38 Northgate The Don\u2019t Coast?",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":"..."
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"_ - (Live) .38 Coast_ Caf\u00e9 The (Live) .38 CON Coast_ \u00e9toile Se\u00f1or [1984] The Coast_ Northgate 1969 Tide_ (Live) Tide_ The ... Northgate CON CON The ... \u00e9toile (Live) Caf\u00e9 .38.m4a"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":"e\u0301toile (Live) Don\u2019t",
+"album":"Se\u00f1or (Live) Low CON Low Coast? Caf\u00e9 AC/DC ... Alder Low The Se\u00f1or \"Quoted\" Low \"Quoted\" Northgate [1984] Se\u00f1or \u6d77\u8fba .38 Tide: e\u0301toile Alder Se\u00f1or Tide: Northgate Alder ... Low Northgate AC/DC Harbour \"Quoted\" ... Alder CON The 1969",
+"title":"The \"Quoted\" \"Quoted\" Don\u2019t Don\u2019t e\u0301toile Harbour CON Tide: The \"Quoted\" (Live) Alder e\u0301toile (Live) Alder \"Quoted\" Se\u00f1or The .38 e\u0301toile Northgate Se\u00f1or (Live) Caf\u00e9 a_b__c Alder .38 Alder Harbour a_b__c .38 The Alder (Live) Se\u00f1or Low a_b__c [1984] a_b__c",
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":200,
+"artist":"AC/DC Tide:"
+},
+"single":false,
+"suffix":".mp3",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3",
+"limit":240,
+"result":[
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":".38",
+"album":"Low e\u0301toile (Live)",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"The \"Quoted\" Alder"
+},
+"single":false,
+"suffix":".m4a",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a",
+"limit":120,
+"result":null
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Don\u2019t [1984]",
+"title":null,
+"disc_number":1,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":".38 Coast? Northgate"
+},
+"single":false,
+"suffix":".m4a",
+"kept":"Kept nnnnn.m4a",
+"limit":120,
+"result":[
+"Kept nnnnn.m4a"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":"... \u6d77\u8fba",
+"album":null,
+"title":"Coast? Se\u00f1or e\u0301toile \u6d77\u8fba Northgate",
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist - Coast_ Se\u00f1or \u00e9toile \u6d77\u8fba Northgate.mp3"
+]
+},
+{
+"pattern":"{artist} - {title}.mp3",
+"metadata":{
+"album_artist":"... Alder AC/DC",
+"album":"e\u0301toile",
+"title":"\u6d77\u8fba Harbour .38",
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist - \u6d77\u8fba Harbour .38.mp3"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"Low CON 1969",
+"album":"Don\u2019t The (Live) Alder \u6d77\u8fba Harbour Caf\u00e9 Alder Tide: 1969 CON Alder \u6d77\u8fba e\u0301toile e\u0301toile AC/DC Don\u2019t Caf\u00e9 \u6d77\u8fba a_b__c Caf\u00e9 (Live) .38 [1984] Low (Live) AC/DC a_b__c Don\u2019t \u6d77\u8fba a_b__c Caf\u00e9 (Live) Tide:",
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Artist",
+"Don\u2019t The (Live) Alder \u6d77\u8fba Harbour Caf\u00e9 Alder Tide_ 1969 CON Alder \u6d77\u8fba \u00e9toile \u00e9toile",
+"02-123 - Untitled.mp3"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":".38 [1984] Northgate CON \"Quoted\" [1984] 1969 The \"Quoted\" (Live) Northgate (Live) (Live) 1969 CON Don\u2019t \u6d77\u8fba \"Quoted\" Alder (Live) Don\u2019t Harbour e\u0301toile Coast? Northgate AC/DC AC/DC Alder Se\u00f1or Caf\u00e9 .38",
+"title":null,
+"disc_number":1,
+"disc_total":1,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":"Kept nnnnn.m4a",
+"limit":120,
+"result":[
+"Unknown Artist",
+"\u202438 [1984] Northgate CON _Quoted_ [1984] 1969 The _Quoted_ (Live) Northgate (Live) (Live)",
+"Kept nnnnn.m4a"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"Harbour a_b__c",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":null,
+"artist":"e\u0301toile Harbour"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"\u00e9toile Harbour",
+"Unknown Album",
+"01-09 - Harbour a_b_c.mp3"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"\"Quoted\" AC/DC",
+"title":"(Live)",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":"CON Caf\u00e9"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"CON Caf\u00e9",
+"_Quoted_ AC_DC",
+"01-09 - (Live).flac"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"Caf\u00e9 [1984]",
+"album":"Harbour",
+"title":"Alder Caf\u00e9 1969 CON e\u0301toile",
+"disc_number":1,
+"disc_total":1,
+"track_number":1,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"Harbour",
+"01-01 - Alder Caf\u00e9 1969 CON \u00e9toile.m4a"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"Se\u00f1or AC/DC",
+"album":"\"Quoted\" ...",
+"title":"The \"Quoted\" \"Quoted\" a_b__c \u6d77\u8fba The \"Quoted\" AC/DC e\u0301toile Don\u2019t ... Se\u00f1or (Live) \"Quoted\" Se\u00f1or Harbour Se\u00f1or a_b__c ... (Live) Alder Tide: [1984] Alder 1969 \u6d77\u8fba [1984] AC/DC \u6d77\u8fba Caf\u00e9 a_b__c Caf\u00e9 \u6d77\u8fba 1969 Don\u2019t Northgate (Live) Low Alder Northgate",
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":".38"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"\u202438",
+"_Quoted_",
+"02-09 - The _Quoted_ _Quoted_ a_b_c \u6d77\u8fba The _Quoted_ AC_DC \u00e9toile Don\u2019t ... Se\u00f1or (Live) _Quoted_ Se\u00f1or Harbour Se\u00f1or a_b_c ... (Live) Alder Tide_ [1984] Alder 1969 \u6d77\u8fba [1984].mp3"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"Northgate Caf\u00e9 ...",
+"album":"(Live)",
+"title":"Low \u6d77\u8fba",
+"disc_number":1,
+"disc_total":1,
+"track_number":9,
+"track_total":null,
+"artist":"Coast? \u6d77\u8fba \"Quoted\""
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"Coast_ \u6d77\u8fba _Quoted_",
+"(Live)",
+"01-09 - Low \u6d77\u8fba.m4a"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"The \"Quoted\" [1984] The",
+"title":"The 1969 Low Low Low",
+"disc_number":1,
+"disc_total":2,
+"track_number":123,
+"track_total":123,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"The _Quoted_ [1984] The",
+"01-123 - The 1969 Low Low Low.flac"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"Alder",
+"album":"Se\u00f1or Northgate AC/DC Tide: \"Quoted\" (Live) The Alder Don\u2019t ... Don\u2019t e\u0301toile \"Quoted\" Se\u00f1or 1969 The \u6d77\u8fba \"Quoted\" Tide: Se\u00f1or Coast? (Live) CON \"Quoted\" Low Se\u00f1or \u6d77\u8fba Tide: e\u0301toile Harbour",
+"title":"Low Se\u00f1or \u6d77\u8fba Coast? The",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":200,
+"artist":"\"Quoted\""
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"_Quoted_",
+"Se\u00f1or Northgate AC_DC Tide_ _Quoted_ (Live) The Alder Don\u2019t ... Don\u2019t \u00e9toile _Quoted_ Se\u00f1or 1969 The \u6d77\u8fba _Quoted_ Tide_ Se\u00f1or Coast_ (Live) CON _Quoted_ Low Se\u00f1or \u6d77\u8fba Tide_ \u00e9toile Harbour",
+"01 - Low Se\u00f1or \u6d77\u8fba Coast_ The.m4a"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"a_b__c Se\u00f1or",
+"album":null,
+"title":null,
+"disc_number":1,
+"disc_total":null,
+"track_number":123,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"Unknown Album",
+"01-123 - Untitled.flac"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"AC/DC",
+"album":"(Live) CON Alder \"Quoted\"",
+"title":"Coast? Alder Se\u00f1or \u6d77\u8fba .38",
+"disc_number":1,
+"disc_total":1,
+"track_number":123,
+"track_total":123,
+"artist":"Tide: Alder"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Tide_ Alder",
+"(Live) CON Alder _Quoted_",
+"01-123 - Coast_ Alder Se\u00f1or \u6d77\u8fba .38.m4a"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"... (Live) Caf\u00e9",
+"title":"e\u0301toile Harbour Northgate Northgate \"Quoted\" \"Quoted\" CON \u6d77\u8fba AC/DC Caf\u00e9 AC/DC .38 \"Quoted\" .38 The CON 1969 Tide: 1969 Low (Live) CON CON Don\u2019t \"Quoted\" Harbour \"Quoted\" Northgate ... [1984] Northgate Don\u2019t The",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":200,
+"artist":"(Live) Northgate"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"(Live) Northgate",
+"\u2024\u2024\u2024 (Live) Caf\u00e9",
+"01-09 - \u00e9toile Harbour Northgate Northgate _Quoted_ _Quoted_ CON \u6d77\u8fba AC_DC Caf\u00e9 AC_DC .38 _Quoted_ .38 The CON 1969 Tide_ 1969 Low (Live) CON CON Don\u2019t _Quoted_ Harbour _Quoted.mp3"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"Caf\u00e9 Coast?",
+"album":"a_b__c Don\u2019t 1969 Caf\u00e9 Caf\u00e9 Se\u00f1or Don\u2019t AC/DC .38 AC/DC AC/DC ... (Live) CON [1984] Don\u2019t Low [1984] Alder Caf\u00e9 ... Coast? [1984] The The \"Quoted\" Low Harbour Don\u2019t ... (Live) The Don\u2019t (Live)",
+"title":"\u6d77\u8fba \"Quoted\" (Live)",
+"disc_number":1,
+"disc_total":1,
+"track_number":9,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Artist",
+"a_b_c Don\u2019t 1969 Caf\u00e9 Caf\u00e9 Se\u00f1or Don\u2019t AC_DC .38 AC_DC AC_DC ... (Live)",
+"01-09 - \u6d77\u8fba _Quoted_ (Live).m4a"
+]
+},
+{
+"pattern":"{artist}/{album}/{disc_track} - {title}.mp3",
+"metadata":{
+"album_artist":"Northgate",
+"album":"CON AC/DC a_b__c a_b__c Tide: The a_b__c AC/DC AC/DC Caf\u00e9 Alder [1984] [1984] 1969 Caf\u00e9 Don\u2019t Alder Caf\u00e9 e\u0301toile 1969 Don\u2019t Caf\u00e9 The \"Quoted\" \"Quoted\" ... Alder a_b__c \u6d77\u8fba Low Don\u2019t",
+"title":"Don\u2019t \u6d77\u8fba Caf\u00e9 CON",
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":"Tide: AC/DC Caf\u00e9"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Tide_ AC_DC Caf\u00e9",
+"CON AC_DC a_b_c a_b_c Tide_ The a_b_c AC_DC AC_DC Caf\u00e9 Alder [1984] [1984] 1969 Caf\u00e9 Don\u2019t Alder Caf\u00e9 \u00e9toile 1969 Don\u2019t Caf\u00e9 The _Quoted_ _Quoted_ ... Alder a_b_c \u6d77\u8fba Low Don\u2019t",
+"Unknown Track - Don\u2019t \u6d77\u8fba Caf\u00e9 CON.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":"AC/DC Coast? Alder",
+"album":"AC/DC Harbour Se\u00f1or AC/DC",
+"title":"Low e\u0301toile \"Quoted\" 1969 e\u0301toile Don\u2019t e\u0301toile .38 ... Caf\u00e9 Se\u00f1or 1969 e\u0301toile \"Quoted\" \"Quoted\" The AC/DC CON ... Harbour AC/DC Low Tide: ... Harbour Alder Northgate \"Quoted\" AC/DC CON e\u0301toile AC/DC .38 \"Quoted\"",
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":200,
+"artist":"a_b__c Northgate Coast?"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"AC_DC Coast_ Alder",
+"AC_DC Harbour Se\u00f1or AC_DC",
+"Low \u00e9toile _Quoted_ 1969 \u00e9toile Don\u2019t \u00e9toile .38 ... Caf\u00e9 Se\u00f1or 1969 \u00e9toile _Quoted_ _Quoted_ The AC_DC CON ... Harbour AC_DC Low Tide_ ... Harbour Alder Northgate _Quoted.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"The [1984] Coast? .38 ... e\u0301toile Don\u2019t ... The Coast? Low Caf\u00e9 Northgate Coast? 1969 The a_b__c Low Don\u2019t Low Se\u00f1or AC/DC Don\u2019t .38 ... \"Quoted\" (Live) Alder .38 Se\u00f1or Low AC/DC .38 \u6d77\u8fba ... a_b__c Harbour Se\u00f1or e\u0301toile Don\u2019t",
+"disc_number":1,
+"disc_total":2,
+"track_number":1,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"Unknown Album",
+"The [1984] Coast_ .38 ... \u00e9toile Don\u2019t ... The Coast_ Low Caf\u00e9 Northgate Coast_ 1969 The a_b_c Low Don\u2019t Low Se\u00f1or AC_DC Don\u2019t .38 ... _Quoted_ (Live) Alder .38 Se\u00f1or Low AC_DC.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":"Don\u2019t \u6d77\u8fba Don\u2019t",
+"album":null,
+"title":null,
+"disc_number":1,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Don\u2019t \u6d77\u8fba Don\u2019t",
+"Unknown Album",
+"Untitled.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"Alder CON (Live) a_b__c ... a_b__c Se\u00f1or e\u0301toile CON AC/DC \"Quoted\" .38 Se\u00f1or Caf\u00e9 ... \"Quoted\" Low a_b__c (Live) Northgate Northgate Harbour Coast? Northgate AC/DC \u6d77\u8fba Northgate .38 Harbour Coast? The Northgate AC/DC",
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":"a_b__c Harbour \u6d77\u8fba"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"Unknown Album",
+"Alder CON (Live) a_b_c ... a_b_c Se\u00f1or \u00e9toile CON AC_DC _Quoted_ .38 Se\u00f1or Caf\u00e9 ... _Quoted_ Low a_b_c (Live) Northgate Northgate Harbour Coast_ Northgate AC_DC \u6d77\u8fba Northgate.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":"\"Quoted\" [1984]",
+"album":null,
+"title":"Se\u00f1or [1984] \u6d77\u8fba Low The Tide: The [1984] ... a_b__c Low Caf\u00e9 e\u0301toile The Coast? Tide: 1969 CON (Live) Alder .38 [1984] .38 1969 Caf\u00e9 Alder a_b__c ... Se\u00f1or \u6d77\u8fba Caf\u00e9 .38 The Caf\u00e9 Harbour \u6d77\u8fba \u6d77\u8fba [1984] Alder Coast?",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"_Quoted_ [1984]",
+"Unknown Album",
+"Se\u00f1or [1984] \u6d77\u8fba Low The Tide_ The [1984] ... a_b_c Low Caf\u00e9 \u00e9toile The Coast_ Tide_ 1969 CON (Live) Alder .38 [1984] .38 1969 Caf\u00e9 Alder a_b_c ... Se\u00f1or \u6d77\u8fba Caf\u00e9 .38 The Caf\u00e9.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":"(Live) Northgate Caf\u00e9",
+"album":"Alder \"Quoted\"",
+"title":".38 e\u0301toile Alder AC/DC Coast? 1969 The Low (Live) Northgate ... The Coast? Low [1984] .38 Se\u00f1or a_b__c ... Don\u2019t Low Coast? ... Harbour Northgate Tide: Se\u00f1or Se\u00f1or Se\u00f1or The The CON CON CON \"Quoted\" Se\u00f1or [1984] a_b__c",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":"Low [1984]"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"(Live) Northgate Caf\u00e9",
+"Alder _Quoted_",
+"\u202438 \u00e9toile Alder AC_DC Coast_ 1969 The Low (Live) Northgate ... The Coast_ Low [1984] .38 Se\u00f1or a_b_c ... Don\u2019t Low Coast_ ... Harbour Northgate Tide_ Se\u00f1or Se\u00f1or Se\u00f1or The The.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":"\"Quoted\" Se\u00f1or Caf\u00e9",
+"album":"\"Quoted\" Low 1969 Don\u2019t Tide: \"Quoted\" ... ... 1969 .38 ... Se\u00f1or e\u0301toile Northgate a_b__c Se\u00f1or Low \"Quoted\" \"Quoted\" 1969 Se\u00f1or Caf\u00e9 \"Quoted\" Northgate Coast? e\u0301toile e\u0301toile Coast? [1984] Coast?",
+"title":"Tide: .38 Coast? 1969",
+"disc_number":1,
+"disc_total":2,
+"track_number":1,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"_Quoted_ Se\u00f1or Caf\u00e9",
+"_Quoted_ Low 1969 Don\u2019t Tide_ _Quoted_ ... ... 1969 .38 ... Se\u00f1or \u00e9toile Northgate a_b_c Se\u00f1or Low _Quoted_ _Quoted_ 1969 Se\u00f1or Caf\u00e9 _Quoted_ Northgate Coast_ \u00e9toile \u00e9toile Coast_ [1984] Coast_",
+"Tide_ .38 Coast_ 1969.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":"AC/DC",
+"album":null,
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"AC_DC",
+"Unknown Album",
+"Untitled.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":"a_b__c Don\u2019t",
+"album":"a_b__c Low Coast? [1984] CON Northgate \"Quoted\" Caf\u00e9 Caf\u00e9 1969 Harbour .38 Caf\u00e9 Alder Alder Alder 1969 Tide: Harbour \u6d77\u8fba AC/DC Low .38 Tide: Coast? CON Northgate ... Caf\u00e9 .38 (Live) Harbour \"Quoted\" a_b__c The .38",
+"title":"Low \u6d77\u8fba \"Quoted\" 1969 The Caf\u00e9 (Live) Alder 1969 Harbour \"Quoted\" 1969 Low Low Caf\u00e9 The [1984] Harbour Alder e\u0301toile 1969 Harbour ... Caf\u00e9 Low Northgate Don\u2019t \"Quoted\" .38 Don\u2019t Northgate Coast?",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"The"
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"a_b_c Don\u2019t",
+"a_b_c Low Coast_ [1984] CON Northgate _Quoted_ Caf\u00e9 Caf\u00e9 1969 Harbour .38 Caf\u00e9 Alder Alder Alder 1969 Tide",
+"Low \u6d77\u8fba _Quoted_ 1969 The Caf\u00e9 (Live) Alder 1969 Harbour _Quoted_ 1969 Low Low Caf\u00e9 The [1984] Harbour Alder.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":"[1984] CON",
+"album":".38 Tide: Don\u2019t The a_b__c 1969 Harbour CON e\u0301toile Coast? Coast? Northgate \"Quoted\" The \"Quoted\" \u6d77\u8fba Harbour Tide: Tide: \u6d77\u8fba Caf\u00e9 1969 Se\u00f1or Low Caf\u00e9 Low Tide: Northgate \u6d77\u8fba \u6d77\u8fba Northgate [1984] Don\u2019t Harbour Tide: Northgate",
+"title":"e\u0301toile .38",
+"disc_number":1,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":"Kept nnnnn.mp3",
+"limit":120,
+"result":[
+"[1984] CON",
+"\u202438 Tide_ Don\u2019t The a_b_c 1969 Harbour CON \u00e9toile Coast_ Coast_ Northgate _Quoted_ The",
+"Kept nnnnn.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":"The [1984] The",
+"album":"e\u0301toile",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"The [1984] The",
+"\u00e9toile",
+"Untitled.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":"Coast? Don\u2019t Don\u2019t",
+"album":null,
+"title":"CON Don\u2019t .38 ... AC/DC",
+"disc_number":1,
+"disc_total":1,
+"track_number":1,
+"track_total":200,
+"artist":"AC/DC The a_b__c"
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Coast_ Don\u2019t Don\u2019t",
+"Unknown Album",
+"CON Don\u2019t .38 ... AC_DC.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":"Harbour \u6d77\u8fba",
+"album":"\u6d77\u8fba The [1984]",
+"title":"Caf\u00e9 Harbour",
+"disc_number":1,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"AC/DC .38"
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Harbour \u6d77\u8fba",
+"\u6d77\u8fba The [1984]",
+"Caf\u00e9 Harbour.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"\u6d77\u8fba",
+"title":"e\u0301toile",
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":"Alder Don\u2019t"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"\u6d77\u8fba",
+"\u00e9toile.mp3"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":null,
+"disc_number":1,
+"disc_total":2,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"01-01 - Unknown Artist - Untitled.mp3"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":"Se\u00f1or",
+"album":"Northgate [1984] \"Quoted\" Se\u00f1or Harbour ... 1969 Northgate Coast? Northgate e\u0301toile Tide: Don\u2019t e\u0301toile ... (Live) [1984] ... Alder (Live) [1984] Alder Coast? Se\u00f1or Caf\u00e9 1969 AC/DC e\u0301toile (Live) a_b__c",
+"title":"a_b__c Coast? \"Quoted\" \u6d77\u8fba 1969 ... Se\u00f1or e\u0301toile Low CON .38 Don\u2019t .38 Alder Tide: Tide: Alder (Live) ... Caf\u00e9 Low The .38 Coast? Caf\u00e9 \"Quoted\" a_b__c Don\u2019t \"Quoted\" The a_b__c AC/DC (Live) The Coast? Low Caf\u00e9 1969",
+"disc_number":2,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"Northgate"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Track - Northgate - a_b_c Coast_ _Quoted_ \u6d77\u8fba 1969 ... Se\u00f1or \u00e9toile Low CON .38 Don\u2019t .38 Alder Tide_ Tide_ Alder (Live) ... Caf\u00e9 Low The .38 Coast_ Caf\u00e9 _Quoted_ a_b_c.flac"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":"1969 Caf\u00e9",
+"album":null,
+"title":"... ...",
+"disc_number":1,
+"disc_total":null,
+"track_number":123,
+"track_total":123,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"123 - Unknown Artist - _.m4a"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":"The",
+"album":null,
+"title":"[1984] Low e\u0301toile [1984]",
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Track - Unknown Artist - [1984] Low \u00e9toile [1984].flac"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":"...",
+"album":"e\u0301toile The Tide: AC/DC",
+"title":"Alder Alder Don\u2019t The AC/DC Harbour ... Coast? CON Low Caf\u00e9 The Tide: e\u0301toile Se\u00f1or AC/DC CON \u6d77\u8fba Coast? e\u0301toile Caf\u00e9 CON Alder \u6d77\u8fba (Live) Tide: Coast? The Don\u2019t CON (Live) Northgate Coast? \"Quoted\" Harbour Alder",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":200,
+"artist":"Alder \"Quoted\" Alder"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"01 - Alder _Quoted_ Alder - Alder Alder Don\u2019t The AC_DC Harbour ... Coast_ CON Low Caf\u00e9 The Tide_ \u00e9toile Se\u00f1or AC_DC.m4a"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"Coast? AC/DC Alder Don\u2019t",
+"disc_number":2,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"e\u0301toile Alder"
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Track - \u00e9toile Alder - Coast_ AC_DC Alder Don\u2019t.mp3"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"a_b__c The",
+"title":"Don\u2019t Coast? Se\u00f1or Alder Caf\u00e9 CON \u6d77\u8fba [1984] Low \"Quoted\" The AC/DC Don\u2019t .38 [1984] Don\u2019t CON ... 1969 Low Coast? .38 Northgate ... Don\u2019t Harbour Se\u00f1or AC/DC Northgate Low Northgate The Coast? .38",
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Track - Unknown Artist - Don\u2019t Coast_ Se\u00f1or Alder Caf\u00e9 CON \u6d77\u8fba [1984] Low _Quoted_ The AC_DC Don\u2019t .38 [1984] Don\u2019t CON ... 1969 Low Coast_ .38 Northgate ... Don\u2019t.flac"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"(Live) 1969 .38 Northgate AC/DC The Low 1969 e\u0301toile Se\u00f1or Don\u2019t Coast? CON CON Se\u00f1or AC/DC \"Quoted\" e\u0301toile Harbour \u6d77\u8fba (Live) (Live) Caf\u00e9 The Alder CON \u6d77\u8fba Don\u2019t .38 Don\u2019t Caf\u00e9 [1984]",
+"title":"(Live) 1969 AC/DC Coast?",
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Track - Unknown Artist - (Live) 1969 AC_DC Coast_.mp3"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":"e\u0301toile Se\u00f1or",
+"album":"(Live) CON",
+"title":"\u6d77\u8fba .38",
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":200,
+"artist":"(Live) The Tide:"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"09 - (Live) The Tide_ - \u6d77\u8fba .38.m4a"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":"... Se\u00f1or",
+"album":"a_b__c \"Quoted\" a_b__c 1969 Don\u2019t \u6d77\u8fba CON Caf\u00e9 Tide: e\u0301toile (Live) \"Quoted\" ... e\u0301toile [1984] Northgate ... ... 1969 1969 Tide: e\u0301toile The (Live) (Live) [1984] AC/DC .38 a_b__c (Live)",
+"title":"Coast? \u6d77\u8fba \"Quoted\" [1984]",
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"123 - Unknown Artist - Coast_ \u6d77\u8fba _Quoted_ [1984].flac"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":"Northgate",
+"album":"Don\u2019t (Live) Northgate .38",
+"title":"\u6d77\u8fba AC/DC AC/DC",
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"02-01 - Unknown Artist - \u6d77\u8fba AC_DC AC_DC.flac"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"[1984] 1969",
+"title":"Se\u00f1or Se\u00f1or .38 Se\u00f1or",
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":"... \"Quoted\" Alder"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"02-09 - \u2024\u2024\u2024 _Quoted_ Alder - Se\u00f1or Se\u00f1or .38 Se\u00f1or.mp3"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Se\u00f1or (Live) [1984] Northgate",
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":"e\u0301toile"
+},
+"single":true,
+"suffix":".mp3",
+"kept":"Kept nnnnn.mp3",
+"limit":240,
+"result":[
+"Kept nnnnn.mp3"
+]
+},
+{
+"pattern":"{disc_track} - {artist} - {title}.mp3",
+"metadata":{
+"album_artist":".38",
+"album":null,
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"123 - Unknown Artist - Untitled.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"e\u0301toile a_b__c AC/DC The \"Quoted\" CON The ... .38 Coast? [1984] Northgate 1969 Northgate Alder 1969 Alder Se\u00f1or Tide: Alder Coast? CON AC/DC Se\u00f1or Alder 1969 Harbour [1984] Low [1984] ... (Live) Coast? .38 \"Quoted\" The Low",
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":200,
+"artist":"The Harbour Don\u2019t"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"Unknown Album [02-09] \u00e9toile a_b_c AC_DC The _Quoted_ CON The ... .38 Coast_ [1984] Northgate 1969 Northgate Alder 1969 Alder Se\u00f1or Tide_ Alder Coast_ CON AC_DC Se\u00f1or Alder.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":"CON ...",
+"album":"The Se\u00f1or \"Quoted\" Don\u2019t Northgate (Live) Harbour The [1984] [1984] Northgate Northgate CON Tide: e\u0301toile a_b__c [1984] Northgate CON Northgate Tide: 1969 \"Quoted\" Northgate Tide: Low Northgate \"Quoted\" (Live) Northgate Se\u00f1or .38 ... The e\u0301toile Northgate (Live)",
+"title":"Caf\u00e9",
+"disc_number":1,
+"disc_total":null,
+"track_number":1,
+"track_total":null,
+"artist":"[1984] Tide:"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"_CON",
+"The Se\u00f1or _Quoted_ Don\u2019t Northgate (Live) Harbour The [1984] [1984] Northgate Northgate CON Tide [01] Caf\u00e9.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":"The ... The",
+"album":"Northgate (Live) CON e\u0301toile",
+"title":null,
+"disc_number":1,
+"disc_total":1,
+"track_number":null,
+"track_total":null,
+"artist":"[1984] 1969"
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"The ... The",
+"Northgate (Live) CON \u00e9toile [Unknown Track] Untitled.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"Don\u2019t",
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":123,
+"artist":"AC/DC (Live)"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"Unknown Album [123] Don\u2019t.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"\"Quoted\"",
+"title":"Coast? CON Northgate CON Harbour Low e\u0301toile e\u0301toile Tide: AC/DC \u6d77\u8fba CON (Live) \u6d77\u8fba AC/DC .38 Caf\u00e9 \u6d77\u8fba ... ... Harbour Low AC/DC a_b__c Se\u00f1or Alder .38 \u6d77\u8fba Coast? AC/DC AC/DC AC/DC",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"_Quoted_ [01] Coast_ CON Northgate CON Harbour Low \u00e9toile \u00e9toile Tide_ AC_DC \u6d77\u8fba CON (Live) \u6d77\u8fba AC_DC .38 Caf\u00e9 \u6d77\u8fba ... ... Harbour Low AC_DC a_b_c Se\u00f1or Alder .38 \u6d77\u8fba Coast_ AC_DC.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":"Coast? Don\u2019t \"Quoted\"",
+"album":"Harbour Don\u2019t",
+"title":"a_b__c [1984] Harbour Alder",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Coast_ Don\u2019t _Quoted_",
+"Harbour Don\u2019t [01-09] a_b_c [1984] Harbour Alder.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":".38 Northgate",
+"album":"Northgate 1969 1969 Low",
+"title":"\"Quoted\"",
+"disc_number":1,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"\u202438 Northgate",
+"Northgate 1969 1969 Low [01] _Quoted_.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"[1984] e\u0301toile",
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":"\u6d77\u8fba"
+},
+"single":false,
+"suffix":".m4a",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a",
+"limit":240,
+"result":[
+"Unknown Artist",
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":"Low \u6d77\u8fba",
+"album":"Harbour .38",
+"title":"(Live)",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":".38 Low Harbour"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Low \u6d77\u8fba",
+"Harbour .38 [Unknown Track] (Live).m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":null,
+"disc_number":2,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"Caf\u00e9 Tide:"
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":120,
+"result":null
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":"e\u0301toile [1984] Northgate",
+"album":"e\u0301toile Low Coast? a_b__c (Live) CON Harbour (Live) Tide: \u6d77\u8fba Caf\u00e9 Coast? AC/DC a_b__c e\u0301toile \"Quoted\" .38 \"Quoted\" Alder a_b__c \"Quoted\" Tide: Low \"Quoted\" Low Don\u2019t \"Quoted\" 1969 Alder a_b__c Northgate e\u0301toile (Live) CON Harbour",
+"title":"1969 Tide: 1969 Low",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"\u00e9toile [1984] Northgate",
+"\u00e9toile Low Coast_ a_b_c (Live) CON Harbour (Live) Tide_ \u6d77\u8fba Caf\u00e9 Coast_ AC_DC a_b_c \u00e9toile _Quoted_ .38 _Quoted_ Alder a_b_c _Quoted_ Tide_ Low [01-09] 1969 Tide_ 1969 Low.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":".38",
+"album":".38 1969 \"Quoted\" a_b__c Alder Tide: Northgate AC/DC Northgate e\u0301toile Se\u00f1or e\u0301toile Don\u2019t AC/DC Alder Tide: Alder Don\u2019t ... AC/DC Tide: AC/DC Tide: Coast? ... [1984] ... ... Alder [1984] e\u0301toile Caf\u00e9 [1984]",
+"title":"Coast? (Live)",
+"disc_number":1,
+"disc_total":null,
+"track_number":123,
+"track_total":123,
+"artist":"Tide: Northgate CON"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"\u202438",
+"\u202438 1969 _Quoted_ a_b_c Alder Tide_ Northgate AC_DC Northgate \u00e9toile Se\u00f1or \u00e9toile Don\u2019t [123] Coast_ (Live).m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"a_b__c Northgate .38 The",
+"title":"... e\u0301toile Harbour AC/DC (Live)",
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":null,
+"artist":"... The Coast?"
+},
+"single":false,
+"suffix":".m4a",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a",
+"limit":120,
+"result":null
+},
+{
+"pattern":"{album_artist}/{album} [{disc_track}] {title}.mp3",
+"metadata":{
+"album_artist":"e\u0301toile",
+"album":null,
+"title":"Northgate Northgate Coast? Tide: Caf\u00e9 Northgate (Live) \"Quoted\" [1984] AC/DC a_b__c Caf\u00e9 Alder Harbour ... \u6d77\u8fba Tide: Harbour \"Quoted\" [1984] Low Se\u00f1or \"Quoted\" e\u0301toile AC/DC Don\u2019t AC/DC Tide: \"Quoted\" Se\u00f1or \u6d77\u8fba Se\u00f1or",
+"disc_number":1,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":"Tide: Don\u2019t"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"\u00e9toile",
+"Unknown Album [123] Northgate Northgate Coast_ Tide_ Caf\u00e9 Northgate (Live) _Quoted_ [1984] AC_DC a_b_c Caf\u00e9 Alder Harbour ... \u6d77\u8fba Tide_ Harbour _Quoted_ [1984] Low Se\u00f1or.mp3"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":null,
+"album":"(Live)",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"((Live))",
+"Untitled (Unknown Artist).mp3"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":"... a_b__c",
+"album":"Tide:",
+"title":"Tide:",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":null,
+"artist":"Harbour Don\u2019t"
+},
+"single":false,
+"suffix":".flac",
+"kept":"Kept nnnnn.flac",
+"limit":240,
+"result":[
+"\u2024\u2024\u2024 a_b_c",
+"(Tide_)",
+"Kept nnnnn.flac"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":null,
+"album":"The Northgate",
+"title":null,
+"disc_number":2,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":"e\u0301toile"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"(The Northgate)",
+"Untitled (\u00e9toile).m4a"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"(Live) \u6d77\u8fba Caf\u00e9 Tide: .38 Coast? The e\u0301toile Don\u2019t Alder (Live) \u6d77\u8fba \"Quoted\" Coast? 1969 Alder a_b__c 1969 Don\u2019t CON CON Coast? Northgate (Live) a_b__c .38 Harbour Se\u00f1or 1969 Low Don\u2019t ... Coast? Coast?",
+"disc_number":1,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"(Unknown Album)",
+"(Live) \u6d77\u8fba Caf\u00e9 Tide_ .38 Coast_ The \u00e9toile Don\u2019t Alder (Live) \u6d77\u8fba _Quoted_ Coast_ 1969 Alder a_b_c 1969 Don\u2019t CON CON Coast_ Northgate (Live) a_b_c .38 Harbour (Unknown Artist).mp3"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":"\"Quoted\" Don\u2019t",
+"album":"Don\u2019t",
+"title":"\u6d77\u8fba 1969 (Live) The Caf\u00e9",
+"disc_number":1,
+"disc_total":null,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"_Quoted_ Don\u2019t",
+"(Don\u2019t)",
+"\u6d77\u8fba 1969 (Live) The Caf\u00e9 (Unknown Artist).m4a"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":"Northgate AC/DC",
+"album":null,
+"title":"...",
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"Northgate AC_DC",
+"(Unknown Album)",
+"_ (Unknown Artist).m4a"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":"\"Quoted\" ... CON",
+"album":"(Live) ... (Live) Tide: [1984] Don\u2019t a_b__c \"Quoted\" .38 [1984] The CON Tide: \u6d77\u8fba Low 1969 1969 \u6d77\u8fba e\u0301toile \"Quoted\" The ... Don\u2019t Se\u00f1or Harbour Tide: Low Alder Don\u2019t The \u6d77\u8fba (Live) Harbour",
+"title":"Alder e\u0301toile Harbour",
+"disc_number":2,
+"disc_total":null,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"_Quoted_ ... CON",
+"((Live) ... (Live) Tide_ [1984] Don\u2019t a_b_c _Quoted_ .38 [1984] The CON Tide_ \u6d77\u8fba Low 1969 1969 \u6d77\u8fba \u00e9toile _Quoted_ The ... Don\u2019t Se\u00f1or Harbour Tide_ Low Alder Don\u2019t The \u6d77\u8fba (Live))",
+"Alder \u00e9toile Harbour (Unknown Artist).m4a"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":"a_b__c",
+"album":"CON Se\u00f1or AC/DC ... Don\u2019t \"Quoted\" \u6d77\u8fba Northgate Coast? ... CON \u6d77\u8fba \u6d77\u8fba [1984] Se\u00f1or \u6d77\u8fba (Live) [1984] Harbour ... Se\u00f1or Coast? .38 1969 Alder a_b__c The 1969 [1984] 1969 \u6d77\u8fba \u6d77\u8fba Harbour CON e\u0301toile (Live) ... [1984] Low \"Quoted\"",
+"title":"Tide:",
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":123,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"a_b_c",
+"(CON Se\u00f1or AC_DC ... Don\u2019t _Quoted_ \u6d77\u8fba Northgate Coast_ ... CON \u6d77\u8fba \u6d77\u8fba [1984] Se\u00f1or \u6d77\u8fba (Live) [1984] Harbour ... Se\u00f1or Coast_ .38 1969 Alder a_b_c The 1969 [1984] 1969 \u6d77\u8fba \u6d77\u8fba Harbour CON \u00e9toile (Live))",
+"Tide_ (Unknown Artist).mp3"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":"Caf\u00e9 1969 \u6d77\u8fba",
+"album":null,
+"title":"AC/DC ... Low a_b__c 1969 Alder [1984] The a_b__c 1969 a_b__c [1984] Caf\u00e9 The Alder The Caf\u00e9 Northgate .38 a_b__c e\u0301toile Coast? AC/DC Coast? [1984] e\u0301toile [1984] (Live) Se\u00f1or Don\u2019t Alder Low .38 Low The a_b__c Tide: a_b__c The",
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3",
+"limit":240,
+"result":[
+"Caf\u00e9 1969 \u6d77\u8fba",
+"(Unknown Album)",
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":null,
+"album":"\"Quoted\" Se\u00f1or Tide: a_b__c Low a_b__c The Northgate Coast? \"Quoted\" CON CON AC/DC a_b__c Northgate \u6d77\u8fba AC/DC e\u0301toile Northgate ... Caf\u00e9 \"Quoted\" .38 Caf\u00e9 Se\u00f1or Don\u2019t Low Alder Don\u2019t AC/DC e\u0301toile a_b__c Low Alder AC/DC",
+"title":"The \u6d77\u8fba .38 AC/DC Tide:",
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"(_Quoted_ Se\u00f1or Tide_ a_b_c Low a_b_c The Northgate Coast_ _Quoted_ CON CON AC_DC a_b_c Northgate \u6d77\u8fba AC_DC \u00e9toile Northgate ... Caf\u00e9 _Quoted_ .38 Caf\u00e9 Se\u00f1or Don\u2019t Low Alder Don\u2019t)",
+"The \u6d77\u8fba .38 AC_DC Tide_ (Unknown Artist).mp3"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":null,
+"album":"a_b__c",
+"title":"Alder Harbour",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"AC/DC Harbour Coast?"
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"(a_b_c)",
+"Alder Harbour (AC_DC Harbour Coast_).flac"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":"Se\u00f1or Se\u00f1or",
+"album":"\"Quoted\" Don\u2019t e\u0301toile [1984] Coast? Low Don\u2019t \u6d77\u8fba Alder 1969 1969 The \"Quoted\" Harbour Tide: (Live) Alder \u6d77\u8fba a_b__c Don\u2019t (Live) .38 Caf\u00e9 \u6d77\u8fba Caf\u00e9 Alder \u6d77\u8fba Caf\u00e9 AC/DC CON Low AC/DC Alder Coast? ...",
+"title":"Harbour Tide:",
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Se\u00f1or Se\u00f1or",
+"(_Quoted_ Don\u2019t \u00e9toile [1984] Coast_ Low Don\u2019t \u6d77\u8fba Alder 1969 1969 The _Quoted_ Harbour Tide_ (Live) Alder \u6d77\u8fba a_b_c Don\u2019t (Live) .38 Caf\u00e9 \u6d77\u8fba Caf\u00e9 Alder \u6d77\u8fba Caf\u00e9 AC_DC CON Low AC_DC Alder Coast_)",
+"Harbour Tide_ (Unknown Artist).flac"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":"1969",
+"album":null,
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"1969",
+"(Unknown Album)",
+"Untitled (Unknown Artist).flac"
+]
+},
+{
+"pattern":"{album_artist}/({album})/{title} ({artist}).mp3",
+"metadata":{
+"album_artist":"a_b__c \"Quoted\" Alder",
+"album":"\u6d77\u8fba [1984] Harbour",
+"title":"Low Alder 1969 Se\u00f1or Coast? Low Low \"Quoted\" Se\u00f1or Don\u2019t Harbour a_b__c \"Quoted\" AC/DC Northgate Don\u2019t \"Quoted\" Coast? ... Alder Coast? Don\u2019t Northgate CON Alder e\u0301toile Don\u2019t .38 \u6d77\u8fba Harbour Northgate Northgate Harbour Se\u00f1or",
+"disc_number":1,
+"disc_total":1,
+"track_number":1,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"a_b_c _Quoted_ Alder",
+"(\u6d77\u8fba [1984] Harbour)",
+"Low Alder 1969 Se\u00f1or Coast_ Low Low _Quoted_ Se\u00f1or Don\u2019t Harbour a_b_c _Quoted_ AC_DC Northgate Don\u2019t _Quoted_ Coast_ ... Alder Coast_ Don\u2019t Northgate CON (Unknown Artist).flac"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":"The Se\u00f1or Harbour",
+"album":null,
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":1,
+"artist":"Alder"
+},
+"single":false,
+"suffix":".m4a",
+"kept":"Kept nnnnn.m4a",
+"limit":240,
+"result":[
+"[Alder] {Unknown Album}",
+"Kept nnnnn.m4a"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":"Harbour \u6d77\u8fba",
+"album":"The \u6d77\u8fba",
+"title":"Low Alder CON Low 1969 Caf\u00e9 Coast? Tide: Alder .38 Northgate Alder Low a_b__c Coast? Northgate Low Caf\u00e9 \u6d77\u8fba Se\u00f1or Alder Don\u2019t 1969 1969 Tide: The [1984] The Se\u00f1or \"Quoted\" [1984] Coast? 1969",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":"a_b__c 1969"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"[a_b_c 1969] {The \u6d77\u8fba}",
+"01. Low Alder CON Low 1969 Caf\u00e9 Coast_ Tide_ Alder .38 Northgate Alder Low a_b_c Coast.m4a"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":"Don\u2019t Coast?",
+"album":null,
+"title":null,
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":"Kept nnnnn.flac",
+"limit":240,
+"result":[
+"[Unknown Artist] {Unknown Album}",
+"Kept nnnnn.flac"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":".38",
+"album":"AC/DC \u6d77\u8fba Coast?",
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":123,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"[Unknown Artist] {AC_DC \u6d77\u8fba Coast_}",
+"02-123. Untitled.m4a"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":"Don\u2019t a_b__c .38",
+"album":"\u6d77\u8fba [1984] Caf\u00e9",
+"title":"Tide: Caf\u00e9 Caf\u00e9 Don\u2019t",
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":123,
+"artist":"a_b__c AC/DC"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"[a_b_c AC_DC] {\u6d77\u8fba [1984] Caf\u00e9}",
+"123. Tide_ Caf\u00e9 Caf\u00e9 Don\u2019t.flac"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"... \"Quoted\" Tide: \"Quoted\" Harbour \u6d77\u8fba Se\u00f1or \"Quoted\" \u6d77\u8fba Don\u2019t .38 \u6d77\u8fba Harbour Se\u00f1or .38 Northgate Caf\u00e9 Tide: 1969 Northgate Se\u00f1or CON Tide: Don\u2019t \"Quoted\" Se\u00f1or The [1984] \"Quoted\" a_b__c",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"[Unknown Artist] {Unknown Album}",
+"01-09. \u2024\u2024\u2024 _Quoted_ Tide_ _Quoted_ Harbour \u6d77\u8fba Se\u00f1or _Quoted_ \u6d77\u8fba Don\u2019t .38 \u6d77\u8fba.m4a"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"CON (Live) Northgate",
+"title":"Tide: [1984] .38 Alder Northgate ... Caf\u00e9 The ... a_b__c a_b__c ... e\u0301toile AC/DC The Se\u00f1or CON ... 1969 Se\u00f1or Alder Northgate Caf\u00e9 \u6d77\u8fba AC/DC Northgate \"Quoted\" [1984] Alder ... \u6d77\u8fba CON \u6d77\u8fba Coast? \u6d77\u8fba Caf\u00e9 Caf\u00e9 (Live)",
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":200,
+"artist":"Northgate"
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"[Northgate] {CON (Live) Northgate}",
+"02-09. Tide_ [1984] .38 Alder Northgate ... Caf\u00e9 The ... a_b_c a_b_c ... \u00e9toile.mp3"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Se\u00f1or",
+"title":"CON CON .38 .38 CON Alder .38 (Live) Don\u2019t Harbour 1969 Northgate CON Harbour a_b__c \u6d77\u8fba Se\u00f1or [1984] Tide: Coast? Tide: 1969 ... Harbour [1984] [1984] Coast? AC/DC Coast? Alder e\u0301toile Tide: \"Quoted\" Harbour a_b__c \"Quoted\" .38 Se\u00f1or AC/DC Don\u2019t",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"Alder 1969 Don\u2019t"
+},
+"single":true,
+"suffix":".m4a",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a",
+"limit":240,
+"result":[
+"[Alder 1969 Don\u2019t] {Se\u00f1or}",
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":".38 Tide:",
+"album":"Don\u2019t [1984] \u6d77\u8fba \"Quoted\" CON Alder e\u0301toile Low (Live) Don\u2019t Northgate a_b__c The [1984] \u6d77\u8fba Alder Alder Northgate Low ... Don\u2019t [1984] ... CON Alder The Coast? (Live) AC/DC CON ... Caf\u00e9 Alder Caf\u00e9 (Live)",
+"title":"1969 AC/DC \"Quoted\" a_b__c",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"[Unknown Artist] {Don\u2019t [1984] \u6d77\u8fba _Quoted_ CON Alder \u00e9toile Low (Live) Don\u2019t Northgate a_b_c The [1984] \u6d77\u8fba Alder Alder Northgate Low ... Don\u2019t [1984] ... CON Alder The Coast_ (Live) AC_DC CON ... Caf\u00e9}",
+"01. 1969 AC_DC _Quoted_ a_b_c.m4a"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":"Harbour 1969 Northgate",
+"album":"\"Quoted\" Low e\u0301toile Harbour",
+"title":".38 \u6d77\u8fba .38 CON Alder Coast? Se\u00f1or \u6d77\u8fba Se\u00f1or \"Quoted\" Don\u2019t Harbour Coast? \"Quoted\" Low e\u0301toile Tide: Harbour a_b__c \u6d77\u8fba Alder a_b__c CON .38 Tide: a_b__c Alder \"Quoted\" Se\u00f1or 1969 Tide:",
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":9,
+"artist":"... a_b__c"
+},
+"single":false,
+"suffix":".mp3",
+"kept":"Kept nnnnn.mp3",
+"limit":120,
+"result":[
+"[\u2024\u2024\u2024 a_b_c] {_Quoted_ Low \u00e9toile Harbour}",
+"Kept nnnnn.mp3"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":"Low e\u0301toile",
+"album":"Se\u00f1or Low",
+"title":"1969 The Coast?",
+"disc_number":1,
+"disc_total":2,
+"track_number":123,
+"track_total":123,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"[Unknown Artist] {Se\u00f1or Low}",
+"01-123. 1969 The Coast_.mp3"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":"Northgate",
+"album":"Se\u00f1or",
+"title":"Low",
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":200,
+"artist":"Se\u00f1or \"Quoted\""
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":240,
+"result":[
+"[Se\u00f1or _Quoted_] {Se\u00f1or}",
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Coast? \u6d77\u8fba",
+"title":"Northgate Low 1969 Harbour Coast? a_b__c The [1984] Coast? AC/DC AC/DC Tide: (Live) Alder AC/DC Se\u00f1or e\u0301toile The Alder .38 \u6d77\u8fba The Harbour Low The Harbour Se\u00f1or Northgate Se\u00f1or e\u0301toile",
+"disc_number":1,
+"disc_total":1,
+"track_number":9,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"[Unknown Artist] {Coast_ \u6d77\u8fba}",
+"01-09. Northgate Low 1969 Harbour Coast_ a_b_c The [1984] Coast_ AC_DC AC_DC Tide_ (Live) Alder AC_DC Se\u00f1or \u00e9toile The Alder .38 \u6d77\u8fba The Harbour Low The Harbour Se\u00f1or Northgate.flac"
+]
+},
+{
+"pattern":"[{artist}] {{{album}}}/{disc_track}. {title}.mp3",
+"metadata":{
+"album_artist":"CON CON",
+"album":"Don\u2019t",
+"title":"AC/DC",
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":"Kept nnnnn.mp3",
+"limit":120,
+"result":[
+"[Unknown Artist] {Don\u2019t}",
+"Kept nnnnn.mp3"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":"Coast? Alder Northgate",
+"album":"... Coast? CON Harbour",
+"title":"1969 Coast? a_b__c Harbour Low",
+"disc_number":2,
+"disc_total":null,
+"track_number":9,
+"track_total":9,
+"artist":"1969 \u6d77\u8fba"
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Music",
+"Coast_ Alder Northgate - \u2024\u2024\u2024 Coast_ CON Harbour",
+"02-09 1969 Coast_ a_b_c Harbour Low.mp3"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Coast? \u6d77\u8fba Low",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"Caf\u00e9 e\u0301toile Northgate"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Music",
+"Unknown Artist - Coast_ \u6d77\u8fba Low",
+"Unknown Track Untitled.m4a"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Northgate CON [1984] Don\u2019t Se\u00f1or AC/DC a_b__c Se\u00f1or Coast? e\u0301toile Caf\u00e9 \u6d77\u8fba Caf\u00e9 Don\u2019t Tide: Don\u2019t a_b__c \"Quoted\" Tide: Northgate CON Harbour [1984] \"Quoted\" .38 a_b__c AC/DC Harbour Alder Se\u00f1or \"Quoted\" Alder Don\u2019t The a_b__c AC/DC Coast? .38 Tide:",
+"title":"AC/DC Low Alder",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":null,
+"artist":"\u6d77\u8fba AC/DC 1969"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"Music",
+"Unknown Artist - Northgate CON [1984] Don\u2019t Se\u00f1or AC_DC a_b_c Se\u00f1or Coast_ \u00e9toile Caf\u00e9 \u6d77\u8fba",
+"01 AC_DC Low Alder.flac"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":"Coast? The",
+"album":null,
+"title":"Alder e\u0301toile \"Quoted\"",
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Music",
+"Coast_ The - Unknown Album",
+"09 Alder \u00e9toile _Quoted_.flac"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":"CON",
+"album":"e\u0301toile .38",
+"title":".38 Northgate The (Live)",
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3",
+"limit":240,
+"result":[
+"Music",
+"_CON - \u00e9toile .38",
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":"1969 Coast? The",
+"album":null,
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":"Kept nnnnn.flac",
+"limit":120,
+"result":[
+"Music",
+"1969 Coast_ The - Unknown Album",
+"Kept nnnnn.flac"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":"CON Caf\u00e9",
+"album":"Low The Don\u2019t",
+"title":null,
+"disc_number":1,
+"disc_total":1,
+"track_number":1,
+"track_total":null,
+"artist":"e\u0301toile"
+},
+"single":false,
+"suffix":".m4a",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a",
+"limit":240,
+"result":[
+"Music",
+"CON Caf\u00e9 - Low The Don\u2019t",
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":"1969 Caf\u00e9",
+"album":"1969 \u6d77\u8fba CON 1969 Alder .38 .38 Don\u2019t (Live) \"Quoted\" Alder a_b__c \"Quoted\" CON Don\u2019t .38 e\u0301toile Alder Low (Live) AC/DC Don\u2019t Se\u00f1or Harbour Northgate Se\u00f1or CON \"Quoted\" CON e\u0301toile .38 .38 Northgate Northgate ...",
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":123,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Music",
+"1969 Caf\u00e9 - 1969 \u6d77\u8fba CON 1969 Alder .38 .38 Don\u2019t (Live) _Quoted_ Alder a_b_c _Quoted_ CON Don\u2019t .38 \u00e9toile Alder Low (Live) AC_DC Don\u2019t Se\u00f1or Harbour Northgate Se\u00f1or CON _Quoted_ CON \u00e9toile .38 .38 Northgate",
+"02-123 Untitled.flac"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"\"Quoted\"",
+"title":".38 Se\u00f1or \"Quoted\" \u6d77\u8fba Coast? Harbour AC/DC Tide: Don\u2019t Caf\u00e9 Low Northgate Se\u00f1or (Live) The 1969 Se\u00f1or \"Quoted\" The Northgate Northgate Low Caf\u00e9 ... Harbour Coast? a_b__c ... ... a_b__c Low [1984] Don\u2019t [1984] a_b__c Caf\u00e9 Harbour (Live) 1969",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Music",
+"Unknown Artist - _Quoted_",
+"Unknown Track \u202438 Se\u00f1or _Quoted_ \u6d77\u8fba Coast_ Harbour AC_DC Tide_ Don\u2019t Caf\u00e9 Low.mp3"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":"Se\u00f1or",
+"album":"... a_b__c",
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":200,
+"artist":"Don\u2019t e\u0301toile AC/DC"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Music",
+"Se\u00f1or - \u2024\u2024\u2024 a_b_c",
+"02-01 Untitled.flac"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Caf\u00e9 CON CON",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":null,
+"artist":"[1984] Caf\u00e9"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"Music",
+"Unknown Artist - Caf\u00e9 CON CON",
+"123 Untitled.m4a"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"AC/DC",
+"title":"... \"Quoted\"",
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":null,
+"artist":"CON"
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"Music",
+"Unknown Artist - AC_DC",
+"02-01 \u2024\u2024\u2024 _Quoted_.flac"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":"Harbour \u6d77\u8fba",
+"album":null,
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":123,
+"artist":"Coast? CON"
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":240,
+"result":[
+"Music",
+"Harbour \u6d77\u8fba - Unknown Album",
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac"
+]
+},
+{
+"pattern":"Music\\{album_artist} - {album}\\{disc_track} {title}.mp3",
+"metadata":{
+"album_artist":"Don\u2019t Coast? [1984]",
+"album":"Alder a_b__c \u6d77\u8fba Northgate Low Tide: \u6d77\u8fba ... e\u0301toile Low ... 1969 Harbour Tide: Northgate [1984] Caf\u00e9 ... Caf\u00e9 Coast? Coast? Se\u00f1or \u6d77\u8fba Northgate AC/DC ... Tide: Tide: Coast? Tide: Alder AC/DC Caf\u00e9 Alder \u6d77\u8fba Northgate Low Tide:",
+"title":"Coast? Harbour AC/DC 1969",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a",
+"limit":240,
+"result":[
+"Music",
+"Don\u2019t Coast_ [1984] - Alder a_b_c \u6d77\u8fba Northgate Low Tide_ \u6d77\u8fba ... \u00e9toile Low",
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":"Coast? 1969 e\u0301toile",
+"album":null,
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":240,
+"result":[
+"Unknown Artist",
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":"Harbour Alder CON",
+"album":null,
+"title":"e\u0301toile .38 Low CON",
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":123,
+"artist":"\u6d77\u8fba Alder .38"
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"\u6d77\u8fba Alder .38",
+"\u00e9toile .38 Low CON.flac"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":"Caf\u00e9",
+"album":"Coast? CON (Live) AC/DC Coast? Low \u6d77\u8fba Se\u00f1or Coast? 1969 AC/DC The [1984] \"Quoted\" CON Don\u2019t (Live) Don\u2019t Coast? Caf\u00e9 .38 Harbour AC/DC Harbour e\u0301toile Alder \u6d77\u8fba Northgate AC/DC (Live) Low Don\u2019t Low Northgate .38 Low ... [1984]",
+"title":"Don\u2019t \"Quoted\" Don\u2019t Northgate Tide:",
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Artist",
+"Don\u2019t _Quoted_ Don\u2019t Northgate Tide_.mp3"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":null,
+"album":"Low Se\u00f1or e\u0301toile",
+"title":"a_b__c Coast? 1969 AC/DC [1984]",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3",
+"limit":240,
+"result":[
+"Unknown Artist",
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":null,
+"album":"Tide: CON Northgate Northgate Harbour AC/DC Low AC/DC Coast? 1969 Coast? Se\u00f1or \u6d77\u8fba CON [1984] Coast? Se\u00f1or 1969 Tide: The (Live) 1969 1969 Coast? (Live) Harbour Caf\u00e9 Northgate ... 1969 Caf\u00e9 AC/DC Low Don\u2019t Low \"Quoted\" Low \u6d77\u8fba Alder",
+"title":"AC/DC The Tide:",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"a_b__c Caf\u00e9"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"a_b_c Caf\u00e9",
+"AC_DC The Tide_.mp3"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":"Low (Live)",
+"album":null,
+"title":"The \"Quoted\"",
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":null,
+"artist":"Caf\u00e9 Northgate"
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Caf\u00e9 Northgate",
+"The _Quoted_.mp3"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":null,
+"album":"The ... a_b__c \"Quoted\"",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"Untitled.m4a"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":"a_b__c",
+"album":null,
+"title":"(Live) e\u0301toile Don\u2019t Caf\u00e9 \u6d77\u8fba [1984] AC/DC Caf\u00e9 CON Coast? (Live) .38 Low Se\u00f1or Northgate \"Quoted\" \"Quoted\" 1969 Harbour [1984] Alder a_b__c Se\u00f1or Coast? CON \u6d77\u8fba Se\u00f1or The Caf\u00e9 e\u0301toile Don\u2019t Se\u00f1or",
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"(Live) \u00e9toile Don\u2019t Caf\u00e9 \u6d77\u8fba [1984] AC_DC Caf\u00e9 CON Coast_ (Live) .38 Low Se\u00f1or Northgate _Quoted_ _Quoted_ 1969 Harbour [1984] Alder a_b_c Se\u00f1or Coast_ CON \u6d77\u8fba Se\u00f1or The Caf\u00e9.m4a"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":"Harbour",
+"album":null,
+"title":"... Northgate Low The .38 Northgate (Live) \u6d77\u8fba \"Quoted\" Coast? ... Don\u2019t (Live) 1969 Harbour CON Harbour \u6d77\u8fba CON Northgate .38 a_b__c Harbour Se\u00f1or Tide: \u6d77\u8fba \"Quoted\" CON e\u0301toile CON Se\u00f1or AC/DC The Don\u2019t Alder The a_b__c \u6d77\u8fba [1984] Se\u00f1or",
+"disc_number":1,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":"Tide:"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Tide_",
+"\u2024\u2024\u2024 Northgate Low The .38 Northgate (Live) \u6d77\u8fba _Quoted_ Coast_ ... Don\u2019t (Live) 1969 Harbour CON Harbour \u6d77\u8fba CON Northgate .38 a_b_c Harbour Se\u00f1or Tide_ \u6d77\u8fba _Quoted_ CON \u00e9toile.flac"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":"[1984] The Low",
+"album":null,
+"title":"Northgate \u6d77\u8fba ... Tide:",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":"Low \u6d77\u8fba The"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"Low \u6d77\u8fba The",
+"Northgate \u6d77\u8fba ... Tide_.m4a"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":"1969",
+"album":"[1984] \"Quoted\" 1969 Caf\u00e9 Alder a_b__c Don\u2019t .38 Caf\u00e9 Don\u2019t Se\u00f1or Caf\u00e9 Coast? Tide: Caf\u00e9 AC/DC .38 (Live) Harbour a_b__c .38 AC/DC Caf\u00e9 Se\u00f1or Harbour Low \u6d77\u8fba Alder Don\u2019t AC/DC CON Tide: ... Tide: \u6d77\u8fba Low CON",
+"title":"Caf\u00e9 e\u0301toile [1984]",
+"disc_number":1,
+"disc_total":null,
+"track_number":123,
+"track_total":null,
+"artist":"(Live)"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"(Live)",
+"Caf\u00e9 \u00e9toile [1984].flac"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":"Northgate",
+"album":"1969 Coast? 1969 The",
+"title":"... 1969 Tide: AC/DC ...",
+"disc_number":1,
+"disc_total":1,
+"track_number":123,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Artist",
+"\u2024\u2024\u2024 1969 Tide_ AC_DC.mp3"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":null,
+"album":"... Se\u00f1or Harbour Se\u00f1or \u6d77\u8fba \"Quoted\" a_b__c Tide: AC/DC .38 \u6d77\u8fba Don\u2019t Don\u2019t Harbour 1969 Harbour Alder e\u0301toile Tide: e\u0301toile \"Quoted\" Don\u2019t 1969 Low Harbour Northgate Low Alder Harbour The 1969 Low The Coast? Low",
+"title":".38 Coast? Se\u00f1or 1969 [1984] a_b__c Tide: Tide: e\u0301toile ... Northgate Tide: .38 1969 (Live) AC/DC .38 (Live) [1984] Tide: Tide: \u6d77\u8fba 1969 Se\u00f1or Alder .38 [1984] (Live) CON Tide: Caf\u00e9",
+"disc_number":1,
+"disc_total":1,
+"track_number":9,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnn.flac",
+"limit":120,
+"result":[
+"Unknown Artist",
+"Kept nnnnn.flac"
+]
+},
+{
+"pattern":"{artist}/{title}.MP3",
+"metadata":{
+"album_artist":"e\u0301toile",
+"album":"The The [1984] 1969 [1984] a_b__c Low Northgate ... AC/DC [1984] Low Alder Harbour 1969 Don\u2019t Don\u2019t Low a_b__c The Low AC/DC Coast? e\u0301toile Caf\u00e9 e\u0301toile [1984] The CON 1969 Alder CON (Live) Caf\u00e9 Low Coast? [1984] ... Northgate .38",
+"title":"Harbour .38 .38 ... The AC/DC The CON ... Don\u2019t Northgate Se\u00f1or ... (Live) Low Se\u00f1or Caf\u00e9 Harbour Caf\u00e9 .38 \"Quoted\" Coast? \"Quoted\" 1969 [1984] Se\u00f1or a_b__c The Caf\u00e9 Tide: Se\u00f1or Northgate \u6d77\u8fba \"Quoted\" Coast? Northgate [1984]",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"Harbour .38 .38 ... The AC_DC The CON ... Don\u2019t Northgate Se\u00f1or ... (Live) Low Se\u00f1or Caf\u00e9 Harbour Caf\u00e9 .38 _Quoted_ Coast_ _Quoted_ 1969 [1984] Se\u00f1or a_b_c The Caf\u00e9 Tide_ Se\u00f1or.m4a"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"Tide: .38 Tide: Low",
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":null,
+"artist":"Alder \"Quoted\""
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Album  -  Tide_ .38 Tide_ Low.flac"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"\u6d77\u8fba \u6d77\u8fba AC/DC",
+"title":"AC/DC CON Northgate Harbour",
+"disc_number":1,
+"disc_total":1,
+"track_number":9,
+"track_total":9,
+"artist":"\u6d77\u8fba ... Caf\u00e9"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"\u6d77\u8fba \u6d77\u8fba AC_DC  -  AC_DC CON Northgate Harbour.m4a"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":"\"Quoted\" \"Quoted\"",
+"album":"AC/DC Don\u2019t Harbour \"Quoted\" 1969 AC/DC [1984] \u6d77\u8fba (Live) ... \"Quoted\" CON Don\u2019t Don\u2019t Northgate a_b__c e\u0301toile Se\u00f1or Harbour e\u0301toile Se\u00f1or Low Northgate \"Quoted\" Low Caf\u00e9 ... Harbour Caf\u00e9 Se\u00f1or Se\u00f1or The \"Quoted\" ... Tide: Caf\u00e9 (Live) CON",
+"title":"Coast?",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.mp3",
+"limit":120,
+"result":null
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":123,
+"artist":"CON"
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Album  -  Untitled.mp3"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":"Coast? Low Low",
+"album":null,
+"title":"Don\u2019t Don\u2019t Se\u00f1or",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":"Kept nnnnn.mp3",
+"limit":240,
+"result":[
+"Kept nnnnn.mp3"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Se\u00f1or Harbour",
+"title":"\"Quoted\" Caf\u00e9 Northgate Coast? Harbour \u6d77\u8fba e\u0301toile CON e\u0301toile Se\u00f1or a_b__c e\u0301toile Alder Caf\u00e9 Caf\u00e9 e\u0301toile AC/DC CON Coast? Se\u00f1or e\u0301toile Se\u00f1or CON Northgate Northgate 1969 1969 Harbour \u6d77\u8fba Alder Se\u00f1or Coast? Se\u00f1or \u6d77\u8fba Coast? Alder Tide: Low [1984]",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":240,
+"result":[
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"(Live) Se\u00f1or (Live) Se\u00f1or Caf\u00e9",
+"disc_number":2,
+"disc_total":null,
+"track_number":1,
+"track_total":200,
+"artist":null
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Album  -  (Live) Se\u00f1or (Live) Se\u00f1or Caf\u00e9.flac"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":"Low",
+"album":null,
+"title":"Low Northgate",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":"Kept nnnnn.m4a",
+"limit":120,
+"result":[
+"Kept nnnnn.m4a"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":"Tide:",
+"album":"1969 CON",
+"title":"Low Caf\u00e9 The a_b__c",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"1969 CON  -  Low Caf\u00e9 The a_b_c.mp3"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":"(Live) [1984]",
+"album":null,
+"title":"Tide: Northgate Low The Alder",
+"disc_number":2,
+"disc_total":null,
+"track_number":9,
+"track_total":null,
+"artist":"... Harbour [1984]"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Album  -  Tide_ Northgate Low The Alder.m4a"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":".38",
+"album":"Coast? \u6d77\u8fba (Live) Caf\u00e9 1969 \"Quoted\" e\u0301toile Low CON \u6d77\u8fba \u6d77\u8fba 1969 Coast? 1969 a_b__c Don\u2019t Tide: Don\u2019t AC/DC Caf\u00e9 1969 ... Don\u2019t ... Northgate Harbour [1984] .38 Northgate Coast? AC/DC \u6d77\u8fba ... CON Low a_b__c",
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":200,
+"artist":"a_b__c Coast?"
+},
+"single":false,
+"suffix":".m4a",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a",
+"limit":120,
+"result":null
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"AC/DC Coast? a_b__c AC/DC The a_b__c Coast? Coast? (Live) Low [1984] Don\u2019t Tide: The Northgate Low \u6d77\u8fba The \u6d77\u8fba \u6d77\u8fba e\u0301toile a_b__c ... e\u0301toile AC/DC .38 Tide: (Live) Tide: Tide: Caf\u00e9 Caf\u00e9 The e\u0301toile Don\u2019t (Live) ... Northgate Alder AC/DC",
+"title":"AC/DC \u6d77\u8fba Coast? Tide:",
+"disc_number":1,
+"disc_total":1,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"AC_DC Coast_ a_b_c AC_DC The a_b_c Coast_ Coast_ (Live) Low [1984] Don\u2019t Tide_ The  -  AC_DC \u6d77\u8fba Coast_ Tide_.m4a"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"Caf\u00e9 Don\u2019t Low Coast? Se\u00f1or (Live) 1969 [1984] Coast? Harbour ... (Live) Don\u2019t AC/DC AC/DC ... Alder Coast? The 1969 Low a_b__c CON e\u0301toile e\u0301toile 1969 (Live) Alder Coast? Caf\u00e9 Se\u00f1or Alder",
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":123,
+"artist":"\"Quoted\" AC/DC Tide:"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Album  -  Caf\u00e9 Don\u2019t Low Coast_ Se\u00f1or (Live) 1969 [1984] Coast_ Harbour ... (Live) Don\u2019t AC_DC AC_DC ... Alder Coast_ The 1969 Low a_b_c CON \u00e9toile \u00e9toile 1969 (Live).mp3"
+]
+},
+{
+"pattern":"{album}  -  {title}.mp3",
+"metadata":{
+"album_artist":"Coast?",
+"album":"Low The Tide:",
+"title":null,
+"disc_number":1,
+"disc_total":1,
+"track_number":null,
+"track_total":null,
+"artist":"The"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Low The Tide_  -  Untitled.mp3"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"... Don\u2019t AC/DC",
+"title":"CON a_b__c",
+"disc_number":1,
+"disc_total":null,
+"track_number":123,
+"track_total":123,
+"artist":"Tide: .38 Northgate"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Tide_ .38 Northgate -_ CON a_b_c.flac"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"CON",
+"title":"Don\u2019t The [1984] Don\u2019t Tide:",
+"disc_number":2,
+"disc_total":null,
+"track_number":1,
+"track_total":null,
+"artist":".38 The Don\u2019t"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"\u202438 The Don\u2019t -_ Don\u2019t The [1984] Don\u2019t Tide_.mp3"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":"Northgate",
+"album":"\"Quoted\" .38 Harbour",
+"title":"The \"Quoted\" e\u0301toile Tide:",
+"disc_number":1,
+"disc_total":2,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Artist -_ The _Quoted_ \u00e9toile Tide_.m4a"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":"Se\u00f1or CON Alder",
+"album":"\"Quoted\" The The \"Quoted\"",
+"title":null,
+"disc_number":2,
+"disc_total":null,
+"track_number":9,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist -_ Untitled.m4a"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":".38 Northgate Northgate The AC/DC Se\u00f1or Northgate .38 Tide: The AC/DC Don\u2019t [1984] Low Northgate (Live) Caf\u00e9 ... Se\u00f1or (Live) CON Coast? \"Quoted\" (Live) [1984] The Low Caf\u00e9 Harbour AC/DC Coast? ... .38 Coast? Don\u2019t",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"\"Quoted\" Se\u00f1or Caf\u00e9"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"_Quoted_ Se\u00f1or Caf\u00e9 -_ \u202438 Northgate Northgate The AC_DC Se\u00f1or Northgate .38 Tide_ The AC_DC Don\u2019t [1984] Low Northgate (Live) Caf\u00e9 ... Se\u00f1or (Live) CON Coast_ _Quoted_ (Live).m4a"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"The ... Alder The a_b__c Low Alder Don\u2019t Northgate Don\u2019t (Live) CON CON [1984] Northgate Harbour \u6d77\u8fba \"Quoted\" (Live) e\u0301toile Tide: Northgate CON .38 Coast? (Live) .38 1969 \"Quoted\" Se\u00f1or e\u0301toile AC/DC \u6d77\u8fba Se\u00f1or Northgate ... a_b__c Tide:",
+"title":"Low",
+"disc_number":2,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"Coast? The"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Coast_ The -_ Low.mp3"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":"The (Live) Low",
+"album":"... Alder",
+"title":"AC/DC 1969 Low ... \u6d77\u8fba Coast? \"Quoted\" Low Harbour Tide: AC/DC Don\u2019t (Live) Low .38 a_b__c a_b__c .38 CON a_b__c [1984] (Live) Low Tide: AC/DC (Live) Tide: [1984] Northgate The CON (Live) Caf\u00e9 CON AC/DC Caf\u00e9 a_b__c 1969",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist -_ AC_DC 1969 Low ... \u6d77\u8fba Coast_ _Quoted_ Low Harbour Tide_ AC_DC Don\u2019t (Live) Low .38 a_b_c a_b_c .38 CON a_b_c [1984] (Live) Low Tide_ AC_DC (Live) Tide_ [1984].m4a"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":"\u6d77\u8fba ...",
+"album":".38 (Live) CON [1984]",
+"title":"Se\u00f1or (Live) Caf\u00e9 CON Harbour Coast? Se\u00f1or 1969 Se\u00f1or Caf\u00e9 Tide: Low CON The [1984] [1984] 1969 Caf\u00e9 AC/DC 1969 \u6d77\u8fba e\u0301toile \"Quoted\" Don\u2019t 1969 e\u0301toile [1984] Harbour CON Harbour Northgate a_b__c Coast?",
+"disc_number":1,
+"disc_total":2,
+"track_number":123,
+"track_total":null,
+"artist":"..."
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"_ -_ Se\u00f1or (Live) Caf\u00e9 CON Harbour Coast_ Se\u00f1or 1969 Se\u00f1or Caf\u00e9 Tide_ Low CON The [1984] [1984] 1969 Caf\u00e9 AC_DC 1969.mp3"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":"Northgate Coast?",
+"album":"The Caf\u00e9",
+"title":"CON ...",
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":200,
+"artist":"\"Quoted\" Harbour"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"_Quoted_ Harbour -_ _CON.m4a"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Coast? Tide: .38 [1984] The [1984] Coast? (Live) Caf\u00e9 Se\u00f1or \"Quoted\" CON Northgate a_b__c Northgate Caf\u00e9 Coast? a_b__c ... e\u0301toile The Se\u00f1or Harbour Alder Northgate Don\u2019t (Live) [1984] ... \u6d77\u8fba Se\u00f1or The Se\u00f1or (Live) 1969 \"Quoted\" \"Quoted\"",
+"title":"(Live) Low Don\u2019t ...",
+"disc_number":1,
+"disc_total":2,
+"track_number":123,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist -_ (Live) Low Don\u2019t.m4a"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Coast? Se\u00f1or The \"Quoted\"",
+"title":"(Live) Se\u00f1or Caf\u00e9 [1984]",
+"disc_number":2,
+"disc_total":null,
+"track_number":123,
+"track_total":123,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a",
+"limit":120,
+"result":null
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"(Live) 1969 .38 [1984]",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":"Kept nnnnn.m4a",
+"limit":240,
+"result":[
+"Kept nnnnn.m4a"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":"The ... Se\u00f1or",
+"album":"Low",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist -_ Untitled.m4a"
+]
+},
+{
+"pattern":"{artist} -> {title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"1969",
+"title":"CON Tide:",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist -_ CON Tide_.mp3"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":"The The",
+"album":"\"Quoted\" [1984] \u6d77\u8fba Harbour",
+"title":"Harbour CON Don\u2019t Don\u2019t The Harbour Alder Low Alder Tide: \u6d77\u8fba CON [1984] Low Harbour \u6d77\u8fba Tide: CON CON e\u0301toile Caf\u00e9 (Live) Tide: a_b__c The Low Coast? Tide: Se\u00f1or Low .38 Low [1984] Harbour Don\u2019t Northgate Alder a_b__c",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Harbour CON Don\u2019t Don\u2019t The Harbour Alder Low Alder Tide_ \u6d77\u8fba CON [1984] Low Harbour \u6d77\u8fba Tide_ CON CON \u00e9toile Caf\u00e9 (Live) Tide_ a_b_c The Low Coast_ Tide_ Se\u00f1or Low .38 Low.flac"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Se\u00f1or CON \u6d77\u8fba",
+"title":"1969 Alder ...",
+"disc_number":1,
+"disc_total":null,
+"track_number":9,
+"track_total":null,
+"artist":"Coast?"
+},
+"single":false,
+"suffix":".m4a",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a",
+"limit":240,
+"result":[
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.m4a"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"e\u0301toile a_b__c",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Untitled.mp3"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":"(Live) Harbour a_b__c",
+"album":"a_b__c \"Quoted\" Caf\u00e9 .38 a_b__c Alder AC/DC ... Caf\u00e9 Low The Harbour 1969 Don\u2019t Harbour Harbour Alder ... Alder Se\u00f1or Northgate Se\u00f1or a_b__c Se\u00f1or \"Quoted\" Don\u2019t e\u0301toile Alder Se\u00f1or Se\u00f1or Harbour e\u0301toile \u6d77\u8fba Don\u2019t e\u0301toile a_b__c",
+"title":"(Live) \u6d77\u8fba \u6d77\u8fba .38 Caf\u00e9",
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":"a_b__c"
+},
+"single":false,
+"suffix":".flac",
+"kept":"Kept nnnnn.flac",
+"limit":240,
+"result":[
+"Kept nnnnn.flac"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":"Alder Harbour Se\u00f1or",
+"album":"\"Quoted\" Don\u2019t AC/DC",
+"title":"Harbour Caf\u00e9 Tide: AC/DC The .38 Alder Coast? Low (Live) e\u0301toile AC/DC ... Tide: e\u0301toile AC/DC a_b__c e\u0301toile AC/DC Coast? \u6d77\u8fba e\u0301toile Harbour 1969 Tide: [1984] Se\u00f1or CON The The \u6d77\u8fba (Live) Se\u00f1or (Live) Alder",
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":123,
+"artist":"AC/DC Se\u00f1or Coast?"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"Harbour Caf\u00e9 Tide_ AC_DC The .38 Alder Coast_ Low (Live) \u00e9toile AC_DC ... Tide_ \u00e9toile AC_DC a_b_c \u00e9toile AC_DC.m4a"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Harbour Se\u00f1or Coast?",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Untitled.m4a"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":"CON",
+"album":"Harbour [1984] Se\u00f1or [1984] [1984] (Live) Alder \u6d77\u8fba Se\u00f1or Low Alder The Se\u00f1or Low Low \u6d77\u8fba Low Harbour \u6d77\u8fba Harbour Don\u2019t e\u0301toile \"Quoted\" .38 1969 Low CON Northgate ... a_b__c Se\u00f1or",
+"title":"(Live) Low e\u0301toile \u6d77\u8fba e\u0301toile a_b__c \"Quoted\" Coast? \u6d77\u8fba Tide: a_b__c 1969 CON a_b__c Don\u2019t AC/DC (Live) Harbour Coast? ... \u6d77\u8fba 1969 \u6d77\u8fba \"Quoted\" Harbour Don\u2019t Coast? Caf\u00e9 1969 e\u0301toile",
+"disc_number":2,
+"disc_total":2,
+"track_number":123,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"(Live) Low \u00e9toile \u6d77\u8fba \u00e9toile a_b_c _Quoted_ Coast_ \u6d77\u8fba Tide_ a_b_c 1969 CON a_b_c Don\u2019t AC_DC (Live) Harbour Coast.mp3"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Northgate 1969 ...",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":null,
+"artist":"1969"
+},
+"single":false,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":240,
+"result":[
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":"Low",
+"album":"[1984] [1984] 1969 Don\u2019t Don\u2019t Coast? Northgate \u6d77\u8fba [1984] Se\u00f1or ... [1984] Tide: Don\u2019t .38 AC/DC [1984] AC/DC Alder a_b__c CON CON CON a_b__c ... ... ... \u6d77\u8fba a_b__c a_b__c (Live) The Don\u2019t a_b__c Harbour CON Northgate Coast?",
+"title":"[1984] Northgate The Harbour Caf\u00e9",
+"disc_number":1,
+"disc_total":2,
+"track_number":123,
+"track_total":123,
+"artist":"AC/DC (Live) Caf\u00e9"
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":240,
+"result":[
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":"Coast?",
+"album":"The The e\u0301toile \u6d77\u8fba Don\u2019t Don\u2019t Caf\u00e9 CON Tide: ... Coast? The \u6d77\u8fba \u6d77\u8fba Harbour Harbour a_b__c Tide: (Live) CON e\u0301toile AC/DC Northgate Northgate \u6d77\u8fba Northgate [1984] Don\u2019t .38 .38 a_b__c \"Quoted\" .38 [1984] \u6d77\u8fba Low e\u0301toile",
+"title":"1969 The Caf\u00e9 Don\u2019t .38",
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":9,
+"artist":"(Live) ... Harbour"
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnn.flac",
+"limit":240,
+"result":[
+"Kept nnnnn.flac"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":".38 .38 Caf\u00e9",
+"album":null,
+"title":"Harbour Caf\u00e9 a_b__c Tide: \u6d77\u8fba Alder Coast? a_b__c Low .38 Caf\u00e9 The Coast? Caf\u00e9 Se\u00f1or [1984] .38 Don\u2019t Tide: Don\u2019t (Live) \"Quoted\" ... Don\u2019t a_b__c Low .38 Se\u00f1or Don\u2019t (Live) e\u0301toile ... Alder The Don\u2019t Tide: a_b__c .38 [1984] The",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"Se\u00f1or (Live) CON"
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Harbour Caf\u00e9 a_b_c Tide_ \u6d77\u8fba Alder Coast_ a_b_c Low .38 Caf\u00e9 The Coast_ Caf\u00e9 Se\u00f1or [1984] .38 Don\u2019t Tide_ Don\u2019t.mp3"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":"Harbour \u6d77\u8fba e\u0301toile",
+"album":null,
+"title":"Coast? [1984] Se\u00f1or Coast? a_b__c a_b__c Se\u00f1or Alder AC/DC ... \"Quoted\" \u6d77\u8fba AC/DC Se\u00f1or AC/DC ... e\u0301toile Low Northgate 1969 The Tide: a_b__c Tide: Caf\u00e9 Harbour Tide: ... Low \u6d77\u8fba AC/DC [1984] 1969 Coast? \"Quoted\" .38 AC/DC .38",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":200,
+"artist":"Don\u2019t 1969"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Coast_ [1984] Se\u00f1or Coast_ a_b_c a_b_c Se\u00f1or Alder AC_DC ... _Quoted_ \u6d77\u8fba AC_DC Se\u00f1or AC_DC ... \u00e9toile Low Northgate.mp3"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":"Don\u2019t",
+"album":"1969 Alder AC/DC Coast? Harbour Northgate Tide: a_b__c The 1969 [1984] Alder .38 Don\u2019t e\u0301toile ... The The CON Harbour \u6d77\u8fba e\u0301toile e\u0301toile Harbour 1969 CON (Live) \u6d77\u8fba Northgate Alder ... The Coast? Don\u2019t Se\u00f1or a_b__c Harbour Caf\u00e9 Se\u00f1or (Live)",
+"title":"(Live) \"Quoted\" Tide: [1984] Coast?",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"(Live) _Quoted_ Tide_ [1984] Coast_.flac"
+]
+},
+{
+"pattern":"{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Coast? Harbour Harbour",
+"title":"Don\u2019t ... Northgate",
+"disc_number":1,
+"disc_total":2,
+"track_number":123,
+"track_total":null,
+"artist":"\"Quoted\" CON"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"Don\u2019t ... Northgate.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":200,
+"artist":"CON ..."
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnn.flac",
+"limit":240,
+"result":[
+"Unknown Artist",
+"Unknown Album",
+"Kept nnnnn.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":"\"Quoted\" Don\u2019t",
+"album":"1969",
+"title":"AC/DC \u6d77\u8fba Se\u00f1or",
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"1969 Coast?"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"_Quoted_ Don\u2019t",
+"1969",
+"1969 Coast_ - 1969 - Unknown Track - AC_DC \u6d77\u8fba Se\u00f1or (x).m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":null,
+"album":"Se\u00f1or Alder AC/DC [1984] Tide: CON Caf\u00e9 Northgate AC/DC Caf\u00e9 [1984] Se\u00f1or Alder Northgate .38 Harbour Tide: Tide: Northgate 1969 Tide: Se\u00f1or \u6d77\u8fba Tide: Low ... \"Quoted\" Alder [1984] Don\u2019t",
+"title":"Harbour (Live) [1984] Low",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":null,
+"artist":"a_b__c Se\u00f1or \u6d77\u8fba"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Artist",
+"Se\u00f1or Alder AC_DC",
+"a_b_c Se\u00f1or \u6d77\u8fba - Se\u00f1or Alder AC_DC - 01 - Harbour (Live) [1984] (x).flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":"e\u0301toile",
+"album":null,
+"title":"Harbour CON (Live) a_b__c Tide: Se\u00f1or \"Quoted\" Se\u00f1or CON CON AC/DC Harbour Don\u2019t \"Quoted\" (Live) Caf\u00e9 CON Alder \u6d77\u8fba [1984] Tide: ... Low .38 Caf\u00e9 Harbour ... The Caf\u00e9 .38 [1984] e\u0301toile Don\u2019t ... Low Alder e\u0301toile AC/DC Alder Tide:",
+"disc_number":1,
+"disc_total":null,
+"track_number":9,
+"track_total":null,
+"artist":"\u6d77\u8fba ..."
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"\u00e9toile",
+"Unknown Album",
+"\u6d77\u8fba - Unknown Album - 09 - Harbour CON (Live) a_b_c Tide_ Se\u00f1or _Quoted_ Se\u00f1or CON CON AC_DC (x).m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":null,
+"album":"(Live) a_b__c",
+"title":"Se\u00f1or CON e\u0301toile Caf\u00e9 ... ... a_b__c Alder Coast? .38 Coast? The Low Low Low Alder 1969 Harbour Coast? Don\u2019t [1984] Caf\u00e9 Se\u00f1or \"Quoted\" Caf\u00e9 Tide: .38 Alder [1984] Se\u00f1or \"Quoted\" (Live) Low Northgate Low Se\u00f1or Low Alder a_b__c Tide:",
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Artist",
+"(Live) a_b_c",
+"Unknown Artist - (Live) a_b_c - 02-01 - Se\u00f1or CON \u00e9toile Caf\u00e9 ... ... a_b_c Alder (x).m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":"... 1969",
+"album":null,
+"title":"... CON Alder CON Tide:",
+"disc_number":2,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":true,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"\u2024\u2024\u2024 1969",
+"Unknown Album",
+"Unknown Artist - Unknown Album - 02-01 - \u2024\u2024\u2024 CON Alder CON Tide_ (x).mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":"(Live) Tide:",
+"album":"CON The",
+"title":"Tide: [1984] (Live) ... a_b__c \"Quoted\" \u6d77\u8fba ... (Live) The Coast? AC/DC Se\u00f1or Harbour a_b__c Alder e\u0301toile \u6d77\u8fba Alder Northgate .38 [1984] Tide: Low Coast? 1969 a_b__c \"Quoted\" e\u0301toile Don\u2019t 1969 1969 The Se\u00f1or CON \u6d77\u8fba ... AC/DC",
+"disc_number":2,
+"disc_total":null,
+"track_number":1,
+"track_total":1,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":120,
+"result":[
+"(Live) Tide_",
+"CON The",
+"Unknown Artist - CON The - 01 - Tide_ [1984] (Live) ... a_b_c _Quoted_ \u6d77\u8fba ... (Live) The (x).flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":"Coast? \u6d77\u8fba Low",
+"album":"Se\u00f1or Coast? The Northgate Coast? Tide: Tide: 1969 Alder ... \"Quoted\" .38 Alder e\u0301toile Tide: Harbour Alder Low The Don\u2019t Harbour Alder CON Tide: Northgate Harbour AC/DC CON Don\u2019t AC/DC Tide: Don\u2019t Se\u00f1or a_b__c Tide: .38 Caf\u00e9 Alder \"Quoted\" Don\u2019t",
+"title":"Low a_b__c .38 ... \u6d77\u8fba [1984] Northgate The Northgate Alder e\u0301toile AC/DC Harbour AC/DC CON AC/DC AC/DC CON (Live) Alder Tide: CON CON (Live) (Live) Se\u00f1or [1984] The Caf\u00e9 AC/DC Alder a_b__c Caf\u00e9 Tide: \u6d77\u8fba Northgate CON Caf\u00e9 ... Harbour",
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"Coast_ \u6d77\u8fba Low",
+"Se\u00f1or Coast_ The",
+"Unknown Artist - Se\u00f1or Coast_ The - 02-01 - Low a_b_c .38 ... \u6d77\u8fba (x).mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"\"Quoted\" Caf\u00e9 \"Quoted\" Don\u2019t .38 Se\u00f1or Don\u2019t .38 The The a_b__c Tide: Caf\u00e9 \"Quoted\" CON Harbour CON Se\u00f1or \"Quoted\" Caf\u00e9 a_b__c Se\u00f1or The a_b__c Don\u2019t AC/DC Don\u2019t Caf\u00e9 Caf\u00e9 Tide: a_b__c (Live) ... .38 ... Tide: Coast? e\u0301toile",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":9,
+"artist":"Harbour [1984]"
+},
+"single":true,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"Unknown Album",
+"Harbour [1984] - Unknown Album - 01-09 - _Quoted_ Caf\u00e9 _Quoted_ Don\u2019t .38 Se\u00f1or Don\u2019t .38 The The a_b_c Tide_ Caf\u00e9 _Quoted_ CON Harbour CON Se\u00f1or _Quoted_ Caf\u00e9 a_b_c Se\u00f1or (x).flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":"\u6d77\u8fba Caf\u00e9 (Live)",
+"album":null,
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"\u6d77\u8fba Caf\u00e9 (Live)",
+"Unknown Album",
+"Unknown Artist - Unknown Album - Unknown Track - Untitled (x).m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":"Low e\u0301toile",
+"album":"Tide: Se\u00f1or e\u0301toile Low AC/DC a_b__c a_b__c Don\u2019t Caf\u00e9 [1984] Don\u2019t \"Quoted\" Caf\u00e9 \"Quoted\" Se\u00f1or (Live) .38 Coast? ... .38 CON (Live) Don\u2019t (Live) ... (Live) Low [1984] Alder The .38 [1984] AC/DC Low ...",
+"title":null,
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":null,
+"artist":"a_b__c Don\u2019t"
+},
+"single":false,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":240,
+"result":[
+"Low \u00e9toile",
+"Tide_ Se\u00f1or \u00e9toile Low AC_DC a_b_c a_b_c Don\u2019t Caf\u00e9 [1984] Don\u2019t",
+"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":"[1984]",
+"album":"Harbour Caf\u00e9 The",
+"title":"Se\u00f1or Se\u00f1or Low (Live) Northgate Northgate Coast? e\u0301toile 1969 The e\u0301toile AC/DC .38 ... \"Quoted\" Low e\u0301toile [1984] The Caf\u00e9 ... Don\u2019t Coast? Alder CON Coast? Don\u2019t [1984] AC/DC The Northgate Tide: a_b__c CON Northgate .38 The AC/DC",
+"disc_number":1,
+"disc_total":1,
+"track_number":9,
+"track_total":9,
+"artist":"[1984]"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"[1984]",
+"Harbour Caf\u00e9 The",
+"[1984] - Harbour Caf\u00e9 The - 01-09 - Se\u00f1or Se\u00f1or Low (Live) Northgate Northgate Coast_ \u00e9toile 1969 The \u00e9toile AC_DC .38 ... _Quoted_ Low \u00e9toile [1984] The Caf\u00e9 ... Don\u2019t (x).m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":".38",
+"album":"Tide: [1984] Caf\u00e9 1969 CON Northgate .38 \u6d77\u8fba Don\u2019t \"Quoted\" .38 \u6d77\u8fba Tide: Harbour ... e\u0301toile \"Quoted\" Tide: Se\u00f1or Northgate Se\u00f1or Harbour e\u0301toile Alder Low The Northgate \"Quoted\" Don\u2019t CON",
+"title":"Don\u2019t Coast? Tide: Don\u2019t Harbour",
+"disc_number":1,
+"disc_total":2,
+"track_number":123,
+"track_total":123,
+"artist":null
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"\u202438",
+"Tide_ [1984] Caf\u00e9 1969 CON Northgate .38 \u6d77\u8fba Don\u2019t _Quoted_ .38 \u6d77\u8fba Tide_ Harbour",
+"Unknown Artist - Tide_ [1984] Caf\u00e9 1969 CON Northgate .38 \u6d77\u8fba Don\u2019t _Quoted_ .38 \u6d77\u8fba Tide_ Harbour - 01-123 - Don\u2019t Coast_ Tide_ Don\u2019t Harbour (x).mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/{artist} - {album} - {disc_track} - {title} (x).mp3",
+"metadata":{
+"album_artist":null,
+"album":"(Live) The ...",
+"title":"\u6d77\u8fba Se\u00f1or Coast? .38 .38 Low Tide: Harbour e\u0301toile AC/DC \u6d77\u8fba \"Quoted\" e\u0301toile Tide: a_b__c Tide: Northgate ... \"Quoted\" Low 1969 Se\u00f1or .38 Caf\u00e9 Low Don\u2019t CON Coast? ... ... a_b__c The Low Alder (Live) e\u0301toile \"Quoted\"",
+"disc_number":2,
+"disc_total":2,
+"track_number":9,
+"track_total":200,
+"artist":"\"Quoted\" AC/DC"
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"(Live) The",
+"_Quoted_ AC_DC - (Live) The - 02-09 - \u6d77\u8fba Se\u00f1or Coast_ .38 .38 Low Tide_ Harbour \u00e9toile AC_DC \u6d77\u8fba _Quoted_ \u00e9toile Tide_ a_b_c Tide_ Northgate ... _Quoted_ Low 1969 Se\u00f1or .38 (x).m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":".38 \"Quoted\"",
+"album":"CON",
+"title":"AC/DC Don\u2019t",
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":123,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"\u202438 _Quoted_",
+"_CON",
+"\u2024\u2024\u2024AC_DC Don\u2019t.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":"CON CON ...",
+"album":"Harbour Don\u2019t Coast? [1984]",
+"title":"The",
+"disc_number":2,
+"disc_total":2,
+"track_number":1,
+"track_total":null,
+"artist":null
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"CON CON",
+"Harbour Don\u2019t Coast_ [1984]",
+"\u2024\u2024\u2024The.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":"Northgate Caf\u00e9",
+"album":"Alder Don\u2019t Harbour The [1984] [1984] AC/DC a_b__c Alder Alder Tide: CON a_b__c CON \"Quoted\" Caf\u00e9 Coast? Coast? a_b__c Tide: AC/DC Northgate Caf\u00e9 e\u0301toile Coast? Tide: Alder [1984] e\u0301toile Northgate (Live) Harbour .38 Se\u00f1or Northgate",
+"title":"1969 (Live) .38 Tide:",
+"disc_number":null,
+"disc_total":null,
+"track_number":1,
+"track_total":200,
+"artist":".38"
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn.flac",
+"limit":120,
+"result":null
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":null,
+"title":"Coast?",
+"disc_number":1,
+"disc_total":2,
+"track_number":9,
+"track_total":null,
+"artist":"Don\u2019t"
+},
+"single":false,
+"suffix":".mp3",
+"kept":"Kept nnnnn.mp3",
+"limit":240,
+"result":[
+"Unknown Artist",
+"Unknown Album",
+"Kept nnnnn.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":"Tide: (Live) Caf\u00e9",
+"album":null,
+"title":"Tide: \"Quoted\" Low Northgate",
+"disc_number":1,
+"disc_total":null,
+"track_number":9,
+"track_total":null,
+"artist":"The (Live) AC/DC"
+},
+"single":true,
+"suffix":".flac",
+"kept":"Kept nnnnn.flac",
+"limit":240,
+"result":[
+"Tide_ (Live) Caf\u00e9",
+"Unknown Album",
+"Kept nnnnn.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":"AC/DC e\u0301toile Harbour",
+"album":"Caf\u00e9 ... The Northgate CON .38 1969 Alder [1984] AC/DC Low [1984] .38 Don\u2019t e\u0301toile Don\u2019t a_b__c \"Quoted\" Se\u00f1or AC/DC Se\u00f1or Tide: \"Quoted\" Coast? Alder ... Caf\u00e9 Tide: \u6d77\u8fba CON Northgate \u6d77\u8fba Tide: \u6d77\u8fba Low e\u0301toile 1969 Se\u00f1or",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"Don\u2019t"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"AC_DC \u00e9toile Harbour",
+"Caf\u00e9 ... The Northgate CON .38 1969 Alder [1984] AC_DC Low [1984] .38 Don\u2019t \u00e9toile",
+"\u2024\u2024\u2024Untitled.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":"AC/DC 1969 1969",
+"album":"Harbour a_b__c",
+"title":null,
+"disc_number":1,
+"disc_total":1,
+"track_number":null,
+"track_total":null,
+"artist":"Low CON .38"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":120,
+"result":[
+"AC_DC 1969 1969",
+"Harbour a_b_c",
+"\u2024\u2024\u2024Untitled.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":".38",
+"album":"\u6d77\u8fba (Live)",
+"title":"[1984] [1984] Caf\u00e9",
+"disc_number":1,
+"disc_total":1,
+"track_number":9,
+"track_total":200,
+"artist":null
+},
+"single":false,
+"suffix":".flac",
+"kept":"Kept nnnnn.flac",
+"limit":240,
+"result":[
+"\u202438",
+"\u6d77\u8fba (Live)",
+"Kept nnnnn.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"Northgate e\u0301toile a_b__c e\u0301toile a_b__c CON \u6d77\u8fba The Harbour The (Live) Coast? Don\u2019t [1984] \"Quoted\" \"Quoted\" CON CON AC/DC Northgate CON Caf\u00e9 \"Quoted\" (Live) a_b__c e\u0301toile AC/DC 1969 a_b__c .38 a_b__c Tide: AC/DC \u6d77\u8fba",
+"title":"Alder",
+"disc_number":2,
+"disc_total":2,
+"track_number":null,
+"track_total":null,
+"artist":"a_b__c 1969"
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":120,
+"result":[
+"Unknown Artist",
+"Northgate \u00e9toile a_b_c \u00e9toile a_b_c CON \u6d77\u8fba The Harbour The (Live) Coast_ Don\u2019t [1984]",
+"\u2024\u2024\u2024Alder.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":"CON",
+"album":"1969",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"CON Harbour Harbour"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"_CON",
+"1969",
+"\u2024\u2024\u2024Untitled.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"a_b__c .38",
+"title":null,
+"disc_number":null,
+"disc_total":null,
+"track_number":9,
+"track_total":200,
+"artist":"a_b__c Harbour \"Quoted\""
+},
+"single":true,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"a_b_c .38",
+"\u2024\u2024\u2024Untitled.m4a"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":"\u6d77\u8fba Harbour 1969",
+"album":"a_b__c Harbour Alder",
+"title":"Don\u2019t (Live) 1969 Coast? Harbour The 1969 Tide: Tide: Coast? Harbour Don\u2019t Tide: Northgate (Live) a_b__c Harbour Don\u2019t The Harbour The CON e\u0301toile e\u0301toile \u6d77\u8fba AC/DC \u6d77\u8fba Coast? [1984] Don\u2019t .38 (Live) Caf\u00e9 Coast? e\u0301toile",
+"disc_number":2,
+"disc_total":null,
+"track_number":null,
+"track_total":null,
+"artist":"AC/DC The"
+},
+"single":false,
+"suffix":".mp3",
+"kept":null,
+"limit":240,
+"result":[
+"\u6d77\u8fba Harbour 1969",
+"a_b_c Harbour Alder",
+"\u2024\u2024\u2024Don\u2019t (Live) 1969 Coast_ Harbour The 1969 Tide_ Tide_ Coast_ Harbour Don\u2019t Tide_ Northgate (Live) a_b_c Harbour Don\u2019t The Harbour The CON \u00e9toile \u00e9toile \u6d77\u8fba AC_DC \u6d77\u8fba Coast.mp3"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":"Caf\u00e9 Low Don\u2019t",
+"album":null,
+"title":"Alder Low .38",
+"disc_number":2,
+"disc_total":null,
+"track_number":123,
+"track_total":123,
+"artist":"AC/DC CON CON"
+},
+"single":false,
+"suffix":".flac",
+"kept":null,
+"limit":240,
+"result":[
+"Caf\u00e9 Low Don\u2019t",
+"Unknown Album",
+"\u2024\u2024\u2024Alder Low .38.flac"
+]
+},
+{
+"pattern":"{album_artist}/{album}/...{title}.mp3",
+"metadata":{
+"album_artist":null,
+"album":"\"Quoted\" [1984] 1969 Northgate (Live) Caf\u00e9 Caf\u00e9 1969 Northgate The Coast? Tide: Coast? e\u0301toile a_b__c Low CON Alder \u6d77\u8fba CON (Live) \"Quoted\" AC/DC (Live) Caf\u00e9 Low Don\u2019t The Low .38 Se\u00f1or Northgate Harbour",
+"title":"Alder .38 ... Coast? 1969 [1984] The 1969 AC/DC Don\u2019t e\u0301toile e\u0301toile Low AC/DC Alder The [1984] Se\u00f1or Coast? Caf\u00e9 Don\u2019t The (Live) Harbour Alder Don\u2019t Se\u00f1or e\u0301toile Caf\u00e9 \u6d77\u8fba The Northgate Alder a_b__c AC/DC",
+"disc_number":null,
+"disc_total":null,
+"track_number":123,
+"track_total":null,
+"artist":null
+},
+"single":false,
+"suffix":".m4a",
+"kept":null,
+"limit":240,
+"result":[
+"Unknown Artist",
+"_Quoted_ [1984] 1969 Northgate (Live) Caf\u00e9 Caf\u00e9 1969 Northgate The Coast_ Tide_ Coast_ \u00e9toile a_b_c Low CON",
+"\u2024\u2024\u2024Alder .38 ... Coast_ 1969 [1984] The 1969 AC_DC Don\u2019t \u00e9toile \u00e9toile Low AC_DC Alder The [1984] Se\u00f1or Coast.m4a"
+]
+}
+]

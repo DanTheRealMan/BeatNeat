@@ -114,6 +114,41 @@ def test_replace_and_undo_restore_exact_source_bytes(tmp_path: Path, name: str) 
         assert not item.target.exists()
 
 
+@pytest.mark.parametrize("damage", ["changed", "missing"])
+def test_the_old_song_stays_if_its_backup_is_gone_at_the_last_moment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    from beatneat.application import format_conversion_transactions as conversions
+
+    codec = FakeCodec()
+    _, root, item, transaction = _setup(tmp_path, "Track.wav", codec)
+    current, hit = conversions._require_current, []
+
+    def last_check(expected):
+        found = current(expected)
+        # The source is also checked before its backup is made. Here the next step removes it.
+        if expected.path == item.source and (backups := list(root.rglob("original.wav"))):
+            (backup,) = backups
+            hit.append(backup)
+            backup.write_bytes(b"x" * len(_NAS_FIXTURE_BYTES))
+            if damage == "missing":
+                backup.unlink()
+        return found
+
+    monkeypatch.setattr(conversions, "_require_current", last_check)
+    outcome = transaction.execute(
+        item,
+        options=_OPTIONS,
+        recovery_root=root,
+        run_id="f" * 32,
+        codec=codec,
+        apply_tags=lambda _source, _stage, _plan: None,
+    )
+    assert hit, outcome
+    assert outcome.state != "COMMITTED"
+    assert item.source.read_bytes() == _NAS_FIXTURE_BYTES
+
+
 @pytest.mark.parametrize("interruption", ["none", "published", "externally_touched"])
 def test_verified_conversion_and_undo_are_not_outside_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interruption: str

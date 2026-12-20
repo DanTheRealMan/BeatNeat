@@ -23,7 +23,7 @@ Backups, Undo, recovery space and the checks around every write. This page expla
 | `tag_editor_enabled` | [Backups and recovery → Writes → Tag editor](#setting-tag-editor-enabled) | Off | On · Off | Preview and confirm tag changes to selected Library tracks. | yes |
 | `approved_damage_handling` | [Backups and recovery → Writes → When an approved file is damaged](#setting-approved-damage-handling) | Repair it first, then apply | `repair_first` · `skip` | Choose whether Apply repairs an approved damaged file first or skips it. | yes |
 | `frames_only_backup` | [Backups and recovery → Backups and Undo → Advanced → Frames-only write backups](#setting-frames-only-backup) | Keep the backup for Undo | `retain` · `backup_strategy` | Keep backups for writes that only align original dates, compilation flags or artist sort. | yes |
-| `journal_tag_before_state` | [Backups and recovery → Backups and Undo → Advanced → Tag history](#setting-journal-tag-before-state) | On | On · Off | Record the original tags in the write history so audits can use them later. | yes |
+| `journal_tag_before_state` | [Backups and recovery → Backups and Undo → Advanced → Tag history](#setting-journal-tag-before-state) | On | On · Off | Record earlier tag values that audits can use later. | yes |
 | `recovery_limit_sizing` | [Backups and recovery → Recovery space → Advanced → Recovery limit sizing](#setting-recovery-limit-sizing) | Manual | `manual` · `follow_proposal` | Use your saved recovery limits or let them follow the latest proposal. | yes |
 | `recovery_limit_proposal_share_percent` | [Backups and recovery → Recovery space → Advanced → Proposal share of free space](#setting-recovery-limit-proposal-share-percent) | 50 % | 1-49 % · 50-90 % | Choose the share of free disk space beyond the reserve to propose for recovery. | yes |
 | `recovery_usage_check` | [Backups and recovery → Recovery space → Advanced → Recovery usage check](#setting-recovery-usage-check) | Refresh in the background | `background_refresh` · `walk_when_stale` · `walk_every_check` | Choose when write checks recalculate the recovery folder's size and file count. | machine-local |
@@ -53,20 +53,20 @@ Backups, Undo, recovery space and the checks around every write. This page expla
 <details>
 <summary><b>Backup strategy</b> · <code>backup_strategy</code> · default: Full file backup</summary>
 
-**What it decides.** Full file backup keeps file Undo available while the folder grows, Database history only keeps disk use minimal but makes those writes impossible to undo, and a change applies from the next write. Every write copies the original into the Backup directory and verifies the copy before anything changes; this setting decides only what happens to that copy once the media, the journal and the inventory projection have all committed. It is read by every Apply (single, Bulk Apply, Approve & Apply), Full Auto, cover embeds, the credits, comment-frame and release-ID repairs, the artist-name unification, the duplicate-copy tag carry and the truncated-frame repair, in the desktop and in the CLI, HTTP API and MCP alike (the settings update saves it); each execution result reports `backup_retained`.
+**What it decides.** Whether BeatNeat normally keeps a verified backup after the write and the library update succeed. Full file backup keeps the original for Undo. Database history only saves space but usually leaves no file Undo. This applies to tag and cover writes from the desktop, CLI, HTTP API and MCP.
 
 **Choices and their effect**
 
 - **Full file backup · Recommended** (`full_file`): The verified backup stays in its operation folder under the Backup directory after the commit. File Undo stays available and restart-safe (Undo, Bulk Undo, Undo cover write, each repair's Undo), a truncated-frame repair can be reverted with audio repair undo, and Library \> Credits and Library \> Comment Frames can use the kept backup as exact evidence of the file before the write. The folder grows with every write until you clean it up by hand (Retention, Clear all backups).
-- **Database history only (no file Undo after commit)** (`database_history`): The backup is still made and verified for crash safety (a write that fails before its commit is restored from it), then deleted once the media transaction and the inventory projection have both committed. Activity keeps the transaction, its hashes and the values it wrote, and with Tag history on the file's original tags, but the write cannot be undone and a truncated-frame repair cannot be reverted. Disk use stays minimal; the credits and comment-frame audits must rely on the journaled tags or a byte-identical copy for evidence.
+- **Database history only (no file Undo after commit)** (`database_history`): BeatNeat still makes and verifies the backup for crash recovery. It normally releases the copy after the write and the library update succeed. The copy stays if another program has saved over the song by then. Activity keeps the record. File Undo needs a kept backup. An explicit field removal always keeps one. A truncated final frame repair keeps the bytes it removed, so you can undo it with either setting.
 
-**Default.** Full file backup: a kept backup is the only exact copy of a file before a write and what makes Undo possible. Without kept backups, which credits a write dropped (a producer credit, for example) can be proven only from Tag history or from a byte-identical copy still in the library.
+**Default.** Full file backup keeps the original for Undo. When a backup has been released, the Credits audit can still look for a missing producer credit in Tag history or a byte-identical copy in the library.
 
 **Example.** After you fix the title on 01 Dawn.mp3, Full file backup keeps the verified original for Undo.
 
-**Works with other settings.** Backups go to Backup directory and are counted by Recovery capacity limit under both values, because the temporary copy needs the room during the write. Under Database history only, Tag history is the record of a write's original tags. Retention (Retention (days)) and Clear all backups only find kept backups. The value is read when each write commits and is not bound into a preview, so a change applies to the next write: it never deletes a backup already kept and never brings back one already released.
+**Works with other settings.** Backups go to Backup directory and are counted by Recovery capacity limit under both values, because the temporary copy needs the room during the write. Tag history can keep a limited record of earlier values. Retention and Clear all backups apply to kept backups. Changing this setting never deletes a backup already kept or brings back one already released.
 
-**When to change it.** Keep Full file backup while you are still checking what the tool writes and while the backup disk has room. Choose Database history only for large unattended runs on a disk that cannot hold a copy of every written file, and accept that those writes cannot be undone.
+**When to change it.** Keep Full file backup while you are still checking what the tool writes and while the backup disk has room. Choose Database history only for large unattended runs on a disk that cannot hold a copy of every written file, if you can do without file Undo.
 
 **What never changes.** Neither value skips the backup: every write copies and verifies the original before it stages, verifies the staged copy and promotes it without replacing another file, and a backup is released only after the media commit and the inventory projection both succeeded. Filename-only renames (`filename-renames`) and managed recovery copies (Library Delete, duplicate removals, converted originals) are kept either way.
 
@@ -264,14 +264,14 @@ Retention (Retention (days)) and Clear all backups free room. A refusal names th
 <details>
 <summary><b>Apply confirmation</b> · <code>apply_changes_immediately</code> · default: Off</summary>
 
-**What it decides.** Whether the desktop asks before it writes approved Review changes. It removes these windows: the confirmation of a single Apply (and Approve & Apply), its separate rename or move confirmation, the Bulk Apply confirmation and its batch path-change confirmation, and the confirmation of the Rename button for filename-only updates without companion files. Rename always lists companion paths for confirmation.
+**What it decides.** Whether ordinary desktop Apply, Bulk Apply, Approve and apply now and filename-only Rename ask before writing. The same choice covers moves. BeatNeat always asks before removing a date, genre, track or disc and keeps a verified backup of that file.
 
-Only the desktop reads this setting. The CLI, HTTP API and MCP always need the preview's exact confirmation ID, and a move its separate source-removal confirmation.
+It also asks when companion files move, playlists change or a choice is needed. Only the desktop reads this setting. The CLI, HTTP API and MCP still need the preview's exact confirmation ID and separate authorization to remove a move's source.
 
 **Choices and their effect**
 
 - **On**: Clicking Apply or Rename is the authorization to write the exact reviewed tags, cover, filename and destination at once. While one write runs, another approved single-file Apply can be queued; writes still run one at a time.
-- **Off**: Every Apply and Rename first shows the exact changes, what stays unchanged, the sequence and how to reverse it, and writes only after you confirm; a rename or move asks once more.
+- **Off**: Apply and Rename show the planned changes and wait for confirmation. The same question covers any move or rename in that plan.
 
 **Default.** Off: a write is a deliberate act, and the confirmation is the last look at exactly what will change, renames and moves included.
 
@@ -281,7 +281,7 @@ Only the desktop reads this setting. The CLI, HTTP API and MCP always need the p
 
 **When to change it.** Turn it on for long Review sessions in which you check each proposal before approving it and want no second window per file; leave it off while you are still learning what Apply changes.
 
-**What never changes.** Only the windows go: source revalidation, the write rehearsal, the capacity check, the verified backup, collision refusal (a move never replaces another file), verification, the Activity journal and Undo run exactly as with confirmation.
+**What never changes.** BeatNeat still checks the source and available space, rehearses the write, verifies the backup and result, refuses collisions and records the change in Activity. File Undo depends on the backup kept under Backup strategy.
 
 *Settings → Backups and recovery → Writes → Apply confirmation · exported and imported with settings profiles.*
 
@@ -376,20 +376,22 @@ Full Auto keeps its own choices, Truncated final MP3 frame and Wrong duration he
 <details>
 <summary><b>Tag history</b> · <code>journal_tag_before_state</code> · default: On</summary>
 
-**What it decides.** Whether each metadata write records the file's tags as they were just before the write in its transaction journal (`tag_before_state` on the `PREPARED` event). The record is read from the verified backup and holds every stored value, credits and multi-valued keys first, pictures and values over 2,048 characters by their SHA-256, at most 16 KB (typically 1-3 KB). It is read by every write through the metadata transaction, in every format: single and Bulk Apply, Full Auto, the credits, comment-frame and release-ID repairs, the artist-name unification and the duplicate-copy tag carry, from the desktop, CLI, HTTP API and MCP alike (the settings update saves it). Cover-only writes do not record it.
+**What it decides.** Whether BeatNeat records old tags it can read from the verified backup in the metadata write's journal. Credits and fields with several values come first. Pictures and values longer than 2,048 characters have only a SHA-256 fingerprint.
+
+Entries that do not fit the 16,384-character limit are left out. This applies to metadata writes from the desktop, CLI, HTTP API and MCP. Cover-only writes do not record these tags.
 
 **Choices and their effect**
 
-- **On**: Each such write stores the original tags in Activity's journal. Library \> Credits (the credits check) and Library \> Comment Frames (comment frames check) read them as evidence of the file before the write, so a value a write should not have touched stays provable and repairable after its backup is released.
-- **Off**: Writes record no tags in the journal. The journal still holds the hashes and the values the write managed, but not the file's other tags (comments, credits, labels ...): under Database history only a loss can then be proven only from a byte-identical copy still in the library, and writes made while it is off can never be audited from their journal.
+- **On**: Credits and Comment Frames can use earlier values recorded in full as evidence, even after a backup is released. The record cannot replace a file backup.
+- **Off**: The journal still holds the hashes and the values the write managed. It omits the separate record of earlier tags. Audits can still use a kept backup or a byte-identical copy of the original.
 
-**Default.** On: a write that changes more than it should (for example one that replaces a whole involved-people frame when it manages only the producer) can go unnoticed, and once its backup is released this record is the only proof of what was dropped. The record adds about 1-3 KB per write to the database.
+**Default.** On by default. Recording the earlier values can help explain a change. The record typically adds 1 to 3 KB per write.
 
 **Example.** After a title edit, a Credits audit can read the original producer credit for Mia Chen from the journal when Database history only has released the backup.
 
-**Works with other settings.** Matters most with Backup strategy set to Database history only, where it is the only record of a write's original tags; with Full file backup the kept backup is exact evidence too. It does not take part in any preview or confirmation ID.
+**Works with other settings.** With Database history only, this may be the only record of earlier values. Full file backup keeps the original for Undo. This setting does not change the preview or confirmation ID.
 
-**When to change it.** Leave it on. Turn it off only if a few KB of database per write matter more than being able to prove and repair what a write changed; with Full file backup the kept backups still serve as evidence.
+**When to change it.** Leave it on if you want to check earlier values. With Full file backup, retained backups also provide evidence.
 
 **What never changes.** Neither value changes what a write may change: every write still compares each tag value it does not manage with the original before promotion and refuses any difference (the tag preservation invariant). When the tags cannot be read for the journal, nothing is recorded and the write is not stopped.
 

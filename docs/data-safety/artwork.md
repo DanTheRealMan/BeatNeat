@@ -161,7 +161,9 @@ A quarantine moves only folder-level images (Plex album-art names and Windows Me
   cannot make an older receipt unrestorable.
 - Undo (`library.folder_art.restore`) restores only to a free name: the recovery copy is verified,
   copied to a hidden `.<name>.<id>.restore` staging file, renamed into place, verified again and
-  given its recorded attributes; the recovery copy is removed only afterwards.
+  given its recorded attributes. The recovery copy goes only afterwards, and only if a lasting file
+  number proves that the restored picture is still there. Otherwise it stays, and the result and
+  Activity say where.
 - The Plex repair changes Plex posters only (uploads through the item poster route, item refreshes)
   and never media.
 

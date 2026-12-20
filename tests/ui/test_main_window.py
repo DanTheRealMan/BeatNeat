@@ -503,8 +503,13 @@ def _seed_review_candidate(  # type: ignore[no-untyped-def]
 ) -> tuple[str, str]:
     with session_factory() as session:
         inventory_repository = InventoryRepository(session)
+        # Queue-only fixtures may have no file. Apply fixtures need the actual scan facts.
+        facts = path.stat() if path.is_file() else None
         inventory = inventory_repository.upsert_discovered_file(
-            path=path, size_bytes=100, modified_time_ns=1, status="ok"
+            path=path,
+            size_bytes=100 if facts is None else facts.st_size,
+            modified_time_ns=1 if facts is None else facts.st_mtime_ns,
+            status="ok",
         )
         inventory_repository.mark_inspected(
             path=path,
@@ -1967,8 +1972,8 @@ def test_legend_setup_history_and_settings_follow_the_design_vocabulary(
         "Recovery attention",
         "Recent jobs",
     ]
-    assert window.findChild(QListWidget, "namingPresetList").count() == 7
-    assert "album_artist" in window.findChild(QLabel, "namingClosedFieldList").text()
+    assert window.findChild(QListWidget, "namingPresetList").count() == 10
+    assert window.findChild(QPushButton, "namingPart_year").text() == "Year"
     for object_name in (
         "requiredApicConfirmation",
         "requiredOccupiedDestinationRefusal",
@@ -11557,11 +11562,14 @@ def test_library_export_prompts_for_path_privacy_and_writes_selected_format(
 ) -> None:
     session_factory = create_session_factory(create_database(tmp_path / "inventory.sqlite3"))
     target = tmp_path / "library-report.json"
-    monkeypatch.setattr(
-        QInputDialog,
-        "getItem",
-        lambda *_args, **_kwargs: ("Filenames only · Recommended", True),
-    )
+
+    def accept_default(dialog: QInputDialog) -> int:
+        picker = dialog.findChild(QComboBox)
+        assert picker.currentData() == "filename"
+        assert picker.currentText() == "Filenames only · Recommended"
+        return QInputDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QInputDialog, "exec", accept_default)
     monkeypatch.setattr(
         QFileDialog,
         "getSaveFileName",

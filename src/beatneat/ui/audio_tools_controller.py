@@ -38,7 +38,9 @@ from beatneat.automation.desktop_server import DesktopServerUnavailable
 from beatneat.db.repositories import InventoryRecord, InventoryRepository
 from beatneat.db.writer_lease import LeaseHolder
 from beatneat.ui import lossless_repair_flow, thread_lifetime
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import waits_for
+from beatneat.ui.audio_progress import number_text
 from beatneat.ui.background_workers import (
     AudioIntegrityWorker,
     FileMutationWorker,
@@ -46,7 +48,6 @@ from beatneat.ui.background_workers import (
     ScanCancellationToken,
 )
 from beatneat.ui.durable_job import DurableJob, checkpoint_store
-from beatneat.ui.home_workspace import plural
 from beatneat.ui.job_choices import guard_start
 from beatneat.ui.repair_cleanup_controller import check_repair_cleanups
 from beatneat.ui.service_task import Progress
@@ -79,6 +80,12 @@ class _RepairPreview:
     data: dict[str, Any]
 
 
+def _preview_error(error: str) -> str:
+    """Only this controller's own writer warning has a known translation."""
+
+    return words.AUDIO_AUDIT_WRITER() if error == words.AUDIO_AUDIT_WRITER.text else error
+
+
 class AudioToolsController(JobController):
     """Runs the integrity audit, the final-frame repair and the lossless repairs."""
 
@@ -89,8 +96,8 @@ class AudioToolsController(JobController):
         # works after a restart. The final-frame repair is one confirmed batch.
         self.integrity_job: WindowJob[AudioIntegrityWorker] = WindowJob(
             "audio_integrity",
-            closing_status="Cancelling integrity audit before exit...",
-            label="Checking audio",
+            closing_status=words.ACTIVITY_CLOSING_INTEGRITY.text,
+            label=words.ACTIVITY_JOB_AUDIO_INTEGRITY.text,
             controls=ITEM_LOOP,
             on_discard=self._discard_integrity,
         )
@@ -103,16 +110,10 @@ class AudioToolsController(JobController):
         )
         self.frame_repair_job: WindowJob[FileMutationWorker] = WindowJob(
             "frame_repair",
-            label="Repairing final frames",
+            label=words.AUDIO_AUDIT_FRAMES.text,
             controls=JobControls(
-                pause_note=(
-                    "The final-frame repair of the selected files is one confirmed batch that "
-                    "finishes in seconds: it can't hold part-way."
-                ),
-                stop_note=(
-                    "The repair is one confirmed batch of verified writes: it can't pause or be "
-                    "cancelled part-way, and Undo reverses it."
-                ),
+                pause_note=(words.AUDIO_AUDIT_FRAME_PAUSE()),
+                stop_note=(words.AUDIO_AUDIT_FRAME_STOP()),
                 writes_files=True,
             ),
         )
@@ -122,17 +123,10 @@ class AudioToolsController(JobController):
         # 0.8.x (part D): one confirmed batch of lossless repairs (preview, then execute).
         self.lossless_repair_job: WindowJob[MaintenanceWorker] = WindowJob(
             "lossless_repair",
-            label="Repairing audio",
+            label=words.AUDIO_AUDIT_REPAIRING.text,
             controls=JobControls(
-                pause_note=(
-                    "A lossless repair is one confirmed batch of verified writes: it can't hold "
-                    "part-way."
-                ),
-                stop_note=(
-                    "Each file's repair is one verified write (staged copy, decoding check, "
-                    "recovery, journal): it can't pause or be cancelled part-way, and Undo in "
-                    "Activity reverses it."
-                ),
+                pause_note=(words.AUDIO_AUDIT_PAUSE()),
+                stop_note=(words.AUDIO_AUDIT_STOP()),
                 writes_files=True,
             ),
         )
@@ -168,8 +162,7 @@ class AudioToolsController(JobController):
         saved = self.integrity_durable.restore()
         if saved is not None:
             self._window.library_page.audio_integrity_status.setText(
-                f"Integrity audit paused · {saved.done:,} of {saved.total:,} files done · "
-                "Continue audits the rest"
+                words.AUDIO_AUDIT_PAUSED(done=saved.done, n=saved.total)
             )
 
     def _continue_integrity(self, saved: JobCheckpoint) -> bool:
@@ -185,9 +178,7 @@ class AudioToolsController(JobController):
         if not records:
             self.integrity_durable.finished()
             self._integrity_left = ()
-            self._window.library_page.audio_integrity_status.setText(
-                "The paused integrity audit's files are no longer in the Library"
-            )
+            self._window.library_page.audio_integrity_status.setText(words.AUDIO_AUDIT_GONE())
             return False
         self._start_integrity_audit(records, carried=True)
         return True
@@ -214,14 +205,10 @@ class AudioToolsController(JobController):
         count = actions.inventory_selection_count()
         records = actions.selected_inventory_records() if count <= 256 else ()
         if not count or (count <= 256 and not records):
-            self._window.library_page.audio_integrity_status.setText(
-                "Select at least one inventory file to audit."
-            )
+            self._window.library_page.audio_integrity_status.setText(words.AUDIO_AUDIT_SELECT())
             return
         if count > 256:
-            self._window.library_page.audio_integrity_status.setText(
-                "Select no more than 256 files for one bounded integrity audit."
-            )
+            self._window.library_page.audio_integrity_status.setText(words.AUDIO_AUDIT_CAP())
             return
         paths = tuple(Path(record.path) for record in records)
         if self._window.track_menu_controller.run_selected_on_server(
@@ -259,15 +246,15 @@ class AudioToolsController(JobController):
         self._window.library_page.fingerprint_button.setEnabled(False)
         self._window.library_page.identify_button.setEnabled(False)
         self._window.library_page.scan_button.setEnabled(False)
-        self._window.cancel_button.setText("Cancel Integrity Audit")
-        self._window.cancel_button.setAccessibleName("Cancel active audio integrity audit")
-        self._window.cancel_button.setToolTip("End after the current selected file.")
+        self._window.cancel_button.setText(words.AUDIO_AUDIT_CANCEL())
+        self._window.cancel_button.setAccessibleName(words.AUDIO_AUDIT_CANCEL_SPOKEN())
+        self._window.cancel_button.setToolTip(words.AUDIO_AUDIT_CANCEL_TIP())
         self._window.cancel_button.setEnabled(True)
         self._window.progress_bar.setRange(0, len(records))
         self._window.progress_bar.setValue(0)
         self._window.progress_bar.show()
         self._window.library_page.audio_integrity_status.setText(
-            f"Auditing {len(records)} selected file(s) · bounded reads, no media changes"
+            words.AUDIO_AUDIT_AUDITING(count=number_text(len(records)))
         )
         self._window.status_label.setText(self._window.library_page.audio_integrity_status.text())
         thread_lifetime.start_worker(self.integrity_job.thread, self.integrity_job.worker)
@@ -283,7 +270,7 @@ class AudioToolsController(JobController):
         if window._reject_start_while_busy():
             return
         if window._safe_mode:
-            window._show_audio_integrity_status("Frame repair is unavailable in Safe Mode.")
+            window._show_audio_integrity_status(words.AUDIO_AUDIT_DISABLED())
             return
         lease = window.writer_lease_controller
         holder = lease.tool_server_holder()
@@ -294,14 +281,12 @@ class AudioToolsController(JobController):
         records = actions.selected_inventory_records() if count <= 256 else ()
         paths = tuple(Path(record.path) for record in records if record is not None)
         if not paths or count > 256:
-            self._window.library_page.audio_integrity_status.setText(
-                "Select between 1 and 256 files to repair."
-            )
+            self._window.library_page.audio_integrity_status.setText(words.AUDIO_AUDIT_RANGE())
             self._window.library_page.audio_integrity_status.show()
             return
         self._frame_phase = "preview"
         self._start_frame_worker(FileMutationWorker(lambda: self._preview_frames(paths, holder)))
-        window._show_audio_integrity_status(f"Checking {plural(len(paths), 'file', 'files')}…")
+        window._show_audio_integrity_status(words.AUDIO_AUDIT_CHECKING(n=len(paths)))
 
     def _preview_frames(
         self, paths: tuple[Path, ...], holder: LeaseHolder | None
@@ -312,7 +297,7 @@ class AudioToolsController(JobController):
         if holder is not None:
             server = window.writer_lease_controller.connect_tool_server(expected_holder=holder)
             if server is None:
-                raise DesktopServerUnavailable("The database writer changed. Open a fresh preview.")
+                raise DesktopServerUnavailable(words.AUDIO_AUDIT_WRITER.text)
             service = ToolServerService(local, server)
         preview = service.preview_truncated_frame_repair(list(paths))
         return _RepairPreview(service, holder, paths, preview)
@@ -321,57 +306,53 @@ class AudioToolsController(JobController):
         preview = prepared.data
         count = int(preview["repairable_count"])
         if count == 0:
-            self._window.library_page.audio_integrity_status.setText(
-                "None of the selected files ends in a truncated MP3 frame."
-            )
+            self._window.library_page.audio_integrity_status.setText(words.AUDIO_AUDIT_NONE())
             self._window.library_page.audio_integrity_status.show()
             return
         undo_text = (
-            "A full-file backup is kept, so each repair can be undone."
+            words.AUDIO_AUDIT_BACKUP()
             if preview["backup_strategy"] == "full_file"
-            else "The repair keeps the trimmed bytes for Undo."
+            else words.AUDIO_AUDIT_BYTES()
         )
         # 0.8.10: the one structured write confirmation.
-        title = f"Repair {plural(count, 'file', 'files')}"
+        title = words.AUDIO_AUDIT_REPAIR(n=count)
         repairable_items = [item for item in preview["items"] if item.get("repairable")]
         repairable = [Path(item["path"]) for item in repairable_items]
         if len(repairable) != count or not set(repairable).issubset(prepared.requested):
-            self._window._show_audio_integrity_status(
-                "The repair preview did not match these files."
-            )
+            self._window._show_audio_integrity_status(words.AUDIO_AUDIT_MISMATCH())
             return
         if not confirm_write(
             self._window,
             WriteConfirmationSpec(
                 title=title,
-                summary=(
-                    f"The incomplete final MP3 frame of {plural(count, 'file', 'files')} is "
-                    "trimmed: at most about 26 ms that cannot be decoded. Every complete frame "
-                    f"and the tags stay byte for byte. {undo_text}"
-                ),
+                summary=(words.AUDIO_AUDIT_SUMMARY(n=count, undo=undo_text)),
                 rows=tuple(
                     ChangeRow(
                         PureWindowsPath(str(item["path"])).name,
-                        "Audio",
-                        "ends in a truncated frame",
-                        "the truncated frame removed",
+                        words.AUDIO_REPAIR_AUDIO(),
+                        words.AUDIO_AUDIT_PARTIAL(),
+                        words.AUDIO_AUDIT_TRIMMED(),
                         tooltip=str(item["path"]),
                     )
                     for item in repairable_items
                 ),
                 steps=(
-                    "Check each file is exactly as it was in the preview.",
-                    "Back up each file and verify the copy (unless backups are history only).",
-                    "Write the file without its incomplete last frame and verify it decodes.",
-                    "Record the repair so it can be undone.",
+                    words.AUDIO_REPAIR_COMPARE(),
+                    words.AUDIO_AUDIT_VERIFY(),
+                    words.AUDIO_AUDIT_DECODE(),
+                    words.AUDIO_AUDIT_JOURNAL(),
                 ),
-                unchanged=("every complete frame", "tags", "file names"),
+                unchanged=(
+                    words.AUDIO_AUDIT_COMPLETE(),
+                    words.AUDIO_TRIM_TAGS(),
+                    words.AUDIO_TRIM_NAMES(),
+                ),
                 reversibility=undo_text,
                 confirm_label=title,
             ),
         ):
             if not self._window_closed():
-                self._window._show_audio_integrity_status("Frame repair cancelled.")
+                self._window._show_audio_integrity_status(words.AUDIO_AUDIT_CANCELLED())
             return
         if self._window_closed():
             return
@@ -379,10 +360,10 @@ class AudioToolsController(JobController):
         lease = window.writer_lease_controller
         if prepared.holder is not None:
             if lease.tool_server_holder() != prepared.holder:
-                window._show_audio_integrity_status("The database writer changed. Preview again.")
+                window._show_audio_integrity_status(words.AUDIO_AUDIT_WRITER_CHANGED())
                 return
             if window.library_actions_controller.selected_inventory_paths() != prepared.requested:
-                window._show_audio_integrity_status("The selected files changed. Preview again.")
+                window._show_audio_integrity_status(words.AUDIO_AUDIT_SELECTION_CHANGED())
                 return
         elif lease.change_refused(window._show_audio_integrity_status):
             return
@@ -393,7 +374,7 @@ class AudioToolsController(JobController):
                 lambda: prepared.service.execute_truncated_frame_repair(repairable, preview_id)
             )
         )
-        window._show_audio_integrity_status(f"Repairing {plural(count, 'file', 'files')}…")
+        window._show_audio_integrity_status(words.AUDIO_AUDIT_REPAIRING_COUNT(n=count))
 
     def _start_frame_worker(self, worker: FileMutationWorker) -> None:
         self.frame_repair_job.begin(None)
@@ -446,7 +427,7 @@ class AudioToolsController(JobController):
         if window._reject_start_while_busy():
             return
         if window._safe_mode:
-            self._lossless_status("Audio repair is unavailable in Safe Mode.")
+            self._lossless_status(words.AUDIO_AUDIT_SAFE())
             return
         lease = window.writer_lease_controller
         holder = lease.tool_server_holder()
@@ -456,7 +437,7 @@ class AudioToolsController(JobController):
         count = actions.inventory_selection_count()
         paths = actions.selected_inventory_paths() if 1 <= count <= 256 else ()
         if not paths or len(paths) != count:
-            self._lossless_status("Select between 1 and 256 files to repair.")
+            self._lossless_status(words.AUDIO_AUDIT_RANGE())
             return
         self._lossless_kind = kind
         self._lossless_phase = "preview"
@@ -467,7 +448,7 @@ class AudioToolsController(JobController):
             ),
             None,
         )
-        self._lossless_status(f"Checking {plural(len(paths), 'file', 'files')}…")
+        self._lossless_status(words.AUDIO_AUDIT_CHECKING(n=len(paths)))
 
     def _preview_lossless(
         self, kind: str, paths: tuple[Path, ...], holder: LeaseHolder | None
@@ -479,7 +460,7 @@ class AudioToolsController(JobController):
         if holder is not None:
             server = window.writer_lease_controller.connect_tool_server(expected_holder=holder)
             if server is None:
-                raise DesktopServerUnavailable("The database writer changed. Open a fresh preview.")
+                raise DesktopServerUnavailable(words.AUDIO_AUDIT_WRITER.text)
         local = window._create_ui_automation_service()
         service: ToolService = local if server is None else ToolServerService(local, server)
         try:
@@ -520,8 +501,15 @@ class AudioToolsController(JobController):
         if self._window_closed():
             return
         self.lossless_repair_job.advance(completed, total)
-        action = lossless_repair_flow.ACTIONS[self._lossless_kind]
-        self._lossless_status(f"{action.running} · {completed} of {total} · {name}")
+        action = lossless_repair_flow.display_action(self._lossless_kind)
+        self._lossless_status(
+            words.AUDIO_AUDIT_PROGRESS(
+                action=action.running,
+                done=number_text(completed),
+                total=number_text(total),
+                name=name,
+            )
+        )
 
     @Slot(object)
     def _on_lossless_finished(self, value: object) -> None:
@@ -531,7 +519,7 @@ class AudioToolsController(JobController):
         self._window.inventory_model.reload()
         if result.get("cancelled"):
             self._window.activity_controller.mark_stale()
-            self._lossless_status("Repair stopped · check Activity for completed files")
+            self._lossless_status(words.AUDIO_AUDIT_STOPPED())
             return
         self._lossless_status(lossless_repair_flow.outcome_text(self._lossless_kind, result))
         title, detail = lossless_repair_flow.completion(self._lossless_kind, result)
@@ -543,11 +531,11 @@ class AudioToolsController(JobController):
         if self._window_closed():
             return
         if self._lossless_phase == "preview":
-            self._lossless_status("The file check did not finish", error)
+            self._lossless_status(words.AUDIO_AUDIT_CHECK_FAILED(), _preview_error(error))
         else:
             self._window.inventory_model.reload()
             self._window.activity_controller.mark_stale()
-            self._lossless_status("Repair result unavailable · check Activity", error)
+            self._lossless_status(words.AUDIO_AUDIT_UNKNOWN(), error)
 
     @Slot()
     def _on_lossless_thread_finished(self) -> None:
@@ -577,7 +565,7 @@ class AudioToolsController(JobController):
     def _confirm_lossless(self, prepared: _RepairPreview) -> None:
         preview = prepared.data
         kind = self._lossless_kind
-        action = lossless_repair_flow.ACTIONS[kind]
+        action = lossless_repair_flow.display_action(kind)
         service = prepared.service
         items = preview.get("items")
         if (
@@ -589,7 +577,7 @@ class AudioToolsController(JobController):
             )
             or {Path(item["path"]) for item in items} != set(prepared.requested)
         ):
-            self._lossless_status("The repair preview did not match these files.")
+            self._lossless_status(words.AUDIO_AUDIT_MISMATCH())
             return
         ready = [item for item in items if item.get("status") == "ready"]
         if not ready:
@@ -597,15 +585,12 @@ class AudioToolsController(JobController):
             if kind == "duration_header" and any(
                 item.get("status") == "needs_choice" for item in items
             ):
-                note = (
-                    "May be missing audio. Choose files in Tools > Audio files > "
-                    "Repair MP3 duration headers."
-                )
+                note = words.AUDIO_AUDIT_MISSING()
             self._lossless_status(note, "\n".join(lossless_repair_flow.left_out(items)))
             return
         confirmation_id = preview.get("confirmation_id")
         if not isinstance(confirmation_id, str) or not confirmation_id:
-            self._lossless_status("The repair preview must be refreshed before confirming.")
+            self._lossless_status(words.AUDIO_AUDIT_REFRESH())
             return
         if not self._lossless_context_current(prepared):
             return
@@ -613,7 +598,7 @@ class AudioToolsController(JobController):
         if self._window_closed():
             return
         if not approved:
-            self._lossless_status("Repair cancelled · nothing changed")
+            self._lossless_status(words.AUDIO_AUDIT_DECLINED())
             return
         if not self._lossless_context_current(prepared):
             return
@@ -631,20 +616,20 @@ class AudioToolsController(JobController):
 
         self._lossless_phase = "execute"
         self._run_lossless_worker(MaintenanceWorker(work, accepts_progress=True), len(paths))
-        self._lossless_status(f"{action.running} · {plural(len(paths), 'file', 'files')}…")
+        self._lossless_status(words.AUDIO_AUDIT_APPLYING(action=action.running, n=len(paths)))
 
     def _lossless_context_current(self, prepared: _RepairPreview) -> bool:
         window = self._window
         lease = window.writer_lease_controller
         if prepared.holder is not None and lease.tool_server_holder() != prepared.holder:
-            self._lossless_status("The database writer changed. Preview again.")
+            self._lossless_status(words.AUDIO_AUDIT_WRITER_CHANGED())
             return False
         actions = window.library_actions_controller
         if (
             actions.inventory_selection_count() != len(prepared.requested)
             or actions.selected_inventory_paths() != prepared.requested
         ):
-            self._lossless_status("The selected files changed. Preview again.")
+            self._lossless_status(words.AUDIO_AUDIT_SELECTION_CHANGED())
             return False
         return prepared.holder is not None or not lease.change_refused(self._lossless_status)
 
@@ -667,13 +652,9 @@ class AudioToolsController(JobController):
             if isinstance(item, dict) and item.get("projection_pending")
         )
         self._window.library_page.audio_integrity_status.setText(
-            f"Frame repair complete · {repaired} repaired"
-            + (f", {failed} failed (unchanged)" if failed else "")
-            + (
-                f" · cleanup waiting for {waiting}: both copies of the original are kept"
-                if waiting
-                else ""
-            )
+            words.AUDIO_AUDIT_FRAME_DONE(count=number_text(repaired))
+            + (words.AUDIO_AUDIT_FRAME_FAILED(count=number_text(failed)) if failed else "")
+            + (words.AUDIO_AUDIT_FRAME_WAITING(count=number_text(waiting)) if waiting else "")
         )
         # Read again either way: a repair that finished its cleanup may end an older notice.
         check_repair_cleanups(self._window)
@@ -685,11 +666,11 @@ class AudioToolsController(JobController):
         if self._window_closed():
             return
         if self._frame_phase == "preview":
-            self._window._show_audio_integrity_status(f"Frame repair preview failed · {error}")
+            self._window._show_audio_integrity_status(
+                words.AUDIO_AUDIT_FRAME_PREVIEW(error=_preview_error(error))
+            )
             return
-        self._window.library_page.audio_integrity_status.setText(
-            "Frame repair did not finish · check Activity for completed repairs"
-        )
+        self._window.library_page.audio_integrity_status.setText(words.AUDIO_AUDIT_NOT_FINISHED())
         self._window.library_page.audio_integrity_status.setToolTip(error)
         self._window.status_label.setText(self._window.library_page.audio_integrity_status.text())
 
@@ -710,7 +691,9 @@ class AudioToolsController(JobController):
 
     @Slot(int, int, str)
     def _on_audio_integrity_file_started(self, _index: int, _total: int, path_text: str) -> None:
-        self._window.inventory_model.set_live_stage(Path(path_text), column=3, label="Auditing…")
+        self._window.inventory_model.set_live_stage(
+            Path(path_text), column=3, label=words.AUDIO_AUDIT_ACTIVE()
+        )
 
     @Slot(int, int, str)
     def _on_audio_integrity_progress(self, completed: int, total: int, path_text: str) -> None:
@@ -723,7 +706,9 @@ class AudioToolsController(JobController):
         self._window.progress_bar.setValue(completed)
         self._window._queue_live_list_refresh(path)
         self._window.library_page.audio_integrity_status.setText(
-            f"Auditing {completed} of {total} · {path.name}"
+            words.AUDIO_AUDIT_STAGE(
+                done=number_text(completed), total=number_text(total), name=path.name
+            )
         )
         self._window.status_label.setText(self._window.library_page.audio_integrity_status.text())
 
@@ -743,22 +728,28 @@ class AudioToolsController(JobController):
             self._integrity_left = ()
             self.integrity_durable.finished()
         prefix = (
-            "Integrity audit cancelled"
+            words.AUDIO_AUDIT_ENDED()
             if cancelled
-            else "Integrity audit paused"
+            else words.AUDIO_AUDIT_STOPPED_PAUSED()
             if value.cancelled
-            else "Integrity audit complete"
+            else words.AUDIO_AUDIT_DONE()
         )
-        stale = f" · {value.stale_results} stale result(s) discarded" if value.stale_results else ""
+        stale = (
+            words.AUDIO_AUDIT_STALE(count=number_text(value.stale_results))
+            if value.stale_results
+            else ""
+        )
         self._window.library_page.audio_integrity_status.setText(
-            f"{prefix} · {value.passed} pass, {value.attention} attention, "
-            f"{value.failed} fail{stale}"
+            words.AUDIO_AUDIT_RESULT(
+                state=prefix,
+                passed=number_text(value.passed),
+                attention=number_text(value.attention),
+                failed=number_text(value.failed),
+                stale=stale,
+            )
         )
         self._window.status_label.setText(self._window.library_page.audio_integrity_status.text())
-        self._window.library_page.audio_integrity_status.setToolTip(
-            "Integrity findings are advisory, source-bound, and never authorize deletion. "
-            "Hover an Integrity cell for its persisted summary."
-        )
+        self._window.library_page.audio_integrity_status.setToolTip(words.AUDIO_AUDIT_ADVISORY())
         self._window.inventory_model.reload()
         self._window.progress_bar.hide()
         self._window.cancel_button.setEnabled(False)
@@ -768,9 +759,7 @@ class AudioToolsController(JobController):
     def _on_audio_integrity_failed(self, error_kind: str) -> None:
         self._integrity_left = ()
         self.integrity_durable.finished()
-        self._window.library_page.audio_integrity_status.setText(
-            "Integrity audit failed safely · media and prior audit evidence are unchanged"
-        )
+        self._window.library_page.audio_integrity_status.setText(words.AUDIO_AUDIT_FAILURE())
         self._window.library_page.audio_integrity_status.setToolTip(error_kind)
         self._window.status_label.setText(self._window.library_page.audio_integrity_status.text())
         self._window.status_label.setToolTip(error_kind)

@@ -20,10 +20,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from PySide6.QtWidgets import QMessageBox, QWidget
+
+from beatneat.ui import review_messages as words
+from beatneat.ui.activity_jobs import job_name
 
 if TYPE_CHECKING:
     from beatneat.ui.window_jobs import WindowJob
@@ -32,10 +35,10 @@ type StartChoice = Literal["continue", "start_over"]
 
 # The same words as ``ui/window_jobs.START_OVER_TEXT`` (kept import-free: this module is
 # imported by pages that ``ui/window_jobs`` imports through its workers).
-START_OVER_TEXT = "Start over"
-CANCEL_CONFIRM_TEXT = "Cancel the job"
-CANCEL_KEEP_TEXT = "Keep it"
-START_NOT_NOW_TEXT = "Not now"
+START_OVER_TEXT = words.DIALOG_START_OVER.text
+CANCEL_CONFIRM_TEXT = words.DIALOG_CANCEL_JOB.text
+CANCEL_KEEP_TEXT = words.DIALOG_KEEP_JOB.text
+START_NOT_NOW_TEXT = words.DIALOG_NOT_NOW.text
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,8 +46,8 @@ class CancelQuestion:
     title: str
     text: str
     detail: str
-    confirm: str = CANCEL_CONFIRM_TEXT
-    keep: str = CANCEL_KEEP_TEXT
+    confirm: str = field(default_factory=words.DIALOG_CANCEL_JOB)
+    keep: str = field(default_factory=words.DIALOG_KEEP_JOB)
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,19 +56,53 @@ class StartQuestion:
     text: str
     detail: str
     continue_label: str
-    start_over: str = START_OVER_TEXT
-    not_now: str = START_NOT_NOW_TEXT
+    start_over: str = field(default_factory=words.DIALOG_START_OVER)
+    not_now: str = field(default_factory=words.DIALOG_NOT_NOW)
+
+
+# Translate known operation units only when building the prompt. A custom unit stays intact.
+_UNIT_WORDS = {
+    unit.text: unit
+    for unit in (
+        words.DIALOG_FILES,
+        words.JOB_CHOICE_TRACKS,
+        words.JOB_CHOICE_FOLDERS,
+        words.JOB_CHOICE_COVERS,
+        words.JOB_CHOICE_CHANGE,
+        words.JOB_CHOICE_RECORDS,
+        words.JOB_CHOICE_STEPS,
+        words.JOB_CHOICE_ROWS,
+        words.JOB_CHOICE_REQUESTS,
+        words.JOB_CHOICE_CHECKS,
+        words.JOB_CHOICE_SWAPS,
+        words.JOB_CHOICE_CHANGES,
+        words.JOB_CHOICE_GROUPS,
+        words.JOB_CHOICE_ALBUMS,
+        words.JOB_CHOICE_PROPOSALS,
+        words.JOB_CHOICE_ITEMS,
+        words.JOB_CHOICE_ARTISTS,
+        words.JOB_CHOICE_PICTURES,
+    )
+}
+
+
+def _unit(unit: str, count: int) -> str:
+    label = _UNIT_WORDS.get(unit)
+    return label(n=count) if label is not None else unit
 
 
 def _counted(done: int, total: int | None, unit: str) -> str:
+    completed = max(0, done)
     if total is not None and total > 0:
-        return f"{max(0, done):,} of {total:,} {unit}"
-    return f"{max(0, done):,} {unit}"
+        return words.JOB_CHOICE_COUNT(done=completed, total=total, unit=_unit(unit, total))
+    return words.JOB_CHOICE_COUNT_OPEN(done=completed, unit=_unit(unit, completed))
 
 
 def _name(name: str) -> str:
     cleaned = " ".join(str(name or "").split())
-    return cleaned or "The job"
+    if not cleaned or cleaned == words.ACTIVITY_CONTROL_THE_JOB.text:
+        return words.ACTIVITY_CONTROL_THE_JOB()
+    return job_name(cleaned)
 
 
 def cancel_question(
@@ -80,20 +117,16 @@ def cancel_question(
     """The words of Cancel's question (see the module)."""
 
     job = _name(name)
-    when = "now" if paused else "at its next safe point"
-    progress = f" ({_counted(done, total, unit)} done)" if done > 0 else ""
-    text = (
-        f"{job} ends {when} and its progress{progress} is discarded. "
-        "The next Start begins from the beginning."
+    sentence = words.JOB_CHOICE_CANCEL_NOW if paused else words.JOB_CHOICE_CANCEL_LATER
+    progress = ""
+    if done > 0:
+        completed = words.JOB_CHOICE_PROGRESS(counted=_counted(done, total, unit))
+        progress = f" ({completed})"
+    return CancelQuestion(
+        title=words.JOB_CHOICE_CANCEL_TITLE(job=job),
+        text=sentence(job=job, progress=progress),
+        detail=words.JOB_CHOICE_WRITE() if writes_files else words.JOB_CHOICE_READ(),
     )
-    if writes_files:
-        detail = (
-            "No more files are written. The files already written stay written, and Undo can "
-            "still put them back."
-        )
-    else:
-        detail = "Nothing it has already finished is undone."
-    return CancelQuestion(title=f"Cancel: {job}", text=text, detail=detail)
 
 
 def start_question(
@@ -103,14 +136,22 @@ def start_question(
 
     job = _name(name)
     counted = _counted(done, total, unit)
-    detail = "Start over discards the paused progress and goes over the whole scope again."
+    detail = words.JOB_CHOICE_RESTART()
     if writes_files:
-        detail += " Files already written stay written, with their Undo."
+        detail += " " + words.JOB_CHOICE_RETAIN()
+    completed = max(0, done)
+    size = total if total is not None and total > 0 else None
+    shown_unit = _unit(unit, size or completed)
+    resume = (
+        words.DIALOG_CONTINUE_OF(done=completed, total=size, unit=shown_unit)
+        if size is not None
+        else words.DIALOG_CONTINUE_FROM(done=completed, unit=shown_unit)
+    )
     return StartQuestion(
-        title=f"{job} is paused",
-        text=f"{job} is paused at {counted} done.",
+        title=words.JOB_CHOICE_PAUSED(job=job),
+        text=words.JOB_CHOICE_START(job=job, counted=counted),
         detail=detail,
-        continue_label=f"Continue from {counted}",
+        continue_label=resume,
     )
 
 

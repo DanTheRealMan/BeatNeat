@@ -8,7 +8,8 @@ import shutil
 import stat as stat_module
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass
+from contextlib import ExitStack, suppress
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -16,7 +17,8 @@ from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from beatneat import platform_paths
-from beatneat.application import phase_timing
+from beatneat.application import exact_files, phase_timing
+from beatneat.application.filesystem_safety import discard_created_file
 from beatneat.application.mutation_plan import SourceIdentity
 from beatneat.application.truncated_frame_repair import (
     TruncatedFrameRepairError,
@@ -53,6 +55,23 @@ class FileIdentity:
     sha256: str
     device_id: int
     file_id: int
+
+    @property
+    def data(self) -> exact_files.Content:
+        return self.size_bytes, self.sha256
+
+    @classmethod
+    def from_descriptor(
+        cls, descriptor: int, *, opened: os.stat_result | None = None
+    ) -> FileIdentity:
+        info = opened if opened is not None else os.fstat(descriptor)
+        size, digest = exact_files.descriptor_content(descriptor, opened=info)
+        return cls(size, info.st_mtime_ns, digest, info.st_dev, info.st_ino)
+
+    @classmethod
+    def from_held(cls, held: exact_files.Held) -> FileIdentity:
+        info = held.info
+        return cls(held.data[0], info.st_mtime_ns, held.data[1], info.st_dev, info.st_ino)
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +176,11 @@ class ArtworkMutationReceipt:
     provenance: ArtworkProvenance
     authorization: ArtworkMutationAuthorization
     committed_at: datetime
+    # What the drive showed at the name right before the last check of the written bytes. Only the
+    # process that wrote the file knows it (``backup_policy.release_after_write``).
+    written: os.stat_result | None = field(
+        default=None, compare=False, repr=False, metadata={"serialize": False}
+    )
 
 
 def receipt_from_committed_event(
@@ -184,7 +208,7 @@ def receipt_from_committed_event(
         _assert_no_reparse_components(source)
         physical_backup = platform_paths.managed_path(backup)
         _assert_no_reparse_components(physical_backup)
-        if _identity(source) != after:
+        if not _same_version(_identity(source), after):
             raise ArtworkMutationError(
                 "Committed artwork source no longer matches durable history."
             )
@@ -336,6 +360,7 @@ class ArtworkMutationExecutor:
         intent_recorded = False
         terminal_recorded = False
         after: FileIdentity | None = None
+        stage_object: os.stat_result | None = None
         event_payload = _event_payload(
             source=source,
             backup=backup_path,
@@ -363,15 +388,16 @@ class ArtworkMutationExecutor:
         source_descriptor = -1
         try:
             source_descriptor = _open_stable_source_handle(source)
-            if _identity_from_open_handle(source, source_descriptor) != before:
+            if not _same_version(_identity_from_open_handle(source, source_descriptor), before):
                 raise ArtworkMutationError(
                     "The source changed before stable artwork staging began."
                 )
             operation_directory.mkdir(parents=True, exist_ok=False)
-            _copy_from_open_handle(source, source_descriptor, backup_path)
-            if not _same_content(_identity(backup_path), before):
+            landed = _copy_from_open_handle(source, source_descriptor, backup_path)
+            if (landed or _identity(backup_path).data) != before.data:
                 raise ArtworkMutationError("The backup did not match the source byte-for-byte.")
             _copy_from_open_handle(source, source_descriptor, staged_path)
+            stage_object = staged_path.lstat()
             if trim_final_frame:
                 _assert_no_reparse_components(staged_path)
                 try:
@@ -386,48 +412,55 @@ class ArtworkMutationExecutor:
                 expected_media_suffix=source.suffix,
             )
             _fsync_file(staged_path)
-            after = _identity(staged_path)
-            event_payload = _event_payload(
-                source=source,
-                backup=backup_path,
-                staged=staged_path,
-                before=before,
-                after=after,
-                provenance=provenance,
-                authorization=authorization,
-                cover_marker=cover_marker,
-                reviewed_cover_evidence=reviewed_cover_evidence,
-            )
-            if trim_final_frame:
-                event_payload["truncated_frame_trimmed"] = True
-            self._record(
-                operation_id=operation_id,
-                transaction_kind="artwork_apply",
-                event_type="PREPARED",
-                payload=event_payload,
-            )
-            if _identity_from_open_handle(source, source_descriptor) != before:
-                raise ArtworkMutationError(
-                    "The source changed after staging; promotion was refused."
+            with ExitStack() as checks:
+                prepared = checks.enter_context(exact_files.hold(staged_path))
+                stage_object = prepared.info
+                after = FileIdentity.from_held(prepared)
+                event_payload = _event_payload(
+                    source=source,
+                    backup=backup_path,
+                    staged=staged_path,
+                    before=before,
+                    after=after,
+                    provenance=provenance,
+                    authorization=authorization,
+                    cover_marker=cover_marker,
+                    reviewed_cover_evidence=reviewed_cover_evidence,
                 )
-            self._record(
-                operation_id=operation_id,
-                transaction_kind="artwork_apply",
-                event_type="PROMOTION_INTENT",
-                payload=event_payload,
-            )
-            os.close(source_descriptor)
-            source_descriptor = -1
-            _replace_current_path_with_retry(
-                staged=staged_path,
-                source=source,
-                expected_source=before,
-                expected_staged=after,
-            )
+                if trim_final_frame:
+                    event_payload["truncated_frame_trimmed"] = True
+                self._record(
+                    operation_id=operation_id,
+                    transaction_kind="artwork_apply",
+                    event_type="PREPARED",
+                    payload=event_payload,
+                )
+                current = checks.enter_context(exact_files.hold(source))
+                if not _same_version(FileIdentity.from_held(current), before):
+                    raise ArtworkMutationError(
+                        "The source changed after staging; promotion was refused."
+                    )
+                self._record(
+                    operation_id=operation_id,
+                    transaction_kind="artwork_apply",
+                    event_type="PROMOTION_INTENT",
+                    payload=event_payload,
+                )
+                os.close(source_descriptor)
+                source_descriptor = -1
+                _replace_current_path_with_retry(
+                    staged=staged_path,
+                    source=source,
+                    expected_source=before,
+                    expected_staged=after,
+                    held_current=current,
+                    held_stage=prepared,
+                )
             promoted = True
             # 0.7.38: a scanner that opened the new file without write sharing makes the flush
             # (which reopens it for writing) fail for a moment; both steps retry briefly.
             _retry_access_denied(lambda: _fsync_file(source))
+            written = source.lstat()
             # 0.7.39: the promoted file is verified by its bytes (size and SHA-256), as a file
             # Apply's destination is. On the NAS the renamed file can carry another file ID and
             # time than the staged copy recorded: such files held exactly the staged bytes
@@ -453,6 +486,7 @@ class ArtworkMutationExecutor:
                 provenance=provenance,
                 authorization=authorization,
                 committed_at=committed_at,
+                written=written,
             )
         except Exception as exc:
             if (
@@ -525,7 +559,9 @@ class ArtworkMutationExecutor:
                             reviewed_cover_evidence=reviewed_cover_evidence,
                         ),
                     )
-                    _restore_backup(source=source, backup=backup_path, expected=before)
+                    _restore_backup(
+                        source=source, backup=backup_path, expected=before, current=after
+                    )
                     if intent_recorded and not terminal_recorded:
                         self._record(
                             operation_id=operation_id,
@@ -545,9 +581,15 @@ class ArtworkMutationExecutor:
                         )
                         terminal_recorded = True
                 except Exception as rollback_exc:
+                    self._record(
+                        operation_id=operation_id,
+                        transaction_kind="artwork_apply",
+                        event_type="RECOVERY_REQUIRED",
+                        payload=event_payload,
+                    )
                     raise ArtworkMutationError(
-                        "Artwork promotion failed and automatic rollback also failed; "
-                        "preserve the backup and durable event history."
+                        f'Check "{source}" and its backup at "{backup_path}". '
+                        "The original cover could not be put back."
                     ) from rollback_exc
             elif intent_recorded and not terminal_recorded:
                 self._record(
@@ -566,7 +608,7 @@ class ArtworkMutationExecutor:
                         reviewed_cover_evidence=reviewed_cover_evidence,
                     ),
                 )
-                staged_path.unlink(missing_ok=True)
+                _discard_stage(staged_path, stage_object, after)
                 self._record(
                     operation_id=operation_id,
                     transaction_kind="artwork_apply",
@@ -612,6 +654,7 @@ class ArtworkMutationExecutor:
         """
 
         try:
+            written = source.lstat()
             current = _retry_access_denied(lambda: _identity(source))
             if (
                 staged.exists()
@@ -643,6 +686,7 @@ class ArtworkMutationExecutor:
             provenance=provenance,
             authorization=authorization,
             committed_at=committed_at,
+            written=written,
         )
 
     def undo(self, parent_operation_id: str) -> str:
@@ -714,6 +758,7 @@ class ArtworkMutationExecutor:
         promoted = False
         intent_recorded = False
         terminal_recorded = False
+        stage_object: os.stat_result | None = None
         staged_identity: FileIdentity | None = None
         event_payload = _event_payload(
             source=receipt.source_path,
@@ -736,48 +781,56 @@ class ArtworkMutationExecutor:
             self.require_undo_source(receipt)
             self.require_undo_backup(receipt)
             undo_directory.mkdir(parents=False, exist_ok=False)
-            _copy_from_stable_handle(receipt.source_path, committed_backup)
-            if not _same_content(_identity(committed_backup), receipt.after):
+            landed = _copy_from_stable_handle(receipt.source_path, committed_backup)
+            if (landed or _identity(committed_backup).data) != receipt.after.data:
                 raise ArtworkMutationError("Undo could not back up the committed source.")
             _copy_from_stable_handle(backup, staged_path)
-            staged_identity = _identity(staged_path)
-            if not _same_content(staged_identity, receipt.before):
-                raise ArtworkMutationError("Undo staging did not match the verified original.")
-            event_payload = _event_payload(
-                source=receipt.source_path,
-                backup=recorded_backup,
-                staged=staged_path,
-                before=receipt.after,
-                after=staged_identity,
-                provenance=receipt.provenance,
-                authorization=receipt.authorization,
-            )
-            if restores_trim:
-                event_payload["truncated_frame_trimmed"] = True
+            with ExitStack() as checks:
+                prepared = checks.enter_context(exact_files.hold(staged_path))
+                stage_object = prepared.info
+                staged_identity = FileIdentity.from_held(prepared)
+                if not _same_content(staged_identity, receipt.before):
+                    raise ArtworkMutationError("Undo staging did not match the verified original.")
+                event_payload = _event_payload(
+                    source=receipt.source_path,
+                    backup=recorded_backup,
+                    staged=staged_path,
+                    before=receipt.after,
+                    after=staged_identity,
+                    provenance=receipt.provenance,
+                    authorization=receipt.authorization,
+                )
+                if restores_trim:
+                    event_payload["truncated_frame_trimmed"] = True
 
-            self._record(
-                operation_id=operation_id,
-                parent_operation_id=receipt.operation_id,
-                transaction_kind="artwork_undo",
-                event_type="PREPARED",
-                payload=event_payload,
-            )
-            if not _same_content(_identity(receipt.source_path), receipt.after):
-                raise ArtworkMutationError("Undo refused because the source changed after staging.")
+                self._record(
+                    operation_id=operation_id,
+                    parent_operation_id=receipt.operation_id,
+                    transaction_kind="artwork_undo",
+                    event_type="PREPARED",
+                    payload=event_payload,
+                )
+                current = checks.enter_context(exact_files.hold(receipt.source_path))
+                if current.data != receipt.after.data:
+                    raise ArtworkMutationError(
+                        "Undo refused because the source changed after staging."
+                    )
 
-            self._record(
-                operation_id=operation_id,
-                parent_operation_id=receipt.operation_id,
-                transaction_kind="artwork_undo",
-                event_type="PROMOTION_INTENT",
-                payload=event_payload,
-            )
-            _replace_current_path_with_retry(
-                staged=staged_path,
-                source=receipt.source_path,
-                expected_source=receipt.after,
-                expected_staged=staged_identity,
-            )
+                self._record(
+                    operation_id=operation_id,
+                    parent_operation_id=receipt.operation_id,
+                    transaction_kind="artwork_undo",
+                    event_type="PROMOTION_INTENT",
+                    payload=event_payload,
+                )
+                _replace_current_path_with_retry(
+                    staged=staged_path,
+                    source=receipt.source_path,
+                    expected_source=FileIdentity.from_held(current),
+                    expected_staged=staged_identity,
+                    held_current=current,
+                    held_stage=prepared,
+                )
             promoted = True
             _fsync_file(receipt.source_path)
             if not _same_content(_identity(receipt.source_path), staged_identity):
@@ -814,6 +867,7 @@ class ArtworkMutationExecutor:
                         source=receipt.source_path,
                         backup=committed_backup,
                         expected=receipt.after,
+                        current=staged_identity,
                     )
                     if intent_recorded and not terminal_recorded:
                         self._record(
@@ -832,9 +886,16 @@ class ArtworkMutationExecutor:
                             ),
                         )
                 except Exception as rollback_exc:
+                    self._record(
+                        operation_id=operation_id,
+                        parent_operation_id=receipt.operation_id,
+                        transaction_kind="artwork_undo",
+                        event_type="RECOVERY_REQUIRED",
+                        payload=event_payload,
+                    )
                     raise ArtworkMutationError(
-                        "Undo failed and its committed-state rollback also failed; "
-                        "preserve both backups."
+                        f'Undo could not put "{receipt.source_path}" back. Check the song and '
+                        f'the copy at "{committed_backup}".'
                     ) from rollback_exc
             elif intent_recorded and not terminal_recorded:
                 self._record(
@@ -852,7 +913,7 @@ class ArtworkMutationExecutor:
                         authorization=receipt.authorization,
                     ),
                 )
-                staged_path.unlink(missing_ok=True)
+                _discard_stage(staged_path, stage_object, staged_identity)
                 self._record(
                     operation_id=operation_id,
                     parent_operation_id=receipt.operation_id,
@@ -899,22 +960,43 @@ def _is_filesystem_access_failure(exc: BaseException) -> bool:
     )
 
 
-def _restore_backup(*, source: Path, backup: Path, expected: FileIdentity) -> None:
+def _discard_stage(
+    path: Path, created: os.stat_result | None, expected: FileIdentity | None
+) -> None:
+    if created is None:
+        return
+    with suppress(OSError):
+        if expected is None:
+            discard_created_file(path, created)
+        elif path.exists():
+            exact_files.retire(path, expected.data, approved=created)
+
+
+def _restore_backup(
+    *, source: Path, backup: Path, expected: FileIdentity, current: FileIdentity | None
+) -> None:
+    if current is None:
+        raise ArtworkMutationError(f'Check "{source}". The previous write could not be verified.')
     # 0.7.60: a bounded, operation-unique name (``tempfile`` added 19 characters to the source's
     # name). The copy is created exclusively, so no other file can be written through it.
     temporary = source.parent / bounded_operation_name(
         stem=source.name, token=uuid4().hex, marker="rollback", parent=source.parent
     )
+    created = None
     try:
         _copy_from_stable_handle(backup, temporary)
-        if not _same_content(_identity(temporary), expected):
-            raise ArtworkMutationError("The rollback copy did not match the verified backup.")
-        os.replace(temporary, source)
+        created = temporary.lstat()
+        exact_files.replace(
+            temporary,
+            source,
+            current=current.data,
+            incoming=expected.data,
+        )
         _fsync_file(source)
         if not _same_content(_identity(source), expected):
             raise ArtworkMutationError("The restored source did not match its original identity.")
     finally:
-        temporary.unlink(missing_ok=True)
+        _discard_stage(temporary, created, expected)
 
 
 def _provenance_from_event(value: object) -> ArtworkProvenance:
@@ -963,40 +1045,15 @@ def _identity(path: Path) -> FileIdentity:
     _assert_no_reparse_components(path)
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(path, flags)
+        descriptor = exact_files.Opened(os.open(path, flags))
     except OSError as exc:
         raise ArtworkMutationError("A transaction file identity could not be verified.") from exc
     try:
-        before_stat = os.fstat(descriptor)
-        if not stat_module.S_ISREG(before_stat.st_mode) or not os.path.samestat(
-            path.lstat(), before_stat
-        ):
-            raise ArtworkMutationError("A transaction path is not bound to a regular file handle.")
-        digest = hashlib.sha256()
-        with os.fdopen(descriptor, "rb", closefd=False) as stream:
-            while chunk := stream.read(_COPY_CHUNK_BYTES):
-                digest.update(chunk)
-        after_stat = os.fstat(descriptor)
-        before_key = (
-            before_stat.st_dev,
-            before_stat.st_ino,
-            before_stat.st_size,
-            before_stat.st_mtime_ns,
-        )
-        after_key = (
-            after_stat.st_dev,
-            after_stat.st_ino,
-            after_stat.st_size,
-            after_stat.st_mtime_ns,
-        )
-        if before_key != after_key or not os.path.samestat(path.lstat(), after_stat):
-            raise ArtworkMutationError("A transaction file changed while its identity was read.")
-        return FileIdentity(
-            size_bytes=before_stat.st_size,
-            modified_time_ns=before_stat.st_mtime_ns,
-            sha256=digest.hexdigest(),
-            device_id=before_stat.st_dev,
-            file_id=before_stat.st_ino,
+        return _read_bound_identity(
+            path,
+            descriptor,
+            unbound="A transaction path is not bound to a regular file handle.",
+            changed="A transaction file changed while its identity was read.",
         )
     except OSError as exc:
         raise ArtworkMutationError("A transaction file identity could not be verified.") from exc
@@ -1004,135 +1061,154 @@ def _identity(path: Path) -> FileIdentity:
         os.close(descriptor)
 
 
-def _open_stable_source_handle(source: Path) -> int:
+def _regular_version(first: os.stat_result, current: os.stat_result) -> bool:
+    return (
+        stat_module.S_ISREG(first.st_mode)
+        and stat_module.S_ISREG(current.st_mode)
+        and exact_files.version(first) == exact_files.version(current)
+    )
+
+
+def _bound(
+    source: Path, descriptor: exact_files.Opened, data: exact_files.Content | None = None
+) -> bool:
+    return _regular_version(os.fstat(descriptor), source.lstat()) and exact_files.bound(
+        source, descriptor, data=data
+    )
+
+
+def _read_bound_identity(
+    source: Path, descriptor: exact_files.Opened, *, unbound: str, changed: str
+) -> FileIdentity:
+    opened = os.fstat(descriptor)
+    if not _regular_version(opened, source.lstat()):
+        raise ArtworkMutationError(unbound)
+    identity = FileIdentity.from_descriptor(descriptor, opened=opened)
+    if not _bound(source, descriptor, identity.data):
+        raise ArtworkMutationError(changed)
+    return identity
+
+
+def _open_stable_source_handle(source: Path) -> exact_files.Opened:
     """Open and bind one regular source descriptor for an entire staging chain."""
 
     _assert_no_reparse_components(source)
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(source, flags)
-        source_stat = os.fstat(descriptor)
-        if not stat_module.S_ISREG(source_stat.st_mode) or not os.path.samestat(
-            source.lstat(), source_stat
-        ):
-            raise ArtworkMutationError("Artwork source is not bound to a stable regular handle.")
-        return descriptor
+        descriptor = exact_files.Opened(os.open(source, flags))
+        try:
+            if not _bound(source, descriptor):
+                raise ArtworkMutationError(
+                    "Artwork source is not bound to a stable regular handle."
+                )
+            return descriptor
+        except Exception:
+            os.close(descriptor)
+            raise
     except OSError as exc:
         raise ArtworkMutationError("Artwork source could not be opened safely.") from exc
-    except Exception:
-        if "descriptor" in locals():
-            os.close(descriptor)
-        raise
 
 
-def _identity_from_open_handle(source: Path, descriptor: int) -> FileIdentity:
-    """Hash one open handle and prove the pathname still names that same file."""
+def _identity_from_open_handle(source: Path, descriptor: exact_files.Opened) -> FileIdentity:
+    """Hash one open handle and prove the named file still has that version."""
 
     try:
-        before = os.fstat(descriptor)
-        if not stat_module.S_ISREG(before.st_mode) or not os.path.samestat(source.lstat(), before):
-            raise ArtworkMutationError("Artwork source handle is no longer bound to its path.")
-        os.lseek(descriptor, 0, os.SEEK_SET)
-        digest = hashlib.sha256()
-        with os.fdopen(descriptor, "rb", closefd=False) as stream:
-            while chunk := stream.read(_COPY_CHUNK_BYTES):
-                digest.update(chunk)
-        after = os.fstat(descriptor)
-        if (
-            before.st_dev,
-            before.st_ino,
-            before.st_size,
-            before.st_mtime_ns,
-        ) != (
-            after.st_dev,
-            after.st_ino,
-            after.st_size,
-            after.st_mtime_ns,
-        ) or not os.path.samestat(source.lstat(), after):
-            raise ArtworkMutationError("Artwork source changed while its handle was verified.")
-        return FileIdentity(
-            size_bytes=after.st_size,
-            modified_time_ns=after.st_mtime_ns,
-            sha256=digest.hexdigest(),
-            device_id=after.st_dev,
-            file_id=after.st_ino,
+        return _read_bound_identity(
+            source,
+            descriptor,
+            unbound="Artwork source handle is no longer bound to its path.",
+            changed="Artwork source changed while its handle was verified.",
         )
     except OSError as exc:
         raise ArtworkMutationError("Artwork source handle could not be verified.") from exc
 
 
-def _copy_from_open_handle(source: Path, descriptor: int, destination: Path) -> None:
-    """Copy from the already-bound Apply handle into one exclusive destination."""
+def _copy_from_open_handle(
+    source: Path, descriptor: exact_files.Opened, destination: Path
+) -> exact_files.Content | None:
+    """Copy from the already-bound Apply handle into one exclusive destination.
+
+    Returns what was read back from the copy, if the drive has no lasting file ids. The caller
+    then needs no read of its own. With ids nothing is read back here.
+    """
 
     _assert_no_reparse_components(destination.parent)
+    created = None
+    changed = "Artwork source changed during stable-handle copy."
     try:
+        step = exact_files.clock_step()
         before = os.fstat(descriptor)
-        if not stat_module.S_ISREG(before.st_mode) or not os.path.samestat(source.lstat(), before):
+        if not _bound(source, descriptor):
             raise ArtworkMutationError("Artwork copy handle is no longer bound to its path.")
         os.lseek(descriptor, 0, os.SEEK_SET)
+        passed = None
         with (
             os.fdopen(descriptor, "rb", closefd=False) as input_stream,
             destination.open("xb") as output_stream,
         ):
-            shutil.copyfileobj(input_stream, output_stream, length=_COPY_CHUNK_BYTES)
+            created = os.fstat(output_stream.fileno())
+            if exact_files.same_id(created, os.fstat(output_stream.fileno())):
+                shutil.copyfileobj(input_stream, output_stream, length=_COPY_CHUNK_BYTES)
+            else:
+                # No lasting id will prove this copy. Its bytes have to, so hash them in passing.
+                passed = hashlib.sha256()
+                for chunk in iter(lambda: input_stream.read(_COPY_CHUNK_BYTES), b""):
+                    passed.update(chunk)
+                    output_stream.write(chunk)
             output_stream.flush()
             os.fsync(output_stream.fileno())
+            written = os.fstat(output_stream.fileno())
+        copied = destination.lstat()
+        if not stat_module.S_ISREG(copied.st_mode) or copied.st_size != before.st_size:
+            raise ArtworkMutationError(changed)
+        if not exact_files.looks_same(written, copied) and not exact_files.matches_name(
+            destination, created, exact_files.descriptor_content(descriptor), named=copied
+        ):
+            raise ArtworkMutationError(changed)
         os.utime(destination, ns=(before.st_atime_ns, before.st_mtime_ns))
         _fsync_file(destination)
         after = os.fstat(descriptor)
-        if (
-            before.st_dev,
-            before.st_ino,
-            before.st_size,
-            before.st_mtime_ns,
-        ) != (
-            after.st_dev,
-            after.st_ino,
-            after.st_size,
-            after.st_mtime_ns,
-        ) or not os.path.samestat(source.lstat(), after):
-            destination.unlink(missing_ok=True)
-            raise ArtworkMutationError("Artwork source changed during stable-handle copy.")
+        named = source.lstat()
+        if not _regular_version(before, after) or not _regular_version(after, named):
+            _discard_stage(destination, created, None)
+            raise ArtworkMutationError(changed)
+        data = None if passed is None else (before.st_size, passed.hexdigest())
+        if exact_files.same_id(descriptor.info, named):
+            if exact_files.same_id(created, destination.lstat()):
+                return None
+        elif not (
+            before.st_ctime_ns < step
+            and exact_files.stamp(before) == exact_files.stamp(after)
+            and exact_files.still_named(source, descriptor)
+        ):
+            # Without an id and an unchanged old time, only the present bytes of the source can
+            # tell whether it changed.
+            data = exact_files.descriptor_content(descriptor, opened=after)
+            if not exact_files.matches_name(source, descriptor.info, data):
+                raise ArtworkMutationError(changed)
+        # A second open of the source alone would miss a same-length save
+        # after the copy. Compare what actually landed at the destination.
+        landed = exact_files.named_content(destination)
+        if landed != (data or exact_files.descriptor_content(descriptor, opened=after)):
+            raise ArtworkMutationError(changed)
+        return landed
     except OSError as exc:
-        destination.unlink(missing_ok=True)
+        _discard_stage(destination, created, None)
         raise ArtworkMutationError("Artwork source could not be copied safely.") from exc
 
 
-def _copy_from_stable_handle(source: Path, destination: Path) -> None:
-    """Copy one verified regular file descriptor into an exclusively created destination."""
+def _copy_from_stable_handle(source: Path, destination: Path) -> exact_files.Content | None:
+    """``_copy_from_open_handle`` for a file that is not open yet."""
 
     _assert_no_reparse_components(source)
     _assert_no_reparse_components(destination.parent)
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(source, flags)
+        descriptor = exact_files.Opened(os.open(source, flags))
     except OSError as exc:
         raise ArtworkMutationError("A transaction copy source could not be opened safely.") from exc
     try:
-        before = os.fstat(descriptor)
-        if not stat_module.S_ISREG(before.st_mode) or not os.path.samestat(source.lstat(), before):
-            raise ArtworkMutationError("A transaction copy source is not a stable regular file.")
-        with (
-            os.fdopen(descriptor, "rb", closefd=False) as input_stream,
-            destination.open("xb") as output_stream,
-        ):
-            shutil.copyfileobj(input_stream, output_stream, length=_COPY_CHUNK_BYTES)
-            output_stream.flush()
-            os.fsync(output_stream.fileno())
-        os.utime(destination, ns=(before.st_atime_ns, before.st_mtime_ns))
-        _fsync_file(destination)
-        after = os.fstat(descriptor)
-        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
-            after.st_dev,
-            after.st_ino,
-            after.st_size,
-            after.st_mtime_ns,
-        ) or not os.path.samestat(source.lstat(), after):
-            destination.unlink(missing_ok=True)
-            raise ArtworkMutationError("A transaction copy source changed during the copy.")
-    except OSError as exc:
-        destination.unlink(missing_ok=True)
-        raise ArtworkMutationError("A transaction file could not be copied safely.") from exc
+        return _copy_from_open_handle(source, descriptor, destination)
     finally:
         os.close(descriptor)
 
@@ -1141,35 +1217,45 @@ def _same_content(left: FileIdentity, right: FileIdentity) -> bool:
     return left.size_bytes == right.size_bytes and left.sha256 == right.sha256
 
 
+def _same_version(left: FileIdentity, right: FileIdentity) -> bool:
+    # Compare fresh bytes and the approved time. A share may have reassigned the
+    # numbers in the journal, which are still part of the durable evidence.
+    return _same_content(left, right) and left.modified_time_ns == right.modified_time_ns
+
+
 def _replace_current_path_with_retry(
     *,
     staged: Path,
     source: Path,
     expected_source: FileIdentity,
     expected_staged: FileIdentity,
+    held_current: exact_files.Held | None = None,
+    held_stage: exact_files.Held | None = None,
 ) -> None:
-    """Retry brief Windows sharing violations while identities remain exact."""
-
-    delays = (0.05, 0.10, 0.20, 0.40)
-    for delay in delays:
+    for delay in (0.05, 0.10, 0.20, 0.40, None):
         try:
-            os.replace(staged, source)
+            exact_files.replace(
+                staged,
+                source,
+                current=expected_source.data,
+                incoming=expected_staged.data,
+                current_mtime=expected_source.modified_time_ns,
+                held_current=held_current,
+                held_stage=held_stage,
+            )
             return
+        except exact_files.Changed as exc:
+            raise ArtworkMutationError(str(exc)) from exc
         except PermissionError:
-            try:
-                source_is_current = _identity(source) == expected_source
-                staged_is_current = _same_content(_identity(staged), expected_staged)
-            except (OSError, ArtworkMutationError):
-                raise ArtworkMutationError(
-                    "The source or staged artwork could not be revalidated after a sharing "
-                    "violation."
-                ) from None
-            if not source_is_current or not staged_is_current:
-                raise ArtworkMutationError(
-                    "The source or staged artwork changed while promotion was waiting for access."
-                ) from None
-            time.sleep(delay)
-    os.replace(staged, source)
+            if delay is None:
+                raise
+        finally:
+            if held_current is not None:
+                held_current.close()
+            if held_stage is not None:
+                held_stage.close()
+        held_current = held_stage = None
+        time.sleep(delay)
 
 
 def _assert_no_reparse_components(path: Path) -> None:

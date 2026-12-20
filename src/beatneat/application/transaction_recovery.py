@@ -45,11 +45,13 @@ from beatneat.application.file_recovery import (
 from beatneat.application.filename_playlist_recovery import (
     recover_interrupted_filename_playlists,
 )
+from beatneat.application.folder_rest import FolderRestOutcome, FolderRestService
 from beatneat.application.format_conversion_transactions import FormatConversionTransactions
 from beatneat.application.frame_trim_receipts import (
     FrameTrimRecovery,
     recover_pending_frame_trims,
 )
+from beatneat.application.interrupted_restores import recover_interrupted_restores
 from beatneat.application.lossless_conversion import (
     LosslessRecoverySummary,
     recover_interrupted_conversions,
@@ -155,10 +157,12 @@ class TransactionRecoverySummary:
     # 0.8.65 (ASF3, H1): file transactions this start could not close, by their file's name.
     # Each stays listed in Activity; the others were recovered all the same.
     file_failures: tuple[FileRecoveryFailure, ...] = ()
+    # 0.9.2: files that stayed when this start moved an album's other files after its songs.
+    album_files_left: tuple[str, ...] = ()
     step_failures: tuple[RecoveryStepFailure, ...] = ()
 
 
-MEDIA_RECOVERY_PARTS = 21
+MEDIA_RECOVERY_PARTS = 22
 
 
 def recover_media_transactions(
@@ -253,6 +257,7 @@ def _recover_media_transactions(
         managed_removals = recover_pending_removal_playlists(session_factory)
     with checks.part("interrupted file removals", "song"):
         managed_removals += recover_managed_removals(session_factory)
+        managed_removals += recover_interrupted_restores(session_factory)
     plex_nfos = 0
     with checks.part("interrupted Plex information file changes", "folder file"):
         plex_nfos = PlexNfoTransactions(session_factory).recover_pending()
@@ -269,6 +274,9 @@ def _recover_media_transactions(
     settlements = 0
     with checks.part("interrupted folder file decisions", "folder file"):
         settlements = SidecarSettlements(session_factory).recover_pending()
+    moved_along: tuple[FolderRestOutcome, ...] = ()
+    with checks.part("files that move along with an album", "folder file"):
+        moved_along = FolderRestService(session_factory).recover()
     repairs = 0
     with checks.part("interrupted trims and repairs of songs", "song"):
         from beatneat.automation.repair_recovery import recover_repairs
@@ -320,6 +328,7 @@ def _recover_media_transactions(
         frame_trims_unresolved=frame_trims.unresolved,
         repairs_examined=repairs,
         file_failures=files.failed,
+        album_files_left=tuple(name for outcome in moved_along for name, _why in outcome.stayed),
         step_failures=tuple(checks.failures),
     )
 

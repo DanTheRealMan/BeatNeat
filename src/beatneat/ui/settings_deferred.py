@@ -34,6 +34,13 @@ class DeferredDisplayRow:
     topic: str
     description: str = ""
     advanced: bool | None = None
+    # Keep the English topic searchable before the editor is built. Resolve the
+    # optional display caption in the viewer's language when building the index.
+    caption: Callable[[], str] | None = None
+
+    @property
+    def title(self) -> str:
+        return self.caption() if self.caption is not None else self.topic
 
 
 class DeferredSettingsRows(QWidget):

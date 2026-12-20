@@ -154,9 +154,11 @@ one way, following the genre settings (Settings > Tags and names > Genres).
   supports most.
 - **Preview** checks the tracks the filters show again and displays the change count and backup
   space. **Apply…** opens one confirmation with examples from each source. Confirming writes the
-  genres in batches and keeps verified backups. Use **Undo last batch…** on this page or choose a
-  batch in Activity. Plex synchronization follows the repairs when configured. A file that
-  changed since the preview is left alone.
+  genres in batches. BeatNeat verifies a backup of each file first. **Keep the backup for Undo**
+  (the default for **Frames-only write backups**) or **Full file backup** keeps those copies.
+  While the backups are available, use **Undo last batch…** here or choose a batch in Activity.
+  Plex synchronization follows the repairs when configured. A file that changed since the
+  preview is left alone.
 - **One file never stops the repair.** A file whose path is too long to keep is renamed to fit
   (or, under **Leave it and skip the file**, left out), and the confirmation lists those files
   before anything is written. A file refused while it is written (it changed, its path or name
@@ -168,8 +170,8 @@ one way, following the genre settings (Settings > Tags and names > Genres).
 - **Progress.** The line shows the share of the whole repair and the time left: "31,700 of 85,738
   files done · 37% · about 1 h 20 min left · done around 15:40" (time paused does not count).
   **Pause** holds after the batch being written and keeps the rest; **Continue** goes on with the
-  confirmed repair. **Cancel…** asks first, ends after the batch and discards the rest; the written
-  files keep their Undo. **Back to Tools** leaves a running repair in the activity strip. Closing
+  confirmed repair. **Cancel…** asks first, ends after the batch and discards the rest. Finished
+  changes stay in place. **Back to Tools** leaves a running repair in the activity strip. Closing
   BeatNeat pauses it after its batch.
 
 | Setting (Settings > Tags and names > Genres) | Key | Default |
@@ -1193,7 +1195,8 @@ to tracks that were matched and written earlier.
   opening the window again shows it. Closing BeatNeat pauses it first; after a restart, Home
   lists the paused check and Continue goes on with the tracks left.
 - Each difference goes to Review as a normal proposal. **Open Review** shows them. Nothing
-  changes until you approve and apply a proposal there, with its preview, backup and Undo.
+  changes until you approve and apply a proposal there, with its preview and backup.
+  Undo needs the backup, which BeatNeat keeps by default.
 - A track with no difference gets no proposal. A field you changed yourself (in Review, even
   only its capitals, or with the tag editor) is never proposed over, and a change you rejected is
   not offered again until MusicBrainz changes it again, also after the cache is pruned.

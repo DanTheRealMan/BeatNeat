@@ -479,7 +479,7 @@ def read_sidecar_file(path: Path, *, maximum_bytes: int) -> tuple[NfoFileSnapsho
     """Read bytes through an exact regular-file handle."""
     descriptor = _open_stable_source_handle(path)
     try:
-        before = os.fstat(descriptor)
+        before = descriptor.info
         if before.st_ino <= 0:
             raise CompanionFileError("The sidecar storage does not report an exact file identity.")
         if before.st_size > maximum_bytes:
@@ -491,7 +491,7 @@ def read_sidecar_file(path: Path, *, maximum_bytes: int) -> tuple[NfoFileSnapsho
         after = os.fstat(descriptor)
         if (
             _stat_key(before) != _stat_key(after)
-            or _stat_key(after) != _stat_key(path.lstat())
+            or _stat_key(before) != _stat_key(path.lstat())
             or len(data) != after.st_size
         ):
             raise CompanionFileError("The sidecar changed while its bytes were verified.")

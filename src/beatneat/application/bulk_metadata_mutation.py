@@ -6,7 +6,7 @@ import hashlib
 import json
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Literal, cast
 from uuid import uuid4
@@ -41,6 +41,12 @@ from beatneat.application.companion_files import (
     is_audio_name,
 )
 from beatneat.application.failure_detail import detail_of, failure_detail
+from beatneat.application.folder_rest_plan import (
+    FolderRest,
+    StayingFiles,
+    album_folder,
+    bind_last_song,
+)
 from beatneat.application.intake_inbox import is_manual_lane, saved_intake_folders
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
@@ -84,10 +90,12 @@ from beatneat.db.repositories import RootRepository
 from beatneat.db.review_state_checkpoint import ReviewStateCheckpoint
 from beatneat.db.review_state_checkpoint import capture as capture_review_state
 from beatneat.db.review_state_checkpoint import restore as restore_review_state
+from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.path_limits import PathLimitViolation
 from beatneat.domain.scope import ScanRoot
 
 if TYPE_CHECKING:
+    from beatneat.application.album_name_parts import AlbumYear
     from beatneat.application.playlist_index import PlaylistSearch
 
 
@@ -263,6 +271,11 @@ class BulkMutationMember:
     review_candidate_id: str
     # 0.8.67: where the file moves once Navidrome has read its new tags. Not part of this write.
     moves_after_navidrome: Path | None = None
+    # 0.9.2: for the preview. Its new folder holds a year that not all songs of the album carry.
+    album_year: AlbumYear | None = field(default=None, compare=False)
+    # 0.9.2: what moves along after this song, the last of its album, and what stays.
+    moving_along: tuple[FolderRest, ...] = ()
+    staying_files: tuple[StayingFiles, ...] = ()
 
     def __post_init__(self) -> None:
         if (
@@ -350,7 +363,32 @@ def bind_bulk_album_companions(
                         artwork=manifest.artwork,
                     ),
                 )
+    _bind_what_moves_along(final, session_factory)
     return final, held
+
+
+def _bind_what_moves_along(
+    members: list[BulkMutationMember], session_factory: SessionFactory
+) -> None:
+    """Give the last song of every album that leaves its folder the other files there."""
+
+    with session_factory() as session:
+        settings = UserSettingsRepository(session).load()
+    if not settings.move_folder_rest:
+        return
+    albums: dict[Path, list[int]] = {}
+    for index, member in enumerate(members):
+        if member.manifest.source.path.parent != member.manifest.target_path.parent:
+            albums.setdefault(album_folder(member.manifest.source.path), []).append(index)
+    for indexes in albums.values():
+        *earlier, last = (members[index].manifest for index in indexes)
+        bound = bind_last_song(last, session_factory, settings, earlier=earlier)
+        members[indexes[-1]] = replace(
+            members[indexes[-1]],
+            manifest=bound.manifest,
+            moving_along=bound.moving_along,
+            staying_files=bound.staying_files,
+        )
 
 
 def bind_bulk_playlist_updates(
@@ -512,6 +550,10 @@ class BulkMutationPlan:
     @property
     def companions(self) -> tuple[CompanionMove, ...]:
         return tuple(move for member in self.members for move in member.manifest.companions)
+
+    @property
+    def moves_files_along(self) -> bool:
+        return any(member.manifest.takes_files_along for member in self.members)
 
     @property
     def playlist_edits(self) -> tuple[PlaylistEdit, ...]:

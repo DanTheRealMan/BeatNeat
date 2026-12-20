@@ -70,14 +70,14 @@ def _applied(
 def _fail_undo_promotion(monkeypatch: pytest.MonkeyPatch) -> None:
     """The SMB share refuses the in-place replace, as a file Plex holds open can."""
 
-    real_replace = mutation_module.os.replace
+    real_replace = mutation_module.exact_files.replace
 
-    def refuse(source: Path | str, target: Path | str) -> None:
+    def refuse(source: Path | str, target: Path | str, **proof) -> None:
         if str(source).endswith(".undo-stage.mp3"):  # the promotion, not the staging copy
             raise PermissionError("synthetic sharing violation")
-        real_replace(source, target)
+        real_replace(source, target, **proof)
 
-    monkeypatch.setattr(mutation_module.os, "replace", refuse)
+    monkeypatch.setattr(mutation_module.exact_files, "replace", refuse)
 
 
 class _HeldStage:
@@ -166,7 +166,8 @@ def test_a_stage_that_cannot_be_removed_is_named_and_undo_stays_available(
     stage = _hidden(source.parent)
     assert len(stage) == 1 and stage[0] in str(raised.value)
     assert "can be deleted" in str(raised.value)
-    assert len(held.attempts) == 4  # the sharing violation was retried
+    # A reader can hold the stage through five retries. The five sleeps total 1.55 s.
+    assert len(held.attempts) == 6
     held.release()
     assert source.read_bytes() == applied
     latest = store.list_recent(limit=1)[0]
@@ -199,15 +200,15 @@ def test_another_file_at_the_name_of_the_stage_is_kept_and_named(
 
     source, _store, executor, receipt = _applied(tmp_path)
 
-    def replaced(stage: Path | str, target: Path | str) -> None:
+    def replaced(stage: Path | str, target: Path | str, **proof) -> None:
         if str(stage).endswith(".undo-stage.mp3"):
             Path(stage).rename(tmp_path / "ours.mp3")
             Path(stage).write_bytes(b"another program's file")
             raise PermissionError("synthetic sharing violation")
-        real_replace(stage, target)
+        real_replace(stage, target, **proof)
 
-    real_replace = mutation_module.os.replace
-    monkeypatch.setattr(mutation_module.os, "replace", replaced)
+    real_replace = mutation_module.exact_files.replace
+    monkeypatch.setattr(mutation_module.exact_files, "replace", replaced)
     monkeypatch.setattr(mutation_module, "time", clock_with_sleep())
 
     with pytest.raises(MetadataMutationError, match="could not be removed") as raised:

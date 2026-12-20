@@ -36,11 +36,11 @@ from PySide6.QtWidgets import (
 )
 
 from beatneat.application.job_progress import STATE_WORDS, progress_text, time_left_text
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as msg
+from beatneat.ui.activity_jobs import job_name, job_state
 from beatneat.ui.layout_items import nested_layouts
 from beatneat.ui.window_jobs import (
-    CANCEL_TEXT,
-    CONTINUE_TEXT,
-    PAUSE_TEXT,
     JobControls,
     WindowJob,
 )
@@ -88,7 +88,7 @@ class JobControlBar(QFrame):
         # A form row the window adds to a place built before it (Settings > Safety): the Settings
         # info buttons never follow it in the Tab order (ui/setting_info.py).
         self.setProperty(JOB_CONTROLS_PROPERTY, True)
-        self.setAccessibleName("Job controls: Pause, Continue and Cancel")
+        self.setAccessibleName(msg.ACTIVITY_CONTROL_NAME())
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
@@ -97,7 +97,7 @@ class JobControlBar(QFrame):
         # window's focus).
         self.line_label = QLabel("", self)
         self.line_label.setObjectName(f"{prefix}ProgressLine")
-        self.line_label.setAccessibleName("Job progress and estimated time left")
+        self.line_label.setAccessibleName(msg.ACTIVITY_CONTROL_PROGRESS())
         self.line_label.setProperty("typeStyle", "caption")
         self.line_label.setTextFormat(Qt.TextFormat.PlainText)
         self.line_label.setWordWrap(True)
@@ -105,10 +105,12 @@ class JobControlBar(QFrame):
         self.line_label.setVisible(show_line)
         self._show_line = show_line
         layout.addWidget(self.line_label, 1)
-        self.pause_button = self._button("PauseButton", PAUSE_TEXT, self.pause)
-        continue_text = CONTINUE_TEXT if open_for_continue is None else f"{CONTINUE_TEXT}…"
+        self.pause_button = self._button("PauseButton", msg.HOME_PAUSE(), self.pause)
+        continue_text = (
+            msg.HOME_CONTINUE() if open_for_continue is None else msg.HOME_CONTINUE_OPEN()
+        )
         self.continue_button = self._button("ContinueButton", continue_text, self.continue_)
-        self.cancel_button = self._button("CancelButton", f"{CANCEL_TEXT}…", self.cancel)
+        self.cancel_button = self._button("CancelButton", msg.HOME_CANCEL(), self.cancel)
         for button in (self.pause_button, self.continue_button, self.cancel_button):
             layout.addWidget(button, 0, Qt.AlignmentFlag.AlignVCenter)
         self.hide()
@@ -117,7 +119,7 @@ class JobControlBar(QFrame):
         button = QPushButton(text, self)
         button.setObjectName(f"{self._prefix}{suffix}")
         # Named before the first refresh too (the job's name is added once it runs).
-        button.setAccessibleName(f"{text.rstrip('…')}: the job")
+        button.setAccessibleName(msg.ACTIVITY_CONTROL_INITIAL(action=text.rstrip("…")))
         button.setProperty("kind", "quiet")
         button.clicked.connect(lambda _checked=False: slot())
         return button
@@ -145,22 +147,22 @@ class JobControlBar(QFrame):
         controls = target.controls
         now = None if self._clock is None else self._clock()
         line = target.line(now=now)
-        name = target.label or "The job"
+        name = job_name(target.label) if target.label else msg.ACTIVITY_CONTROL_THE_JOB()
         if self._show_line:
             self.line_label.setText(f"{name} · {line}" if line else name)
         self.pause_button.setEnabled(target.can_pause())
         self.pause_button.setToolTip(controls.pause_tooltip())
-        self.pause_button.setAccessibleName(f"Pause: {name}")
+        self.pause_button.setAccessibleName(msg.ACTIVITY_CONTROL_PAUSE(name=name))
         self.continue_button.setEnabled(target.can_continue())
         self.continue_button.setToolTip(
             controls.continue_tooltip()
             if self._open_for_continue is None
-            else f"Open {name} to see what remains before choosing Continue."
+            else msg.ACTIVITY_CONTROL_SEE(name=name)
         )
-        self.continue_button.setAccessibleName(f"Continue: {name}")
+        self.continue_button.setAccessibleName(msg.ACTIVITY_CONTROL_CONTINUE(name=name))
         self.cancel_button.setEnabled(target.can_cancel())
         self.cancel_button.setToolTip(controls.cancel_tooltip())
-        self.cancel_button.setAccessibleName(f"Cancel: {name}")
+        self.cancel_button.setAccessibleName(msg.ACTIVITY_CONTROL_CANCEL(name=name))
         # Each place shows only the controls its jobs have at all: a job that can neither pause
         # nor be cancelled part-way shows Pause disabled, with its tooltip saying why.
         self.pause_button.setVisible(controls.can_pause or not controls.cancel)
@@ -293,6 +295,23 @@ class OperationRunJob(WindowJob[QObject]):
     def line(self, *, now: datetime | None = None) -> str:
         progress = self._run.get("progress") or {}
         percent = progress.get("percent")
+        if viewing_draft():
+            from beatneat.ui.home_running import _progress, eta_words
+
+            count = (
+                _progress(self.progress.done, self.progress.total, self.unit)
+                if self.progress.total is not None or percent is None
+                else msg.ACTIVITY_STRIP_PERCENT(percent=round(percent))
+            )
+            state = (
+                msg.ACTIVITY_JOB_WAITING()
+                if self._run.get("status") == "queued" and self.state == "running"
+                else job_state(self.state)
+            )
+            eta = ""
+            if self.state == "running" and self.progress.total is not None:
+                eta = eta_words(progress.get("eta_seconds"), now) or msg.HOME_ESTIMATING()
+            return " · ".join(part for part in (state, count, eta) if part)
         if self.progress.total is not None or percent is None:
             count = progress_text(self.progress.done, self.progress.total, self.unit)
         else:

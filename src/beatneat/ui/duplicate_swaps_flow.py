@@ -12,45 +12,65 @@ from collections.abc import Mapping, Sequence
 from pathlib import PureWindowsPath
 from typing import Any, Final
 
-from beatneat.application.home_overview import plural
+from beatneat.messages import display_number, inline_field
+from beatneat.ui import review_messages as msg
+from beatneat.ui.duplicate_ranking_text import ranking_sentence
 from beatneat.ui.playlist_file_confirmation import (
     playlist_removal_dialog_fields,
     playlist_removal_rows,
 )
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec
 
-HEADERS: Final = ("State", "Swap", "Keep", "Remove from Library", "Why")
-RECOVERY_COLUMN: Final = "To recovery folder"
-STATE_LABELS: Final[Mapping[str, str]] = {
-    "proposed": "Waiting for review",
-    "approved": "Approved",
-    "rejected": "Rejected",
-    "applied": "Carried out",
-    "failed": "Did not complete",
-    "stale": "No longer needed",
-}
-VERDICT_LABELS: Final[Mapping[str, str]] = {
-    "swap": "Swap in the better copy",
-    "restore_keep_both": "Restore the better copy, keep both",
-    "album_swap": "Swap in the better album",
-    "different_recording": "Restore another recording, keep both",
-}
-# The filter's choices: words and the states they list.
-FILTERS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
-    ("Waiting for review", ("proposed",)),
-    ("Approved", ("approved",)),
-    ("Rejected", ("rejected",)),
-    ("Carried out", ("applied", "failed")),
-    ("All", ()),
+_HEADERS = (
+    msg.DUP_PAST_STATE,
+    msg.DUP_PAST_SWAP,
+    msg.DUP_PAST_KEEP,
+    msg.DUP_PAST_REMOVE,
+    msg.DUP_PAST_WHY,
 )
-INTRO: Final = (
-    "Past duplicate removals compared again with today's ranking and proof. Each row is a swap "
-    "that would bring a better copy or another recording back from the recovery folder, from "
-    "a backup copy proven to be the removed file, or from your backup's original with its older "
-    "tags (researched after restore). Review "
-    "swaps before carrying them out. The swap repairs a copy with a repairable finding. Activity "
-    "shows how to restore the copies a swap removed."
-)
+HEADERS: Final = tuple(header.text for header in _HEADERS)
+RECOVERY_COLUMN: Final = msg.DUP_PAST_RECOVERY.text
+_STATES = {
+    "proposed": msg.DUP_PAST_PROPOSED,
+    "approved": msg.DUP_PAST_APPROVED,
+    "rejected": msg.DUP_PAST_REJECTED,
+    "applied": msg.DUP_PAST_APPLIED,
+    "failed": msg.DUP_PAST_FAILED,
+    "stale": msg.DUP_PAST_STALE,
+}
+_VERDICTS = {
+    "swap": msg.DUP_PAST_BETTER,
+    "restore_keep_both": msg.DUP_PAST_BOTH,
+    "album_swap": msg.DUP_PAST_ALBUM,
+    "different_recording": msg.DUP_PAST_RECORDING,
+}
+STATE_LABELS: Final = {key: value.text for key, value in _STATES.items()}
+VERDICT_LABELS: Final = {key: value.text for key, value in _VERDICTS.items()}
+# The filter is selected by its state tuple. Keep the English interface for embedders.
+_FILTERS = {
+    ("proposed",): (msg.DUP_PAST_PROPOSED, msg.DUP_PAST_PENDING_EMPTY),
+    ("approved",): (msg.DUP_PAST_APPROVED, msg.DUP_PAST_APPROVED_EMPTY),
+    ("rejected",): (msg.DUP_PAST_REJECTED, msg.DUP_PAST_REJECTED_EMPTY),
+    ("applied", "failed"): (msg.DUP_PAST_APPLIED, msg.DUP_PAST_APPLIED_EMPTY),
+    (): (msg.DUP_PAST_ALL, msg.DUP_PAST_ALL_EMPTY),
+}
+FILTERS: Final = tuple((label.text, states) for states, (label, _) in _FILTERS.items())
+INTRO: Final = msg.DUP_PAST_INTRO.text
+
+
+def headers() -> tuple[str, ...]:
+    return tuple(header() for header in _HEADERS)
+
+
+def filters() -> tuple[tuple[str, tuple[str, ...]], ...]:
+    return tuple((label(), states) for states, (label, _) in _FILTERS.items())
+
+
+def empty_for_states(states: Sequence[str]) -> str:
+    selected = _FILTERS.get(tuple(states))
+    return selected[1]() if selected is not None else msg.DUP_PAST_EMPTY()
+
+
 # 0.8.59: a copy restored from your backup's original (not byte-identical to the removed copy).
 ORIGINAL_WORDS: Final = "from your backup, with its older tags"
 
@@ -65,14 +85,14 @@ def copy_words(copy: Mapping[str, Any]) -> str:
     words = [name(copy.get("path")), str(copy.get("quality") or "")]
     if copy.get("restored") and copy.get("original"):
         # 0.8.59: restored from your backup's original; its tags are researched after restore.
-        words.append(f"restored {ORIGINAL_WORDS}")
+        words.append(msg.DUP_PAST_ORIGINAL())
     elif copy.get("restored") and copy.get("mirror_root"):
         # 0.8.59: restored from a backup copy rather than from the recovery folder.
-        words.append("restored from a backup copy")
+        words.append(msg.DUP_PAST_BACKUP())
     elif copy.get("restored"):
-        words.append("restored")
+        words.append(msg.DUP_PAST_RESTORED())
     if copy.get("repair"):
-        words.append("repaired")
+        words.append(msg.DUP_PAST_REPAIRED())
     return " · ".join(word for word in words if word)
 
 
@@ -82,35 +102,69 @@ def copies_words(copies: Sequence[Mapping[str, Any]]) -> str:
     return "; ".join(copy_words(copy) for copy in copies)
 
 
+def _restore_notes(proposal: Mapping[str, Any]) -> dict[str, str]:
+    notes = {str(note): str(note) for note in proposal.get("restore_notes") or []}
+    for copy in proposal.get("keep") or []:
+        if root := copy.get("mirror_root"):
+            label = msg.DUP_HISTORY_ORIGINAL if copy.get("original") else msg.DUP_HISTORY_BACKUP
+            original = label.text.format(path=root)
+            if original in notes:
+                notes[original] = label(path=str(root))
+    return notes
+
+
+def _reason(proposal: Mapping[str, Any]) -> str:
+    original = str(proposal.get("reason") or "")
+    notes = _restore_notes(proposal)
+    suffix = " ".join(notes)
+    if suffix and original == suffix:
+        return " ".join(notes.values())
+    if suffix and original.endswith(" " + suffix):
+        return (
+            ranking_sentence(original.removesuffix(" " + suffix)) + " " + " ".join(notes.values())
+        )
+    return ranking_sentence(original)
+
+
 def row_words(proposal: Mapping[str, Any]) -> tuple[str, ...]:
     """The table's words of one proposal (see :data:`HEADERS`)."""
 
+    state = str(proposal.get("state") or "")
+    verdict = str(proposal.get("verdict") or "")
     return (
-        STATE_LABELS.get(str(proposal.get("state")), str(proposal.get("state") or "")),
-        VERDICT_LABELS.get(str(proposal.get("verdict")), str(proposal.get("verdict") or "")),
+        _STATES[state]() if state in _STATES else state,
+        _VERDICTS[verdict]() if verdict in _VERDICTS else verdict,
         copies_words(list(proposal.get("keep") or [])),
         copies_words(list(proposal.get("recycle") or [])),
-        str(proposal.get("reason") or ""),
+        _reason(proposal),
     )
 
 
 def row_tooltip(proposal: Mapping[str, Any], *, recovery_folder: bool = False) -> str:
     """Every path of the swap, in full."""
 
-    lines = [VERDICT_LABELS.get(str(proposal.get("verdict")), "")]
+    verdict = _VERDICTS.get(str(proposal.get("verdict")))
+    lines = [verdict() if verdict else ""]
     # 0.8.59: "Restores from the backup copy in <mirror folder>." and the backup copy's path.
-    lines += [str(note) for note in proposal.get("restore_notes") or []]
-    lines += [f"Keep: {copy.get('path')}" for copy in proposal.get("keep") or []]
+    notes = _restore_notes(proposal)
+    lines += [notes[str(note)] for note in proposal.get("restore_notes") or []]
     lines += [
-        f"Backup copy: {copy.get('backup_path')}"
-        + (" (not byte-identical to the removed copy)" if copy.get("original") else "")
+        msg.DUP_PAST_KEEP_PATH(path=str(copy.get("path"))) for copy in proposal.get("keep") or []
+    ]
+    lines += [
+        (msg.DUP_PAST_NOT_IDENTICAL if copy.get("original") else msg.DUP_PAST_BACKUP_PATH)(
+            path=str(copy.get("backup_path"))
+        )
         for copy in proposal.get("keep") or []
         if copy.get("backup_path")
     ]
-    destination = RECOVERY_COLUMN if recovery_folder else HEADERS[3]
-    lines += [f"{destination}: {copy.get('path')}" for copy in proposal.get("recycle") or []]
+    destination = msg.DUP_PAST_RECOVERY() if recovery_folder else msg.DUP_PAST_REMOVE()
+    lines += [
+        msg.DUP_PAST_PATH(destination=destination, path=str(copy.get("path")))
+        for copy in proposal.get("recycle") or []
+    ]
     if proposal.get("note"):
-        lines.append(f"Note: {proposal['note']}")
+        lines.append(msg.DUP_PAST_NOTE(note=str(proposal["note"])))
     return "\n".join(line for line in lines if line)
 
 
@@ -123,9 +177,9 @@ def summary(listing: Mapping[str, Any]) -> str:
         for state in STATE_LABELS
     }
     if not any(totals.values()):
-        return "No swap proposals yet. Find swaps compares the past removals again."
+        return msg.DUP_PAST_NONE()
     parts = [
-        f"{totals[state]:,} {STATE_LABELS[state].lower()}"
+        f"{display_number(totals[state])} {inline_field(_STATES[state]())}"
         for state in ("proposed", "approved", "applied", "rejected", "failed", "stale")
         if totals[state]
     ]
@@ -138,35 +192,34 @@ def propose_outcome(result: Mapping[str, Any]) -> str:
     again = int(recorded.get("reopened") or 0)
     stale = int(result.get("marked_stale") or 0)
     if result.get("stop_reason"):
-        lead = "Ended early; the swaps found so far are listed"
+        lead = msg.DUP_PAST_ENDED()
     else:
-        lead = f"{plural(int(result.get('actionable') or 0), 'swap', 'swaps')} found"
+        lead = msg.DUP_PAST_FOUND(n=int(result.get("actionable") or 0))
     extras = []
     if new:
-        extras.append(f"{new:,} new")
+        extras.append(msg.DUP_PAST_NEW(n=new))
     if again:
-        extras.append(f"{again:,} proposed again (their plan changed)")
+        extras.append(msg.DUP_PAST_AGAIN(n=again))
     if stale:
-        extras.append(f"{stale:,} no longer needed")
+        extras.append(msg.DUP_PAST_OBSOLETE(n=stale))
     waiting = int((result.get("by_verdict") or {}).get("needs_analysis") or 0)
     if waiting:
         # The ranking compares measured audio: those past removals wait for their analysis.
-        extras.append(
-            f"{plural(waiting, 'past removal needs its', 'past removals need their')} audio "
-            "analysed first (audio-quality analysis of the past removals)"
-        )
+        extras.append(msg.DUP_PAST_ANALYSE(n=waiting))
     return lead + (" · " + " · ".join(extras) if extras else "")
 
 
 def decide_outcome(result: Mapping[str, Any]) -> str:
     decided = int(result.get("decided") or 0)
     refused = sum(int(value) for value in (result.get("refused") or {}).values())
-    word = {"approve": "approved", "reject": "rejected", "reopen": "back for review"}.get(
-        str(result.get("decision")), "decided"
-    )
-    text = f"{plural(decided, 'swap', 'swaps')} {word}"
+    decision = {
+        "approve": msg.DUP_PAST_APPROVE,
+        "reject": msg.DUP_PAST_REJECT,
+        "reopen": msg.DUP_PAST_REOPEN,
+    }.get(str(result.get("decision")), msg.DUP_PAST_DECIDED)
+    text = decision(n=decided)
     if refused:
-        text += f" · {plural(refused, 'swap', 'swaps')} left as they were"
+        text += " · " + msg.DUP_PAST_UNCHANGED(n=refused)
     return text
 
 
@@ -182,17 +235,15 @@ def execute_outcome(result: Mapping[str, Any]) -> str:
         for group in removal.get("groups") or []
         for entry in group.get("removed") or []
     ]
-    action = "removed from the Library"
+    action = msg.DUP_PAST_REMOVES
     if removed and len(destinations) == removed:
         targets = set(destinations)
         if targets == {"managed_recovery"}:
-            action = "moved to the recovery folder"
+            action = msg.DUP_PAST_RECOVERS
         elif targets == {"windows_recycle_bin"}:
-            action = "sent to the Windows Recycle Bin"
-    return (
-        f"{plural(restored, 'copy', 'copies')} restored · "
-        f"{plural(removed, 'copy', 'copies')} {action} · "
-        f"{plural(repaired, 'copy', 'copies')} repaired"
+            action = msg.DUP_PAST_RECYCLES
+    return " · ".join(
+        (msg.DUP_PAST_RESTORES(n=restored), action(n=removed), msg.DUP_PAST_REPAIRS(n=repaired))
     )
 
 
@@ -208,10 +259,8 @@ def confirmation(
     from_originals = int(preview.get("files_from_backup_originals") or 0)
     removed = int(preview.get("files_removed") or 0)
     repaired = int(preview.get("files_repaired") or 0)
-    removal_field = "Moved to the recovery folder" if confirm_review else "Removed from the Library"
-    removal_destination = (
-        "Recovery folder" if confirm_review else "Removal destination from Settings"
-    )
+    removal_field = msg.DUP_SWAP_MOVED() if confirm_review else msg.DUP_SWAP_REMOVED()
+    removal_destination = msg.DUP_INFO_RECOVERY() if confirm_review else msg.DUP_SWAP_SETTING()
     rows: list[ChangeRow] = []
     for item in actionable:
         for copy in item.get("keep") or []:
@@ -219,19 +268,19 @@ def confirmation(
                 continue
             from_backup = bool(copy.get("mirror_root"))
             field = (
-                "Copied from your backup's original, with its older tags"
+                msg.DUP_SWAP_ORIGINAL()
                 if copy.get("original")
-                else "Copied from a backup copy"
+                else msg.DUP_SWAP_BACKUP()
                 if from_backup
-                else "Restored"
+                else msg.DUP_SWAP_RESTORED()
             )
             rows.append(
                 ChangeRow(
                     name(copy.get("path")),
-                    field + (" and repaired" if copy.get("repair") else ""),
-                    f"In the backup copies at {copy.get('mirror_root')}"
+                    msg.DUP_SWAP_REPAIR(field=field) if copy.get("repair") else field,
+                    msg.DUP_SWAP_FROM(path=str(copy.get("mirror_root")))
                     if from_backup
-                    else "In the recovery folder",
+                    else msg.DUP_SWAP_RECOVERY(),
                     copy_words(copy),
                     str(copy.get("path")),
                 )
@@ -246,97 +295,57 @@ def confirmation(
                     str(copy.get("path")),
                 )
             )
-    scope = "selected" if confirm_review else "approved"
+    scope = msg.DUP_SWAP_SELECTED if confirm_review else msg.DUP_SWAP_APPROVED
     # 0.8.61: the approved swaps whose plan changed since approval are left out; each is named
     # by the copies it was approved with.
     left_out = tuple(
-        f"{copies_words(list(entry.get('keep') or []))}: changed since you approved; not included."
+        msg.DUP_SWAP_CHANGED(copies=copies_words(list(entry.get("keep") or [])))
         for entry in preview.get("not_included") or []
     )
-    removal_summary = (
-        f"{plural(removed, 'copy moves', 'copies move')} to the recovery folder"
-        if confirm_review
-        else f"{plural(removed, 'copy leaves', 'copies leave')} the Library"
-    )
-    summary_text = (
-        f"{plural(len(actionable), f'{scope} swap', f'{scope} swaps')}: "
-        + (
-            f"{plural(restored, 'copy comes', 'copies come')} back from the recovery folder"
-            if not from_backups
-            else f"{plural(restored, 'copy comes', 'copies come')} back, "
-            f"{from_backups:,} of them copied from backup copies (the backup copies don't "
-            "change)"
-        )
-        + (f", {removal_summary}" if removed else "")
-        + (
-            f", {plural(repaired, 'restored copy is', 'restored copies are')} repaired"
-            if repaired
-            else ""
-        )
-        + ". Playlist entries, Plex user data and reviewed tags follow the kept copy."
-        + (
-            f" {plural(from_originals, 'copy is', 'copies are')} your backup's original, not "
-            "byte-identical to the removed copy: restored with its older tags, no tag is "
-            "written or carried onto it, and its tags are researched after restore."
-            if from_originals
-            else ""
-        )
-    )
+    parts = [
+        msg.DUP_SWAP_BACKUPS(n=restored, backups=from_backups)
+        if from_backups
+        else msg.DUP_SWAP_RETURNS(n=restored)
+    ]
+    if removed:
+        parts.append((msg.DUP_SWAP_MOVES if confirm_review else msg.DUP_SWAP_LEAVES)(n=removed))
+    if repaired:
+        parts.append(msg.DUP_SWAP_REPAIRED(n=repaired))
+    summary_text = scope(n=len(actionable), summary=", ".join(parts)) + ". " + msg.DUP_SWAP_FOLLOW()
+    if from_originals:
+        summary_text += " " + msg.DUP_SWAP_ORIGINALS(n=from_originals)
+    if left_out:
+        summary_text += " " + msg.DUP_SWAP_LEFT(n=len(left_out))
     return WriteConfirmationSpec(
-        title=(
-            f"Swap {plural(len(actionable), 'proposal')}"
-            if confirm_review
-            else f"Carry out {plural(len(actionable), 'swap', 'swaps')}"
-        ),
-        summary=summary_text
-        + (
-            ""
-            if not left_out
-            else " 1 approved swap changed since you approved and is not included."
-            if len(left_out) == 1
-            else f" {len(left_out):,} approved swaps changed since you approved and are not "
-            "included."
-        ),
+        title=(msg.DUP_SWAP_TITLE if confirm_review else msg.DUP_SWAP_CARRY)(n=len(actionable)),
+        summary=summary_text,
         rows=tuple(rows) + playlist_removal_rows(preview),
         **playlist_removal_dialog_fields(preview, left_out),
         steps=(
-            "Restore each better copy from the recovery folder and verify its receipt, or copy "
-            "it from its proven backup copy or your backup's original and verify its SHA-256 "
-            "after copying.",
-            "Fingerprint the restored copies, then remove the copies they replace through the "
-            "normal duplicate removal checks for proof, whole albums, carries and Plex.",
-            "Repair a restored copy's repairable finding (the existing repairs).",
+            msg.DUP_SWAP_VERIFY(),
+            msg.DUP_SWAP_FINGERPRINT(),
+            msg.DUP_SWAP_FIX(),
         ),
         reversibility=(
-            (
-                "Restore from Activity to bring back the copies moved to the recovery folder. "
-                if confirm_review
-                else "Activity shows how to bring back the copies this swap removed. "
-            )
-            + "The copies the swap restored from the recovery folder stay in the Library; "
-            "Undo moves the copies it copied from backup copies to the recovery folder."
+            (msg.DUP_SWAP_ACTIVITY() if confirm_review else msg.DUP_SWAP_ACTIVITY_SWAP())
+            + msg.DUP_SWAP_UNDO()
         ),
     )
 
 
 # 0.8.37 (part LE, design decision 5A): what the empty list says (EmptyState), by filter, and the
 # next step's words.
-EMPTY_TEXTS: Final[Mapping[str, str]] = {
-    "Waiting for review": "No swap is waiting for review. Find swaps compares every past removal "
-    "again with today's ranking.",
-    "Approved": "No approved swap. Approve swaps from Waiting for review first.",
-    "Rejected": "No rejected swap.",
-    "Carried out": "No swap carried out yet.",
-    "All": "No swap proposals yet. Find swaps compares every past removal again with today's "
-    "ranking.",
-}
-EMPTY_ACTION: Final = "Find swaps"
+EMPTY_TEXTS: Final = {label.text: empty.text for label, empty in _FILTERS.values()}
+EMPTY_ACTION: Final = msg.DUP_SWAPS_FIND.text
 
 
 def empty_text(filter_label: str) -> str:
     """What the empty list says for the filter ``filter_label`` (one of :data:`FILTERS`)."""
 
-    return EMPTY_TEXTS.get(filter_label, "No swap proposals match this filter.")
+    for label, empty in _FILTERS.values():
+        if filter_label == label.text:
+            return empty()
+    return msg.DUP_PAST_EMPTY()
 
 
 __all__ = [
@@ -353,8 +362,11 @@ __all__ = [
     "copies_words",
     "copy_words",
     "decide_outcome",
+    "empty_for_states",
     "empty_text",
     "execute_outcome",
+    "filters",
+    "headers",
     "propose_outcome",
     "row_tooltip",
     "row_words",

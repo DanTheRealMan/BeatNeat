@@ -583,3 +583,66 @@ def test_folder_cover_run_continues_after_the_first_finished_folder(
             qtbot.waitUntil(lambda: not page.busy and not page.undo_button.isEnabled())
             assert requested == [requested[0], requested[1], requested[0]]
             assert second_track.read_bytes() == second_original
+
+
+def test_folder_picture_controls_follow_the_first_and_later_rows(qtbot: Any) -> None:
+    from dataclasses import replace
+
+    from PySide6.QtGui import QAccessible
+
+    from beatneat.ui.folder_art_review import FolderPicture, FolderReview
+    from beatneat.ui.tool_adapters_folder_art import review_row
+
+    page = ToolRunPage(lambda: None)
+    qtbot.addWidget(page)
+    page.open_tool(FolderArtworkTool(), last_audit=None)
+    page.show()
+    panel = page.picture_panel
+    assert isinstance(panel, FolderArtworkPanel)
+
+    def check_empty() -> None:
+        for control in (panel.all_covers, panel.strip, panel.strip_title):
+            assert control.isHidden()
+            assert QAccessible.queryAccessibleInterface(control).state().invisible
+        page.setFocus()
+        for _ in range(40):
+            qtbot.keyClick(page.focusWidget() or page, Qt.Key.Key_Tab)
+            assert not panel.all_covers.hasFocus()
+            assert not panel.strip.hasFocus()
+
+    check_empty()
+    folder = Path("Album")
+    covers = tuple(
+        FolderPicture(folder / f"Image{i}.jpg", "file", (str(i), "0", 600, 600, 200), b"")
+        for i in range(9)
+    )
+    review = FolderReview(
+        folder=folder,
+        facts={
+            "classification": "single_album",
+            "album_count": 1,
+            "manual_lane": False,
+            "untitled_track_count": 0,
+            "unread_track_count": 0,
+            "eligible_for_quarantine": False,
+        },
+        paths=(folder / "Track.mp3",),
+        now=None,
+        candidates=covers,
+        counts=(),
+        distinct_pictures=len(covers),
+        preferred_pixels=600,
+        cap=1200,
+        preserve_original=True,
+        save_back=False,
+        save_discs=False,
+        plex_enabled=False,
+    )
+    panel.show_row(review_row(review))
+    assert panel.all_covers.isVisible() and panel.all_covers.text()
+    assert panel.strip.isVisible() and panel.strip_title.isVisible()
+    assert not QAccessible.queryAccessibleInterface(panel.all_covers).state().invisible
+    panel.show_row(review_row(replace(review, candidates=covers[:1], distinct_pictures=1)))
+    assert panel.all_covers.isHidden() and panel.strip.isVisible()
+    panel.show_row(review_row(replace(review, candidates=(), distinct_pictures=0)))
+    check_empty()

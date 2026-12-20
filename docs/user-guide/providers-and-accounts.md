@@ -118,8 +118,8 @@ if needed and connect your account later.
 
 Approval saves your AcoustID user API key in the operating system's credential store. It can
 replace a saved user API key. Connecting sends no fingerprint or track information. To connect in the
-desktop, leave Safe Mode and make sure the window can write. If another program holds writing
-access, choose **Take over writing** or wait for it to finish.
+desktop, leave Safe Mode and use the window that holds writing. If the automation server
+holds writing, choose **Take over writing…**. If another window holds it, wait for it to finish.
 
 To paste a key yourself, choose **Enter a key…**. **Open your API key page** takes you to
 AcoustID, where you can sign in and copy the key. Paste it in the masked field and choose
@@ -142,8 +142,8 @@ without taking over writing:
 - When a key also needs its reference saved in Settings (a first application API key, a Plex
   token or a Discogs token), the window saves the reference through the automation server that
   holds the lease. The row then says "Its reference was saved through the automation server."
-- With no automation server to ask, the row says so. The next Save saves the reference once the
-  window can write, or after **Take over writing**.
+- With no automation server to ask, the row says so. Once this window can write, choose
+  **Save** again to save the reference.
 - The AcoustID user API key, the AI provider keys and the media server credentials need no
   reference, so they are ready to use at once.
 

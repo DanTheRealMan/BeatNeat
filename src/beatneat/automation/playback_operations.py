@@ -42,6 +42,7 @@ from beatneat.application.plex_integration import (
     normalize_plex_path,
     plex_track_is_same_file,
 )
+from beatneat.audio.media import is_supported_media_path
 from beatneat.audio.playback import (
     PlaybackEngine,
     PlaybackError,
@@ -51,6 +52,7 @@ from beatneat.audio.playback import (
 )
 from beatneat.config import UserSettings
 from beatneat.db.models import InventoryRecordModel
+from beatneat.db.playback_identity import PlaybackIdentity, owners_of_name, playback_identity
 from beatneat.db.repositories import RootRepository, normalize_path
 
 MAX_LINK_ITEMS: Final = 500
@@ -125,6 +127,15 @@ def validate_library_file(raw: str | os.PathLike[str], *, roots: Sequence[Path])
     (symbolic link or junction) below the root.
     """
 
+    candidate = _library_candidate(raw, roots)
+    problem = audio_file_problem(candidate)
+    if problem is not None:
+        raise PlaybackError(problem)
+    return candidate
+
+
+def _library_candidate(raw: str | os.PathLike[str], roots: Sequence[Path]) -> Path:
+    """Check the requested location even if the file has moved since the request."""
     text = os.fspath(raw).strip()
     if not text or "\x00" in text or len(text) > 32_767:
         raise PlaybackError("A library file path is required.")
@@ -139,9 +150,6 @@ def validate_library_file(raw: str | os.PathLike[str], *, roots: Sequence[Path])
             "The file is outside the saved library roots; only library files can be played."
         )
     root = max(containing, key=lambda item: len(item.parts))
-    problem = audio_file_problem(candidate)
-    if problem is not None:
-        raise PlaybackError(problem)
     current = root
     for part in candidate.parts[len(root.parts) : -1]:
         current = current / part
@@ -153,6 +161,38 @@ def validate_library_file(raw: str | os.PathLike[str], *, roots: Sequence[Path])
 def _is_junction(path: Path) -> bool:
     checker = getattr(os.path, "isjunction", None)
     return bool(checker(path)) if checker is not None else False
+
+
+def _check_selectors(track_id: object, follow_renames: object) -> None:
+    if track_id is not None and (
+        isinstance(track_id, bool) or not isinstance(track_id, int) or not 0 < track_id < 2**63
+    ):
+        raise PlaybackError("track_id must be a positive whole library song number.")
+    if not isinstance(follow_renames, bool):
+        raise PlaybackError("follow_renames must be true or false.")
+
+
+def _missing(path: Path) -> bool:
+    """Only definite absence permits a redirect. A broken link still occupies a name."""
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    except OSError as exc:
+        raise PlaybackError(
+            "The selected file is no longer available. Rescan the library."
+        ) from exc
+    return False
+
+
+def _verify_song(song: PlaybackIdentity, roots: Sequence[Path]) -> None:
+    file = validate_library_file(song.path, roots=roots)
+    try:
+        stat = file.lstat()
+    except OSError as exc:
+        raise PlaybackError("The song is no longer available. Rescan the library.") from exc
+    if file != song.path or (stat.st_size, stat.st_mtime_ns) != (song.size, song.modified_ns):
+        raise PlaybackError("The song has changed since it was recorded. Rescan the library.")
 
 
 def plex_track_link_urls(
@@ -227,22 +267,55 @@ class PlaybackOperations:
         start_seconds: float | None = None,
         preview_seconds: float | None = None,
         player: str | None = None,
+        track_id: int | None = None,
+        follow_renames: bool = False,
     ) -> dict[str, Any]:
-        if (path is None) == (rating_key is None):
-            raise PlaybackError("Give exactly one of path or rating_key.")
+        _check_selectors(track_id, follow_renames)
+        if sum(value is not None for value in (path, rating_key, track_id)) != 1:
+            raise PlaybackError("Give exactly one of path, rating_key or track_id.")
+        if follow_renames and path is None:
+            raise PlaybackError("Use follow_renames only with a path.")
         chosen = player or self._host.default_player
         if chosen not in PLAYERS:
             raise PlaybackError("player must be 'builtin' or 'default_app'.")
         validate_window(start_seconds, preview_seconds)
         plex_track: PlexTrack | None = None
-        local: str | os.PathLike[str]
+        roots = self._roots()
+        song: PlaybackIdentity | None = None
+        candidate: Path | None = None
+        renamed = False
         if rating_key is not None:
             local, plex_track = self._resolve_rating_key(rating_key)
+            file = validate_library_file(local, roots=roots)
+        elif path is not None:
+            candidate = _library_candidate(path, roots)
+            missing = is_supported_media_path(candidate) and _missing(candidate)
+            if not missing:
+                problem = audio_file_problem(candidate)
+                if problem:
+                    raise PlaybackError(problem)
+            if missing or follow_renames:
+                song = self._song_for_name(candidate, missing=missing)
+                _verify_song(song, roots)
+                renamed = normalize_path(candidate) != normalize_path(song.path)
+                if renamed and not follow_renames:
+                    raise PlaybackError(
+                        f"This song was renamed. Its current path is {song.path} "
+                        f"(track_id {song.track_id}). No playback started."
+                    )
+            file = song.path if song is not None else candidate
         else:
-            local = cast(str | os.PathLike[str], path)
-        file = validate_library_file(local, roots=self._roots())
-        # The playback server with --library-root plays a path without reading the database.
-        path_only = self._host.library_roots is not None and plex_track is None
+            with self._host.session_factory() as session:
+                # Exactly one selector was supplied and the other two are absent.
+                song = playback_identity(session, cast(int, track_id))
+            if song is None:
+                raise PlaybackError(
+                    "That track_id has no verified current song. Check the Library."
+                )
+            _verify_song(song, roots)
+            file = song.path
+        # An existing path under --library-root still works without a database.
+        path_only = self._host.library_roots is not None and plex_track is None and song is None
         info = None if path_only else self._inventory_track(file)
         title = info.title if info is not None else None
         artist = info.artist if info is not None else None
@@ -252,9 +325,29 @@ class PlaybackOperations:
             artist = artist or plex_track.artist or plex_track.album_artist
             album = album or plex_track.album
         engine = self._host.engine()
+
+        def verify_before_play() -> dict[str, object]:
+            if song is None:
+                return {}
+            # Starting the player can take time. Check the name and the live file
+            # again after setup, before handing the path to either player.
+            with self._host.session_factory() as session:
+                if candidate is not None and owners_of_name(session, candidate) != [song.track_id]:
+                    raise PlaybackError("This name changed owners. Give the song's track_id.")
+                if playback_identity(session, song.track_id) != song:
+                    raise PlaybackError("The song changed during playback setup. Try again.")
+            _verify_song(song, roots)
+            if renamed and candidate is not None and not _missing(candidate):
+                raise PlaybackError("The old name is in use again. Give the song's track_id.")
+            return {"track_id": song.track_id, "played_path": str(file), "renamed": renamed}
+
         if chosen == "default_app":
-            if engine.status()["state"] in {"loading", "playing", "paused"}:
+            active = engine.status()["state"] in {"loading", "playing", "paused"}
+            details = verify_before_play()
+            if active:
                 engine.stop()
+                if song is not None:
+                    verify_before_play()
             try:
                 (self._host.opener or _startfile)(str(file))
             except OSError as exc:
@@ -269,6 +362,7 @@ class PlaybackOperations:
                 if value is not None
             ]
             return {
+                **details,
                 "player": "default_app",
                 "state": "opened",
                 "path": str(file),
@@ -298,7 +392,20 @@ class PlaybackOperations:
             album=album,
             ffmpeg_executable=ffmpeg,
         )
-        return engine.play(request)
+        details = verify_before_play()
+        return {**engine.play(request), **details}
+
+    def _song_for_name(self, candidate: Path, *, missing: bool) -> PlaybackIdentity:
+        with self._host.session_factory() as session:
+            owners = owners_of_name(session, candidate)
+            if len(owners) > 1:
+                raise PlaybackError("More than one song used this name. Give the song's track_id.")
+            song = playback_identity(session, owners[0]) if owners else None
+        if song is None:
+            raise PlaybackError("The selected song is no longer available. Check its track_id.")
+        if not missing and normalize_path(candidate) != normalize_path(song.path):
+            raise PlaybackError("The old name is in use again. Give the song's track_id.")
+        return song
 
     def stop(self) -> dict[str, Any]:
         return self._host.engine().stop()
@@ -548,10 +655,20 @@ def play_arguments(values: Mapping[str, Any]) -> dict[str, Any]:
             raise ValueError(f"{name} must be a non-empty string.")
         return value
 
-    unknown = set(values) - {"path", "rating_key", "start_seconds", "preview_seconds", "player"}
+    unknown = set(values) - {
+        "path",
+        "rating_key",
+        "start_seconds",
+        "preview_seconds",
+        "player",
+        "track_id",
+        "follow_renames",
+    }
     if unknown:
         raise ValueError(f"The playback request has an unknown argument: {sorted(unknown)[0]}")
+    _check_selectors(values.get("track_id"), values.get("follow_renames", False))
     return {
+        **{key: values[key] for key in ("track_id", "follow_renames") if key in values},
         "path": text("path"),
         "rating_key": text("rating_key"),
         "start_seconds": number("start_seconds"),

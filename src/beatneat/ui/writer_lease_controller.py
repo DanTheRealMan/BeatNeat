@@ -68,6 +68,7 @@ from beatneat.ui.action_availability import read_only_reason
 from beatneat.ui.desktop_writer import (
     DESKTOP_WRITER_KIND,
     DesktopWriter,
+    album_files_left_message,
     unclosed_changes_message,
 )
 from beatneat.ui.home_recovery import ServerRecovery, failed_checks_line, server_recovery
@@ -612,6 +613,10 @@ class WriterLeaseController(WindowController):
             self._window.show_startup_health_notice(
                 "An interrupted change could not be closed",
                 unclosed_changes_message(writer.unclosed_changes),
+            )
+        if left := getattr(writer, "album_files_left", ()):
+            self._window.show_startup_health_notice(
+                "Some files didn't follow their album", album_files_left_message(left)
             )
         self._window.home_workspace.refresh_requested.emit()
         self._window.status_label.setText(

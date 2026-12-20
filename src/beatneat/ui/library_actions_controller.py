@@ -23,11 +23,12 @@ from PySide6.QtWidgets import QApplication
 from beatneat.db.repositories import InventoryRecord, InventoryRepository
 from beatneat.domain.library import InventoryFilter
 from beatneat.domain.pipeline import FingerprintState, ReviewState
-from beatneat.domain.source_damage import OUTDATED_LABEL
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_availability import set_action_blocker, waits_for
 from beatneat.ui.filename_rename_controller import rename_job_conflict
-from beatneat.ui.home_workspace import plural
 from beatneat.ui.inventory_table_model import audio_integrity_tooltip
+from beatneat.ui.library_labels import pipeline_label
 from beatneat.ui.library_selection import FilterSelection, read_filter_selection
 from beatneat.ui.review_items import KEEP_CURRENT_PATH_MODE, REVIEW_REFRESH_HOLD_TEXT
 from beatneat.ui.service_task import TaskRunner
@@ -38,13 +39,18 @@ from beatneat.ui.table_widgets import (
     selection_rows,
 )
 from beatneat.ui.window_controller import WindowController
-from beatneat.ui.window_text import friendly_pipeline_label
 
 if TYPE_CHECKING:
     from beatneat.ui.main_window import MainWindow
 
+
+def _selection_number(count: int) -> str:
+    """Accessible counts originally use ungrouped digits on the English desktop."""
+    return display_number(count) if viewing_draft() else str(count)
+
+
 # Shown when Select all stops before every row was read (Clear, a click, the header, Escape).
-SELECT_ALL_STOPPED_TEXT = "Select all stopped; the selection is as you left it"
+SELECT_ALL_STOPPED_TEXT = words.LIBRARY_ALL_STOPPED.text
 
 
 @dataclass(slots=True)
@@ -296,11 +302,11 @@ class LibraryActionsController(WindowController):
         in_review = summary.waiting_in_review
         page.show_in_review_button.setEnabled(in_review > 0)
         page.show_in_review_button.setToolTip(
-            "Open Review with the selected tracks' proposals selected."
+            words.LIBRARY_SHOW_REVIEW_TIP()
             if in_review
-            else "Select a track that waits in Review (its State is Ready or Approved)."
+            else words.LIBRARY_SELECT_READY()
             if selected
-            else "Select tracks first."
+            else words.LIBRARY_SELECT_FIRST()
         )
         parallel_blocker = self._window._has_active_job(
             ignore_library_processing=True,
@@ -332,31 +338,25 @@ class LibraryActionsController(WindowController):
         if selected:
             count = selection_count
             page.process_library_button.setText(
-                f"Queue process to approval ({count:,})"
+                words.LIBRARY_QUEUE_COUNT(n=count)
                 if self._window._library_processing_thread is not None
-                else f"Process to approval ({count:,})"
+                else words.LIBRARY_PROCESS_COUNT(n=count)
             )
             page.process_library_button.setAccessibleName(
-                f"Process {count} selected Inventory tracks to Review approval"
+                words.LIBRARY_PROCESS_SELECTION(n=count, count=_selection_number(count))
             )
             page.process_library_button.setToolTip(
-                "Snapshot and queue these disjoint Inventory rows behind the active read/"
-                "research batch. A disjoint Full Auto batch may continue in parallel."
+                words.LIBRARY_QUEUE_PROCESS_TIP()
                 if self._window._library_processing_thread is not None
-                else "Audit, fingerprint, identify, research, and conditionally Deep Research "
-                "only the selected Inventory rows. The exact selection is snapshotted at "
-                "start; MP3 tags are not changed. A disjoint Full Auto batch may run beside it."
+                else words.LIBRARY_SELECTION_TIP()
             )
         else:
             count = self._window.inventory_model.total_rows
-            page.process_library_button.setText(f"Process to approval ({count:,})")
+            page.process_library_button.setText(words.LIBRARY_PROCESS_COUNT(n=count))
             page.process_library_button.setAccessibleName(
-                f"Rescan and process all {count} current Library tracks to Review approval"
+                words.LIBRARY_PROCESS_LIBRARY(n=count, count=_selection_number(count))
             )
-            page.process_library_button.setToolTip(
-                "Rescan the current Scan Scope, then audit, fingerprint, identify, research, "
-                "and conditionally Deep Research every current Library file."
-            )
+            page.process_library_button.setToolTip(words.LIBRARY_RESCAN_PROCESS_TIP())
         full_auto_enabled = self._window._user_settings.full_auto_processing_enabled
         full_auto_ready = (
             selected
@@ -365,7 +365,7 @@ class LibraryActionsController(WindowController):
             and not parallel_blocker
             and not full_auto_overlap
         )
-        page.full_auto_process_button.setText(f"Full Auto Process ({selection_count:,})")
+        page.full_auto_process_button.setText(words.LIBRARY_AUTO_COUNT(n=selection_count))
         page.full_auto_process_button.setEnabled(full_auto_ready)
         setup_blocker = self._window.full_auto_controller.full_auto_setup_blocker()
         page.full_auto_process_button.setProperty("writeAction", setup_blocker is None)
@@ -374,54 +374,27 @@ class LibraryActionsController(WindowController):
         full_auto_style.unpolish(page.full_auto_process_button)
         full_auto_style.polish(page.full_auto_process_button)
         if not full_auto_enabled:
-            page.full_auto_process_button.setToolTip(
-                "Full Auto Process is disabled. Click to open the Auto Processing Studio and "
-                "continue to its exact Settings requirement."
-            )
+            page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_OFF())
         elif not selected:
-            page.full_auto_process_button.setToolTip(
-                "Select one or more Inventory tracks to run Full Auto Process."
-            )
+            page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_SELECT())
         elif selection_count > 256:
-            page.full_auto_process_button.setToolTip(
-                "Full Auto Process accepts at most 256 exact tracks per safety-gated batch."
-            )
+            page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_LIMIT())
         elif not self._window._user_settings.online_lookup_enabled:
-            page.full_auto_process_button.setToolTip(
-                "Enable Online Lookup in Settings > Identification and research > Online sources "
-                "before Full Auto Process."
-            )
+            page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_ONLINE())
         elif not self._window._user_settings.embed_artwork:
-            page.full_auto_process_button.setToolTip(
-                "Enable artwork embedding in Settings > Covers and art > Writing covers before "
-                "Full Auto Process."
-            )
+            page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_COVER())
         elif not self._window._user_settings.backup_directory:
-            page.full_auto_process_button.setToolTip(
-                "Choose a backup directory in Settings > Backups and recovery > Backups and Undo "
-                "before Full Auto Process."
-            )
+            page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_BACKUP())
         elif self._window._safe_mode:
-            page.full_auto_process_button.setToolTip(
-                "Full Auto Process is unavailable in Safe Mode because it changes files."
-            )
+            page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_SAFE())
         elif self._window.full_auto_controller.job.thread is not None:
-            page.full_auto_process_button.setToolTip("A Full Auto Process batch is already active.")
+            page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_BUSY())
         elif parallel_blocker:
-            page.full_auto_process_button.setToolTip(
-                "Wait for the conflicting active task to finish."
-            )
+            page.full_auto_process_button.setToolTip(words.LIBRARY_WAIT())
         elif full_auto_overlap:
-            page.full_auto_process_button.setToolTip(
-                "The selection overlaps the active Process to approval batch. Select disjoint "
-                "tracks to run both jobs in parallel."
-            )
+            page.full_auto_process_button.setToolTip(words.LIBRARY_OVERLAP())
         else:
-            page.full_auto_process_button.setToolTip(
-                "Process the exact selected tracks, choose the strongest artwork, approve the "
-                "best proposals, and apply verified changes with backup and transaction history. "
-                "A disjoint Process to approval batch may run beside it."
-            )
+            page.full_auto_process_button.setToolTip(words.LIBRARY_AUTO_ENABLED())
         plex_setup_blocker = self._window.plex_sync_controller.plex_setup_blocker()
         plex_busy = self._window._plex_sync_thread is not None
         plex_ready = (
@@ -437,34 +410,30 @@ class LibraryActionsController(WindowController):
             and plex_setup_blocker is None
         )
         page.sync_plex_button.setText(
-            "Syncing Plex…" if plex_busy else f"Sync with Plex ({selection_count:,})"
+            words.LIBRARY_SYNCING() if plex_busy else words.LIBRARY_SYNC_COUNT(n=selection_count)
         )
-        page.sync_plex_folder_button.setText("Syncing Plex…" if plex_busy else "Sync Plex folder")
+        page.sync_plex_folder_button.setText(
+            words.LIBRARY_SYNCING() if plex_busy else words.LIBRARY_SYNC_FOLDER()
+        )
         page.sync_plex_button.setEnabled(plex_ready)
         page.sync_plex_folder_button.setEnabled(plex_folder_ready)
         page.plex_setup_button.setVisible(plex_setup_blocker is not None)
         page.plex_setup_button.setToolTip(
-            f"{plex_setup_blocker} Open Plex setup."
+            words.LIBRARY_SETUP_PLEX(reason=plex_setup_blocker)
             if plex_setup_blocker is not None
-            else "Plex setup is complete and verified for this session."
+            else words.LIBRARY_PLEX_READY()
         )
         if plex_setup_blocker is not None:
             page.sync_plex_button.setToolTip(plex_setup_blocker)
             page.sync_plex_folder_button.setToolTip(plex_setup_blocker)
         elif not selected:
-            page.sync_plex_button.setToolTip("Select Inventory tracks to sync with Plex.")
+            page.sync_plex_button.setToolTip(words.LIBRARY_PLEX_SELECT())
         elif plex_busy:
-            page.sync_plex_button.setToolTip("A Plex synchronization is already active.")
+            page.sync_plex_button.setToolTip(words.LIBRARY_PLEX_BUSY())
         else:
-            page.sync_plex_button.setToolTip(
-                "Compare the exact selection, directly update changed Plex fields in parallel, "
-                "and verify without changing MP3 files or Plex-wide policy."
-            )
+            page.sync_plex_button.setToolTip(words.LIBRARY_PLEX_SELECTION())
         if plex_setup_blocker is None and not plex_busy:
-            page.sync_plex_folder_button.setToolTip(
-                "Synchronize every current track under the selected Scan Scope folder. Each "
-                "root is scanned once and path-stable tracks update while scanning continues."
-            )
+            page.sync_plex_folder_button.setToolTip(words.LIBRARY_PLEX_SCOPE())
         set_action_blocker(page.fingerprint_button, busy_reason, enabled=selected)
         page.delete_library_files_button.setEnabled(
             selected
@@ -475,7 +444,9 @@ class LibraryActionsController(WindowController):
         )
         # 0.8.10: plain words with the count; the confirmation follows ("…").
         page.delete_library_files_button.setText(
-            f"Remove {selection_count:,} from Library…" if selected else "Remove from Library…"
+            words.LIBRARY_REMOVE_COUNT(n=selection_count)
+            if selected
+            else words.LIBRARY_REMOVE_LIBRARY()
         )
         set_action_blocker(page.research_selected_button, busy_reason, enabled=selected)
         bounded_selection = selected and selection_count <= 256
@@ -508,42 +479,26 @@ class LibraryActionsController(WindowController):
             selected and selection_count <= 256 and not busy and fingerprints_ready and deep_ready
         )
         if not selected:
-            page.deep_research_selected_button.setToolTip(
-                "Select one or more unresolved fingerprinted tracks."
-            )
+            page.deep_research_selected_button.setToolTip(words.LIBRARY_DEEP_SELECT())
         elif not fingerprints_ready:
-            page.deep_research_selected_button.setToolTip(
-                "Fingerprint every selected track so its local duration can be verified."
-            )
+            page.deep_research_selected_button.setToolTip(words.LIBRARY_DEEP_PRINT())
         elif not deep_ready:
-            page.deep_research_selected_button.setToolTip(
-                "Enable Online lookup and MusicBrainz in Provider Settings."
-            )
+            page.deep_research_selected_button.setToolTip(words.LIBRARY_DEEP_ONLINE())
         else:
-            page.deep_research_selected_button.setToolTip(
-                "Use filenames, current tags, MusicBrainz search, known-version labels, and "
-                "duration matching. Results require Review and no tags are written."
-            )
+            page.deep_research_selected_button.setToolTip(words.LIBRARY_DEEP_READY())
         page.identify_button.setEnabled(
             selected and not busy and fingerprints_ready and provider_ready
         )
         if not selected:
-            page.identify_button.setToolTip("Select one or more fingerprinted inventory rows.")
+            page.identify_button.setToolTip(words.LIBRARY_SELECT_PRINTED())
         elif busy_reason:
             page.identify_button.setToolTip(busy_reason)
         elif not fingerprints_ready:
-            page.identify_button.setToolTip(
-                "Fingerprint every selected file before identification."
-            )
+            page.identify_button.setToolTip(words.LIBRARY_PRINT_FIRST())
         elif not provider_ready:
-            page.identify_button.setToolTip(
-                "In Provider Settings, enable online lookup, AcoustID, MusicBrainz, and a "
-                "keyring credential reference."
-            )
+            page.identify_button.setToolTip(words.LIBRARY_SETUP_PROVIDERS())
         else:
-            page.identify_button.setToolTip(
-                "Look up selected fingerprints with AcoustID and MusicBrainz; no tags are written."
-            )
+            page.identify_button.setToolTip(words.LIBRARY_IDENTIFY_READY())
 
     def update_filename_rename_action(self, *, busy: bool | None = None) -> None:
         """Keep the Apply-stage filename action aligned with its exact visible scope."""
@@ -559,11 +514,15 @@ class LibraryActionsController(WindowController):
         ready, tooltip = self.rename_readiness(count, source, busy=busy)
         button = self._window.review_page.rename_selected_files_button
         button.setEnabled(ready)
-        button.setText("Rename")
+        button.setText(words.LIBRARY_RENAME())
         button.setAccessibleName(
-            f"Rename {count} selected {source} files with the saved naming format"
+            words.LIBRARY_RENAME_COUNT(
+                n=count,
+                count=_selection_number(count),
+                source=words.APPLY() if source == "Apply" else words.NAV_LIBRARY(),
+            )
             if count
-            else "Rename selected files with the saved naming format"
+            else words.LIBRARY_RENAME_ANY()
         )
         button.setToolTip(tooltip)
 
@@ -586,36 +545,23 @@ class LibraryActionsController(WindowController):
             and self._window._user_settings.backup_directory
         )
         if not count:
-            return ready, (
-                "Select 1-256 proposal rows in Apply. If none are selected there, the exact "
-                "Library selection is used as a fallback."
-            )
+            return ready, (words.LIBRARY_RENAME_CHOOSE())
         if self._window._safe_mode:
-            return ready, "Filename updates are disabled in Safe Mode."
+            return ready, words.LIBRARY_RENAME_SAFE()
         if busy:
             return ready, waits_for(self._window._blocking_job_key() or "the active job")
         if held:
             return ready, REVIEW_REFRESH_HOLD_TEXT
         if self._window._user_settings.path_update_mode == KEEP_CURRENT_PATH_MODE:
-            return ready, (
-                "Choose a filename or folder naming format in Settings > Tags and names first."
-            )
+            return ready, (words.LIBRARY_RENAME_FORMAT())
         if not self._window._user_settings.backup_directory:
-            return ready, (
-                "Choose a backup directory in Settings > Backups and recovery before "
-                "renaming files."
-            )
+            return ready, (words.LIBRARY_RENAME_BACKUP())
         if count > 256:
-            return ready, "Filename updates are bounded to 256 selected files per transaction."
+            return ready, words.LIBRARY_RENAME_LIMIT()
         precedence = (
-            "These selected Apply proposal rows take precedence over any Library selection."
-            if source == "Apply"
-            else "No Apply rows are selected, so the Library selection is the exact scope."
+            words.LIBRARY_RENAME_APPLY() if source == "Apply" else words.LIBRARY_RENAME_SCOPE()
         )
-        return ready, (
-            f"{precedence} Preview the saved Naming format, then confirm one "
-            "byte-preserving, undoable filename transaction."
-        )
+        return ready, (words.LIBRARY_RENAME_PREVIEW(precedence=precedence))
 
     @Slot()
     def update_audio_integrity_selection_status(self) -> None:
@@ -626,36 +572,30 @@ class LibraryActionsController(WindowController):
             return
         selection = self._selection_summary()
         if not selection.count:
-            page.audio_integrity_status.setText(
-                "Integrity is separate from Scan · select up to 256 files, then run Audit selected."
-            )
-            page.audio_integrity_status.setToolTip(
-                "Scan inventories files and reads tags. Audit selected performs bounded "
-                "structural, parser, technical-quality, and duration checks."
-            )
+            page.audio_integrity_status.setText(words.LIBRARY_INTEGRITY_SELECT())
+            page.audio_integrity_status.setToolTip(words.LIBRARY_INTEGRITY_NOTE_TIP())
             return
         if selection.count > 1 or selection.single is None:
             page.audio_integrity_status.setText(
-                f"{selection.count} files selected · Audit selected checks their current exact "
-                "snapshots without changing media."
+                words.LIBRARY_AUDIT_COUNT(
+                    n=selection.count, count=_selection_number(selection.count)
+                )
             )
-            page.audio_integrity_status.setToolTip(
-                "Results are Pass, Attention, or Fail and reset after a later file change."
-            )
+            page.audio_integrity_status.setToolTip(words.LIBRARY_INTEGRITY_RESULT())
             return
         record = selection.single
-        state = friendly_pipeline_label(record.audio_integrity_state)
-        summary = record.audio_integrity_summary or "No integrity audit has been run for this file."
+        state = pipeline_label(record.audio_integrity_state)
+        summary = record.audio_integrity_summary or words.LIBRARY_NO_AUDIT()
         action = (
-            "Run Audit selected to check it."
+            words.LIBRARY_RUN_AUDIT()
             if record.audio_integrity_summary is None
-            else "Audit selected reruns the checks against the current file."
+            else words.LIBRARY_REPEAT_AUDIT()
         )
         if record.integrity_class == "outdated":
             # 0.8.63: a verdict from an older audit version is not today's (domain/audit_currency).
-            state = OUTDATED_LABEL
-            summary = f"an older version of the audit said: {summary}"
-            action = "Audit selected checks it with today's audit."
+            state = words.LIBRARY_INTEGRITY_OUTDATED()
+            summary = words.LIBRARY_AUDIT_OLD(summary=summary)
+            action = words.LIBRARY_LATEST_AUDIT()
         page.audio_integrity_status.setText(f"{state} · {summary} · {action}")
         page.audio_integrity_status.setToolTip(audio_integrity_tooltip(record))
 
@@ -693,22 +633,17 @@ class LibraryActionsController(WindowController):
         page.remove_button.setEnabled(selected_count > 0 and not busy)
         # 0.8.10: "Scan now"; with folders checked in the folder list, it scans those.
         if selected_count:
-            page.scan_button.setText(f"Scan {plural(selected_count, 'folder', 'folders')} now")
-            page.scan_button.setAccessibleName(f"Scan {selected_count} selected scope items")
-            page.scan_button.setToolTip(
-                "Read only the folders and files checked in the folder list: new, changed and "
-                "missing files. Scanning never changes a file."
-            )
-        else:
-            page.scan_button.setText("Scan now")
+            page.scan_button.setText(words.LIBRARY_SCAN_FOLDERS(n=selected_count))
             page.scan_button.setAccessibleName(
-                "Scan all scope items" if has_inventory else "Scan the library folders"
+                words.LIBRARY_SCAN_ITEMS(n=selected_count, count=_selection_number(selected_count))
             )
-            page.scan_button.setToolTip(
-                "Read every library folder again: new, changed and missing files. Results "
-                "already found are kept; changed files are read again. Scanning never changes a "
-                "file."
+            page.scan_button.setToolTip(words.LIBRARY_SCAN_SOME_TIP())
+        else:
+            page.scan_button.setText(words.LIBRARY_SCAN())
+            page.scan_button.setAccessibleName(
+                words.LIBRARY_SCAN_ALL() if has_inventory else words.LIBRARY_SCAN_LIBRARY()
             )
+            page.scan_button.setToolTip(words.LIBRARY_SCAN_ALL_TIP())
         page.scan_button.setEnabled(not busy)
 
     @Slot(bool)
@@ -725,7 +660,7 @@ class LibraryActionsController(WindowController):
             self._select_all_request += 1
             self._set_select_all_pending(True)
             total = self._window.inventory_model.total_rows
-            self._window.status_label.setText(f"Preparing selection of {total:,} filtered tracks…")
+            self._window.status_label.setText(words.LIBRARY_PREPARING(n=total))
             self._window.library_page.inventory_header.set_check_state(
                 Qt.CheckState.PartiallyChecked
             )
@@ -766,9 +701,7 @@ class LibraryActionsController(WindowController):
             with self._selecting_rows():
                 self._window.library_page.inventory_table.selectAll()
             self._summary = None
-            self._window.status_label.setText(
-                f"Selected {model.rowCount():,} filtered Library tracks"
-            )
+            self._window.status_label.setText(words.LIBRARY_ALL_SELECTED(n=model.rowCount()))
             self.sync_inventory_header_checkbox()
             self.update_library_actions()
             return
@@ -832,7 +765,7 @@ class LibraryActionsController(WindowController):
         self._summary = None
         with self._selecting_rows():
             self._window.library_page.inventory_table.selectAll()
-        self._window.status_label.setText(f"Selected {selection.count:,} filtered Library tracks")
+        self._window.status_label.setText(words.LIBRARY_ALL_SELECTED(n=selection.count))
         self.sync_inventory_header_checkbox()
         self.update_library_actions()
         self.update_audio_integrity_selection_status()
@@ -842,7 +775,7 @@ class LibraryActionsController(WindowController):
         if not self._window._inventory_select_all_pending:
             return
         self._set_select_all_pending(False)
-        self._window.status_label.setText("Select all failed; the selection is unchanged")
+        self._window.status_label.setText(words.LIBRARY_ALL_FAILED())
         self._window.status_label.setToolTip(message)
         self.sync_inventory_header_checkbox()
         self.update_library_actions()
@@ -865,7 +798,7 @@ class LibraryActionsController(WindowController):
                 self._window.library_page.inventory_table.clearSelection()
         self._summary = None
         if was_pending:
-            self._window.status_label.setText(SELECT_ALL_STOPPED_TEXT)
+            self._window.status_label.setText(words.LIBRARY_ALL_STOPPED())
         self.sync_inventory_header_checkbox()
         self.update_library_actions()
 

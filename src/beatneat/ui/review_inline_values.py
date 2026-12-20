@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
 from itertools import pairwise
 from typing import cast
 
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from beatneat.db.review_repository import ReviewDecisionTarget
 from beatneat.domain.cleared_fields import CLEARABLE_FIELDS
+from beatneat.ui.review_removals import removed
 
 _POSITION = re.compile(r"([1-9][0-9]{0,3})(?:\s*(?:of|/)\s*([1-9][0-9]{0,3}))?")
 
@@ -43,6 +45,7 @@ class ReviewInlineValues(QObject):
         self._fields = fields
         self._entries: dict[str, QLineEdit] = {}
         self._original: dict[str, str] = {}
+        self._cleared: tuple[str, ...] = ()
         self._visibility: dict[QWidget, bool] = {}
         self._keep_enabled: dict[QCheckBox, bool] = {}
         for name, (label, _keep) in fields.items():
@@ -54,7 +57,7 @@ class ReviewInlineValues(QObject):
             entry.setObjectName(f"reviewEdit{''.join(part.title() for part in name.split('_'))}")
             entry.setAccessibleName(f"Your {label.accessibleName().removeprefix('Proposed ')}")
             entry.setMaxLength(1024 if name == "genre" else 4096)
-            entry.textChanged.connect(lambda _value: self.changed.emit())
+            entry.textChanged.connect(partial(self._entry_changed, entry))
             entry.hide()
             # In the proposed value's own cell (0.8.58: Keep moved left of Now).
             cell = cast(tuple[int, int, int, int], layout.getItemPosition(layout.indexOf(label)))
@@ -80,16 +83,24 @@ class ReviewInlineValues(QObject):
         note_layout.addWidget(self.cancel_button)
         self.note_row.hide()
 
+    def _entry_changed(self, entry: QLineEdit, text: str) -> None:
+        entry.setAccessibleDescription("" if text.strip() else entry.placeholderText())
+        self.changed.emit()
+
     def begin(
         self,
         target: ReviewDecisionTarget,
         values: Mapping[str, str | None],
         *,
         positions_editable: bool,
+        cleared_fields: tuple[str, ...] = (),
         hide: tuple[QWidget, ...] = (),
     ) -> None:
         self.target = target
         self._original = {name: values.get(name) or "" for name in self._entries}
+        self._cleared = tuple(
+            name for name in cleared_fields if not self._fields[name][1].isChecked()
+        )
         self._visibility = {widget: not widget.isHidden() for widget in hide}
         # Some fields were already locked by a policy before the editor took over.
         self._keep_enabled = {keep: keep.isEnabled() for _, keep in self._fields.values()}
@@ -99,6 +110,9 @@ class ReviewInlineValues(QObject):
             self._visibility[label] = not label.isHidden()
             label.hide()
             entry = self._entries[name]
+            can_clear = name in CLEARABLE_FIELDS and bool(self._original[name])
+            entry.setPlaceholderText(removed() if name in self._cleared or can_clear else "")
+            entry.setAccessibleDescription(removed() if name in self._cleared else "")
             entry.setText(self._original[name])
             entry.setEnabled(
                 not keep.isChecked() and (positions_editable or name not in {"track", "disc"})
@@ -156,10 +170,13 @@ class ReviewInlineValues(QObject):
         clear: list[str] = []
         for name, entry in self._entries.items():
             if not entry.isEnabled():
+                # A position editor disabled by settings is not an explicit Keep.
+                if name in self._cleared:
+                    clear.append(name)
                 continue
             value = entry.text().strip()
             if not value:
-                if not self._original[name]:
+                if not self._original[name] and name not in self._cleared:
                     continue
                 if name not in CLEARABLE_FIELDS:
                     raise ValueError(f"{entry.accessibleName().capitalize()} needs a value.")

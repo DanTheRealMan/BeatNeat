@@ -16,6 +16,7 @@ from beatneat.application.settings_profile import (
     V0864_PROFILE_FIELDS,
     V0865_PLEX_FOLLOWUP_PROFILE_FIELDS,
     V0910_PROFILE_FIELDS,
+    V0920_PROFILE_FIELDS,
     SettingsProfileService,
 )
 from beatneat.config import UserSettings
@@ -27,7 +28,7 @@ def test_album_review_mode_round_trips_and_v98_preserves_the_current_value(tmp_p
     path = tmp_path / "profile.json"
     service.export(UserSettings(review_album_mode="on"), path)
     content = json.loads(path.read_text(encoding="utf-8"))
-    assert content["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v109"
+    assert content["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v110"
     assert service.preview_import(path, UserSettings()).settings.review_album_mode == "on"
 
     content["schema"] = "mp3-cleaner-settings-profile-v98"
@@ -46,6 +47,7 @@ def test_album_review_mode_round_trips_and_v98_preserves_the_current_value(tmp_p
         | V0864_PROFILE_FIELDS
         | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
         | V0910_PROFILE_FIELDS
+        | V0920_PROFILE_FIELDS
     ):
         del content["settings"][field]
     path.write_text(json.dumps(content), encoding="utf-8")

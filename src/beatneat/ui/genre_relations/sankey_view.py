@@ -18,18 +18,21 @@ from collections import defaultdict
 from collections.abc import Callable, Hashable
 from typing import Final
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QFontMetricsF,
+    QHelpEvent,
     QImage,
     QLinearGradient,
     QPainter,
     QPainterPath,
 )
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QToolTip, QWidget
 
+from beatneat.messages import display_number, viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.genre_palette import OTHER_SLOT, family_slots
 from beatneat.ui.genre_relations.base import (
     LayoutKey,
@@ -38,7 +41,13 @@ from beatneat.ui.genre_relations.base import (
     mark_from_path,
     mark_from_rect,
 )
-from beatneat.ui.genre_relations.models import RelationSelection, SankeyData, counted
+from beatneat.ui.genre_relations.models import (
+    RelationSelection,
+    SankeyData,
+    counted,
+    decade_name,
+    unit_name,
+)
 from beatneat.ui.genre_relations.sankey_layout import (
     OTHER_FAMILIES,
     PlanFlow,
@@ -110,8 +119,8 @@ class GenreSankeyView(RelationView):
     """See the module. ``set_data`` takes a ``SankeyData`` (artists or albums)."""
 
     VIEW = VIEW
-    TITLE = "Genres between decades"
-    EMPTY_TEXT = "No decades with genres to compare yet."
+    TITLE = words.GRELATIONS_TITLE_SANKEY
+    EMPTY_TEXT = words.GRELATIONS_EMPTY_FLOW
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -263,6 +272,18 @@ class GenreSankeyView(RelationView):
             return f"{source.family}, {source.decade} to {target.decade}"
         return f"{source.family} ({source.decade}) to {target.family} ({target.decade})"
 
+    def _display_flow(self, flow: PlanFlow) -> str:
+        plan = self.sankey_plan()
+        if plan is None:
+            return ""
+        source, target = plan.nodes[flow.source], plan.nodes[flow.target]
+        start, end = decade_name(source.decade), decade_name(target.decade)
+        if flow.stayed:
+            return words.GRELATIONS_FLOW_STAY(family=source.caption, start=start, end=end)
+        return words.GRELATIONS_FLOW_MOVE(
+            source=source.caption, start=start, target=target.caption, end=end
+        )
+
     def _share_line(self, flows: list[PlanFlow], total: int, *, by_source: bool) -> str:
         plan = self.sankey_plan()
         if plan is None or not flows or total <= 0:
@@ -270,7 +291,7 @@ class GenreSankeyView(RelationView):
         parts = []
         for flow in flows[:4]:
             node = plan.nodes[flow.source if by_source else flow.target]
-            parts.append(f"{node.family} {round(100 * flow.count / total):d}%")
+            parts.append(f"{node.caption} {round(100 * flow.count / total):d}%")
         more = " …" if len(flows) > 4 else ""
         return ", ".join(parts) + more
 
@@ -286,17 +307,25 @@ class GenreSankeyView(RelationView):
         if node.column > 0:
             came = sum(flow.count for flow in incoming)
             if incoming:
-                lines.append("Came from: " + self._share_line(incoming, node.count, by_source=True))
+                lines.append(
+                    words.GRELATIONS_FLOW_CAME(
+                        names=self._share_line(incoming, node.count, by_source=True)
+                    )
+                )
             fresh = max(0, node.count - came)
             if fresh:
-                lines.append(f"New this decade: {counted(fresh, unit)}")
+                lines.append(words.GRELATIONS_FLOW_NEW(members=counted(fresh, unit)))
         outgoing = self._outgoing.get(node.key, [])
         if outgoing:
-            lines.append("Went on to: " + self._share_line(outgoing, node.count, by_source=False))
+            lines.append(
+                words.GRELATIONS_FLOW_WENT(
+                    names=self._share_line(outgoing, node.count, by_source=False)
+                )
+            )
         if node.folded:
-            lines.append("Families: " + ", ".join(node.folded[:8]))
+            lines.append(words.GRELATIONS_FAMILIES(names=", ".join(node.folded[:8])))
         if node.top_members:
-            lines.append("Largest: " + ", ".join(node.top_members[:5]))
+            lines.append(words.GRELATIONS_FLOW_LARGEST(names=", ".join(node.top_members[:5])))
         return tuple(lines)
 
     def flow_details(self, flow: PlanFlow) -> tuple[str, ...]:
@@ -312,11 +341,15 @@ class GenreSankeyView(RelationView):
         lines = [f"{counted(flow.count, unit)} · {counted(flow.tracks, 'tracks')}"]
         if siblings:
             lines.append(
-                f"Where the {source.family} {unit} of the {source.decade} went: "
-                + self._share_line(siblings, went, by_source=False)
+                words.GRELATIONS_FLOW_WHERE(
+                    family=source.caption,
+                    unit=unit_name(unit),
+                    decade=decade_name(source.decade),
+                    names=self._share_line(siblings, went, by_source=False),
+                )
             )
         if flow.top_members:
-            lines.append("Largest in this band: " + ", ".join(flow.top_members[:5]))
+            lines.append(words.GRELATIONS_FLOW_BAND(names=", ".join(flow.top_members[:5])))
         return tuple(lines)
 
     def _selection_for(self, key: str) -> RelationSelection | None:
@@ -335,6 +368,9 @@ class GenreSankeyView(RelationView):
                 approximate=True,
                 level="tracks",
                 details=self.node_details(node),
+                display_label=words.GRELATIONS_FLOW_NODE(
+                    family=node.caption, decade=decade_name(node.decade)
+                ),
             )
         flow = self._flow(key)
         if flow is None or not self._drawn(flow):
@@ -348,6 +384,7 @@ class GenreSankeyView(RelationView):
             flow.query,
             level=plan.level,
             details=self.flow_details(flow),
+            display_label=self._display_flow(flow),
         )
 
     def _tooltip_for(self, key: str) -> str:
@@ -357,28 +394,33 @@ class GenreSankeyView(RelationView):
         unit = self._unit()
         node = plan.nodes.get(key)
         if node is not None:
-            lines = [f"<b>{html.escape(node.family)}</b> in the {html.escape(node.decade)}"]
+            lines = [
+                words.GRELATIONS_FLOW_NODE(
+                    family=f"<b>{html.escape(node.caption)}</b>",
+                    decade=html.escape(decade_name(node.decade)),
+                )
+            ]
             lines.extend(html.escape(line) for line in self.node_details(node))
             return "<br>".join(lines)
         flow = self._flow(key)
         if flow is None:
             return ""
         source, target = plan.nodes[flow.source], plan.nodes[flow.target]
-        if flow.stayed:
-            head = (
-                f"<b>{html.escape(source.family)}</b>, {html.escape(source.decade)} to "
-                f"{html.escape(target.decade)}"
-            )
-            verb = "stayed"
-        else:
-            head = (
-                f"<b>{html.escape(source.family)} to {html.escape(target.family)}</b>, "
-                f"{html.escape(source.decade)} to {html.escape(target.decade)}"
-            )
-            verb = "moved"
-        lines = [head, f"{counted(flow.count, unit)} {verb} · {counted(flow.tracks, 'tracks')}"]
+        family = html.escape(source.caption)
+        if not flow.stayed:
+            family = words.GRELATIONS_FLOW_INTO(source=family, target=html.escape(target.caption))
+        head = words.GRELATIONS_FLOW_STAY(
+            family=f"<b>{family}</b>",
+            start=html.escape(decade_name(source.decade)),
+            end=html.escape(decade_name(target.decade)),
+        )
+        movement = words.GRELATIONS_FLOW_SAME if flow.stayed else words.GRELATIONS_FLOW_CHANGED
+        detail = movement(members=counted(flow.count, unit))
+        lines = [head, f"{detail} · {counted(flow.tracks, 'tracks')}"]
         if flow.top_members:
-            lines.append("Top: " + html.escape(", ".join(flow.top_members[:5])))
+            lines.append(
+                words.GRELATIONS_FLOW_FIRST(names=html.escape(", ".join(flow.top_members[:5])))
+            )
         return "<br>".join(lines)
 
     def describe(self) -> str:
@@ -387,14 +429,16 @@ class GenreSankeyView(RelationView):
             return ""
         unit = self._unit()
         moves = [flow for flow in plan.flows if not flow.stayed]
-        text = (
-            f"Genres between decades: {len(plan.decades)} decades, "
-            f"{len({node.family for node in plan.nodes.values()})} families, "
-            f"{len(plan.flows):,} ribbons."
+        text = words.GRELATIONS_FLOW_SPOKEN(
+            number=len(plan.decades),
+            count=len({node.family for node in plan.nodes.values()}),
+            total=len(plan.flows),
         )
         if moves:
             largest = max(moves, key=lambda flow: (flow.count, flow.key))
-            text += f" Largest move: {self.flow_label(largest)}, {counted(largest.count, unit)}."
+            text += " " + words.GRELATIONS_FLOW_BIGGEST(
+                move=self._display_flow(largest), members=counted(largest.count, unit)
+            )
         return text
 
     def table(self) -> tuple[list[str], list[list[object]], list[str]]:
@@ -457,13 +501,16 @@ class GenreSankeyView(RelationView):
         plan = self.sankey_plan()
         if plan is None:
             return ""
-        parts = [plan.note] if plan.note else []
+        # A cached plan may have been built under another viewer's catalog.
+        note = self._data.note if self._data is not None else plan.note
+        parts = [note] if note else []
         if self._changes_only:
-            parts.append(f"Only the {plan.unit} who changed family are drawn.")
+            parts.append(words.GRELATIONS_FLOW_ONLY(unit=unit_name(plan.unit)))
         if plan.hidden_flows:
             parts.append(
-                f"{plan.hidden_flows:,} small movements ({counted(plan.hidden_members, plan.unit)})"
-                " are too thin to draw; the table lists them."
+                words.GRELATIONS_FLOW_HIDDEN(
+                    n=plan.hidden_flows, members=counted(plan.hidden_members, plan.unit)
+                )
             )
         return " ".join(parts)
 
@@ -494,6 +541,36 @@ class GenreSankeyView(RelationView):
         key: Hashable = (self._wanted, size, ratio, theme, self._changes_only, geometry.scale)
         return key, lambda: render_ribbons(size[0], size[1], ratio, specs)
 
+    def _heading_bounds(self, geometry: SankeyGeometry, index: int, line: float) -> QRectF:
+        """A translated heading has the space halfway to each neighbouring column."""
+        headers = geometry.headers
+        centre = headers[index][1]
+        left = (headers[index - 1][1] + centre) / 2 if index else 0.0
+        right = (
+            (headers[index + 1][1] + centre) / 2
+            if index + 1 < len(headers)
+            else float(self.width())
+        )
+        return QRectF(left + 1, 4, max(0.0, right - left - 2), line + 2)
+
+    def event(self, event: QEvent) -> bool:
+        if (
+            event.type() == QEvent.Type.ToolTip
+            and isinstance(event, QHelpEvent)
+            and viewing_draft()
+        ):
+            geometry = self._geometry
+            plan = self.sankey_plan()
+            if geometry is not None and plan is not None:
+                line = QFontMetricsF(caption_font(self.font())).height()
+                for index, (decade, _centre, total) in enumerate(geometry.headers):
+                    area = self._heading_bounds(geometry, index, line).adjusted(0, 0, 0, line)
+                    if area.contains(QPointF(event.pos())):
+                        text = f"{decade_name(decade)} · {counted(total, plan.unit)}"
+                        QToolTip.showText(event.globalPos(), text, self, area.toAlignedRect())
+                        return True
+        return super().event(event)
+
     # ---- painting -------------------------------------------------------------------------------
     def _paint(self, painter: QPainter, theme: str) -> None:
         plan = self.sankey_plan()
@@ -513,10 +590,28 @@ class GenreSankeyView(RelationView):
                 plan.nodes[chosen_flow.target].decade,
             }
         line = metrics.height()
-        for decade, centre, total in geometry.headers:
+        draft = viewing_draft()
+        headings = QFontMetricsF(strong_font(caption))
+        for index, (decade, centre, total) in enumerate(geometry.headers):
             rect = QRectF(centre - 70, 4, 140, line + 2)
             align = Qt.AlignmentFlag.AlignHCenter
-            if centre - 70 < 0:
+            title = decade_name(decade)
+            members = counted(total, plan.unit)
+            if draft:
+                rect = self._heading_bounds(geometry, index, line)
+                # Some languages put the word for decade first. Keep the distinguishing
+                # number on narrow charts. Hover still gives both full lines.
+                if (
+                    decade.endswith("s")
+                    and decade[:-1].isdigit()
+                    and headings.horizontalAdvance(title) > rect.width()
+                ):
+                    title = decade[:-1]
+                if metrics.horizontalAdvance(members) > rect.width():
+                    members = display_number(total)
+                title = headings.elidedText(title, Qt.TextElideMode.ElideRight, rect.width())
+                members = metrics.elidedText(members, Qt.TextElideMode.ElideRight, rect.width())
+            elif centre - 70 < 0:
                 rect.moveLeft(0)
                 align = Qt.AlignmentFlag.AlignLeft
             elif centre + 70 > width:
@@ -525,13 +620,13 @@ class GenreSankeyView(RelationView):
             strong = decade in bold_decades
             painter.setFont(strong_font(caption))
             painter.setPen(colour(theme, "text" if strong else "text2"))
-            painter.drawText(rect, align | Qt.AlignmentFlag.AlignVCenter, decade)
+            painter.drawText(rect, align | Qt.AlignmentFlag.AlignVCenter, title)
             painter.setFont(caption)
             painter.setPen(colour(theme, "muted"))
             painter.drawText(
                 rect.translated(0, line),
                 align | Qt.AlignmentFlag.AlignVCenter,
-                counted(total, plan.unit),
+                members,
             )
         # Every ribbon comes from the image painted off the GUI thread (faded while a mark is in
         # focus); the focal mark's ribbons are painted again on top, stronger.
@@ -579,7 +674,12 @@ class GenreSankeyView(RelationView):
             painter.drawRoundedRect(rect, 4, 4)
             alpha = STYLE.fade_text_opacity if faded else 1.0
             inner = rect.adjusted(5, 0, -5, 0)
-            detail_width = caption_metrics.horizontalAdvance(label.detail)
+            detail = label.detail
+            if draft:
+                detail = caption_metrics.elidedText(
+                    detail, Qt.TextElideMode.ElideRight, inner.width()
+                )
+            detail_width = caption_metrics.horizontalAdvance(detail)
             name_room = max(
                 0.0, inner.width() - detail_width - caption_metrics.horizontalAdvance(" ")
             )
@@ -590,7 +690,7 @@ class GenreSankeyView(RelationView):
             )
             painter.setPen(colour(theme, "muted", alpha))
             painter.drawText(
-                inner, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, label.detail
+                inner, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, detail
             )
         # The selection, outlined (never colour alone).
         if self._selected is not None:

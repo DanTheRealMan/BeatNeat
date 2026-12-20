@@ -50,6 +50,8 @@ from beatneat.db.ui_state_repository import (
     REVIEW_SPLIT_MIN_SHARE,
     valid_review_split_share,
 )
+from beatneat.messages import viewing_draft
+from beatneat.ui import review_messages as words
 from beatneat.ui.design_system import ConfidenceBarDelegate
 from beatneat.ui.documentation_workspace import DocumentationLinkButton
 from beatneat.ui.review_bulk import ReviewSelectionSummary
@@ -144,7 +146,7 @@ class ReviewApplyBar(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("reviewApplyBar")
-        self.setAccessibleName("Approved changes not written yet")
+        self.setAccessibleName(words.BAR_NAME())
         layout = QHBoxLayout(self)
         layout.setContentsMargins(16, 8, 12, 8)
         layout.setSpacing(12)
@@ -153,17 +155,18 @@ class ReviewApplyBar(QFrame):
         layout.addWidget(self.summary_label)
         self.detail_label = QLabel("")
         self.detail_label.setObjectName("reviewApplyBarDetail")
+        self.detail_label.setWordWrap(viewing_draft())
         self.detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.detail_label, 1)
-        self.show_button = QPushButton("Review them")
+        self.show_button = QPushButton(words.SHOW_ACTION())
         self.show_button.setObjectName("reviewShowApprovedButton")
         self.show_button.setProperty("kind", "quiet")
         self.show_button.setProperty("actionIcon", "none")
-        self.show_button.setAccessibleName("Show the approved proposals in the queue")
-        self.show_button.setToolTip("Show the approved proposals: the Approved state.")
+        self.show_button.setAccessibleName(words.SHOW_A11Y())
+        self.show_button.setToolTip(words.SHOW_TIP())
         self.show_button.clicked.connect(self.show_requested)
         layout.addWidget(self.show_button)
-        self.apply_button = QPushButton("Apply…")
+        self.apply_button = QPushButton(words.APPLY_ACTION())
         self.apply_button.setObjectName("reviewApplyApprovedButton")
         self.apply_button.setProperty("kind", "write")
         self.apply_button.clicked.connect(self.apply_requested)
@@ -209,35 +212,30 @@ class ReviewApplyBar(QFrame):
 
     def _render(self) -> None:
         count = self._approved
-        self.summary_label.setText(f"{count:,} approved and ready to write")
-        self.show_button.setText(f"Review the {count:,}")
-        details = [f"Tags in {count:,} file{'' if count == 1 else 's'}"]
+        self.summary_label.setText(words.READY(n=count))
+        self.show_button.setText(words.SHOW(n=count))
+        details = [words.TAG_COUNT(n=count)]
         if self._renames:
-            details.append(f"{self._renames:,} rename{'' if self._renames == 1 else 's'}")
+            details.append(words.RENAME_COUNT(n=self._renames))
         if self._moves:
-            details.append(
-                f"{self._moves:,} move{'' if self._moves == 1 else 's'} to album folders"
-            )
+            details.append(words.MOVE_COUNT(n=self._moves))
         if count > APPLY_BATCH_LIMIT:
-            details.append(f"applied {APPLY_BATCH_LIMIT:,} at a time")
-        details.append("one confirmation lists every change first")
+            details.append(words.BATCH(size=APPLY_BATCH_LIMIT))
+        details.append(words.BEFORE_WRITE())
         self.detail_label.setText(" · ".join(details))
         if self._note and not self._held_reason:
             self.detail_label.setText(self._note)
         self.detail_label.setToolTip(self.detail_label.text())
         batch = self.batch_count
-        label = f"Apply {batch:,} change{'' if batch == 1 else 's'}…"
+        label = words.APPLY_BUTTON(n=batch)
         self.apply_button.setText(label)
         self.apply_button.setAccessibleName(label)
         self.apply_button.setEnabled(count > 0 and not self._held_reason)
         self.apply_button.setToolTip(
             with_key(
                 "apply",
-                "Apply",
-                self._held_reason
-                or self._note
-                or "opens one confirmation listing every change before anything is written. "
-                "Activity keeps one Undo for the batch.",
+                words.APPLY(),
+                self._held_reason or self._note or words.APPLY_HELP(),
             )
         )
         self.setVisible(count > 0)
@@ -310,9 +308,9 @@ class ReviewWorkspace(QWidget):
         outer.setContentsMargins(16, 16, 16, 0)
         outer.setSpacing(12)
 
-        title_row = QHBoxLayout()
+        title_row = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
         title_row.setSpacing(12)
-        title = QLabel("Review")
+        title = QLabel(words.REVIEW_NAME())
         title.setObjectName("reviewTitle")
         title.setAccessibleName("Review workspace")
         # 0.8.58: the keys are in the tooltips and the activity strip (Help lists every key).
@@ -320,11 +318,12 @@ class ReviewWorkspace(QWidget):
         title_row.addWidget(title)
         self.filter_chips = ReviewStateSegment()
         self.state_segment = self.filter_chips
-        title_row.addWidget(self.filter_chips)
+        if not viewing_draft():
+            title_row.addWidget(self.filter_chips)
         title_row.addStretch(1)
         self.progress = ReviewDecidedProgress()
         title_row.addWidget(self.progress)
-        self.identify_button = QPushButton("Identify more…")
+        self.identify_button = QPushButton(words.IDENTIFY_MORE())
         self.identify_button.setObjectName("reviewIdentifyMoreButton")
         self.identify_button.setAccessibleName("Identify more tracks")
         self.identify_button.setToolTip(
@@ -338,7 +337,7 @@ class ReviewWorkspace(QWidget):
                 "review", lambda section: self.documentation_requested.emit(section)
             )
         )
-        self.queue_toggle_button = QPushButton("Hide review queue")
+        self.queue_toggle_button = QPushButton(words.HIDE_QUEUE())
         self.queue_toggle_button.setObjectName("toggleReviewQueueButton")
         self.queue_toggle_button.setAccessibleName("Show or hide the Review queue")
         self.queue_toggle_button.setProperty("kind", "quiet")
@@ -347,6 +346,9 @@ class ReviewWorkspace(QWidget):
         )
         title_row.addWidget(self.queue_toggle_button)
         outer.addLayout(title_row)
+        if viewing_draft():
+            # Keep each filter wide enough to read, even beside the F1 panel.
+            outer.addWidget(self.filter_chips)
 
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
@@ -452,7 +454,7 @@ class ReviewWorkspace(QWidget):
         # The evidence drawer: closed by default (E, a click, or "Always show evidence").
         self.evidence_drawer = QFrame()
         self.evidence_drawer.setObjectName("reviewEvidenceDrawer")
-        self.evidence_drawer.setAccessibleName("Evidence")
+        self.evidence_drawer.setAccessibleName(words.DETAIL_HEADING())
         self.evidence_drawer.setMinimumWidth(0)
         self.evidence_drawer.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         drawer_outer = QVBoxLayout(self.evidence_drawer)
@@ -465,21 +467,22 @@ class ReviewWorkspace(QWidget):
         header_layout.setSpacing(4)
         heading_row = QHBoxLayout()
         heading_row.setSpacing(8)
-        evidence_title = QLabel("Evidence")
+        evidence_title = QLabel(words.DETAIL_HEADING())
         evidence_title.setObjectName("reviewEvidenceTitle")
         heading_row.addWidget(evidence_title)
         self.evidence_subject = QLabel("")
         self.evidence_subject.setObjectName("reviewEvidenceSubject")
         self.evidence_subject.setTextFormat(Qt.TextFormat.PlainText)
+        self.evidence_subject.setWordWrap(viewing_draft())
         self.evidence_subject.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         heading_row.addWidget(self.evidence_subject, 1)
-        self.close_evidence_button = QPushButton("Close")
+        self.close_evidence_button = QPushButton(words.CLOSE())
         self.close_evidence_button.setObjectName("closeReviewEvidenceButton")
-        self.close_evidence_button.setAccessibleName("Close the evidence (E)")
+        self.close_evidence_button.setAccessibleName(words.DETAIL_CLOSE_KEY())
         self.close_evidence_button.setToolTip(
-            with_key("evidence", "Close the evidence", "E opens and closes it.")
+            with_key("evidence", words.DETAIL_CLOSE(), words.DETAIL_CLOSE_HINT())
         )
         self.close_evidence_button.clicked.connect(lambda: self.set_evidence_visible(False))
         heading_row.addWidget(self.close_evidence_button)
@@ -488,7 +491,7 @@ class ReviewWorkspace(QWidget):
         # verification: version 18 · Rule set: version 1").
         self.evidence_versions = QLabel("")
         self.evidence_versions.setObjectName("reviewEvidenceVersions")
-        self.evidence_versions.setAccessibleName("Engine and rule versions")
+        self.evidence_versions.setAccessibleName(words.DETAIL_VERSIONS())
         self.evidence_versions.setTextFormat(Qt.TextFormat.PlainText)
         self.evidence_versions.setWordWrap(True)
         self.evidence_versions.setProperty("typeStyle", "caption")
@@ -497,17 +500,12 @@ class ReviewWorkspace(QWidget):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         header_layout.addWidget(self.evidence_versions)
-        self.evidence_actions_layout = QHBoxLayout()
+        self.evidence_actions_layout = WrappingRowLayout() if viewing_draft() else QHBoxLayout()
         self.evidence_actions_layout.setSpacing(8)
-        self.always_show_evidence_checkbox = QCheckBox("Always show evidence")
+        self.always_show_evidence_checkbox = QCheckBox(words.DETAIL_ALWAYS())
         self.always_show_evidence_checkbox.setObjectName("alwaysShowEvidenceCheckBox")
-        self.always_show_evidence_checkbox.setAccessibleName(
-            "Always show the evidence when Review opens"
-        )
-        self.always_show_evidence_checkbox.setToolTip(
-            "Keep the evidence open whenever Review shows a proposal. The same choice is "
-            "Settings > Identification and research > Review > Review evidence."
-        )
+        self.always_show_evidence_checkbox.setAccessibleName(words.DETAIL_ALWAYS_NAME())
+        self.always_show_evidence_checkbox.setToolTip(words.DETAIL_ALWAYS_HINT())
         self.always_show_evidence_checkbox.setChecked(show_evidence)
         self.always_show_evidence_checkbox.toggled.connect(self._on_always_show_toggled)
         self.evidence_actions_layout.addWidget(self.always_show_evidence_checkbox)
@@ -554,17 +552,16 @@ class ReviewWorkspace(QWidget):
         self.workspace_splitter.installEventFilter(self)
 
         # The proposal header holds the Evidence drawer toggle.
-        self.inspector_toggle_button = QPushButton("Evidence (E)")
+        self.inspector_toggle_button = QPushButton(words.EVIDENCE())
         self.inspector_toggle_button.setObjectName("toggleReviewInspectorButton")
         self.inspector_toggle_button.setCheckable(True)
         self.inspector_toggle_button.setChecked(show_evidence)
-        self.inspector_toggle_button.setAccessibleName("Show or hide the evidence (E)")
+        self.inspector_toggle_button.setAccessibleName(words.DETAIL_TOGGLE())
         self.inspector_toggle_button.setToolTip(
             with_key(
                 "evidence",
-                "Evidence",
-                "open or close the evidence: the match, the releases, the candidates, the covers "
-                "and the rules that decided it.",
+                words.DETAIL_HEADING(),
+                words.DETAIL_TOGGLE_HINT(),
             )
         )
         self.inspector_toggle_button.clicked.connect(self.toggle_evidence)
@@ -706,12 +703,12 @@ class ReviewWorkspace(QWidget):
             self.queue_panel.hide()
             # 0.8.58: the filters rail goes with the list it filters.
             self.filters_rail.hide()
-            self.queue_toggle_button.setText("Show review queue")
+            self.queue_toggle_button.setText(words.SHOW_QUEUE())
         else:
             self._queue_dragged_shut = False
             self.queue_panel.show()
             self.filters_rail.show()
-            self.queue_toggle_button.setText("Hide review queue")
+            self.queue_toggle_button.setText(words.HIDE_QUEUE())
         self.apply_split()
 
     # -- the split between the queue and the proposal ----------------------------------------

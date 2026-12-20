@@ -21,6 +21,7 @@ from typing import Any, Final
 from beatneat.application.duplicate_copies import REASON_MESSAGES
 from beatneat.automation.duplicate_copy_operations import ALBUM_RULE_LABELS, REFUSAL_MESSAGES
 from beatneat.domain.duplicate_copies import PROOF_LABELS, criterion_label
+from beatneat.ui import review_messages as msg
 from beatneat.ui.credit_details import code_text
 from beatneat.ui.tool_common import entries as _entries
 from beatneat.ui.tool_common import mapping as _mapping
@@ -55,11 +56,29 @@ QUALITY_MODEL_LABELS: Final[Mapping[str, str]] = {
     "basic": "basic (lossless, bit rate, integrity)",
 }
 # 0.7.67: Broken Albums lists the real breaks first; an album removed whole is intended.
-ALBUM_STATUS_LABELS: Final[Mapping[str, str]] = {
-    "broken": "broken",
-    "whole_again": "whole again",
-    "removed_whole": "removed whole (intended, not broken)",
+_ALBUM_STATUSES = {
+    "broken": msg.DUP_ALBUMS_BROKEN,
+    "whole_again": msg.DUP_ALBUMS_AGAIN,
+    "removed_whole": msg.DUP_ALBUMS_WHOLE,
 }
+ALBUM_STATUS_LABELS: Final[Mapping[str, str]] = {
+    code: label.text for code, label in _ALBUM_STATUSES.items()
+}
+
+
+def album_status(code: str) -> str:
+    return _ALBUM_STATUSES[code]() if code in _ALBUM_STATUSES else code
+
+
+def kept_kind(entry: Mapping[str, Any]) -> str:
+    original = str(entry.get("kept_kind_label"))
+    label = {
+        "loose": msg.DUP_ALBUMS_LOOSE,
+        "album_same": msg.DUP_ALBUMS_SAME,
+        "album_other": msg.DUP_ALBUMS_OTHER,
+        "unknown": msg.DUP_ALBUMS_UNKNOWN,
+    }.get(str(entry.get("kept_kind")))
+    return label() if label is not None and label.text == original else original
 
 
 def megabytes(value: object) -> str:
@@ -231,8 +250,10 @@ __all__ = [
     "GROUP_STATUS_LABELS",
     "PROOF_SHORT",
     "QUALITY_MODEL_LABELS",
+    "album_status",
     "by_album_cluster",
     "group_details_text",
+    "kept_kind",
     "megabytes",
     "why_text",
 ]

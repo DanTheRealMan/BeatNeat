@@ -134,14 +134,46 @@ def test_an_upgraded_windows_start_does_not_load_every_migration(tmp_path: Path)
 
 
 def test_new_evidence_in_review_carries_the_new_name() -> None:
-    """Review's Evidence table shows ``evidence.source`` as it is, also in a new library."""
-    from beatneat.application.rule_conflicts import RULE_CONFLICT_SOURCE
+    """The drawer can translate a caption without changing the recorded source."""
+    from beatneat.application.rule_conflicts import RULE_CONFLICT_KIND, RULE_CONFLICT_SOURCE
     from beatneat.application.written_twin import WRITTEN_TWIN_EVIDENCE_SOURCE
+    from beatneat.automation.serialization import jsonable
+    from beatneat.domain.identification import (
+        WRITTEN_TWIN_COVER_EVIDENCE_KIND,
+        WRITTEN_TWIN_EVIDENCE_KIND,
+        EvidenceItem,
+    )
+    from beatneat.messages import LANGUAGES, load_catalog, using_catalog
+    from beatneat.ui.rule_names import display_evidence
+    from beatneat.ui.why_evidence import evidence_labels
 
-    research = ROOT / "src/beatneat/application/deep_research_service.py"
-    shown = [RULE_CONFLICT_SOURCE, WRITTEN_TWIN_EVIDENCE_SOURCE]
-    if 'source="MP3 Cleaner audio"' in research.read_text(encoding="utf-8"):
-        shown.append("MP3 Cleaner audio")
-    table = (ROOT / "src/beatneat/ui/review_selection_controller.py").read_text("utf-8")
-    assert "QStandardItem(evidence.source)" in table, "the table now translates the label"
-    assert not [source for source in shown if "MP3 Cleaner" in source]
+    assert RULE_CONFLICT_SOURCE == "BeatNeat rules"
+    assert WRITTEN_TWIN_EVIDENCE_SOURCE == "BeatNeat transaction history"
+    # The recording signal test also checks the audio label at creation.
+    for kind, source in (
+        (RULE_CONFLICT_KIND, RULE_CONFLICT_SOURCE),
+        (WRITTEN_TWIN_EVIDENCE_KIND, WRITTEN_TWIN_EVIDENCE_SOURCE),
+        (WRITTEN_TWIN_COVER_EVIDENCE_KIND, WRITTEN_TWIN_EVIDENCE_SOURCE),
+        ("stereo_rerecording", "BeatNeat audio"),
+    ):
+        for stored in (source, source.replace("BeatNeat", "MP3 Cleaner")):
+            item = EvidenceItem(
+                source=stored,
+                kind=kind,
+                supports=True,
+                weight=0.5,
+                summary="An unchanged note",
+                source_url=None,
+                retrieved_at=datetime(2026, 12, 1, tzinfo=UTC),
+            )
+            before = jsonable(item)
+            visible = display_evidence(item)
+            assert evidence_labels(visible.source, visible.kind)[0] == source
+            for language in LANGUAGES:
+                with using_catalog(load_catalog(language)):
+                    visible = display_evidence(item)
+                    caption, _ = evidence_labels(visible.source, visible.kind)
+                    assert "BeatNeat" in caption and caption != source
+                    assert visible.source == source
+                    assert item.source == stored
+                    assert jsonable(item) == before

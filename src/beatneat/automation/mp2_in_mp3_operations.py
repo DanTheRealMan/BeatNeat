@@ -464,7 +464,7 @@ class Mp2InMp3Operations(MediaRepairs):
             return super()._undo_done(entry, backup)
         try:
             undone = self._service.undo_filename_rename(
-                str(forward["details"]["filename_operation_id"])
+                str(forward["details"]["filename_operation_id"]), synchronize_plex=False
             )
         except Exception as error:
             problem = words(error)

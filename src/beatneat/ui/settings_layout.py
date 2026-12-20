@@ -811,10 +811,11 @@ path_update_mode                                 files         E
 @namingPresetList                                files         E
 naming_template                                  files         E
 @namingPatternPreview                            files         E
-@namingClosedFieldList                           files         E
+@namingPartsPicker                               files         E
 include_disc_when_single                         files         E
 @namingWritePolicyNote                           files         E
 copy_shared_album_images                         files         E
+move_folder_rest                                 files         E
 playlist_files_follow_changes                    files         E
 playlist_index_enabled                           files         A
 playlist_index_full_listing_days                 files         A
@@ -1107,6 +1108,7 @@ automation_token_file_enabled                    automation    A
 automation_token_file                            automation    A
 automation_playback_token_enabled                automation    A
 automation_playback_token_file                   automation    A
+@claudeExtensionActions                          automation    A
 automation_client_retry_seconds                  automation    A
 desktop_takeover_idle_seconds                    automation    A
 desktop_takeover_wait_minutes                    automation    A
@@ -1634,12 +1636,13 @@ typed | pencil | Values you type
 [names files]
 naming | file | How files are named
     : The pattern every write follows.
-    path_update_mode @namingPresetList naming_template @namingPatternPreview @namingClosedFieldList
+    path_update_mode @namingPresetList naming_template @namingPatternPreview @namingPartsPicker
     include_disc_when_single @namingWritePolicyNote
-moves | folder | When some tracks move
-    : Album images beside tracks that move, and the playlist files that follow them.
-    copy_shared_album_images playlist_files_follow_changes playlist_index_enabled
-    playlist_index_full_listing_days playlist_index_check_mode @playlistCheckNowRow
+moves | folder | When tracks move
+    : What goes along: album images, the other files of an album, and playlist entries.
+    copy_shared_album_images move_folder_rest playlist_files_follow_changes
+    playlist_index_enabled playlist_index_full_listing_days playlist_index_check_mode
+    @playlistCheckNowRow
 lengths | ruler | Name and path lengths
     : The longest file name and full path, and what happens past them.
     filename_max_characters filename_max_utf8_bytes path_length_limit over_long_paths
@@ -2111,6 +2114,7 @@ token | key | API token file
 playback | play | Playback token
     : A token that allows playback only.
     automation_playback_token_enabled automation_playback_token_file
+    @claudeExtensionActions
 bridge | sync | Bridge retries
     : How long a client keeps retrying.
     automation_client_retry_seconds
@@ -2665,6 +2669,7 @@ REASONS: Final[Mapping[str, str]] = {
     "album_choice_duet_credit_order": "Billing order of joint credits (as in the wireframe).",
     "path_update_mode": "Whether files are renamed and moved, or only their tags change.",
     "copy_shared_album_images": "Copy album images when some tracks move to a same-album folder.",
+    "move_folder_rest": "Keep scans, logs and playlists with an album that gets a new folder.",
     "playlist_files_follow_changes": "Keep local playlists linked to tracks after a reviewed move.",
     "playlist_index_enabled": "Find those playlists quickly: check only the folders that changed.",
     "playlist_index_full_listing_days": "How often the playlist search lists every folder anyway.",

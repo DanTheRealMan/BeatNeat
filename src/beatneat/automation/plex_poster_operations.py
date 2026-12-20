@@ -69,6 +69,7 @@ from typing import IO, TYPE_CHECKING, Any, ClassVar, Final
 
 from beatneat.application.plex_integration import (
     MAX_PLEX_ARTWORK_UPLOAD_BYTES,
+    PLEX_MAX_PAGE_SIZE,
     PlexAlbum,
     PlexIntegrationError,
 )
@@ -110,7 +111,7 @@ CLASSES: Final[tuple[str, ...]] = (
 RESEARCH_CLASSES: Final = frozenset({"covers_disagree", "no_embedded_cover", "misidentified"})
 BROKEN_STATES: Final = frozenset({"missing", "none"})
 # The album page Plex lists at once, and the most albums one library listing reads.
-ALBUM_PAGE: Final = 2_000
+ALBUM_PAGE: Final = PLEX_MAX_PAGE_SIZE
 MAX_LIBRARY_ALBUMS: Final = 500_000
 MAX_AUDIT_KEYS: Final = 20_000
 MAX_AUDIT_PAGE: Final = 5_000

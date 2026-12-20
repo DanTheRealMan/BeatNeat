@@ -545,6 +545,17 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DIRECTORY",
         help="where to copy it (default: the application folder's bridge subfolder)",
     )
+    extension = automation_commands.add_parser(
+        "claude-extension",
+        help="save BeatNeat.mcpb, which adds playback with BeatNeat to the Claude app",
+    )
+    extension.add_argument(
+        "--output",
+        type=Path,
+        default=Path(),
+        metavar="FILE",
+        help="where to save it (default: BeatNeat.mcpb in the current folder)",
+    )
     return parser
 
 
@@ -1086,6 +1097,8 @@ def _run_automation(args: argparse.Namespace) -> int:
             return 2
     if args.automation_command == "playback-bridge":
         return _install_playback_bridge(args.install_directory)
+    if args.automation_command == "claude-extension":
+        return _save_claude_extension(args.output)
     if args.automation_command == "drain":
         return _run_drain(args)
     if args.automation_command == "take-writing":
@@ -1931,6 +1944,21 @@ def _install_playback_bridge(directory: Path | None) -> int:
     return 0
 
 
+def _save_claude_extension(output: Path) -> int:
+    """Save BeatNeat.mcpb and say how to install it."""
+
+    from beatneat.automation import claude_extension
+
+    try:
+        saved = claude_extension.save(output)
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(f"automation claude-extension: not saved. {exc}", file=sys.stderr)
+        return 2
+    print(f"saved: {saved}")
+    print(claude_extension.INSTALL_STEPS)
+    return 0
+
+
 def _wait_for_cli_playback(service: Any, started: dict[str, Any]) -> None:
     """A CLI process owns its player: keep it playing until the track ends or Ctrl+C."""
 
@@ -2172,6 +2200,12 @@ def _print_recovery_summary(label: str, summary: Any) -> None:
         print(
             f"{label}: could not close the interrupted change of {failure.name} "
             f"({failure.reason}); it stays in Activity and the next start tries again",
+            file=sys.stderr,
+        )
+    if left := getattr(summary, "album_files_left", ()):
+        # 0.9.2: files that didn't follow their album. Activity says why.
+        print(
+            f"{label}: {len(left)} file(s) stay in an old album folder; see Activity",
             file=sys.stderr,
         )
     if summary.file_examined:
