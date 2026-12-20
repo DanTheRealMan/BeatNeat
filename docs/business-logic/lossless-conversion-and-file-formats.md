@@ -1,0 +1,78 @@
+<a id="lossless-conversion"></a>
+# Lossless conversion and file formats
+
+**[How BeatNeat works](../business-logic.md) > [Naming, artwork, duplicates and Plex](../business-logic.md#naming-artwork-duplicates-and-plex)** · Previous: [Duplicate copies](duplicate-copies.md) · Next: [Plex synchronization](plex-synchronization.md)
+
+The Library reads common compressed and lossless formats. [Format conversion](../user-guide/review-and-apply.md#format-conversion)
+writes verified copies in eight target formats. The separate WAV and SHN preset still makes an
+exact FLAC copy for Full Auto and existing automation clients.
+
+| Format | How BeatNeat treats it |
+|---|---|
+| MP3, MP2 | Inventoried, researched and written (tags and covers; the [single rewrite](safety-gates.md#the-single-rewrite) for MP3); the [MPEG audit](safety-gates.md#integrity-audit-and-truncated-frames) checks their frames, and a truncated final MP3 frame is repairable |
+| MP4/M4A, FLAC, Ogg Vorbis, APE, WMA | Inventoried, researched and written, each in its own tag keys; each has its own structure audit ([MP4](safety-gates.md#integrity-audit-and-truncated-frames), [the others](safety-gates.md#audit-formats)) |
+| WAV, SHN | Integer PCM WAV is read and tagged in place by the tag editor, the spreadsheet import and Write a cover (an ID3 chunk, with the RIFF INFO list kept in step under [`wav_riff_info_tags`](settings/audio.md#setting-wav-riff-info-tags)). Full Auto and `library.process` convert WAV first, or research and tag it in place, as [`wav_processing`](settings/audio.md#setting-wav-processing) says. Shorten is always a conversion source. Both use the FLAC preset below. |
+| Matroska, WebM | Matroska audio (`.mka`, audio-only `.mkv`) and WebM audio (`.webm`) are inventoried, researched and written by BeatNeat's own Matroska writer: album tags at level 50, track tags at level 30, and the names FFmpeg-based players read while [`matroska_ffmpeg_names`](settings/audio.md#setting-matroska-ffmpeg-names) is on; the cover is a `cover.jpg`/`cover.png` attachment, never in WebM. A file with a video track is read only. See [what Matroska and WebM can hold](../user-guide/scanning-and-the-library.md#matroska-and-webm) |
+| Lossless or lossy | For duplicates, FLAC, WAV, AIFF, APE, ALAC and WMA Lossless are lossless and every other format is lossy; a Matroska or WebM file is lossless when its main audio track is FLAC, ALAC or PCM ([format classes](duplicate-copies.md#duplicate-format-classes-0785)) |
+
+By default WAV and SHN files are converted losslessly to FLAC, and the originals are replaced: they
+move to the recovery folder. Both are settings.
+`application/lossless_conversion.py` converts them, one journaled transaction per file
+(`lossless_conversion_events`, migration `0058_lossless_conversion_events`, append-only with a
+transition trigger):
+
+```mermaid
+flowchart LR
+    P["Preview<br/>(1-256 files)"] -->|confirmation_id| S["STARTED<br/>source = previewed size/mtime,<br/>FLAC name free"]
+    S --> E["ffmpeg: decode once,<br/>encode hidden staging FLAC,<br/>stream source PCM (MD5)"]
+    E -->|decode error| D["FAILED damaged_source<br/>original unchanged"]
+    E --> V{"FLAC PCM MD5 + length,<br/>STREAMINFO MD5, rate,<br/>channels, bits, samples,<br/>tags, source unchanged"}
+    V -->|any mismatch| X["FAILED verification_failed<br/>staging removed"]
+    V -->|all equal| R["VERIFIED → rename without<br/>replacing → SHA-256 → PROMOTED<br/>→ Library scan hook"]
+    R --> O{"lossless_conversion_<br/>replace_originals"}
+    O -->|on| M["ORIGINAL_RECOVERY_INTENT →<br/>verified copy to recovery →<br/>source removed → ORIGINAL_RECOVERED"]
+    O -->|off| K["original stays"]
+    M --> C["COMPLETED (Undo)"]
+    K --> C
+```
+
+| Rule | Behaviour | Setting |
+|---|---|---|
+| What converts | `.wav` and `.wave` (while `wav_processing` is *Convert to FLAC first*) / `.shn` (any case), not hidden; integer PCM of 16 or 24 bits and Shorten's 16-bit samples. Float, 8-bit and 32-bit PCM and compressed audio in a RIFF container are `unsupported` and left as they are; an empty or undecodable file is `damaged` | [`lossless_conversion_enabled`](settings/audio.md#setting-lossless-conversion-enabled) (default on; off leaves every WAV/SHN as it is) |
+| Where the FLAC goes | Same folder, same stem, `.flac` (lower case). A taken name is a `collision` (reported like a write's `filename_collision`, with `audio_identical` from the decoded samples at execution); nothing is overwritten and no numbered name is invented. Two selected sources with one target: the second is a collision | — |
+| Verification | One ffmpeg process decodes the source once, feeds the FLAC encoder (`-compression_level`, bit-exact muxing, no tags) and streams the decoded PCM, whose MD5 is the reference. The staged FLAC must decode to the same MD5 and byte length, and its STREAMINFO must carry the same MD5, sample rate, channels, bit depth and samples per channel; the mapped tags must be present and the source unchanged (size, mtime) | [`flac_compression_level`](settings/audio.md#setting-flac-compression-level) (0-8, default 8), [`ffmpeg_executable`](settings/audio.md#setting-ffmpeg-executable) |
+| Tags | Both conversion paths use the same mapper. WAV ID3 wins over a different INFO value and the preview shows both. INFO fills missing title, artist, album, genre, date, track and comment (`ICMT`). Attached SHN APEv2 or ID3 tags, multiple artists and the front cover can carry over. The preview names invalid dates and track numbers with their text. The preset records up to 32 INFO fields of 512 characters each and checks the staged FLAC's tags and audio before promotion. | — |
+| Sidecars | `.txt` `.md5` `.ffp` `.st5` `.sfv` `.log` `.cue` `.nfo` `.m3u` `.m3u8` in the folder are listed and never touched (an `.md5` names the old bytes) | — |
+| Originals | Moved to `<backup_directory>/lossless-conversion-recovery/<id>/<name>` through the managed recovery of `library.delete` (verified copy, then the source is removed); never deleted, local or network. A move that is refused keeps the original next to the FLAC. Replacing needs a backup folder (the preview refuses otherwise) and is checked against the recovery capacity limits | [`lossless_conversion_replace_originals`](settings/audio.md#setting-lossless-conversion-replace-originals) (default on), `backup_directory`, `recovery_limit_mode` |
+| Library | The FLAC is handed to one registration hook, a Library scan of that one file (`library.scan` `selected_files`), which inventories it with its tags; Undo marks its row unavailable | — |
+| Undo | `library.convert_lossless.undo`: refused when the FLAC's SHA-256 changed; restores the original (verified copy, never over an existing file; its recovery copy is then released) and moves the FLAC to recovery (its Library row becomes unavailable) | `backup_directory` |
+| Crash recovery | Startup (desktop, API, MCP): before promotion the staged copy is removed (`FAILED interrupted`) unless the verified FLAC already holds its name (`PROMOTED`, `COMPLETED`); after promotion the operation completes, finding a moved original by name, size and time; an interrupted Undo becomes `UNDO_FAILED` (run Undo again) | — |
+| Full Auto, process | Full Auto converts WAV/SHN paths of its batch first (its preview binds the conversion's `confirmation_id`); new FLAC files are processed by a following run (`conversion_followup_paths`). `library.process` never converts and lists them as `conversion_pending`; so does Full Auto when the conversion is off or ffmpeg is missing | `lossless_conversion_enabled` |
+
+**Sizes and speed** (measured on 16-bit 44.1 kHz stereo files; ffmpeg read the files on a share and
+wrote only to a local scratch folder; every non-empty file converted losslessly with every check
+equal, and zero-byte files were reported damaged). At level 8 a WAV's FLAC is 24-62 % of it
+(median 48 %, 50 % of the bytes overall), an SHN's 88-97 % (median 91 %; Shorten already
+compresses). Level 5 was 0.2-5.5 % larger on WAV (median 2.8 %) and 0.1-1 % on SHN, and level 8
+about 18 % slower. Decode and encode ran at 67 MB/s of WAV and 37 MB/s of SHN, the FLAC decode check
+at 190-250 MB/s: about 0.6 s per median WAV (31 MB) and 2 s per median SHN (71 MB) before the share
+writes and the move to recovery.
+
+<a id="production-fixes-0790b"></a>
+
+## Files whose content is another format than their extension
+
+A file's extension can name another format than its bytes hold. BeatNeat reads such a file by
+what it really is, never writes it as the wrong format, and converts or remuxes it where that is
+lossless or explicitly chosen.
+
+| Content under the name | What happens | Setting |
+|---|---|---|
+| MP4/AAC under an `.mp3` name | The scan reads the file with its real container's reader; the integrity audit audits it as that container and reports `extension_content_mismatch` (attention, never damage); every writer refuses it with the rename to the extension its content needs (`.m4a`). `library.content_mismatch.audit` lists every such file | **fixed** |
+| MPEG Layer II under an `.mp3` name | `convert_to_mp3` (default) decodes the file and encodes a real MPEG-1 Layer III MP3 at `mp2_conversion_bitrate` (CBR 320 kbps by default: never below the source's bitrate; `match_source`, `vbr_v0`), copies the tags and the cover, verifies the length (50 ms) and the decoding, keeps the original in managed recovery (journaled, undoable) and renames the file to `.mp2` when it cannot be converted; `rename_to_mp2` only renames; `report` lists. The file can then take its decided tags. `library.mp2_in_mp3.preview` shows what the setting does for 1-256 files | [`mp2_in_mp3_container`](settings/audio.md#setting-mp2-in-mp3-container), [`mp2_conversion_bitrate`](settings/audio.md#setting-mp2-conversion-bitrate) |
+| MPEG audio in a RIFF/WAVE container under an `.mp3` name | Such a file can carry an ID3 tag before its RIFF header: ffmpeg refuses it ("invalid start code ID3 in RIFF header"), Mutagen reads an MP3 stream, Full Auto holds it `source_recovery_required`, and backups often hold the same bytes. Under `offer` (default), `review.damaged_sources.list` (`repair`) and `library.riff_wrapped_mp3.candidates` offer the lossless remux (`library.riff_wrapped_mp3.preview`, `.execute`, `.undo`): the MPEG frames copied byte for byte into a plain MP3 (no re-encode), the tags carried, the result checked (frames, duration, a clean ffmpeg decode), the original kept in managed recovery, every step journaled and undoable (`library.riff_wrapped_mp3.undo` puts the original back); a preview, a confirmation and an execute, never automatic. `off` lists the files with their layout and no offer (a preview marks them `report`) | [`riff_wrapped_mp3_repair`](settings/audio.md#setting-riff-wrapped-mp3-repair) |
+
+`damaged_source_container` names what a damaged source's bytes hold (RIFF/WAVE under `.mp3`, for
+example) in `review.damaged_sources.list`; see the damaged sources.
+
+**[How BeatNeat works](../business-logic.md) > [Naming, artwork, duplicates and Plex](../business-logic.md#naming-artwork-duplicates-and-plex)** · Previous: [Duplicate copies](duplicate-copies.md) · Next: [Plex synchronization](plex-synchronization.md)

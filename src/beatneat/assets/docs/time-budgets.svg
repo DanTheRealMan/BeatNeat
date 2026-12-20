@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 490" width="960" height="490" role="img">
+<title>Time budgets and timeouts</title>
+<desc>Horizontal bar chart of fixed time limits in seconds: artwork image transport 10, artwork and catalog requests 12, MusicBrainz, AcoustID and Wikidata requests 20, Deep Research no-progress watchdog 45, artwork search deadline 55, Full Auto provider-wait budget 60, interactive artwork stop 90, Deep Research per-track budget 180, circuit breaker maximum cooldown 300 and Plex scan wait 300.</desc>
+<rect x="0.5" y="0.5" width="959.0" height="489.0" rx="14" fill="#182031" stroke="#242D3F" stroke-width="1"/>
+<text x="24.0" y="34.0" font-family="Segoe UI, Arial, sans-serif" font-size="16" font-weight="600" fill="#E8ECF4">Time budgets and timeouts</text>
+<text x="24.0" y="56.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" fill="#A5AFC2">Bounded waits keep one slow source from stalling a batch; none are user settings today.</text>
+<path d="M262.7 98.0 L262.7 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="262.7" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">0 s</text>
+<path d="M387.7 98.0 L387.7 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="387.7" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">60 s</text>
+<path d="M512.6 98.0 L512.6 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="512.6" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">120 s</text>
+<path d="M637.6 98.0 L637.6 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="637.6" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">180 s</text>
+<path d="M762.6 98.0 L762.6 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="762.6" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">240 s</text>
+<path d="M887.6 98.0 L887.6 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="887.6" y="422.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#8C97AC">300 s</text>
+<text x="575.1" y="442.0" font-family="Segoe UI, Arial, sans-serif" font-size="11" text-anchor="middle" fill="#A5AFC2">seconds</text>
+<text x="250.7" y="123.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Artwork image transport</text>
+<path d="M262.7 110.0 H279.5 Q283.5 110.0 283.5 114.0 V124.0 Q283.5 128.0 279.5 128.0 H262.7 Z" fill="#7C8CF8"/>
+<text x="291.5" y="123.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">10 s</text>
+<text x="250.7" y="153.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Artwork and catalog request</text>
+<path d="M262.7 140.0 H283.7 Q287.7 140.0 287.7 144.0 V154.0 Q287.7 158.0 283.7 158.0 H262.7 Z" fill="#7C8CF8"/>
+<text x="295.7" y="153.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">12 s</text>
+<text x="250.7" y="183.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">MusicBrainz · AcoustID · Wikidata request</text>
+<path d="M262.7 170.0 H300.3 Q304.3 170.0 304.3 174.0 V184.0 Q304.3 188.0 300.3 188.0 H262.7 Z" fill="#7C8CF8"/>
+<text x="312.3" y="183.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">20 s</text>
+<text x="250.7" y="213.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Deep Research no-progress watchdog</text>
+<path d="M262.7 200.0 H352.4 Q356.4 200.0 356.4 204.0 V214.0 Q356.4 218.0 352.4 218.0 H262.7 Z" fill="#7C8CF8"/>
+<text x="364.4" y="213.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">45 s</text>
+<text x="250.7" y="243.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Artwork search shared deadline</text>
+<path d="M262.7 230.0 H373.2 Q377.2 230.0 377.2 234.0 V244.0 Q377.2 248.0 373.2 248.0 H262.7 Z" fill="#7C8CF8"/>
+<text x="385.2" y="243.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">55 s</text>
+<text x="250.7" y="273.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Full Auto provider-wait budget</text>
+<path d="M262.7 260.0 H383.7 Q387.7 260.0 387.7 264.0 V274.0 Q387.7 278.0 383.7 278.0 H262.7 Z" fill="#7C8CF8"/>
+<text x="395.7" y="273.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">60 s</text>
+<text x="250.7" y="303.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Interactive artwork stop (desktop)</text>
+<path d="M262.7 290.0 H446.1 Q450.1 290.0 450.1 294.0 V304.0 Q450.1 308.0 446.1 308.0 H262.7 Z" fill="#7C8CF8"/>
+<text x="458.1" y="303.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">90 s</text>
+<text x="250.7" y="333.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Deep Research per-track budget</text>
+<path d="M262.7 320.0 H633.6 Q637.6 320.0 637.6 324.0 V334.0 Q637.6 338.0 633.6 338.0 H262.7 Z" fill="#7C8CF8"/>
+<text x="645.6" y="333.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">180 s</text>
+<text x="250.7" y="363.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Circuit breaker maximum cooldown</text>
+<path d="M262.7 350.0 H883.6 Q887.6 350.0 887.6 354.0 V364.0 Q887.6 368.0 883.6 368.0 H262.7 Z" fill="#7C8CF8"/>
+<text x="895.6" y="363.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">300 s</text>
+<text x="250.7" y="393.0" font-family="Segoe UI, Arial, sans-serif" font-size="12" text-anchor="end" fill="#E8ECF4">Plex library scan wait</text>
+<path d="M262.7 380.0 H883.6 Q887.6 380.0 887.6 384.0 V394.0 Q887.6 398.0 883.6 398.0 H262.7 Z" fill="#7C8CF8"/>
+<text x="895.6" y="393.0" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#A5AFC2">300 s</text>
+<path d="M262.7 98.0 L262.7 404.0" fill="none" stroke="#242D3F" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

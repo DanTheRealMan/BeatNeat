@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Album and track tags in the Matroska layout, with TargetType labels (MKVToolNix's style). -->
+<Tags>
+  <Tag>
+    <Targets>
+      <TargetTypeValue>50</TargetTypeValue>
+      <TargetType>ALBUM</TargetType>
+    </Targets>
+    <Simple><Name>TITLE</Name><String>Generated Album</String></Simple>
+    <Simple><Name>ARTIST</Name><String>Generated Album Artist</String></Simple>
+    <Simple><Name>TOTAL_PARTS</Name><String>12</String></Simple>
+    <Simple><Name>DATE_RELEASED</Name><String>2019-03-01</String></Simple>
+  </Tag>
+  <Tag>
+    <Targets>
+      <TargetTypeValue>30</TargetTypeValue>
+      <TargetType>TRACK</TargetType>
+    </Targets>
+    <Simple>
+      <Name>TITLE</Name><String>Generated Title</String>
+      <Simple><Name>SORT_WITH</Name><String>Title, Generated</String></Simple>
+    </Simple>
+    <Simple><Name>TITLE</Name><String>Erzeugter Titel</String><TagLanguage>ger</TagLanguage><DefaultLanguage>0</DefaultLanguage></Simple>
+    <Simple><Name>ARTIST</Name><String>Generated Artist</String></Simple>
+    <Simple><Name>PART_NUMBER</Name><String>4</String></Simple>
+    <Simple><Name>COMMENT</Name><String>Generated for MP3 Cleaner's Matroska tests</String></Simple>
+  </Tag>
+</Tags>

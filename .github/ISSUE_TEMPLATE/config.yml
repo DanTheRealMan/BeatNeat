@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/DanTheRealMan/beatneat/security/advisories/new
+    about: Do not open a public issue for vulnerabilities; see SECURITY.md.
+  - name: Documentation index
+    url: https://github.com/DanTheRealMan/beatneat/blob/master/docs/README.md
+    about: Every guide, grouped by audience.
+  - name: User guide
+    url: https://github.com/DanTheRealMan/beatneat/blob/master/docs/user-guide.md
+    about: How to scan, review, apply, and automate BeatNeat.

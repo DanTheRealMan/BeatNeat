@@ -1,0 +1,10 @@
+**
+!Dockerfile
+!Dockerfile.dockerignore
+!uv
+!requirements.txt
+!addon-selection.txt
+!application/
+!application/*.whl
+!wheelhouse/
+!wheelhouse/*.whl

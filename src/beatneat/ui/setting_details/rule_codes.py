@@ -1,0 +1,142 @@
+"""The rule code of each setting that encodes a library-curation rule.
+
+Many settings encode one rule of the album choice or the library policy. Each such rule has a short
+rule code, a letter pair in parentheses such as ``(cf)``. The code is an internal identifier, not a
+name: the code uses it (``application/rule_conflicts``, the research rules), and evidence stored
+before 0.8.36 carries it. No client reads it (0.8.36): the API, the MCP tools, the documentation,
+Settings, tooltips and Review name a rule by its name (``domain/curation_rule_names.RULE_NAMES``,
+what Settings shows) and its setting key; ``ui/rule_names.py`` translates a code in older
+evidence. ``tests/unit/test_v0784_ruling_settings_table.py`` keeps this map, the table "Every rule
+and its setting" in ``docs/album-choice-rules.md`` and ``application/rule_conflicts.RULES`` in
+step.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Final
+
+RULE_CODES: Final[Mapping[str, str]] = {
+    "album_choice_bonus_track_album": "(a)",
+    "album_choice_late_edition_years": "(a)",
+    "album_choice_duet_album": "(b)",
+    "album_choice_hits_collection_debut": "(c)",
+    "album_choice_lead_single_before_soundtrack": "(d)",
+    "album_choice_artist_soundtrack": "(e)",
+    "album_choice_composer_soundtrack_artist": "(f)",
+    "album_choice_archival_score": "(g)",
+    "album_choice_archival_score_years": "(g)",
+    "album_choice_several_name_soundtrack_artist": "(h)",
+    "album_choice_mixed_credit_soundtrack": "(i)",
+    "album_choice_single_before_hits_collection": "(j)",
+    "album_choice_collection_new_recording": "(k)",
+    "album_choice_film_composer_soundtrack_artist": "(l)",
+    "album_choice_artist_credited_compilation": "(m)",
+    "album_choice_single_title_clash": "(n)",
+    "album_choice_ep_later_album": "(o)",
+    "album_choice_edition_only_release": "(p)",
+    "album_choice_same_day_single_soundtrack": "(q)",
+    "album_choice_single_much_later_album": "(r)",
+    "album_choice_band_credit": "(s)",
+    "credit_model_classical_artist": "(t)",
+    "album_choice_duet_without_primary_album": "(u)",
+    "album_choice_longer_take": "(v)",
+    "album_choice_collection_remix": "(w)",
+    "album_choice_promo_release": "(x)",
+    "album_choice_split_soundtrack": "(y)",
+    "album_choice_repackage_release": "(z)",
+    "album_choice_debut_best_of_album": "(aa)",
+    "album_choice_name_tag_artist_conflict": "(ab)",
+    "album_choice_duet_credit_order": "(ac)",
+    "album_choice_regional_title": "(ad)",
+    "album_choice_retitled_reissue": "(ae)",
+    "artist_name_preferred_spellings": "(af)",
+    "album_choice_charity_ensemble": "(ag)",
+    "album_choice_va_soundtrack_lead_act": "(ah)",
+    "album_choice_duet_credited_artist_album": "(ai)",
+    "album_choice_va_original_album_edition": "(aj)",
+    "album_choice_date_source_order": "(ak)",
+    "album_choice_unordered_single_soundtrack": "(al)",
+    "album_choice_concept_album": "(am)",
+    "artwork_original_country_front": "(an)",
+    "album_choice_same_day_duet_albums": "(ao)",
+    "album_choice_solo_single_band_tag": "(ap)",
+    "mixed_covers_compilations": "(ar)",
+    "reviewed_cover_replace_on": "(as)",
+    "album_choice_uncontradicted_precise_date": "(at)",
+    "album_choice_library_fingerprint_identity": "(av)",
+    "album_choice_regional_twin_title": "(aw)",
+    "approved_copy_contradictions": "(ay)",
+    "album_choice_unordered_single_hits_collection": "(az)",
+    "album_choice_later_main_edition_date": "(ba)",
+    "album_choice_machine_renamed_file_name": "(bb)",
+    "album_choice_instrumental_file_name": "(bc)",
+    "album_choice_credited_name": "(bd)",
+    "album_choice_showcase_group_album": "(be)",
+    "album_choice_b_side_before_soundtrack": "(bf)",
+    "album_choice_debut_edition_country": "(bg)",
+    "album_choice_new_mix_rerelease": "(bh)",
+    "album_choice_va_library_copy_evidence": "(bi)",
+    "album_choice_unordered_single_compilation": "(bj)",
+    "album_choice_debut_singles_collection": "(bk)",
+    "album_choice_album_before_single": "(bl)",
+    "album_choice_reissue_only_catalog_date": "(bm)",
+    "album_artist_accompaniment_credit": "(bn)",
+    "album_choice_title_song_soundtrack": "(bo)",
+    "album_choice_soundtrack_edit_single": "(bp)",
+    "album_choice_studio_cast_album": "(bq)",
+    "album_choice_edit_b_side_parent": "(br)",
+    "album_choice_long_version": "(bs)",
+    "album_choice_classical_va_copy": "(bt)",
+    "album_choice_near_match_mix": "(bu)",
+    "album_choice_themes_collection": "(bv)",
+    "album_artist_split_single": "(bw)",
+    "album_choice_hits_bonus_disc": "(bx)",
+    "album_choice_soundtrack_rerecording": "(by)",
+    "album_choice_demo_album": "(bz)",
+    "album_choice_score_cue_soundtrack": "(ca)",
+    "album_choice_bbc_session_soundtrack": "(cb)",
+    "album_choice_remix_album": "(cc)",
+    "album_choice_radio_edit_collection": "(cd)",
+    "album_choice_foreign_edition_album": "(ce)",
+    "album_choice_bonus_disc_b_side": "(cf)",
+    "artist_name_release_billing": "(cg)",
+    "album_choice_edition_recording": "(ch)",
+    "identity_fingerprint_conflict": "(ci)",
+    "album_artist_joint_album": "(cj)",
+    "representative_cover_tie_in": "(ck)",
+    "album_write_original_frames": "(cl)",
+    "album_choice_radio_edit_recording": "(cm)",
+    "content_class_detection": "(cn)",
+    "content_grouping_shape": "(co)",
+    "content_grouping_date": "(cp)",
+    "content_comedy_genre": "(cq)",
+    "content_unidentified_artist": "(cr)",
+    "content_no_artist_credit": "(cs)",
+    "content_personal_recordings": "(ct)",
+    "content_clip_credit": "(cu)",
+    "album_choice_length_fingerprint_identity": "(cv)",
+    "album_choice_long_version_lp": "(cw)",
+    "album_choice_near_match_remix_title": "(cx)",
+    "approved_copy_album_rips": "(cy)",
+    "approved_longer_copy_no_fingerprint": "(cz)",
+    "album_choice_independent_debut": "(da)",
+    "album_choice_reissue_soundtrack_song": "(db)",
+    "album_choice_remaster_outtake_date": "(dc)",
+    "duplicate_copies_quality_remaster": "(dc)",
+    "approved_regional_twins": "(dd)",
+    "album_title_original_edition": "(de)",
+    "album_choice_implausible_musicbrainz_date": "(df)",
+    "album_choice_same_month_composer_soundtrack": "(dg)",
+    "title_repeat_suffix": "(dh)",
+    "mp2_in_mp3_container": "(dj)",
+}
+
+
+def rule_code(field: str) -> str:
+    """The rule code of the setting ``field`` ("(cf)"); empty when it encodes no lettered rule."""
+
+    return RULE_CODES.get(field, "")
+
+
+__all__ = ["RULE_CODES", "rule_code"]

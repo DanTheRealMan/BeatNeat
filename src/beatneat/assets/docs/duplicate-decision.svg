@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960.0 522.0" width="960.0" height="522.0" role="img">
+<title>Which copies leave, and how they come back</title>
+<desc>Compare copies reads the library and changes nothing. Files are grouped only with proof that they hold one recording: an identical file or audio, a matching fingerprint, or the same reviewed recording. Without proof, or for another version or two positions of one album, they are kept apart. Each group keeps the best copy of each format class (audio quality, then the location priority, folder fit, reviewed tags, standard name and shorter path), or the copy you choose. The preview shows which copy stays and why; if you confirm, the other copies go to the Recycle Bin or verified managed recovery, never deleted, and their playlist entries, ratings and plays move to the kept copy. Undo restores the copies and takes the carries back.</desc>
+<rect x="0.5" y="0.5" width="959.0" height="521.0" rx="14" fill="#182031" stroke="#242D3F" stroke-width="1"/>
+<text x="24.0" y="34.0" font-family="Barlow" font-size="16" font-weight="600" fill="#E8ECF4">Which copies leave, and how they come back</text>
+<text x="24.0" y="56.0" font-family="IBM Plex Sans" font-size="12" fill="#A5AFC2">Comparing reads only; nothing leaves until you confirm, and nothing is deleted.</text>
+<path d="M210.0 129.2 L256.0 129.2" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M264.0 129.2 L256.0 133.4 L256.0 125.0 Z" fill="#A5AFC2"/>
+<path d="M452.0 129.2 L498.0 129.2" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M506.0 129.2 L498.0 133.4 L498.0 125.0 Z" fill="#A5AFC2"/>
+<path d="M359.0 182.5 L359.0 224.5" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M359.0 232.5 L354.8 224.5 L363.2 224.5 Z" fill="#A5AFC2"/>
+<path d="M694.0 129.2 L740.0 129.2" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M748.0 129.2 L740.0 133.4 L740.0 125.0 Z" fill="#A5AFC2"/>
+<path d="M843.0 182.5 L843.0 224.5" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M843.0 232.5 L838.8 224.5 L847.2 224.5 Z" fill="#A5AFC2"/>
+<path d="M750.0 279.2 L704.0 279.2" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M696.0 279.2 L704.0 275.1 L704.0 283.4 Z" fill="#A5AFC2"/>
+<path d="M843.0 324.0 L843.0 366.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M843.0 374.0 L838.8 366.0 L847.2 366.0 Z" fill="#A5AFC2"/>
+<path d="M750.0 437.0 L704.0 437.0" fill="none" stroke="#A5AFC2" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M696.0 437.0 L704.0 432.8 L704.0 441.2 Z" fill="#A5AFC2"/>
+<rect x="24.0" y="76.0" width="186.0" height="106.5" rx="10" fill="#8C97AC" fill-opacity="0.12" stroke="#8C97AC" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="36.0" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Compare copies</text>
+<text x="36.0" y="116.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Reads the library; changes</text>
+<text x="36.0" y="132.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">nothing</text>
+<rect x="266.0" y="76.0" width="186.0" height="106.5" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1.2" stroke-opacity="0.7" stroke-dasharray="6 4"/>
+<path d="M285.0 86.0 L292.0 93.0 L285.0 100.0 L278.0 93.0 Z" fill="#7C8CF8"/>
+<text x="298.0" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Proof of one</text>
+<text x="298.0" y="115.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">recording?</text>
+<text x="278.0" y="133.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Identical file or audio, a</text>
+<text x="278.0" y="149.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">matching fingerprint, the</text>
+<text x="278.0" y="164.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">same reviewed recording</text>
+<rect x="266.0" y="234.5" width="186.0" height="89.5" rx="10" fill="#8C97AC" fill-opacity="0.12" stroke="#8C97AC" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="278.0" y="256.5" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Kept apart</text>
+<text x="278.0" y="275.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">No proof, another version,</text>
+<text x="278.0" y="290.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">or two positions of one</text>
+<text x="278.0" y="306.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">album</text>
+<rect x="508.0" y="76.0" width="186.0" height="106.5" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="520.0" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Keep the best copy</text>
+<text x="520.0" y="116.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Per format class: audio</text>
+<text x="520.0" y="132.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">quality, then location,</text>
+<text x="520.0" y="147.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">folder fit, tags, name,</text>
+<text x="520.0" y="163.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">path; or the copy you choose</text>
+<rect x="750.0" y="76.0" width="186.0" height="106.5" rx="10" fill="#8C97AC" fill-opacity="0.12" stroke="#8C97AC" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="762.0" y="98.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Preview</text>
+<text x="762.0" y="116.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Which copy stays, and why</text>
+<rect x="750.0" y="234.5" width="186.0" height="89.5" rx="10" fill="#7C8CF8" fill-opacity="0.12" stroke="#7C8CF8" stroke-width="1.2" stroke-opacity="0.7" stroke-dasharray="6 4"/>
+<path d="M769.0 244.5 L776.0 251.5 L769.0 258.5 L762.0 251.5 Z" fill="#7C8CF8"/>
+<text x="782.0" y="256.5" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">You confirm?</text>
+<text x="762.0" y="275.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">One confirmation lists every</text>
+<text x="762.0" y="290.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">copy that leaves</text>
+<rect x="508.0" y="234.5" width="186.0" height="89.5" rx="10" fill="#8C97AC" fill-opacity="0.12" stroke="#8C97AC" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="520.0" y="256.5" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Nothing changes</text>
+<text x="520.0" y="275.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Every copy stays where it is</text>
+<rect x="750.0" y="376.0" width="186.0" height="122.0" rx="10" fill="#EE7B73" fill-opacity="0.12" stroke="#EE7B73" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="762.0" y="398.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Remove the other</text>
+<text x="762.0" y="415.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">copies</text>
+<text x="762.0" y="433.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Recycle Bin or managed</text>
+<text x="762.0" y="449.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">recovery, never deleted;</text>
+<text x="762.0" y="464.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">playlists, ratings and plays</text>
+<text x="762.0" y="480.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">move to the kept copy</text>
+<rect x="508.0" y="376.0" width="186.0" height="122.0" rx="10" fill="#43C79B" fill-opacity="0.12" stroke="#43C79B" stroke-width="1.2" stroke-opacity="0.7"/>
+<text x="520.0" y="398.0" font-family="IBM Plex Sans" font-size="13.5" font-weight="600" fill="#E8ECF4">Undo</text>
+<text x="520.0" y="416.5" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">Restores the copies and</text>
+<text x="520.0" y="432.0" font-family="IBM Plex Sans" font-size="11.5" fill="#A5AFC2">takes the carries back</text>
+<rect x="466.9" y="109.8" width="26.2" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="480.0" y="120.8" font-family="IBM Plex Sans" font-size="11.0" text-anchor="middle" fill="#A5AFC2">yes</text>
+<rect x="364.0" y="200.8" width="20.1" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="367.0" y="211.8" font-family="IBM Plex Sans" font-size="11.0" text-anchor="start" fill="#A5AFC2">no</text>
+<rect x="712.0" y="259.8" width="20.1" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="722.0" y="270.8" font-family="IBM Plex Sans" font-size="11.0" text-anchor="middle" fill="#A5AFC2">no</text>
+<rect x="848.0" y="342.2" width="26.2" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="851.0" y="353.2" font-family="IBM Plex Sans" font-size="11.0" text-anchor="start" fill="#A5AFC2">yes</text>
+<rect x="705.9" y="417.5" width="32.2" height="15.5" rx="4" fill="#182031" fill-opacity="0.85"/>
+<text x="722.0" y="428.5" font-family="IBM Plex Sans" font-size="11.0" text-anchor="middle" fill="#A5AFC2">Undo</text>
+</svg>
