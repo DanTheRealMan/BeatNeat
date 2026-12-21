@@ -31,7 +31,7 @@ from beatneat.automation.lyrics_operations import (
 )
 from beatneat.db.bulk_file_transaction_repository import BulkFileTransactionEventStore
 from beatneat.db.file_transaction_repository import FileTransactionEventStore
-from beatneat.db.inventory_scope import scope_expressions
+from beatneat.db.inventory_scope import normalize_path, scope_expressions
 from beatneat.db.models import InventoryRecordModel
 from beatneat.db.operation_run_repository import OperationRunRepository, retry_when_busy
 from beatneat.db.repositories import ProviderCacheRepository, RootRepository
@@ -432,7 +432,7 @@ class LyricsBatchOperations:
 
     def _capacity(self, writes: list[LyricsWrite], *, reserve: bool = True) -> dict[str, Any]:
         sidecars = [write.sidecar for write in writes if write.sidecar is not None]
-        targets = {str(plan.target).casefold() for plan in sidecars}
+        targets = {normalize_path(plan.target) for plan in sidecars}
         if len(targets) != len(sidecars):
             raise ValueError("Two tracks would create the same synced lyrics file.")
         capacity = self.service._recovery_capacity(

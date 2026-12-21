@@ -781,17 +781,32 @@ class FullAutoWorker(QObject):
                 or group.get("lyrics_notes")
             ]
             albums = authority.get("album_undo_groups", [])
+            companions.extend(
+                {"path": hold["path"], "path_change_hold": hold["reason"], "companions": []}
+                for hold in authority.get("folder_image_holds", ())
+            )
+            image_notes = authority.get("folder_image_notes")
             album_years = authority.get("album_years")
+            artist_note = preview.get("song_artists_note")
             folder_rests = authority.get("folder_rests", [])
             staying = preview.get("staying_files", [])
             playlist_holds = authority.get("playlist_review_holds", [])
             files_move_along = any(folder["count"] for folder in folder_rests)
-            if companions or files_move_along or albums or playlist_holds or cue_holds:
+            if (
+                companions
+                or files_move_along
+                or albums
+                or playlist_holds
+                or cue_holds
+                or image_notes
+            ):
                 self.companion_preview.emit(
                     {
                         "companions": companions,
                         "albums": albums,
                         **({"album_years": album_years} if album_years else {}),
+                        **({"folder_image_notes": image_notes} if image_notes else {}),
+                        **({"song_artists_note": artist_note} if artist_note else {}),
                         "playlist_holds": playlist_holds,
                         **({"folder_rests": folder_rests} if folder_rests else {}),
                         **({"staying_files": staying} if staying else {}),
@@ -804,6 +819,8 @@ class FullAutoWorker(QObject):
                     }
                     if albums
                     or album_years
+                    or image_notes
+                    or artist_note
                     or folder_rests
                     or staying
                     or playlist_holds

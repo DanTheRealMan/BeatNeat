@@ -29,6 +29,7 @@ from typing import Any
 import pytest
 from mutagen.id3 import APIC, ID3, TALB, TDRC, TIT2, TPE1, TPE2
 from PIL import Image
+from tests.unit.automation.plex_path_cases import plex_path_cases
 from tests.unit.automation.plex_simulation import SimulatedPlex, VirtualClock
 from tests.unit.automation.test_v0721_renamed_reverification import _PortablePlexPathMapper
 
@@ -299,7 +300,8 @@ def test_the_defaults_cut_the_tail_and_keep_the_verification(
     assert new["total_seconds"] <= old["total_seconds"] - 60
 
 
-def test_kept_differences_are_remembered_only_while_plex_keeps_them() -> None:
+@plex_path_cases
+def test_kept_differences_are_remembered_only_while_plex_keeps_them(case_variant: bool) -> None:
     kept = KeptDifferences()
     path = "C:/Music/A/Nilsson - Coconut.mp3"
     verification = {
@@ -314,7 +316,7 @@ def test_kept_differences_are_remembered_only_while_plex_keeps_them() -> None:
     }
     assert kept.note(verification, attempted_fields=lambda _source: {"album_artist"}) == 1
     same = {
-        "source_path": path.upper(),
+        "source_path": path.upper() if case_variant else path,
         "status": "different",
         "differences": {"album_artist": ["Nilsson", "Harry Nilsson"]},
     }

@@ -24,6 +24,11 @@ which copy to keep:
   `kept_because` (names both folders when folder fit decides).
 - `group_id`: SHA-256 of the members' normalized paths, `dup-` + 20 hex characters.
 
+Use `db.inventory_scope.normalize_path` for local file selections and per-file permissions.
+In the pure Windows path rules, `domain.duplicate_albums.path_key` uses `ntpath.normcase`
+for members, keepers and playlist successors. Text folding can make `Straße.mp3` and
+`Strasse.mp3` compare equal and bind a choice to the wrong file.
+
 </details>
 
 <details>

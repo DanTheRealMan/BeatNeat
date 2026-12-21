@@ -143,7 +143,7 @@ même. Si le champ de l’artiste était vide, seul un nom de tri confirmé peut
 l’ancien. Les anciennes balises et les noms contradictoires restent intacts.
 Le nettoyage de l’album peut effacer l’ancien nom de tri « Various Artists ». Le traitement
 automatique complet ne modifie ces noms qu’en écrivant d’autres tags. La
-[commande de remplissage](scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+[commande de remplissage](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
 figure aussi dans le menu contextuel de votre sélection dans la Bibliothèque. Elle
 complète uniquement les champs vides. Vous pouvez mettre l’écriture en pause et la reprendre.
 

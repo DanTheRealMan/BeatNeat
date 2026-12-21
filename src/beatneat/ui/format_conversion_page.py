@@ -1021,6 +1021,7 @@ _NOTICES = {
         words.AUDIO_CONVERT_LOSSY,
         words.AUDIO_CONVERT_OPUS,
         words.AUDIO_CONVERT_NO_TAGS,
+        words.AUDIO_CONVERT_SEPARATE_ARTISTS,
         words.AUDIO_CONVERT_IN_PLACE,
         words.AUDIO_CONVERT_SOURCE_COLLISION,
         words.AUDIO_CONVERT_DUPLICATE,
@@ -1070,6 +1071,9 @@ def _preview_row(item: dict[str, Any], images: tuple[str, ...]) -> tuple[str, ..
     if sidecars := item.get("sidecars"):
         notes.append(words.AUDIO_CONVERT_SIDECARS(items=", ".join(sidecars)))
     missing = item.get("unmapped_fields", ())
+    if artists := item.get("song_artists_note"):
+        notes.append(_display(artists))
+        missing = [name for name in missing if name.casefold() != "artists"]
     if missing:
         notes.append(words.AUDIO_CONVERT_UNMAPPED(items=", ".join(missing)))
     notes.extend(words.AUDIO_CONVERT_COPY(name=name) for name in images)

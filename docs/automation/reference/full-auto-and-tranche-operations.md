@@ -28,9 +28,27 @@ The 15 operations of this area, generated from the code like the rest of the [op
 <details>
 <summary><code>library.full_auto.plan</code>: Plan Full Auto for up to 1,000 tracks as a dry run, decided by Full Auto's own code with no write.</summary>
 
-For release labels, `album_years` can explain a shared folder or an omitted label. Each track is
-decided inside a database rehearsal that is rolled back: nothing is kept, and no media, Plex or
-provider request is made. It takes the same naming overrides and `artwork_choices` as the preview.
+Waiting and applied approvals count even when only the path changes. Folders without year, edition
+or release type keep ordinary per-song placement. Each requested release detail needs a majority of
+the songs with evidence.
+
+A disagreement holds the minority for Review. A tie holds the disputed songs. An unresolved song
+holds neighbors only in the album's own folder.
+
+An arriving song with a conflicting cover can still get tags in place. See
+`album_years[].folder_notice` for unresolved songs and changes left to Rename. A blocked cover can
+hold departing songs and arrivals.
+
+See `folder_image_notes` for warnings about covers that may belong to another album. With
+`fill_missing_song_artists` on, `song_artists` can accompany an existing tag write. The list alone
+never causes a write or a hold.
+
+Full Auto adds no list in ID3v2.3 but can remove a proven previous list when the credit changes. For
+release labels, `album_years` can explain a shared folder or an omitted label. Each track is decided
+inside a database rehearsal that is rolled back: nothing is kept, and no media, Plex or provider
+request is made.
+
+It takes the same naming overrides and `artwork_choices` as the preview.
 
 - **Arguments:** `paths`, *`artwork_choices`*, *`naming_template`*, *`path_update_mode`*. `paths`
   (at most 1,000); `artwork_choices`; `naming_template`; `path_update_mode`.
@@ -64,29 +82,38 @@ provider request is made. It takes the same naming overrides and `artwork_choice
 <details>
 <summary><code>library.full_auto.preview</code>: Preview the exact enabled Full Auto batch and return its immutable confirmation identifier.</summary>
 
-For release labels, `album_years` can explain a shared folder or an omitted label. The preview binds
-the sources, the saved filename policy or an explicit request override, the reviewed covers and
-every setting that changes what execute writes. The preview binds `fill_missing_disc_titles` and
-`fill_missing_sort_names` when enabled.
+`preview.album_review_holds` maps paths to the outcome, reason and message for songs that disagree
+with their album or have no majority. `album_years[].folder_notice` explains each album's folder
+choice. For release labels, `album_years` can explain a shared folder or an omitted label.
 
-Each adds a `disc_titles_note` or `sort_names_note`. With either option it binds the backup strategy
-and includes one `backup_note` about Undo. The space estimate excludes refused songs and playlist or
-media-server review holds.
+The preview binds the sources, the saved filename policy or an explicit request override, the
+reviewed covers and every setting that changes what execute writes. The preview binds
+`fill_missing_disc_titles`, `fill_missing_sort_names` and `fill_missing_song_artists` when enabled.
+Each adds a `disc_titles_note`, `sort_names_note` or `song_artists_note`.
 
-`preview.companion_moves` binds exact lyrics and image moves or copies with current or already
-approved metadata. A complete album folder going to one destination binds the shared images and the
-exact earlier audio moves in `folder_departures`. `preview.cue_sheet_holds` lists paths Full Auto
-keeps because a nearby cue sheet names a song or cannot be checked.
+With any of these options it binds the backup strategy and includes one `backup_note` about Undo.
+The space estimate excludes refused songs and playlist or media-server review holds.
+`preview.companion_moves` binds exact lyrics and image moves or copies from current tags, approvals
+and saved proposals.
 
-On this computer `full_auto_cue_sheets` defaults to `review`. Choose `change_anyway` only if you
-accept broken links in cue sheets. SHN paths, and WAV paths while `wav_processing` is
-`convert_to_flac` (the default), are converted to verified FLAC first when
+`matching_pictures` binds identical pictures left in both folders when the last songs move.
+`preview.pending_album_folders` maps songs awaiting research to expected paths for their companions.
+`preview.folder_image_holds` lists songs waiting for a cover.
+
+`preview.folder_departure_order` gives any revised order. A complete album folder going to one
+destination binds the shared images and the exact earlier audio moves in `folder_departures`. With
+`intake_full_auto`, `intake_album` marks a complete intake album's cover.
+
+In a mixed intake folder the last song stays with the shared image. `preview.cue_sheet_holds` lists
+paths Full Auto keeps because a nearby cue sheet names a song or cannot be checked. On this computer
+`full_auto_cue_sheets` defaults to `review`.
+
+Choose `change_anyway` only if you accept broken links in cue sheets. SHN paths, and WAV paths while
+`wav_processing` is `convert_to_flac` (the default), are converted to verified FLAC first when
 `lossless_conversion_enabled` is on (the preview binds the conversion's `confirmation_id`), else
 they are listed in `conversion_pending`; under `tag_in_place` WAV paths are researched and written
-in place like any track.
-
-`write_refusals` lists files whose writer would refuse even a write that keeps every value
-(rehearsed in memory; execute leaves them `write_refused` before research).
+in place like any track. `write_refusals` lists files whose writer would refuse even a write that
+keeps every value (rehearsed in memory; execute leaves them `write_refused` before research).
 
 - **Arguments:** `paths`, *`artwork_choices`*, *`naming_template`*, *`path_update_mode`*. `paths`;
   `naming_template` and `path_update_mode` (override the saved naming policy); `artwork_choices` (a
@@ -134,21 +161,30 @@ in place like any track.
 <details>
 <summary><code>library.full_auto.execute</code>: Run a confirmed Full Auto batch: prepare the exact tracks through bounded rolling evidence lanes, then choose artwork, approve and apply on one serialized verified-write lane with per-file failure isolation.</summary>
 
-For release labels, `album_years` can explain a shared folder or an omitted label. The execute
-rebuilds the preview and refuses a stale `confirmation_id`; every safe terminal track is reconciled
-to the saved filename convention unless the request overrides that policy. An exact companion move
-in the confirmed preview follows the track, with verified backups and Undo.
+Songs in `preview.album_review_holds` wait for Review. When a folder pattern uses release details,
+settled albums keep their folders when only the year, edition or release type differs, even during
+tag writes. For these changes, see `album_years[].folder_notice` and use Rename.
 
+Per-song `song_artists` shows the previous list, the final list and the reason. Replacing or
+removing a proven old list keeps the original for Undo. For release labels, `album_years` can
+explain a shared folder or an omitted label.
+
+If only the year or release labels change during research, an album with companions keeps the
+confirmed folder. See `album_years` for the new name and `folder_image_notes` for warnings about
+neighbouring covers. The execute rebuilds the preview and refuses a stale `confirmation_id`; every
+safe terminal track is reconciled to the saved filename convention unless the request overrides that
+policy.
+
+An exact companion move in the confirmed preview follows the track, with verified backups and Undo.
 If a companion or destination changes during processing, review the paths in `companion_review` and
-confirm a fresh preview for `companion_review_paths`. Other songs continue. A `cue_sheet_hold` keeps
-the current path but permits in-place tags.
+confirm a fresh preview for `companion_review_paths`. Other songs continue.
 
-Full Auto never changes the cue sheet. The last track carries an album's shared images after
-verifying every preceding audio move. Its Activity receipt marks that track for Undo after the
-earlier tracks.
+A `cue_sheet_hold` keeps the current path but permits in-place tags. Full Auto never changes the cue
+sheet. The last track carries an album's shared images after verifying every preceding audio move.
 
-Tracks whose paths may change are held for Review when a local playlist refers to them or could not
-be checked (`playlist_review_required`).
+Its Activity receipt marks that track for Undo after the earlier tracks. Tracks whose paths may
+change are held for Review when a local playlist refers to them or could not be checked
+(`playlist_review_required`).
 
 **Source safety:** known unreadable sources are quarantined before provider research (with bounded
 exact-backup evidence) and are never guessed or restored without a separate explicit operation;

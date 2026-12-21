@@ -176,6 +176,45 @@ DETAILS: dict[str, SettingDetails] = {
         ),
         safety=("Research writes no file whatever the value; Review and Apply decide every write."),
     ),
+    "fill_missing_song_artists": SettingDetails(
+        decides=(
+            "The list lets a server find a song under each artist. The Artist tag still "
+            "shows the usual credit. The album artist stays the same."
+        ),
+        options=(
+            on(
+                "Save each name as credited on the approved MusicBrainz recording when "
+                "the Artist tag and artist IDs cover the whole credit in order."
+            ),
+            off("Use the usual tag handling without adding a list."),
+        ),
+        default="Off. Some servers only read the Artist tag.",
+        interactions=(
+            "Only collaborations get a list. Full Auto adds one when it already has other "
+            "tags to write. For a finished song, Fill needs the matching IDs in the file "
+            "and an empty list. It never changes IDs. With this option on, MP3 and MP2 "
+            "files with ID3v2.4 keep that version on every edit, even for solo songs. "
+            "With ID3v2.3, Apply can remove an outdated list but cannot add a new one. "
+            "Preview again if you change the option."
+        ),
+        when_to_change=(
+            "Navidrome, Kodi, Music Assistant and Emby read this list. Jellyfin reads it "
+            "when its library option Prefer non-standard artists tag is on. Plex ignores "
+            "it. Emby reads only the first name in M4A files."
+        ),
+        safety=(
+            "When artists change, Apply and Full Auto can replace or remove a list that "
+            "exactly matches the names and IDs you applied earlier to that song. BeatNeat "
+            "keeps the original for Undo even with Database history only. Personal lists "
+            "stay in place without holding up Full Auto. A new list follows your backup "
+            "setting. Choose full backups for Undo."
+        ),
+        example=(
+            "With Primary artist only (the default), the guest stays in the title and "
+            "there is no list. Choose Include and standardize featured artist to keep "
+            "The Alders feat. The Feathers in Artist and save both names separately."
+        ),
+    ),
     "fill_missing_sort_names": SettingDetails(
         decides=(
             "With it, a player lists The Alders under A. The artist and album artist each have a "

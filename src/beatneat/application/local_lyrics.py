@@ -6,6 +6,7 @@ write authorization. A transaction must check both sides again when confirmed.
 
 from __future__ import annotations
 
+import ntpath
 import os
 import stat
 from dataclasses import dataclass
@@ -79,16 +80,18 @@ def _matching_file(song: Path, path: Path) -> bool:
     """Exclude case collisions and competing owners without opening other files."""
     _assert_no_reparse_components(song.parent)
     present = False
+    song_stem = ntpath.normcase(song.stem)
+    sidecar_name = ntpath.normcase(path.name)
     with os.scandir(song.parent) as entries:
         for entry in entries:
             candidate = Path(entry.name)
             if (
                 entry.name != song.name
-                and candidate.stem.casefold() == song.stem.casefold()
+                and ntpath.normcase(candidate.stem) == song_stem
                 and is_audio_name(candidate)
             ):
                 raise LocalLyricsError("Another song uses the same lyrics file name.")
-            if entry.name.casefold() == path.name.casefold():
+            if ntpath.normcase(entry.name) == sidecar_name:
                 if present or entry.name != path.name:
                     raise LocalLyricsError("Check the exact spelling of the lyrics file name.")
                 present = True

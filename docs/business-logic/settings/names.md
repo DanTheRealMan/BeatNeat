@@ -4,10 +4,10 @@
 
 **[Settings in detail](../../business-logic.md#settings-in-detail)** · Previous: [Albums and releases, continued](albums-compilations.md) · Next: [Covers and art](covers.md)
 
-What can change in tags, file and folder names, credits and genres. This page explains the 79 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
+What can change in tags, file and folder names, credits and genres. This page explains the 80 settings of **Settings > Tags and names**, in the order the group shows them, essentials first. It is generated from `src/beatneat/ui/setting_details` by `scripts/settings_details.py`, like the rest of the [settings reference](../../business-logic.md#settings-in-detail).
 
 <details>
-<summary>The 79 Tags and names settings at a glance</summary>
+<summary>The 80 Tags and names settings at a glance</summary>
 
 | Key | Setting | Default | Choices | Summary | Profiles |
 |---|---|---|---|---|---|
@@ -44,6 +44,7 @@ What can change in tags, file and folder names, credits and genres. This page ex
 | `hidden_folders` | [Tags and names → File and folder names → Advanced → Hidden folders](#setting-hidden-folders) | Keep them | `keep` · `make_visible` | Choose whether writes move tracks from hidden folders to a visible spelling. | yes |
 | `tranche_filename_collisions` | [Tags and names → File and folder names → Advanced → Taken file names](#setting-tranche-filename-collisions) | Duplicates lane or a numbered name | `report_duplicates` · `attention_only` | Choose how a batch handles a generated file name already in use. | yes |
 | `fill_missing_sort_names` | [Tags and names → Artist names → Advanced → Fill missing sort names](#setting-fill-missing-sort-names) | Off | On · Off | Fill empty artist and album artist sort names from the approved release. | yes |
+| `fill_missing_song_artists` | [Tags and names → Artist names → Advanced → Save each song artist separately](#setting-fill-missing-song-artists) | Off | On · Off | Save the names on a collaboration as a list alongside the usual Artist tag. | yes |
 | `artist_name_preferred_spellings` | [Tags and names → Artist names → Advanced → Band's preferred spellings](#setting-artist-name-preferred-spellings) | 98 Degrees = 98° | 98 Degrees = 98° (default) · Pairs · Empty | List artist spellings to use when the Library contains another version. | yes |
 | `artist_name_release_billing` | [Tags and names → Artist names → Advanced → Act billed shorter than Plex](#setting-artist-name-release-billing) | The release's own billing | `release_credit` · `plex_name` | Choose whether to keep artist billing printed on the release or use Plex's name. | yes |
 | `write_display_only_spelling` | [Tags and names → Artist names → Advanced → Display-only spellings](#setting-write-display-only-spelling) | Write them when decided | `when_decided` · `never` | Choose whether to write reviewed changes to case, apostrophes or ellipses. | yes |
@@ -992,6 +993,37 @@ Automatic processing uses the saved page. MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis a
 Fill only adds missing names. Undo requires a retained backup. Database history alone cannot restore the file.
 
 *Settings → Tags and names → Artist names → Advanced → Fill missing sort names · exported and imported with settings profiles.*
+
+</details>
+
+<a id="setting-fill-missing-song-artists"></a>
+<details>
+<summary><b>Save each song artist separately</b> · <code>fill_missing_song_artists</code> · default: Off</summary>
+
+**What it decides.** The list lets a server find a song under each artist. The Artist tag still shows the usual credit. The album artist stays the same.
+
+**Choices and their effect**
+
+- **On**: Save each name as credited on the approved MusicBrainz recording when the Artist tag and artist IDs cover the whole credit in order.
+- **Off**: Use the usual tag handling without adding a list.
+
+**Default.** Off. Some servers only read the Artist tag.
+
+**Example.** With Primary artist only (the default), the guest stays in the title and there is no list. Choose Include and standardize featured artist to keep The Alders feat. The Feathers in Artist and save both names separately.
+
+**Works with other settings.** Only collaborations get a list. Full Auto adds one when it already has other tags to write. For a finished song, Fill needs the matching IDs in the file and an empty list.
+
+It never changes IDs. With this option on, MP3 and MP2 files with ID3v2.4 keep that version on every edit, even for solo songs.
+
+With ID3v2.3, Apply can remove an outdated list but cannot add a new one. Preview again if you change the option.
+
+**When to change it.** Navidrome, Kodi, Music Assistant and Emby read this list. Jellyfin reads it when its library option Prefer non-standard artists tag is on. Plex ignores it. Emby reads only the first name in M4A files.
+
+**What never changes.** When artists change, Apply and Full Auto can replace or remove a list that exactly matches the names and IDs you applied earlier to that song. BeatNeat keeps the original for Undo even with Database history only. Personal lists stay in place without holding up Full Auto.
+
+A new list follows your backup setting. Choose full backups for Undo.
+
+*Settings → Tags and names → Artist names → Advanced → Save each song artist separately · exported and imported with settings profiles.*
 
 </details>
 

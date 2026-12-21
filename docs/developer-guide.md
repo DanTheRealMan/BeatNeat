@@ -163,7 +163,7 @@ Then:
 | Python | `>=3.12`; CI and releases use 3.12.10 | `pyproject.toml`, `.github/workflows/ci.yml` |
 | Package manager | uv 0.12.1 with the committed `uv.lock` | `.github/workflows/ci.yml` |
 | Schema head | `0192_lyric_exports` (160 Alembic revisions) | `src/beatneat/db/migrations/versions/` |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v111` | `application/settings_profile.PROFILE_SCHEMA` |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v112` | `application/settings_profile.PROFILE_SCHEMA` |
 | Deep Research resolver | `42-identification-fixes` | `application/deep_research_service.DEEP_RESEARCH_RESOLVER_VERSION` |
 | Automation operations | 603 catalog entries | `automation/service._CAPABILITIES` |
 | Minimum SQLite | 3.37.2 | `db/sqlite_library.MINIMUM_SQLITE_VERSION` |
@@ -476,6 +476,14 @@ Both additions and removals keep the existing version. Other writes keep their n
 Vorbis comments and APEv2 use `DISCSUBTITLE`.
 MP4 uses `----:com.apple.iTunes:DISCSUBTITLE`. Other formats and ID3 versions are
 unsupported. Ordinary Apply backup, capacity and Undo rules govern the write.
+
+**Separate song artists.** With `fill_missing_song_artists` on,
+[the artist list planner](developer-reference/the-write-path.md#separate-song-artists)
+compares the complete MusicBrainz recording credit with the final Artist and ordered artist
+IDs. It never splits display text to infer artists. The optional `managed_values.song_artists`
+records the proposed names or the reason for skipping the list. For a replacement or
+removal it also binds the previous names, IDs and approval. Fill needs the matching IDs
+already in the file. Full Auto only acts alongside another tag write.
 
 **Changing credits or discs.** With the corresponding option on, Apply compares each
 artist role with the source tag and its MusicBrainz ID. An unchanged ID needs evidence
@@ -1742,8 +1750,9 @@ of the journals, guards and indexes.
 
 JRiver treats a journal head at an entry backup or an entry outcome as an interrupted send.
 Continue reconciles the saved key, mapped file and values with the original backup and intended
-result. Cancelling the remaining entries preserves Undo for earlier writes. The recovery flow
-uses the shared journal's existing transitions.
+result. Cancelling the remaining entries preserves Undo for earlier writes. For JRiver
+and Kodi, one transaction removes the unsent entries from the waiting list and records
+the receipt. The run manager reports the cancellation only after that transaction commits.
 
 JRiver history-copy checkpoints bind the connection and the ordered file scope. Older
 checkpoints and checkpoints from a different scope require a fresh copy. Only completed or
@@ -1874,6 +1883,7 @@ Versions 52 to 82 can still carry the old worker count. Import keeps this machin
 | v106 | `V0863_PROFILE_FIELDS`, the union of `V0863_MEDIA_SERVERS_PROFILE_FIELDS` (10), `V0863_GENRES_PROFILE_FIELDS` (5) and `V0863_LAYER_II_APPLY_PROFILE_FIELDS` (1); `V0863_MEDIA_SERVER_MACHINE_LOCAL_FIELDS` (3, machine-local) | JRiver Media Center's and Kodi's behaviour choices: `jriver_update_mode`, `jriver_moved_files`, `media_server_history_copy`, `media_server_request_pace`, `kodi_update_mode`, `kodi_scan_old_folders`, `kodi_carry_history`, `kodi_rating_field`, `kodi_clean` and `kodi_refresh_covers`; how the Genre explorer counts: `genres_over_time_year`, `genres_over_time_counting`, `genres_over_time_other`, `genres_over_time_artist_names` and `genres_over_time_plays`; whether Apply converts an approved MPEG Layer II file under .mp3 first: `approved_layer_ii_handling`. The JRiver connection (`media_server_jriver`), the Kodi devices (`media_server_kodi`) and the trusted certificates (`media_server_trusted_certificates`) stay on this computer. A v105 or older profile imports without the 0.8.63 fields and the receiving computer keeps its own values. |
 | v110 | `V0920_PROFILE_FIELDS` (1) | `move_folder_rest`: an album's other files move along. `naming_template` may hold parts that 0.9.1 does not know, such as `{year}`, so 0.9.1 refuses the profile. A v109 profile lacks the setting. |
 | v111 | `V0940_PROFILE_FIELDS` (4) | `fill_missing_disc_titles` and `fill_missing_sort_names` control release fields. `review_garbled_letters` enables letter repairs in Review. `local_lyrics_enabled` allows offline lyric copies. Profiles through v110 preserve all four local choices. |
+| v112 | `V0950_PROFILE_FIELDS` (1) | `fill_missing_song_artists` controls separate song credits. Profiles through v111 preserve the local choice. |
 | v109 | `V0910_PROFILE_FIELDS`, the union of `V0910_AUDIO_TRIM_PROFILE_FIELDS` (3) | What Trim song starts and ends looks for: `audio_trim_silence_seconds`, `audio_trim_keep_seconds` and `audio_trim_silence_level_db`. A v108 or older profile imports without them and the receiving computer keeps its own values. |
 | v108 | `V0865_PLEX_FOLLOWUP_PROFILE_FIELDS` (1) | `plex_nightly_followup` controls the overnight Plex check. A v107 profile preserves the receiving computer's setting. |
 | v107 | `V0864_PROFILE_FIELDS`, the union of `V0864_OVERNIGHT_MEASURE_PROFILE_FIELDS` (5), `V0864_PLAYLIST_CHECK_PROFILE_FIELDS` (1) `V0864_JRIVER_PROFILE_FIELDS` (3) and `V0864_PLEX_PLAYS_PROFILE_FIELDS` (1); `V0864_PLEX_PLAYS_MACHINE_LOCAL_FIELDS` (1, machine-local) | Measuring mood, tempo and key overnight: `overnight_measure`, `overnight_measure_start`, `overnight_measure_end`, `overnight_measure_tempo_key` and `overnight_measure_mood`; when the playlist index checks the whole library: `playlist_index_check_mode`; what JRiver gets when Duplicates removes a copy: `jriver_history_to_carry`, `jriver_own_fields` and `jriver_old_entries`; how often Plex's whole play history is read again on its own: `plex_plays_read_all_again`. Whose Plex plays count (`genres_over_time_plays_account`) stays on this computer. A v106 or older profile imports without the 0.8.64 fields and the receiving computer keeps its own values. |

@@ -2425,11 +2425,11 @@ class DuplicatesController(QObject):
         item = self.item(group)
         if item is None:
             return None
-        unchecked = {path.casefold() for path in self._unchecked.get(group, set())}
+        unchecked = {normalize_path(path) for path in self._unchecked.get(group, set())}
         named = [
             str(member.get("path"))
             for member in _entries(item.get("members"))
-            if str(member.get("path")).casefold() not in unchecked
+            if normalize_path(str(member.get("path"))) not in unchecked
         ]
         if len(named) < 2:
             return None

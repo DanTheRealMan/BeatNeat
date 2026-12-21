@@ -1759,10 +1759,74 @@ peut toujours recevoir sa pochette vérifiée comme indiqué plus haut.
 '''
 
 [sections."review.what-apply-writes"]
-source_sha256 = "6278ebd791e3d6532440e6fa39ceabb1d508fe83247efd4a399c975fa70aaf6c"
+source_sha256 = "4795b63580adf441d59148fdce7f662688b09e038cfced66850c1eaef8bcd0ab"
 approved = false
 parts = 2
 continued_list = false
+
+[sections."review.separate-song-artists"]
+source_sha256 = "c202d83b45f2db6c405d9da031b0eb1a51e3f7621fcef103a81c718f2c0e383f"
+approved = false
+text = '''
+## Enregistrer séparément chaque artiste du morceau
+
+Activez **Paramètres > Balises et noms > Noms des artistes > Avancé > Enregistrer séparément chaque artiste du morceau**.
+L’option est désactivée au départ. La balise Artiste indique toujours « The Alders feat. The Feathers ».
+Un serveur qui lit la liste supplémentaire peut retrouver le morceau aussi bien sous The Alders que sous The Feathers.
+
+Dans la révision, vérifiez **Artistes séparés** avant d’appliquer les modifications à un ou
+plusieurs morceaux. BeatNeat reprend les noms tels qu’ils figurent sur l’enregistrement
+MusicBrainz approuvé, dans l’ordre des crédits. La révision signale les différences avec le
+nom principal de chaque artiste. La balise Artiste et les identifiants doivent reprendre
+tous les artistes de l’enregistrement dans l’ordre. Si vos paramètres excluent un invité
+de la balise Artiste, le morceau ne reçoit aucune liste. Un groupe dont le nom contient « & »
+reste un seul groupe. Un morceau solo ne reçoit aucune liste. L’artiste de l’album reste
+le même.
+
+Si vous conservez l’artiste, la liste reste inchangée. La révision indique aussi
+si une autre balise du fichier contient le nom de l’artiste. Dans ce cas, BeatNeat
+laisse la liste intacte. Un saut de ligne dans un nom empêche la création d’une
+liste.
+
+Si cette option est activée, les fichiers MP3 et MP2 en ID3v2.4 conservent cette
+version à chaque modification. Même un morceau solo sans liste peut alors en
+recevoir une si vous ajoutez un invité plus tard. Si l’option est désactivée, les
+règles habituelles de ces balises s’appliquent. Si vous modifiez l’option après
+un aperçu, affichez de nouveau l’aperçu avant de confirmer.
+
+Si les noms ou leur ordre changent, l’application des modifications et le mode automatique
+peuvent remplacer ou supprimer la liste. Les noms et les identifiants du fichier doivent
+correspondre exactement à un crédit déjà appliqué, même si Picard a créé la liste. Une nouvelle
+orthographe sur l’enregistrement peut la mettre à jour à identifiants identiques. Si vous
+conservez l’album, aucune liste n’est créée. Si les identifiants changent, l’ancienne liste
+correspondante peut être supprimée. BeatNeat garde l’original pour permettre l’annulation, même avec
+**Historique de la base de données uniquement**. Les autres listes restent en place.
+Vérifiez l’aperçu avant d’appliquer les modifications.
+
+Le mode automatique modifie la liste uniquement s’il doit déjà écrire d’autres balises.
+Son aperçu vous prévient des changements possibles. Consultez le résultat et l’activité
+pour voir les anciens et les nouveaux noms ou la liste conservée. Le maintien d’une liste
+ne bloque jamais le mode automatique.
+
+Pour les morceaux déjà traités, la commande [Compléter](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
+nécessite une liste vide et les bons identifiants d’artistes dans le fichier. L’ajout d’une
+liste suit vos paramètres de sauvegarde. Choisissez les sauvegardes complètes pour pouvoir annuler.
+
+Navidrome, Kodi, Music Assistant et Emby lisent cette liste. Jellyfin la lit si vous
+activez l’option *Prefer non-standard artists tag* de la bibliothèque. Plex l’ignore.
+Dans les fichiers M4A, Emby ne lit que le premier nom.
+
+BeatNeat n’ajoute pas de liste aux MP3 dont les balises utilisent l’ancienne
+version 2.3. Il en va de même pour les MP2. Certains serveurs regrouperaient les
+deux noms sous un seul artiste. La commande Compléter donne cette explication
+uniquement pour les collaborations. Un morceau solo n’a pas besoin de liste.
+
+Si un fichier est passé à la version 2.3 après l’enregistrement de la liste,
+vérifiez l’aperçu lorsqu’un invité ou l’orthographe d’un nom change. Lors de
+l’application des modifications, BeatNeat peut supprimer l’ancienne liste si elle
+correspond au crédit que vous aviez appliqué. Il conserve la version 2.3 et
+n’ajoute pas de nouvelle liste. La commande Annuler rétablit l’ancienne liste.
+'''
 
 [sections."review.classical-works-and-movements"]
 source_sha256 = "0e04131b337e5a69e648c039867c76cdf2e7baab3212f825a870fb339f758fa2"
@@ -2442,7 +2506,7 @@ est activé.
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "87b59324c42f9dbc6a7230afb292fceb4f1ec164d56b3fac511d4cd21c509965"
+source_sha256 = "4fd42c349d7f78a3704cef857be094433fe9626e6227be6de001c884716bdd5b"
 approved = false
 text = '''
 ## Conversion de format
@@ -2472,6 +2536,9 @@ Dans Outils, ouvrez **Conversion de format**. Dans la Bibliothèque, la commande
    écartés par la conversion. Convertir une source avec perte en format sans perte conserve le
    même son dans un fichier plus volumineux. Réencoder une source avec perte dans un format
    avec perte dégrade encore la qualité.
+   La conversion copie le crédit de la balise Artiste. L’aperçu vous avertit si le
+   nouveau fichier omettra la liste séparée des artistes (`ARTISTS`), qu’elle ait été
+   enregistrée par BeatNeat ou par un autre éditeur de balises.
 5. Avant de choisir **Convertir les fichiers**, vérifiez dans la fenêtre de confirmation si
    l’original reste en place ou rejoint le dossier de récupération. Avec **Remplacer l’original**,
    la commande **Annuler la conversion sélectionnée…** rétablit l’original.
@@ -4625,7 +4692,7 @@ Les autres fichiers restent alors en place.
 '''
 
 [sections."review.one-album-one-folder"]
-source_sha256 = "7a5133846941eb5e3b5fa884ecaabbe6c86ba8adb040397ee2ee2bf72e55eebb"
+source_sha256 = "261aabaa62d702927e59763e001e3428fc572508c5231c43c5a9df06dc87ad56"
 approved = false
 text = '''
 ### Un album, un dossier
@@ -4693,7 +4760,7 @@ Dans les cas suivants, l’album garde son dossier et l’aperçu en explique la
 - Le dossier contient un fichier qui ne figure pas encore dans la Bibliothèque (analysez-le
   d’abord) ou un morceau non sélectionné d’un autre album.
 - L’album compte plus de 256 morceaux, le maximum pour un seul renommage.
-- Le nouveau dossier contient déjà une pochette du même nom ou deux dossiers de l’album
+- Le nouveau dossier contient une pochette différente du même nom ou deux dossiers de l’album
   contiennent chacun une pochette de ce nom.
 
 Le renommage se fonde sur les tags actuels des morceaux. Si vous avez approuvé une autre
@@ -4711,7 +4778,7 @@ rejoignent le dossier de l’album.
 '''
 
 [sections."review.long-names-and-taken-names"]
-source_sha256 = "b3560a5cf69df4b14504fdb42bc4753240d69f43166ec1ba73a115c6c495ed9a"
+source_sha256 = "a1edbc871c6ed30c3d41a0848633fe100c646757b92048c1a4c20623368913bb"
 approved = false
 parts = 4
 continued_list = false

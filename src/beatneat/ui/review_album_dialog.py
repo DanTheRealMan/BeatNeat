@@ -52,9 +52,11 @@ from beatneat.ui.review_items import (
     other_files_text,
     sort_name_details,
     sort_name_summary,
+    tag_backup_warnings,
     track_label,
 )
 from beatneat.ui.service_task import Progress, TaskRunner
+from beatneat.ui.song_artists import song_artist_details, song_artist_summary
 from beatneat.ui.table_widgets import PersistentTableBehavior, remember_table_layout
 from beatneat.ui.window_text import format_bytes
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
@@ -686,10 +688,16 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
     rows.extend(folder_rest_rows(result.get("moving_along") or ()))
     count = len(result["plan"]["members"])
     capacity = result["recovery_capacity"]
+    retained = result.get("backup_retained") is True
+    warnings = tag_backup_warnings(
+        manifests, retained, show_backup_size=any(m.managed_values.song_artists for m in manifests)
+    )
     problems = (
+        *warnings,
         *(f"{Path(row['path']).name}: {row['reason']}" for row in result["path_change_holds"]),
         *(f"A file already uses {name}." for name in result["skipped_occupied_destinations"]),
         *(folder["message"] for folder in result.get("staying_files") or ()),
+        *(result.get("folder_image_notes") or ()),
         *((capacity["message"],) if capacity["low_disk_warning"] else ()),
         *warning_lines(result),
         *((result["navidrome_note"],) if result.get("navidrome_note") else ()),
@@ -698,7 +706,8 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
         title=f"Apply album changes to {count} tracks",
         summary=f"Verified backups for this album need {format_bytes(capacity['planned_bytes'])}."
         + disc_title_summary(manifests)
-        + sort_name_summary(manifests),
+        + sort_name_summary(manifests)
+        + song_artist_summary(manifests),
         rows=tuple(rows),
         other_files=other_files_text(
             result.get("moving_along") or (), result.get("staying_files") or ()
@@ -709,10 +718,15 @@ def _confirmation(result: _Document) -> WriteConfirmationSpec:
         steps=(
             *disc_title_details(manifests),
             *sort_name_details(manifests),
+            *song_artist_details(manifests),
             "Verify each source and destination.",
             "Back up, stage and verify each write. A failure restores completed tracks "
             "or keeps their recovery evidence.",
         ),
-        reversibility="History has one Undo for the album while its verified backups are kept.",
+        reversibility=(
+            warnings[0]
+            if warnings
+            else "History has one Undo for the album while its verified backups are kept."
+        ),
         confirm_label="Apply album",
     )

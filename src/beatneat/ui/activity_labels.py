@@ -102,6 +102,7 @@ _FIELDS = {
     "genre": msg.FIELD_GENRE,
     "composer": msg.FIELD_COMPOSER,
     "disc_title": msg.FIELD_WRITTEN_DISC_TITLE,
+    "song_artists": msg.FIELD_SONG_ARTISTS,
 }
 
 
@@ -284,13 +285,15 @@ def _workflow(entry: ActivityEntry, workflow: WorkflowDescription) -> tuple[str,
 
 
 def field_words(change: FieldChange) -> str:
-    if not viewing_draft():
+    if not viewing_draft() and change.field != "song_artists":
         return change.text()
 
     def value(text: str | None) -> str:
         if text is None:
             return msg.ACTIVITY_TRACK_NONE()
-        return msg.ACTIVITY_TRACK_VALUE(value=text if len(text) <= 60 else text[:59] + "…")
+        return msg.ACTIVITY_TRACK_VALUE(
+            value=text if change.field == "song_artists" or len(text) <= 60 else text[:59] + "…"
+        )
 
     field = _FIELDS.get(change.field)
     return msg.ACTIVITY_TRACK_CHANGE(

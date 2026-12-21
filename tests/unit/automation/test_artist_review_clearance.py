@@ -8,7 +8,7 @@ import beatneat.automation.service as module
 from beatneat.application.uat_seed import seed_synthetic_uat
 from beatneat.automation.service import AutomationService
 from beatneat.db.models import IdentificationCandidateModel, InventoryRecordModel
-from beatneat.db.repositories import InventoryRepository
+from beatneat.db.repositories import InventoryRepository, normalize_path
 from beatneat.db.review_repository import IdentificationReviewRepository
 
 
@@ -172,5 +172,5 @@ def test_artist_clearance_cannot_broaden_the_plex_write_scope(tmp_path, fields):
     AutomationService._automatic_plex_repair_first(
         service, {"artist_identity": ([source], fields)}, progress=None, is_cancelled=None
     )
-    assert captured["allowed_fields_by_path"] == {str(source).casefold(): {"artist"}}
+    assert captured["allowed_fields_by_path"] == {normalize_path(source): {"artist"}}
     assert captured["scan_required"] is False

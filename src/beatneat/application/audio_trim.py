@@ -88,7 +88,13 @@ def _text(path: Path) -> str:
     return raw.decode("cp1252", "replace")
 
 
-def preview_item(request: TrimRequest, path: Path, folders: FolderNotes) -> dict[str, Any]:
+def preview_item(
+    request: TrimRequest,
+    path: Path,
+    folders: FolderNotes,
+    *,
+    keep_artist_list_version: bool = False,
+) -> dict[str, Any]:
     """One request's answer: ``ready`` with the plan, ``not_needed`` or ``refused``."""
 
     item: dict[str, Any] = {"path": str(path), "kind": KIND}
@@ -120,7 +126,7 @@ def preview_item(request: TrimRequest, path: Path, folders: FolderNotes) -> dict
         )
     seconds = request.kept_samples / request.sample_rate
     try:
-        plan = plan_trim(path, request)
+        plan = plan_trim(path, request, keep_artist_list_version=keep_artist_list_version)
         beside = folders.timed_sidecar(path, cuts_start=request.cuts_start, kept_seconds=seconds)
         free = shutil.disk_usage(path.parent).free
     except AudioTrimError as error:
@@ -236,13 +242,25 @@ def stage_trim(
     *,
     ffmpeg: str,
     compression_level: int,
+    keep_artist_list_version: bool = False,
 ) -> dict[str, Any]:
     """Make and prove the trimmed copy of one previewed item. Raises ``AudioTrimError``."""
 
     request = TrimRequest.from_document(item["plan"]["request"])
     if capture_source_identity(path).sha256_hex != item["sha256"]:
         raise AudioTrimError("The file changed after the preview.", code="source_changed")
-    made = write_trimmed(path, staged, request, ffmpeg=ffmpeg, compression_level=compression_level)
+    if item["plan"].get("keep_artist_list_version", False) is not keep_artist_list_version:
+        raise AudioTrimError(
+            "The separate artist setting changed. Preview again.", code="source_changed"
+        )
+    made = write_trimmed(
+        path,
+        staged,
+        request,
+        ffmpeg=ffmpeg,
+        compression_level=compression_level,
+        keep_artist_list_version=keep_artist_list_version,
+    )
     if made["plan"] != {key: value for key, value in item["plan"].items() if key != "request"}:
         staged.unlink(missing_ok=True)
         raise AudioTrimError("The file's cut differs from the preview.", code="source_changed")

@@ -32,6 +32,7 @@ from beatneat.db.engine import create_database, create_session_factory
 from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.installation_guard import InstallationChangedError
 from beatneat.ui import startup_launch, startup_screen
+from beatneat.ui.fonts import register_bundled_fonts
 from beatneat.ui.startup_launch import load_application_icon, read_startup_view
 from beatneat.ui.startup_screen import (
     StartupDialog,
@@ -478,6 +479,8 @@ def test_a_step_forecast_not_needed_that_runs_after_all_shows_as_running(
 def test_the_window_fits_a_narrow_screen_without_cutting_text(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch, width: int, size: str
 ) -> None:
+    # Match begin_desktop_start even when this is the process's first window.
+    register_bundled_fonts()
     monkeypatch.setattr(StartupDialog, "_available_width", lambda _self: width)
     monkeypatch.setattr(StartupDialog, "_available_height", lambda _self: 1040)
     dialog = StartupDialog(load_application_icon(), StartupView("always", "light", size, None))

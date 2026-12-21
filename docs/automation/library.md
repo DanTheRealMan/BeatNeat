@@ -1824,7 +1824,10 @@ For the general converter, send a `request` with a `scope` object to
 ```
 
 A scope can also name `paths`, one `album` with an optional `album_artist`, or a `folder`.
-For a mirror or an export, supply `output_root`. Send the preview's `confirmation_id` to
+For a mirror or an export, supply `output_root`. Check `unmapped_fields` before confirming.
+The converter leaves out the separate artist list. A row with an unmapped `ARTISTS`
+tag includes `song_artists_note` to flag the omission.
+Send the preview's `confirmation_id` to
 `library.convert_formats.execute` to start a run. `library.convert_formats.runs` lists
 conversion runs. The standard Pause, Continue and Cancel controls apply. Use
 `library.convert_formats.undo` with the receipt's `operation_id` to recover a conversion.

@@ -302,6 +302,14 @@ class TagPatch:
             if not isinstance(values, tuple) or any(not isinstance(value, str) for value in values):
                 raise ValueError("Each tag patch field needs an ordered tuple of text values.")
             if self.release_fill:
+                if name == "song_artists":
+                    from beatneat.domain.song_artists import valid_names
+
+                    if not valid_names(values):
+                        raise ValueError(
+                            "A song artist fill needs a complete ordered collaboration."
+                        )
+                    continue
                 if (
                     name not in {"disc_title", "artist_sort", "album_artist_sort"}
                     or len(values) != 1

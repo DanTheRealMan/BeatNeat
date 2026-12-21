@@ -82,6 +82,7 @@ from sqlalchemy import select
 
 from beatneat.application.batch_planning import plan_digest
 from beatneat.application.library_boundaries import containing_mutation_root
+from beatneat.application.mutation_plan import keep_artist_list_version
 from beatneat.application.over_long_paths import held_path_refusal
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
 from beatneat.application.plex_integration import (
@@ -485,6 +486,7 @@ class DuplicateUserDataOperations:
     @staticmethod
     def settings_document(settings: UserSettings) -> dict[str, Any]:
         return {
+            **({"fill_missing_song_artists": True} if settings.fill_missing_song_artists else {}),
             "duplicate_copies_carry_user_data": settings.duplicate_copies_carry_user_data,
             "duplicate_copies_user_data_target": settings.duplicate_copies_user_data_target,
             "duplicate_copies_user_data_rating": settings.duplicate_copies_user_data_rating,
@@ -2162,6 +2164,7 @@ def own_values_plan(
     try:
         values = ManagedID3Values(
             title=metadata.title,
+            keep_artist_list_version=keep_artist_list_version(path, settings),
             artist=artist,
             album_artist=metadata.album_artist,
             album=metadata.album,

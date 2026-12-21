@@ -71,7 +71,7 @@ Full Auto needs four settings. The Auto Processing Studio names whichever is mis
 **Settings > Automation > Full Auto > Full Auto confirmation** (`confirm_full_auto_processing`, on by default) asks
 before each desktop batch. CLI, API and MCP calls always need the preview's confirmation ID.
 
-When Full Auto can determine companion paths from current or already approved tags, the desktop
+When Full Auto can determine companion paths from current tags, approvals or saved research, the desktop
 shows the exact lyrics and image paths for confirmation. Their verified backups stay available
 for Undo.
 
@@ -80,14 +80,78 @@ Full Auto leaves that song for you and continues with the others. The results sh
 paths. Select the song again, run Full Auto and confirm the paths in the new preview. If Navidrome
 already read new tags before the move was held, those tags keep their own Undo.
 
+When one album takes another's place, Full Auto moves the departing songs and
+their cover first. If a different cover occupies the destination, or the source
+has both `cover.jpg` and `cover.png`, the departing album waits. Songs that
+would move in beside the stranded cover wait too. The preview tells you which
+picture is in the way. A picture
+beside songs of another album can also prompt a warning without stopping a move.
+Check the preview even when adding just one song. If it brings its own
+`cover.jpg` and the album already has a different one, Full Auto can update the song’s tags
+where it is. The song and both covers stay in place. The plan explains why.
+
+If the last songs follow a cover copied earlier, Full Auto checks that the two
+pictures match byte for byte. The songs can move and both pictures stay where
+they are. The preview names the picture that stays behind.
+
 A cue sheet (`.cue`) tells a player which files to play. By default, Full Auto keeps the name
 and folder of a song listed in a nearby cue sheet, also when the sheet lists it in another audio
 format (`Song.wav` for `Song.mp3`). It also keeps the path if it cannot check the sheet. A sheet that names only a single long album file leaves the separate songs free to
 move. Tags can still change in place. Full Auto never edits the sheet.
 
+With [Save each song artist separately](review-and-apply.md#save-each-song-artist-separately)
+on, Full Auto can update a collaboration’s artist list when it writes other tags. Check
+Activity for the names. A personal list stays in place and the song can still go ahead.
+
+### How Full Auto chooses an album folder
+
+If your folder pattern includes a year, edition or release type, Full Auto checks
+the selected songs with the same album title and album artist together. It compares
+only the release details your folders use. Without any of these parts, each song
+follows the ordinary naming pattern. An unresolved song can stay behind.
+Saved research and approved choices count, including songs whose tags already
+match. Songs Full Auto finished earlier still count with the details it wrote.
+Missing details do not count. Changing the selection order makes no
+difference.
+
+For example, two songs on *Coastlines* point to 1969 and one to 1987. The two
+that agree can go ahead. Check the other song in Review. If the evidence is
+tied or no choice has more than half the votes, check the disputed songs in Review.
+A song that still needs identification keeps its own result.
+The plan can also warn when two versions would share a folder. Planning saves
+no approvals.
+
+| What you see | What Full Auto does |
+|---|---|
+| One song is unresolved in the album’s own folder | Keeps the folder and cover in place. Other songs can still get new tags. |
+| One song is unresolved in an intake folder, Downloads or another unrelated folder | Files the songs it identified and leaves the unresolved song there with its own result. |
+| The album already has several folders | Can bring songs together in the folder holding most of them or at one shared destination. It avoids splitting the album further. |
+| The album has its own folder outside your [Intake folders](scanning-and-the-library.md#intake-inbox) | Leaves it there when only the year, edition or release type would change the folder name, even when it updates tags. Check the suggested name and use **Rename** on the whole album to make that change. |
+
+An incoming song can still move when its tags already match. Without research
+of its own, a song keeps its path if its tags cannot confirm the year, edition
+or release type in another song’s proposed folder. For example, after **Undo**
+restores a song’s 1999 date, Full Auto explains why it stays out of *Coastlines
+(1987)*. A change of album title or album artist can move an album together.
+If you change your naming pattern, check the next plan for the new names.
+
+If research first finds a year, edition or release type during a move, Full Auto
+can use it right away when there are no companions. With a cover or lyrics to take
+along, the whole album goes to the folder you confirmed. Songs get the new tags
+and the result shows where **Rename** can move the album. If the album title or
+album artist changes and a companion needs a different destination, run Full Auto
+again to confirm the new paths.
+
+### Moving other files with an album
+
 When every track in an album folder is confirmed to go to one directory, the last track to leave
 carries the shared folder images. Activity identifies that track. Undo the other tracks first,
 then Undo the track with the shared images to put them back.
+
+If you enable Full Auto for intake files, a cover can follow a complete album out
+of an intake folder. Check the cover’s destination in the confirmation. If songs
+from different albums share that folder, the cover stays there. When all the songs
+would otherwise leave, the plan shows which song stays with the cover.
 
 **Scans, logs and playlists** in an album's own folder follow its last track, and the empty folder
 goes. In a folder that isn't clearly the album's own they stay. The confirmation lists the files first,

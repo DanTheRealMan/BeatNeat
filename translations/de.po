@@ -8446,6 +8446,12 @@ msgctxt "apply.field_genre"
 msgid "Genre"
 msgstr "Genre"
 
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:FIELD_SONG_ARTISTS
+msgctxt "apply.field_song_artists"
+msgid "Separate artists"
+msgstr "Einzelne Interpreten"
+
 #. Tag label for the song title.
 #: src/beatneat/ui/review_messages.py:FIELD_TITLE
 msgctxt "apply.field_title"
@@ -8457,6 +8463,12 @@ msgstr "Titel"
 msgctxt "apply.full_auto_disc_titles"
 msgid "Full Auto can fill missing disc titles from approved MusicBrainz releases only when writing other tag changes. When the album or disc changes, the old disc title is cleared even if no new title is known."
 msgstr "Full Auto kann fehlende CD-Titel aus bestätigten MusicBrainz-Ausgaben ergänzen, wenn es auch andere Tags ändert. Bei einem Wechsel des Albums oder der CD entfällt der alte CD-Titel, auch wenn kein neuer bekannt ist."
+
+#. Full Auto confirmation. Only a kept original allows file Undo.
+#: src/beatneat/ui/review_messages.py:FULL_AUTO_SONG_ARTISTS
+msgctxt "apply.full_auto_song_artists"
+msgid "When writing other tags, Full Auto can add the separate artists of an approved song credit. If the credit changes, a list matching the previous names and IDs can be replaced or removed. The original file is kept in either case. Other existing artist lists stay as they are."
+msgstr "Wenn Full Auto andere Tags schreibt, kann es die Interpreten einer bestätigten Angabe einzeln speichern. Ändert sich die Angabe, kann Full Auto eine Liste ersetzen oder entfernen, die den bisherigen Namen und IDs entspricht. In beiden Fällen bleibt die Originaldatei erhalten. Andere Listen bleiben unverändert."
 
 #. Full Auto is the name of the command. Sort names are used in alphabetical lists.
 #: src/beatneat/ui/review_messages.py:FULL_AUTO_SORT_NAMES
@@ -8553,6 +8565,144 @@ msgstr "Änderungen in {elapsed} s angewendet · Sicherung geprüft: {path} · R
 msgctxt "apply.reversible"
 msgid "Undo restores the exact backup and the original path."
 msgstr "„Rückgängig“ stellt die Datei aus der Sicherung exakt am ursprünglichen Pfad wieder her."
+
+#. MusicBrainz gives a different printed name for this credit. Preserve both names.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_ALIAS
+msgctxt "apply.song_artists_alias"
+msgid "{main} is credited as {name}."
+msgstr "{main} wird als {name} genannt."
+
+#. Full Auto confirmation. Only a kept original allows file Undo.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_BACKUP
+msgctxt "apply.song_artists_backup"
+msgid "With database history only, additions cannot be undone unless the original is kept for another change."
+msgstr "Bei reinem Datenbankverlauf lassen sich Ergänzungen nur rückgängig machen, wenn das Original wegen einer anderen Änderung aufbewahrt wird."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_CHANGED
+msgctxt "apply.song_artists_changed"
+msgid "The credit changed since your approval."
+msgstr "Die Interpretenangabe hat sich seit Ihrer Freigabe geändert."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_CLEARED
+msgctxt "apply.song_artists_cleared"
+msgid "The separate artists belong to the previous credit."
+msgstr "Die einzelnen Interpreten gehören zur bisherigen Interpretenangabe."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_COUNTS
+msgctxt "apply.song_artists_counts"
+msgid "Separate artists · Lists changed {changed} · Left as they are {kept}"
+msgstr "Einzelne Interpreten · Geänderte Listen {changed} · Unverändert {kept}"
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_GUEST_TITLE
+msgctxt "apply.song_artists_guest_title"
+msgid "The guest is in the title, by your setting."
+msgstr "Gemäß Ihrer Einstellung steht der Gast im Titel."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_ID3V23
+msgctxt "apply.song_artists_id3v23"
+msgid "This file's tag version can't hold a list that servers read. Nothing was added."
+msgstr "Die Tag-Version dieser Datei kann keine Liste speichern, die Server lesen können. Es wurde nichts hinzugefügt."
+
+#. Apply removed the previous recording credit's separate artists from an older tag.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_ID3V23_CLEARED
+msgctxt "apply.song_artists_id3v23_cleared"
+msgid "The old list was removed. This file's tag version can't hold a new one."
+msgstr "Die alte Liste wurde entfernt. Die Tag-Version dieser Datei kann keine neue Liste speichern."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_IDS
+msgctxt "apply.song_artists_ids"
+msgid "MusicBrainz artist IDs"
+msgstr "MusicBrainz-Interpreten-IDs"
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_INVALID
+msgctxt "apply.song_artists_invalid"
+msgid "The artist credit cannot be stored as a separate list."
+msgstr "Die Interpretenangabe lässt sich nicht als eigene Liste speichern."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_KEPT_ARTIST
+msgctxt "apply.song_artists_kept_artist"
+msgid "You kept the artist, so the list stays as it is."
+msgstr "Sie haben den Interpreten beibehalten. Die Liste bleibt unverändert."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_MISMATCH
+msgctxt "apply.song_artists_mismatch"
+msgid "The artist credit or IDs do not match the approved recording."
+msgstr "Die Interpretenangabe oder die IDs stimmen nicht mit der bestätigten Aufnahme überein."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_MISSING_ID
+msgctxt "apply.song_artists_missing_id"
+msgid "MusicBrainz has no ID for one of the artists."
+msgstr "Für einen der Interpreten fehlt die MusicBrainz-ID."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_NEEDS_RESEARCH
+msgctxt "apply.song_artists_needs_research"
+msgid "Needs research first. The complete recording credit is missing."
+msgstr "Zuerst recherchieren. Für die Aufnahme fehlt die vollständige Interpretenangabe."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_PRESENT
+msgctxt "apply.song_artists_present"
+msgid "Already filled."
+msgstr "Bereits ausgefüllt."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_PROTECTED
+msgctxt "apply.song_artists_protected"
+msgid "The existing list of artists is kept."
+msgstr "Die vorhandene Interpretenliste bleibt erhalten."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_READY
+msgctxt "apply.song_artists_ready"
+msgid "From the approved MusicBrainz recording."
+msgstr "Aus der bestätigten MusicBrainz-Aufnahme."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_REPLACE
+msgctxt "apply.song_artists_replace"
+msgid "Replace the previous credit's separate artists."
+msgstr "Die einzelnen Interpreten der bisherigen Angabe werden ersetzt."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_SECONDARY
+msgctxt "apply.song_artists_secondary"
+msgid "Another tag in the file also holds the artist."
+msgstr "Ein weiterer Tag in der Datei enthält ebenfalls den Interpreten."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_SINGLE
+msgctxt "apply.song_artists_single"
+msgid "Only collaborations need a separate list."
+msgstr "Nur bei mehreren Interpreten ist eine eigene Liste nötig."
+
+#. A personal or uncertain list is left untouched. Preserve the complete list.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_STAY
+msgctxt "apply.song_artists_stay"
+msgid "Separate artists stay as they are: {names}"
+msgstr "Die einzelnen Interpreten bleiben unverändert: {names}"
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_UNSAFE
+msgctxt "apply.song_artists_unsafe"
+msgid "An older tag or several possible credits are kept."
+msgstr "Ein älterer Tag oder mehrere mögliche Interpretenangaben bleiben erhalten."
+
+#. Review and Fill. Separate names in the order credited on the recording.
+#: src/beatneat/ui/review_messages.py:SONG_ARTISTS_UNSUPPORTED
+msgctxt "apply.song_artists_unsupported"
+msgid "Separate artists are not supported for this file."
+msgstr "Für diese Datei lassen sich die Interpreten nicht einzeln speichern."
 
 #. The saved artist information cannot be trusted for this file.
 #: src/beatneat/ui/review_messages.py:SORT_NAMES_MISMATCH
@@ -25703,20 +25853,20 @@ msgstr "Zahlen als Tabelle anzeigen. Erneut wählen, um die Diagramme zu sehen."
 #. Home, Running and next. Action name, finished title or song count.
 #: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_CHECK_FILL
 msgctxt "home.tag_run_check_fill"
-msgid "Checking disc titles and sort names"
-msgstr "CD-Titel und Sortiernamen werden geprüft"
+msgid "Checking disc titles, sort names and artist lists"
+msgstr "CD-Titel, Sortiernamen und Interpretenlisten werden geprüft"
 
 #. Home, Running and next. Action name, finished title or song count.
 #: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_FILL_PREVIEW
 msgctxt "home.tag_run_fill_preview"
-msgid "Disc titles and sort names preview"
-msgstr "Vorschau der CD-Titel und Sortiernamen"
+msgid "Disc titles, sort names and artist lists preview"
+msgstr "Vorschau für CD-Titel, Sortiernamen und Interpretenlisten"
 
 #. Home, Running and next. Action name, finished title or song count.
 #: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_FILL_TAGS
 msgctxt "home.tag_run_fill_tags"
-msgid "Filling disc titles and sort names"
-msgstr "CD-Titel und Sortiernamen werden ergänzt"
+msgid "Filling disc titles, sort names and artist lists"
+msgstr "CD-Titel, Sortiernamen und Interpretenlisten werden ergänzt"
 
 #. Home, Running and next. Action name, finished title or song count.
 #: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_LETTERS_REPAIRED
@@ -25739,8 +25889,8 @@ msgstr "Titel"
 #. Home, Running and next. Action name, finished title or song count.
 #: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_TAGS_FILLED
 msgctxt "home.tag_run_tags_filled"
-msgid "Disc titles and sort names filled"
-msgstr "CD-Titel und Sortiernamen ergänzt"
+msgid "Disc titles, sort names and artist lists filled"
+msgstr "CD-Titel, Sortiernamen und Interpretenlisten ergänzt"
 
 #. Home, Running and next. Action name, finished title or song count.
 #: src/beatneat/ui/review_messages.py:HOME_TAG_RUN_TAGS_UNDONE
@@ -38410,241 +38560,241 @@ msgid_plural "Undone: research uses {model} again. Working out the stored confid
 msgstr[0] "Rückgängig gemacht. Die Recherche verwendet wieder {model}. Die gespeicherte Bewertungssicherheit wird für {n} Kandidaten neu berechnet."
 msgstr[1] "Rückgängig gemacht. Die Recherche verwendet wieder {model}. Die gespeicherte Bewertungssicherheit wird für {n} Kandidaten neu berechnet."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_ALBUM_CHANGED
 msgctxt "release_fill.album_changed"
 msgid "The album has changed since approval."
 msgstr "Das Album wurde seit der Freigabe geändert."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_CHANGES
 msgctxt "release_fill.changes"
 msgid "Changes ({n})"
 msgstr "Änderungen ({n})"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_CHECKING
 msgctxt "release_fill.checking"
 msgid "Checking saved research…"
 msgstr "Gespeicherte Recherche wird geprüft…"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_DISC_CHANGED
 msgctxt "release_fill.disc_changed"
 msgid "The disc number has changed since approval."
 msgstr "Die CD-Nummer wurde seit der Freigabe geändert."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_ELAPSED
 msgctxt "release_fill.elapsed"
 msgid "Elapsed {time}"
 msgstr "Verstrichen {time}"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_FINISHED
 msgctxt "release_fill.finished"
 msgid "Songs changed {changes} · Left out while writing {skipped}"
 msgstr "Geänderte Titel {changes} · Beim Schreiben ausgelassen {skipped}"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_HISTORY
 msgctxt "release_fill.history"
 msgid "Filled missing release fields ({n})"
 msgstr "Fehlende Veröffentlichungsfelder ergänzt ({n})"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_INCOMPLETE
 msgctxt "release_fill.incomplete"
 msgid "Fill did not finish. Choose Preview to see which fields are still empty."
 msgstr "Das Ergänzen ist nicht abgeschlossen. Wählen Sie Vorschau, um die noch leeren Felder zu sehen."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_INTRO
 msgctxt "release_fill.intro"
 msgid "Use saved research to fill empty fields. Existing values stay as they are."
 msgstr "Leere Felder anhand der gespeicherten Recherche ergänzen. Vorhandene Werte bleiben erhalten."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_LATER
 msgctxt "release_fill.later"
 msgid "{n} songs of your selection are left for later."
 msgstr "{n} ausgewählte Titel bleiben für später."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_LATER_ONE
 msgctxt "release_fill.later_one"
 msgid "One song of your selection is left for later."
 msgstr "Ein ausgewählter Titel bleibt für später."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_LEFT_OUT
 msgctxt "release_fill.left_out"
 msgid "Left out ({n})"
 msgstr "Ausgelassen ({n})"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_LIMITS
 msgctxt "release_fill.limits"
 msgid "Recovery limits"
 msgstr "Sicherungsgrenzen"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_NOTES
 msgctxt "release_fill.notes"
 msgid "Notes"
 msgstr "Hinweise"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_OFF
 msgctxt "release_fill.off"
-msgid "In Settings, turn on Fill missing disc titles or Fill missing sort names first."
-msgstr "Aktivieren Sie in den Einstellungen zuerst das Ergänzen fehlender CD-Titel oder Sortiernamen."
+msgid "In Settings, turn on Fill missing disc titles, Fill missing sort names or Save each song artist separately first."
+msgstr "Aktivieren Sie in den Einstellungen zuerst „CD-Titel“, „Fehlende Sortiernamen ergänzen“ oder „Jeden Interpreten eines Titels einzeln speichern“."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_PAUSED
 msgctxt "release_fill.paused"
 msgid "Stopped. Choose Continue to pick up where you left off."
 msgstr "Angehalten. Mit „Fortsetzen“ geht es an dieser Stelle weiter."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_REASON
 msgctxt "release_fill.reason"
 msgid "Reason"
 msgstr "Grund"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_RESEARCH
 msgctxt "release_fill.research"
 msgid "Needs research first."
 msgstr "Zuerst ist eine Recherche nötig."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_REST
 msgctxt "release_fill.rest"
 msgid "New preview for the rest"
 msgstr "Neue Vorschau für den Rest"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_RESULTS
 msgctxt "release_fill.results"
 msgid "Results"
 msgstr "Ergebnisse"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_RESUME_PREVIEW
 msgctxt "release_fill.resume_preview"
 msgid "Continue checking the original selection of {n} songs."
 msgstr "Die Prüfung der ursprünglichen Auswahl von {n} Titeln fortsetzen."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_RESUME_WRITE
 msgctxt "release_fill.resume_write"
 msgid "Continue filling the songs you already confirmed."
 msgstr "Die bereits bestätigten Titel weiter ergänzen."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_RETRY
 msgctxt "release_fill.retry"
 msgid "New preview for these songs"
 msgstr "Neue Vorschau für diese Titel"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_ROOM
 msgctxt "release_fill.room"
 msgid "The recovery folder has room for {n} more originals. These songs can be filled now."
 msgstr "Im Sicherungsordner ist Platz für {n} weitere Originale. Diese Titel können jetzt ergänzt werden."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_ROOM_ONE
 msgctxt "release_fill.room_one"
 msgid "The recovery folder has room for one more original. This song can be filled now."
 msgstr "Im Sicherungsordner ist Platz für ein weiteres Original. Dieser Titel kann jetzt ergänzt werden."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_SAMPLE
 msgctxt "release_fill.sample"
 msgid "The table shows the first {n} songs in the preview."
 msgstr "Die Tabelle zeigt die ersten {n} Titel der Vorschau."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_SCOPE
 msgctxt "release_fill.scope"
 msgid "Songs to check"
 msgstr "Zu prüfende Titel"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_SELECTION
 msgctxt "release_fill.selection"
 msgid "Selected songs ({n})"
 msgstr "Ausgewählte Titel ({n})"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_STEPS
 msgctxt "release_fill.steps"
 msgid "Check each song again and leave out any that have changed since the preview."
 msgstr "Jeden Titel erneut prüfen und seit der Vorschau geänderte Titel auslassen."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_STOPPING
 msgctxt "release_fill.stopping"
 msgid "Stopping after this portion…"
 msgstr "Wird nach diesem Abschnitt angehalten…"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_SUMMARY
 msgctxt "release_fill.summary"
 msgid "Songs checked {checked} · To fill {changes} · Need research first {research}"
 msgstr "Geprüfte Titel {checked} · Zu ergänzen {changes} · Recherche nötig {research}"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_TITLE
 msgctxt "release_fill.title"
-msgid "Fill missing disc titles and sort names"
-msgstr "Fehlende CD-Titel und Sortiernamen ergänzen"
+msgid "Fill missing disc titles, sort names and artist lists"
+msgstr "Fehlende CD-Titel, Sortiernamen und Interpretenlisten ergänzen"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_TRACK_CHANGED
 msgctxt "release_fill.track_changed"
 msgid "The track number has changed since approval."
 msgstr "Die Titelnummer wurde seit der Freigabe geändert."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_UNCHANGED
 msgctxt "release_fill.unchanged"
 msgid "Unchanged ({n})"
 msgstr "Unverändert ({n})"
 
-#. History, confirmation before undoing Fill missing disc titles and sort names.
+#. History, confirmation before undoing Fill missing fields.
 #: src/beatneat/ui/review_messages.py:FILL_UNDO_APPROVALS
 msgctxt "release_fill.undo_approvals"
 msgid "For each song it restores, Undo also clears any Review approvals you gave after Fill."
 msgstr "Für jeden wiederhergestellten Titel entfernt das Rückgängigmachen auch die Freigaben, die Sie nach dem Ergänzen in der Prüfung erteilt haben."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_UNDO_SKIPPED
 msgctxt "release_fill.undo_skipped"
 msgid "These songs changed after the fill. Undo left them as they are."
 msgstr "Diese Titel wurden nach dem Ergänzen geändert. Sie bleiben beim Rückgängigmachen unverändert."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_UNSUPPORTED
 msgctxt "release_fill.unsupported"
 msgid "Not supported for this file format."
 msgstr "Für dieses Dateiformat nicht unterstützt."
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_WHOLE
 msgctxt "release_fill.whole"
 msgid "Whole library"
 msgstr "Gesamte Mediathek"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_WRITE
 msgctxt "release_fill.write"
 msgid "Fill empty fields"
 msgstr "Leere Felder ergänzen"
 
-#. Library, Fill missing disc titles and sort names. Each count refers to songs.
+#. Library, Fill missing fields. Each count refers to songs.
 #: src/beatneat/ui/review_messages.py:FILL_WRITING
 msgctxt "release_fill.writing"
 msgid "Filling empty fields…"
@@ -40586,6 +40736,12 @@ msgctxt "settings.field.fill_missing_disc_titles"
 msgid "Disc titles"
 msgstr "CD-Titel"
 
+#. Settings switch for storing the individual artists on a collaboration.
+#: src/beatneat/ui/review_messages.py:FILL_SONG_ARTISTS_FIELD
+msgctxt "settings.field.fill_missing_song_artists"
+msgid "Save each song artist separately"
+msgstr "Jeden Interpreten eines Titels einzeln speichern"
+
 #. Settings field label for names a music player uses for alphabetizing.
 #: src/beatneat/ui/review_messages.py:FILL_SORT_NAMES_FIELD
 msgctxt "settings.field.fill_missing_sort_names"
@@ -40723,6 +40879,12 @@ msgstr "Veröffentlichungsbelege von Wikidata"
 msgctxt "settings.field.write_display_only_spelling"
 msgid "Display-only spellings"
 msgstr "Reine Änderungen der Schreibweise"
+
+#. Separate artists switch. Prefer non-standard artists tag is a Jellyfin option.
+#: src/beatneat/ui/review_messages.py:FILL_SONG_ARTISTS_SWITCH
+msgctxt "settings.fill_song_artists_switch"
+msgid "Navidrome, Kodi, Music Assistant and Emby read this list. Jellyfin reads it when its library option Prefer non-standard artists tag is on."
+msgstr "Navidrome, Kodi, Music Assistant und Emby lesen diese Liste. Jellyfin liest sie, wenn in der Bibliothek die Option „Prefer non-standard artists tag“ aktiviert ist."
 
 #. The Alders is a fictional band. The switch uses its sort name from the approved release.
 #: src/beatneat/ui/review_messages.py:FILL_SORT_NAMES_EXAMPLE
@@ -44911,6 +45073,12 @@ msgid "{n} track in this scope."
 msgid_plural "{n} tracks in this scope."
 msgstr[0] "{n} Titel in dieser Auswahl."
 msgstr[1] "{n} Titel in dieser Auswahl."
+
+#. Format conversion preview. Keep ARTISTS as the literal name of the omitted tag.
+#: src/beatneat/ui/review_messages.py:AUDIO_CONVERT_SEPARATE_ARTISTS
+msgctxt "tools.audio.convert.separate_artists"
+msgid "The converted file will leave out the separate artist list (ARTISTS)."
+msgstr "Die neue Datei enthält die separate Liste der Interpreten (ARTISTS) nicht."
 
 #. Tools. Format conversion, its preview and exact file placement.
 #: src/beatneat/ui/review_messages.py:AUDIO_CONVERT_SEPARATELY

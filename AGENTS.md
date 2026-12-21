@@ -27,7 +27,7 @@ without finding it in this tree.
 
 | Item | Value | Check it in |
 |---|---|---|
-| Version | `0.9.4` | `pyproject.toml` |
+| Version | `0.9.5` | `pyproject.toml` |
 | Platform | Windows desktop; Python 3.12 or newer (CI uses 3.12.10) | `pyproject.toml`, `ci.yml` |
 | Tooling | `uv` 0.12.1 with the committed `uv.lock` | `ci.yml` |
 | Schema head | `0192_lyric_exports` (160 revisions) | `src/beatneat/db/migrations/versions/` |

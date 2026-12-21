@@ -5,6 +5,7 @@
 | Capability | Current behavior |
 |---|---|
 | Full Auto | Opt-in and off by default: `library.full_auto.preview` / `.execute` process an exact 1-256 selection, approve the best proven proposal and apply it per file with backup, History and Undo (`library.full_auto.item_undo.preview` / `.execute`). Companion moves require an exact destination in the confirmed preview. |
+| [Album folder choices](../user-guide/full-auto.md#how-full-auto-chooses-an-album-folder) | Completed writes count toward the next folder choice. An unresolved song holds its neighbors only in the album’s own folder. A complete album can take its cover out of intake with Full Auto enabled and the exact move confirmed. |
 | Partial album move images | On by default through `copy_shared_album_images`. Rename, Apply, Bulk Apply and Full Auto can preview and copy shared images into one folder for the same album. Undo sends the copies to recovery. |
 | Other files of an album | On by default through `move_folder_rest`. Scans, logs and playlists in an album's own folder follow its last track, and the empty folder goes. Undo of that track brings them back. |
 | Full Auto album move Undo | Opt-in through `full_auto_album_move_undo`. A completed group matches every track of one album folder and one destination in its Full Auto preview. `library.full_auto.album_undo.preview` / `.execute` verify and restore its track and companion moves in reverse order. |

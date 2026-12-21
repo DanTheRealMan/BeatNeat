@@ -24,6 +24,7 @@ from beatneat.application.reviewed_cover_store import larger_rendition_pin
 from beatneat.automation.plex_batch_memory import DeferredBatch, DeferredRechecks
 from beatneat.automation.service import AutomationService
 from beatneat.automation.tranche_operations import TrancheOperations, _Context, _write_choice
+from beatneat.db.repositories import normalize_path
 from beatneat.providers.artwork import validate_artwork_bytes
 
 
@@ -166,7 +167,12 @@ def test_a_run_re_checks_every_batch_once_from_the_latest_verdict(
     )
     collector.add(
         DeferredBatch(
-            [], ["C:/b/2.mp3"], [], {"c:/b/2.mp3": ["artist", "title"]}, "2026-11-01", 160.0
+            [],
+            ["C:/b/2.mp3"],
+            [],
+            {normalize_path("C:/b/2.mp3"): ["artist", "title"]},
+            "2026-11-01",
+            160.0,
         )
     )
 
@@ -177,8 +183,8 @@ def test_a_run_re_checks_every_batch_once_from_the_latest_verdict(
     assert [str(path) for path in call["artwork_paths"]] == [str(Path("C:/a/1.mp3"))]
     assert len(call["metadata_paths"]) == 2 and len(call["renamed_paths"]) == 1
     assert call["verdict_at"] == 160.0
-    assert call["metadata_fields_by_path"]["c:/b/2.mp3"] == {"artist", "title"}
-    assert "artwork" in call["metadata_fields_by_path"]["c:/a/1.mp3"]
+    assert call["metadata_fields_by_path"][normalize_path("C:/b/2.mp3")] == {"artist", "title"}
+    assert "artwork" in call["metadata_fields_by_path"][normalize_path("C:/a/1.mp3")]
     assert call["scan_watch"].kept_differences is collector.kept
     assert service._planned_run_delayed_rechecks(collector, [], is_cancelled=None) is None
 

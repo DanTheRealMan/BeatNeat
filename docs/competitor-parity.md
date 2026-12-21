@@ -665,14 +665,21 @@ From the earlier refreshes, still valid:
 ## On the roadmap
 
 This section follows the [roadmap in project status](project-status.md#the-roadmap-at-a-glance)
-as of 20 December 2026. The comparison above keeps its dates and scores. What shipped from 0.8.65 to
+as of 21 December 2026. The comparison above keeps its dates and scores. What shipped from 0.8.65 to
 0.9.0 is under [What changed since 6 December](#what-changed-since-6-december).
+
+**Changes in 0.9.5**
+
+[Save each song artist separately](user-guide/review-and-apply.md#save-each-song-artist-separately)
+adds an ordered list for players that read it. The setting starts off.
+[Full Auto](user-guide/full-auto.md#how-full-auto-chooses-an-album-folder) shows
+which songs agree on a folder name and when a cover needs attention.
 
 **Changes in 0.9.4**
 
 These changes complete [step one](project-status.md#step-one-file-check-and-tags).
 
-- [Fill missing disc titles and artist sort names](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+- [Fill missing disc titles and artist sort names](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
   from saved research and [repair garbled letters](user-guide/review-and-apply.md#fix-garbled-letters) in Review.
 - [Copy local lyrics](user-guide/review-and-apply.md#copy-local-lyrics) to a UTF-8
   `.lrc` or `.txt` file and fill an empty lyrics tag from a matching file.
@@ -700,8 +707,7 @@ These changes complete [step one](project-status.md#step-one-file-check-and-tags
 Project status has the [whole list in five steps](project-status.md#what-comes-next). These items
 touch features compared on this page:
 
-1. **Artists and classical music:** every artist of a song stored separately, and the conductor, the
-   orchestra and the soloists.
+1. **Classical music** includes credits for the conductor, orchestra and soloists.
 2. **Jellyfin, then Emby:** playlists and plays that follow moves. Today a preview warns before such a
    loss, and Full Auto leaves those songs for Review (0.8.69).
 3. **Albums in one file:** split them into songs by their cue sheet.
@@ -761,7 +767,7 @@ Read from each tool's own site or release notes. **Checked** gives the date of t
 
 | Tool | Version (date) | Checked | Note |
 |---|---|---|---|
-| BeatNeat | 0.9.4 (2026-12-20) | – | Windows desktop tested by hand; automated checks only on Linux and macOS |
+| BeatNeat | 0.9.5 (2026-12-21) | – | Windows desktop tested by hand; automated checks only on Linux and macOS |
 | MusicBrainz Picard | 3.0.6 (2026-12-01) | 16 December | A maintenance release; 31 plugins in the registry; no 3.1 pre-release |
 | beets | 2.15.0 (2026-12-06) | 16 December | A custom LRCLIB address and a `subsonicupdate` command; no new media-server plugin |
 | Mp3tag | Windows 3.37.1 (2026-12-14); Mac 1.15.2 (2026-12-06) | 16 December | The 3.37.1 beta became the release: fixes only |

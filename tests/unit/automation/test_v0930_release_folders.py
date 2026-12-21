@@ -334,7 +334,7 @@ def test_one_note_per_affected_album_in_each_preview(library, part):
     assert len(library.folders()) == 1
 
 
-def test_full_auto_shows_the_shared_folder_once(library, monkeypatch):
+def test_full_auto_shows_the_minority_notice_once_and_moves_only_the_majority(library, monkeypatch):
     from tests.unit.automation.test_v0920_album_folders_everywhere import _full_auto
 
     songs = library.album("Incoming", 4, year="1999")
@@ -353,14 +353,22 @@ def test_full_auto_shows_the_shared_folder_once(library, monkeypatch):
         return value
 
     monkeypatch.setattr(library.service, "preview_full_auto", record)
+    before = songs[0].read_bytes()
     plan, result = _full_auto(library, approved, monkeypatch)
-    assert {item["filename"]["target_path"] for item in plan["items"]} == {
-        item["target_path"] for item in result["items"]
-    }
+    planned = {Path(item["path"]): item for item in plan["items"]}
+    written = {Path(item["path"]): item for item in result["items"]}
+    for song in songs:
+        assert planned[song]["expected_outcome"] == written[song]["outcome"]
+        if song == songs[0]:
+            assert written[song]["outcome"] == "manual_release_review"
+            assert song.read_bytes() == before
+        else:
+            assert planned[song]["filename"]["target_path"] == written[song]["target_path"]
     for document in (plan, previews[0]["preview"], result):
         (note,) = document["album_years"]
-        assert "Two versions" in note["message"]
-    assert len(library.folders()) == 1
+        assert note["folder_notice"] == "minority"
+        assert "another release" in note["message"]
+    assert library.folders() == {"Incoming": 1, "The Alders/Coastlines (Deluxe) [Live]": 3}
 
 
 def test_short_path_budget_explains_why_the_edition_was_omitted(library: NamedLibrary):

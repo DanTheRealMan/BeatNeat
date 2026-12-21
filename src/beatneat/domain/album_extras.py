@@ -203,6 +203,19 @@ def _leads_outside(line: str, depth: int, folder: str) -> bool:
     return False
 
 
+def excludes_album_title(folder: str, title: str) -> bool:
+    """Only rule out a plain name that has no alternative reading in _has_the_title."""
+    folder, title = _plain(folder).strip(), _plain(title).strip()
+    for value in (folder, title):
+        if (
+            not re.fullmatch(r"[\w ]+", value)
+            or _YEAR_FIRST.match(value)
+            or _LAST_DISC.search(value)
+        ):
+            return False
+    return name_tokens(folder) != name_tokens(title)
+
+
 def is_an_albums_folder(
     name: str, above: str, names: AlbumNames, *, generic: Collection[str] = ()
 ) -> bool:
@@ -331,6 +344,7 @@ __all__ = [
     "USUAL_TITLES",
     "AlbumNames",
     "comes_with_an_album",
+    "excludes_album_title",
     "is_an_albums_folder",
     "names_a_file_outside",
 ]

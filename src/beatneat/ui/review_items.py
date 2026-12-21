@@ -70,6 +70,7 @@ from beatneat.ui import review_messages as words
 from beatneat.ui.disc_titles import disc_title_note
 from beatneat.ui.review_confidence import review_confidence
 from beatneat.ui.review_removals import removed as removal_label
+from beatneat.ui.song_artists import artist_list, song_artist_note
 from beatneat.ui.write_confirmation import ChangeRow
 
 # 0.7.74: the settings a Review queue row is read with (IdentificationReviewRepository reads
@@ -367,6 +368,15 @@ def _managed_fields(
                 values.disc_title.title,
             )
         )
+    if (artists := values.song_artists) is not None and artists.changes():
+        pairs.append(
+            (
+                "song_artists",
+                words.FIELD_SONG_ARTISTS(),
+                artist_list(artists.previous) or None,
+                artist_list(artists.values) or None,
+            )
+        )
     classical = values.classical_tags
     if values.sort_names is not None:
         for key, change in values.sort_names.changes().items():
@@ -456,7 +466,10 @@ def managed_field_pairs(
         (label, before, after)
         for name, label, before, after in _managed_fields(current, manifest)
         if name not in manifest.managed_values.cleared
-        and not (name in {"artist_sort", "album_artist_sort", "disc_title"} and after is None)
+        and not (
+            name in {"artist_sort", "album_artist_sort", "disc_title", "song_artists"}
+            and after is None
+        )
     )
 
 
@@ -528,10 +541,15 @@ def apply_change_rows(
             before,
             removal_label()
             if name in values.cleared
-            or (name in {"artist_sort", "album_artist_sort", "disc_title"} and after is None)
+            or (
+                name in {"artist_sort", "album_artist_sort", "disc_title", "song_artists"}
+                and after is None
+            )
             else after,
             tooltip=(
-                disc_title_note(values.disc_title)
+                song_artist_note(values.song_artists)
+                if name == "song_artists" and values.song_artists is not None
+                else disc_title_note(values.disc_title)
                 if name == "disc_title" and values.disc_title is not None
                 else words.SORT_NAMES_SOURCE()
                 if name in {"artist_sort", "album_artist_sort"} and after is not None
@@ -542,7 +560,7 @@ def apply_change_rows(
         )
         for name, label, before, after in _managed_fields(current, manifest)
         if name in values.cleared
-        or name in {"artist_sort", "album_artist_sort", "disc_title"}
+        or name in {"artist_sort", "album_artist_sort", "disc_title", "song_artists"}
         or review_values_differ(before, after)
     ]
     musicbrainz = manifest.managed_values.musicbrainz

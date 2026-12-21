@@ -140,7 +140,7 @@ del artista principal. Si el campo del artista estaba vacío, solo un nombre de 
 confirmado puede sustituir al anterior. Se conservan las etiquetas antiguas y los nombres contradictorios. La limpieza
 del álbum puede eliminar el nombre de ordenación «Various Artists». El proceso automático
 completo solo cambia estos nombres cuando escribe otras etiquetas. El
-[comando de relleno](scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+[comando de relleno](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
 también está en el menú contextual de la selección en la Biblioteca. Solo completa
 campos vacíos. Puedes pausar y reanudar la escritura.
 

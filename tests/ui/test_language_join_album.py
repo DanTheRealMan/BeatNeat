@@ -67,6 +67,7 @@ def test_server_apply_worker_uses_viewers_catalog_only_for_known_year_notes(
     manifest.managed_values.cleared = ()
     manifest.managed_values.disc_title = None
     manifest.managed_values.sort_names = None
+    manifest.managed_values.song_artists = None
     manifest.companions = ()
     manifest.playlist_edits = ()
     manifest.source.path = path

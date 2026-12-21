@@ -45,6 +45,7 @@ from beatneat.domain.path_limits import (
     utf16_length,
 )
 from beatneat.domain.release_identity import MusicBrainzTags
+from beatneat.domain.song_artists import SongArtistPlan
 from beatneat.domain.sort_names import SortNamePlan
 from beatneat.domain.tag_editor import TagPatch
 from beatneat.domain.user_frames import UserFramePlan
@@ -137,6 +138,57 @@ class CompanionMove:
             "shared_folder": self.shared_folder,
             **({"copy": True} if self.copy else {}),
         }
+
+
+@dataclass(frozen=True, slots=True)
+class MatchingPicture:
+    """Two confirmed album pictures that must stay in place. Neither is a move."""
+
+    source: PathIdentity
+    destination: PathIdentity
+
+    def __post_init__(self) -> None:
+        from beatneat.application.companion_files import is_album_companion
+
+        old, new = self.source.path, self.destination.path
+        if (
+            old.parent == new.parent
+            or not is_album_companion(old)
+            or not is_album_companion(new)
+            or old.stem.casefold() != new.stem.casefold()
+            or self.source.size_bytes != self.destination.size_bytes
+            or self.source.sha256_hex != self.destination.sha256_hex
+        ):
+            raise ValueError("An album picture must match the same role in the other folder.")
+
+    def document(self) -> dict[str, object]:
+        return {
+            "source": _path_identity_document(self.source),
+            "destination": _path_identity_document(self.destination),
+        }
+
+    @property
+    def note(self) -> str:
+        path = self.source.path
+        return (
+            f"{path.name} stays in {path.parent.name}; "
+            f"{self.destination.path.parent.name} already has the same picture."
+        )
+
+
+def matching_pictures_from_document(value: object) -> tuple[MatchingPicture, ...]:
+    if not isinstance(value, list) or len(value) > 32:
+        raise ValueError("Invalid matching pictures.")
+    pictures = []
+    for item in value:
+        fields = _require_exact_dict(item, {"source", "destination"})
+        pictures.append(
+            MatchingPicture(
+                _identity_from_document(fields["source"], PathIdentity),
+                _identity_from_document(fields["destination"], PathIdentity),
+            )
+        )
+    return tuple(pictures)
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,6 +312,7 @@ class MutationManifest:
     requires_source_removal: bool
     artwork: ManifestArtwork | None = None
     companions: tuple[CompanionMove, ...] = ()
+    matching_pictures: tuple[MatchingPicture, ...] = ()
     retains_album_companions: bool = False
     folder_departures: tuple[CompanionFolderDeparture, ...] = ()
     playlist_edits: tuple[PlaylistEdit, ...] = ()
@@ -289,6 +342,7 @@ class MutationManifest:
             self.schema_version != 4
             or str(self.source.path) != str(self.target_path)
             or self.companions
+            or self.matching_pictures
             or self.retains_album_companions
             or self.folder_departures
         ):
@@ -297,6 +351,7 @@ class MutationManifest:
             self.schema_version != 4
             or str(self.source.path) != str(self.target_path)
             or self.companions
+            or self.matching_pictures
             or self.retains_album_companions
             or self.folder_departures
         ):
@@ -325,6 +380,7 @@ class MutationManifest:
             artwork=self.artwork,
             bounded_staging_name=bool(bounded_staging),
             companions=self.companions,
+            matching_pictures=self.matching_pictures,
             retains_album_companions=self.retains_album_companions,
             folder_departures=self.folder_departures,
             playlist_edits=self.playlist_edits,
@@ -374,7 +430,7 @@ class MutationManifest:
 
     @property
     def has_companion_scope(self) -> bool:
-        return bool(self.companions) or self.retains_album_companions
+        return bool(self.companions or self.matching_pictures) or self.retains_album_companions
 
     def companion_backup(self, move: CompanionMove) -> Path:
         return self.backup_path.parent / "companions" / move.source.path.name
@@ -413,12 +469,18 @@ def mutation_path_change_kind(manifest: MutationManifest) -> MutationPathChangeK
     return "move"
 
 
+def keep_artist_list_version(source: Path, settings: Any) -> bool:
+    """Bind the separate artist option on MPEG writes, even without a list change."""
+    return source.suffix.casefold() in {".mp3", ".mp2"} and bool(
+        getattr(settings, "fill_missing_song_artists", False)
+    )
+
+
 def bind_wav_riff_info(values: ManagedID3Values, source: Path, settings: Any) -> ManagedID3Values:
-    """A write plan with the format choices of its source bound in: ``wav_riff_info_tags`` and
-    ``wav_riff_info_text`` for a WAV (0.8.61), ``matroska_ffmpeg_names`` for a Matroska or WebM
-    file (0.8.62); every other format's plan is returned unchanged."""
+    """Bind the format choices of a WAV, Matroska, WebM, MP3 or MP2 write."""
 
     choices = wav_info_choices(source, settings) | matroska_choices(source, settings)
+    choices["keep_artist_list_version"] = keep_artist_list_version(source, settings)
     if all(getattr(values, name) == value for name, value in choices.items()):
         return values
     return replace(values, **choices)
@@ -460,6 +522,7 @@ def build_mutation_manifest(
     backup_root: Path,
     artwork: ManifestArtwork | None = None,
     companions: tuple[CompanionMove, ...] = (),
+    matching_pictures: tuple[MatchingPicture, ...] = (),
     retains_album_companions: bool = False,
     folder_departures: tuple[CompanionFolderDeparture, ...] = (),
     playlist_edits: tuple[PlaylistEdit, ...] = (),
@@ -514,6 +577,7 @@ def build_mutation_manifest(
         artwork=artwork,
         bounded_staging_name=bounded_staging_name,
         companions=companions,
+        matching_pictures=matching_pictures,
         retains_album_companions=retains_album_companions,
         folder_departures=folder_departures,
         playlist_edits=playlist_edits,
@@ -539,6 +603,7 @@ def build_mutation_manifest(
         requires_source_removal=_path_key(source.path) != _path_key(target_path),
         artwork=artwork,
         companions=companions,
+        matching_pictures=matching_pictures,
         retains_album_companions=retains_album_companions,
         folder_departures=folder_departures,
         playlist_edits=playlist_edits,
@@ -561,6 +626,7 @@ def _rebuilt(manifest: MutationManifest, **scope: Any) -> MutationManifest:
         name: getattr(manifest, name)
         for name in (
             "companions",
+            "matching_pictures",
             "retains_album_companions",
             "folder_departures",
             "playlist_edits",
@@ -585,6 +651,7 @@ def bind_mutation_companions(
     manifest: MutationManifest,
     *,
     companions: tuple[CompanionMove, ...],
+    matching_pictures: tuple[MatchingPicture, ...] = (),
     retains_album_companions: bool = False,
     folder_departures: tuple[CompanionFolderDeparture, ...] = (),
 ) -> MutationManifest:
@@ -593,6 +660,7 @@ def bind_mutation_companions(
     return _rebuilt(
         manifest,
         companions=companions,
+        matching_pictures=matching_pictures,
         retains_album_companions=retains_album_companions,
         folder_departures=folder_departures,
     )
@@ -740,7 +808,10 @@ def serialize_mutation_manifest(manifest: MutationManifest) -> str:
         payload["artwork"] = _artwork_document(manifest.artwork)
     payload.update(
         _companion_scope_document(
-            manifest.companions, manifest.retains_album_companions, manifest.folder_departures
+            manifest.companions,
+            manifest.retains_album_companions,
+            manifest.folder_departures,
+            manifest.matching_pictures,
         )
     )
     payload.update(
@@ -784,6 +855,7 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
             root_keys.update(
                 {
                     "companions",
+                    "matching_pictures",
                     "retains_album_companions",
                     "folder_departures",
                     "playlist_edits",
@@ -820,6 +892,8 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
                 "disc_title",
                 "classical_tags",
                 "sort_names",
+                "song_artists",
+                "keep_artist_list_version",
                 "musical_tags",
                 "tag_patch",
                 "letter_run_id",
@@ -872,6 +946,10 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
         if "classical_tags" in managed_payload:
             managed_payload["classical_tags"] = ClassicalTags.from_document(
                 managed_payload["classical_tags"]
+            )
+        if "song_artists" in managed_payload:
+            managed_payload["song_artists"] = SongArtistPlan.from_document(
+                managed_payload["song_artists"]
             )
         if "sort_names" in managed_payload:
             managed_payload["sort_names"] = SortNamePlan.from_document(
@@ -931,6 +1009,7 @@ def deserialize_mutation_manifest(document: str) -> MutationManifest:
             requires_source_removal=_require_bool(root["requires_source_removal"]),
             artwork=_artwork_from_document(root["artwork"]) if single_rewrite else None,
             companions=_companions_from_document(root.get("companions", [])),
+            matching_pictures=matching_pictures_from_document(root.get("matching_pictures", [])),
             retains_album_companions=_require_bool(root.get("retains_album_companions", False)),
             folder_departures=companion_departures_from_document(root.get("folder_departures", [])),
             playlist_edits=_playlists_from_document(root.get("playlist_edits", [])),
@@ -971,6 +1050,8 @@ _MANAGED_TEXT_FIELDS: tuple[str, ...] = tuple(
         "disc_title",
         "classical_tags",
         "sort_names",
+        "song_artists",
+        "keep_artist_list_version",
         "musical_tags",
         "tag_patch",
         "letter_run_id",
@@ -1025,6 +1106,10 @@ def managed_values_document(values: ManagedID3Values, schema_version: int) -> di
         document["classical_tags"] = values.classical_tags.document()
     if values.sort_names is not None:
         document["sort_names"] = values.sort_names.document()
+    if values.song_artists is not None:
+        document["song_artists"] = values.song_artists.document()
+    if values.keep_artist_list_version:
+        document["keep_artist_list_version"] = True
     if values.musical_tags is not None:
         document["musical_tags"] = values.musical_tags.document()
     if values.tag_patch is not None:
@@ -1055,6 +1140,7 @@ def _calculate_manifest_id(
     artwork: ManifestArtwork | None = None,
     bounded_staging_name: bool = False,
     companions: tuple[CompanionMove, ...] = (),
+    matching_pictures: tuple[MatchingPicture, ...] = (),
     retains_album_companions: bool = False,
     folder_departures: tuple[CompanionFolderDeparture, ...] = (),
     playlist_edits: tuple[PlaylistEdit, ...] = (),
@@ -1089,7 +1175,9 @@ def _calculate_manifest_id(
         # decision whose over-long staged name failed before gets a new one.
         payload["staging_name"] = "bounded-v1"
     payload.update(
-        _companion_scope_document(companions, retains_album_companions, folder_departures)
+        _companion_scope_document(
+            companions, retains_album_companions, folder_departures, matching_pictures
+        )
     )
     payload.update(
         _playlist_scope_document(playlist_edits, playlist_departures, playlist_bulk_undo)
@@ -1221,10 +1309,13 @@ def _companion_scope_document(
     companions: tuple[CompanionMove, ...],
     retains_album_companions: bool,
     folder_departures: tuple[CompanionFolderDeparture, ...],
+    matching_pictures: tuple[MatchingPicture, ...],
 ) -> dict[str, object]:
     document: dict[str, object] = {}
     if companions:
         document["companions"] = [move.document() for move in companions]
+    if matching_pictures:
+        document["matching_pictures"] = [picture.document() for picture in matching_pictures]
     if retains_album_companions:
         document["retains_album_companions"] = True
     if folder_departures:
@@ -1239,10 +1330,15 @@ def _validate_companions(manifest: MutationManifest) -> None:
         is_copyable_album_image,
     )
 
-    if not manifest.requires_source_removal or len(manifest.companions) > 32:
+    if (
+        not manifest.requires_source_removal
+        or len(manifest.companions) + len(manifest.matching_pictures) > 32
+    ):
         raise ValueError("Companions require an exact path change and a bounded manifest.")
     source, target = manifest.source.path, manifest.target_path
-    has_shared = any(move.shared_folder and not move.copy for move in manifest.companions)
+    has_shared = bool(manifest.matching_pictures) or any(
+        move.shared_folder and not move.copy for move in manifest.companions
+    )
     has_copies = any(move.copy for move in manifest.companions)
     if has_copies and (has_shared or not manifest.retains_album_companions):
         raise ValueError("A shared image copy requires audio to remain in the original folder.")
@@ -1251,6 +1347,15 @@ def _validate_companions(manifest: MutationManifest) -> None:
     ):
         raise ValueError("Invalid scope for shared album companions.")
     occupied = {_path_key(path) for path in (source, target, manifest.staging_path)}
+    for picture in manifest.matching_pictures:
+        old, new = picture.source.path, picture.destination.path
+        if (
+            old.parent != source.parent
+            or new.parent != target.parent
+            or any(_path_key(path) in occupied for path in (old, new))
+        ):
+            raise ValueError("Matching pictures must belong to the reviewed folders.")
+        occupied.update((_path_key(old), _path_key(new)))
     for move in manifest.companions:
         old, new = move.source.path, move.target_path
         expected = (

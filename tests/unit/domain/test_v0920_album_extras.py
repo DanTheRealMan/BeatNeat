@@ -13,6 +13,7 @@ from beatneat.domain.album_extras import (
     USUAL_TITLES,
     AlbumNames,
     comes_with_an_album,
+    excludes_album_title,
     is_an_albums_folder,
     names_a_file_outside,
 )
@@ -90,6 +91,14 @@ HITS = names("Harbour Hits", "Various Artists", "Alma", "Bert", year="1998")
 )  # fmt: skip
 def test_the_usual_names_of_an_albums_own_folder(place: str, album: AlbumNames) -> None:
     assert is_its_own(place, album)
+    assert any(not excludes_album_title(place.split("/")[-1], title) for title in album.titles)
+
+
+def test_only_plain_unrelated_names_can_skip_empty_folder_planning() -> None:
+    assert excludes_album_title("Arrivals", "Coastlines")
+    assert not excludes_album_title("The Coastlines", "Coastlines")
+    assert not excludes_album_title("1969 Coastlines", "Coastlines")
+    assert not excludes_album_title("Coastlines", "Coastlines CD1")
 
 
 @pytest.mark.parametrize(

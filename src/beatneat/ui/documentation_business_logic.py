@@ -4540,6 +4540,14 @@ SETTINGS_REFERENCE: tuple[SettingReference, ...] = (
         "Off",
         "Fill empty artist and album artist sort names from the approved release.",
     ),
+    _ref(
+        "fill_missing_song_artists",
+        "naming",
+        "fillMissingSongArtistsCheckBox",
+        "Save each song artist separately",
+        "Off",
+        "Save the names on a collaboration as a list alongside the usual Artist tag.",
+    ),
     # Artwork
     _ref(
         "cover_write_skip_identical",
@@ -8018,6 +8026,7 @@ BUSINESS_LOGIC_SECTION = DocumentationSection(
             "artist_name_canonical_source",
             "approved_credit_spelling",
             "fill_missing_sort_names",
+            "fill_missing_song_artists",
             "album_change_track_numbers",
             "approve_values_without_research",
             "review_garbled_letters",

@@ -23,7 +23,7 @@ from beatneat.application.plex_integration import PlexClient, PlexTrack, _resolv
 from beatneat.application.uat_seed import seed_synthetic_uat
 from beatneat.automation.service import AutomationService, _plex_regroup_candidates
 from beatneat.config import AppPaths
-from beatneat.db.repositories import InventoryRepository
+from beatneat.db.repositories import InventoryRepository, normalize_path
 
 _TAGS: dict[str, str | None] = {
     "title": "Synthetic Source",
@@ -245,7 +245,7 @@ def test_only_reverified_renamed_tracks_that_plex_lost_become_candidates() -> No
     }
 
     candidates, withheld = _plex_regroup_candidates(
-        comparison, None, unresolved_keys={"c:/music/renamed.mp3"}
+        comparison, None, unresolved_keys={normalize_path("C:/Music/Renamed.mp3")}
     )
 
     assert candidates == [Path("C:/Music/Renamed.mp3"), Path("C:/Music/Moved.mp3")]

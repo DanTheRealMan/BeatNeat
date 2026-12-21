@@ -11,10 +11,40 @@ kopiert die Option **Einstellungen > Tags und Namen > File and folder names (Dat
 (standardmäßig aktiviert) erkannte Bilder von Vorderseite, Rückseite und CD zu den verschobenen
 Titeln, wenn diese in denselben Ordner für dasselbe Album kommen. Als Nachweis für das Album
 genügt dieselbe Veröffentlichungs-ID oder die Übereinstimmung von Album und Albuminterpret.
-Die Originalbilder bleiben bei den übrigen Titeln. Ist das Ziel für ein Bild belegt, lehnt
-BeatNeat es ab und nennt den Grund. Beim Rückgängigmachen stellt BeatNeat die verschobenen Dateien
+Die Originalbilder bleiben bei den übrigen Titeln. Die Vorschau erklärt, welche Bilder sich
+im Weg stehen. Beim Rückgängigmachen stellt BeatNeat die verschobenen Dateien
 aus geprüften Sicherungen wieder her und verschiebt die geprüften Kopien in die Wiederherstellung.
 Die Vollautomatik verwendet eine eigene bestätigte Pfadvorschau.
+
+Folgen die letzten Titel einer Kopie ihres Covers, prüfen „Umbenennen“, „Anwenden“,
+„Stapel anwenden“ und die Vollautomatik beide Bilder erneut. Gibt es in jedem Ordner
+nur ein Bild für diesen Zweck und sind die Dateien bytegleich, können die Titel umziehen.
+Beide Bilder und der alte Ordner bleiben erhalten. Ein anderes Bild hält den Umzug weiter auf.
+
+**Wenn zwei Alben denselben Ordner brauchen.** Angenommen, die Titel von *Coastlines*
+liegen im Ordner *Piers*. „Umbenennen“ und „Stapel anwenden“ können sie mit ihrem
+Cover verschieben und die Titel von *Piers* in den frei gewordenen Ordner legen.
+Verhindert ein anderes Cover im Zielordner den Umzug von *Coastlines*, wartet auch
+*Piers*. Die Vorschau erklärt, was *Coastlines* aufhält und warum *Piers* warten muss.
+„Stapel anwenden“ kann die freigegebenen Tags trotzdem am bisherigen Speicherort schreiben.
+Sollen zwei Alben die Ordner tauschen und zieht mindestens ein Bild mit, lässt
+„Stapel anwenden“ beide Alben an ihrem Platz. Tauschen Sie die Ordner mit „Umbenennen“.
+
+Sieht das Namensmuster einen gemeinsamen Ordner für mehrere Alben vor, können sie ihn
+sich teilen. Ein einzelner falsch abgelegter Titel hält kein anderes Album auf.
+„Umbenennen“ und „Anwenden“ weisen Sie darauf hin, wenn ein Cover zu einem anderen
+Album gehören könnte. Das gilt auch für Cover im Ordner über `CD1` und `CD2`.
+„Umbenennen“ kann außerdem darauf hinweisen, dass dort früher Titel eines anderen
+Albums lagen. Prüfen Sie vor dem Bestätigen das Cover. Diese Hinweise verhindern
+den Umzug nicht.
+
+„Rückgängig“ bringt das Cover auch dann zurück, wenn inzwischen andere Titel im
+alten Ordner liegen. Sie erfahren, wann Sie das Cover prüfen sollten. Ist inzwischen
+`cover.png` hinzugekommen, legt „Rückgängig“ die Datei `cover.jpg` daneben und nennt
+beide Dateien. Verschieben Sie eines der beiden Cover in einen anderen Ordner,
+bevor Sie das Album erneut umbenennen. Sind beide noch da, nennt die Vorschau
+unter „Umbenennen“ beide Dateien und lässt das Album an seinem Platz.
+Ist der ursprüngliche Name belegt, bricht „Rückgängig“ ab.
 
 **Lokale Wiedergabelistendateien.** „Anwenden“ unter „Prüfen“, „Stapel anwenden“ und „Umbenennen“
 aktualisieren passende Pfade in M3U- und M3U8-Dateien in gespeicherten Bibliotheksordnern.

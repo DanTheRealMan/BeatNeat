@@ -57,6 +57,7 @@ from beatneat.ui.review_items import (
     tag_backup_warnings,
 )
 from beatneat.ui.service_task import Progress, TaskRunner
+from beatneat.ui.song_artists import song_artist_details, song_artist_summary
 from beatneat.ui.window_jobs import WindowJob
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
 
@@ -283,6 +284,11 @@ def _review_confirmation(
     problems.extend(preview.get("navidrome_unread_moves", ()))
     problems.extend(year_document_note(album) for album in preview.get("album_years") or ())
     problems.extend(str(folder["message"]) for folder in preview.get("staying_files") or ())
+    problems.extend(preview.get("folder_image_notes") or ())
+    problems.extend(
+        f"{Path(row['path']).name}: {row['reason']}"
+        for row in preview.get("path_change_holds") or ()
+    )
     if keeping_current_cover:
         problems.append("The current cover will be kept.")
     capacity = preview.get("recovery_capacity")
@@ -306,7 +312,9 @@ def _review_confirmation(
             manifests,
             retained,
             show_backup_size=any(
-                m.managed_values.disc_title is not None or m.managed_values.sort_names is not None
+                m.managed_values.disc_title is not None
+                or m.managed_values.sort_names is not None
+                or m.managed_values.song_artists is not None
                 for m in manifests
             ),
         )
@@ -321,13 +329,16 @@ def _review_confirmation(
             + sum(path.parent != place.parent for path, place in places.items()),
             retain_backup=retained,
             show_backup_size=any(
-                m.managed_values.disc_title is not None or m.managed_values.sort_names is not None
+                m.managed_values.disc_title is not None
+                or m.managed_values.sort_names is not None
+                or m.managed_values.song_artists is not None
                 for m in manifests
             ),
             cover_paths=covers,
         )
         + disc_title_summary(manifests)
         + sort_name_summary(manifests)
+        + song_artist_summary(manifests)
         + repair_sentence(repairs),
         scope=str(manifests[0].source.path) if count == 1 else scope,
         rows=tuple(rows),
@@ -338,6 +349,7 @@ def _review_confirmation(
             *disc_title_details(manifests),
             *repair_steps(repairs),
             *sort_name_details(manifests),
+            *song_artist_details(manifests),
             *apply_steps(
                 manifests[0].backup_path.parent.parent,
                 retain_backup=kept == count,

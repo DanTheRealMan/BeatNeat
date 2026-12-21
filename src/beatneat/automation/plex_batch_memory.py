@@ -33,6 +33,8 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from beatneat.db.inventory_scope import normalize_path
+
 # The fields the regroup passes repair (service._PLEX_REGROUP_METADATA_FIELDS).
 REGROUP_FIELDS = frozenset({"title", "artist", "album_artist", "album", "date"})
 
@@ -41,10 +43,6 @@ def _signature(value: object) -> str:
     """A difference as one comparable text: the file's value and Plex's."""
 
     return json.dumps(value, sort_keys=True, default=str, ensure_ascii=False)
-
-
-def _key(path: object) -> str:
-    return str(Path(str(path))).casefold()
 
 
 class KeptDifferences:
@@ -81,7 +79,7 @@ class KeptDifferences:
                 source = item.get("source_path")
                 if not isinstance(source, str) or not source:
                     continue
-                key = _key(source)
+                key = normalize_path(source)
                 differences = item.get("differences")
                 if item.get("status") != "different" or not isinstance(differences, Mapping):
                     # Converged (or no longer resolved): nothing of it is kept any more.
@@ -113,14 +111,14 @@ class KeptDifferences:
         if not relevant:
             return False
         with self._lock:
-            remembered = self._kept.get(_key(source))
+            remembered = self._kept.get(normalize_path(source))
             if remembered is None:
                 return False
             return all(remembered.get(name) == _signature(differences[name]) for name in relevant)
 
     def mark_skipped(self, paths: Iterable[Path]) -> None:
         with self._lock:
-            self.skipped.update(_key(path) for path in paths)
+            self.skipped.update(normalize_path(path) for path in paths)
 
     def document(self) -> dict[str, Any]:
         with self._lock:
@@ -134,7 +132,7 @@ class DeferredBatch:
     artwork_paths: list[str]
     metadata_paths: list[str]
     renamed_paths: list[str]
-    # Case-folded path -> the fields its re-sync may publish (a preserved release's scope).
+    # Normalized local path -> the fields its re-sync may publish (a preserved release's scope).
     fields_by_path: dict[str, list[str]]
     # When the batch's Plex lanes gave their verdict (UTC, ISO 8601) and time.monotonic() then.
     finished_at: str

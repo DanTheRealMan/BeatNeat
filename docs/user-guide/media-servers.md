@@ -6,6 +6,8 @@ BeatNeat keeps JRiver Media Center and Kodi up to date when it renames, moves or
 files. It can ask Jellyfin, Emby or Navidrome to read the files it has just written, and check
 whether Lidarr is set to retag music in a shared folder. Each connection starts off and empty.
 
+For songs with guests, see [which players read separate artist lists](review-and-apply.md#save-each-song-artist-separately).
+
 ## Set up a connection
 
 1. Open **Settings > Plex and media servers > Other media servers** and choose the server you use.
@@ -618,9 +620,9 @@ When you send:
 Undo gives each changed song its saved values back, unless you changed it in Kodi since. When
 Kodi is closed or busy, the changes wait. The same Activity controls handle JRiver and Kodi
 sends. **Continue** uses the approved preview and picks up at the first unfinished line.
-**Cancel** asks before discarding the unsent lines. The receipt shows how many were sent,
-how many were left, and any entries that still need verification. Journaled changes remain
-available for Undo.
+**Cancel** asks before discarding the unsent lines. When the job says **Cancelled**, those
+lines have left the waiting list. The receipt shows how many were sent, how many were left,
+and any entries that still need verification. Journaled changes remain available for Undo.
 
 | Setting | Choices |
 | --- | --- |

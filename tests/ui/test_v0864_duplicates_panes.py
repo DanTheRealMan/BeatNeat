@@ -459,8 +459,8 @@ def test_the_groups_list_shows_each_songs_artist_beside_its_title(
         application.setStyleSheet(sheet)
 
 
-def test_a_narrow_groups_list_shortens_the_artist_first() -> None:
-    font = QFont()
+def test_a_narrow_groups_list_shortens_the_artist_first(qapp: QApplication) -> None:
+    font = qapp.font()
     strong = QFont(font)
     strong.setWeight(QFont.Weight.DemiBold)
     bold, plain = QFontMetrics(strong), QFontMetrics(font)

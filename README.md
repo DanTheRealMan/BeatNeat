@@ -15,8 +15,8 @@ released, and fixes the tags, covers, file names and duplicates. You see the evi
 anything changes. Every file is backed up and verified first, and with the default backups you can
 undo what BeatNeat wrote. Use the desktop app, or just ask your AI agent.
 
-[New in 0.9.4](CHANGELOG.md#094-2026-12-20) · Disc titles, artist sort names, local lyrics,
-repairs for garbled letters and release details in album folder names.
+[New in 0.9.5](CHANGELOG.md#095-2026-12-21) · Save each song artist separately and see
+which songs and covers will move together before you confirm.
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE.md)
 [![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)

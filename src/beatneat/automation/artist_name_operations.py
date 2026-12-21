@@ -73,6 +73,7 @@ from beatneat.application.media_server_settings import navidrome_reads_first
 from beatneat.application.metadata_mutation import (
     MetadataMutationError,
 )
+from beatneat.application.mutation_plan import keep_artist_list_version
 from beatneat.application.over_long_paths import (
     KeptPathRefused,
     WriteTarget,
@@ -269,6 +270,7 @@ class FilePlan:
             "modified_time_ns": self.modified_time_ns,
             "artist": [self.current_artist, self.values.artist],
             "album_artist": [self.current_album_artist, self.values.album_artist],
+            **({"keep_artist_list_version": True} if self.values.keep_artist_list_version else {}),
             "target": str(self.target_path),
         }
 
@@ -1006,6 +1008,7 @@ class ArtistNameOperations:
         try:
             values = ManagedID3Values(
                 title=metadata.title,
+                keep_artist_list_version=keep_artist_list_version(path, settings),
                 artist=written_artist,
                 album_artist=written_album_artist,
                 album=metadata.album,
@@ -1287,8 +1290,8 @@ class ArtistNameOperations:
             raise ValueError("Nothing to unify; no file was written.")
         if confirmation_id != preview["confirmation_id"]:
             raise ValueError(
-                "The files, the canonical spellings or Plex changed since the preview; nothing "
-                "was written. Preview again."
+                "The files, the canonical spellings, Plex or the 'Save each song artist "
+                "separately' option changed since the preview. Nothing was written. Preview again."
             )
         files = cast(list[FilePlan], planned["files"])
         check_unread_moves(self._service, files)

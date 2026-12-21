@@ -270,14 +270,15 @@ fewer than three covers were found, through the rate-limited Discogs provider an
 <details>
 <summary><code>artwork.embed.preview</code>: Prepare a safe decoded artwork replacement preview for a Review candidate and bind the files it would write.</summary>
 
-A validated rendition is used when an oversized original exceeds the decoder limits. Exact
-same-album sibling tracks are bound only when the selected candidate has non-collection release
-evidence; `scope` `exact` binds only the given path. The cover is a discovered image
-(`provider_key`, `image_id`), a reviewer-chosen `image_path` (a local or UNC JPEG or PNG file,
-validated like a provider image) or an `image_url` (HTTPS on the Cover Art Archive, Apple, Deezer or
-Discogs image hosts, fetched by that provider's image client).
+With `fill_missing_song_artists` on, a cover write keeps an existing ID3v2.4 tag at that version
+even without a list. A validated rendition is used when an oversized original exceeds the decoder
+limits. Exact same-album sibling tracks are bound only when the selected candidate has
+non-collection release evidence; `scope` `exact` binds only the given path.
 
-A reviewer image wins over a verified Apple collection's own cover (an independent-original-album
+The cover is a discovered image (`provider_key`, `image_id`), a reviewer-chosen `image_path` (a
+local or UNC JPEG or PNG file, validated like a provider image) or an `image_url` (HTTPS on the
+Cover Art Archive, Apple, Deezer or Discogs image hosts, fetched by that provider's image client). A
+reviewer image wins over a verified Apple collection's own cover (an independent-original-album
 candidate otherwise takes only that collection's cover). A download that does not match a reviewed
 `sha256` is evicted from the image cache and fetched once more uncached
 (`reviewed_image_refetched`); a failed Cover Art Archive original tries its thumbnails, the pinned

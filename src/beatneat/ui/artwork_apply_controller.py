@@ -73,7 +73,7 @@ from beatneat.application.cover_companions import (
 )
 from beatneat.application.cover_originals import require_folder_originals
 from beatneat.application.metadata_mutation import capture_source_identity
-from beatneat.application.mutation_plan import SourceIdentity
+from beatneat.application.mutation_plan import SourceIdentity, keep_artist_list_version
 from beatneat.application.provider_runtime import (
     create_artwork_discovery_service,
     create_cover_art_archive_gateway,
@@ -378,6 +378,7 @@ class ArtworkApplyController(JobController):
                     payload=payload,
                     provenance=saved.provenance(),
                     backup_directory=Path(settings.backup_directory),
+                    keep_artist_list_version=settings.fill_missing_song_artists,
                 )
         except Exception:  # an unreadable store or record: this Apply writes the tags only
             intent = None
@@ -798,6 +799,7 @@ class ArtworkApplyController(JobController):
                     provenance=provenance,
                     primary_source=saved.path,
                     retain_backup=keep_backup(saved),
+                    expected_artist_option=settings.fill_missing_song_artists,
                     progress_callback=report,
                     source_identities=() if identity is None else (identity,),
                 )
@@ -1272,6 +1274,7 @@ class ArtworkApplyController(JobController):
                 ),
                 retained_cover=retained,
                 companion_images=companions,
+                keep_artist_list_version=settings.fill_missing_song_artists,
             )
 
         self._start_artwork_preflight(prepare)
@@ -1623,6 +1626,7 @@ class ArtworkApplyController(JobController):
                 progress_callback=progress_callback,
                 companions=preflight.companion_images,
                 source_identities=preflight.source_identities,
+                expected_artist_option=preflight.keep_artist_list_version,
             )
             # 0.8.65: a cover saved with an approval and embedded here no longer waits.
             self._settle_saved_covers(
@@ -1869,6 +1873,7 @@ class ArtworkApplyController(JobController):
         progress_callback: Callable[[object], None] | None = None,
         companions: tuple[CoverCompanion, ...] = (),
         source_identities: tuple[SourceIdentity, ...] = (),
+        expected_artist_option: bool | None = None,
     ) -> ArtworkMutationResult:
         """Commit a primary artwork write, then bounded-parallel independent siblings.
 
@@ -1889,6 +1894,14 @@ class ArtworkApplyController(JobController):
         factory = self._window._session_factory
         with factory() as session:
             settings = UserSettingsRepository(session).load()
+        if (
+            expected_artist_option is not None
+            and settings.fill_missing_song_artists != expected_artist_option
+            and any(path.suffix.casefold() in {".mp3", ".mp2"} for path, _ in ordered)
+        ):
+            raise ArtworkMutationError(
+                "The separate artist setting changed. Preview the cover again."
+            )
         if settings.field_policy_cover != "propose":
             from beatneat.application.field_policies import cover_write_lock
 
@@ -1945,6 +1958,7 @@ class ArtworkApplyController(JobController):
                     authorization=authorization,
                     operation_id=parents.get(cohort_source),
                     expected_source=expected.get(cohort_source),
+                    keep_artist_list_version=keep_artist_list_version(cohort_source, settings),
                 )
                 projection_pending = False
                 try:
@@ -2172,6 +2186,7 @@ class ArtworkApplyController(JobController):
                 provenance=provenance,
                 primary_source=source,
                 retain_backup=retain_artwork_backup,
+                expected_artist_option=bundle.keep_artist_list_version,
                 progress_callback=progress_callback,
                 source_identities=(
                     bundle.confirmed_siblings

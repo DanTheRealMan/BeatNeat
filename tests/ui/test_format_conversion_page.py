@@ -73,6 +73,29 @@ def test_preview_reports_tags_and_sidecars_before_confirmation() -> None:
     assert "One.tag" in row[-1]
 
 
+@pytest.mark.parametrize("language", ["en", "de", "fr", "es"])
+def test_conversion_preview_explains_the_separate_artist_list_once(language) -> None:
+    from beatneat.messages import load_catalog, using_catalog
+    from beatneat.ui.format_conversion_page import _preview_row
+
+    warning = "The converted file will leave out the separate artist list (ARTISTS)."
+    with using_catalog(load_catalog(language)):
+        details = _preview_row(
+            {
+                "source": "One.flac",
+                "tags_to_copy": ["artist"],
+                "tag_note": "Copies artist.",
+                "song_artists_note": warning,
+                "unmapped_fields": ["Artists", "Mood"],
+            },
+            (),
+        )[-1]
+    assert (warning in details) == (language == "en")
+    assert details.count("(ARTISTS)") == 1
+    assert "Artists," not in details
+    assert "Mood" in details
+
+
 @pytest.mark.parametrize("from_library", [False, True])
 @pytest.mark.parametrize("via_server", [False, True])
 def test_conversion_wizard_counts_the_selection_before_a_confirmed_run(

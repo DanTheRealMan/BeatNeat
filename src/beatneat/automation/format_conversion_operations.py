@@ -793,6 +793,10 @@ def _item_document(item: ConversionPreviewItem) -> dict[str, Any]:
             if item.tags_to_copy
             else "The new file will have no tags."
         )
+        if any(name.casefold() == "artists" for name in item.unmapped_fields):
+            result["song_artists_note"] = (
+                "The converted file will leave out the separate artist list (ARTISTS)."
+            )
     return result
 
 

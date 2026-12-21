@@ -35,6 +35,33 @@ merges them into one `## 0.8.N (date)` entry. Past entries are history and are n
 
 <!-- changelog-archives:end -->
 
+## 0.9.5 (2026-12-21)
+
+**Find collaborations under each artist and preview album moves.**
+
+**Upgrade facts.** No migration. Schema `0192_lyric_exports` (160 revisions),
+603 operations and 839 settings. Settings profiles move to v112. Profiles through
+v111 keep your local choice for `fill_missing_song_artists`.
+
+- **Save each song artist separately** adds a list alongside Artist. It starts off.
+  Review shows the names in credit order. Fill uses saved research. Full Auto can
+  add a list with other edits. Personal lists stay in place. With the option on,
+  MP3 and MP2 files keep ID3v2.4 even for solo songs. In ID3v2.3, Apply can
+  remove a verified old list when a credit changes but cannot add a new one.
+  Emby reads only the first name in M4A files. Preview again if you change the option.
+- **Album folders.** Full Auto counts songs with evidence for each year, edition
+  or release type in the folder name, including earlier writes. Disagreements go
+  to Review. Use Rename to update a settled folder. After Undo, another song’s
+  research alone cannot move a song to a folder that conflicts with its tags.
+- **Covers.** The preview warns when a cover may belong to songs staying behind.
+  If covers clash, Full Auto can still write tags in place. A complete album can
+  take its cover out of an intake folder. When the last songs follow an identical
+  copy, both pictures stay where they are. Two covers with the same role in one
+  folder still hold up the move.
+- **File selection and Activity.** Windows names such as `Straße.mp3` and
+  `Strasse.mp3` stay distinct. A cancelled media server send leaves the waiting
+  list before Activity reports the cancellation.
+
 ## 0.9.4 (2026-12-20)
 
 **You can fill missing disc titles and artist sort names, repair garbled letters and

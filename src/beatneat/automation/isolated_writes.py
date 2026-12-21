@@ -67,6 +67,7 @@ from beatneat.application.mutation_plan import (
     MutationManifest,
     SourceIdentity,
     bind_wav_riff_info,
+    keep_artist_list_version,
     mutation_path_change_kind,
 )
 from beatneat.application.navidrome_identity import changes_song_identity
@@ -758,6 +759,11 @@ class IsolatedMetadataWriter:
         """
 
         service = self._service
+        if any(
+            plan.values.keep_artist_list_version != keep_artist_list_version(plan.path, settings)
+            for plan in files
+        ):
+            raise ValueError("The separate artist setting changed. Preview again.")
         batch_id = str(uuid4())
         members: list[tuple[Any, MutationManifest, str, str, Path | None]] = []
         identities: dict[str, SourceIdentity] = {}

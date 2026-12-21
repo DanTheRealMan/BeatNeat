@@ -17,14 +17,14 @@ from beatneat.ui.home_running import _unit, server_view
         ("review.letters.execute", "Repairing garbled letters", "Garbled letters repaired", False),
         (
             "library.tags.release.preview",
-            "Checking disc titles and sort names",
-            "Disc titles and sort names preview",
+            "Checking disc titles, sort names and artist lists",
+            "Disc titles, sort names and artist lists preview",
             False,
         ),
         (
             "library.tags.batch.apply",
-            "Filling disc titles and sort names",
-            "Disc titles and sort names filled",
+            "Filling disc titles, sort names and artist lists",
+            "Disc titles, sort names and artist lists filled",
             True,
         ),
     ],

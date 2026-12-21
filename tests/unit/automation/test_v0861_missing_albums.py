@@ -628,6 +628,7 @@ def test_the_settings_travel_in_profiles_and_older_profiles_open(tmp_path: Path)
         | settings_profile.V0910_PROFILE_FIELDS
         | settings_profile.V0920_PROFILE_FIELDS
         | settings_profile.V0940_PROFILE_FIELDS
+        | settings_profile.V0950_PROFILE_FIELDS
     ):
         older["settings"].pop(field, None)
     older["preserved_on_import"] = sorted(

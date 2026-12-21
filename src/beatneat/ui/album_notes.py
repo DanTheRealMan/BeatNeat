@@ -54,7 +54,7 @@ def year_document_note(document: Mapping[str, object]) -> str:
     """Preserve unfamiliar server notes, even when the structured fields look familiar."""
 
     original = str(document["message"])
-    if not viewing_draft():
+    if not viewing_draft() or document.get("folder_notice"):
         return original
     match document:
         case {
@@ -79,14 +79,20 @@ def year_document_note(document: Mapping[str, object]) -> str:
 
 def full_auto_album_notes(document: object) -> tuple[str, ...]:
     """The run supplies one note per album, for the confirmation and the activity feed."""
-    if not isinstance(document, dict) or not isinstance(notes := document.get("album_years"), list):
+    if not isinstance(document, dict):
         return ()
+    notes = document.get("album_years")
+    warnings = document.get("folder_image_notes")
     return tuple(
         year_document_note(note)
-        for note in notes
+        for note in (notes if isinstance(notes, list) else ())
         if isinstance(note, dict)
-        and note.get("release_note")
+        and (note.get("release_note") or note.get("deferred_folder") or note.get("folder_notice"))
         and isinstance(note.get("message"), str)
+    ) + tuple(
+        warning
+        for warning in (warnings if isinstance(warnings, list) else ())
+        if isinstance(warning, str)
     )
 
 

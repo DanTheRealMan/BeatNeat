@@ -45,6 +45,7 @@ from beatneat.application.media_fields_set import FIELDS_SET_KEY, fields_set_by
 from beatneat.application.media_fields_set import document as fields_document
 from beatneat.application.mutation_plan import (
     ManifestArtwork,
+    MatchingPicture,
     MutationAuthorization,
     MutationManifest,
     PathIdentity,
@@ -95,7 +96,7 @@ from beatneat.logging import diagnostic_event
 if TYPE_CHECKING:
     from beatneat.application.album_name_parts import AlbumYear
     from beatneat.application.artwork_mutation import ArtworkMutationReceipt
-    from beatneat.application.companion_files import ConfirmedCompanionMoves
+    from beatneat.application.companion_files import ConfirmedCompanionMoves, ImageConflict
     from beatneat.application.folder_rest_plan import FolderRest, StayingFiles
     from beatneat.application.media_server_settings import NavidromeConnection
     from beatneat.application.playlist_file_updates import PlaylistProblem
@@ -198,6 +199,7 @@ class CollisionSafeMutationManifest:
     numbered_for: Path | None = None
     renamed_to_fit: Mapping[str, Any] | None = None
     path_change_hold: str | None = None
+    image_conflict: ImageConflict | None = None
     playlist_problems: tuple[PlaylistProblem, ...] = ()
     # 0.8.64: the playlist review's plain notes (no confirmation), such as Kodi's.
     playlist_notes: tuple[PlaylistProblem, ...] = ()
@@ -259,6 +261,7 @@ def build_collision_safe_mutation_manifest(
     numbered_name: Callable[[Path], bool] | None = None,
     carry_companions: bool = False,
     allow_folder_companions: bool = False,
+    preview_intake_album: bool = False,
     copy_shared_album_images: bool = False,
     confirmed_companions: ConfirmedCompanionMoves | None = None,
     cue_sheet_hold: str | None = None,
@@ -307,9 +310,11 @@ def build_collision_safe_mutation_manifest(
         if str(source.path) != str(requested.target_path)
         else None
     )
+    image_conflict = None
     hold = cue_sheet_hold or wavpack_hold or apply_path_hold(source.path, requested.target_path)
+    confirmed_plans = (confirmed_companions or {}).get(str(requested.target_path), ())
     if (
-        hold is not None
+        (hold is not None or any(plan.matching_pictures for plan in confirmed_plans))
         and cue_sheet_hold is None
         and wavpack_hold is None
         and carry_companions
@@ -317,16 +322,20 @@ def build_collision_safe_mutation_manifest(
         and not path_present(requested.target_path)
     ):
         try:
+            pictures: list[MatchingPicture] = []
             companions, retains_album_companions = apply_companion_moves(
                 source.path,
                 requested.target_path,
+                matching_pictures=pictures,
                 allow_folder_companions=allow_folder_companions,
+                allow_intake_album=(
+                    preview_intake_album
+                    if confirmed_companions is None
+                    else any(plan.intake_album for plan in confirmed_plans)
+                ),
                 intake_folders=intake_folders,
                 copy_values=managed_values
-                if copy_shared_album_images
-                and not album_copy_deferred(
-                    (confirmed_companions or {}).get(str(requested.target_path), ())
-                )
+                if copy_shared_album_images and not album_copy_deferred(confirmed_plans)
                 else None,
             )
             confirmed_plan = matching_companion_plan(
@@ -334,8 +343,9 @@ def build_collision_safe_mutation_manifest(
                 companions,
                 confirmed_companions or {},
                 retains_album_companions=retains_album_companions,
+                matching_pictures=pictures,
             )
-            if companions or retains_album_companions:
+            if companions or retains_album_companions or pictures:
                 if confirmed_companions is not None and confirmed_plan is None:
                     # Full Auto must keep the approval available for a fresh preview.
                     # Even an in-place tag write would consume it.
@@ -344,6 +354,7 @@ def build_collision_safe_mutation_manifest(
                     manifest=bind_mutation_companions(
                         requested,
                         companions=companions,
+                        matching_pictures=tuple(pictures),
                         retains_album_companions=retains_album_companions,
                         folder_departures=(
                             () if confirmed_plan is None else confirmed_plan.folder_departures
@@ -352,6 +363,8 @@ def build_collision_safe_mutation_manifest(
                 )
         except (CompanionFileError, ValueError) as exc:
             hold = str(exc)
+            if isinstance(exc, CompanionFileError):
+                image_conflict = exc.conflict
     if hold is not None:
         try:
             retained = build_mutation_manifest(
@@ -365,7 +378,9 @@ def build_collision_safe_mutation_manifest(
             )
         except ValueError as exc:
             raise KeptPathRefused("companion_path_hold", hold) from exc
-        return CollisionSafeMutationManifest(manifest=retained, path_change_hold=hold)
+        return CollisionSafeMutationManifest(
+            manifest=retained, path_change_hold=hold, image_conflict=image_conflict
+        )
     if not requested.requires_source_removal or not requested.target_path.exists():
         return CollisionSafeMutationManifest(manifest=requested)
     if numbered_name is not None and numbered_name(requested.target_path):
@@ -535,6 +550,7 @@ class MetadataMutationExecutor:
         artwork: EmbeddedArtwork | None = None,
         on_step: Callable[[str], None] | None = None,
         completed_folder_operations: Mapping[Path, str] | None = None,
+        intake_approval: ConfirmedCompanionMoves | None = None,
     ) -> MetadataMutationReceipt:
         """Apply one manifest, once at a time for its decision (``_apply``)."""
 
@@ -549,6 +565,7 @@ class MetadataMutationExecutor:
                 [manifest],
                 manifest.companions,
                 last_song=True,
+                kept_pictures=(picture.source.path for picture in manifest.matching_pictures),
             ),
         ):
             return self._apply(
@@ -558,6 +575,7 @@ class MetadataMutationExecutor:
                 artwork=artwork,
                 on_step=on_step,
                 completed_folder_operations=completed_folder_operations,
+                intake_approval=intake_approval,
             )
 
     def _apply(
@@ -569,6 +587,7 @@ class MetadataMutationExecutor:
         artwork: EmbeddedArtwork | None,
         on_step: Callable[[str], None] | None,
         completed_folder_operations: Mapping[Path, str] | None,
+        intake_approval: ConfirmedCompanionMoves | None = None,
     ) -> MetadataMutationReceipt:
         """Apply one manifest; ``artwork`` must be exactly the cover a schema 5 manifest binds.
 
@@ -701,10 +720,36 @@ class MetadataMutationExecutor:
             if manifest.has_companion_scope:
                 intake_folders = (
                     saved_intake_folders(self._event_store.session_factory)
-                    if any(move.shared_folder for move in manifest.companions)
+                    if manifest.matching_pictures
+                    or any(move.shared_folder for move in manifest.companions)
                     else ()
                 )
-                require_apply_companion_plan(manifest, intake_folders=intake_folders)
+                intake_album = False
+                if intake_approval and completed_folder_operations is not None:
+                    from beatneat.application.companion_files import matching_companion_plan
+                    from beatneat.application.intake_inbox import is_manual_lane
+                    from beatneat.db.settings_repository import UserSettingsRepository
+
+                    reviewed = matching_companion_plan(
+                        target,
+                        manifest.companions,
+                        intake_approval,
+                        retains_album_companions=manifest.retains_album_companions,
+                        matching_pictures=manifest.matching_pictures,
+                    )
+                    if reviewed is not None and reviewed.intake_album:
+                        with self._event_store.session_factory() as session:
+                            settings = UserSettingsRepository(session).load()
+                        if (
+                            not settings.intake_full_auto
+                            or not is_manual_lane(source.parent, settings.intake_folders)
+                            or reviewed.folder_departures != manifest.folder_departures
+                        ):
+                            raise MetadataMutationError("The confirmed intake album changed.")
+                        intake_album = True
+                require_apply_companion_plan(
+                    manifest, intake_folders=intake_folders, allow_intake_album=intake_album
+                )
                 return
             hold = apply_path_hold(source, target)
             if hold is not None:

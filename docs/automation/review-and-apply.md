@@ -20,6 +20,22 @@ of Various Artists once. A separate personal sort that survives the cleanup prev
 replacement. Full Auto adds sort names only to an otherwise required tag write.
 Its preview includes `sort_names_note`.
 
+Enable [Save each song artist separately](../user-guide/review-and-apply.md#save-each-song-artist-separately)
+with `settings.update` and `{"changes":{"fill_missing_song_artists":true}}`. It defaults
+to false. Check `song_artists` in the Apply preview. Each row includes `path`, ordered
+`before` and `after` lists, `status` and `reason`. A `ready` row uses the recording’s
+credited names. A `cleared` row has an empty `after` list. A `protected` list stays in
+place. Check for the complete display credit and artist IDs before expecting a list.
+With this option on, MP3 and MP2 files with ID3v2.4 keep that version on every write,
+even without a list. In ID3v2.3, `single` means a solo song needs no list. For a
+collaboration, `id3v23` explains why Apply cannot add a list. If the credit changes,
+Apply can still remove a `TXXX:ARTISTS` list that exactly matches the names and ordered
+IDs you applied earlier to this song. The row shows `cleared` and explains why no new
+list takes its place.
+
+The optional `managed_values.song_artists` binds the plan to the confirmation. Replacing
+or removing an exact earlier list keeps the original even with **Database history only**.
+
 With the matching option enabled, Apply can retire an old artist's sort name or a previous
 disc's title. In `sort_names` and `disc_titles`, check `before` and `after`. A `cleared` row
 has a null `after` when no replacement is proven. The manifest binds the exact old value
@@ -1129,6 +1145,10 @@ the same preview moves every audio file in a single-album folder to one new fold
 to one folder for the same album can list copies as `copy: true` in `companion_changes`. A
 conflicting companion destination blocks the affected rename or folder move. Undo reports the
 copied paths sent to recovery in `recovered_companion_copy_paths`.
+
+If the last songs go to a folder holding a byte-for-byte copy, Rename, Apply and Bulk Apply
+can leave both pictures in place. Each folder must have exactly one image for that role.
+The confirmation binds both identities. Check `folder_image_notes` for the retained picture.
 
 When `renamed_count` is zero there is nothing to execute. `library.rename.execute` rebuilds the
 plan, rejects stale confirmation, creates verified backups, and changes paths without changing MP3

@@ -37,6 +37,7 @@ _SECTIONS = {
 _FIELDS = {
     "fill_missing_disc_titles": words.SETTINGS_DISC_TITLES,
     "fill_missing_sort_names": words.FILL_SORT_NAMES_FIELD,
+    "fill_missing_song_artists": words.FILL_SONG_ARTISTS_FIELD,
     "local_lyrics_enabled": words.LOCAL_LYRICS_TITLE,
     "backup_strategy": words.SETTINGS_FIELD_BACKUP_STRATEGY,
     "frames_only_backup": words.SETTINGS_FIELD_FRAMES_ONLY_BACKUP,
@@ -65,6 +66,8 @@ _FIELDS = {
 }
 
 _CHOICES = {
+    ("fill_missing_song_artists", "switch"): words.FILL_SONG_ARTISTS_SWITCH,
+    ("fill_missing_song_artists", "accessible"): words.FILL_SONG_ARTISTS_FIELD,
     ("fill_missing_disc_titles", "switch"): words.SETTINGS_FILL_DISC_TITLES,
     ("fill_missing_disc_titles", "accessible"): words.SETTINGS_DISC_TITLES_ACCESS,
     ("backup_strategy", "full_file"): words.SETTINGS_CHOICE_BACKUP_STRATEGY_FULL_FILE,

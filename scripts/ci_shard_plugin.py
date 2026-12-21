@@ -110,9 +110,11 @@ def pytest_handlecrashitem(crashitem: str, report: Any, sched: Any) -> None:
     report.longrepr = f"{report.longrepr}{hint}"
 
 
-def not_run(collected: Sequence[str], reported: Collection[str]) -> tuple[str, list[str]]:
+def not_run(
+    collected: Sequence[str], reported: Collection[str], *, worker_ended: bool = False
+) -> tuple[str, list[str]]:
     """The collected tests without any result, by file: a summary line ("" when every test
-    reported) and the files none of whose tests reported.
+    reported and no worker ended) and the files none of whose tests reported.
 
     A shard's workers run with ``--max-worker-restart=0``: once one ends (killed for memory,
     or past ``--timeout``), xdist stops the run and the tests still queued never start. The
@@ -122,7 +124,7 @@ def not_run(collected: Sequence[str], reported: Collection[str]) -> tuple[str, l
     total = Counter(nodeid.partition("::")[0] for nodeid in collected)
     ran = Counter(nodeid.partition("::")[0] for nodeid in collected if nodeid in reported)
     missing = sum(total.values()) - sum(ran.values())
-    if not missing:
+    if not missing and not worker_ended:
         return "", []
     never = [path for path in total if not ran[path]]
     partly = sum(1 for path in total if 0 < ran[path] < total[path])
@@ -140,6 +142,14 @@ class _NotRun:
         self.collected: list[str] = []
         self.reported: set[str] = set()
         self.ended: list[str] = []
+        self.replaced: set[str] = set()
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_configure_node(self, node: Any) -> None:
+        # xdist configures the initial workers before processing any worker exits.
+        # After a crash it configures the replacement immediately after testnodedown.
+        if self.ended:
+            self.replaced.add(self.ended[-1])
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_xdist_node_collection_finished(self, node: Any, ids: Sequence[str]) -> None:
@@ -159,11 +169,14 @@ class _NotRun:
             self.ended.append(str(getattr(getattr(node, "gateway", None), "id", "a worker")))
 
     def pytest_terminal_summary(self, terminalreporter: Any) -> None:
-        summary, never = not_run(self.collected, self.reported)
+        summary, never = not_run(self.collected, self.reported, worker_ended=bool(self.ended))
         if not summary:
             return
-        if self.ended:
-            summary += f"; worker {', '.join(self.ended)} ended and was not replaced"
+        if not self.collected:
+            summary = f"{NOT_RUN_PREFIX}file count unknown because collection did not finish"
+        for worker in self.ended:
+            outcome = "was replaced" if worker in self.replaced else "was not replaced"
+            summary += f"; worker {worker} ended and {outcome}"
         terminalreporter.write_sep("=", "tests that never ran")
         terminalreporter.write_line(summary)
         for path in never:

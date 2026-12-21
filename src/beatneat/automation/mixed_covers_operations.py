@@ -69,6 +69,7 @@ from beatneat.application.mixed_covers import (
     MixedCoverRules,
     plan_mixed_covers,
 )
+from beatneat.application.mutation_plan import keep_artist_list_version
 from beatneat.application.plex_poster_state import image_size
 from beatneat.audio.formats import media_format_for_path
 from beatneat.audio.media import read_media_compilation_flag
@@ -266,6 +267,11 @@ def _write_settings(settings: Any) -> dict[str, Any]:
         "embed_artwork": bool(getattr(settings, "embed_artwork", False)),
         "backup_directory": str(getattr(settings, "backup_directory", "") or ""),
         "artwork_max_dimension": int(getattr(settings, "artwork_max_dimension", 0) or 0),
+        **(
+            {"fill_missing_song_artists": True}
+            if getattr(settings, "fill_missing_song_artists", False)
+            else {}
+        ),
     }
 
 
@@ -881,6 +887,9 @@ class MixedCoversOperations:
             ],
             "backup_directory": settings.backup_directory,
         }
+        keep_version = any(keep_artist_list_version(path, settings) for path in paths)
+        if keep_version:
+            plan_document["keep_artist_list_version"] = True
         plan_id = hashlib.sha256(
             json.dumps(plan_document, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
@@ -897,6 +906,7 @@ class MixedCoversOperations:
             selected_height=int(height),
             cohort=cohort,
             source_identities=identities,
+            keep_artist_list_version=keep_version,
             scope="exact",
             cover_only=True,
             strong_cover_evidence=True,

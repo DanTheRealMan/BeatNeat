@@ -2719,8 +2719,35 @@ def _write_changes(
     return found
 
 
+def _song_artist_changes(managed: Mapping[str, Any]) -> tuple[FieldChange, ...]:
+    """Use the complete recorded order. A protected list never counts as an edit."""
+    from beatneat.domain.song_artists import SongArtistPlan
+    from beatneat.domain.tag_editor import TagPatch
+
+    def names(values: Sequence[str]) -> str | None:
+        return " · ".join(f"{i}. {name}" for i, name in enumerate(values, 1)) or None
+
+    patch = managed.get("tag_patch")
+    try:
+        if isinstance(patch, dict) and "release_fill" in patch:
+            saved = dict(TagPatch.from_document(patch).fields).get("song_artists")
+            if saved:
+                return (FieldChange("song_artists", "Separate artists", None, names(saved)),)
+        elif managed.get("song_artists") is not None:
+            plan = SongArtistPlan.from_document(managed["song_artists"])
+            if plan.changes():
+                return (
+                    FieldChange(
+                        "song_artists", "Separate artists", names(plan.previous), names(plan.values)
+                    ),
+                )
+    except (TypeError, ValueError):
+        return ()
+    return ()
+
+
 def field_changes(payload_document: str) -> tuple[FieldChange, ...]:
-    """The changes of one ``PREPARED`` payload (empty when it has no before-state)."""
+    """Read changes with a recorded before-state, including an explicit artist list."""
 
     try:
         payload = json.loads(payload_document)
@@ -2731,8 +2758,12 @@ def field_changes(payload_document: str) -> tuple[FieldChange, ...]:
         return ()
     state = payload.get(TAG_BEFORE_STATE_KEY)
     managed = manifest.get("managed_values")
-    if not isinstance(state, dict) or not isinstance(managed, dict):
+    if not isinstance(managed, dict):
         return ()
+    # An explicit plan carries the previous list even without a general tag snapshot.
+    artists = _song_artist_changes(managed)
+    if not isinstance(state, dict):
+        return artists
     if managed.get("letter_run_id"):
         patch = managed.get("tag_patch")
         if not isinstance(patch, dict):
@@ -2791,7 +2822,7 @@ def field_changes(payload_document: str) -> tuple[FieldChange, ...]:
             ("artist_sort", "Artist sort"),
             ("album_artist_sort", "Album artist sort"),
         )
-    changes: list[FieldChange] = []
+    changes = list(artists)
     for field_name, label in fields:
         if field_name not in managed:
             continue
@@ -3593,7 +3624,7 @@ def _fold_chunk_runs(
                     newest,
                     key=f"chunkrun:{run}",
                     title=f"Filled missing release fields in {plural(fill.count, 'file')}",
-                    detail=counts.detail("Fill missing disc titles and sort names"),
+                    detail=counts.detail("Fill missing disc titles, sort names and artist lists"),
                     description=WriteDescription(
                         0,
                         None,

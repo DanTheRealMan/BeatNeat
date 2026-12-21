@@ -1745,10 +1745,70 @@ otra. Una pista retenida puede recibir su carátula revisada como se explicó an
 '''
 
 [sections."review.what-apply-writes"]
-source_sha256 = "6278ebd791e3d6532440e6fa39ceabb1d508fe83247efd4a399c975fa70aaf6c"
+source_sha256 = "4795b63580adf441d59148fdce7f662688b09e038cfced66850c1eaef8bcd0ab"
 approved = false
 parts = 2
 continued_list = false
+
+[sections."review.separate-song-artists"]
+source_sha256 = "c202d83b45f2db6c405d9da031b0eb1a51e3f7621fcef103a81c718f2c0e383f"
+approved = false
+text = '''
+## Guardar por separado a cada artista de la canción
+
+Activa **Ajustes > Etiquetas y nombres > Nombres de artistas > Avanzado > Guardar por separado a cada artista de la canción**.
+La opción está desactivada al principio. La etiqueta Artista sigue diciendo «The Alders feat. The Feathers».
+Si el servidor lee la lista adicional, puede encontrar la canción tanto en The Alders como en The Feathers.
+
+En Revisión, comprueba **Artistas por separado** antes de aplicar los cambios a una o varias
+canciones. BeatNeat toma los nombres tal como figuran en la grabación aprobada de MusicBrainz,
+en el orden de los créditos. Revisión indica si alguno difiere del nombre principal del artista.
+Los ID de los artistas deben coincidir en orden. La etiqueta Artista y los ID deben
+incluir a todos los artistas de la grabación. Si los ajustes dejan fuera a un invitado
+de la etiqueta Artista, la canción se queda sin lista. Un grupo con «&» en el nombre se
+mantiene unido. Las canciones de un solo artista se quedan sin lista. El artista del álbum
+sigue igual.
+
+Si conservas el artista, la lista queda como está. Revisión también te indica si otra
+etiqueta del archivo contiene el nombre del artista. En ese caso, BeatNeat mantiene
+la lista intacta. Un salto de línea en un nombre impide crear una lista.
+
+Si activas la opción, los archivos MP3 y MP2 con ID3v2.4 conservan esa versión
+de la etiqueta en cada edición. Así, una canción de un solo artista sin lista
+puede tener una si más adelante añades a un invitado. Si desactivas la opción,
+se aplican las reglas habituales de estas etiquetas. Si cambias la opción después
+de la vista previa, vuelve a abrir la vista previa antes de confirmar.
+
+Si cambian los nombres o su orden, al aplicar los cambios o en el modo automático BeatNeat
+puede sustituir o quitar la lista. Los nombres y los ID del archivo deben coincidir exactamente
+con un crédito que ya aplicaste, aunque Picard haya escrito la lista. Un cambio de grafía en
+la grabación puede actualizar la lista aunque los ID no cambien. Si conservas el álbum, no se
+crea una lista nueva. Si cambian los ID, se puede quitar la lista anterior que coincida.
+BeatNeat conserva el original para deshacer el cambio incluso con **Solo historial de la base de datos**.
+Las demás listas se mantienen. Consulta la vista previa antes de aplicar los cambios.
+
+El modo automático solo actualiza la lista cuando ya tiene que escribir otras etiquetas.
+Su vista previa avisa de posibles cambios. El resultado y Actividad muestran los nombres
+anteriores y nuevos o la lista que se ha conservado. Conservar una lista nunca detiene el modo automático.
+
+Para canciones terminadas, [Rellenar](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
+requiere una lista vacía y los ID de artista correspondientes en el archivo. Al añadir una
+lista se respeta tu ajuste de copias de seguridad. Elige copias completas para poder deshacer el cambio.
+
+Navidrome, Kodi, Music Assistant y Emby leen esta lista. Jellyfin la lee si activas
+la opción *Prefer non-standard artists tag* de la biblioteca. Plex la ignora.
+En los archivos M4A, Emby solo lee el primer nombre.
+
+BeatNeat no añade listas a los MP3 con la versión antigua de las etiquetas (2.3).
+Lo mismo ocurre con los MP2. Algunos servidores agruparían los dos nombres en
+un solo artista. Rellenar solo muestra esta explicación para las colaboraciones.
+Una canción de un solo artista no necesita una lista.
+
+Si el archivo pasó a la versión 2.3 después de guardar la lista, consulta la vista
+previa cuando cambie un invitado o la grafía de un nombre. Al aplicar los cambios,
+BeatNeat puede quitar la lista anterior si coincide con el crédito que aplicaste
+antes. Mantiene la versión 2.3 y no añade una lista nueva. Deshacer recupera la anterior.
+'''
 
 [sections."review.classical-works-and-movements"]
 source_sha256 = "0e04131b337e5a69e648c039867c76cdf2e7baab3212f825a870fb339f758fa2"
@@ -2401,7 +2461,7 @@ de los propios archivos.
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "87b59324c42f9dbc6a7230afb292fceb4f1ec164d56b3fac511d4cd21c509965"
+source_sha256 = "4fd42c349d7f78a3704cef857be094433fe9626e6227be6de001c884716bdd5b"
 approved = false
 text = '''
 ## Conversión de formato
@@ -2428,6 +2488,9 @@ En Herramientas, abre **Conversión de formato**. En la Biblioteca, elige «Conv
    que se omitirán. Si conviertes un archivo con pérdidas a un formato sin pérdidas, obtendrás
    el mismo audio en un archivo más grande. Si vuelves a codificar audio con pérdidas en un formato
    con pérdidas, la calidad se reducirá aún más.
+   La conversión copia el crédito de la etiqueta Artista. La vista previa te avisa si
+   el archivo nuevo omitirá la lista de artistas por separado (`ARTISTS`), tanto si la
+   guardó BeatNeat como si la guardó otro editor de etiquetas.
 5. Antes de confirmar, revisa lo que indica **Convertir archivos**. Verás si el original se queda
    donde está o pasa a la carpeta de recuperación. Si eliges **Reemplazar el original**, puedes
    recuperarlo con **Deshacer la conversión seleccionada…**. La herramienta y la barra de actividad muestran el progreso y
@@ -4556,7 +4619,7 @@ archivos se quedan donde están.
 '''
 
 [sections."review.one-album-one-folder"]
-source_sha256 = "7a5133846941eb5e3b5fa884ecaabbe6c86ba8adb040397ee2ee2bf72e55eebb"
+source_sha256 = "261aabaa62d702927e59763e001e3428fc572508c5231c43c5a9df06dc87ad56"
 approved = false
 text = '''
 ### Un álbum, una carpeta
@@ -4618,7 +4681,7 @@ El álbum conserva su carpeta y la vista previa te explica el motivo si se cumpl
 - La carpeta contiene un archivo que aún no está en la Biblioteca (analízalo primero) o una
   canción de otro álbum que no está seleccionada.
 - El álbum tiene más de 256 canciones, el máximo que admite Renombrar en una sola operación.
-- La carpeta nueva ya contiene una carátula con ese nombre o dos de las carpetas del álbum
+- La carpeta nueva contiene una carátula distinta con ese nombre o dos de las carpetas del álbum
   contienen carátulas del mismo nombre.
 
 Renombrar usa las etiquetas actuales de las canciones. Si has aprobado otro año, aplica
@@ -4635,7 +4698,7 @@ ninguna de estas reglas y las canciones de las carpetas de disco pasan a la carp
 '''
 
 [sections."review.long-names-and-taken-names"]
-source_sha256 = "b3560a5cf69df4b14504fdb42bc4753240d69f43166ec1ba73a115c6c495ed9a"
+source_sha256 = "a1edbc871c6ed30c3d41a0848633fe100c646757b92048c1a4c20623368913bb"
 approved = false
 parts = 4
 continued_list = false

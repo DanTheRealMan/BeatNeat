@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 from mutagen.flac import FLAC
-from mutagen.id3 import ID3, TPE1, TPE2, TSO2, TSOP
+from mutagen.id3 import ID3, TMOO, TPE1, TPE2, TSO2, TSOP
 from mutagen.mp4 import MP4
 from tests.unit.application.test_sort_name_plan import ACT, ALBUM, GUEST
 from tests.unit.audio.test_sort_names import _source, _values
@@ -51,7 +51,7 @@ def test_changing_the_guest_alone_preserves_the_main_artists_sort(form, order):
     assert sort_belongs_to_old_artist(credit, "Jane Finch with Guest Act", order, (), ())
 
 
-def _song(path, credit, order, with_ids):
+def _song(path, credit, order, with_ids, *, id3_version=3):
     _source(path)
     ids = MusicBrainzTags(artist_ids=(ACT, GUEST), album_artist_ids=(ACT, GUEST))
     if path.suffix == ".mp3":
@@ -63,7 +63,10 @@ def _song(path, credit, order, with_ids):
             tags.add(role(encoding=1, text=[order]))
         if with_ids:
             apply_id3_musicbrainz(tags, ids)
-        tags.save(path, v2_version=3)
+        if id3_version == 4:
+            # A v2.4-only mood keeps the version even on an Apply before opting in to Fill.
+            tags.add(TMOO(encoding=3, text=["Calm"]))
+        tags.save(path, v2_version=id3_version)
     else:
         mp4 = path.suffix == ".m4a"
         audio = MP4(path) if mp4 else FLAC(path)

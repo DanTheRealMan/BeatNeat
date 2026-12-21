@@ -26,6 +26,7 @@ from beatneat.db.models import (
 from beatneat.db.repositories import InventoryRecord
 from beatneat.domain.album_frames import AlbumFramePlan
 from beatneat.domain.album_title import album_title_key
+from beatneat.domain.artist_names import split_featured_credit
 from beatneat.domain.identification import carries_exact_values
 from beatneat.domain.release_identity import (
     VARIOUS_ARTISTS_ID,
@@ -71,7 +72,7 @@ class _PreviousSorts(NamedTuple):
         return SortNames(track, album) if track or album else None
 
 
-def _name(value: object) -> str:
+def credit_name_key(value: object) -> str:
     if not isinstance(value, str):
         return ""
     # Punctuation, case and accent marks may differ. Never drop articles or substitute aliases.
@@ -115,15 +116,33 @@ def sort_name_previews(manifests: Sequence[MutationManifest]) -> dict[str, Any]:
     return {"sort_names": rows} if rows else {}
 
 
+def guest_in_title(display: object, written: str | None) -> bool:
+    split = split_featured_credit(display) if isinstance(display, str) else None
+    return bool(split and credit_name_key(split.primary) == credit_name_key(written))
+
+
+def missing_artist_id(identities: object) -> bool:
+    return isinstance(identities, list) and any(
+        isinstance(person, dict) and not canonical_uuid(person.get("artist_id"))
+        for person in identities
+    )
+
+
 def _role(
     evidence: dict[str, Any],
     written: str | None,
     ids: tuple[str, ...],
     existing: tuple[str, ...],
+    *,
+    song: bool = True,
 ) -> _Role:
     if existing:
         return _Role("present", "Already filled.")
     identities = evidence.get("artist_identities")
+    if song and guest_in_title(evidence.get("artist_credit"), written):
+        return _Role("mismatch", "The guest is in the title, by your setting.")
+    if missing_artist_id(identities):
+        return _Role("mismatch", "MusicBrainz has no ID for one of the artists.")
     if not isinstance(identities, list) or not identities:
         return _Role("needs_research", "Needs research first. No saved artist ID.")
     credit = evidence.get("artist_credit_names")
@@ -139,16 +158,16 @@ def _role(
         return _Role("mismatch", "The artist IDs do not match one artist.")
     if (
         not written
-        or not _name(written)
+        or not credit_name_key(written)
         or is_various_artists_name(written)
-        or _name(identity.get("credited_name")) != _name(written)
-        or _name(evidence.get("artist_credit")) != _name(written)
+        or credit_name_key(identity.get("credited_name")) != credit_name_key(written)
+        or credit_name_key(evidence.get("artist_credit")) != credit_name_key(written)
     ):
         return _Role("mismatch", "The name differs from the saved artist credit.")
-    main_name = _name(identity.get("canonical_name"))
+    main_name = credit_name_key(identity.get("canonical_name"))
     if not main_name:
         return _Role("needs_research", "Needs research first. No saved main name.")
-    if _name(identity.get("credited_name")) != main_name:
+    if credit_name_key(identity.get("credited_name")) != main_name:
         return _Role("mismatch", "This artist is credited under another name.")
     value = identity.get("sort_name")
     if not isinstance(value, str) or not valid_spelling(value) or is_various_artists_name(value):
@@ -156,19 +175,19 @@ def _role(
     return _Role("ready", None, value, artist_id)
 
 
-def _credits(
+def saved_credits(
     session: Session,
     source: Path,
     candidate: IdentificationCandidateModel,
     recording_id: str,
     *,
     finished: bool,
-) -> Iterator[dict[str, Any]]:
+) -> Iterator[tuple[bool, dict[str, Any]]]:
     """First the approval's research, then only for Fill, newer runs on the same song."""
     if candidate.identification_run_id is None:
         return
     query = (
-        select(ProviderResultModel.payload)
+        select(ProviderResultModel.result_kind, ProviderResultModel.payload)
         .join(
             IdentificationRunModel,
             IdentificationRunModel.id == ProviderResultModel.identification_run_id,
@@ -202,19 +221,19 @@ def _credits(
                 IdentificationRunModel.created_at > run.created_at,
             ).order_by(IdentificationRunModel.created_at.desc(), IdentificationRunModel.id.desc())
         )
-    for statement in queries:
+    for index, statement in enumerate(queries):
         # Read the original credits first. The optional supplement can only fill missing roles.
         statement = statement.order_by(ProviderResultModel.result_kind)
-        for raw in session.scalars(statement).yield_per(1):
+        for kind, raw in session.execute(statement).yield_per(1):
             try:
                 payload = json.loads(raw)
-            except ValueError:
+            except (ValueError, TypeError, RecursionError):
                 continue
             if (
                 isinstance(payload, dict)
                 and canonical_uuid(payload.get("recording_id")) == recording_id
             ):
-                yield payload
+                yield kind == "recording" and index == 0, payload
 
 
 def finished_sort_names(
@@ -404,7 +423,7 @@ def _plan(
         return skip("mismatch")
     track: _Role | None = None
     release: _Role | None = None
-    for payload in _credits(session, source, candidate, recording_id, finished=finished):
+    for _, payload in saved_credits(session, source, candidate, recording_id, finished=finished):
         if not isinstance(payload.get("releases"), list):
             continue
         releases = [
@@ -429,6 +448,7 @@ def _plan(
                 album_artist,
                 ids.album_artist_ids,
                 () if cleared or previous.album_artist else current.album_artist_sort,
+                song=False,
             )
         if payload.get("sort_lookup_unavailable") is True:
             if track.status == "needs_research":

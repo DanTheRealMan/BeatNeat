@@ -177,8 +177,54 @@ def test_full_auto_activity_reports_each_shared_album_once(qtbot: QtBot, languag
             assert lines.count(" ".join(year_note(album).split())) == 1
 
 
+def test_full_auto_activity_explains_a_deferred_rename_and_a_neighbouring_cover(qtbot: QtBot):
+    from beatneat.ui.full_auto_panel import FullAutoDecisionPanel
+
+    panel = FullAutoDecisionPanel()
+    qtbot.addWidget(panel)
+    album = AlbumYear("Coastlines", "1969", deferred_folder="Coastlines (1969)")
+    warning = "cover.jpg in Piers may belong to Coastlines, whose songs are still there."
+    panel.set_finished({"album_years": [album.document()], "folder_image_notes": [warning]})
+    feed = panel.activity_feed
+    lines = [feed.item(i).text() for i in range(feed.count())]
+    assert lines.count(album.message) == 1
+    assert lines.count(warning) == 1
+
+
+@pytest.mark.parametrize("language", ["en", "de", "fr", "es"])
+def test_full_auto_activity_keeps_the_servers_album_decisions(qtbot: QtBot, language: str):
+    from beatneat.ui.full_auto_panel import FullAutoDecisionPanel
+
+    panel = FullAutoDecisionPanel()
+    qtbot.addWidget(panel)
+    messages = {
+        "unresolved": "1 song of Coastlines is unresolved, so the album stays in its folder.",
+        "settled": "Rename would move Coastlines to Coastlines (1969).",
+        "minority": "Research for this song names another release than the rest of Coastlines.",
+        "tie": "Check the release of Coastlines in Review.",
+        "split": "Coastlines already has two folders.",
+    }
+    ordinary = AlbumYear("North Pier", "2004", 3, 4)
+    notes = [
+        {"album": "Coastlines", "folder_notice": kind, "message": message}
+        for kind, message in messages.items()
+    ]
+    with using_catalog(load_catalog(language)):
+        panel.set_finished({"album_years": [ordinary.document(), *notes]})
+        feed = panel.activity_feed
+        lines = [feed.item(i).text() for i in range(feed.count())]
+        assert lines[-len(notes) :] == list(messages.values())
+        assert year_note(ordinary) not in lines
+        # Extra year fields must not turn a server notice into a localized year summary.
+        assert (
+            year_document_note({**ordinary.document(), "folder_notice": "split"})
+            == ordinary.message
+        )
+
+
+@pytest.mark.parametrize("blocked", [False, True])
 def test_full_auto_path_preview_preserves_the_shared_folder_note(
-    qtbot: QtBot, tmp_path, monkeypatch
+    qtbot: QtBot, tmp_path, monkeypatch, blocked: bool
 ):
     from types import SimpleNamespace
 
@@ -187,8 +233,13 @@ def test_full_auto_path_preview_preserves_the_shared_folder_note(
 
     path = tmp_path / "Incoming" / "one.mp3"
     album = AlbumYear("Coastlines", None, release_note="disputed")
+    notice = {
+        "album": "North Pier",
+        "folder_notice": "settled",
+        "message": "Rename would move North Pier to North Pier (1987).",
+    }
     authority = {
-        "album_years": [album.document()],
+        "album_years": [album.document(), notice],
         "companion_moves": [
             {
                 "path": str(path),
@@ -198,6 +249,9 @@ def test_full_auto_path_preview_preserves_the_shared_folder_note(
             }
         ],
     }
+    if blocked:
+        reason = "A folder companion destination already exists: cover"
+        authority = {"folder_image_holds": [{"path": str(path), "reason": reason}]}
     service = SimpleNamespace(
         preview_full_auto=lambda _paths: {"confirmation_id": "exact", "preview": authority}
     )
@@ -216,4 +270,6 @@ def test_full_auto_path_preview_preserves_the_shared_folder_note(
     monkeypatch.setattr(full_auto_controller, "confirm_write", decline)
     with using_catalog(load_catalog("fr")):
         worker.run()
-        assert seen == [year_note(album)]
+        assert seen == (
+            [f"one.mp3: {reason}"] if blocked else [year_note(album), notice["message"]]
+        )

@@ -461,6 +461,11 @@ def _changes(manifest: MutationManifest) -> list[dict[str, Any]]:
                 },
             )
         )
+    if values.song_artists is not None and (artist_changes := values.song_artists.changes()):
+        artists = artist_changes["song_artists"]
+        rows.append(
+            {"field": "Separate artists", "before": artists["current"], "after": artists["planned"]}
+        )
     if values.sort_names is not None:
         for key, change in values.sort_names.changes().items():
             label = "Artist sort" if key == "artist_sort" else "Album artist sort"
@@ -476,6 +481,27 @@ def _changes(manifest: MutationManifest) -> list[dict[str, Any]]:
         ):
             rows.append({"field": "Various Artists sort name", "after": None})
     return rows
+
+
+def _artist_note(manifest: MutationManifest) -> dict[str, str]:
+    plan = manifest.managed_values.song_artists
+    if plan is None:
+        return {}
+    lines = [
+        plan.reason
+        if plan.existing and plan.status in {"protected", "unsafe"}
+        else f"Separate artists. {plan.reason}"
+    ]
+    if plan.display:
+        lines.append(f"Artist — {plan.display}")
+    if plan.existing and plan.status not in {"protected", "unsafe"}:
+        names = " · ".join(f"{i}. {name}" for i, name in enumerate(plan.existing, 1))
+        lines.append(f"Separate artists stay as they are: {names}")
+    if plan.previous:
+        lines.append("Previous MusicBrainz artist IDs — " + " · ".join(plan.previous_ids))
+    if plan.artist_ids:
+        lines.append("MusicBrainz artist IDs — " + " · ".join(plan.artist_ids))
+    return {"song_artists_note": " · ".join(lines)}
 
 
 def _project(
@@ -505,6 +531,7 @@ def _project(
             else "move"
         ),
         "tags": _changes(manifest),
+        **_artist_note(manifest),
         **(
             {
                 "disc_title_note": (

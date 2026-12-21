@@ -83,11 +83,11 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
         "Planning a tag edit", "tracks", "scan", False, title="Tag edit preview"
     ),
     "library.tags.release.preview": RunKind(
-        "Checking disc titles and sort names",
+        "Checking disc titles, sort names and artist lists",
         "songs",
         "scan",
         False,
-        title="Disc titles and sort names preview",
+        title="Disc titles, sort names and artist lists preview",
     ),
     "library.tags.undo": RunKind(
         "Undoing a tag edit", "songs", "undo", True, title="Tag edit undone"
@@ -412,11 +412,11 @@ RUN_KINDS: Final[dict[str, RunKind]] = {
 
 # Fill uses the same confirmed batch writer as an ordinary tag edit.
 _FILL: Final = RunKind(
-    "Filling disc titles and sort names",
+    "Filling disc titles, sort names and artist lists",
     "songs",
     "apply",
     True,
-    title="Disc titles and sort names filled",
+    title="Disc titles, sort names and artist lists filled",
 )
 DISPLAY_KINDS: Final = (*RUN_KINDS.values(), _FILL)
 

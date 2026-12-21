@@ -43,6 +43,7 @@ from beatneat.application.mutation_plan import (
     bind_wav_riff_info,
     build_mutation_manifest,
     deserialize_mutation_manifest,
+    keep_artist_list_version,
     serialize_mutation_manifest,
 )
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
@@ -917,6 +918,17 @@ class TagEditorOperations:
                     current = decisions(session, records).get(write.inventory_id)
                     if len(writes) != 1 or not current or current.id != release_approval:
                         raise ValueError("The approved release changed. Preview again.")
+                    if "song_artists" in dict(patch.fields):
+                        from beatneat.application.release_fill import plan as plan_fill
+
+                        checked = plan_fill(session, settings, record, current)
+                        if (
+                            not settings.fill_missing_song_artists
+                            or checked.patch != patch
+                            or not checked.song_artists
+                            or checked.song_artists != manifest.managed_values.song_artists
+                        ):
+                            raise ValueError("The approved artist credit changed. Preview again.")
                 elif release_approval is not None:
                     raise ValueError(_STALE)
                 if lyric_file is not None:
@@ -1128,6 +1140,10 @@ def _require_context(
     *,
     names_root: Path | None = None,
 ) -> None:
+    if manifest.managed_values.keep_artist_list_version != keep_artist_list_version(
+        record.path, settings
+    ):
+        raise ValueError("The separate artist setting changed. " + _STALE)
     if names_root is not None:
         try:
             current_names_root = _name_root(record.path, roots)

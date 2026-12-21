@@ -6,9 +6,9 @@ import os
 import re
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final
+from typing import Final, Literal
 
 from beatneat.application.intake_inbox import is_manual_lane
 from beatneat.application.metadata_mutation import (
@@ -20,6 +20,7 @@ from beatneat.application.mutation_plan import (
     CompanionFolderDeparture,
     CompanionMove,
     FolderRestRef,
+    MatchingPicture,
     PathIdentity,
 )
 from beatneat.audio.id3_writer import ManagedID3Values
@@ -30,6 +31,7 @@ from beatneat.domain.folder_art import PLEX_IMAGE_SUFFIXES, folder_art_kind
 
 TRACK_COMPANION_SUFFIXES: Final = frozenset({".lrc", *PLEX_IMAGE_SUFFIXES})
 COMPANION_PATH_HOLD: Final = "has companion files: use Rename to move them together"
+SHARED_FOLDER_HOLD: Final = "Use Rename to review this folder's shared companion files."
 SHARED_COMPANION_UNDO_NOTE: Final = (
     "This track also moved the album's shared images. Undo this track last to put them back."
 )
@@ -42,6 +44,9 @@ class ConfirmedCompanionPlan:
     retains_album_companions: bool = False
     # 0.9.2: what moves along after this song, the album's last.
     folder_rest: FolderRestRef | None = None
+    # Only Full Auto's exact whole-album preview can supply this permission.
+    intake_album: bool = False
+    matching_pictures: tuple[MatchingPicture, ...] = ()
 
 
 type ConfirmedCompanionMoves = Mapping[str, Sequence[ConfirmedCompanionPlan]]
@@ -54,8 +59,24 @@ def album_copy_deferred(plans: Sequence[ConfirmedCompanionPlan]) -> bool:
     )
 
 
+def occupied_image_message(role: str) -> str:
+    return f"A folder companion destination already exists: {role}"
+
+
+@dataclass(frozen=True, slots=True)
+class ImageConflict:
+    """The role that blocked a move, independently of the text shown to the user."""
+
+    kind: Literal["destination_taken", "two_covers_same_role"]
+    role: str
+
+
 class CompanionFileError(RuntimeError):
     """An accompanying file could not be planned unambiguously."""
+
+    def __init__(self, message: str, *, conflict: ImageConflict | None = None) -> None:
+        super().__init__(message)
+        self.conflict = conflict
 
 
 @dataclass(slots=True)
@@ -90,11 +111,22 @@ def is_copyable_album_image(path: Path) -> bool:
     return is_album_companion(path) and folder_art_kind(path.name) != "plex_background"
 
 
+def intake_cover_only(siblings: Sequence[Path]) -> bool:
+    """Only cover art can leave a hand-managed intake folder with its complete album."""
+    images = [path for path in siblings if is_album_companion(path)]
+    return bool(images) and all(
+        folder_art_kind(path.name) in {"plex_poster", "wmp_album_art"} for path in images
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class AlbumImageIdentity:
     release_id: str | None
     album: str
     artist: str
+    # Keep the spelling from the tags for the preview. Only the fields above decide ownership.
+    album_name: str = field(default="", compare=False)
+    artist_name: str = field(default="", compare=False)
 
     def agrees(self, other: AlbumImageIdentity) -> bool:
         if self.release_id and other.release_id:
@@ -118,7 +150,9 @@ def album_image_identity(path: Path, values: ManagedID3Values | None = None) -> 
         if values.musicbrainz is not None and values.musicbrainz.album_id is not None:
             release_id = next(iter(values.musicbrainz.album_id), None)
     # Keep edition qualifiers and accents. Collapsing them can mix different albums.
-    return AlbumImageIdentity(release_id, _album_text(album), _album_text(artist))
+    return AlbumImageIdentity(
+        release_id, _album_text(album), _album_text(artist), album or "", artist or ""
+    )
 
 
 def _album_text(value: str | None) -> str:
@@ -209,16 +243,20 @@ def same_stem_media(names: Sequence[Path], audio: Path) -> bool:
 
 def apply_path_hold(source: Path, target: Path) -> str | None:
     """Keep metadata writes from detaching a possible track or folder companion."""
+    return companion_path_check(source, target)[0]
 
+
+def companion_path_check(source: Path, target: Path) -> tuple[str | None, bool]:
+    """Return the hold and whether a possible companion needs explicit review."""
     if str(source) == str(target):
-        return None
+        return None, False
     try:
         siblings = folder_paths(source.parent)
     except CompanionFileError:
-        return "Could not check for companion files. Use Rename to review the path change."
+        return "Could not check for companion files. Use Rename to review the path change.", False
     if has_possible_companions(source, siblings, folder_may_change=source.parent != target.parent):
-        return COMPANION_PATH_HOLD
-    return None
+        return COMPANION_PATH_HOLD, True
+    return None, False
 
 
 def has_possible_companions(
@@ -242,13 +280,20 @@ def matching_companion_plan(
     confirmed: ConfirmedCompanionMoves,
     *,
     retains_album_companions: bool,
+    matching_pictures: Sequence[MatchingPicture] = (),
 ) -> ConfirmedCompanionPlan | None:
+    choices = confirmed.get(str(target), ())
+    if not matching_pictures and any(plan.matching_pictures for plan in choices):
+        # The source can disappear after Full Auto confirms the batch. A plain audio
+        # move then has no companion to trigger the usual path hold.
+        raise CompanionReviewRequired(target, tuple(moves))
     current = tuple(move.document() for move in moves)
     return next(
         (
             planned
-            for planned in confirmed.get(str(target), ())
+            for planned in choices
             if current == planned.companions
+            and tuple(matching_pictures) == planned.matching_pictures
             and retains_album_companions == planned.retains_album_companions
         ),
         None,
@@ -305,8 +350,10 @@ def apply_companion_moves(
     target: Path,
     *,
     allow_folder_companions: bool,
+    allow_intake_album: bool = False,
     predecessor_paths: Collection[Path] = (),
     copy_values: ManagedID3Values | None = None,
+    matching_pictures: list[MatchingPicture] | None = None,
     intake_folders: Sequence[str],
 ) -> tuple[tuple[CompanionMove, ...], bool]:
     """Plan the companions a reviewed single audio path change would carry."""
@@ -329,11 +376,13 @@ def apply_companion_moves(
         if source not in remaining_audio:
             raise CompanionFileError("The audio source left the folder during companion planning.")
         if remaining_audio == {source}:
-            if not allow_folder_companions or manual_lane:
-                raise CompanionFileError(
-                    "Use Rename to review this folder's shared companion files."
-                )
-            moves += album_companion_moves(source_siblings, target_siblings, target.parent)
+            if not allow_folder_companions or (
+                manual_lane and not (allow_intake_album and intake_cover_only(source_siblings))
+            ):
+                raise CompanionFileError(SHARED_FOLDER_HOLD)
+            moves += album_companion_moves(
+                source_siblings, target_siblings, target.parent, matching_pictures=matching_pictures
+            )
         else:
             retains_album_companions = True
             if copy_values is not None and not manual_lane:
@@ -354,26 +403,78 @@ def apply_companion_moves(
     return moves, retains_album_companions
 
 
+def album_image_roles(paths: Sequence[Path]) -> set[str]:
+    """Names already taken by images in the destination, regardless of format."""
+    return {path.stem.casefold() for path in paths if path.suffix.casefold() in PLEX_IMAGE_SUFFIXES}
+
+
+def _matching_picture(
+    source: Path, source_paths: Sequence[Path], target_paths: Sequence[Path]
+) -> MatchingPicture | None:
+    """A single destination may satisfy a single source of this role, without a write."""
+    role = source.stem.casefold()
+
+    def pictures(paths: Sequence[Path]) -> list[Path]:
+        return [
+            path
+            for path in paths
+            if path.suffix.casefold() in PLEX_IMAGE_SUFFIXES and path.stem.casefold() == role
+        ]
+
+    targets = pictures(target_paths)
+    if len(targets) != 1 or pictures(source_paths) != [source]:
+        return None
+    try:
+        return MatchingPicture(capture_file_identity(source), capture_file_identity(targets[0]))
+    except (OSError, MetadataMutationError, ValueError):
+        return None
+
+
+def require_matching_pictures(pictures: Sequence[MatchingPicture]) -> None:
+    """Check the confirmed identities and unique roles again before the audio moves."""
+    if not pictures:
+        return
+    sources = folder_paths(pictures[0].source.path.parent)
+    targets = folder_paths(pictures[0].destination.path.parent)
+    for picture in pictures:
+        if _matching_picture(picture.source.path, sources, targets) != picture:
+            raise CompanionFileError("The album pictures changed after preview.")
+
+
 def album_companion_moves(
     source_paths: Sequence[Path],
     target_paths: Sequence[Path],
     target_folder: Path,
     *,
     copy: bool = False,
+    matching_pictures: list[MatchingPicture] | None = None,
 ) -> tuple[CompanionMove, ...]:
-    """Bind folder images, refusing any existing image with the same role name."""
+    """Bind folder images. A caller can separately bind identical pairs left in place."""
 
-    names_in_use = {
-        path.stem.casefold()
-        for path in target_paths
-        if path.suffix.casefold() in PLEX_IMAGE_SUFFIXES
-    }
+    names_in_use = album_image_roles(target_paths)
     moves: list[CompanionMove] = []
+    matches: list[MatchingPicture] = []
     for path in source_paths:
         if not is_album_companion(path):
             continue
         if path.stem.casefold() in names_in_use:
-            raise CompanionFileError(f"A folder companion destination already exists: {path.stem}")
+            if not copy and matching_pictures is not None:
+                match = _matching_picture(path, source_paths, target_paths)
+                if match is not None:
+                    matches.append(match)
+                    continue
+            for move in moves:
+                other = move.source.path
+                if other.stem.casefold() == path.stem.casefold() and other.parent == path.parent:
+                    raise CompanionFileError(
+                        f"{path.parent.name} has both {other.name} and {path.name}. "
+                        "Move one picture out of the folder before trying again.",
+                        conflict=ImageConflict("two_covers_same_role", path.stem),
+                    )
+            raise CompanionFileError(
+                occupied_image_message(path.stem),
+                conflict=ImageConflict("destination_taken", path.stem),
+            )
         names_in_use.add(path.stem.casefold())
         try:
             source = capture_file_identity(path)
@@ -382,6 +483,8 @@ def album_companion_moves(
         moves.append(
             CompanionMove(source, target_folder / path.name, shared_folder=True, copy=copy)
         )
+    if matching_pictures is not None:
+        matching_pictures.extend(matches)
     return tuple(moves)
 
 

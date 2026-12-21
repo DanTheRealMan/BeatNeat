@@ -1183,6 +1183,7 @@ def _public(group: str, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any
         "values",
         "sources",
         "notes",
+        "song_artists",
         "needs_research",
     )
     return [{key: row[key] for key in visible if key in row} for row in rows]

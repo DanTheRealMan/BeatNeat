@@ -1068,7 +1068,7 @@ also keeps the sort name when the main artist stays the same. If the artist fiel
 empty, only a confirmed replacement can take the place of an existing sort name.
 BeatNeat keeps older tags and conflicting sort names. Album cleanup can still clear an old “Various Artists”
 sort name. Full Auto includes sort changes only when it already has other tags to write.
-The separate [Fill command](scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+The separate [Fill command](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
 is also on the right-click menu for a selection in Library. It only adds values to empty
 fields. You can pause and continue the write.
 
@@ -1087,6 +1087,58 @@ skip this extra check.
 MP3, MP2, M4A, MP4, FLAC, Ogg Vorbis and Opus support these fields. Other formats are
 not supported. Review asks before applying these changes, even with immediate Apply on.
 Keep full backups for Undo. Database history alone cannot restore a song.
+
+## Save each song artist separately
+<!-- help:review.separate-song-artists -->
+
+Turn on **Settings > Tags and names > Artist names > Advanced > Save each song artist separately**.
+It starts off. The Artist tag still reads “The Alders feat. The Feathers”. A server that
+reads the extra list can find the song under both The Alders and The Feathers.
+
+In Review, check **Separate artists** before Apply or Bulk Apply. BeatNeat takes each
+name as printed on the approved MusicBrainz recording, in credit order. Review points
+out any difference from the artist’s main name. The Artist tag and the artist IDs must
+cover the entire recording credit in order. If your settings leave a guest out of Artist,
+the song gets no list. A band with “&” in its name stays together. A solo artist gets
+no list. Album Artist stays the same.
+
+If you keep the artist, the list stays as it is. Review also tells you if another
+tag in the file holds the artist. BeatNeat leaves the list alone in that case.
+A line break in a name prevents a new list.
+
+With this setting on, MP3 and MP2 files with ID3v2.4 keep that tag version on
+every edit. Even a solo song without a list can then get one if you add a guest
+later. With the setting off, edits follow the usual rules for these tags. If you
+change the setting after a preview, preview the edit again before you confirm it.
+
+When the credited names or their order change, Apply and Full Auto can replace or
+remove a list. Its names and the artist IDs in the file must exactly match a credit
+you applied earlier, even if Picard wrote the list. A new spelling on the recording
+can update the list even when the IDs stay the same. Keeping the album prevents a
+new list. If the artist IDs change, an old matching list can still be removed.
+BeatNeat keeps the original for Undo even with
+**Database history only**. Other lists stay in place. Check the preview before Apply.
+
+Full Auto only updates the list when it already has other tags to write. Its preview
+warns you about possible changes. Check the result and Activity for the old and new
+names or the list that stayed. Keeping a list never holds up Full Auto.
+
+For finished songs, [Fill](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
+needs an empty list and matching artist IDs already in the file. Adding a list follows
+your backup setting. Choose full backups for Undo.
+
+Navidrome, Kodi, Music Assistant and Emby read this list. Jellyfin reads it when its
+library option *Prefer non-standard artists tag* is on. Plex ignores it. Emby reads
+only the first name in M4A files.
+
+BeatNeat adds no list to MP3s with the older tag version 2.3. The same goes for MP2
+files. Some servers would combine both names into one artist. Fill explains this
+only for collaborations. A solo song needs no list.
+
+If a file switched to version 2.3 after you saved a list, check the preview when a
+guest or a name’s spelling changes. Apply can remove the old list if it matches the
+credit you applied earlier. It keeps version 2.3 and adds no new list. Undo restores
+the old one.
 
 ## Classical works and movements
 <!-- help:review.classical-works-and-movements -->
@@ -1583,7 +1635,7 @@ The album keeps its folder, and the preview says why, when:
 - its folder holds a file that isn't in the Library yet (scan it first) or a song of another album
   that is not selected;
 - it has more than 256 songs, the most one Rename takes;
-- its new folder already has a cover of the same name, or two of its folders have one.
+- its new folder has a different cover of the same name, or two of its folders have one.
 
 A Rename goes by the tags the songs have now. When you approved another year, apply it first: until then
 it does not count.
@@ -1737,9 +1789,34 @@ an entire album going to one directory in a single Bulk Apply preview. When some
 **Settings > Tags and names > File and folder names > Copy shared album images** (on by default) copies recognized front,
 back and disc images beside the moved tracks if they go to one folder for the same album. A
 matching release ID or matching album and album artist proves the album. The original images stay
-with the remaining tracks. An occupied image destination is refused and explained. Undo restores
+with the remaining tracks. The preview explains any image conflict. Undo restores
 moves from verified backups and sends the verified copies to recovery. Full Auto uses its own
 confirmed path preview.
+
+When the last songs follow a copy of their cover, Rename, Apply, Bulk Apply and
+Full Auto check both pictures again. If each folder has just one picture for that
+role and the files match byte for byte, the songs can move. Both pictures stay
+where they are. The old folder stays too. A different picture still blocks the move.
+
+**When two albums need the same folder.** Say the songs of *Coastlines* are in the
+*Piers* folder. Rename and Bulk Apply can move them out with their cover and put
+*Piers* there. If another cover at the destination stops *Coastlines* from leaving,
+*Piers* waits too. The preview explains what stopped *Coastlines* and why *Piers*
+waits. Bulk Apply can still write the approved tags at the current paths.
+If two albums need to swap folders and either takes a picture along, Bulk Apply
+leaves both albums in place. Use Rename to swap them.
+
+If your naming pattern puts several albums in one folder, they can share it. A
+misplaced song alone does not keep another album out. Rename and Apply warn when a
+cover might belong to another album, including one above folders such as `CD1` and
+`CD2`. Rename can also warn that songs of another album used to be there. Check the
+cover before you confirm. These warnings allow the move.
+
+Undo returns the cover even if other songs have arrived in the old folder. It tells
+you when to check the cover. If `cover.png` has arrived, Undo puts `cover.jpg` back
+beside it and names both files. Move one cover out of the folder before you rename
+the album again. If both are still there, the Rename preview names them and leaves
+the album in place. Undo stops if the original name is taken.
 
 **Local playlist files.** Review Apply, Bulk Apply and Rename update matching paths in M3U and M3U8
 files in saved library folders. The same preview shows every affected line before you confirm.
@@ -2246,7 +2323,9 @@ Open **Format conversion** from Tools or Library.
 4. Select **Preview**. The detail beside the table shows the selected file's planned paths, audio
    checks, warnings and any tags the conversion leaves out. A lossy source converted to a lossless
    format keeps the same audio in a bigger file. Re-encoding lossy audio to a lossy format loses
-   further quality.
+   further quality. Conversion copies the Artist credit. The preview warns you when the
+   new file will leave out a separate artist list (`ARTISTS`), whether BeatNeat or another
+   tag editor saved it.
 5. Check **Convert files** before you confirm. It says whether the original stays in place
    or goes to the recovery folder. With **Replace the original**, **Undo** brings it back.
    The tool and activity strip show progress and estimated time left.

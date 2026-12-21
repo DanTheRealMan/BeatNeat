@@ -46,6 +46,7 @@ from beatneat.automation.service import (
     AutomationService,
     _full_auto_same_album_original_date,
 )
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.models import IdentificationCandidateModel, InventoryRecordModel
 
 # A proposal reused from an earlier run of the exact source (production marker RETAINED).
@@ -462,7 +463,7 @@ def test_the_route_full_auto_selects_is_the_route_it_writes(
     assert ID3(target).getall("APIC")[0].data == _ARTWORK  # the cover is kept
     # Plex receives the written date with title and artist, never the kept album or cover.
     scopes = [scope for scope in plex_scopes if scope]
-    assert scopes and scopes[-1][str(target).casefold()] == {"title", "artist", "date"}
+    assert scopes and scopes[-1][normalize_path(target)] == {"title", "artist", "date"}
 
 
 def test_an_identity_only_write_without_the_route_publishes_no_date(
@@ -488,7 +489,7 @@ def test_an_identity_only_write_without_the_route_publishes_no_date(
     target = Path(item.get("target_path") or seeded.source_path)
     assert inspect_media(target).metadata.date == "1990"
     scopes = [scope for scope in plex_scopes if scope]
-    assert scopes and scopes[-1][str(target).casefold()] == {"title", "artist"}
+    assert scopes and scopes[-1][normalize_path(target)] == {"title", "artist"}
 
 
 # ---- Task B: sequel titles ---------------------------------------------------------------------

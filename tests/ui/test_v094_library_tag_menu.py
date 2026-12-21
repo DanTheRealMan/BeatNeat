@@ -24,11 +24,18 @@ def _click(menu, action):
 
 
 @pytest.mark.parametrize(
-    ("local", "disc", "sorts"),
-    [(False, False, False), (True, True, True), (False, True, False), (True, False, True)],
+    ("local", "disc", "sorts", "artists"),
+    [
+        (False, False, False, False),
+        (True, True, True, False),
+        (False, True, False, False),
+        (True, False, True, False),
+        (False, False, False, True),
+        (True, True, True, True),
+    ],
 )
 def test_library_tag_menus_open_the_same_dialog_with_the_same_songs(
-    library, monkeypatch, local, disc, sorts
+    library, monkeypatch, local, disc, sorts, artists
 ):
     view = library.library_workspace
     table = view.inventory_table
@@ -38,6 +45,7 @@ def test_library_tag_menus_open_the_same_dialog_with_the_same_songs(
             "local_lyrics_enabled": local,
             "fill_missing_disc_titles": disc,
             "fill_missing_sort_names": sorts,
+            "fill_missing_song_artists": artists,
         }
     )
     opened = []
@@ -63,6 +71,7 @@ def test_library_tag_menus_open_the_same_dialog_with_the_same_songs(
                 intro == words.FILL_OFF(),
                 words.FIELD_WRITTEN_DISC_TITLE() in intro.splitlines()[-1],
                 words.FIELD_ARTIST_SORT() in intro.splitlines()[-1],
+                words.FIELD_SONG_ARTISTS() in intro.splitlines()[-1],
             )
         )
 
@@ -70,7 +79,8 @@ def test_library_tag_menus_open_the_same_dialog_with_the_same_songs(
     monkeypatch.setattr(LocalLyricsDialog, "_start", lambda dialog, *_: dialog._buttons())
     monkeypatch.setattr(LocalLyricsDialog, "exec", lyrics)
     monkeypatch.setattr(ReleaseFillDialog, "exec", fill)
-    fill_state = (disc or sorts, not (disc or sorts), disc, sorts)
+    enabled = disc or sorts or artists
+    fill_state = (enabled, not enabled, disc, sorts, artists)
     flags = QItemSelectionModel.SelectionFlag
     for rows in ((1,), (0, 2), ()):
         table.clearSelection()

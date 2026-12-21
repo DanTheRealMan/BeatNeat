@@ -53,7 +53,10 @@ from beatneat.application.credits_audit import credit_files, load_write_journal
 from beatneat.application.file_projection import FileProjectionService
 from beatneat.application.library_boundaries import containing_mutation_root
 from beatneat.application.metadata_mutation import MetadataMutationError
-from beatneat.application.mutation_plan import deserialize_mutation_manifest
+from beatneat.application.mutation_plan import (
+    deserialize_mutation_manifest,
+    keep_artist_list_version,
+)
 from beatneat.application.over_long_paths import (
     KeptPathRefused,
     fit_summary,
@@ -144,7 +147,7 @@ class CommentFrameRepairPlan:
 
 def _values_document(values: ManagedID3Values) -> dict[str, Any]:
     document: dict[str, Any] = {}
-    for name in ManagedID3Values.__dataclass_fields__:
+    for name in values.confirmation_fields():
         value = getattr(values, name)
         document[name] = value.document() if hasattr(value, "document") else value
     return document
@@ -425,6 +428,7 @@ class CommentFrameOperations:
         try:
             values = ManagedID3Values(
                 title=metadata.title,
+                keep_artist_list_version=keep_artist_list_version(path, settings),
                 artist=artist,
                 album_artist=metadata.album_artist,
                 album=metadata.album,

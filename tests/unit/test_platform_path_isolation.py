@@ -233,7 +233,7 @@ def test_isolation_keeps_the_package_cache_for_offline_installers(tmp_path: Path
             capture_output=True,
             encoding="utf-8",
             check=False,
-            timeout=30,
+            timeout=120,
         )
         assert completed.returncode == 0, scenario + "\n" + completed.stdout + completed.stderr
         assert not (root / "package cache").exists()

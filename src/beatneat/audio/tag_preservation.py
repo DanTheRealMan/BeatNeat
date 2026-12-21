@@ -173,6 +173,11 @@ class WriteScope:
     keep_malformed: bool = False
 
     def manages(self, item: TagItem, *, tag_system: str = "") -> bool:
+        if "song_artists" in self.fields:
+            from beatneat.audio.song_artists import artist_list_key
+
+            if artist_list_key(item.key):
+                return True
         if f"key:{item.key}" in self.fields:
             return True  # one frame a repair writes back exactly (0.7.54)
         if self.fields >= DISC_TITLE_FIELDS and disc_title_field(item.key) in DISC_TITLE_FIELDS:
@@ -321,6 +326,8 @@ def metadata_scope(
         fields.update(CLASSICAL_COMMENT_FIELDS.values())
     if (sorts := getattr(values, "planned_sorts", None)) is not None:
         fields.update(sorts.fields())
+    if (artists := getattr(values, "song_artists", None)) is not None and artists.changes():
+        fields.add("song_artists")
     if (plan := getattr(values, "sort_names", None)) is not None and plan.previous:
         from beatneat.domain.sort_names import sort_belongs_to_old_artist
 

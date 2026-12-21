@@ -332,8 +332,9 @@ def test_apply_uses_one_source_handle_for_backup_and_staging(
     assert descriptors[0] == descriptors[1]
 
 
+@pytest.mark.parametrize("keep_version", [False, True])
 def test_apply_refuses_promotion_when_source_changes_after_staging(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, keep_version: bool
 ) -> None:
     source = _source_mp3(tmp_path / "music" / "song.mp3")
     real_replace_artwork = module.replace_artwork_in_staged_copy
@@ -343,11 +344,14 @@ def test_apply_refuses_promotion_when_source_changes_after_staging(
         artwork: EmbeddedArtwork,
         *,
         expected_media_suffix: str | None = None,
+        keep_artist_list_version: bool = False,
     ) -> Path:
+        assert keep_artist_list_version is keep_version
         result = real_replace_artwork(
             staged_path,
             artwork,
             expected_media_suffix=expected_media_suffix,
+            keep_artist_list_version=keep_artist_list_version,
         )
         source.write_bytes(source.read_bytes() + b"external-change")
         return result
@@ -362,6 +366,7 @@ def test_apply_refuses_promotion_when_source_changes_after_staging(
             backup_directory=tmp_path / "backups",
             provenance=provenance,
             authorization=authorization,
+            keep_artist_list_version=keep_version,
         )
 
     assert source.read_bytes().endswith(b"external-change")

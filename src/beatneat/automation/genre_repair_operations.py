@@ -75,7 +75,7 @@ from beatneat.application.metadata_mutation import (
     capture_source_identity,
     receipt_from_event,
 )
-from beatneat.application.mutation_plan import SourceIdentity
+from beatneat.application.mutation_plan import SourceIdentity, keep_artist_list_version
 from beatneat.application.over_long_paths import PLEX_NOTE as OVER_LONG_PLEX_NOTE
 from beatneat.application.over_long_paths import (
     REASON_MESSAGES,
@@ -786,8 +786,8 @@ class GenreRepairOperations:
         current = genre_repair.settings_snapshot(settings, policy)
         if _comparable(current) != _comparable(document["settings"]):
             raise ValueError(
-                "The genre settings changed since this plan was made; plan again before the "
-                "preview."
+                "The 'Save each song artist separately' option or the genre settings changed "
+                "since this plan was made. Plan again before the preview."
             )
         wanted = (
             None if paths is None else {os.path.normcase(str(_absolute(path))) for path in paths}
@@ -1252,8 +1252,8 @@ class GenreRepairOperations:
             document["settings"]
         ):
             raise ValueError(
-                "The genre settings changed since the preview; nothing was written. Plan and "
-                "preview again."
+                "The 'Save each song artist separately' option or the genre settings changed "
+                "since the preview. Nothing was written. Plan and preview again."
             )
         backup_root = settings_backup_root(settings)
         if backup_root is None:
@@ -1656,6 +1656,7 @@ class GenreRepairOperations:
                 # 0.8.36 part LM: several genres as several values, in the saved form.
                 genres=written if len(written) > 1 else None,
                 genre_format=settings.genre_multi_value_format,
+                keep_artist_list_version=keep_artist_list_version(path, settings),
                 # Not managed (None): composer, producer and publisher stay byte for byte.
                 composer=None,
                 producer=None,

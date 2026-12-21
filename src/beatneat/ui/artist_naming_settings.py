@@ -90,6 +90,14 @@ class ArtistNamingSettingsGroup(ScalarSettingsEditors):
             "switch",
             terms=("artist sort", "album artist sort", "filing", "MusicBrainz"),
         ),
+        ScalarSettingRow(
+            "fill_missing_song_artists",
+            "Save each song artist separately",
+            "fillMissingSongArtistsCheckBox",
+            "",
+            "switch",
+            terms=("artists", "collaborations", "guests", "MusicBrainz", "Navidrome"),
+        ),
     )
 
     def __init__(self, settings: UserSettings) -> None:

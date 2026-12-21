@@ -16,28 +16,36 @@ from uuid import uuid4
 
 from beatneat import platform_paths
 from beatneat.application import exact_files, navidrome_moves
+from beatneat.application.album_handover import folder_cover
 from beatneat.application.album_name_parts import (
     AlbumYear,
     KeptAlbumFolder,
     NamedSong,
     WholeAlbumRename,
     album_names_plan,
+    audio_in_album_folder,
+    full_auto_rendered,
 )
 from beatneat.application.companion_files import (
     TRACK_COMPANION_SUFFIXES,
     CompanionFileError,
+    ImageConflict,
     album_companion_moves,
     album_copy_moves,
+    album_image_roles,
     folder_paths,
+    intake_cover_only,
     is_album_companion,
     is_audio_name,
     is_copyable_album_image,
     path_present,
     require_album_copy_destination,
     require_album_destination_roles,
+    require_matching_pictures,
     require_published_album_identity,
     same_stem_media,
 )
+from beatneat.application.folder_image_owners import plan_folder_images, returning_cover_notes
 from beatneat.application.folder_rest import FolderRestService
 from beatneat.application.folder_rest_plan import (
     MAX_FILES,
@@ -76,10 +84,12 @@ from beatneat.application.mutation_plan import (
     CompanionFolderDeparture,
     CompanionMove,
     FolderRestRef,
+    MatchingPicture,
     PathIdentity,
     SourceIdentity,
     _playlists_from_document,
     companion_departures_from_document,
+    matching_pictures_from_document,
 )
 from beatneat.application.path_readiness import filename_limits
 from beatneat.application.removal_settling import settle_removal
@@ -106,6 +116,7 @@ from beatneat.domain.naming import (
     with_visible_filename,
     with_visible_folders,
 )
+from beatneat.domain.naming_parts import album_year
 from beatneat.domain.path_limits import bounded_operation_name, bounded_plain_name
 from beatneat.domain.scope import ScanRoot
 
@@ -149,9 +160,11 @@ class FilenameRenameMember:
     library_root: Path
     companions: tuple[CompanionMove, ...] = ()
     lyrics_notes: tuple[str, ...] = ()
+    matching_pictures: tuple[MatchingPicture, ...] = ()
 
 
 type RenameMove = FilenameRenameMember | CompanionMove
+type AlbumFolder = tuple[Path, Path, tuple[CompanionMove, ...], tuple[MatchingPicture, ...]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,6 +198,12 @@ class FilenameRenamePlan:
         return tuple(move for member in self.members for move in member.companions)
 
     @property
+    def kept_pictures(self) -> tuple[Path, ...]:
+        return tuple(
+            picture.source.path for member in self.members for picture in member.matching_pictures
+        )
+
+    @property
     def moves(self) -> tuple[RenameMove, ...]:
         return (*self.members, *self.companion_moves)
 
@@ -204,6 +223,8 @@ class FilenameRenameSkip:
     source_path: Path
     target_path: Path
     reason: str
+    image_conflict: ImageConflict | None = None
+    name_conflict: Literal["companions", "songs"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -229,6 +250,8 @@ class FilenameRenamePreview:
     moving_along: tuple[FolderRest, ...] = ()
     staying_files: tuple[StayingFiles, ...] = ()
     cue_sheet_notes: tuple[str, ...] = ()
+    folder_image_notes: tuple[str, ...] = ()
+    folder_warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +262,7 @@ class FilenameRenameReceipt:
     companion_backup_paths: tuple[Path, ...] = ()
     lyrics_notes: tuple[str, ...] = ()
     left_lyrics: frozenset[str] = frozenset()
+    folder_image_notes: tuple[str, ...] = ()
 
     @property
     def restored_companions(self) -> tuple[CompanionMove, ...]:
@@ -252,8 +276,9 @@ class FilenameRenameReceipt:
 class FilenameRenameService:
     """Build and execute exact filename-only plans against current inventory state."""
 
-    def __init__(self, session_factory: SessionFactory) -> None:
+    def __init__(self, session_factory: SessionFactory, *, full_auto_intake: bool = False) -> None:
         self._session_factory = session_factory
+        self._full_auto_intake = full_auto_intake
         self._events = FilenameRenameEventStore(session_factory)
         self._folder_rest = FolderRestService(session_factory)
 
@@ -281,15 +306,18 @@ class FilenameRenameService:
         """
 
         held: dict[str, str] = {}
+        cover_history: dict[Path, bool] = {}
         exports = export_lookup(self._session_factory)
-        with album_names_plan():
+        # A whole-album selection votes from the tags on disk. Don't share those
+        # votes with a waiting Apply or a different selection in the same Full Auto.
+        with album_names_plan(independent=whole_albums):
             while True:
                 names = WholeAlbumRename(
                     self._session_factory,
                     template=naming_template,
                     selected=paths if whole_albums and not over_long_only else (),
                     held=held,
-                    audio_in=_audio_in_album_folder,
+                    audio_in=audio_in_album_folder,
                 )
                 result = self._preview(
                     paths,
@@ -301,6 +329,7 @@ class FilenameRenameService:
                     include_playlist_files=include_playlist_files,
                     names=names,
                     exports=exports,
+                    cover_history=cover_history,
                 )
                 stopped = {
                     song: _why_it_stays(skip)
@@ -325,7 +354,13 @@ class FilenameRenameService:
         plan = preview.plan
         companions = [item for item in plan.companion_moves if not item.copy]
         rests = (
-            plan_folder_rests(plan.members, companions, self._session_factory, doubtful=doubtful)
+            plan_folder_rests(
+                plan.members,
+                companions,
+                self._session_factory,
+                doubtful=doubtful,
+                kept_pictures=plan.kept_pictures,
+            )
             if move and plan.members
             else FolderRests()
         )
@@ -352,6 +387,7 @@ class FilenameRenameService:
         include_playlist_files: bool,
         names: WholeAlbumRename,
         exports: Callable[[], LyricExportStore | None],
+        cover_history: dict[Path, bool],
     ) -> FilenameRenamePreview:
         """Plan the standard names of ``paths`` (read-only).
 
@@ -378,6 +414,7 @@ class FilenameRenameService:
             )
         prepared: list[tuple[InventoryRecord, Path, Path]] = []
         skipped: list[FilenameRenameSkip] = []
+        folder_warnings: list[str] = []
         unchanged = 0
         fitted: list[Path] = []
         for optional_record in records:
@@ -397,27 +434,28 @@ class FilenameRenameService:
             disc_number, disc_total = normalize_position(record.disc_number, record.disc_total)
             # 0.7.60: the renderer's limits of the saved settings, beside this library root.
             limits = filename_limits(settings, library_root)
+            metadata = names.metadata(
+                NamedSong(
+                    source,
+                    NamingMetadata(
+                        album_artist=record.album_artist or record.artist,
+                        album=record.album,
+                        title=record.title,
+                        disc_number=disc_number,
+                        disc_total=disc_total,
+                        track_number=track_number,
+                        track_total=track_total,
+                        artist=record.artist,
+                    ),
+                    record.date or record.year,
+                    record.genre,
+                ),
+                library_root=library_root,
+                limits=limits,
+            )
             rendered = render_relative_media_path(
                 naming_template,
-                names.metadata(
-                    NamedSong(
-                        source,
-                        NamingMetadata(
-                            album_artist=record.album_artist or record.artist,
-                            album=record.album,
-                            title=record.title,
-                            disc_number=disc_number,
-                            disc_total=disc_total,
-                            track_number=track_number,
-                            track_total=track_total,
-                            artist=record.artist,
-                        ),
-                        record.date or record.year,
-                        record.genre,
-                    ),
-                    library_root=library_root,
-                    limits=limits,
-                ),
+                metadata,
                 source_suffix=source.suffix,
                 include_disc_when_single=include_disc_when_single,
                 limits=limits,
@@ -433,12 +471,23 @@ class FilenameRenameService:
                 continue
             target_relative = place_rendered_mp3_path(
                 current_relative_path=current_relative,
-                rendered_path=rendered,
+                rendered_path=full_auto_rendered(source, current_relative, rendered),
                 limits=limits,
                 shorten_folders=kept.too_long,
             )
             target = library_root / Path(*target_relative.parts)
             if _path_key(source) == _path_key(target):
+                unchanged += 1
+                continue
+            if warning := names.path_only_warning(
+                source,
+                target,
+                metadata,
+                tagged_year=album_year(record.date, record.year),
+                library_root=library_root,
+                limits=limits,
+            ):
+                folder_warnings.append(warning)
                 unchanged += 1
                 continue
             if (refusal := wavpack_path_change_refusal(source, target)) is not None:
@@ -459,19 +508,34 @@ class FilenameRenameService:
         # (unavailable) gives its path up at execute and keeps its evidence under a retired key
         # (``InventoryRepository._retire_unavailable_occupant``); a destination another current
         # record holds is skipped here, so execute never refuses a planned move.
+        list_folder = cache(folder_paths)
+        check_history = _moving_cover_folders(prepared, list_folder)
+        occupants: dict[str, InventoryRecord | None] = {}
         with self._session_factory() as session:
             inventory = InventoryRepository(session)
-            occupants = {
-                _path_key(target): inventory.get_by_path(target)
-                for _record, _root, target in prepared
-            }
+            for record, _root, target in prepared:
+                folder = record.path.parent
+                if folder in check_history and folder not in cover_history:
+                    occupant, previous = inventory.rename_destination_with_previous_albums(
+                        target, folder
+                    )
+                    current = _album_key(record)
+                    cover_history[folder] = any(
+                        all(key) and key != current
+                        for key in (
+                            (album_artist_key(album_artist, artist), album_title_key(album))
+                            for album_artist, artist, album in previous
+                        )
+                    )
+                else:
+                    occupant = inventory.get_by_path(target)
+                occupants[_path_key(target)] = occupant
         replaced: list[Path] = []
         members_list: list[FilenameRenameMember] = []
         album_keys: dict[Path, tuple[str, str]] = {}
         planned_audio_stems = Counter(
             _path_key(target.with_suffix("")) for _, _, target in prepared
         )
-        list_folder = cache(folder_paths)
         for record, _root, target in prepared:
             target_key = _path_key(target)
             source_key = _path_key(record.path.absolute())
@@ -500,6 +564,7 @@ class FilenameRenameService:
                         source_path=record.path.absolute(),
                         target_path=target,
                         reason="Multiple selected files would use the same destination.",
+                        name_conflict="songs",
                     )
                 )
                 continue
@@ -558,8 +623,42 @@ class FilenameRenameService:
             list_folder,
             copy_images=settings.copy_shared_album_images and not defer_album_copies,
             intake_folders=settings.intake_folders,
+            full_auto_intake=self._full_auto_intake and settings.intake_full_auto,
         )
         skipped.extend(folder_skips)
+        holds, image_notes = plan_folder_images(
+            {member.source.path: member.target_path for member in members_list},
+            (move for member in members for move in member.companions),
+            {skip.source_path: skip.reason for skip in skipped},
+            blocked_roles={
+                skip.source_path: skip.image_conflict.role
+                for skip in skipped
+                if skip.image_conflict
+            },
+            list_folder=list_folder,
+        )
+        if holds:
+            skipped.extend(
+                FilenameRenameSkip(
+                    member.source.path, member.target_path, holds[member.source.path]
+                )
+                for member in members
+                if member.source.path in holds
+            )
+            members = tuple(member for member in members if member.source.path not in holds)
+        image_notes += tuple(
+            f"{move.source.path.name} goes along. Songs of another album were in "
+            f"{move.source.path.parent.name} before, so check that it is the right cover."
+            for member in members
+            for move in member.companions
+            if move.shared_folder
+            and not move.copy
+            and check_history.get(move.source.path.parent) == move.source.path
+            and cover_history.get(move.source.path.parent)
+        )
+        image_notes += tuple(
+            picture.note for member in members for picture in member.matching_pictures
+        )
         retained_targets = {member.target_path for member in members}
         playlist_edits: tuple[PlaylistEdit, ...] = ()
         playlist_problems: tuple[PlaylistProblem, ...] = ()
@@ -610,7 +709,9 @@ class FilenameRenameService:
             plan=plan,
             requested_count=len(paths),
             unchanged_count=unchanged,
+            folder_warnings=tuple(folder_warnings),
             skipped=tuple(skipped),
+            folder_image_notes=image_notes,
             replaced_unavailable_paths=tuple(path for path in replaced if path in retained_targets),
             playlist_problems=playlist_problems,
             playlist_notes=playlist_notes,
@@ -647,6 +748,7 @@ class FilenameRenameService:
                 plan.members,
                 [item for item in plan.companion_moves if not item.copy],
                 last_song=len(plan.members) == 1,
+                kept_pictures=plan.kept_pictures,
             ):
                 return self._execute(
                     plan,
@@ -760,6 +862,8 @@ class FilenameRenameService:
                 playlist_swaps = prepare_filename_playlists(
                     plan, checkpoint, self._events, self._session_factory
                 )
+            for _, _, _, pictures in album_folders:
+                require_matching_pictures(pictures)
             for index, member in enumerate(plan.members):
                 self._move_member(member, operation_id=operation_id)
                 completed.append(member)
@@ -788,7 +892,7 @@ class FilenameRenameService:
                     *(item.target_path for item in member.companions if not item.shared_folder),
                 )
             }
-            for folder, destination, expected in album_folders:
+            for folder, destination, expected, pictures in album_folders:
                 if expected and expected[0].copy:
                     require_published_album_identity(folder, destination)
                     published: list[Path] = []
@@ -802,19 +906,23 @@ class FilenameRenameService:
                         raise FilenameRenameError("A published album image copy changed.")
                     require_published_album_identity(folder, destination)
                     continue
-                if expected:
+                if expected or pictures:
                     require_departures()
                 paths = [path for path in folder_paths(folder) if _path_key(path) not in arrived]
                 if any(is_audio_name(path) for path in paths):
                     raise FilenameRenameError("The folder gained audio before its images moved.")
-                if album_companion_moves(paths, folder_paths(destination), destination) != expected:
+                same: list[MatchingPicture] = []
+                moves = album_companion_moves(
+                    paths, folder_paths(destination), destination, matching_pictures=same
+                )
+                if moves != expected or tuple(same) != pictures:
                     raise FilenameRenameError("The folder or its images changed after preview.")
                 for item in expected:
                     self._move_member(item, operation_id=operation_id)
                     completed.append(item)
                     arrived.add(_path_key(item.target_path))
                 require_album_destination_roles(expected, destination)
-                if expected:
+                if expected or pictures:
                     require_departures()
             if playlist_swaps:
                 playlists_started = True
@@ -1125,6 +1233,7 @@ class FilenameRenameService:
                 )
             except MetadataMutationError as exc:
                 raise FilenameRenameError(str(exc)) from exc
+        _check_returning_covers(plan, roles_only=True)
         for item, backup in zip(
             plan.moves,
             (*committed.backup_paths, *committed.companion_backup_paths),
@@ -1179,6 +1288,7 @@ class FilenameRenameService:
         receipt = self.committed_receipt(operation_id)
         if "COMMITTED" in self._events.undo_heads(operation_id):
             raise FilenameRenameError("This Rename has already been undone.")
+        receipt = replace(receipt, folder_image_notes=_check_returning_covers(receipt.plan))
         moves = receipt.plan.companion_moves
         if not any(isinstance(move, ExportMove) for move in moves):
             return receipt
@@ -1211,9 +1321,7 @@ class FilenameRenameService:
             operation_id, plan, backup_paths, companion_backups, plan.lyrics_notes
         )
 
-    def _preflight_current(
-        self, plan: FilenameRenamePlan
-    ) -> tuple[tuple[Path, Path, tuple[CompanionMove, ...]], ...]:
+    def _preflight_current(self, plan: FilenameRenamePlan) -> tuple[AlbumFolder, ...]:
         list_folder = cache(folder_paths)
         exports = export_lookup(self._session_factory)
         for member in plan.members:
@@ -1248,21 +1356,34 @@ class FilenameRenameService:
                 raise FilenameRenameError(str(exc)) from exc
             if current != tuple(item for item in member.companions if not item.shared_folder):
                 raise FilenameRenameError("The companion files changed after preview.")
-        album_folders: list[tuple[Path, Path, tuple[CompanionMove, ...]]] = []
+        album_folders: list[AlbumFolder] = []
         with self._session_factory() as session:
             inventory = InventoryRepository(session)
-            intake_folders = UserSettingsRepository(session).load().intake_folders
+            settings = UserSettingsRepository(session).load()
+            intake_folders = settings.intake_folders
             for source_folder, group in _members_by_folder(plan.members).items():
                 expected = tuple(
                     move for member in group for move in member.companions if move.shared_folder
                 )
-                if is_manual_lane(source_folder, intake_folders):
-                    if expected:
+                pictures = tuple(
+                    picture for member in group for picture in member.matching_pictures
+                )
+                bound = bool(expected or pictures)
+                if self._full_auto_intake and bound:
+                    if (
+                        not settings.intake_full_auto
+                        or not is_manual_lane(source_folder, intake_folders)
+                        or any(move.copy for move in expected)
+                        or not intake_cover_only(list_folder(source_folder))
+                    ):
+                        raise FilenameRenameError("The confirmed intake album changed.")
+                elif is_manual_lane(source_folder, intake_folders):
+                    if bound:
                         raise FilenameRenameError(
                             "The source is now in an intake folder. Preview Rename again."
                         )
                     continue
-                if not expected and any(
+                if not bound and any(
                     member.target_path.parent == source_folder for member in group
                 ):
                     continue
@@ -1286,22 +1407,26 @@ class FilenameRenameService:
                                 },
                             )
                             if current == expected:
-                                album_folders.append((source_folder, copy_target, expected))
+                                album_folders.append((source_folder, copy_target, expected, ()))
                                 continue
                         raise FilenameRenameError("The folder or its images changed after preview.")
-                    if destination is None and not expected:
+                    if destination is None and not bound:
                         continue
                     keys = {
                         _album_key(inventory.get_by_path(member.source.path)) for member in group
                     }
                     if destination is not None and _single_album(keys):
+                        same: list[MatchingPicture] = []
                         current_folder = album_companion_moves(
-                            source_paths, list_folder(destination), destination
+                            source_paths,
+                            list_folder(destination),
+                            destination,
+                            matching_pictures=same,
                         )
-                        if current_folder == expected:
-                            album_folders.append((source_folder, destination, expected))
+                        if current_folder == expected and tuple(same) == pictures:
+                            album_folders.append((source_folder, destination, expected, pictures))
                             continue
-                    elif not expected:
+                    elif not bound:
                         continue
                 except CompanionFileError as exc:
                     raise FilenameRenameError(str(exc)) from exc
@@ -1448,12 +1573,12 @@ def _why_it_stays(skip: FilenameRenameSkip) -> str:
     """The reason in the line about the whole album."""
 
     name, reason = skip.source_path.name, skip.reason
-    if reason.startswith("A folder companion destination already exists"):
-        picture = reason.partition(": ")[2] or "cover"
+    if skip.image_conflict and skip.image_conflict.kind == "destination_taken":
+        picture = skip.image_conflict.role
         return f'The new folder already has a picture called "{picture}".'
-    if reason.startswith("Multiple companion files"):
+    if skip.name_conflict == "companions":
         return "Two of its folders hold a picture or a lyrics file with the same name."
-    if reason.startswith("Multiple selected files"):
+    if skip.name_conflict == "songs":
         return f'Two of its songs, such as "{name}", would get the same file name.'
     return f"{name}: {reason}"
 
@@ -1469,6 +1594,19 @@ def _require_retained_album_owner(plan: FilenameRenamePlan) -> None:
         raise FilenameRenameError("The shared images have no remaining audio owner.")
 
 
+def _check_returning_covers(
+    plan: FilenameRenamePlan, *, roles_only: bool = False
+) -> tuple[str, ...]:
+    try:
+        return returning_cover_notes(
+            {member.source.path: member.target_path for member in plan.members},
+            plan.companion_moves,
+            roles_only=roles_only,
+        )
+    except CompanionFileError as exc:
+        raise FilenameRenameError(str(exc)) from exc
+
+
 def _members_by_folder(
     members: Sequence[FilenameRenameMember],
 ) -> dict[Path, list[FilenameRenameMember]]:
@@ -1476,6 +1614,44 @@ def _members_by_folder(
     for member in members:
         groups[member.source.path.parent].append(member)
     return groups
+
+
+def _moving_cover_folders(
+    prepared: Sequence[tuple[InventoryRecord, Path, Path]],
+    list_folder: Callable[[Path], tuple[Path, ...]],
+) -> dict[Path, Path]:
+    """Only check history where the last album in a folder may take a cover with it."""
+
+    @cache
+    def occupied(destination: Path) -> set[str]:
+        try:
+            return album_image_roles(list_folder(destination))
+        except (CompanionFileError, OSError):
+            return set()  # The normal companion pass checks the destination.
+
+    groups: dict[Path, list[tuple[InventoryRecord, Path]]] = defaultdict(list)
+    for record, _root, target in prepared:
+        if record.path.parent != target.parent:
+            groups[record.path.parent].append((record, target.parent))
+    result = {}
+    for folder, songs in groups.items():
+        destinations = {target for _, target in songs}
+        if len(destinations) != 1:
+            continue
+        (destination,) = destinations
+        try:
+            paths = list_folder(folder)
+        except (CompanionFileError, OSError):
+            continue  # The normal companion pass gives the refusal.
+        cover = folder_cover(paths)
+        if (
+            cover is not None
+            and {p for p in paths if is_audio_name(p)} == {song.path for song, _ in songs}
+            and _single_album({_album_key(song) for song, _ in songs})
+            and cover.stem.casefold() not in occupied(destination)
+        ):
+            result[folder] = cover
+    return result
 
 
 def _album_move_destination(
@@ -1496,22 +1672,31 @@ def _with_folder_companions(
     *,
     copy_images: bool,
     intake_folders: Sequence[str],
+    full_auto_intake: bool = False,
 ) -> tuple[tuple[FilenameRenameMember, ...], tuple[FilenameRenameSkip, ...]]:
     moves_by_owner: dict[Path, tuple[CompanionMove, ...]] = {}
+    pictures_by_owner: dict[Path, tuple[MatchingPicture, ...]] = {}
     reasons: dict[Path, str] = {}
+    image_conflicts: dict[Path, ImageConflict] = {}
+    duplicate_names: set[Path] = set()
     groups = _members_by_folder(members)
     for folder, group in groups.items():
         albums = {album_keys[member.source.path] for member in group}
-        if is_manual_lane(folder, intake_folders):
+        intake = is_manual_lane(folder, intake_folders)
+        if intake and not full_auto_intake:
             continue
         try:
             paths = list_folder(folder)
+            if intake and not intake_cover_only(paths):
+                continue
             destination = _album_move_destination(group, folder, paths)
             if destination is not None and _single_album(albums):
+                pictures: list[MatchingPicture] = []
                 moves_by_owner[group[0].source.path] = album_companion_moves(
-                    paths, list_folder(destination), destination
+                    paths, list_folder(destination), destination, matching_pictures=pictures
                 )
-            elif copy_images:
+                pictures_by_owner[group[0].source.path] = tuple(pictures)
+            elif copy_images and not intake:
                 destinations = {member.target_path.parent for member in group} - {folder}
                 if len(destinations) == 1:
                     destination = next(iter(destinations))
@@ -1526,6 +1711,8 @@ def _with_folder_companions(
                     )
         except CompanionFileError as exc:
             reasons[folder] = str(exc)
+            if exc.conflict:
+                image_conflicts[folder] = exc.conflict
 
     # First the very same names. Only what is left then can meet as one cover in two formats, and
     # only with a picture of the folder: a song may have two pictures of its own.
@@ -1544,7 +1731,8 @@ def _with_folder_companions(
                 targets[key(item)] > 1 and (key is _companion_name or key(item) in covers)
                 for item in items
             ):
-                reasons[folder] = "Multiple companion files would use the same name."
+                reasons.setdefault(folder, "Multiple companion files would use the same name.")
+                duplicate_names.add(folder)
         going = [(folder, items) for folder, items in going if folder not in reasons]
 
     retained: list[FilenameRenameMember] = []
@@ -1552,12 +1740,22 @@ def _with_folder_companions(
     for member in members:
         reason = reasons.get(member.source.path.parent)
         if reason is not None:
-            skipped.append(FilenameRenameSkip(member.source.path, member.target_path, reason))
+            folder = member.source.path.parent
+            skipped.append(
+                FilenameRenameSkip(
+                    member.source.path,
+                    member.target_path,
+                    reason,
+                    image_conflict=image_conflicts.get(folder),
+                    name_conflict="companions" if folder in duplicate_names else None,
+                )
+            )
         else:
             retained.append(
                 replace(
                     member,
                     companions=(*member.companions, *moves_by_owner.get(member.source.path, ())),
+                    matching_pictures=pictures_by_owner.get(member.source.path, ()),
                 )
             )
     return tuple(retained), tuple(skipped)
@@ -1576,20 +1774,6 @@ def _companion_role(move: CompanionMove) -> str:
     target = move.target_path
     picture = target.suffix.casefold() in PLEX_IMAGE_SUFFIXES
     return _path_key(target.with_name(target.stem.casefold()) if picture else target)
-
-
-def _audio_in_album_folder(folder: Path) -> tuple[Path, ...]:
-    """The audio files of an album's folder and its disc folders. One that cannot be listed
-    gives none: the Rename says what is wrong when it lists the folder itself."""
-
-    try:
-        entries = folder_paths(folder)
-        for disc in entries:
-            if DISC_FOLDER.match(disc.name) and disc.is_dir():
-                entries = (*entries, *folder_paths(disc))
-    except (CompanionFileError, OSError):
-        return ()
-    return tuple(path for path in entries if is_audio_name(path))
 
 
 def _staying_files(
@@ -1614,6 +1798,9 @@ def _staying_files(
     )
     discs = [folder for folder in folders if DISC_FOLDER.match(folder.name)]
     left = {_path_key(folder) for folder in folders}
+    already_named = {
+        _path_key(picture.source.path) for member in members for picture in member.matching_pictures
+    }
     found = []
     for folder in (*folders, *dict.fromkeys(disc.parent for disc in discs)):
         if path_key(folder) in rests.spoken_for:
@@ -1623,6 +1810,7 @@ def _staying_files(
                 path
                 for path in folder_paths(folder)
                 if _path_key(path) not in leaving
+                and _path_key(path) not in already_named
                 and _path_key(path) not in left
                 and not is_system_name(path.name)
             ]
@@ -1964,7 +2152,9 @@ def bind_confirmed_rest(
     to move along. They stay when anything in the folder differs from that list."""
 
     companions = [item for item in plan.companion_moves if not item.copy]
-    rest = plan_folder_rests(plan.members, companions, factory, reviewed=True).plan
+    rest = plan_folder_rests(
+        plan.members, companions, factory, reviewed=True, kept_pictures=plan.kept_pictures
+    ).plan
     return (
         bind_rename_folder_rest(plan, rest.ref)
         if rest is not None and rest.ref in confirmed
@@ -2014,6 +2204,9 @@ def _deserialize_plan(document: str) -> FilenameRenamePlan:
                 target_path=Path(item["target_path"]),
                 library_root=Path(item["library_root"]),
                 lyrics_notes=tuple(item.get("lyrics_notes", ())),
+                matching_pictures=matching_pictures_from_document(
+                    item.get("matching_pictures", [])
+                ),
                 companions=tuple(
                     restored_companion(
                         _identity_from_payload(companion["source"], PathIdentity), companion
@@ -2063,11 +2256,20 @@ def _validate_plan(plan: FilenameRenamePlan) -> None:
     )
     if plan.plan_id != expected:
         raise FilenameRenameError("The filename plan identity is invalid.")
+    has_pictures = any(member.matching_pictures for member in plan.members)
+    for member in plan.members:
+        if len(member.matching_pictures) > 32 or any(
+            picture.source.path.parent != member.source.path.parent
+            or picture.destination.path.parent != member.target_path.parent
+            for picture in member.matching_pictures
+        ):
+            raise FilenameRenameError("The matching pictures do not belong to this rename.")
     if not isinstance(plan.retains_album_companions, bool) or (
         plan.retains_album_companions
         and (
             len(plan.members) != 1
             or plan.members[0].source.path.parent == plan.members[0].target_path.parent
+            or has_pictures
             or any(move.shared_folder and not move.copy for move in plan.companion_moves)
         )
     ):
@@ -2075,7 +2277,10 @@ def _validate_plan(plan: FilenameRenamePlan) -> None:
     if plan.folder_departures and (
         len(plan.members) != 1
         or len(plan.folder_departures) > 255
-        or not any(move.shared_folder and not move.copy for move in plan.companion_moves)
+        or (
+            not has_pictures
+            and not any(move.shared_folder and not move.copy for move in plan.companion_moves)
+        )
     ):
         raise FilenameRenameError("The shared album plan has invalid preceding owners.")
     if plan.playlist_edits:
@@ -2194,6 +2399,8 @@ def _member_payload(member: FilenameRenameMember) -> dict[str, object]:
         result["lyrics_notes"] = list(member.lyrics_notes)
     if member.companions:
         result["companions"] = [_move_payload(companion) for companion in member.companions]
+    if member.matching_pictures:
+        result["matching_pictures"] = [picture.document() for picture in member.matching_pictures]
     return result
 
 

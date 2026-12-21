@@ -47,12 +47,14 @@ from typing import Any, Final
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
+from beatneat.application.full_auto_albums import AlbumChoice, album_choices, album_folder
 from beatneat.application.known_genres import known_genres
 from beatneat.application.release_folder_evidence import (
     ApprovedRelease,
     displayed_release,
     read_approved_releases,
 )
+from beatneat.config import UserSettings
 from beatneat.db.data_generations import Generations, read_session_generations
 from beatneat.db.rehearsal import active_rehearsal
 from beatneat.db.repositories import normalize_path
@@ -68,6 +70,7 @@ from beatneat.domain.album_name_rule import (
 )
 from beatneat.domain.naming import (
     DEFAULT_FILENAME_LIMITS,
+    DISC_FOLDER,
     FilenameLimits,
     NamingMetadata,
     album_parts_of_folder,
@@ -152,6 +155,9 @@ class _Plan:
     rows: dict[str, tuple[_Row, ...]] = field(default_factory=dict)
     approvals: dict[int, _Approval | None] = field(default_factory=dict)
     releases: dict[int, ApprovedRelease | None] = field(default_factory=dict)
+    # Full Auto rehearses one song at a time. Only the planned release labels survive
+    # each rollback, and only for the remaining rehearsals in this plan.
+    rehearsed: dict[int, ApprovedRelease] = field(default_factory=dict)
     release_notes: dict[_AlbumKey, AlbumYear] = field(default_factory=dict)
     applied: _Plan | None = None
     songs: dict[str, _Row] = field(default_factory=dict)
@@ -165,6 +171,12 @@ class _Plan:
     # and withdraws an approval that waits, so of these songs only the tags count.
     renamed: frozenset[str] = frozenset()
     tags_only: set[int] = field(default_factory=set)
+    # Full Auto approves one song at a time, then applies tags or renames unchanged
+    # bytes. Both paths must use one vote for all selected songs of a whole album.
+    full_auto: frozenset[str] = frozenset()
+    choices: dict[Path, AlbumChoice] = field(default_factory=dict)
+    full_auto_folders: dict[tuple[_AlbumKey, str], AlbumParts] = field(default_factory=dict)
+    awaiting_research: dict[str, Path] = field(default_factory=dict)
     # The album, and its title, that got each new folder in this plan.
     given: dict[str, tuple[str, str]] = field(default_factory=dict)
 
@@ -179,6 +191,8 @@ class _Plan:
             self.songs, self.facts, self.places, self.taken = {}, {}, {}, {}
             self.approved = None
             self.releases.clear()
+            if current is None:
+                self.releases.update(self.rehearsed)
         self.generations = current
 
     def read_titles(self, session: Session) -> None:
@@ -200,10 +214,10 @@ _PLAN: ContextVar[_Plan | None] = ContextVar("beatneat_album_names_plan", defaul
 
 
 @contextmanager
-def album_names_plan() -> Iterator[None]:
-    """The songs named inside belong to one plan (nested plans share the outer one)."""
+def album_names_plan(*, independent: bool = False) -> Iterator[None]:
+    """Share folder decisions within a plan, unless starting an independent preview."""
 
-    if _PLAN.get() is not None:
+    if not independent and _PLAN.get() is not None:
         yield
         return
     token = _PLAN.set(_Plan())
@@ -237,6 +251,95 @@ def _asks_for_the_album(pattern: NamingPattern) -> bool:
     return not pattern.plain and bool(pattern.album_fields or pattern.folder_fields)
 
 
+def full_auto_selection(
+    paths: Iterable[Path],
+    factory: SessionSource,
+    template: str,
+    settings: UserSettings,
+    *,
+    awaiting_research: Mapping[str, str] | None = None,
+) -> dict[Path, dict[str, Any]]:
+    """Remember the selection and where companions were expected before fresh research.
+
+    Only the separate companion manifests authorize the exact moves.
+    """
+    plan = _PLAN.get()
+    if plan is not None:
+        sources = tuple(paths)
+        plan.full_auto = frozenset(map(_path_key, sources))
+        plan.awaiting_research = {
+            _path_key(source): Path(target) for source, target in (awaiting_research or {}).items()
+        }
+        pattern = parse_naming_pattern(template)
+        # Plain album names carry no release evidence, even when an old folder
+        # happens to end in parentheses. Keep their ordinary per-song placement.
+        plan.choices = {}
+        if pattern.folder_fields & (RELEASE_PARTS | {"year"}):
+            with factory() as session:
+                plan.choices = album_choices(session, sources, pattern.folder_fields, settings)
+            return {
+                path: choice.review(path)
+                for path, choice in plan.choices.items()
+                if path in choice.held
+            }
+    return {}
+
+
+def unrelated_album_folders(sources: Iterable[Path]) -> set[Path]:
+    """Skip empty-folder planning only when every song rules out this folder."""
+    plan = _PLAN.get()
+    if not plan or not plan.choices:
+        return set()
+    unrelated = set()
+    possible = set()
+    for source in sources:
+        choice = plan.choices.get(source)
+        if choice and source in choice.songs_outside_album_folder:
+            unrelated.add(source.parent)
+        else:
+            possible.add(source.parent)
+    return unrelated - possible
+
+
+def may_be_settled(source: Path) -> bool:
+    """Also explain a deferred folder change when no companion needs a preview."""
+    plan = _PLAN.get()
+    choice = plan.choices.get(source) if plan else None
+    return choice is not None and choice.may_be_settled(source)
+
+
+def full_auto_rendered(
+    source: Path, current_relative: PureWindowsPath, rendered: PureWindowsPath
+) -> PureWindowsPath:
+    """A one-component name asks the regular placement checks to keep the parent.
+
+    Also recognize a former label when an optional release part renders empty.
+    The album and the complete path above it must still match.
+    """
+    plan = _PLAN.get()
+    choice = plan.choices.get(source) if plan else None
+    if not choice or len(rendered.parts) < 2:
+        return rendered
+    if album_folder(source) in choice.staying:
+        return PureWindowsPath(rendered.name)
+    if not choice.may_be_settled(source):
+        return rendered
+    current = current_relative.parent
+    target = rendered.parent
+    if DISC_FOLDER.match(current.name):
+        current = current.parent
+    title = sanitize_windows_segment(choice.title)
+    if (
+        name_key(target.name) == name_key(title)
+        and current.parent == target.parent
+        and name_key(current.name).startswith((name_key(title + " ("), name_key(title + " [")))
+        and current.name.endswith((")", "]"))
+    ):
+        choice.notices["settled"] = f"Rename would move {current.name} to {target.name}."
+        return PureWindowsPath(rendered.name)
+    return rendered
+
+
 def with_album_parts(
     session_factory: SessionSource | None,
     song: NamedSong,
@@ -260,6 +363,10 @@ def with_album_parts(
     # Never let a proposed choice enter an approved naming plan.
     projected = proposed_candidate_id if pattern.folder_fields & RELEASE_PARTS else None
     plan = _Plan() if projected else _PLAN.get() or _Plan()
+    if _path_key(song.source) in plan.full_auto and pattern.album_folder_fields:
+        return WholeAlbumRename(
+            session_factory, template=template, selected=(), audio_in=audio_in_album_folder
+        ).metadata(song, library_root=library_root, limits=limits)
     with session_factory() as session:
         plan.refresh(session)
         if projected and (row := _song_row(session, plan, song.source)) is not None:
@@ -375,9 +482,16 @@ class AlbumYear:
     left_out: tuple[str, ...] = ()
     folders: int = 1
     release_note: str = ""
+    deferred_folder: str = ""
 
     @property
     def message(self) -> str:
+        if self.deferred_folder:
+            detail = f"the year {self.year}" if self.year else "new release details"
+            return (
+                f"New research gives {detail}. "
+                f"Rename the album to move it to {self.deferred_folder}."
+            )
         if self.release_note:
             text = {
                 "too_long": "The edition is longer than 40 characters, so it is left out.",
@@ -412,6 +526,7 @@ class AlbumYear:
             "left_out": list(self.left_out),
             "folders": self.folders,
             **({"release_note": self.release_note} if self.release_note else {}),
+            **({"deferred_folder": self.deferred_folder} if self.deferred_folder else {}),
             "message": self.message,
         }
 
@@ -458,10 +573,42 @@ def album_year_documents(years: Iterable[AlbumYear | None]) -> list[dict[str, ob
     return [year.document() for year in dict.fromkeys(years) if year is not None]
 
 
+def remember_planned_release(source: Path) -> None:
+    """Let later songs in a dry run count an earlier song's planned release vote."""
+    plan = _PLAN.get()
+    if plan is None or not plan.releases:
+        return
+    row = plan.songs.get(_path_key(source))
+    if row is not None and (release := plan.releases.get(row.record_id)) is not None:
+        plan.rehearsed[row.record_id] = release
+
+
 def release_notes() -> list[dict[str, object]]:
     """Full Auto asks about both approved and current names. Show one note per album."""
     plan = _PLAN.get()
-    return [note.document() for note in plan.release_notes.values()] if plan else []
+    if plan is None:
+        return []
+    notes = [note.document() for note in plan.release_notes.values()]
+    for album in {id(a): a for a in plan.choices.values()}.values():
+        notes.extend(
+            {"album": album.title, "folder_notice": kind, "message": message}
+            for kind, message in album.notices.items()
+        )
+    return notes
+
+
+def audio_in_album_folder(folder: Path) -> tuple[Path, ...]:
+    """Inspect the album and disc folders. The companion checks report listing errors."""
+    from beatneat.application.companion_files import CompanionFileError, folder_paths, is_audio_name
+
+    try:
+        entries = folder_paths(folder)
+        for disc in entries:
+            if DISC_FOLDER.match(disc.name) and disc.is_dir():
+                entries = (*entries, *folder_paths(disc))
+    except (CompanionFileError, OSError):
+        return ()
+    return tuple(path for path in entries if is_audio_name(path))
 
 
 class WholeAlbumRename:
@@ -488,13 +635,16 @@ class WholeAlbumRename:
         self._selected = frozenset(_path_key(path) for path in selected)
         self._held = held
         self._plan = _PLAN.get() or _Plan()
-        if self._pattern.folder_fields & RELEASE_PARTS and _PLAN.get() is not None:
+        if self._plan.full_auto:
+            # Full Auto's filename-only step is still governed by its approval.
+            self._selected = self._plan.full_auto
+        elif self._pattern.folder_fields & RELEASE_PARTS and _PLAN.get() is not None:
             # Full Auto also previews Rename. Keep its applied evidence separate
             # from Apply's waiting approvals in the same plan.
             if self._plan.applied is None:
                 self._plan.applied = _Plan(release_notes=self._plan.release_notes)
             self._plan = self._plan.applied
-        self._plan.renamed = self._selected
+        self._plan.renamed = frozenset() if self._plan.full_auto else self._selected
         # Every song of a moved album, by each of its songs, and what each album gets.
         self._together: dict[str, frozenset[str]] = {}
         self._whole: dict[_AlbumKey, dict[str | None, _Whole]] = {}
@@ -519,9 +669,21 @@ class WholeAlbumRename:
                 return self._named(song, kept)
             album = namer.album(session, self._plan, song)
             own = album.own.folder
+            choice = self._plan.choices.get(song.source)
+            if choice and not _same(choice.title, song.metadata.album):
+                choice = None
             key = (*namer.key(song.metadata), album.own.place)
+            album_key = key
+            if (
+                not self._held
+                and (chosen := self._plan.full_auto_folders.get((key, _path_key(song.source))))
+                is not None
+            ):
+                return self._named(
+                    song, replace(chosen, disc_folder=None if own is None else own.disc_folder)
+                )
             if key not in self._whole:
-                self._whole[key] = namer.whole(session, self._plan, song.metadata, album)
+                self._whole[key] = namer.whole(session, self._plan, song.metadata, album, choice)
         wholes = self._whole[key]
         year = (
             next(iter(wholes))
@@ -548,12 +710,56 @@ class WholeAlbumRename:
             )
             return self._named(song, kept)
         self._together[_path_key(song.source)] = keys
+        if self._plan.awaiting_research and len(wholes) == 1:
+            whole = namer.confirmed_folder(self._plan, song.metadata, album, whole)
         namer.gets(self._plan, song.metadata, whole)
+        if self._plan.full_auto and len(wholes) == 1:
+            # The next vote would otherwise see a different selection as each
+            # previous song moves and its waiting approval is retired.
+            for path in keys:
+                self._plan.full_auto_folders[(album_key, path)] = whole
         return self._named(
             song,
             replace(whole, disc_folder=None if own is None else own.disc_folder),
             folders=found.folders,
         )
+
+    def path_only_warning(
+        self,
+        source: Path,
+        target: Path,
+        metadata: NamingMetadata,
+        *,
+        tagged_year: str | None,
+        library_root: Path,
+        limits: FilenameLimits,
+    ) -> str | None:
+        """An unresearched song must support the release labels it would move under."""
+        choice = self._plan.choices.get(source)
+        if not choice or not choice.values or source not in choice.unresearched:
+            return None
+        folder = album_folder(target)
+        parts = metadata.album_parts
+        if not parts or folder == album_folder(source):
+            return None
+        # A settled or confirmed folder can differ from the vote. Compare the
+        # labels actually shown, never an incidental number in the album title.
+        shown = (
+            _parts_of_folder(
+                self._pattern,
+                metadata,
+                target.parent.relative_to(library_root).parts,
+                _distinct(parts.genre),
+                _distinct(parts.first_letter),
+                limits,
+            )
+            or parts
+        )
+        # The inventory has a year tag. Edition and type come only from research.
+        if not (shown.edition or shown.release_type or (shown.year and shown.year != tagged_year)):
+            return None
+        tags = f"say {tagged_year}" if tagged_year else "give no release details"
+        return f"{folder.name} comes from another song's research; this song's tags {tags}."
 
     def _named(self, song: NamedSong, parts: AlbumParts, *, folders: int = 1) -> NamingMetadata:
         year = _album_year(song.metadata, parts)
@@ -776,6 +982,10 @@ class _AlbumNamer:
             if note:
                 parts = replace(parts, release_note=note)
         parts = self._with_names(parts, settled)
+        choice = plan.choices.get(song.source)
+        if choice and choice.held and parts.release_note == "disputed":
+            # A held release does not share the majority's new folder.
+            parts = replace(parts, release_note="")
         if parts.release_note:
             plan.release_notes.setdefault(
                 key, AlbumYear(str(song.metadata.album), None, release_note=parts.release_note)
@@ -969,7 +1179,12 @@ class _AlbumNamer:
         return songs_by_year(songs) if asked else {}
 
     def whole(
-        self, session: Session, plan: _Plan, metadata: NamingMetadata, album: _Album
+        self,
+        session: Session,
+        plan: _Plan,
+        metadata: NamingMetadata,
+        album: _Album,
+        choice: AlbumChoice | None = None,
     ) -> dict[str | None, _Whole]:
         """What a Rename of all songs of ``album`` gives them: one folder (""), or one for each
         year when its folders stay apart, and one without a year (None) for the songs of those
@@ -979,6 +1194,12 @@ class _AlbumNamer:
         A folder the album has stays when it says the same and is not a shorter version of it.
         """
 
+        if choice:
+            voted = choice.parts(parts_for_whole_album(album.songs))
+            whole = self._one_folder(session, plan, metadata, album, album.songs, voted)
+            if whole.parts and whole.parts.folder:
+                whole = self._settled_album(session, plan, metadata, album, whole, choice)
+            return {"": whole}
         apart = self._apart(album.songs)
         if not apart:
             found = parts_for_whole_album(album.songs)
@@ -992,6 +1213,52 @@ class _AlbumNamer:
         # Fewer when a year has no room in a name, or would give the name of another album.
         folders = {folder_key(folder) for whole in wholes.values() for folder in whole.places}
         return {year: replace(whole, folders=len(folders)) for year, whole in wholes.items()}
+
+    def _settled_album(
+        self,
+        session: Session,
+        plan: _Plan,
+        metadata: NamingMetadata,
+        album: _Album,
+        whole: _Whole,
+        choice: AlbumChoice,
+    ) -> _Whole:
+        """A release label alone never relocates an album that has its own folder."""
+        target = whole.parts
+        if not target or not target.folder:
+            return whole
+        settled = None
+        for folder, _ in choice.residents.most_common():
+            if settled is not None and folder not in choice.unresolved:
+                continue
+            present = self._folder_parts(
+                folder / "song", metadata, album.facts.genres, album.facts.letters
+            )
+            kept = self._mine(session, plan, metadata, present)
+            if not kept or not kept.folder:
+                continue
+            compared = replace(
+                target, year=kept.year, edition=kept.edition, release_type=kept.release_type
+            )
+            if folder_key(self._rendered(metadata, compared)) != folder_key(kept.folder):
+                continue
+            # Only a complete pattern match can keep unresolved neighbours together.
+            # A split album may have more than one such folder, but still has one
+            # preferred destination for newcomers.
+            if notice := choice.unresolved.get(folder):
+                choice.staying.add(folder)
+                kind, message = notice
+                choice.notices[kind] = message
+            if settled is not None:
+                continue
+            if folder_key(kept.folder) != folder_key(target.folder):
+                choice.notices["settled"] = (
+                    f"Rename would move {choice.title} to {target.folder[-1]}."
+                )
+            settled = replace(whole, parts=replace(target, folder=kept.folder))
+            if not choice.unresolved:
+                break
+        return settled or whole
 
     def _one_folder(
         self,
@@ -1306,6 +1573,48 @@ class _AlbumNamer:
             first_letter=_letter(metadata),
             place=self.place(metadata),
         )
+
+    def confirmed_folder(
+        self, plan: _Plan, metadata: NamingMetadata, album: _Album, whole: AlbumParts
+    ) -> AlbumParts:
+        """Keep a newly researched album together when a companion binds the old labels."""
+
+        if album.joins or album.row is None or not whole.folder:
+            return whole
+        original = _row_metadata(album.row)
+        if not _same(original.album, metadata.album) or not _same(
+            original.album_artist, metadata.album_artist or metadata.artist
+        ):
+            return whole
+        previous = None
+        for path in album.facts.paths:
+            if (target := plan.awaiting_research.get(path)) is None:
+                continue
+            parts = self._folder_parts(target, metadata, album.facts.genres, album.facts.letters)
+            if parts is None or (previous and previous.folder != parts.folder):
+                return whole
+            previous = parts
+        if previous is None or not (folder := previous.folder) or folder == whole.folder:
+            return whole
+        if (
+            self._rendered(
+                metadata,
+                replace(
+                    whole,
+                    year=previous.year,
+                    edition=previous.edition,
+                    release_type=previous.release_type,
+                ),
+            )
+            != folder
+        ):
+            return whole
+        plan.release_notes[self.key(metadata)] = AlbumYear(
+            str(metadata.album),
+            whole.year if whole.year != previous.year else None,
+            deferred_folder=whole.folder[-1],
+        )
+        return replace(whole, folder=folder)
 
     def _folder_parts(
         self,
@@ -1628,9 +1937,14 @@ __all__ = [
     "album_namer",
     "album_names_plan",
     "album_year_documents",
+    "audio_in_album_folder",
+    "full_auto_rendered",
+    "full_auto_selection",
+    "may_be_settled",
     "needs_album_parts",
     "own_album_parts",
     "release_notes",
+    "remember_planned_release",
     "with_album_parts",
     "year_of_new_folder",
 ]

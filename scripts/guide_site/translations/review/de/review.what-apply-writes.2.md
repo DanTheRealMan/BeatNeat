@@ -141,7 +141,7 @@ des Hauptinterpreten bestehen. War das Interpretenfeld leer, kann nur ein bestä
 Ersatz den bisherigen Sortiernamen ändern. Ältere Tags und widersprüchliche Sortiernamen bleiben erhalten. Die
 Albumbereinigung kann den alten Sortiernamen „Various Artists“ entfernen. Die Vollautomatik
 ändert Sortiernamen nur, wenn sie ohnehin andere Tags schreibt. Der separate
-[Befehl zum Ergänzen](scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+[Befehl zum Ergänzen](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
 steht auch im Kontextmenü Ihrer Auswahl in der Bibliothek. Er füllt nur leere Felder.
 Sie können das Schreiben pausieren und fortsetzen.
 

@@ -38,6 +38,7 @@ def jsonable(value: object) -> JSONValue:
             for field in dataclasses.fields(value)
             if field.metadata.get("serialize", True)
             and not (field.metadata.get("omit_if_none") and getattr(value, field.name) is None)
+            and not (field.metadata.get("omit_if_false") and getattr(value, field.name) is False)
         }
     if isinstance(value, dict):
         return {str(key): jsonable(item) for key, item in value.items()}

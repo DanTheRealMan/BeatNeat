@@ -13,6 +13,7 @@ from beatneat.application import release_folder_evidence as evidence
 from beatneat.config import UserSettings
 from beatneat.db.models import ReviewDecisionModel
 from beatneat.db.repositories import InventoryRecord
+from beatneat.domain.song_artists import SongArtistPlan
 from beatneat.domain.tag_editor import TagPatch
 
 _FORMATS: Final = frozenset({".mp3", ".mp2", ".flac", ".ogg", ".opus", ".m4a", ".mp4"})
@@ -31,15 +32,25 @@ class Fill:
     patch: TagPatch | None
     notes: dict[str, str]
     needs_research: bool = False
+    song_artists: SongArtistPlan | None = None
 
 
 def options(settings: UserSettings) -> dict[str, bool]:
-    """Bind both opt-ins and the backup choice, independently of the Tag editor."""
+    """Keep confirmations made without the new option compatible when it stays off."""
     disc = settings.fill_missing_disc_titles
     sorts = settings.fill_missing_sort_names
-    if not disc and not sorts:
-        raise ValueError("Turn on Fill missing disc titles or Fill missing sort names in Settings.")
-    return {"disc": disc, "sorts": sorts, "retained": settings.backup_strategy == "full_file"}
+    artists = settings.fill_missing_song_artists
+    if not disc and not sorts and not artists:
+        raise ValueError(
+            "Turn on Fill missing disc titles, Fill missing sort names or "
+            "Save each song artist separately in Settings."
+        )
+    return {
+        "disc": disc,
+        "sorts": sorts,
+        "retained": settings.backup_strategy == "full_file",
+        **({"artists": True} if artists else {}),
+    }
 
 
 def require_no_pending_approval(record: InventoryRecord) -> None:
@@ -93,7 +104,7 @@ def plan(
     record: InventoryRecord,
     decision: ReviewDecisionModel | None,
 ) -> Fill:
-    """Only the two native planners can supply values. No lookup or spelling guess."""
+    """Only the native planners can supply values. No lookup or spelling guess."""
     choice = options(settings)
     suffix = record.path.suffix.casefold()
     if suffix not in _FORMATS and not (suffix == ".ape" and choice["disc"]):
@@ -139,12 +150,31 @@ def plan(
         research |= sorts.needs_research
         unsupported |= sorts.status == "unsupported"
 
+    artists = None
+    if choice.get("artists"):
+        from beatneat.application.song_artists import finished_song_artists
+
+        artists = (
+            SongArtistPlan("kept_artist")
+            if settings.field_policy_artist == "never_change"
+            else finished_song_artists(session, record, decision)
+        )
+        if artists.values:
+            fields["song_artists"] = artists.values
+        notes["song_artists"] = artists.reason
+        research |= artists.status == "needs_research"
+        unsupported |= artists.status in {"unsupported", "id3v23"}
+
     if fields:
         return Fill(
-            "ready", TagPatch(tuple(sorted(fields.items())), release_fill=True), notes, research
+            "ready",
+            TagPatch(tuple(sorted(fields.items())), release_fill=True),
+            notes,
+            research,
+            artists,
         )
     if any(note in CHANGED for note in notes.values()):
-        return Fill("changed", None, notes)
+        return Fill("changed", None, notes, song_artists=artists)
     if research:
-        return Fill("needs_research", None, notes, True)
-    return Fill("unsupported" if unsupported else "unchanged", None, notes)
+        return Fill("needs_research", None, notes, True, artists)
+    return Fill("unsupported" if unsupported else "unchanged", None, notes, song_artists=artists)

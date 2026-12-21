@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from beatneat.application import audio_trim
 from beatneat.application.filename_playlist_recovery import guard_rename_paths
+from beatneat.application.mutation_plan import keep_artist_list_version
 from beatneat.audio.audio_trim import AudioTrimError
 from beatneat.automation.audio_repair_operations import (
     MAX_PATHS,
@@ -65,9 +66,15 @@ class AudioTrimOperations:
         backup, ffmpeg = self._repairs._backup(), self._repairs._ffmpeg()
         folders = audio_trim.FolderNotes()
         done = _Finished(self._repairs)
+        settings = self._service._settings()
         items = []
         for request, path in zip(planned, paths, strict=True):
-            item = audio_trim.preview_item(request, path, folders)
+            item = audio_trim.preview_item(
+                request,
+                path,
+                folders,
+                keep_artist_list_version=keep_artist_list_version(path, settings),
+            )
             if item.get("reason") == "changed_since_plan" and done.already(request, path, item):
                 item = {
                     "path": str(path),
@@ -87,7 +94,7 @@ class AudioTrimOperations:
                 item["library_note"] = note
             items.append(item)
         bound = {
-            "flac_compression_level": self._service._settings().flac_compression_level,
+            "flac_compression_level": settings.flac_compression_level,
         }
         result = self._repairs._previewed("edge_trim", items, bound, backup, ffmpeg)
         ready = [item for item in items if item["status"] == "ready"]
@@ -146,12 +153,14 @@ class AudioTrimOperations:
         if ffmpeg is None:
             raise StageError("ffmpeg is not available.", code="ffmpeg_unavailable")
         try:
+            settings = self._service._settings()
             return audio_trim.stage_trim(
                 path,
                 staged,
                 item,
                 ffmpeg=ffmpeg,
-                compression_level=int(self._service._settings().flac_compression_level),
+                compression_level=int(settings.flac_compression_level),
+                keep_artist_list_version=keep_artist_list_version(path, settings),
             )
         except AudioTrimError as error:
             raise StageError(str(error), code=error.code, details=error.details) from error

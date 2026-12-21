@@ -1109,6 +1109,7 @@ class LibraryPage(WindowController):
             selected_count=actions.inventory_selection_count(),
             disc=window._user_settings.fill_missing_disc_titles,
             sorts=window._user_settings.fill_missing_sort_names,
+            artists=window._user_settings.fill_missing_song_artists,
             write_blocker=window.reviewer_decisions_controller.cover_only_write_blocker,
             parent=window,
         )

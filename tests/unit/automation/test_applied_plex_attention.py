@@ -3,13 +3,15 @@
 from copy import deepcopy
 
 import pytest
+from tests.unit.automation.plex_path_cases import plex_path_cases
 
 from beatneat.automation.service import _record_full_auto_plex_verification
 
 
 @pytest.mark.parametrize("status", ["different", "not_in_plex", "unknown", "synchronized"])
 @pytest.mark.parametrize("renamed", [False, True])
-def test_applied_receipt_keeps_success_and_reports_final_plex_state(status, renamed):
+@plex_path_cases
+def test_applied_receipt_keeps_success_and_reports_final_plex_state(status, renamed, case_variant):
     item = {
         "path": "C:/Music/Old.mp3",
         "target_path": "C:/Music/New.mp3" if renamed else "C:/Music/Old.mp3",
@@ -19,7 +21,8 @@ def test_applied_receipt_keeps_success_and_reports_final_plex_state(status, rena
         "requires_attention": False,
         "warnings": [],
     }
-    entry = {"source_path": item["target_path"].upper(), "status": status}
+    target = item["target_path"]
+    entry = {"source_path": target.upper() if case_variant else target, "status": status}
     sync = {"verification": {"items": [entry]}}
     before = deepcopy(sync)
     _record_full_auto_plex_verification([item], sync)

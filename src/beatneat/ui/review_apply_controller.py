@@ -90,6 +90,7 @@ from beatneat.application.companion_creation import CompanionCreationService
 from beatneat.application.disc_titles import apply_disc_title_plan
 from beatneat.application.field_policies import manifest_refusal
 from beatneat.application.file_projection import FileProjectionService
+from beatneat.application.folder_image_owners import apply_folder_image_notes
 from beatneat.application.folder_rest import COMES_BACK, moved_along_line
 from beatneat.application.folder_rest_plan import LastSong, bind_last_song
 from beatneat.application.genre_policy import genre_policy_for, review_written_genre
@@ -117,6 +118,7 @@ from beatneat.application.move_warnings import warning_lines
 from beatneat.application.mutation_plan import (
     MutationAuthorization,
     MutationManifest,
+    keep_artist_list_version,
     matroska_choices,
     mutation_path_change_kind,
     wav_info_choices,
@@ -167,6 +169,7 @@ from beatneat.application.saved_covers import (
     seal_confirmed_covers,
     stored_payload,
 )
+from beatneat.application.song_artists import plan_song_artists
 from beatneat.application.sort_names import plan_sort_names
 from beatneat.application.stopped_review_apply import (
     pending_plex_projection,
@@ -321,6 +324,7 @@ from beatneat.ui.review_records import (
 from beatneat.ui.server_history import HistoryNotices, review_history
 from beatneat.ui.service_task import TaskRunner
 from beatneat.ui.shell_banners import BannerAction
+from beatneat.ui.song_artists import song_artist_details, song_artist_summary
 from beatneat.ui.window_jobs import JobController, JobControls, WindowJob
 from beatneat.ui.window_text import safe_status_error
 from beatneat.ui.write_confirmation import (
@@ -1798,8 +1802,22 @@ class ReviewApplyController(JobController):
             date_cleared="date" in cleared,
             without_date=self._window._user_settings.album_frames_without_date,
         )
+        song_artists = None
+        settings = self._window._user_settings
+        if settings.fill_missing_song_artists:
+            with self._window._session_factory() as session:
+                song_artists = plan_song_artists(
+                    session,
+                    candidate_id,
+                    source,
+                    artist=effective_artist,
+                    album=effective_album,
+                    musicbrainz=release_identity.tags,
+                    album_kept=album_locked,
+                    artist_kept=lock_artist or settings.field_policy_artist == "never_change",
+                )
         sort_names = None
-        if self._window._user_settings.fill_missing_sort_names:
+        if settings.fill_missing_sort_names:
             with self._window._session_factory() as session:
                 sort_names = plan_sort_names(
                     session,
@@ -1843,9 +1861,11 @@ class ReviewApplyController(JobController):
                 ),
                 classical_tags=classical_tags,
                 sort_names=sort_names,
+                song_artists=song_artists,
                 album_frames=album_frames,
                 cleared=cleared,
                 # 0.8.61: as the automation service writes it (wav_riff_info_tags).
+                keep_artist_list_version=keep_artist_list_version(source, settings),
                 **wav_info_choices(source, self._window._user_settings),
                 **matroska_choices(source, self._window._user_settings),
             ),
@@ -2095,6 +2115,7 @@ class ReviewApplyController(JobController):
                 and not self._window._user_settings.fill_missing_disc_titles
                 and not self._window._user_settings.classical_work_tags
                 and not self._window._user_settings.fill_missing_sort_names
+                and not self._window._user_settings.fill_missing_song_artists
                 and len(selected) == 1
             ):
                 row = selected[0].row()
@@ -2458,6 +2479,7 @@ class ReviewApplyController(JobController):
                 write_refusal=write_refusal,
                 moving_along=() if last_song is None else last_song.moving_along,
                 staying_files=() if last_song is None else last_song.staying_files,
+                folder_image_notes=apply_folder_image_notes(manifest),
                 repairs=repairs,
                 rebuild=rebuild,
                 recovery_reservation=apply_reservation,
@@ -2524,6 +2546,7 @@ class ReviewApplyController(JobController):
                     payload=payload,
                     provenance=provenance,
                     backup_directory=Path(settings.backup_directory),
+                    keep_artist_list_version=settings.fill_missing_song_artists,
                 ),
                 False,
             )
@@ -2544,6 +2567,7 @@ class ReviewApplyController(JobController):
                 payload=intent.payload,
                 provenance=intent.provenance,
                 backup_directory=intent.backup_directory,
+                keep_artist_list_version=intent.keep_artist_list_version,
                 source_path=preflight.manifest.source.path,
                 cohort=preflight.artwork_cohort,
                 confirmed_sources=preflight.confirmed_artwork_sources,
@@ -2625,6 +2649,7 @@ class ReviewApplyController(JobController):
                     show_backup_size=(
                         manifest.managed_values.disc_title is not None
                         or manifest.managed_values.sort_names is not None
+                        or manifest.managed_values.song_artists is not None
                     ),
                 ),
                 *warning_lines(history),
@@ -2645,6 +2670,7 @@ class ReviewApplyController(JobController):
                 if preflight.path_change_hold is not None
                 else "",
                 *(folder.message for folder in preflight.staying_files),
+                *preflight.folder_image_notes,
                 (
                     "The cover is not embedded: cover embedding is off in Settings > Covers "
                     "and art."
@@ -2679,6 +2705,7 @@ class ReviewApplyController(JobController):
             or changes_disc_title(manifest)
             or manifest.managed_values.classical_tags is not None
             or manifest.managed_values.changes_sorts
+            or manifest.managed_values.song_artists is not None
             or repairs is not None
             or bool(preflight.unread_moves)
             or preflight.reduced_group
@@ -2688,7 +2715,9 @@ class ReviewApplyController(JobController):
         )
         if not asks and not queued:
             self._notice_unasked_playlists(
-                preflight.playlist_problems, preflight.playlist_notes, warning_lines(history)
+                preflight.playlist_problems,
+                preflight.playlist_notes,
+                (*warning_lines(history), *preflight.folder_image_notes[:3]),
             )
         accepted = not asks or confirm_write(
             self._window,
@@ -2702,11 +2731,13 @@ class ReviewApplyController(JobController):
                     show_backup_size=(
                         manifest.managed_values.disc_title is not None
                         or manifest.managed_values.sort_names is not None
+                        or manifest.managed_values.song_artists is not None
                     ),
                     cover_paths=(manifest.source.path,) if cover_detail is not None else (),
                 )
                 + disc_title_summary((manifest,))
                 + sort_name_summary((manifest,))
+                + song_artist_summary((manifest,))
                 + repair_sentence((repairs,)),
                 scope=str(manifest.source.path),
                 rows=rows,
@@ -2722,6 +2753,7 @@ class ReviewApplyController(JobController):
                 unchanged=unchanged,
                 steps=(
                     *repair_steps((repairs,)),
+                    *song_artist_details((manifest,)),
                     *apply_steps(
                         manifest.backup_path.parent.parent,
                         retain_backup=retain_backup,
@@ -2877,7 +2909,11 @@ class ReviewApplyController(JobController):
         retain_backup = self._retain_apply_backup(preflight)
         if preflight.confirmed_backup_retained is not None:
             self._notice_unasked_playlists(
-                (), history=warning_lines(review_history(self._window._user_settings, preflight))
+                (),
+                history=(
+                    *warning_lines(review_history(self._window._user_settings, preflight)),
+                    *preflight.folder_image_notes[:3],
+                ),
             )
         if preflight.confirmed_backup_retained is None and not self._confirm_file_apply(
             preflight, retain_backup=retain_backup
@@ -3284,6 +3320,7 @@ class ReviewApplyController(JobController):
 
         # 0.8.64: the playlist review's plain notes, shown with the confirmation.
         bulk_notes: list[PlaylistProblem] = []
+        image_notes: list[str] = []
 
         @album_names_plan()
         def assemble(
@@ -3299,6 +3336,7 @@ class ReviewApplyController(JobController):
             tuple[PlaylistProblem, ...],
         ]:
             bulk_notes.clear()
+            image_notes.clear()
             members: list[BulkMutationMember] = []
             recordings: list[dict[str, Any]] = []
             currents: list[ID3Metadata] = []
@@ -3414,12 +3452,20 @@ class ReviewApplyController(JobController):
                     "Bulk Apply needs at least two approved files that are still exactly as "
                     "approved. " + reason
                 )
+            # Departures can now precede arrivals. Keep each Now column with its song.
+            current_by_path = {
+                member.manifest.source.path: tags
+                for member, tags in zip(members, currents, strict=True)
+            }
             members, folder_holds = bind_bulk_album_companions(
                 members,
                 self._window._session_factory,
                 copy_shared_album_images=self._window._user_settings.copy_shared_album_images,
                 intake_folders=self._window._user_settings.intake_folders,
+                path_holds=path_holds,
+                image_notes=image_notes,
             )
+            currents = [current_by_path[member.manifest.source.path] for member in members]
             if self._window._user_settings.playlist_files_follow_changes and any(
                 member.manifest.requires_source_removal for member in members
             ):
@@ -3432,7 +3478,7 @@ class ReviewApplyController(JobController):
                 search=self.playlist_search(),
                 notes=bulk_notes,
             )
-            path_holds.extend(folder_holds.items())
+            path_holds = list(folder_holds.items())
             return members, currents, skipped_destinations, path_holds, playlist_problems
 
         def rebuild(
@@ -3547,6 +3593,7 @@ class ReviewApplyController(JobController):
                 path_change_holds=tuple(path_holds),
                 playlist_problems=playlist_problems,
                 playlist_notes=tuple(bulk_notes),
+                folder_image_notes=tuple(image_notes),
                 currents=tuple(currents),
                 saved_covers=tuple(saved_covers),
                 left_out=tuple(excluded),
@@ -3676,6 +3723,7 @@ class ReviewApplyController(JobController):
                 show_backup_size=any(
                     m.managed_values.disc_title is not None
                     or m.managed_values.sort_names is not None
+                    or m.managed_values.song_artists is not None
                     for m in manifests
                 ),
             ),
@@ -3698,7 +3746,8 @@ class ReviewApplyController(JobController):
                 f"A file name stays: {path} already exists and is never replaced."
                 for path in preflight.skipped_occupied_destinations
             ),
-            *(f"{path.name} {reason}." for path, reason in preflight.path_change_holds),
+            *(f"{path.name} {reason.rstrip('.')}." for path, reason in preflight.path_change_holds),
+            *preflight.folder_image_notes,
             *(folder.message for member in plan.members for folder in member.staying_files),
             *(
                 (preflight.recovery_capacity.message,)
@@ -3723,6 +3772,7 @@ class ReviewApplyController(JobController):
             or any(
                 changes_disc_title(member.manifest)
                 or member.manifest.managed_values.classical_tags is not None
+                or member.manifest.managed_values.song_artists is not None
                 for member in plan.members
             )
             or any(member.manifest.managed_values.changes_sorts for member in plan.members)
@@ -3735,7 +3785,9 @@ class ReviewApplyController(JobController):
         )
         if not asks and not queued:
             self._notice_unasked_playlists(
-                preflight.playlist_problems, preflight.playlist_notes, warning_lines(history)
+                preflight.playlist_problems,
+                preflight.playlist_notes,
+                (*warning_lines(history), *preflight.folder_image_notes[:3]),
             )
         accepted = not asks or confirm_write(
             self._window,
@@ -3749,12 +3801,14 @@ class ReviewApplyController(JobController):
                     show_backup_size=any(
                         m.managed_values.disc_title is not None
                         or m.managed_values.sort_names is not None
+                        or m.managed_values.song_artists is not None
                         for m in manifests
                     ),
                     cover_paths=cover_details,
                 )
                 + disc_title_summary(manifests)
                 + sort_name_summary(manifests)
+                + song_artist_summary(manifests)
                 + repair_sentence(repair_plans),
                 rows=rows,
                 other_files=other_files_text(
@@ -3784,6 +3838,7 @@ class ReviewApplyController(JobController):
                     *disc_title_details(manifests),
                     *repair_steps(repair_plans),
                     *sort_name_details(manifests),
+                    *song_artist_details(manifests),
                     *apply_steps(
                         plan.members[0].manifest.backup_path.parent.parent,
                         retain_backup=kept == count,
@@ -3824,7 +3879,11 @@ class ReviewApplyController(JobController):
         retain_backup = self._retain_apply_backup(preflight)
         if preflight.confirmed_backup_retained is not None:
             self._notice_unasked_playlists(
-                (), history=warning_lines(review_history(self._window._user_settings, preflight))
+                (),
+                history=(
+                    *warning_lines(review_history(self._window._user_settings, preflight)),
+                    *preflight.folder_image_notes[:3],
+                ),
             )
         if preflight.confirmed_backup_retained is None and not self._confirm_bulk_apply(
             preflight, retain_backup=retain_backup
@@ -5384,6 +5443,7 @@ class ReviewApplyController(JobController):
                     provider_url=image.provider_url,
                 ),
                 backup,
+                keep_artist_list_version=settings.fill_missing_song_artists,
             )
 
         return load

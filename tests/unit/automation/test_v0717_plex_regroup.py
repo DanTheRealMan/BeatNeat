@@ -22,7 +22,7 @@ from beatneat.automation.service import (
     _plex_regroup_candidates,
 )
 from beatneat.config import AppPaths
-from beatneat.db.repositories import InventoryRepository
+from beatneat.db.repositories import InventoryRepository, normalize_path
 
 _MISFILED = {"artist": None, "album_artist": "Frou Frou", "album": "Rocks"}
 
@@ -235,7 +235,7 @@ def test_compilation_keeping_track_is_never_fully_synced_when_plex_misfiles_it(
             scan_roots=[renamed.parent],
             event_callback=None,
             is_cancelled=None,
-            restricted_fields_by_path={key.casefold(): {"title", "artist"}},
+            restricted_fields_by_path={normalize_path(key): {"title", "artist"}},
         )
     finally:
         service.close()
@@ -284,10 +284,17 @@ def test_regroup_candidates_keep_the_lane_field_scope() -> None:
     }
     kept = {"title", "artist"}
     fields = {
-        "c:/music/full.mp3": {"title", "artist", "album_artist", "album", "date", "artwork"},
-        "c:/music/kept.mp3": kept,
-        "c:/music/blank.mp3": kept,
-        "c:/music/artworkonly.mp3": kept,
+        normalize_path("C:/Music/Full.mp3"): {
+            "title",
+            "artist",
+            "album_artist",
+            "album",
+            "date",
+            "artwork",
+        },
+        normalize_path("C:/Music/Kept.mp3"): kept,
+        normalize_path("C:/Music/Blank.mp3"): kept,
+        normalize_path("C:/Music/ArtworkOnly.mp3"): kept,
     }
 
     candidates, withheld = _plex_regroup_candidates(comparison, fields)
@@ -367,7 +374,7 @@ def test_delayed_recheck_regroups_before_the_poster_check_with_one_bounded_retry
     def regroup(paths: list[Path], **kwargs: Any) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         status = next(statuses)
         calls.append(f"metadata:{status}")
-        assert kwargs["allowed_fields_by_path"] == {"a.mp3": {"title", "artist"}}
+        assert kwargs["allowed_fields_by_path"] == {normalize_path("a.mp3"): {"title", "artist"}}
         summary = {
             "status": status,
             "checked_count": len(paths),
@@ -390,7 +397,7 @@ def test_delayed_recheck_regroups_before_the_poster_check_with_one_bounded_retry
     artwork_result, metadata, lanes = service._delayed_plex_rechecks(
         artwork_paths=[Path("b.mp3")],
         metadata_paths=[Path("a.mp3")],
-        metadata_fields_by_path={"a.mp3": {"title", "artist"}},
+        metadata_fields_by_path={normalize_path("a.mp3"): {"title", "artist"}},
         is_cancelled=None,
         delay_seconds=0.01,
     )
@@ -542,7 +549,7 @@ def test_plex_waves_hand_each_path_over_once_in_commit_order(tmp_path: Path) -> 
     for path in paths:
         path.write_bytes(b"audio")
     waves = _FullAutoPlexWaves(wave_size=2, run=run)
-    kept = {str(paths[1]).casefold(): {"title", "artist"}}
+    kept = {normalize_path(paths[1]): {"title", "artist"}}
 
     assert waves.submit(paths[:1], restricted_fields_by_path=kept) is None
     assert waves.submit(paths[:2], restricted_fields_by_path=kept) == (
@@ -568,8 +575,8 @@ def test_plex_waves_hand_each_path_over_once_in_commit_order(tmp_path: Path) -> 
     }
     assert [name for name, *_ in started] == ["path_stable_wave_1", "path_stable_wave_2"]
     assert started[0][2] == {
-        str(paths[0]).casefold(): {"title", "artist", "album_artist", "album", "date", "artwork"},
-        str(paths[1]).casefold(): {"title", "artist"},
+        normalize_path(paths[0]): {"title", "artist", "album_artist", "album", "date", "artwork"},
+        normalize_path(paths[1]): {"title", "artist"},
     }
     assert started[1][2] is None
     assert list(waves.lanes) == ["path_stable_wave_1", "path_stable_wave_2"]

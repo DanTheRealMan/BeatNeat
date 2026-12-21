@@ -291,11 +291,71 @@ deduplication.
 <details>
 <summary><strong>Companion paths and cue sheets</strong></summary>
 
-`_full_auto_companion_previews` binds possible moves from current and approved tags.
+Each Full Auto plan, confirmation and execution has its own `album_names_plan`.
+Within that phase, `full_auto_selection` lets the tag writer and the filename-only
+step share the album's folder choice. A waiting approval can supply release labels
+even when no tags change. Standalone Rename continues to use applied evidence.
+
+Only folder patterns with a year, edition or release type use the following rules.
+Other patterns keep per-song paths, even when another song is unresolved or the
+current folder ends in a year. Group the selected songs by album and album artist
+before choosing a destination.
+Only researched values for the parts in the naming pattern count, including
+approved choices. A carried identification votes with the projected date and
+the release labels of its last committed Apply that has not been undone.
+Missing values abstain. A strict majority can proceed while contradictory
+songs wait for Review. A tie holds the disputed songs and leaves each
+unresolved song’s outcome intact. Use the same decision for the dry run, the
+confirmed destinations and execution, independent of song order.
+
+Before a path-only move, compare the destination’s release labels with the
+tags of a song that has no research of its own. Its year can confirm a folder
+year. Edition and release type need research. On a mismatch, keep the original
+path and explain it in the song’s warnings in both the plan and the result.
+
+Only an unresolved neighbor in a matching album folder can hold other songs
+there. Intake folders and unrelated names do not qualify. For an album already in
+several places, permit consolidation into the majority folder or the one common
+target, never a further split. A settled album has its own folder recognized by
+the naming pattern outside `intake_folders`. It keeps that folder when only the
+year, edition or release type differs, even on a tag write. A new album title or
+album artist can still move the album together.
+The [folder notices](../automation/full-auto.md#running-a-full-auto-batch)
+in `album_years` explain these choices. The desktop shows the server’s message
+in the path confirmation and Activity, including in draft languages.
+
+`_full_auto_companion_previews` binds moves from current tags and saved approvals.
+For a saved proposal with companions, `planned_companion_move` rehearses Full Auto's
+decision in a rolled-back transaction. Only the expected destination and companion
+identities enter the confirmation. The run needs its own current approval.
+For a companion with no saved research, `pending_album_folders` records the
+provisional name. When only the year or release labels change during research,
+the album keeps its confirmed folder and `album_years` names the next Rename
+destination. This hint gives no permission to move a companion.
 Full Auto supplies a mapping of confirmed plans, even when empty. If lyrics or pictures
 need a new destination, `CompanionReviewRequired` carries the proposed paths back to the
 caller. The next preview still verifies the sources, destinations and shared ownership.
 See [the confirmation flow](../automation/full-auto.md#running-a-full-auto-batch).
+
+`FullAutoFolders` collects one expected destination per song. The dry run and
+confirmation check shared images with `plan_shared_album_companions`. An occupied
+cover role holds a departing album and dependent arrivals. A single independent
+arrival can still write its tags in place with a path warning. The confirmation
+withdraws the conflicting move. Preserve the original outcomes for verification
+and unresolved songs.
+
+With `intake_full_auto`, only a complete intake album moving to one destination
+can carry its cover. The confirmed `intake_album` entry binds the image and the
+exact earlier departures. The metadata and filename transactions verify those
+departures, current intake policy, source identities and destination again.
+Ordinary Apply and Rename keep their intake protections. For mixed intake folders
+the plan shows the last song staying with the shared image.
+
+`folder_image_holds` links dependent
+arrivals, while `handover_order` places departures before arrivals when the move
+is possible. The confirmation binds any changed order and holds. Execution
+uses the normal per-song preflight and companion checks. A folder whose image
+has no proven owner may get a `folder_image_notes` warning without a hold.
 
 `application/cue_sheets.py` checks immediate `.cue` neighbours for possible path changes.
 `CueSheetPlan` reads each regular sheet up to 1 MiB once per plan. It accepts UTF-8,

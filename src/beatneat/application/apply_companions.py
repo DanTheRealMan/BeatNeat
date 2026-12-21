@@ -12,11 +12,13 @@ from beatneat.application.companion_files import (
     album_companion_moves,
     apply_companion_moves,
     folder_paths,
+    intake_cover_only,
     is_album_companion,
     is_audio_name,
     path_present,
     require_album_copy_destination,
     require_album_destination_roles,
+    require_matching_pictures,
     require_published_album_identity,
     same_stem_media,
 )
@@ -37,6 +39,7 @@ from beatneat.application.metadata_mutation import MetadataMutationError, receip
 from beatneat.application.mutation_plan import (
     CompanionFolderDeparture,
     CompanionMove,
+    MatchingPicture,
     MutationManifest,
 )
 from beatneat.db.engine import SessionFactory
@@ -50,6 +53,8 @@ def plan_shared_album_companions(
     session_factory: SessionFactory,
     *,
     intake_folders: Sequence[str],
+    allow_intake_album: bool = False,
+    matching_pictures: list[MatchingPicture] | None = None,
 ) -> tuple[CompanionMove, ...]:
     """Bind shared images only when the entire known album goes to one exact directory."""
 
@@ -61,7 +66,10 @@ def plan_shared_album_companions(
     siblings = folder_paths(source)
     if (
         source == destination
-        or is_manual_lane(source, intake_folders)
+        or (
+            is_manual_lane(source, intake_folders)
+            and not (allow_intake_album and intake_cover_only(siblings))
+        )
         or len(known_paths) != len(owners)
         or len({owner.target_path for owner in owners}) != len(owners)
         or {path for path in siblings if is_audio_name(path)} != known_paths
@@ -80,7 +88,9 @@ def plan_shared_album_companions(
         }
     if len(rows) != len(known_paths) or len(albums) != 1 or not all(next(iter(albums))):
         raise CompanionFileError("The shared companion files need one proven album folder.")
-    return album_companion_moves(siblings, folder_paths(destination), destination)
+    return album_companion_moves(
+        siblings, folder_paths(destination), destination, matching_pictures=matching_pictures
+    )
 
 
 def require_apply_companion_plan(
@@ -88,17 +98,20 @@ def require_apply_companion_plan(
     *,
     intake_folders: Sequence[str],
     before_predecessors: bool = False,
+    allow_intake_album: bool = False,
 ) -> None:
     """Compare exact source identities, ownership and vacant destinations with Review."""
 
     try:
+        pictures: list[MatchingPicture] = []
         current, retains_album_companions = apply_companion_moves(
             manifest.source.path,
             manifest.target_path,
             intake_folders=intake_folders,
-            allow_folder_companions=any(
-                move.shared_folder and not move.copy for move in manifest.companions
-            ),
+            allow_intake_album=allow_intake_album,
+            matching_pictures=pictures,
+            allow_folder_companions=bool(manifest.matching_pictures)
+            or any(move.shared_folder and not move.copy for move in manifest.companions),
             copy_values=manifest.managed_values
             if any(move.copy for move in manifest.companions)
             else None,
@@ -112,6 +125,7 @@ def require_apply_companion_plan(
         raise MetadataMutationError(str(exc)) from exc
     if (
         current != manifest.companions
+        or tuple(pictures) != manifest.matching_pictures
         or retains_album_companions != manifest.retains_album_companions
     ):
         raise MetadataMutationError("Companion files changed after Apply was reviewed.")
@@ -239,8 +253,11 @@ def require_companion_layout(
     """Each exact companion is on the expected side, its other name is vacant, and Undo exists."""
 
     try:
+        # Undo has no claim on these two pictures. They may have changed since Apply.
+        if at_target and not allow_restored_predecessors and manifest.matching_pictures:
+            require_matching_pictures(manifest.matching_pictures)
         if not manifest.companions:
-            if manifest.retains_album_companions and at_target:
+            if (manifest.retains_album_companions or manifest.matching_pictures) and at_target:
                 _require_no_new_source_companions(manifest)
             return
         _require_ownership(
@@ -420,6 +437,8 @@ def _require_no_new_source_companions(manifest: MutationManifest) -> None:
         ) or (folder_at_risk and is_album_companion(path)):
             from beatneat.application.bulk_undo_recovery import returning_album
 
+            if any(picture.source.path == path for picture in manifest.matching_pictures):
+                continue
             if is_album_companion(path) and any(
                 move.shared_folder
                 and not move.copy

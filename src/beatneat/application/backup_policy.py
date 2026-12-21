@@ -31,10 +31,12 @@ def requires_review_backup(manifest: MutationManifest) -> bool:
     # possibly personal value. Filling an empty slot follows the usual setting.
     values = manifest.managed_values
     sorts = getattr(values, "sort_names", None)
+    artists = getattr(values, "song_artists", None)
     disc = getattr(values, "disc_title", None)
     return bool(
         values.cleared
         or (sorts is not None and sorts.previous is not None)
+        or (artists is not None and artists.previous)
         or (disc is not None and disc.previous is not None)
         or manifest.companions
         or manifest.playlist_edits

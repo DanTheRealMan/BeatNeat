@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 from mutagen import MutagenError
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy import Select, false, func, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -24,7 +24,7 @@ from beatneat.application.metadata_mutation import (
     capture_file_identity,
     checked_source_status,
 )
-from beatneat.application.mutation_plan import PathIdentity
+from beatneat.application.mutation_plan import PathIdentity, keep_artist_list_version
 from beatneat.application.path_readiness import settings_max_path
 from beatneat.application.write_readiness import (
     damaged_source_refusal,
@@ -220,6 +220,7 @@ class BoundLeveling(BaseModel):
     recovery_root: Path
     ffmpeg: str
     fpcalc: str
+    keep_artist_list_version: bool = Field(default=False, strict=True)
 
 
 _OPTIONS = TypeAdapter(LevelingOptions)
@@ -379,6 +380,7 @@ class AudioLevelingOperations:
                 reserve=False,
             )
             self.service._require_recovery_capacity(assessment)
+            keep_version = any(keep_artist_list_version(item.source, settings) for item in ready)
             confirmation = self.store.retain_plan(
                 BoundLeveling(
                     options=options,
@@ -386,7 +388,8 @@ class AudioLevelingOperations:
                     recovery_root=recovery,
                     ffmpeg=str(result["ffmpeg"]),
                     fpcalc=str(result["fpcalc"]),
-                ).model_dump_json()
+                    keep_artist_list_version=keep_version,
+                ).model_dump_json(exclude=None if keep_version else {"keep_artist_list_version"})
             )
         return {
             "total": int(result["total"]),

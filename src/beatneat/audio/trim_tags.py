@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 
-from beatneat.audio import tag_preservation
+from beatneat.audio import song_artists, tag_preservation
 from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.audio.tag_preservation import TagItem, TagSnapshot, WriteScope
 from beatneat.domain.loudness import TAG_NAMES
@@ -244,7 +244,12 @@ def ape_snapshot(path: Path) -> TagSnapshot:
 
 
 def apply_changes(
-    staged: Path, suffix: str, changes: tuple[TagChange, ...], kept_milliseconds: int
+    staged: Path,
+    suffix: str,
+    changes: tuple[TagChange, ...],
+    kept_milliseconds: int,
+    *,
+    keep_artist_list_version: bool = False,
 ) -> None:
     """Remove and set the planned values in ``staged``; every other value stays as it is."""
 
@@ -257,11 +262,16 @@ def apply_changes(
     if ape := {key for key in keys if key.startswith("APE:")}:
         _change_ape(staged, ape)
     if native := {key for key in keys if key.startswith("ID3:")}:
-        _change_id3(staged, suffix, native, kept_milliseconds)
+        _change_id3(staged, suffix, native, kept_milliseconds, keep_artist_list_version)
 
 
 def rehearse(
-    path: Path, suffix: str, changes: tuple[TagChange, ...], kept_milliseconds: int
+    path: Path,
+    suffix: str,
+    changes: tuple[TagChange, ...],
+    kept_milliseconds: int,
+    *,
+    keep_artist_list_version: bool = False,
 ) -> None:
     """Everything :func:`apply_changes` does except the write: the preview refuses a file whose
     tags could not be changed safely."""
@@ -272,7 +282,7 @@ def rehearse(
     if ape := {key for key in keys if key.startswith("APE:")}:
         _changed_ape(path, ape)
     if native := {key for key in keys if key.startswith("ID3:")}:
-        _changed_id3(path, suffix, native, kept_milliseconds)
+        _changed_id3(path, suffix, native, kept_milliseconds, keep_artist_list_version)
 
 
 def require_same_blocks(path: Path, staged: Path, changes: tuple[TagChange, ...]) -> None:
@@ -299,7 +309,11 @@ def scope_of(changes: tuple[TagChange, ...]) -> WriteScope:
 
 
 def _changed_id3(
-    staged: Path, suffix: str, keys: set[str], kept_milliseconds: int
+    staged: Path,
+    suffix: str,
+    keys: set[str],
+    kept_milliseconds: int,
+    keep_artist_list_version: bool,
 ) -> tuple[Any, Any]:
     """The tag without the planned values, and the ID3 version to store it as."""
 
@@ -310,6 +324,7 @@ def _changed_id3(
     scope = WriteScope(frozenset(f"key:{key}" for key in keys), "trim", keep_malformed=True)
     if suffix == ".mp3":
         tags: Any = writer._load_tags_for_rewrite(staged)
+        song_artists.keep_id3_version(tags, keep_artist_list_version)
         stored = writer._stored_tag_bytes(staged)
     else:
         tags, stored = _embedded_tag(staged, suffix)
@@ -325,8 +340,14 @@ def _changed_id3(
     return tags, version
 
 
-def _change_id3(staged: Path, suffix: str, keys: set[str], kept_milliseconds: int) -> None:
-    tags, version = _changed_id3(staged, suffix, keys, kept_milliseconds)
+def _change_id3(
+    staged: Path,
+    suffix: str,
+    keys: set[str],
+    kept_milliseconds: int,
+    keep_artist_list_version: bool,
+) -> None:
+    tags, version = _changed_id3(staged, suffix, keys, kept_milliseconds, keep_artist_list_version)
     if suffix != ".mp3":
         tags.save(staged, v2_version=version, v23_sep=None)
         return

@@ -255,6 +255,11 @@ def settings_snapshot(settings: Any, policy: GenrePolicy) -> dict[str, Any]:
         "genre_merges": list(getattr(settings, "genre_merges", ())),
         # 0.8.37 part QX: which files with genres an older write lost are planned.
         "genre_loss_restore": getattr(settings, "genre_loss_restore", "off"),
+        **(
+            {"fill_missing_song_artists": True}
+            if getattr(settings, "fill_missing_song_artists", False)
+            else {}
+        ),
     }
 
 

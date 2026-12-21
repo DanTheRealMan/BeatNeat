@@ -1414,6 +1414,11 @@ def _recording_payload(recording: MusicBrainzRecording) -> dict[str, object]:
                 "canonical_name": identity.canonical_name,
                 "sort_name": identity.sort_name,
                 "aliases": list(identity.aliases),
+                **(
+                    {"join_phrase": identity.join_phrase}
+                    if identity.join_phrase is not None
+                    else {}
+                ),
             }
             for identity in recording.artist_identities
         ],

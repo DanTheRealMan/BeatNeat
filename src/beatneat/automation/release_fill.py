@@ -43,11 +43,13 @@ from beatneat.application.mutation_plan import (
     SourceIdentity,
     build_mutation_manifest,
     deserialize_mutation_manifest,
+    keep_artist_list_version,
     serialize_mutation_manifest,
 )
 from beatneat.application.path_readiness import settings_backup_root
 from beatneat.application.recovery_capacity import RecoveryCapacityError
 from beatneat.application.recovery_reservation import BatchReservation
+from beatneat.application.song_artists import song_artist_preview
 from beatneat.audio.id3_writer import ID3WriteError
 from beatneat.automation import tag_editor_batches as batches
 from beatneat.automation.tag_editor import (
@@ -268,6 +270,8 @@ def plan_chunk(
                         raise ValueError("The song changed since scanning. Scan it again.")
                 fill = release_fill.plan(session, settings, record, decision)
                 row.update(notes=fill.notes, needs_research=fill.needs_research)
+                if fill.song_artists:
+                    row["song_artists"] = song_artist_preview(fill.song_artists)
                 patch = fill.patch
                 if patch is None or decision is None or seen is None:
                     group = unchanged if fill.status == "unchanged" else left
@@ -290,6 +294,10 @@ def plan_chunk(
                         title=_journal_label(record.title, "Untitled track"),
                         artist=_journal_label(record.artist, "Unknown artist"),
                         tag_patch=patch,
+                        keep_artist_list_version=keep_artist_list_version(record.path, settings),
+                        song_artists=fill.song_artists
+                        if fill.song_artists and fill.song_artists.values
+                        else None,
                     ),
                     library_root=root,
                     target_relative_path=PureWindowsPath(*record.path.relative_to(root).parts),
@@ -705,7 +713,15 @@ def write_song(
                 decision = release_fill.decisions(session, records).get(write.inventory_id)
                 if decision is None or decision.id != item["approval"]:
                     raise ValueError("The approved release changed. Preview again.")
-                if release_fill.plan(session, settings, record, decision).patch != patch:
+                checked = release_fill.plan(session, settings, record, decision)
+                artists = checked.song_artists
+                if (
+                    checked.patch != patch
+                    or (song_artist_preview(artists) if artists else None)
+                    != item.get("song_artists")
+                    or (artists if artists and artists.values else None)
+                    != manifest.managed_values.song_artists
+                ):
                     raise ValueError("The saved release fields changed. Preview again.")
                 _require_current_source(manifest, record)
                 _require_write_ready(manifest, {}, patch, settings)

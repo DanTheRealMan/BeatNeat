@@ -3812,6 +3812,10 @@ class OperationRunManager:
             # says what was done before the Cancel).
             with state.lock:
                 state.ending = "cancelled"
+                # A second client may have replaced this process's Pause. Show the
+                # winning request while the send's remaining entries are discarded.
+                if state.operation in self._discard_hooks:
+                    state.control, state.pause_origin = "cancel", None
                 state.checkpoint = None
                 state.checkpoint_dirty = False
             self._finish(
@@ -3846,6 +3850,19 @@ class OperationRunManager:
             # the strongest of who asked it here and who asked the Pause stored for the segment
             # (a drain or a closing window gives way to the user's or the schedule's Pause).
             reason: list[str | None] = [stop_reason]
+
+            def publish_end(target: _RunState, end: dict[str, Any]) -> None:
+                # Called with the run lock held. The media send's receipt and waiting
+                # list must become visible together, even to a reader in this process.
+                target.segments = end["segments"]
+                target.status = status
+                target.result = end["result"]
+                target.error = error
+                target.stop_reason = reason[0]
+                target.finished_at = end["finished_at"]
+                target.control = None
+                target.pause_origin = None
+                target.waiting_for = None
 
             def end_in_memory(kept_result: object) -> dict[str, Any]:
                 # Once: a retried transaction writes the same end.
@@ -3889,26 +3906,19 @@ class OperationRunManager:
                         # 0.8.x (unreleased, ruling ds): what a Continue's ETA builds on.
                         **_segment_progress(state),
                     }
-                    state.segments = [*state.segments, segment_record]
-                    state.status = status
-                    state.result = kept_result
-                    state.error = error
-                    state.stop_reason = reason[0]
-                    state.finished_at = now if status in TERMINAL_STATUSES else None
-                    state.control = None
-                    state.pause_origin = None
-                    state.waiting_for = None
-                    state.progress_dirty = True
-                progress, updates = self._snapshot_for_write(state)
-                ended.update(
-                    now=now,
-                    result=kept_result,
-                    progress=progress,
-                    updates=updates,
-                    segment=state.segment,
-                    segments=list(state.segments),
-                    finished_at=state.finished_at,
-                )
+                    end: dict[str, Any] = {
+                        "now": now,
+                        "result": kept_result,
+                        "segment": state.segment,
+                        "segments": [*state.segments, segment_record],
+                        "finished_at": now if status in TERMINAL_STATUSES else None,
+                    }
+                    # A discard hook changes the waiting list in this transaction. Prepare
+                    # final progress on a private copy without holding the run lock over I/O.
+                    target = state if discard is None else copy.copy(state)
+                    publish_end(target, end)
+                progress, updates = self._snapshot_for_write(target)
+                ended.update(end, progress=progress, updates=updates)
                 return ended
 
             def write(repository: OperationRunRepository) -> None:
@@ -3972,6 +3982,10 @@ class OperationRunManager:
                 # before that, under the lease the run recorded): once the lease is another
                 # process's, the end is kept here only (the run is the writer's to recover).
                 self._run_write(state, write)
+                if discard is not None:
+                    with state.lock:
+                        publish_end(state, ended)
+                        state.progress_dirty = False
                 persisted = True
             except _CancelArrived:
                 if ended:
@@ -3986,7 +4000,6 @@ class OperationRunManager:
                 if discard is not None:
                     with state.lock:
                         if ended:
-                            state.segments = state.segments[:-1]
                             state.dirty.update(update.index for update in ended["updates"])
                         state.ending = "failed"
                     raise

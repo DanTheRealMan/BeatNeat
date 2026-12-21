@@ -4325,6 +4325,11 @@ def _compared_inventory_values(
     ]
 
 
+def kept_review_text(model: ReviewDecisionModel) -> frozenset[str]:
+    """Which text fields did the person choose to keep at the last approval?"""
+    return _review_choices(model)[0] or frozenset()
+
+
 def _review_choices(
     model: ReviewDecisionModel | QueueApprovalValues,
 ) -> tuple[frozenset[str] | None, str | None]:

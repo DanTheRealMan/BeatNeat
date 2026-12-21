@@ -12,6 +12,7 @@ import hashlib
 import re
 import shutil
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
@@ -36,7 +37,7 @@ from mutagen.id3 import (
     ID3NoHeaderError,
 )
 
-from beatneat.audio import disc_titles
+from beatneat.audio import disc_titles, song_artists
 from beatneat.audio.album_frames import apply_id3_album_frames, id3_album_frames_written
 from beatneat.audio.classical_tags import (
     apply_id3_classical_tags,
@@ -87,6 +88,7 @@ from beatneat.domain.lyrics import (
 )
 from beatneat.domain.musical_tag_values import MusicalTagValues
 from beatneat.domain.release_identity import MusicBrainzTags, canonical_uuid
+from beatneat.domain.song_artists import SongArtistPlan
 from beatneat.domain.sort_names import SortNamePlan, SortNames
 from beatneat.domain.tag_editor import TagPatch, validate_tag_date
 from beatneat.domain.user_frames import UserFramePlan
@@ -709,8 +711,17 @@ class ManagedID3Values:
     # Review's manual spelling repair binds the current research run to this exact patch.
     # Ordinary Tag editor writes, imports and older manifests never carry this field.
     letter_run_id: str | None = None
+    song_artists: SongArtistPlan | None = dataclass_field(
+        default=None, metadata={"omit_if_none": True}
+    )
+    # An unrelated edit can preserve a list's ID3 version without managing any artists.
+    keep_artist_list_version: bool = dataclass_field(
+        default=False, metadata={"omit_if_false": True}
+    )
 
     def __post_init__(self) -> None:
+        if not isinstance(self.keep_artist_list_version, bool):
+            raise TypeError("keep_artist_list_version must be a bool.")
         if not isinstance(self.riff_info, bool):
             raise TypeError("riff_info must be a bool.")
         if not isinstance(self.matroska_ffmpeg_names, bool):
@@ -719,7 +730,7 @@ class ManagedID3Values:
             raise ValueError("riff_info_text must be windows_compatible or utf8.")
         if self.tag_patch is not None and (
             not isinstance(self.tag_patch, TagPatch)
-            or self._has_other_fields()
+            or self._has_other_fields(allow_filled_artists=True)
             or any(
                 value is not None
                 for value in (
@@ -800,6 +811,11 @@ class ManagedID3Values:
                 raise ValueError(
                     "A restored work frame and classical tags cannot be written together."
                 )
+        if self.song_artists is not None:
+            if not isinstance(self.song_artists, SongArtistPlan):
+                raise TypeError("song_artists must be a SongArtistPlan or None.")
+            if self.lyrics is not None or self.exact_credits is not None:
+                raise ValueError("Only a release write can include separate song artists.")
         if self.sort_names is not None:
             if not isinstance(self.sort_names, SortNamePlan):
                 raise TypeError("sort_names must be a SortNamePlan or None.")
@@ -891,7 +907,28 @@ class ManagedID3Values:
     def changes_sorts(self) -> bool:
         return self.sort_names is not None and bool(self.sort_names.changes())
 
-    def _has_other_fields(self) -> bool:
+    def confirmation_fields(self) -> tuple[str, ...]:
+        """Keep the original field set for operations that seal each value separately."""
+        return tuple(
+            name
+            for name in self.__dataclass_fields__
+            if name != "keep_artist_list_version" or self.keep_artist_list_version
+        )
+
+    def _has_other_fields(self, *, allow_filled_artists: bool = False) -> bool:
+        # This is evidence for exactly the same ordered addition, not a second tag write.
+        artists = self.song_artists
+        if (
+            allow_filled_artists
+            and isinstance(artists, SongArtistPlan)
+            and self.tag_patch
+            and self.tag_patch.release_fill
+            and not artists.previous
+            and artists.values
+            and self.artist == artists.display
+            and dict(self.tag_patch.fields).get("song_artists") == artists.values
+        ):
+            artists = None
         return (
             bool(self.cleared)
             or self.genre_format != "plex"
@@ -917,6 +954,7 @@ class ManagedID3Values:
                     self.user_frames,
                     self.genres,
                     self.lyrics,
+                    artists,
                 )
             )
         )
@@ -959,8 +997,8 @@ def stage_id3_copy(
     """Create and verify a new ID3 copy while leaving ``source`` untouched.
 
     The destination and its parent must not be created implicitly by this low-level primitive. Any
-    failure removes the partial staged file before raising ``ID3WriteError``. ID3v2.3 is preferred;
-    v2.4 is retained only when unknown v2.4 frames cannot be safely downgraded.
+    failure removes the partial staged file before raising ``ID3WriteError``. ID3v2.3 is the
+    default. Version-sensitive fields, including separate artists, keep v2.4 on existing tags.
 
     ``artwork`` (0.7.17, MP3 only) also replaces every APIC frame with exactly that front cover
     in the same single tag save, so tags and cover need one staged rewrite instead of two. The
@@ -985,6 +1023,7 @@ def stage_id3_copy(
             bpm=values.musical_tags.bpm,
             initial_key=values.musical_tags.initial_key,
             mood=values.musical_tags.mood,
+            keep_artist_list_version=values.keep_artist_list_version,
             source_snapshot=source_snapshot,
         )
     if values.loudness_tags is not None:
@@ -993,7 +1032,11 @@ def stage_id3_copy(
         from beatneat.audio.loudness_tags import stage_loudness_copy
 
         return stage_loudness_copy(
-            source_path, destination_path, values.loudness_tags, source_snapshot=source_snapshot
+            source_path,
+            destination_path,
+            values.loudness_tags,
+            source_snapshot=source_snapshot,
+            keep_artist_list_version=values.keep_artist_list_version,
         )
     if values.lyrics is not None and (
         source_path.suffix.casefold() not in LYRICS_TAG_SUFFIXES or artwork is not None
@@ -1009,6 +1052,12 @@ def stage_id3_copy(
         raise ID3WriteError("The file format does not support classical work and movement writes.")
     if values.changes_sorts and not supports_sort_names(source_path):
         raise ID3WriteError("Sort names are not supported for this file.")
+    if (
+        values.song_artists
+        and values.song_artists.changes()
+        and not song_artists.supports_song_artists(source_path)
+    ):
+        raise ID3WriteError("Separate song artists are not supported for this file.")
     backend_format = _container_format(source_path.suffix)
     if values.tag_patch is not None:
         from beatneat.audio.tag_editor import require_tag_editor_format
@@ -1059,6 +1108,7 @@ def stage_id3_copy(
 
     try:
         _require_mpeg_payload(source_path, layers)
+        artist_check = song_artists.prepare_song_artists(source_path, values)
         source_audio_digest = _audio_payload_digest(source_path)
         source_credits = _stored_involved_people(source_path)
         # 0.7.54: everything this write does not manage must come back exactly.
@@ -1103,6 +1153,7 @@ def stage_id3_copy(
         if artwork is not None:
             _replace_front_cover(tags, artwork)
         _save_rewritten_tags(tags, destination_path, values, source_v1_comment)
+        song_artists.verify_song_artists(artist_check, destination_path, suffix=source_path.suffix)
         if _audio_payload_digest(destination_path) != source_audio_digest:
             raise ID3WriteError("The staged copy did not preserve the source audio payload.")
         _require_mpeg_payload(destination_path, layers)
@@ -1231,6 +1282,7 @@ def rehearse_id3_write(source: str | PathLike[str], values: ManagedID3Values) ->
         data = read_id3v2_tag_bytes(source_path)
         if data is None:
             return False
+        artist_check = song_artists.prepare_song_artists(source_path, values)
         before = tag_preservation.capture_id3_tag_bytes(data)
         scope = tag_preservation.metadata_scope(values, _source_metadata(source_path))
         source_credits = _stored_involved_people_of(_tags_from_bytes(data))
@@ -1260,6 +1312,7 @@ def rehearse_id3_write(source: str | PathLike[str], values: ManagedID3Values) ->
         buffer = io.BytesIO()
         tags.save(buffer, v1=0, v2_version=output_version, v23_sep=None, padding=lambda _i: 0)
         rendered = buffer.getvalue()
+        song_artists.verify_rendered_song_artists(artist_check, rendered)
         if values.disc_title is not None and values.disc_title.changes:
             disc_titles.verify_planned_title(
                 _tags_from_bytes(rendered), values.disc_title, kind="id3"
@@ -1340,6 +1393,8 @@ def stage_artwork_copy(
     source: str | PathLike[str],
     destination: str | PathLike[str],
     artwork: EmbeddedArtwork,
+    *,
+    keep_artist_list_version: bool = False,
 ) -> Path:
     """Create and verify a new copy whose APIC set is exactly one front cover."""
 
@@ -1379,7 +1434,10 @@ def stage_artwork_copy(
         _require_mpeg_payload(source_path, layers)
         shutil.copy2(source_path, destination_path)
         replace_artwork_in_staged_copy(
-            destination_path, artwork, expected_media_suffix=source_path.suffix
+            destination_path,
+            artwork,
+            expected_media_suffix=source_path.suffix,
+            keep_artist_list_version=keep_artist_list_version,
         )
     except Exception as exc:
         discard_partial_copy(destination_path)
@@ -1400,6 +1458,7 @@ def replace_artwork_in_staged_copy(
     artwork: EmbeddedArtwork,
     *,
     expected_media_suffix: str | None = None,
+    keep_artist_list_version: bool = False,
 ) -> Path:
     """Replace APIC frames in an already-controlled regular staged copy and verify it."""
 
@@ -1445,6 +1504,7 @@ def replace_artwork_in_staged_copy(
         preservation = tag_preservation.PreservationCheck.start(staged_path, format_suffix, cover)
         source_v1_comment = tag_preservation.id3v1_comment(staged_path)
         tags = _load_tags_for_rewrite(staged_path)
+        song_artists.keep_id3_version(tags, keep_artist_list_version)
         _discard_unserializable_legacy_frames(tags)
         stored = _stored_tag_bytes(staged_path)
         keep_unparsed_frames(tags, stored, cover)
@@ -1879,6 +1939,8 @@ def _discard_unserializable_legacy_frames(tags: Any) -> tuple[str, ...]:
 
 
 def _replace_managed_frames(tags: Any, values: ManagedID3Values) -> None:
+    song_artists.keep_id3_version(tags, values.keep_artist_list_version)
+    song_artists.apply_song_artists(tags, values, kind="id3")
     if (
         values.sort_names is not None
         and tags.size

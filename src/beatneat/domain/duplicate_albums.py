@@ -39,6 +39,7 @@ This module holds the pure rules (no I/O):
 from __future__ import annotations
 
 import hashlib
+import ntpath
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -58,9 +59,9 @@ MIN_TRACKS_RANGE: Final = (2, 99)
 # both keys keep their recent answers (pure functions of the path, bounded).
 @lru_cache(maxsize=rules.KEY_MEMORY)
 def path_key(path: str) -> str:
-    """The key one file is known by in these rules (Windows path, case folded)."""
+    """Use Windows filename equality. Unicode text folding can merge two distinct files."""
 
-    return str(PureWindowsPath(path)).casefold()
+    return ntpath.normcase(PureWindowsPath(path))
 
 
 @lru_cache(maxsize=rules.KEY_MEMORY)

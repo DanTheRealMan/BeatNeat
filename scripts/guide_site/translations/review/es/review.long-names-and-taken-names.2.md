@@ -12,10 +12,40 @@ la opción **Ajustes > Etiquetas y nombres > File and folder names (Nombres de a
 y el disco junto a las canciones trasladadas si van a una misma carpeta para el mismo álbum.
 Para comprobar que es el mismo álbum, debe coincidir el identificador de edición o deben coincidir
 tanto el álbum como el artista del álbum. Las imágenes originales se quedan con las demás canciones.
-Si el destino de una imagen está ocupado, BeatNeat lo rechaza y explica el motivo. Deshacer
+La vista previa explica los conflictos entre imágenes. Deshacer
 restaura los archivos trasladados a partir de las copias de seguridad verificadas y envía
 las copias verificadas a recuperación. El Modo automático utiliza su propia vista previa de rutas
 confirmada.
+
+Cuando las últimas canciones se trasladan a la carpeta donde se copió la carátula,
+«Renombrar», «Aplicar», «Aplicar lote» y el Modo automático comprueban ambas imágenes
+de nuevo. Si cada carpeta tiene una sola imagen para esa función y los archivos coinciden
+byte por byte, las canciones pueden trasladarse. Las dos imágenes y la carpeta antigua
+se conservan en su sitio. Una imagen diferente sigue impidiendo el traslado.
+
+**Cuando dos álbumes necesitan la misma carpeta.** Supongamos que las canciones de
+*Coastlines* están en la carpeta *Piers*. «Renombrar» y «Aplicar lote» pueden sacarlas
+de allí con su carátula y poner en su lugar las canciones de *Piers*. Si otra carátula
+en la carpeta de destino impide que salga *Coastlines*, *Piers* también espera. La vista
+previa explica qué detiene a *Coastlines* y por qué espera *Piers*. «Aplicar lote» puede
+escribir las etiquetas aprobadas en las rutas actuales.
+Si dos álbumes tienen que intercambiar carpetas y al menos uno se lleva una imagen,
+«Aplicar lote» deja ambos álbumes en su sitio. Usa «Renombrar» para intercambiarlos.
+
+Si tu patrón de nombres coloca varios álbumes en una misma carpeta, pueden compartirla.
+Una canción fuera de lugar por sí sola no impide que entre otro álbum. «Renombrar» y
+«Aplicar» te avisan si una carátula podría pertenecer a otro álbum, incluso si está en
+la carpeta que contiene `CD1` y `CD2`. «Renombrar» también puede avisarte de que antes
+había canciones de otro álbum en esa carpeta. Revisa la carátula antes de confirmar.
+Estos avisos permiten continuar con el traslado.
+
+«Deshacer» devuelve la carátula aunque hayan llegado otras canciones a la carpeta de
+origen. Te indica cuándo conviene revisar la carátula. Si ha llegado `cover.png`,
+«Deshacer» devuelve `cover.jpg` junto a ella y te muestra los nombres de ambos
+archivos. Mueve una de las carátulas a otra carpeta antes de volver a cambiar
+el nombre del álbum. Si las dos siguen ahí, la vista previa de «Renombrar»
+muestra los nombres de ambos archivos y deja el álbum en su sitio.
+«Deshacer» se detiene si el nombre original ya está ocupado.
 
 **Archivos locales de listas de reproducción.** «Aplicar» en Revisión, «Aplicar lote» y «Renombrar»
 actualizan las rutas correspondientes en los archivos M3U y M3U8 de las carpetas guardadas de la

@@ -28,6 +28,7 @@ from beatneat.application.mutation_plan import (
     SourceIdentity,
     build_mutation_manifest,
     deserialize_mutation_manifest,
+    keep_artist_list_version,
     serialize_mutation_manifest,
 )
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
@@ -238,6 +239,7 @@ class TempoKeyOperations:
                 date=None,
                 genre=None,
                 musical_tags=MusicalTagValues.from_document(comparison["proposed"]),
+                keep_artist_list_version=keep_artist_list_version(source.path, settings),
             ),
             library_root=root,
             target_relative_path=PureWindowsPath(*source.path.relative_to(root).parts),
@@ -338,6 +340,8 @@ class TempoKeyOperations:
             or manifest.library_root != root
             or manifest.backup_path.parent.parent != backup
             or (values := manifest.managed_values.musical_tags) is None
+            or manifest.managed_values.keep_artist_list_version
+            != keep_artist_list_version(record.path, settings)
             or not self._owns_values(values)
         ):
             raise ValueError(self._stale)
@@ -405,6 +409,8 @@ class TempoKeyOperations:
             settings = UserSettingsRepository(session).load()
             if (
                 self._policies(settings) != payload.get("policies")
+                or manifest.managed_values.keep_artist_list_version
+                != keep_artist_list_version(record.path, settings)
                 or settings.backup_directory != expected_settings.backup_directory
                 or settings_max_path(settings) != settings_max_path(expected_settings)
             ):

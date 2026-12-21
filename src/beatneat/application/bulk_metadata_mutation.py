@@ -11,6 +11,7 @@ from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Literal, cast
 from uuid import uuid4
 
+from beatneat.application.album_handover import handover_order
 from beatneat.application.apply_companions import (
     plan_shared_album_companions,
     require_apply_companion_plan,
@@ -41,6 +42,7 @@ from beatneat.application.companion_files import (
     is_audio_name,
 )
 from beatneat.application.failure_detail import detail_of, failure_detail
+from beatneat.application.folder_image_owners import plan_folder_images
 from beatneat.application.folder_rest_plan import (
     FolderRest,
     StayingFiles,
@@ -61,6 +63,7 @@ from beatneat.application.metadata_mutation import (
 from beatneat.application.mutation_plan import (
     CompanionFolderDeparture,
     CompanionMove,
+    MatchingPicture,
     MutationAuthorization,
     MutationManifest,
     bind_mutation_companions,
@@ -294,11 +297,15 @@ def bind_bulk_album_companions(
     *,
     copy_shared_album_images: bool = False,
     intake_folders: Sequence[str],
+    path_holds: Sequence[tuple[Path, str]] = (),
+    blocked_roles: Mapping[Path, str] | None = None,
+    image_notes: list[str] | None = None,
 ) -> tuple[list[BulkMutationMember], dict[Path, str]]:
-    """Attach shared images to the last bound audio departure of each full album."""
+    """Bind shared images, then settle departures and arrivals before binding playlists."""
 
     final = list(members)
-    held: dict[Path, str] = {}
+    held = dict(path_holds)
+    roles = dict(blocked_roles or {})
     folders: dict[Path, list[int]] = {}
     for index, member in enumerate(members):
         manifest = member.manifest
@@ -322,15 +329,19 @@ def bind_bulk_album_companions(
                 continue
             last = manifests[-1]
             owners: tuple[CompanionFolderDeparture, ...] = ()
+            pictures: list[MatchingPicture] = []
             if whole_folder:
                 owners = tuple(
                     CompanionFolderDeparture(manifest.source, manifest.target_path)
                     for manifest in manifests
                 )
                 images = plan_shared_album_companions(
-                    owners, session_factory, intake_folders=intake_folders
+                    owners,
+                    session_factory,
+                    intake_folders=intake_folders,
+                    matching_pictures=pictures,
                 )
-                if not images:
+                if not images and not pictures:
                     raise CompanionFileError("The folder images changed while planning Bulk Apply.")
             else:
                 destination = next(iter(destinations))
@@ -342,28 +353,60 @@ def bind_bulk_album_companions(
                 manifest=bind_mutation_companions(
                     last,
                     companions=last.companions + images,
+                    matching_pictures=tuple(pictures),
                     retains_album_companions=not owners,
                     folder_departures=owners[:-1],
                 ),
             )
         except (CompanionFileError, OSError, ValueError) as exc:
-            for index, manifest in zip(indexes, manifests, strict=True):
-                source = manifest.source.path
-                held[source] = str(exc)
-                final[index] = replace(
-                    members[index],
-                    manifest=build_mutation_manifest(
-                        decision_id=manifest.decision_id,
-                        source=manifest.source,
-                        managed_values=manifest.managed_values,
-                        library_root=manifest.library_root,
-                        target_relative_path=PureWindowsPath(
-                            *source.relative_to(manifest.library_root).parts
-                        ),
-                        backup_root=manifest.backup_path.parent.parent,
-                        artwork=manifest.artwork,
+            for manifest in manifests:
+                held[manifest.source.path] = str(exc)
+                if isinstance(exc, CompanionFileError) and exc.conflict:
+                    roles[manifest.source.path] = exc.conflict.role
+    # The preview writes the approved tags even for a file that keeps its old name.
+    # Compare those tags on arrival, not the ones about to be replaced.
+    current = [member.manifest for member in final]
+    image_holds, notes = plan_folder_images(
+        {item.source.path: item.target_path for item in current},
+        (image for item in current for image in item.companions),
+        held,
+        blocked_roles=roles,
+        values={item.source.path: item.managed_values for item in current},
+    )
+    held.update(image_holds)
+    if image_notes is not None:
+        image_notes.extend(notes)
+        image_notes.extend(
+            picture.note
+            for item in current
+            if item.source.path not in held
+            for picture in item.matching_pictures
+        )
+    for index, manifest in enumerate(current):
+        source = manifest.source.path
+        if source in held and manifest.requires_source_removal:
+            final[index] = replace(
+                members[index],
+                manifest=build_mutation_manifest(
+                    decision_id=manifest.decision_id,
+                    source=manifest.source,
+                    managed_values=manifest.managed_values,
+                    library_root=manifest.library_root,
+                    target_relative_path=PureWindowsPath(
+                        *source.relative_to(manifest.library_root).parts
                     ),
-                )
+                    backup_root=manifest.backup_path.parent.parent,
+                    artwork=manifest.artwork,
+                ),
+            )
+    # This is the reviewed order, before any playlist or additional folder files
+    # are attached to their album's last departure. Never drop a duplicate selection.
+    order = handover_order(
+        {member.manifest.source.path: member.manifest.target_path for member in final},
+        (image for member in final for image in member.manifest.companions),
+    )
+    positions = {path: index for index, path in enumerate(order)}
+    final.sort(key=lambda member: positions[member.manifest.source.path])
     _bind_what_moves_along(final, session_factory)
     return final, held
 

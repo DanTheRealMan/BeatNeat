@@ -208,6 +208,10 @@ it passes the isolated paths to the normal desktop bootstrap.
 - SQLite is accessed through SQLAlchemy. File databases enable WAL, a 60-second busy timeout and
   foreign keys, and every connection registers the deterministic validation functions the schema
   guards call.
+- Rename, Bulk Apply and Full Auto pass the conflict kind and image role from
+  `CompanionFileError.conflict` to the folder planner. An occupied destination and two
+  covers of the same role can both block a departure and any arrivals that depend on it.
+  The warning text is for display only.
 - Filename and metadata transactions include approved shared album image copies in their exact
   plans. They verify the source and backup, stage the image and publish only to a vacant path.
   Undo retires the verified created file into managed recovery. If interrupted publication

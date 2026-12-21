@@ -118,6 +118,36 @@ in an exclusive operation directory before removing it. Shared folder images mov
 the audio files leave. Undo revalidates the persisted plan, the current targets, the original
 paths and every backup.
 
+`application/album_handover.py` checks the proposed arrivals before Rename or Bulk Apply
+binds playlists. A folder's songs alone cannot prove who owns a cover. A collision that
+stops the plan from moving the album's cover can keep an incoming album out. The
+original row keeps its refusal. Each album that waits names its immediate neighbour.
+The comparison uses the album artist, falling back to the track artist. A pattern that
+deliberately puts several albums together allows them to share a folder.
+
+Bulk Apply compares the approved tags and rebuilds a held member's manifest at its
+current path. When a shared image moves with the last song, the old folder must
+empty before new songs arrive. Songs leaving the destination must also go before
+the image arrives. A swap with even one moving image therefore keeps both paths
+unchanged and directs the user to Rename.
+Review shows the current and proposed values in the resulting order. An actual shared
+image copy still requires one album at both ends (`application/folder_image_owners.py`).
+
+Rename and Review Apply can warn about a cover beside songs of another album. A cover
+above disc folders can prompt a warning without moving. When the last album in a
+folder may take a cover, `InventoryRepository.rename_destination_with_previous_albums`
+checks earlier neighbours in one existing destination lookup. If the destination
+already has an image with that role, Rename skips the history lookup and the normal
+companion check explains the refusal. The history query uses the range index on
+`inventory_path_history.normalized_path` and excludes subfolders and songs still there.
+The history records paths. An album's current tags may have changed since then. Neither
+proves who owns a cover. These hints appear in `folder_image_notes` only when relevant.
+Undo warns about late songs and names both covers if the same role now has another
+format. An occupied original name still blocks the return. The warning excludes
+files this Undo itself takes out. A later Rename names both pictures when the
+same role occurs twice in the source folder. A real destination conflict keeps
+its separate reason for the handover checks.
+
 Metadata Apply detects companions during shared manifest planning and retains the source path
 for tag writes. The executor rechecks any path change before intent, before promotion, and before
 source removal. A new companion discovered at execution stops the proposed path change and the
@@ -357,6 +387,81 @@ MP3 and MP2 use `TSOP` and `TSO2` with ID3v2.3 or v2.4, preserving an existing v
 An untagged file gets the same first ID3 version as an ordinary Apply. M4A and MP4 use `soar` and `soaa`. FLAC, Ogg Vorbis and Opus use
 `ARTISTSORT` and `ALBUMARTISTSORT`. Other formats are unsupported. These additions do
 not change the existing backup and Undo policy.
+
+</details>
+
+<a id="separate-song-artists"></a>
+
+<details>
+<summary><strong>Separate song artists</strong></summary>
+
+With `fill_missing_song_artists` on, `application/song_artist_credits.py` checks the ordered
+recording identities in the saved MusicBrainz result. The credited names and join phrases
+must reproduce the complete credit. For older results the known joins must fit each gap
+exactly. Never derive an identity by splitting the display string. The approved recording,
+release, album, final Artist and ordered artist IDs must agree. A guest removed by
+`primary_only` can therefore prevent a list. Each of 2 to 32 names needs a unique artist
+ID. A credited spelling can differ from the artist’s main name. The preview explains
+the difference. A Various Artists placeholder, ambiguous tag or missing identity prevents
+a new list. Reject line and paragraph separators in a name. Keep formatting marks such
+as a Persian half-space. No lookup runs during Apply or Fill.
+
+`application/song_artists.py` checks the file's exact list and ordered IDs against an earlier
+committed approval for this song that has not been undone. Keeping the artist or changing
+the album later does not erase that evidence. A new recording credit can change the list's
+spelling without changing IDs. Keeping the album prevents a new list but still allows
+removal of a proved list when the IDs change. Picard also writes `TXXX:ARTISTS`.
+The frame name alone never proves an earlier approval. Treat `TXXX:Artists` and
+`TXXX:artists` as personal lists. They stay in place even if the names and IDs
+match an earlier credit. A personal list never holds up Full Auto. Fill for a finished song
+checks the actual IDs and empty list again before writing. It never replaces an existing
+list or writes artist IDs. For an unchanged list the preview distinguishes Keep Artist
+from competing artist data in a second tag, such as APEv2 on MP3 or ID3 before FLAC.
+It shows the existing names with the reason.
+
+`ManagedID3Values.song_artists` carries the optional `SongArtistPlan` in the confirmation.
+Omitting the plan preserves older manifests. A replacement or removal binds `previous`,
+`previous_ids` and `previous_decision` and retains the verified original for Undo under
+both backup policies. A new list follows the normal policy. `audio/song_artists.py`
+checks the native tag before writing and verifies the list, displayed credit and IDs
+on the staged file. The album artist is independent.
+
+On MP3 and MP2, `keep_artist_list_version` records the `fill_missing_song_artists`
+setting independently of `SongArtistPlan`. Bind this flag in the confirmation and
+check the setting again before writing. With it on, every write to an ID3v2.4 file
+keeps that version, including edits to solo songs without a list. Covers, musical
+tags, ReplayGain, leveling and trim use the same check when saving ID3. This flag
+grants no authority to edit a list.
+
+On ID3v2.3, check the recording credit first. Fill counts a solo song as unchanged
+(`single`). Only a collaboration can get the `id3v23` reason. If Apply would replace
+or remove a proven `TXXX:ARTISTS` list in ID3v2.4, it removes the old list in ID3v2.3
+without adding a new one. This includes a new credited spelling with the same IDs.
+The plan records `status=cleared` and `native=id3v23`. Undo restores the old list.
+
+When the setting is off, omit the flag to preserve earlier confirmation identities.
+The default ID3v2.3 save uses NUL separators for existing values. Other reasons to
+retain ID3v2.4, including a mood tag or a sort name plan, still apply.
+
+| Format | Separate names alongside the usual Artist tag |
+|---|---|
+| MP3 and MP2, ID3v2.3 | Remove only a proven, outdated list. Never add a list or upgrade the tag for one. Keep the slash separator for MusicBrainz IDs. |
+| MP3 and MP2, ID3v2.4 | One `TXXX:ARTISTS` frame with multiple text values. Keep the tag version. |
+| FLAC, Ogg Vorbis and Opus | One `ARTISTS` comment per name. |
+| M4A and MP4 | One `----:com.apple.iTunes:ARTISTS` item with multiple UTF-8 values. |
+
+To repeat the [player checks](../user-guide/review-and-apply.md#save-each-song-artist-separately),
+run `uv run python scripts/song_artist_samples.py NEW_FOLDER` with ffmpeg on PATH.
+Import each set into a fresh test library. The ID3v2.3 samples in both sets have
+no list. Check the links to both artists and the guest’s page, as well as the
+displayed credit. Navidrome 0.65, Kodi 22, Music Assistant 2.11 and Emby 4.10
+can already split a credit containing “feat.” without the list. Emby reads only
+the first name of the list in M4A files. Jellyfin 12.4 needs **Prefer non-standard
+artists tag** enabled for the library. Plex ignores the list.
+
+Jellyfin and Music Assistant need the uppercase ID3 frame description. With
+ID3v2.3, a joined string can leave Navidrome and Jellyfin with one combined
+artist. Review and Fill explain why BeatNeat skips the list.
 
 </details>
 

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QTableView,
@@ -36,6 +37,13 @@ from beatneat.ui import review_messages as words
 from beatneat.ui.gui_thread_priority import long_lived_build
 from beatneat.ui.page_controls import PageControls
 from beatneat.ui.service_task import Progress, TaskRunner
+from beatneat.ui.song_artists import (
+    artist_list,
+    artist_reason,
+    fill_artist_note,
+    recorded_artist_plan,
+    song_artist_note,
+)
 from beatneat.ui.tag_editor_dialog import _PageRows
 from beatneat.ui.tool_server_service import ToolServerService
 from beatneat.ui.write_confirmation import ChangeRow, WriteConfirmationSpec, confirm_write
@@ -56,12 +64,27 @@ def _can_continue(run: Document) -> bool:
     )
 
 
-def _fields() -> dict[str, str]:
+def _fields(*, artists: bool = True) -> dict[str, str]:
     return {
         "disc_title": words.FIELD_WRITTEN_DISC_TITLE(),
         "artist_sort": words.FIELD_ARTIST_SORT(),
         "album_artist_sort": words.FIELD_ALBUM_ARTIST_SORT(),
+        **({"song_artists": words.FIELD_SONG_ARTISTS()} if artists else {}),
     }
+
+
+def _after(change: Document) -> str:
+    values = change["after"]
+    return artist_list(values) if change["field"] == "song_artists" else str(values[0])
+
+
+def _artist_detail(item: Document) -> str:
+    plan = recorded_artist_plan(item.get("song_artists"))
+    if plan:
+        return song_artist_note(plan)
+    return next(
+        (_after(row) for row in item.get("changes", ()) if row["field"] == "song_artists"), ""
+    )
 
 
 def _notes(item: Document) -> str:
@@ -76,6 +99,9 @@ def _notes(item: Document) -> str:
     notes = []
     for key, note in item.get("notes", {}).items():
         reason = translations.get(note, note)
+        if key == "song_artists":
+            artists = recorded_artist_plan(item.get(key))
+            reason = artist_reason(artists) if artists else fill_artist_note(reason)
         notes.append(f"{labels[key]} — {reason}" if key in labels else reason)
     return " · ".join(notes) or str(item.get("reason") or "")
 
@@ -103,6 +129,7 @@ class ReleaseFillDialog(QDialog):
         selected_count: int,
         disc: bool,
         sorts: bool,
+        artists: bool = False,
         confirm: Callable[[QWidget, WriteConfirmationSpec], bool] = confirm_write,
         write_blocker: Callable[[Sequence[Path]], str | None] = lambda _: None,
         parent: QWidget | None = None,
@@ -115,7 +142,8 @@ class ReleaseFillDialog(QDialog):
         self._service: ToolService | None = None
         self._track_source = track_source
         self._selected = selected_count
-        self._enabled = disc or sorts
+        self._artists = artists
+        self._enabled = disc or sorts or artists
         self._confirm = confirm
         self._blocker = write_blocker
         self._runner = TaskRunner(self)
@@ -140,7 +168,9 @@ class ReleaseFillDialog(QDialog):
         title.setObjectName("dialogTitle")
         layout.addWidget(title)
         fields = [
-            name for key, name in _fields().items() if (disc if key == "disc_title" else sorts)
+            label
+            for key, label in _fields(artists=artists).items()
+            if {"disc_title": disc, "song_artists": artists}.get(key, sorts)
         ]
         self.intro = _label(
             words.FILL_INTRO() + "\n" + " · ".join(fields) if self._enabled else words.FILL_OFF()
@@ -199,6 +229,12 @@ class ReleaseFillDialog(QDialog):
         layout.addWidget(self.table, 1)
         self.detail = _label()
         layout.addWidget(self.detail)
+        self.artist_info = QPlainTextEdit()
+        self.artist_info.setReadOnly(True)
+        self.artist_info.setAccessibleName(words.FIELD_SONG_ARTISTS())
+        self.artist_info.setTabChangesFocus(True)
+        self.artist_info.setMaximumHeight(90)
+        layout.addWidget(self.artist_info)
         self.backup = _label()
         layout.addWidget(self.backup)
         self.write = QPushButton(words.FILL_WRITE())
@@ -314,11 +350,15 @@ class ReleaseFillDialog(QDialog):
         self._stopping = False
         with QSignalBlocker(self.kind):
             self.kind.clear()
-        self._rows.replace((words.WHY_SONG(), *_fields().values(), words.FILL_NOTES()), [])
+        self._rows.replace(
+            (words.WHY_SONG(), *_fields(artists=self._artists).values(), words.FILL_NOTES()), []
+        )
         self.pager.set_state(0, self._size, 0)
         self.summary.clear()
         self.status.clear()
         self.detail.clear()
+        self.artist_info.clear()
+        self.artist_info.hide()
         self.backup.clear()
         self.backup.hide()
         self._controls()
@@ -589,20 +629,25 @@ class ReleaseFillDialog(QDialog):
         self._page = []
         self._rows.replace((), [])
         self.detail.clear()
+        self.artist_info.clear()
+        self.artist_info.hide()
         self._call(TAG_BATCH_ITEMS, lambda: args)
 
     def _show_page(self, result: Document) -> None:
         self._page = result["items"]
         rows: list[tuple[str, ...]] = []
         changes = result["kind"] == _CHANGES
-        fields = _fields()
+        fields = _fields(
+            artists=self._artists
+            or any("song_artists" in row or _artist_detail(row) for row in self._page)
+        )
         headers = (
             (words.WHY_SONG(), *fields.values(), words.FILL_NOTES())
             if changes
             else (words.WHY_SONG(), words.FILL_REASON())
         )
         for item in self._page:
-            values = {row["field"]: row["after"][0] for row in item.get("changes", [])}
+            values = {row["field"]: _after(row) for row in item.get("changes", [])}
             details = tuple(values.get(key, "") for key in fields) if changes else ()
             rows.append((Path(item["path"]).name, *details, _notes(item)))
         self._rows.replace(headers, rows)
@@ -616,6 +661,9 @@ class ReleaseFillDialog(QDialog):
         index = self.table.currentIndex().row()
         if 0 <= index < len(self._page):
             item = self._page[index]
+            artists = _artist_detail(item)
+            self.artist_info.setPlainText(artists)
+            self.artist_info.setVisible(bool(artists))
             self.detail.setText("\n".join(filter(None, [item["path"], _notes(item)])))
 
     @Slot()
@@ -633,8 +681,12 @@ class ReleaseFillDialog(QDialog):
                 Path(row["path"]).name,
                 fields[change["field"]],
                 None,
-                change["after"][0],
-                row["path"],
+                _after(change),
+                tooltip="\n".join(
+                    [row["path"], _artist_detail(row)]
+                    if change["field"] == "song_artists"
+                    else [row["path"]]
+                ),
             )
             for row in report["items"]
             for change in row["changes"]

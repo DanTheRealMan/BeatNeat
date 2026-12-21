@@ -517,6 +517,17 @@ FIELD_TITLE = Message(
     "Title",
     "Tag label for the song title.",
 )
+FILL_SONG_ARTISTS_FIELD = Message(
+    "settings.field.fill_missing_song_artists",
+    "Save each song artist separately",
+    "Settings switch for storing the individual artists on a collaboration.",
+)
+FILL_SONG_ARTISTS_SWITCH = Message(
+    "settings.fill_song_artists_switch",
+    "Navidrome, Kodi, Music Assistant and Emby read this list. Jellyfin reads it "
+    "when its library option Prefer non-standard artists tag is on.",
+    "Separate artists switch. Prefer non-standard artists tag is a Jellyfin option.",
+)
 FILL_SORT_NAMES_FIELD = Message(
     "settings.field.fill_missing_sort_names",
     "Fill missing sort names",
@@ -542,6 +553,138 @@ FIELD_ALBUM_ARTIST_SORT = Message(
     "apply.field_album_artist_sort",
     "Album artist sort",
     "A player's alphabetical filing name for the album artist.",
+)
+FIELD_SONG_ARTISTS = Message(
+    "apply.field_song_artists",
+    "Separate artists",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_READY = Message(
+    "apply.song_artists_ready",
+    "From the approved MusicBrainz recording.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_CLEARED = Message(
+    "apply.song_artists_cleared",
+    "The separate artists belong to the previous credit.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_PROTECTED = Message(
+    "apply.song_artists_protected",
+    "The existing list of artists is kept.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_PRESENT = Message(
+    "apply.song_artists_present",
+    "Already filled.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_NEEDS_RESEARCH = Message(
+    "apply.song_artists_needs_research",
+    "Needs research first. The complete recording credit is missing.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_UNSUPPORTED = Message(
+    "apply.song_artists_unsupported",
+    "Separate artists are not supported for this file.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_MISMATCH = Message(
+    "apply.song_artists_mismatch",
+    "The artist credit or IDs do not match the approved recording.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_SINGLE = Message(
+    "apply.song_artists_single",
+    "Only collaborations need a separate list.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_ID3V23 = Message(
+    "apply.song_artists_id3v23",
+    "This file's tag version can't hold a list that servers read. Nothing was added.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_ID3V23_CLEARED = Message(
+    "apply.song_artists_id3v23_cleared",
+    "The old list was removed. This file's tag version can't hold a new one.",
+    "Apply removed the previous recording credit's separate artists from an older tag.",
+)
+SONG_ARTISTS_UNSAFE = Message(
+    "apply.song_artists_unsafe",
+    "An older tag or several possible credits are kept.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_CHANGED = Message(
+    "apply.song_artists_changed",
+    "The credit changed since your approval.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_GUEST_TITLE = Message(
+    "apply.song_artists_guest_title",
+    "The guest is in the title, by your setting.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_INVALID = Message(
+    "apply.song_artists_invalid",
+    "The artist credit cannot be stored as a separate list.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_KEPT_ARTIST = Message(
+    "apply.song_artists_kept_artist",
+    "You kept the artist, so the list stays as it is.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_MISSING_ID = Message(
+    "apply.song_artists_missing_id",
+    "MusicBrainz has no ID for one of the artists.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_SECONDARY = Message(
+    "apply.song_artists_secondary",
+    "Another tag in the file also holds the artist.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_STAY = Message(
+    "apply.song_artists_stay",
+    "Separate artists stay as they are: {names}",
+    "A personal or uncertain list is left untouched. Preserve the complete list.",
+    fields={"names": "text"},
+)
+SONG_ARTISTS_REPLACE = Message(
+    "apply.song_artists_replace",
+    "Replace the previous credit's separate artists.",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_ALIAS = Message(
+    "apply.song_artists_alias",
+    "{main} is credited as {name}.",
+    "MusicBrainz gives a different printed name for this credit. Preserve both names.",
+    fields={"main": "text", "name": "text"},
+)
+SONG_ARTISTS_IDS = Message(
+    "apply.song_artists_ids",
+    "MusicBrainz artist IDs",
+    "Review and Fill. Separate names in the order credited on the recording.",
+)
+SONG_ARTISTS_COUNTS = Message(
+    "apply.song_artists_counts",
+    "Separate artists · Lists changed {changed} · Left as they are {kept}",
+    "Review and Fill. Separate names in the order credited on the recording.",
+    fields={"changed": "number", "kept": "number"},
+)
+FULL_AUTO_SONG_ARTISTS = Message(
+    "apply.full_auto_song_artists",
+    "When writing other tags, Full Auto can add the separate artists of an approved "
+    "song credit. If the credit changes, a list matching the previous names and IDs "
+    "can be replaced or removed. The original file is kept in either case. "
+    "Other existing artist lists stay as they are.",
+    "Full Auto confirmation. Only a kept original allows file Undo.",
+)
+SONG_ARTISTS_BACKUP = Message(
+    "apply.song_artists_backup",
+    "With database history only, additions cannot be undone unless the original "
+    "is kept for another change.",
+    "Full Auto confirmation. Only a kept original allows file Undo.",
 )
 SORT_NAMES_SOURCE = Message(
     "apply.sort_names_source",
@@ -3385,22 +3528,22 @@ HOME_TAG_RUN_LETTERS_REPAIRED = Message(
 )
 HOME_TAG_RUN_CHECK_FILL = Message(
     "home.tag_run_check_fill",
-    "Checking disc titles and sort names",
+    "Checking disc titles, sort names and artist lists",
     "Home, Running and next. Action name, finished title or song count.",
 )
 HOME_TAG_RUN_FILL_PREVIEW = Message(
     "home.tag_run_fill_preview",
-    "Disc titles and sort names preview",
+    "Disc titles, sort names and artist lists preview",
     "Home, Running and next. Action name, finished title or song count.",
 )
 HOME_TAG_RUN_FILL_TAGS = Message(
     "home.tag_run_fill_tags",
-    "Filling disc titles and sort names",
+    "Filling disc titles, sort names and artist lists",
     "Home, Running and next. Action name, finished title or song count.",
 )
 HOME_TAG_RUN_TAGS_FILLED = Message(
     "home.tag_run_tags_filled",
-    "Disc titles and sort names filled",
+    "Disc titles, sort names and artist lists filled",
     "Home, Running and next. Action name, finished title or song count.",
 )
 HOME_TAG_RUN_SONGS = Message(
@@ -28001,6 +28144,11 @@ AUDIO_CONVERT_SIDECARS = Message(
     "Leaves these files in place: {items}",
     "Tools. Format conversion, its preview and exact file placement.",
     fields={"items": "text"},
+)
+AUDIO_CONVERT_SEPARATE_ARTISTS = Message(
+    "tools.audio.convert.separate_artists",
+    "The converted file will leave out the separate artist list (ARTISTS).",
+    "Format conversion preview. Keep ARTISTS as the literal name of the omitted tag.",
 )
 AUDIO_CONVERT_UNMAPPED = Message(
     "tools.audio.convert.unmapped",
@@ -59941,215 +60089,216 @@ M3U_SAME_NAME = Message(
 
 FILL_TITLE = Message(
     "release_fill.title",
-    "Fill missing disc titles and sort names",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Fill missing disc titles, sort names and artist lists",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_INTRO = Message(
     "release_fill.intro",
     "Use saved research to fill empty fields. Existing values stay as they are.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_OFF = Message(
     "release_fill.off",
-    "In Settings, turn on Fill missing disc titles or Fill missing sort names first.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "In Settings, turn on Fill missing disc titles, Fill missing sort names or "
+    "Save each song artist separately first.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_SELECTION = Message(
     "release_fill.selection",
     "Selected songs ({n})",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"n": "number"},
 )
 FILL_WHOLE = Message(
     "release_fill.whole",
     "Whole library",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_SCOPE = Message(
     "release_fill.scope",
     "Songs to check",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_WRITE = Message(
     "release_fill.write",
     "Fill empty fields",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_SUMMARY = Message(
     "release_fill.summary",
     "Songs checked {checked} · To fill {changes} · Need research first {research}",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"checked": "number", "changes": "number", "research": "number"},
 )
 FILL_CHANGES = Message(
     "release_fill.changes",
     "Changes ({n})",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"n": "number"},
 )
 FILL_LEFT_OUT = Message(
     "release_fill.left_out",
     "Left out ({n})",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"n": "number"},
 )
 FILL_UNCHANGED = Message(
     "release_fill.unchanged",
     "Unchanged ({n})",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"n": "number"},
 )
 FILL_RESULTS = Message(
     "release_fill.results",
     "Results",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_NOTES = Message(
     "release_fill.notes",
     "Notes",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_REASON = Message(
     "release_fill.reason",
     "Reason",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_FINISHED = Message(
     "release_fill.finished",
     "Songs changed {changes} · Left out while writing {skipped}",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"changes": "number", "skipped": "number"},
 )
 FILL_SAMPLE = Message(
     "release_fill.sample",
     "The table shows the first {n} songs in the preview.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"n": "number"},
 )
 FILL_STEPS = Message(
     "release_fill.steps",
     "Check each song again and leave out any that have changed since the preview.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_ELAPSED = Message(
     "release_fill.elapsed",
     "Elapsed {time}",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"time": "text"},
 )
 FILL_PAUSED = Message(
     "release_fill.paused",
     "Stopped. Choose Continue to pick up where you left off.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_STOPPING = Message(
     "release_fill.stopping",
     "Stopping after this portion…",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_UNDO_APPROVALS = Message(
     "release_fill.undo_approvals",
     "For each song it restores, Undo also clears any Review approvals you gave after Fill.",
-    "History, confirmation before undoing Fill missing disc titles and sort names.",
+    "History, confirmation before undoing Fill missing fields.",
 )
 FILL_UNDO_SKIPPED = Message(
     "release_fill.undo_skipped",
     "These songs changed after the fill. Undo left them as they are.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_HISTORY = Message(
     "release_fill.history",
     "Filled missing release fields ({n})",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"n": "number"},
 )
 FILL_RESEARCH = Message(
     "release_fill.research",
     "Needs research first.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_UNSUPPORTED = Message(
     "release_fill.unsupported",
     "Not supported for this file format.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_CHECKING = Message(
     "release_fill.checking",
     "Checking saved research…",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_WRITING = Message(
     "release_fill.writing",
     "Filling empty fields…",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_RETRY = Message(
     "release_fill.retry",
     "New preview for these songs",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_INCOMPLETE = Message(
     "release_fill.incomplete",
     "Fill did not finish. Choose Preview to see which fields are still empty.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_LIMITS = Message(
     "release_fill.limits",
     "Recovery limits",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_REST = Message(
     "release_fill.rest",
     "New preview for the rest",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_ROOM = Message(
     "release_fill.room",
     "The recovery folder has room for {n} more originals. These songs can be filled now.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"n": "number"},
 )
 FILL_ROOM_ONE = Message(
     "release_fill.room_one",
     "The recovery folder has room for one more original. This song can be filled now.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_LATER = Message(
     "release_fill.later",
     "{n} songs of your selection are left for later.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"n": "number"},
 )
 FILL_LATER_ONE = Message(
     "release_fill.later_one",
     "One song of your selection is left for later.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_ALBUM_CHANGED = Message(
     "release_fill.album_changed",
     "The album has changed since approval.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_DISC_CHANGED = Message(
     "release_fill.disc_changed",
     "The disc number has changed since approval.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_TRACK_CHANGED = Message(
     "release_fill.track_changed",
     "The track number has changed since approval.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 FILL_RESUME_PREVIEW = Message(
     "release_fill.resume_preview",
     "Continue checking the original selection of {n} songs.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
     fields={"n": "number"},
 )
 FILL_RESUME_WRITE = Message(
     "release_fill.resume_write",
     "Continue filling the songs you already confirmed.",
-    "Library, Fill missing disc titles and sort names. Each count refers to songs.",
+    "Library, Fill missing fields. Each count refers to songs.",
 )
 
 LOCAL_LYRICS_TITLE = Message(

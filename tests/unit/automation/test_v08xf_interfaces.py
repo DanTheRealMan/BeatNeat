@@ -94,7 +94,7 @@ def test_a_v74_profile_predates_them_and_keeps_the_current_values(tmp_path: Path
     target = tmp_path / "profile.json"
     SettingsProfileService().export(UserSettings(**_CHANGED), target)  # type: ignore[arg-type]
     document = json.loads(target.read_text(encoding="utf-8"))
-    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v111"
+    assert document["schema"] == PROFILE_SCHEMA == "mp3-cleaner-settings-profile-v112"
     assert {field: document["settings"][field] for field in _CHANGED} == _CHANGED
     # As 0.8.21-0.8.23 wrote it: v74, without these settings (nor part T's, one v75, nor the
     # rename carry's v76).
@@ -133,6 +133,7 @@ def test_a_v74_profile_predates_them_and_keeps_the_current_values(tmp_path: Path
         | settings_profile.V0910_PROFILE_FIELDS
         | settings_profile.V0920_PROFILE_FIELDS
         | settings_profile.V0940_PROFILE_FIELDS
+        | settings_profile.V0950_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["settings"]["duplicate_copies_analysis_workers"] = 3

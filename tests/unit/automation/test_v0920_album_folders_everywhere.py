@@ -73,25 +73,38 @@ def _full_auto(
 
 
 @pytest.mark.parametrize(
-    ("dates", "folder"),
+    ("dates", "held"),
     (
-        # Most songs agree on the proven year, whoever comes first.
-        (("1970", "1969", "1969", "1969"), "The Alders/Coastlines (1969)"),
-        (("1969", "1970", "1969", "1970"), "The Alders/Coastlines"),
+        (("1969",) * 4, 0),
+        (("1970", "1969", "1969", "1969"), 1),
+        (("1969", "1970", "1969", "1970"), 4),
     ),
 )
 def test_full_auto_writes_an_album_into_one_folder_and_its_plan_says_so(
-    library: NamedLibrary, monkeypatch: pytest.MonkeyPatch, dates: tuple[str, ...], folder: str
+    library: NamedLibrary, monkeypatch: pytest.MonkeyPatch, dates: tuple[str, ...], held: int
 ) -> None:
     songs = library.album("Incoming/rip", 4, year="1999")
     approved = {
         song: library.approve(song, date=date) for song, date in zip(songs, dates, strict=True)
     }
+    before = {song: song.read_bytes() for song in songs}
     plan, result = _full_auto(library, approved, monkeypatch)
-    planned = {item["filename"]["target_path"] for item in plan["items"]}
-    written = {item["target_path"] for item in result["items"]}
-    assert planned == written
-    assert library.folders() == {folder: 4}
+    planned = {Path(item["path"]): item for item in plan["items"]}
+    written = {Path(item["path"]): item for item in result["items"]}
+    assert planned.keys() == written.keys() == set(songs)
+    for song in songs:
+        assert planned[song]["expected_outcome"] == written[song]["outcome"]
+        if song in songs[:held]:
+            assert written[song]["outcome"] == "manual_release_review"
+            assert not written[song].get("target_path")
+            assert song.read_bytes() == before[song]
+        else:
+            assert written[song]["outcome"] == "applied"
+            assert planned[song]["filename"]["target_path"] == written[song]["target_path"]
+    assert library.folders() == {
+        **({"The Alders/Coastlines (1969)": 4 - held} if held < 4 else {}),
+        **({"Incoming/rip": held} if held else {}),
+    }
 
 
 def test_full_auto_and_review_share_the_folder(

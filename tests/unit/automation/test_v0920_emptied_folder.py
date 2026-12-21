@@ -87,15 +87,19 @@ def test_bulk_apply_and_the_last_song_empty_the_folder(library: NamedLibrary) ->
     assert folders(library) == {"Incoming", "The Alders", NEW}
 
 
+@pytest.mark.parametrize(
+    ("pattern", "destination"),
+    [(YEAR_PATTERN, NEW), ("{album_artist}/{album}/{disc_track} - {title}.mp3", OLD)],
+)
 def test_full_auto_empties_the_folder_and_each_song_can_come_back_alone(
-    library: NamedLibrary, monkeypatch: pytest.MonkeyPatch
+    library: NamedLibrary, monkeypatch: pytest.MonkeyPatch, pattern: str, destination: str
 ) -> None:
-    library.service.update_settings({"backup_strategy": "full_file"})
+    library.service.update_settings({"backup_strategy": "full_file", "naming_template": pattern})
     album = library.album(RIP, 3, year="1999")
     before = tree(library)
     candidates = {song: library.approve(song, date="1969") for song in album}
     _plan, result = _full_auto(library, candidates, monkeypatch)
-    assert folders(library) == {"Incoming", "The Alders", NEW}
+    assert folders(library) == {"Incoming", "The Alders", destination}
     for item in result["items"]:  # the first song first: its folder is gone
         library.service.undo_review_apply(item["metadata_operation_id"])
     assert set(tree(library)) == set(before)

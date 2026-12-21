@@ -5467,8 +5467,11 @@ def create_mcp_server(
         whole_library: StrictBool = False,
         navidrome_write_now: StrictBool = False,
     ) -> dict[str, Any]:
-        """Preview empty disc titles and sort names from saved approvals, without new research.
+        """Preview missing disc titles, sort names and artist lists from saved approvals.
 
+        Separate artists need the matching IDs already on the song. No new research runs.
+        MP3 and MP2 lists use TXXX:ARTISTS in ID3v2.4. In ID3v2.3 Fill skips collaborations.
+        Solo credits need no list and count as unchanged.
         Choose exact tracks or set whole_library. Review the result and its backup note, then
         use library_tags_batch_items and library_tags_batch_apply for the same confirmation.
         """

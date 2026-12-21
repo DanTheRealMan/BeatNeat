@@ -316,7 +316,11 @@ class FilenameRenameController(JobController):
         receipt = FilenameRenameService(self._window._session_factory).committed_receipt(
             operation_id
         )
-        return replace(receipt, lyrics_notes=tuple(result.get("lyrics_notes", ())))
+        return replace(
+            receipt,
+            lyrics_notes=tuple(result.get("lyrics_notes", ())),
+            folder_image_notes=tuple(result.get("folder_image_notes", ())),
+        )
 
     def _rename(
         self,
@@ -539,6 +543,7 @@ class FilenameRenameController(JobController):
         )
         visible_changes += tuple(year_note(album) for album in result.album_years)
         visible_changes += result.cue_sheet_notes
+        visible_changes += result.folder_image_notes
         visible_changes += result.plan.lyrics_notes
         visible_changes += tuple(
             f"{'Copy album image' if item.copy else 'Companion file'} · "
@@ -627,6 +632,7 @@ class FilenameRenameController(JobController):
                     *(kept_folder_note(album) for album in result.kept_album_folders[:3]),
                     *(staying_files_note(folder) for folder in result.staying_files[:3]),
                     *result.cue_sheet_notes[:3],
+                    *result.folder_image_notes[:3],
                     *result.plan.lyrics_notes,
                 )
             ).strip()
@@ -808,6 +814,8 @@ class FilenameRenameController(JobController):
         detail = f"Operation {result.operation_id}; Undo is available from Activity."
         if result.lyrics_notes:
             detail = " ".join((*result.lyrics_notes, detail))
+        if result.folder_image_notes:
+            detail = " ".join((*result.folder_image_notes[:3], detail))
         undone, self._undoing = self._undoing, None
         along = moved_along_line(self._window._session_factory, undone or result.operation_id)
         if along:
@@ -926,6 +934,7 @@ class FilenameRenameController(JobController):
             for item in receipt.restored_companions
         )
         changes += receipt.lyrics_notes
+        changes += receipt.folder_image_notes
         changes += tuple(
             f"Restore the playlist at {edit.path}" for edit in receipt.plan.playlist_edits
         )

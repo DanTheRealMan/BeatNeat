@@ -109,7 +109,9 @@ def test_home_names_a_confirmed_fill_and_keeps_ordinary_tag_edits_separate(tmp_p
             arguments={"_release_fill": hint, "confirmation_id": "private"},
         )
         expected[run] = (
-            "Filling disc titles and sort names" if hint is True else "Writing a tag edit"
+            "Filling disc titles, sort names and artist lists"
+            if hint is True
+            else "Writing a tag edit"
         )
     completed = _insert(
         factory,
@@ -121,7 +123,9 @@ def test_home_names_a_confirmed_fill_and_keeps_ordinary_tag_edits_separate(tmp_p
     runtime = read_home_runtime(factory, UserSettings(), database)  # type: ignore[arg-type]
     assert {card.run_id: card.name for card in runtime.runs} == expected
     (card,) = runtime.done_today
-    assert card.run_id == completed and card.name == "Disc titles and sort names filled"
+    assert (
+        card.run_id == completed and card.name == "Disc titles, sort names and artist lists filled"
+    )
     assert card.unit == "songs" and card.writes
 
 

@@ -832,6 +832,7 @@ tranche_filename_collisions                      files         A
 artist_name_canonical_source                     artists       E
 approved_credit_spelling                         artists       E
 fill_missing_sort_names                          artists       A
+fill_missing_song_artists                        artists       A
 artist_name_preferred_spellings                  artists       A
 artist_name_release_billing                      artists       A
 write_display_only_spelling                      artists       A
@@ -1657,6 +1658,7 @@ folders | folder | Hidden folders and taken names
 spelling | people | Artist spelling
     : Where an artist's one spelling comes from.
     artist_name_canonical_source approved_credit_spelling fill_missing_sort_names
+    fill_missing_song_artists
 special | tag | Spellings in special cases
     : Preferred spellings, billing and display-only names.
     artist_name_preferred_spellings artist_name_release_billing write_display_only_spelling
@@ -2687,6 +2689,7 @@ REASONS: Final[Mapping[str, str]] = {
     "artist_name_canonical_source": "Where an artist's one spelling comes from.",
     "approved_credit_spelling": "Which spelling approved artist names are written in.",
     "fill_missing_sort_names": "Fill empty artist sort names from the approved release.",
+    "fill_missing_song_artists": "Save each artist on a collaboration in a separate list.",
     "featured_artist_policy": "Whether featured guests stay in the Artist tag.",
     "featured_artist_join_style": "How a featured guest is written (feat., ft.).",
     "album_artist_featured_credit": "Whether the album artist names featured guests.",

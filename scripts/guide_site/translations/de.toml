@@ -1639,10 +1639,72 @@ weiterhin sein geprüftes Cover erhalten.
 '''
 
 [sections."review.what-apply-writes"]
-source_sha256 = "6278ebd791e3d6532440e6fa39ceabb1d508fe83247efd4a399c975fa70aaf6c"
+source_sha256 = "4795b63580adf441d59148fdce7f662688b09e038cfced66850c1eaef8bcd0ab"
 approved = false
 parts = 2
 continued_list = false
+
+[sections."review.separate-song-artists"]
+source_sha256 = "c202d83b45f2db6c405d9da031b0eb1a51e3f7621fcef103a81c718f2c0e383f"
+approved = false
+text = '''
+## Jeden Interpreten eines Titels einzeln speichern
+
+Aktivieren Sie **Einstellungen > Tags und Namen > Interpretennamen > Erweitert > Jeden Interpreten eines Titels einzeln speichern**.
+Die Option ist anfangs aus. Im Feld „Interpret“ steht weiterhin „The Alders feat. The Feathers“.
+Ein Server, der die zusätzliche Liste liest, findet den Titel sowohl unter The Alders als auch unter The Feathers.
+
+Prüfen Sie vor dem Anwenden auf einen oder mehrere Titel in der Prüfung das Feld **Einzelne Interpreten**.
+BeatNeat übernimmt die Namen in der Schreibweise und Reihenfolge der freigegebenen Aufnahme
+bei MusicBrainz. Die Prüfung zeigt, wenn ein Name vom Hauptnamen abweicht. Die IDs der
+Interpreten müssen in derselben Reihenfolge übereinstimmen. Das Feld „Interpret“ und die IDs
+müssen alle Mitwirkenden der Aufnahme abdecken. Wenn Ihre Einstellungen Gäste aus dem Feld
+„Interpret“ entfernen, erhält der Titel keine Liste. Eine Band mit „&“ im Namen bleibt
+zusammen. Für Solotitel gibt es keine Liste. Der Albuminterpret bleibt gleich.
+
+Wenn Sie den Interpreten beibehalten, bleibt die Liste unverändert. Die Prüfung zeigt
+auch an, wenn ein weiterer Tag in der Datei den Interpreten enthält. In diesem Fall
+lässt BeatNeat die Liste unverändert. Ein Zeilenumbruch in einem Namen verhindert
+eine neue Liste.
+
+Ist die Option eingeschaltet, behalten MP3- und MP2-Dateien mit ID3v2.4 diese
+Tag-Version bei jeder Änderung. So kann auch ein Solotitel ohne Liste später
+eine bekommen, wenn Sie einen Gast hinzufügen. Ist die Option aus, gelten die
+üblichen Regeln für diese Tags. Wenn Sie die Option nach der Vorschau ändern,
+rufen Sie die Vorschau vor der Bestätigung erneut auf.
+
+Ändern sich die Namen oder ihre Reihenfolge, können „Anwenden“ und die Vollautomatik die
+Liste ersetzen oder entfernen. Namen und IDs in der Datei müssen genau zu einer früher
+angewendeten Freigabe passen, auch bei einer Liste von Picard. Eine neue Schreibweise
+auf der Aufnahme kann die Liste auch bei gleichen IDs ändern. Wenn Sie das Album
+beibehalten, wird keine neue Liste angelegt. Bei geänderten IDs kann eine passende
+alte Liste trotzdem entfallen. BeatNeat bewahrt das Original zum Rückgängigmachen auch mit **Nur Datenbankverlauf**
+auf. Andere Listen bleiben erhalten. Prüfen Sie vor dem Anwenden die Vorschau.
+
+Die Vollautomatik ändert die Liste nur, wenn sie ohnehin andere Tags schreibt.
+Die Vorschau weist auf mögliche Änderungen hin. Im Ergebnis und unter „Aktivität“ sehen
+Sie die alten und neuen Namen oder die beibehaltene Liste. Eine beibehaltene Liste hält
+die Vollautomatik nicht auf.
+
+Bei fertigen Titeln setzt das [Ergänzen](scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
+eine leere Liste und passende Interpreten-IDs in der Datei voraus. Für eine neue Liste gilt
+Ihre Sicherungseinstellung. Mit vollständigen Sicherungen können Sie die Änderung rückgängig machen.
+
+Navidrome, Kodi, Music Assistant und Emby lesen diese Liste. Jellyfin liest sie, wenn
+in der Bibliothek die Option *Prefer non-standard artists tag* aktiviert ist. Plex
+ignoriert die Liste. Bei M4A-Dateien liest Emby nur den ersten Namen.
+
+Bei MP3-Dateien mit der älteren Tag-Version 2.3 fügt BeatNeat keine Liste hinzu.
+Das gilt auch für MP2-Dateien. Manche Server würden beide Namen als einen einzigen
+Interpreten behandeln. Beim Ergänzen erscheint dieser Hinweis nur bei Titeln mit
+mehreren Interpreten. Ein Solotitel braucht keine Liste.
+
+Wenn eine Datei nach dem Speichern der Liste auf Version 2.3 umgestellt wurde,
+prüfen Sie die Vorschau, sobald sich ein Gast oder die Schreibweise eines Namens
+ändert. Beim Anwenden kann BeatNeat die alte Liste entfernen, wenn sie den früher
+angewendeten Angaben entspricht. Die Version bleibt bei 2.3 und es gibt keine neue
+Liste. Mit „Rückgängig“ stellen Sie die alte Liste wieder her.
+'''
 
 [sections."review.classical-works-and-movements"]
 source_sha256 = "0e04131b337e5a69e648c039867c76cdf2e7baab3212f825a870fb339f758fa2"
@@ -2097,7 +2159,7 @@ Die Anmeldung im Browser erfolgt ausschließlich über BeatNeat. Der Browser erh
 '''
 
 [sections."review.format-conversion"]
-source_sha256 = "87b59324c42f9dbc6a7230afb292fceb4f1ec164d56b3fac511d4cd21c509965"
+source_sha256 = "4fd42c349d7f78a3704cef857be094433fe9626e6227be6de001c884716bdd5b"
 approved = false
 text = '''
 ## Formatkonvertierung
@@ -2108,6 +2170,9 @@ text = '''
 2. Wählen Sie FLAC, ALAC (M4A), WAV, AIFF, MP3, AAC (M4A), Opus oder Ogg Vorbis. Verwenden Sie die Voreinstellung des Zielformats oder legen Sie die Qualität selbst fest. Begrenzen Sie bei Bedarf die Abtastrate und die Bittiefe. Beim Konvertieren bleibt die ursprüngliche Abtastrate erhalten oder wird verringert. Beim Verringern der Bittiefe verwendet BeatNeat Dithering.
 3. Wählen Sie **Neben dem Original**, **Ordnerstruktur übernehmen**, **Original ersetzen** oder **Nur exportieren**. „Neben dem Original“ legt die neue Datei mit einer anderen Endung im selben Ordner ab. „Ordnerstruktur übernehmen“ behält die relative Anordnung der Ordner bei. Beim Export bleibt die Datei außerhalb der Bibliothek. Sie können dabei die Ordner für Interpreten und Alben beibehalten. Beim Ersetzen bewahrt BeatNeat das Original bytegenau im verwalteten Wiederherstellungsbereich auf, auch wenn das neue Format dieselbe Dateiendung verwendet.
 4. Wählen Sie **Vorschau**. Neben der Tabelle sehen Sie für die ausgewählte Datei die geplanten Pfade, die Audioprüfungen, Warnungen und gegebenenfalls die Tags, die BeatNeat bei der Konvertierung auslässt. Wenn Sie eine verlustbehaftete Quelle in ein verlustfreies Format konvertieren, erhalten Sie dieselben Audiodaten in einer größeren Datei. Beim erneuten Kodieren in ein verlustbehaftetes Format geht weitere Qualität verloren.
+   Die Konvertierung übernimmt die Angabe im Feld „Interpret“. Die Vorschau warnt Sie,
+   wenn die separate Interpretenliste (`ARTISTS`) in der neuen Datei fehlt. Das gilt für
+   Listen von BeatNeat und anderen Tag-Editoren.
 5. Lesen Sie die Angaben im Bestätigungsfenster, bevor Sie **Dateien konvertieren** wählen. Dort steht, ob das Original an seinem Speicherort bleibt oder in den Wiederherstellungsordner kommt. Bei **Original ersetzen** holen Sie das Original mit **Ausgewählte Konvertierung rückgängig machen…** zurück. Im Werkzeug und in der Aktivitätsleiste sehen Sie den Fortschritt und die voraussichtlich verbleibende Zeit. Bei „Pausieren“ und „Abbrechen…“ laufen die bereits begonnenen Schritte noch zu Ende. Mit „Fortsetzen“ fahren Sie mit den übrigen Dateien fort. Um eine Konvertierung anhand des Belegs rückgängig zu machen, wählen Sie die konvertierte Datei im Ergebnis oder unter „Aktivität“ aus. Kopiert BeatNeat beim Export gemeinsame Begleitdateien eines Albums, halten die Transaktionsbelege fest, welche konvertierten Titel diese Dateien verwenden.
 
 **Probekonvertierung bei großen Stapeln.** Bei **Neben dem Original** und **Original ersetzen** können Sie sich für Stapel mit mehr als 1.000 Kandidaten zunächst die ersten 50 in der Vorschau ansehen. Die Einstellung **Write a pilot first (Zuerst eine kleine Auswahl zur Probe schreiben)** legt die Vorauswahl fest. Bestätigen Sie die Probekonvertierung und prüfen Sie das Ergebnis. Wählen Sie dann **Vorschau der übrigen N Titel**, um die vorgemerkten restlichen Titel zu prüfen und zu bestätigen. Zeilen, die BeatNeat bei der Probe nicht konvertieren konnte, bleiben im Ergebnis der Probe. Bei der Auswahl eines Albums, beim Kopieren in andere Ordner und bei der Voreinstellung für WAV und Shorten gibt es eine einzige Vorschau für die gesamte Auswahl.
@@ -4080,7 +4145,7 @@ Die übrigen Dateien bleiben dann am alten Ort.
 '''
 
 [sections."review.one-album-one-folder"]
-source_sha256 = "7a5133846941eb5e3b5fa884ecaabbe6c86ba8adb040397ee2ee2bf72e55eebb"
+source_sha256 = "261aabaa62d702927e59763e001e3428fc572508c5231c43c5a9df06dc87ad56"
 approved = false
 text = '''
 ### Ein Album, ein Ordner
@@ -4109,7 +4174,7 @@ In den folgenden Fällen behält das Album seinen Ordner und die Vorschau nennt 
 - Ein Titel des Albums ist nicht ausgewählt oder lässt sich nicht verschieben.
 - Im Ordner liegt eine Datei, die noch nicht in der Bibliothek ist (scannen Sie sie zuerst), oder ein nicht ausgewählter Titel eines anderen Albums.
 - Das Album überschreitet die Grenze von 256 Titeln pro Umbenennung.
-- Im neuen Ordner gibt es bereits ein gleichnamiges Cover oder in zwei Ordnern des Albums liegen gleichnamige Cover.
+- Im neuen Ordner liegt ein anderes Cover mit demselben Namen oder in zwei Ordnern des Albums liegen gleichnamige Cover.
 
 Beim Umbenennen zählen die aktuellen Tags der Titel. Haben Sie ein anderes Jahr freigegeben, wenden Sie die Änderung zuerst an. Erst dann zählt dieses Jahr.
 
@@ -4119,7 +4184,7 @@ Ordner für einzelne CDs wie `CD1` bleiben bestehen. Bei einem Muster ohne die n
 '''
 
 [sections."review.long-names-and-taken-names"]
-source_sha256 = "b3560a5cf69df4b14504fdb42bc4753240d69f43166ec1ba73a115c6c495ed9a"
+source_sha256 = "a1edbc871c6ed30c3d41a0848633fe100c646757b92048c1a4c20623368913bb"
 approved = false
 parts = 4
 continued_list = false

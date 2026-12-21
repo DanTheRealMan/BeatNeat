@@ -793,7 +793,10 @@
     parent.appendChild(line);
   }
 
-  function plannedText(value) {
+  function plannedText(value, field) {
+    if (field === "Separate artists" && Array.isArray(value)) {
+      return value.map(function (name, i) { return (i + 1) + ". " + name; }).join(" · ");
+    }
     if (Array.isArray(value)) { return value.join(", "); }
     return value === null ? "Remove" : value === undefined ? "—" : value;
   }
@@ -819,8 +822,8 @@
       row.tags.forEach(function (tag) {
         var tr = el("tr");
         tr.appendChild(el("th", { scope: "row" }, tag.field));
-        tr.appendChild(el("td", null, tag.before === null ? "—" : plannedText(tag.before)));
-        tr.appendChild(el("td", null, plannedText(tag.after)));
+        tr.appendChild(el("td", null, tag.before === null ? "—" : plannedText(tag.before, tag.field)));
+        tr.appendChild(el("td", null, plannedText(tag.after, tag.field)));
         rows.appendChild(tr);
       });
       changes.appendChild(rows);
@@ -833,6 +836,7 @@
     });
     if (row.keep_album_images) { card.appendChild(el("p", null, "Keep the shared album images.")); }
     if (row.cover) { card.appendChild(el("p", null, row.cover)); }
+    if (row.song_artists_note) { card.appendChild(el("p", null, row.song_artists_note)); }
     if (row.sort_names_note) { card.appendChild(el("p", null, row.sort_names_note)); }
     (row.repairs || []).forEach(function (text) { card.appendChild(el("p", null, text)); });
     row.playlists.forEach(function (playlist) {

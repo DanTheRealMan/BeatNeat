@@ -14,7 +14,7 @@ import stat
 import unicodedata
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Final, Literal, Protocol
 from urllib.parse import unquote
@@ -300,6 +300,7 @@ def plan_folder_rests(
     tags: Mapping[Path, NewTags | None] | None = None,
     reviewed: bool = False,
     doubtful: bool = False,
+    kept_pictures: Iterable[Path] = (),
 ) -> FolderRests:
     """List what moves along with ``songs``, and what stays although all songs of a folder leave.
 
@@ -313,6 +314,9 @@ def plan_folder_rests(
         groups.setdefault(album_folder(song.source.path), []).append(song)
     owner = _Owner(factory, settings, tags or {})
     carried = {path_key(move.source.path) for move in companions}
+    # These pictures already have their own note. Count them as staying even if a disc
+    # folder will disappear from the new name and the corresponding relative path is free.
+    kept = {path_key(path) for path in kept_pictures}
     taken = {path_key(move.target_path) for move in (*songs, *companions)}
     roles = {_role(move.target_path) for move in companions if is_album_companion(move.target_path)}
     folders: list[FolderRest] = []
@@ -356,6 +360,9 @@ def plan_folder_rests(
         unread = MAX_READ if _numbers_change(folder, found.files) else None
         waiting = files_of_waiting_changes(factory)
         for file in found.files:
+            if kept and path_key(folder / file.name) in kept:
+                stays[file.name] = TAKEN
+                continue
             if file.system:
                 continue
             place = target / file.name
@@ -405,6 +412,16 @@ def plan_folder_rests(
         for problem in dict.fromkeys(stays.values()):
             names = tuple(name for name, why in stays.items() if why == problem)
             staying.append(StayingFiles(folder, names, problem))
+    if kept:
+        staying = [
+            replace(
+                item,
+                names=tuple(
+                    name for name in item.names if path_key(item.folder / name) not in kept
+                ),
+            )
+            for item in staying
+        ]
     return FolderRests(
         plan=FolderRestPlan(tuple(folders), owner.rewrites) if folders else None,
         staying=tuple(item for item in staying if item.names),
@@ -569,6 +586,7 @@ def bind_last_song(
         settings=settings,
         tags={song.source.path: song.managed_values for song in songs},
         reviewed=bool(confirmed),
+        kept_pictures=(picture.source.path for song in songs for picture in song.matching_pictures),
     )
     plan = rests.plan
     if plan is None or (

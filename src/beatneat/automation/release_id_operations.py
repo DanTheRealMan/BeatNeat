@@ -43,6 +43,7 @@ from beatneat.application.bulk_metadata_mutation import (
 from beatneat.application.file_projection import FileProjectionService
 from beatneat.application.library_boundaries import containing_mutation_root
 from beatneat.application.metadata_mutation import MetadataMutationError, receipt_from_event
+from beatneat.application.mutation_plan import keep_artist_list_version
 from beatneat.application.over_long_paths import (
     KeptPathRefused,
     fit_summary,
@@ -170,7 +171,7 @@ class RepairPlan:
 def _values_document(values: ManagedID3Values) -> dict[str, Any]:
     return {
         name: getattr(values, name)
-        for name in ManagedID3Values.__dataclass_fields__
+        for name in values.confirmation_fields()
         if name != "musicbrainz"
     }
 
@@ -466,6 +467,7 @@ class ReleaseIdOperations:
         try:
             values = ManagedID3Values(
                 title=metadata.title,
+                keep_artist_list_version=keep_artist_list_version(path, settings),
                 artist=artist,
                 album_artist=metadata.album_artist,
                 album=metadata.album,

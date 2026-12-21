@@ -30,7 +30,7 @@
     }
   },
   "docs/user-guide/review-and-apply.md": {
-    "words": 25222,
+    "words": 26070,
     "sections": {
       "review.intro": "7a7cd24f2b94d7c88a50b438e90ea2ac5670d0544ee0eb065045b8cb3874bdee",
       "review.reading-a-proposal": "3945e284f66c6d3e97c8f7a5ac5e20fdc1d072eb9074eeb4dfcfac74639987fa",
@@ -47,7 +47,8 @@
       "review.disc-and-track-numbers-in-approve-values": "b582ed5b9d3822fe81e142488dc69f677a61f10705aba0ef29eb384da9a91543",
       "review.approving-values-without-research": "e7999595b8e9897b25ec7b1f64a1c8bdd4ecd4c729f6e1d1ab9aa38ed529259c",
       "review.reviewer-decisions": "1284da066c7d380f55ab30fe863d9f300ebdf867ab227d2392cd95fbf3d4b353",
-      "review.what-apply-writes": "6278ebd791e3d6532440e6fa39ceabb1d508fe83247efd4a399c975fa70aaf6c",
+      "review.what-apply-writes": "4795b63580adf441d59148fdce7f662688b09e038cfced66850c1eaef8bcd0ab",
+      "review.separate-song-artists": "c202d83b45f2db6c405d9da031b0eb1a51e3f7621fcef103a81c718f2c0e383f",
       "review.classical-works-and-movements": "0e04131b337e5a69e648c039867c76cdf2e7baab3212f825a870fb339f758fa2",
       "review.applying-many-files-at-once": "8c953b24a41c3e90ae39173acad97a010cd204db2c63a393ec12a2811ff5d13e",
       "review.damaged-files-at-apply": "8c676593a61f0ddda44dd501332dc7f2f40492bceae5781c613cf407f9ed0971",
@@ -59,9 +60,9 @@
       "review.look-up-an-album-or-the-library": "c82f423de6d4ba1a7facaadd9f3abc765705c38bf3c30c39794917622830f1b9",
       "review.renaming-files-and-the-naming-patterns": "95539f1c2089ca4582736c1eefca0d0e754e9e333262adefff67a67d9fa2a6db",
       "review.your-own-pattern": "987c4f86cfcdddd3b041ac1386858ff9936e6f22707ee098049ad60863b59645",
-      "review.one-album-one-folder": "7a5133846941eb5e3b5fa884ecaabbe6c86ba8adb040397ee2ee2bf72e55eebb",
+      "review.one-album-one-folder": "261aabaa62d702927e59763e001e3428fc572508c5231c43c5a9df06dc87ad56",
       "review.scans-logs-and-playlists": "998ad2436b1a44f730d3c78e8a72f2189c4cf3e7b26e928e3d4d97bde06fc993",
-      "review.long-names-and-taken-names": "b3560a5cf69df4b14504fdb42bc4753240d69f43166ec1ba73a115c6c495ed9a",
+      "review.long-names-and-taken-names": "a1edbc871c6ed30c3d41a0848633fe100c646757b92048c1a4c20623368913bb",
       "review.long-file-names-and-unreadable-tag-frames": "64c6d8705b7c04b7004c234c062fbb0ec9af18888fcb5055b8db832b1e3e7d13",
       "review.tag-history-and-writes-that-would-lose-data": "86241a0a29eac744f89434038d1f1c368ecbdc45b220742201aee99a847cfb1b",
       "review.credits-and-comment-frames-that-earlier-writes-changed": "12c96c18cc8ac108a97533ef259cada766ccf0fc8134fc7d878afb54ecb470ae",
@@ -69,7 +70,7 @@
       "review.damaged-sources-manual-review": "2ea1e2ab7694ee77619c0064ac6d0218dc194599307bdc534f56f1e8d162b48f",
       "review.review-in-a-browser": "5362050e40263ad05111f5ade01f53876f0eb6128367fd4567d77e0707246c96",
       "review.apply-approved-tracks-from-the-browser": "c6d986d7fc17f9c76adf8531c15792ed35d30019fb6a83111d85571f3ae68b17",
-      "review.format-conversion": "87b59324c42f9dbc6a7230afb292fceb4f1ec164d56b3fac511d4cd21c509965",
+      "review.format-conversion": "4fd42c349d7f78a3704cef857be094433fe9626e6227be6de001c884716bdd5b",
       "review.make-flac-copies-of-two-wav-tracks": "6cef0245ab55b26f0271da698a5d4f934b0049ba769749bb7c8623c5efe48979",
       "review.convert-wav-and-shn-files-to-flac": "9e9657ee34e6ae54ae44c0c1f297b316121770dfc4495021ae29f3ea67420e43"
     }

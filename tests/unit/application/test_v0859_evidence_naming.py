@@ -218,6 +218,7 @@ def test_an_older_profile_still_imports_and_converts() -> None:
         | settings_profile.V0910_PROFILE_FIELDS
         | settings_profile.V0920_PROFILE_FIELDS
         | settings_profile.V0940_PROFILE_FIELDS
+        | settings_profile.V0950_PROFILE_FIELDS
     ):
         document["settings"].pop(field)
     document["preserved_on_import"] = sorted(

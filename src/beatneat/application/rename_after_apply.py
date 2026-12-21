@@ -152,7 +152,11 @@ def changed_companions(
                 for item in choice.folder_departures
             ):
                 shared.extend(move for move in choice.companions if move.get("shared_folder"))
+                shared.extend(picture.document() for picture in choice.matching_pictures)
     actual = [move.document() for move in plan.companion_moves if move.shared_folder]
+    actual.extend(
+        picture.document() for member in plan.members for picture in member.matching_pictures
+    )
     return changed, any(move not in shared for move in actual) or any(
         move not in actual for move in shared
     )

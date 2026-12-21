@@ -17,6 +17,7 @@ from mutagen.id3 import ID3, TALB, TDRC, TIT2
 from PIL import Image
 from sqlalchemy import select
 from tests.retry_clock import clock_with_sleep
+from tests.unit.automation.plex_path_cases import plex_path_cases
 
 import beatneat.application.artwork_mutation as artwork_mutation_module
 import beatneat.automation.service as automation_module
@@ -2460,7 +2461,7 @@ def test_full_auto_plex_lanes_bind_preserved_release_scope_to_exact_members(
     renamed = tmp_path / "Renamed.mp3"
     canonical = tmp_path / "Canonical.mp3"
     manual = tmp_path / "Manual.mp3"
-    restrictions = {str(path).casefold(): {"title", "artist"} for path in (stable, renamed)}
+    restrictions = {normalize_path(path): {"title", "artist"} for path in (stable, renamed)}
     calls = []
     monkeypatch.setattr(
         service,
@@ -2480,15 +2481,15 @@ def test_full_auto_plex_lanes_bind_preserved_release_scope_to_exact_members(
         service.close()
     assert len(calls) == 2
     for paths, scopes in calls:
-        assert set(scopes) == {str(path).casefold() for path in paths}
+        assert set(scopes) == {normalize_path(path) for path in paths}
         for path in paths:
             expected = (
                 {"title", "artist"}
                 if path in (stable, renamed)
                 else {"title", "artist", "album_artist", "album", "date", "artwork"}
             )
-            assert scopes[str(path).casefold()] == expected
-    assert restrictions == {str(path).casefold(): {"title", "artist"} for path in (stable, renamed)}
+            assert scopes[normalize_path(path)] == expected
+    assert restrictions == {normalize_path(path): {"title", "artist"} for path in (stable, renamed)}
 
 
 def test_full_auto_plex_lanes_run_concurrently_and_merge_exact_verification(
@@ -2722,7 +2723,7 @@ def test_automatic_plex_artist_scope_does_not_publish_uncertain_album_fields(
         result = service._automatic_plex_after_apply(
             [seeded.source_path],
             scan_required=False,
-            allowed_fields_by_path={str(seeded.source_path).casefold(): {"artist"}},
+            allowed_fields_by_path={normalize_path(seeded.source_path): {"artist"}},
         )
     finally:
         service.close()
@@ -2764,8 +2765,8 @@ def test_plex_verification_scopes_each_path_independently() -> None:
         comparison,
         allowed_fields={"artist", "album_artist", "album"},
         allowed_fields_by_path={
-            artist_only.casefold(): {"artist"},
-            album_identity.casefold(): {"artist", "album_artist", "album"},
+            normalize_path(artist_only): {"artist"},
+            normalize_path(album_identity): {"artist", "album_artist", "album"},
         },
     )
 
@@ -2775,22 +2776,25 @@ def test_plex_verification_scopes_each_path_independently() -> None:
     assert items[1]["differences"] == {"album_artist": ("Band", "Various Artists")}
 
 
-def test_combined_plex_lanes_count_each_repaired_path_once() -> None:
+@plex_path_cases
+def test_combined_plex_lanes_count_each_repaired_path_once(case_variant: bool) -> None:
+    path = "C:/Music/One.mp3"
+    post_apply_path = "c:/music/ONE.mp3" if case_variant else path
     combined = automation_module._combine_plex_lane_results(
         {
             "repair_first": {
                 "status": "accepted",
-                "repaired_paths": ["C:/Music/One.mp3"],
+                "repaired_paths": [path],
                 "album_identity_repaired_paths": [],
-                "field_repaired_paths": {"artist": ["C:/Music/One.mp3"]},
+                "field_repaired_paths": {"artist": [path]},
                 "verification": {"items": []},
             },
             "post_apply": {
                 "status": "accepted",
-                "repaired_paths": ["c:/music/ONE.mp3", "C:/Music/Two.mp3"],
+                "repaired_paths": [post_apply_path, "C:/Music/Two.mp3"],
                 "album_identity_repaired_paths": ["C:/Music/Two.mp3"],
                 "field_repaired_paths": {
-                    "artist": ["c:/music/ONE.mp3"],
+                    "artist": [post_apply_path],
                     "album_artist": ["C:/Music/Two.mp3"],
                     "album": ["C:/Music/Two.mp3"],
                 },
@@ -3670,6 +3674,10 @@ def test_full_auto_execute_orchestrates_best_artwork_approval_and_apply(
     invalid_naming: bool,
     independent: bool,
 ) -> None:
+    from tests.unit.automation.test_v0782_full_auto_plan import database_state
+
+    from beatneat.db.rehearsal import active_rehearsal
+
     seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-full-auto-execute")
     service = AutomationService.open(seeded.app_paths)
     calls: list[str] = []
@@ -3710,11 +3718,21 @@ def test_full_auto_execute_orchestrates_best_artwork_approval_and_apply(
             "_full_auto_review_selection",
             lambda _path: (auto_eligible_item, False),
         )
-        monkeypatch.setattr(
-            service,
-            "approve",
-            lambda _path, _candidate_id, **_kwargs: calls.append("approve") or {"approved": True},
-        )
+        real_approve = service.approve
+        rehearsed: list[str] = []
+
+        def approve(path: Path, candidate_id: str, **options: Any) -> dict[str, Any]:
+            # Standardized paths rehearse the companion destination during preview
+            # and its confirmation check. Only the real run belongs in the call order.
+            rehearsal = active_rehearsal()
+            if rehearsal is not None and rehearsal.covers(service.engine):
+                approval = real_approve(path, candidate_id, **options)
+                rehearsed.append(candidate_id)
+                return approval
+            calls.append("approve")
+            return {"approved": True}
+
+        monkeypatch.setattr(service, "approve", approve)
         monkeypatch.setattr(
             service,
             "discover_artwork",
@@ -3782,7 +3800,10 @@ def test_full_auto_execute_orchestrates_best_artwork_approval_and_apply(
                 raise automation_module.NamingError("component exceeds the Windows length limit")
 
             monkeypatch.setattr(automation_module, "_preflight_full_auto_naming", invalid_name)
+        before = database_state(service)
         preview = service.preview_full_auto([seeded.source_path])
+        assert database_state(service) == before
+        assert calls == []
         events: list[dict[str, object]] = []
 
         result = service.execute_full_auto(
@@ -3792,6 +3813,8 @@ def test_full_auto_execute_orchestrates_best_artwork_approval_and_apply(
         )
 
         if invalid_naming:
+            assert set(rehearsed) == {seeded.candidate_id}
+            assert database_state(service) == before
             assert calls == ["process", "approve"]
             assert result["failed_count"] == 0
             assert result["items"][0]["outcome"] == "filename_review_required"
@@ -3950,11 +3973,17 @@ def test_full_auto_artwork_failure_is_actionable_and_retained_for_exact_retry(
     assert result["items"][0]["artwork_retry_paths"] == [str(expected)]
 
 
-@pytest.mark.parametrize("renamed", [False, True])
+@pytest.mark.parametrize(
+    ("renamed", "failed_other"), [(False, False), (True, False), (False, True)]
+)
 def test_full_auto_partial_artwork_failure_does_not_count_failed_current_path_as_embedded(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, renamed: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, renamed: bool, failed_other: bool
 ) -> None:
-    seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-full-auto-artwork-partial")
+    root = tmp_path / "beatneat-uat-Maße"
+    seeded = seed_synthetic_uat(root)
+    neighbor = tmp_path / "beatneat-uat-Masse" / seeded.source_path.relative_to(root)
+    failed = neighbor if failed_other else seeded.source_path
+    embedded = seeded.source_path if failed_other else neighbor
     service = AutomationService.open(seeded.app_paths)
     try:
         service.update_settings(
@@ -3992,10 +4021,8 @@ def test_full_auto_partial_artwork_failure_does_not_count_failed_current_path_as
             service,
             "execute_artwork_embed",
             lambda *_a, **_k: {
-                "receipts": [
-                    {"source_path": str(tmp_path / "sibling.mp3"), "operation_id": "sibling-op"}
-                ],
-                "failed_paths": [str(seeded.source_path), str(tmp_path / "other-failed.mp3")],
+                "receipts": [{"source_path": str(embedded), "operation_id": "sibling-op"}],
+                "failed_paths": [str(failed), str(tmp_path / "other-failed.mp3")],
                 "projection_pending_paths": [],
             },
         )
@@ -4023,12 +4050,12 @@ def test_full_auto_partial_artwork_failure_does_not_count_failed_current_path_as
     finally:
         service.close()
 
-    assert result["artwork_embedded_count"] == 0
+    assert result["artwork_embedded_count"] == int(failed_other)
     assert result["artwork_retry_required_count"] == 1
-    assert result["items"][0]["artwork_embedded"] is False
-    assert result["items"][0]["outcome"] == ("applied" if renamed else "no_changes")
+    assert result["items"][0]["artwork_embedded"] is failed_other
+    assert result["items"][0]["outcome"] == ("applied" if renamed or failed_other else "no_changes")
     assert result["artwork_retry_paths"] == [
-        str(target if renamed else seeded.source_path),
+        str(target if renamed else failed),
         str(tmp_path / "other-failed.mp3"),
     ]
 
@@ -4142,7 +4169,7 @@ def test_full_auto_preserves_an_existing_field_locked_approval(
         expected = target if write_kind == "filename" else seeded.source_path
         assert len(plex_calls) == 1 and plex_calls[0][0] == [expected]
         assert plex_calls[0][1]["allowed_fields_by_path"] == {
-            str(expected).casefold(): {"title", "artist"}
+            normalize_path(expected): {"title", "artist"}
         }
 
 

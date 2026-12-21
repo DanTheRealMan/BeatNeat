@@ -375,11 +375,17 @@ class FullAutoController(JobController):
                 f"Continue processes the {len(paths):,} tracks left, listed below. " + summary
             )
         settings = self._window._user_settings
-        optional_tags = settings.fill_missing_disc_titles or settings.fill_missing_sort_names
+        optional_tags = (
+            settings.fill_missing_disc_titles
+            or settings.fill_missing_sort_names
+            or settings.fill_missing_song_artists
+        )
         if settings.fill_missing_disc_titles:
             summary += " " + words.FULL_AUTO_DISC_TITLES()
         if settings.fill_missing_sort_names:
             summary += " " + words.FULL_AUTO_SORT_NAMES()
+        if settings.fill_missing_song_artists:
+            summary += " " + words.FULL_AUTO_SONG_ARTISTS()
         if optional_tags and settings.backup_strategy == "full_file":
             summary += " " + words.APPLY_RETAINED_SERVER()
         return WriteConfirmationSpec(
@@ -397,7 +403,11 @@ class FullAutoController(JobController):
             ),
             problems=(
                 *(
-                    (words.APPLY_BACKUP_NO_UNDO(),)
+                    (
+                        words.SONG_ARTISTS_BACKUP()
+                        if settings.fill_missing_song_artists
+                        else words.APPLY_BACKUP_NO_UNDO(),
+                    )
                     if optional_tags and settings.backup_strategy != "full_file"
                     else ()
                 ),
@@ -1005,6 +1015,14 @@ class FullAutoController(JobController):
         playlist_holds = preview.get("playlist_holds", []) if isinstance(preview, dict) else []
         cue_holds = preview.get("cue_sheet_holds", []) if isinstance(preview, dict) else []
         folder_rests = preview.get("folder_rests", []) if isinstance(preview, dict) else []
+        artist_note = preview.get("song_artists_note") if isinstance(preview, dict) else None
+        artist_notice = (
+            " " + words.FULL_AUTO_SONG_ARTISTS()
+            if artist_note == words.FULL_AUTO_SONG_ARTISTS.text
+            else f" {artist_note}"
+            if artist_note
+            else ""
+        )
         companion_groups = cast(list[dict[str, Any]], companions)
         rows = tuple(
             ChangeRow(Path(track).name, action, source, target)
@@ -1059,7 +1077,8 @@ class FullAutoController(JobController):
                     else "Review the exact whole-album and companion paths before the move."
                     if albums
                     else "Review the companion moves and copies Full Auto can make in this run."
-                ),
+                )
+                + artist_notice,
                 rows=rows,
                 other_files=other_files_text(
                     folder_rests,

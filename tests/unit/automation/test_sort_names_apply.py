@@ -282,7 +282,8 @@ def test_existing_album_cleanup_and_sort_name_share_one_before_and_after(
             for row in browser
             if row["field"] in {"Album artist sort", "Various Artists sort name"}
         ] == [{"field": "Album artist sort", "before": "Various Artists", "after": target}]
-        plan = service._planned_sort_names(path, seeded.candidate_id, service._settings())
+        plan, artists = service._planned_artist_tags(path, seeded.candidate_id, service._settings())
+        assert artists is None
         assert plan["album_artist_sort"] == {"current": "Various Artists", "planned": target}
         result = _confirm(service, seeded, preview)
         saved = ID3(Path(result["target_path"]))

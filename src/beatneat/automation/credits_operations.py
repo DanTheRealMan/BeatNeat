@@ -53,7 +53,10 @@ from beatneat.application.credits_audit import (
 from beatneat.application.file_projection import FileProjectionService
 from beatneat.application.library_boundaries import containing_mutation_root
 from beatneat.application.metadata_mutation import MetadataMutationError
-from beatneat.application.mutation_plan import deserialize_mutation_manifest
+from beatneat.application.mutation_plan import (
+    deserialize_mutation_manifest,
+    keep_artist_list_version,
+)
 from beatneat.application.over_long_paths import (
     KeptPathRefused,
     fit_summary,
@@ -153,7 +156,7 @@ def _plan_classes(plan: CreditRepairPlan) -> frozenset[str]:
 
 def _values_document(values: ManagedID3Values) -> dict[str, Any]:
     document: dict[str, Any] = {}
-    for name in ManagedID3Values.__dataclass_fields__:
+    for name in values.confirmation_fields():
         value = getattr(values, name)
         document[name] = value.document() if hasattr(value, "document") else value
     return document
@@ -479,6 +482,7 @@ class CreditsOperations:
                 publisher=None,
                 involved_people=plan.involved_people,
                 exact_credits=exact,
+                keep_artist_list_version=keep_artist_list_version(path, settings),
             )
         except (TypeError, ValueError) as exc:
             return refuse(

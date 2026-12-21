@@ -136,6 +136,7 @@ from beatneat.application.release_policy import (
 from beatneat.application.rule_conflicts import rule_conflict_document
 from beatneat.db.artist_name_repository import ArtistNameAuthorityStore
 from beatneat.db.compressed_text import inventory_fingerprint_sql
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.domain.album_title import album_title_key, base_album_title
 from beatneat.domain.artist_names import (
     NO_PREFERRED_SPELLINGS,
@@ -1570,8 +1571,8 @@ class ApprovedContradictionOperations:
             raise ValueError(f"limit is 1-{_MAXIMUM_PATHS}.")
         items = [item for item in self._contradictions() if item["proposed"]]
         if paths is not None:
-            wanted = {str(Path(item)).casefold() for item in paths}
-            items = [item for item in items if item["path"].casefold() in wanted]
+            wanted = {normalize_path(path) for path in paths}
+            items = [item for item in items if normalize_path(item["path"]) in wanted]
         items = items[:limit]
         bound: list[dict[str, Any]] = []
         missing: list[str] = []

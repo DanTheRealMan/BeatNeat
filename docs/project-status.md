@@ -1,6 +1,6 @@
 # Project status
 
-This page covers BeatNeat 0.9.4,
+This page covers BeatNeat 0.9.5,
 [known limitations](project-status/known-limitations.md) and the work still planned.
 For installation, see the [quick start](user-guide.md#quick-start). For updates, see
 [Upgrading BeatNeat](beatneat-upgrade.md). For earlier versions, see the
@@ -13,6 +13,7 @@ Back to the [documentation index](README.md).
 ## Contents
 
 - [Overview and status at a glance](#overview-and-status-at-a-glance)
+  - [Changes in 0.9.5](#changes-in-095)
   - [Changes in 0.9.4](#changes-in-094)
   - [Changes in 0.9.3](#changes-in-093)
   - [Changes in 0.9.2](#changes-in-092)
@@ -63,14 +64,14 @@ Back to the [documentation index](README.md).
 | Item | Current state |
 |---|---|
 | Latest release | [Available downloads](https://github.com/DanTheRealMan/beatneat/releases) |
-| Current development version | `0.9.4` |
-| Previous tag | `v0.9.3` |
+| Current development version | `0.9.5` |
+| Previous tag | `v0.9.4` |
 | Platform | Windows desktop tested by hand. Linux and macOS have automated checks only. Python wheel and sdist distribution. |
 | Windows installer | The per-user build is unsigned. Get Chromaprint during first run or in Settings. |
 | Guided installer | [Review the installation](user-guide.md#install-with-the-guided-installer), choose external programs and AI apps, and manage add-ons, repairs, updates and rollback. |
 | Python | 3.12 or newer. CI uses 3.12.10. |
 | Schema head | `0192_lyric_exports` (160 Alembic revisions) |
-| Settings-profile schema | `mp3-cleaner-settings-profile-v111` |
+| Settings-profile schema | `mp3-cleaner-settings-profile-v112` |
 | Deep Research resolver | `42-identification-fixes` |
 | Integrity audit version | `media-structural-v9` |
 | Automation operations | 603 catalog operations. HTTP, MCP and the terminal share the service and enforce each operation's access rules. Eligible jobs support operation runs. |
@@ -118,9 +119,25 @@ flowchart LR
 > leaving a record of the change without a file to restore.
 > See [backup retention and cleanup](user-guide/activity-undo-and-recovery.md#backup-retention-and-cleanup).
 
+### Changes in 0.9.5
+
+- [Save each song artist separately](user-guide/review-and-apply.md#save-each-song-artist-separately)
+  adds a list for players that read individual names. The usual Artist tag stays readable.
+  The setting starts off. You can [fill missing lists](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
+  from saved research.
+- [Full Auto](user-guide/full-auto.md#how-full-auto-chooses-an-album-folder) explains
+  which songs agree on the folder name and which need Review. Use Rename to update
+  the year or edition of a folder already holding the album.
+- Check [how the cover moves](user-guide/full-auto.md#moving-other-files-with-an-album)
+  before confirming an album move. If another cover blocks it, Full Auto can still
+  write tags in place.
+
+Settings profiles use v112. An older profile keeps your local artist list setting.
+The database version stays the same.
+
 ### Changes in 0.9.4
 
-- [Fill missing disc titles and sort names](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
+- [Fill missing disc titles and sort names](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
   uses saved release details. [Apply](user-guide/review-and-apply.md#what-apply-writes)
   also shows which old values would go when an artist, album or disc changes.
 - [Repair garbled letters](user-guide/review-and-apply.md#fix-garbled-letters) in Review.
@@ -308,8 +325,12 @@ reference](business-logic.md) explains every setting in detail,
   needs one matching artist ID and main name on the approved release. A change of
   artist can clear that artist's old sort name. Review shows replacements, removals
   and skipped fields.
-- [Fill missing disc titles and sort names](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-and-sort-names)
-  uses saved research for selected songs or a whole library. Both settings start off.
+- [Save each song artist separately](user-guide/review-and-apply.md#save-each-song-artist-separately)
+  stores an ordered list beside the usual Artist tag on collaborations. Apply and Full Auto
+  can replace or remove an exact earlier list and keep the original for Undo. A personal
+  list stays in place. Fill needs matching artist IDs in the file.
+- [Fill missing disc titles, sort names and artist lists](user-guide/scanning-and-the-library.md#fill-missing-disc-titles-sort-names-and-artist-lists)
+  uses saved research for selected songs or a whole library. All three settings start off.
   Preview the changes and backup choice before confirming. With full backups, one Undo
   restores available originals and lists changes or missing backups. Fill can continue after
   a storage pause and preview the rest of a selection when a recovery limit is reached.
@@ -343,6 +364,11 @@ implemented properties:
 - Backup, staged and promoted bytes and source and path identities are verified.
 - Promotion never overwrites an occupied path; an occupied standardized target is reported and its
   rename skipped, while the approved metadata stays applicable at the current path.
+- Rename and Review Apply warn when a cover may belong to a different album. Bulk Apply
+  moves songs out with their shared images before the next album comes in. It leaves
+  folder swaps involving a shared image to Rename. Rename Undo warns about new songs
+  or a cover in another format and returns the original cover if its name is free.
+  The path history alone cannot establish who owned a cover.
 - Windows moves and removals check the open file. In-place tag and picture writes check
   both files, then replace the song in one step. [A competing save](data-safety.md#when-another-program-saves-the-file)
   can still race the replacement or a Recycle Bin call.
@@ -375,11 +401,12 @@ tests and documentation.
 
 ### The roadmap at a glance
 
+- **0.9.5.** [Separate song artists and album folder previews](#changes-in-095).
 - **0.9.4.** [Four additions for tags and two parts for album folder names](#changes-in-094).
   The file comparison and Playlists pages also offer help getting started.
 - [Step one](#step-one-file-check-and-tags) is complete.
 - **Next, in this order**
-  - [Step two](#step-two-artists-classical-music-and-names): every artist of a song, classical credits,
+  - [Step two](#step-two-artists-classical-music-and-names): classical credits,
     artist names in your alphabet, and one Rename for the whole library.
   - [Step three](#step-three-jellyfin-emby-navidrome-and-moved-folders): Jellyfin, Emby and Navidrome,
     and music folders that have moved.
@@ -410,7 +437,9 @@ without a file type box (`ftyp`). Support for these files is still planned.
 
 #### Step two: artists, classical music and names
 
-- **Every artist of a song,** stored separately for servers that read it.
+[Separate song artists](user-guide/review-and-apply.md#save-each-song-artist-separately)
+are available for collaborations in 0.9.5. The following work remains.
+
 - **Classical credits:** conductor, orchestra and soloists.
 - **Artist names in your own alphabet,** off at first.
 - **Albums that no database knows.** Paste a track list, or copy album details to other songs.
@@ -458,7 +487,7 @@ Three older ideas stay on the list:
 
 #### German, French and Spanish
 
-- Drafts exist in all three languages. They remain unavailable in 0.9.4.
+- Drafts exist in all three languages. They remain unavailable in 0.9.5.
   Developers can try them in the [language trial](developer/language-trial.md).
   The [offline guide preview](developer/guide-website.md#review-a-language) shows which Help
   sections have a current draft and which still appear in English.
@@ -487,6 +516,11 @@ BeatNeat won't do these unless they are designed anew:
 ### Released milestones
 
 The [changelog](../CHANGELOG.md) lists all changes.
+
+#### 0.9.5
+
+21 December 2026.
+[Changes in 0.9.5](#changes-in-095) and [upgrade details](../CHANGELOG.md#095-2026-12-21).
 
 #### 0.9.4
 
@@ -988,7 +1022,8 @@ Work under the surface, for contributors.
 
 - Rename the whole library to a changed pattern: one preview and one confirmation, then album by
   album, each with its own transaction and Undo, with Pause and Continue as in Bulk Apply. Today
-  Rename takes up to 256 selected songs.
+  Rename takes up to 256 selected songs. For a whole-library Rename, consider skipping an
+  optional shared image copy and explaining why when the folders would hold different albums.
 - A cue sheet follows the new file names of its songs. Today it moves along with its album unchanged,
   and the preview says when it names songs that get new file names.
 

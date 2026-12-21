@@ -136,13 +136,13 @@ The run preserves a verified original, decodes the stage, and supports Pause, Co
   beside-original or replace-original candidates, the confirmation binds only the first 50
   candidates. Preview `pilot.remaining_paths` separately for the rest.
 - **Result:** a one-use `confirmation_id` and a preview of the exact sources, targets, verification
-  and unmapped fields. Each row lists `tags_to_copy`, `unmapped_fields` and a `tag_note`. The WAV
-  and SHN preset lists untouched companion files. Result `playlist_edits` shows exact local entries
-  that follow a replaced path. `playlist_problems` lists exceptions and
-  `playlist_exception_confirmation_id` binds the choice to leave those playlists unchanged. A
-  library folder the search could not look in (`kind` `folder`) asks for no choice: with only those
-  the id is null. `playlist_notes` holds plain lines that need no confirmation, such as a Kodi
-  device whose playlist files weren't checked.
+  and unmapped fields. Each row lists `tags_to_copy`, `unmapped_fields` and a `tag_note`. When
+  conversion leaves out ARTISTS, the row includes `song_artists_note`. The WAV and SHN preset lists
+  untouched companion files. Result `playlist_edits` shows exact local entries that follow a
+  replaced path. `playlist_problems` lists exceptions and `playlist_exception_confirmation_id` binds
+  the choice to leave those playlists unchanged. A library folder the search could not look in
+  (`kind` `folder`) asks for no choice: with only those the id is null. `playlist_notes` holds plain
+  lines that need no confirmation, such as a Kodi device whose playlist files weren't checked.
 - **Safety:** reads media and stores a bounded plan in SQLite. When mapped songs move,
   `media_server_warning` and `media_server_risks` report playlist entries at risk in Jellyfin or
   Emby.

@@ -11,10 +11,41 @@ le réglage **Paramètres > Tags et noms > File and folder names (Noms de fichie
 (activé par défaut) copie les images reconnues du recto, du verso et du disque à côté des morceaux
 déplacés s’ils vont dans le même dossier pour le même album. Un identifiant de parution identique
 ou la concordance de l’album et de l’artiste de l’album établit qu’il s’agit du même album.
-Les images d’origine restent avec les autres morceaux. Si la destination d’une image est occupée,
-BeatNeat la refuse et explique pourquoi. L’annulation rétablit les fichiers déplacés à partir
+Les images d’origine restent avec les autres morceaux. L’aperçu explique les conflits entre
+images. L’annulation rétablit les fichiers déplacés à partir
 des sauvegardes vérifiées et place les copies vérifiées en récupération. Le Mode automatique
 utilise son propre aperçu confirmé des chemins.
+
+Quand les derniers morceaux rejoignent une copie de leur pochette, « Renommer »,
+« Appliquer », « Application par lot » et le Mode automatique vérifient à nouveau les deux
+images. Si chaque dossier contient une seule image pour ce rôle et que les fichiers sont
+identiques octet par octet, les morceaux peuvent être déplacés. Les deux images restent
+en place et l’ancien dossier est conservé. Une image différente bloque toujours le déplacement.
+
+**Quand deux albums ont besoin du même dossier.** Supposons que les morceaux de
+*Coastlines* se trouvent dans le dossier *Piers*. « Renommer » et « Application par lot »
+peuvent les déplacer avec leur pochette et mettre les morceaux de *Piers* à leur place.
+Si une autre pochette dans le dossier de destination empêche le départ de *Coastlines*,
+*Piers* attend aussi. L’aperçu explique ce qui retient *Coastlines* et pourquoi *Piers*
+attend. « Application par lot » peut tout de même écrire les tags approuvés aux
+emplacements actuels. Si deux albums doivent échanger leurs dossiers et qu’au moins
+l’un d’eux emporte une image, « Application par lot » laisse les deux albums en place.
+Utilisez « Renommer » pour les échanger.
+
+Si votre modèle de nommage place plusieurs albums dans le même dossier, ils peuvent
+le partager. Un seul morceau mal rangé ne bloque pas l’arrivée d’un autre album.
+« Renommer » et « Appliquer » vous préviennent si une pochette risque d’appartenir à un
+autre album, y compris dans le dossier qui contient `CD1` et `CD2`. « Renommer » peut
+aussi signaler que des morceaux d’un autre album s’y trouvaient auparavant. Vérifiez la
+pochette avant de confirmer. Ces avertissements permettent de poursuivre le déplacement.
+
+« Annuler » remet la pochette à sa place même si d’autres morceaux sont arrivés dans le
+dossier d’origine. BeatNeat vous indique quand vérifier la pochette. Si `cover.png`
+est arrivé entre-temps, « Annuler » remet `cover.jpg` à côté et affiche le nom des
+deux fichiers. Déplacez l’une des pochettes dans un autre dossier avant de
+renommer l’album. Si les deux sont toujours là, l’aperçu de « Renommer » indique
+le nom des deux fichiers et laisse l’album à sa place. L’annulation reste bloquée
+si le nom d’origine est pris.
 
 **Fichiers de listes de lecture locaux.** « Appliquer » dans Vérification, « Application par lot »
 et « Renommer » mettent à jour les chemins correspondants dans les fichiers M3U et M3U8 des

@@ -1730,6 +1730,7 @@ class UserSettings(BaseModel):
     # spelling unless the authority recorded one.
     approved_credit_spelling: Literal["library", "as_researched"] = "library"
     fill_missing_sort_names: bool = False
+    fill_missing_song_artists: bool = False
     # 0.7.91: the album title and album artist an approval writes converge to the spelling the
     # Library's other copies of the same album already use (the same release group or album key;
     # the majority), so spellings such as "Joan Jett" / "Joan Jett & The Blackhearts", a ratio

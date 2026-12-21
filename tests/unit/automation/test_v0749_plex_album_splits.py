@@ -46,6 +46,7 @@ from beatneat.automation.service import (
     _plex_reparent_phases,
 )
 from beatneat.config import AppPaths
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.plex_album_merge_repository import PlexAlbumMergeEventStore
 
 BLINK_182 = "blink\u2010182"
@@ -723,7 +724,7 @@ def test_full_auto_lanes_run_the_split_repair_and_combine_it(tmp_path: Path) -> 
         lane = service._automatic_plex_after_apply(
             paths,
             scan_required=False,
-            allowed_fields_by_path={str(path).casefold(): set(fields) for path in paths},
+            allowed_fields_by_path={normalize_path(path): set(fields) for path in paths},
         )
     finally:
         service.close()

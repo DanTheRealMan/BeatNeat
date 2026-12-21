@@ -5,6 +5,11 @@
 Full Auto prepares, decides, approves and writes a batch on its own, within the rules below; planned
 batches and tranche jobs run it at library scale.
 
+With `fill_missing_song_artists` enabled, check `song_artists_note` in the preview
+and `song_artists` on applied results. The [artist list](review-and-apply.md)
+can change only alongside an existing tag write. A different or unclear list stays
+as it is without adding a Review hold. Replacements and removals keep the original for Undo.
+
 ## Jellyfin and Emby history
 
 `library.full_auto.preview` includes [the per-server counts](review-and-apply.md#jellyfin-and-emby-warnings)
@@ -28,9 +33,56 @@ provider reasoning, and exact `metadata_operation_id`, `filename_operation_id`, 
 `artwork_operation_ids`, matching the desktop Studio's live decisions.
 
 `preview.companion_moves` lists the exact source identity and destination for companion moves
-available from current or already approved metadata. A move must match one of the confirmed
+available from current tags, approvals and saved proposals. Full Auto rehearses the
+approval of a proposal without saving it. A move must match one of the confirmed
 plans to run. Its receipt lists the moved files in `companions`, with verified backups available
 for Undo. Planned batches include the same plans and count companion backups in recovery forecasts.
+
+The plan counts waiting approvals and previously applied choices when naming the
+album, even when only the path changes. Read `album_years` in the plan, preview and
+result. Show each `message`
+with its `album`. Rows with `folder_notice` explain the
+[album folder choice](../user-guide/full-auto.md#how-full-auto-chooses-an-album-folder).
+
+| `folder_notice` | Meaning |
+|---|---|
+| `minority` | A song points to a different release from the majority. Check that song in Review. |
+| `tie` | No strict majority. Check the disputed songs in Review. Unresolved songs keep `unresolved_after_complete_research`. |
+| `unresolved` | An unresolved song keeps its neighbors in the album’s own folder. Songs in intake and other unrelated folders can still be filed. |
+| `split` | The album already occupies several folders. Full Auto can bring songs together without splitting them further. |
+| `settled` | Only release details would change the established folder name. The suggested Rename needs a separate preview and confirmation. |
+
+The confirmation lists disagreements in `preview.album_review_holds`, indexed by source
+path. Each entry gives the expected `manual_release_review` outcome, its message and
+the classification reason `album_release_disagreement`.
+
+Use the song’s own outcome to decide whether it needs Review. A folder notice
+alone does not mean that the song was held. Keep `release_note` and
+`deferred_folder` messages as well.
+
+Check the item’s `warnings` in the plan and result when a song has no research
+of its own. Full Auto keeps the current path if another song’s release labels
+would move it under a year, edition or release type its tags cannot confirm.
+
+When a companion has no saved research, `preview.pending_album_folders`
+maps the song to its expected path. If only the year, edition or release type
+changes during research, Full Auto writes the new tags and keeps the whole album
+in the confirmed folder. Check `deferred_folder` in the result’s `album_years`
+for the suggested destination.
+
+When a cover cannot move because its destination has a different one or the source
+has two covers of the same role, the departing album and any dependent arrivals
+appear in `preview.folder_image_holds`. The
+plan and result show `companion_review_required` for songs blocked by the cover.
+A single arrival whose cover conflicts can still have its tags written in place.
+Check `filename.reason`, `folder_image_notes` and the song’s warnings.
+With `intake_full_auto` enabled, a confirmed `companion_moves` entry marked
+`intake_album` binds the cover to the complete album leaving one intake folder.
+Without a single proven owner, the plan shows the last song’s path hold.
+Songs that only need verification or remain unresolved keep their own outcomes.
+`preview.folder_departure_order` gives the order when departures must run
+first. `folder_image_notes` can warn about an existing cover without holding
+a move. A warning first seen after the move appears in the result.
 
 If a companion or its destination changes during processing, other songs can continue. See
 `path_change_hold` and `companion_review` on the item for the reason, proposed `target_path`
@@ -61,11 +113,18 @@ With `move_folder_rest` on, `preview.folder_rests` lists what else moves along a
 track: `path` and `target_path` of that track, `folder`, `target`, `count`, `bytes`, all `names` and a
 `message`. `staying_files` beside `preview` lists what stays and why; it isn't part of what you confirm.
 The result's `moved_along` says how many files `moved` and which `stayed`, with the reasons.
+A count of zero can still confirm removal of an album's own folder after its last song
+moves. The folder stays if anything remains in it. Undo recreates a removed folder.
 
 For a confirmed partial move to one destination of the same album, `preview.companion_moves`
 marks the copied front, back and disc images with `copy: true` when `copy_shared_album_images`
 is on. The source images stay in place. A destination collision is listed as a path hold. The
 copying track's Undo sends those verified copies to recovery.
+
+When the last songs follow an identical copy, `matching_pictures` in the confirmed
+companion plan binds both file identities. Each folder must have exactly one
+picture for that role. `folder_image_notes` explains which picture stays behind.
+Neither picture moves or needs to be restored by Undo.
 
 **A cover and tags in one write.** An MP3 that receives both a new cover and managed tags or a
 standardized filename is written by one verified metadata transaction whose manifest binds the

@@ -27,6 +27,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from beatneat.domain.duplicate_albums import path_key
+
 PlaylistTarget = Literal["lossless", "lossy", "same_class"]
 PLAYLIST_TARGETS: Final[tuple[str, ...]] = ("lossless", "lossy", "same_class")
 PLAYLIST_TARGET_DEFAULT: Final = "lossless"
@@ -63,14 +65,10 @@ class TargetChoice:
         return {"path": self.path, "reason": self.reason, "policy": self.policy}
 
 
-def _key(path: str) -> str:
-    return path.replace("/", "\\").casefold()
-
-
 def _ordered(retained: Sequence[RetainedCopy]) -> list[RetainedCopy]:
     unique: dict[str, RetainedCopy] = {}
     for copy in retained:
-        unique.setdefault(_key(copy.path), copy)
+        unique.setdefault(path_key(copy.path), copy)
     indexed = list(enumerate(unique.values()))
     indexed.sort(
         key=lambda pair: (
@@ -99,8 +97,8 @@ def choose_playlist_target(
     if policy not in PLAYLIST_TARGETS:
         raise ValueError("Choose a listed option for Duplicate copies: playlist target.")
     ordered = _ordered(retained)
-    by_key = {_key(copy.path): copy for copy in ordered}
-    named = by_key.get(_key(successor)) if successor else None
+    by_key = {path_key(copy.path): copy for copy in ordered}
+    named = by_key.get(path_key(successor)) if successor else None
     if policy == "same_class":
         if successor:
             return TargetChoice(successor, "named_successor", policy)

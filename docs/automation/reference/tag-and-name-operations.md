@@ -13,7 +13,7 @@ The 58 operations of this area, generated from the code like the rest of the [op
 | [`library.tags.preview`](#op-library-tags-preview) | writes database |  | — | Preview exact tag edits on the selected Library tracks after turning on Tag editor in Settings. |
 | [`library.tags.names.preview`](#op-library-tags-names-preview) | writes database |  | — | Preview tags from the file and folder names of up to 256 selected tracks. |
 | [`library.tags.apply`](#op-library-tags-apply) | writes media and database |  | `preview_id` | Apply the exact tag editor, name pattern or CSV import preview once. |
-| [`library.tags.release.preview`](#op-library-tags-release-preview) | writes database |  | — | Fill missing disc titles and sort names. |
+| [`library.tags.release.preview`](#op-library-tags-release-preview) | writes database |  | — | Fill missing disc titles, sort names and artist lists. |
 | [`library.tags.batch.preview`](#op-library-tags-batch-preview) | writes database |  | — | Start a resumable preview of one tag edit on any number of selected Library tracks, planned in chunks of 256. |
 | [`library.tags.batch.items`](#op-library-tags-batch-items) | read-only |  | — | Read one page of a large tag edit preview. |
 | [`library.tags.batch.apply`](#op-library-tags-batch-apply) | writes media and database |  | `preview_id` | Write one confirmed large tag edit or fill missing release fields in a resumable run. |
@@ -102,7 +102,9 @@ Returns existing custom text as `custom_fields` using the stored names.
 - **Arguments:** `tracks`, *`navidrome_write_now`*. `tracks` with `inventory_id`, exact `path` and
   ordered declarative `actions` (set, replace, case, template, split, join). Returns exact changes,
   an impact count and a short-lived confirmation if the batch is ready. Use Set with `custom:Name`
-  for a custom field on the writable list.
+  for a custom field on the writable list. With `fill_missing_song_artists` on, an MP3 or MP2 with
+  an ID3v2.4 tag keeps that version even for an unrelated edit. Preview again after changing the
+  setting.
 - **Safety:** changes no files. When song tags put play counts or favourites at risk in Emby, the
   preview includes `media_server_warning` and `media_server_risks`.
 - **Settings:** `tag_editor_enabled`, `tag_editor_batch_size`, `tag_editor_custom_fields`.
@@ -149,17 +151,20 @@ Returns existing custom text as `custom_fields` using the stored names.
 
 <a id="op-library-tags-release-preview"></a>
 <details>
-<summary><code>library.tags.release.preview</code>: Fill missing disc titles and sort names.</summary>
+<summary><code>library.tags.release.preview</code>: Fill missing disc titles, sort names and artist lists.</summary>
 
-Preview in portions for finished songs from saved research and the last applied approval on the same
-album.
+Preview in portions for songs from saved research and the last applied approval on the same album.
 
 - **Arguments:** *`navidrome_write_now`*, *`tracks`*, *`whole_library`*. `tracks` with exact
   `inventory_id` and `path`, or `whole_library` true.
 - **Result:** a run with progress, Pause and Continue. Read `needs_research_count`, `backup_note`
   and the planned changes before confirming. Page with `library.tags.batch.items`.
-- **Safety:** no new lookup or file write. Only empty fields enabled by `fill_missing_disc_titles`
-  and `fill_missing_sort_names` are eligible.
+- **Safety:** no new lookup or file write. Only empty fields enabled by `fill_missing_disc_titles`,
+  `fill_missing_sort_names` or `fill_missing_song_artists` are eligible. A collaboration needs the
+  matching MusicBrainz artist IDs already on the song in credit order. See `song_artists` on each
+  page for the names, IDs and reason. Fill never edits the IDs. For MP3 and MP2, Fill writes
+  `TXXX:ARTISTS` in ID3v2.4. It leaves ID3v2.3 lists and the tag version unchanged. Solo credits
+  need no list. Only collaborations can be left out because of the tag version.
 - **Effect:** writes database.
 - **Interfaces:** MCP `library_tags_release_preview` · HTTP `POST /v1/library/tags/release/preview`
   · terminal `automation call library.tags.release.preview`.
@@ -857,6 +862,7 @@ Requires Discogs search and Offer genres from Discogs styles.
 <details>
 <summary><code>library.genres.repair.preview</code>: Bind a genre repair plan's writable rows (all, or <code>reasons</code>, <code>sources</code>, <code>paths</code>, the first <code>limit</code> for a pilot) into a <code>confirmation_id</code>: each row's record, path, size, modification time, current and proposed genre, source and evidence, and the settings the plan depends on.</summary>
 
+These include `fill_missing_song_artists`, which keeps existing tags at ID3v2.4 even without a list.
 Rows whose file changed since the plan are left out (`changed_since_plan`). Every path a write could
 not keep is flagged here, never at a later batch: under `over_long_paths` `shorten` a path over 240
 characters below the library root is renamed to fit by its genre write (`renamed_to_fit`: path,

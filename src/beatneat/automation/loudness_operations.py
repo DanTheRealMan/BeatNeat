@@ -23,7 +23,7 @@ from beatneat.application.metadata_mutation import (
     capture_source_identity,
     checked_source_status,
 )
-from beatneat.application.mutation_plan import SourceIdentity
+from beatneat.application.mutation_plan import SourceIdentity, keep_artist_list_version
 from beatneat.application.parallel_work import file_read_processes
 from beatneat.application.path_readiness import settings_max_path
 from beatneat.application.write_readiness import record_integrity, write_refusal
@@ -655,6 +655,7 @@ class LoudnessOperations:
                 date=None,
                 genre=None,
                 loudness_tags=LoudnessTags.from_document(changes),
+                keep_artist_list_version=keep_artist_list_version(file.identity.path, settings),
             )
             units.setdefault(
                 group_key if group_key is not None and album is not None else key, []
@@ -699,6 +700,15 @@ class LoudnessOperations:
                     "album": settings.loudness_tags_album,
                     "true_peak": settings.loudness_tags_true_peak,
                     "write_mode": settings.loudness_tags_write_mode,
+                    **(
+                        {"keep_artist_list_version": True}
+                        if any(
+                            plan.values.keep_artist_list_version
+                            for unit in planned
+                            for plan in unit
+                        )
+                        else {}
+                    ),
                     "ffmpeg": ffmpeg,
                 }
             )

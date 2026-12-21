@@ -11,7 +11,7 @@ from typing import Any, cast
 
 from mutagen import MutagenError
 
-from beatneat.audio import tag_preservation
+from beatneat.audio import song_artists, tag_preservation
 from beatneat.audio.formats import MediaFormat, media_backend, media_format_for_path
 from beatneat.audio.id3_writer import (
     ID3WriteError,
@@ -79,11 +79,16 @@ def read_loudness_tags(
 
 
 def _write_id3(
-    path: Path, values: Mapping[str, str], names: frozenset[str], scope: WriteScope
+    path: Path,
+    values: Mapping[str, str],
+    names: frozenset[str],
+    scope: WriteScope,
+    keep_artist_list_version: bool,
 ) -> None:
     from mutagen.id3 import TXXX
 
     tags = _load_tags_for_rewrite(path)
+    song_artists.keep_id3_version(tags, keep_artist_list_version)
     stored = _stored_tag_bytes(path)
     keep_unparsed_frames(tags, stored, scope)
     keep_empty_text_frames(tags, stored, scope)
@@ -157,6 +162,7 @@ def stage_loudness_copy(
     *,
     clear: frozenset[str] = frozenset(),
     source_snapshot: TagSnapshot | None = None,
+    keep_artist_list_version: bool = False,
 ) -> Path:
     """Stage verified loudness changes. A supplied value replaces a clear of the same name."""
     if not isinstance(clear, frozenset) or not clear <= TAG_NAMES:
@@ -193,7 +199,7 @@ def stage_loudness_copy(
         shutil.copystat(source, destination)
         if touched or values:
             if id3:
-                _write_id3(destination, values, names, scope)
+                _write_id3(destination, values, names, scope, keep_artist_list_version)
             else:
                 _write_container(destination, media_format.key, values, names)
         if media_audio_payload_digest(destination) != digest:

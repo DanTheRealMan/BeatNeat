@@ -45,7 +45,12 @@ from typing import Any, Final, Literal
 
 from sqlalchemy import text
 
-from beatneat.application.album_name_parts import AlbumYear, album_namer, year_of_new_folder
+from beatneat.application.album_name_parts import (
+    AlbumYear,
+    album_namer,
+    full_auto_rendered,
+    year_of_new_folder,
+)
 from beatneat.application.library_boundaries import available_mutation_roots
 from beatneat.application.path_readiness import filename_limits
 from beatneat.application.worker_reads import inventory_rows_estimate, read_in_worker
@@ -283,7 +288,7 @@ def write_target(
         )
         placed = place_rendered_mp3_path(
             current_relative_path=raw_current,
-            rendered_path=rendered,
+            rendered_path=full_auto_rendered(source, raw_current, rendered),
             limits=limits,
             shorten_folders=over_long_now,
         )
@@ -304,7 +309,9 @@ def write_target(
                 limits=limits,
             )
             candidate = place_rendered_mp3_path(
-                current_relative_path=raw_current, rendered_path=rendered, limits=limits
+                current_relative_path=raw_current,
+                rendered_path=full_auto_rendered(source, raw_current, rendered),
+                limits=limits,
             )
         except NamingError as exc:
             candidate, placement_error = None, exc

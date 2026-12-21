@@ -266,7 +266,7 @@ library into memory.
   | Find and identify | Fingerprint, Process to approval, Full Auto Process, Approve all proposals |
   | Check and repair files | Check audio integrity, Repair truncated frames…, Repair duration header…, Repair FLAC…, Repair MP4 containers… (opens it in Tools), Take audio from a backup copy…, Convert WAV and SHN to FLAC…, Files named as another format…, Write a cover…, About integrity checks |
   | Plex | Sync with Plex, Sync Plex folder, Plex setup (while it is due), Plex artist items…, Duplicate albums in Plex…, Folder artwork… |
-  | Tags and names | Edit tags…, Fill missing disc titles and sort names, Artist name spellings…, Release IDs…, Credits…, Comment frames…, Open Duplicates |
+  | Tags and names | Edit tags…, Fill missing disc titles, sort names and artist lists, Artist name spellings…, Release IDs…, Credits…, Comment frames…, Open Duplicates |
   | Library | Export?, Import tags from CSV? |
 
   Artist name spellings?, Release IDs?, Credits?, Comment frames?, Plex artist items? and
@@ -505,20 +505,22 @@ the entire music library.
 - **Continue** checks the files left again and asks you to confirm them before it moves them.
   Declining keeps the removal paused. **Cancel…** asks first and forgets the files left; the
   files moved stay recoverable.
-- A removal into the recovery directory is undone from **Activity** or
-  **Activity**: **Undo** checks each recovery copy against the fingerprint (SHA-256) recorded
-  when it was removed, asks once, copies the files back to their folders and verifies them.
-  Restore any tracks previously sent to the Recycle Bin using Windows. Activity also restores
-  companions from their verified backups.
+- To restore files from the recovery folder, open **Activity** and choose **Undo…** on the
+  removal. BeatNeat checks each copy against the fingerprint (SHA-256) recorded at removal,
+  asks once, copies the files back to their folders and verifies them. It also restores
+  companions from their verified backups. Use Windows to restore files from the Recycle Bin.
 
-## Fill missing disc titles and sort names
+<a id="fill-missing-disc-titles-and-sort-names"></a>
 
-Already finished a box set before turning on disc titles? You can add them now. In Settings,
-turn on **Fill missing disc titles**, **Fill missing sort names** or both. Both switches start
-off. They also apply the next time you write an approved release, including through Full Auto.
-The Tag editor can stay off.
+## Fill missing disc titles, sort names and artist lists
 
-1. In Library, open **More > Tags and names > Fill missing disc titles and sort names**
+For songs you have already finished, choose which empty fields to fill. In Settings, turn on
+**Fill missing disc titles**, **Fill missing sort names** or
+[Save each song artist separately](review-and-apply.md#save-each-song-artist-separately).
+You can use any combination. All three start off. They also apply the next time you write
+an approved release, including through Full Auto. The Tag editor can stay off.
+
+1. In Library, open **More > Tags and names > Fill missing disc titles, sort names and artist lists**
    or right-click the selected songs.
    Choose **Selected songs** or **Whole library**. With nothing selected you can still check
    the whole Library.
@@ -530,8 +532,10 @@ The Tag editor can stay off.
    That Apply can add the missing fields. Fill keeps current proposals and fingerprints.
 3. Read **Changes**. Only empty fields can be filled. A disc title comes from a named disc
    of a multi-disc release. An artist or album artist can get a sort name when its artist ID
-   matches. Check **Left out** and **Unchanged** for the other songs. If a song needs research
-   first, research it again before trying another preview.
+   matches. **Separate artists** needs a collaboration. The artist IDs must already be in
+   the file in credit order. Fill never changes those IDs. Check **Left out** and **Unchanged**
+   for the other songs. If a song needs research first, research it again before trying
+   another preview.
 4. Check the backup message. With full backups, it estimates how much space the originals
    need and on which drive. With **Database history only** you cannot undo the changes.
    Database history needs room for one temporary original at a time. To keep originals,

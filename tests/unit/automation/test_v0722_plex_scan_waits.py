@@ -28,6 +28,7 @@ from beatneat.automation.service import (
     _PlexScanWatch,
 )
 from beatneat.config import AppPaths
+from beatneat.db.inventory_scope import normalize_path
 
 _TRACKS = 150  # more than the 64 tracks v0.7.21 probed; three probe chunks
 
@@ -494,7 +495,7 @@ def test_the_rotating_probe_counts_a_track_only_once_plex_indexed_it() -> None:
         checked.append(chunk)
         if next(failures):
             raise ValueError("Plex unavailable")
-        return {str(path).casefold() for path in chunk if str(path) in indexed}
+        return {normalize_path(path) for path in chunk if str(path) in indexed}
 
     probe = _PlexConvergenceProbe(paths, check, chunk_tracks=4)
 

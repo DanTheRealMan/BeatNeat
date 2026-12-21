@@ -27,6 +27,7 @@ from beatneat.application.plex_integration import PlexClient, PlexIntegrationErr
 from beatneat.automation.plex_removed_folders import PlexFolderRescan
 from beatneat.automation.service import AutomationService
 from beatneat.config import AppPaths, UserSettings
+from beatneat.db.repositories import normalize_path
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 
 
@@ -153,6 +154,29 @@ def _kept_sync(
 def _index_all(plex: ScanningPlex, paths: list[Path]) -> None:
     for path in paths:
         plex.index(path)
+
+
+@pytest.mark.parametrize("names", [("MixedCase.mp3",), ("Straße.mp3", "Strasse.mp3")])
+def test_scan_wait_recognizes_each_removed_local_path_on_the_first_probe(
+    plexed: tuple[AutomationService, Path, ScanningPlex],
+    monkeypatch: pytest.MonkeyPatch,
+    names: tuple[str, ...],
+) -> None:
+    service, root, _plex = plexed
+    paths = [root / name for name in names]
+    assert len({normalize_path(path) for path in paths}) == len(paths)
+    settings, client, mapper = service._configured_plex()
+    verdicts = []
+
+    def wait(*args: Any, **kwargs: Any) -> None:
+        probe = kwargs["converged"]
+        verdicts.append((probe(), probe.pending_count))
+
+    monkeypatch.setattr(service, "_wait_for_plex_scan", wait)
+    PlexFolderRescan(service)._wait(
+        client, "1", paths, kind="removed", mapper=mapper, settings=settings, is_cancelled=None
+    )
+    assert verdicts == [(True, 0)]
 
 
 def test_a_removal_rescans_the_folders_the_copies_left_once_and_verifies(

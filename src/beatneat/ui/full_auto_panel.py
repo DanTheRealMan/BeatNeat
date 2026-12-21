@@ -25,9 +25,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from beatneat.ui import review_messages as words
 from beatneat.ui.action_icons import set_action_icon
 from beatneat.ui.album_notes import full_auto_album_notes
 from beatneat.ui.join_status import display_status, recording_progress
+from beatneat.ui.song_artists import recorded_artist_plan, song_artist_note
 from beatneat.ui.window_text import folder_art_attention_notice
 
 _FIELDS = (
@@ -214,6 +216,13 @@ class FullAutoDecisionPanel(QFrame):
         self.detail_evidence.setAccessibleName("Full Auto decision evidence and review warnings")
         detail_layout.addLayout(detail_header)
         detail_layout.addWidget(self.detail_evidence)
+        self.song_artists = QPlainTextEdit()
+        self.song_artists.setReadOnly(True)
+        self.song_artists.setTabChangesFocus(True)
+        self.song_artists.setAccessibleName(words.FIELD_SONG_ARTISTS())
+        self.song_artists.setMaximumHeight(90)
+        self.song_artists.hide()
+        detail_layout.addWidget(self.song_artists)
         detail_grid = QGridLayout()
         detail_grid.setContentsMargins(0, 0, 0, 0)
         detail_grid.setHorizontalSpacing(8)
@@ -279,6 +288,8 @@ class FullAutoDecisionPanel(QFrame):
         self.queue_model.removeRows(0, self.queue_model.rowCount())
         self.activity_feed.clear()
         self.activity_feed.show()
+        self.song_artists.clear()
+        self.song_artists.hide()
         self.companion_paths.hide()
         for index, path in enumerate(paths, start=1):
             key = str(path.absolute())
@@ -379,6 +390,13 @@ class FullAutoDecisionPanel(QFrame):
         for item in result.get("items", []):
             if not isinstance(item, dict):
                 continue
+            # The final result also arrives when a server did not send a live event.
+            if item.get("song_artists"):
+                path = str(item.get("path", ""))
+                if path in self._events_by_path:
+                    self._events_by_path[path]["song_artists"] = item["song_artists"]
+                    if self._rows_by_path[path] == self.queue_table.currentIndex().row():
+                        self._render_detail(self._events_by_path[path])
             if item.get("release_position_review_required"):
                 position_reviews.add(str(item.get("path", "")))
             if item.get("plex_review_required"):
@@ -663,6 +681,13 @@ class FullAutoDecisionPanel(QFrame):
     def _render_detail(self, state: dict[str, Any]) -> None:
         path = str(state.get("path", ""))
         self.detail_title.setText(Path(path).name if path else "Decision details")
+        artists = "\n".join(
+            song_artist_note(plan)
+            for row in state.get("song_artists") or ()
+            if (plan := recorded_artist_plan(row)) is not None
+        )
+        self.song_artists.setPlainText(artists)
+        self.song_artists.setVisible(bool(artists))
         raw_current = state.get("current")
         raw_proposed = state.get("proposed")
         current: dict[str, Any] = raw_current if isinstance(raw_current, dict) else {}

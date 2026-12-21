@@ -17,6 +17,7 @@ from beatneat.application.format_conversion_transactions import (
     StagePreparation,
     StageVerifier,
 )
+from beatneat.application.mutation_plan import keep_artist_list_version
 from beatneat.audio.aac_global_gain import (
     AAC_SUFFIXES,
     AacGainError,
@@ -92,6 +93,10 @@ def execute_leveling(
     settings = operations.service._settings()
     if _recovery_root(settings) != binding.recovery_root:
         raise ValueError("The managed recovery folder changed. Make a new preview.")
+    if binding.keep_artist_list_version != any(
+        keep_artist_list_version(item.source, settings) for item in binding.items
+    ):
+        raise ValueError("The separate artist setting changed. Make a new preview.")
     if binding.options.writes_result_tags and (
         settings.audio_leveling_physical_both != binding.options.physical_both.value
     ):
@@ -491,7 +496,13 @@ class _LevelingWriter:
     ) -> StagePreparation:
         def prepare(source: Path, target: Path) -> StageVerifier:
             if replaygain_write_format(source) is not None:
-                stage_loudness_copy(source, target, tags, clear=clear)
+                stage_loudness_copy(
+                    source,
+                    target,
+                    tags,
+                    clear=clear,
+                    keep_artist_list_version=self.binding.keep_artist_list_version,
+                )
             elif item.reencode_target is not None and tags is not None:
                 _copy_stage(source, target)
                 output_tags = read_conversion_tags(source, item.reencode_target)

@@ -31,6 +31,7 @@ from beatneat.application.mutation_plan import (
     MutationManifest,
     build_mutation_manifest,
     deserialize_mutation_manifest,
+    keep_artist_list_version,
     serialize_mutation_manifest,
 )
 from beatneat.application.path_readiness import settings_backup_root, settings_max_path
@@ -52,6 +53,7 @@ from beatneat.db.file_transaction_repository import FileTransactionEventStore
 from beatneat.db.models import ReviewDecisionModel
 from beatneat.db.repositories import InventoryRecord, InventoryRepository, RootRepository
 from beatneat.db.review_execution_repository import ReviewExecutionSnapshotRepository
+from beatneat.db.settings_repository import UserSettingsRepository
 from beatneat.domain.identification import LYRICS_WRITE_PROVIDER
 from beatneat.domain.lyrics import LYRICS_TAG_SUFFIXES
 from beatneat.providers.http import ProviderHttpError
@@ -321,6 +323,7 @@ class LyricsOperations:
             date=None,
             genre=None,
             lyrics=match.lyrics,
+            keep_artist_list_version=keep_artist_list_version(source.path, settings),
         )
         manifest = build_mutation_manifest(
             decision_id=str(uuid4()),
@@ -411,6 +414,7 @@ class LyricsOperations:
             or not values.title
             or not values.artist
             or values.lyrics is None
+            or values.keep_artist_list_version != keep_artist_list_version(record.path, settings)
         ):
             raise ValueError(_STALE)
         if capture_source_identity(record.path) != manifest.source:
@@ -435,8 +439,13 @@ class LyricsOperations:
                 is not None
             ):
                 raise ValueError("This lyrics preview was already confirmed. " + _STALE)
+            settings = UserSettingsRepository(session).load()
             for write in writes:
                 manifest, values = write.manifest, write.manifest.managed_values
+                if values.keep_artist_list_version != keep_artist_list_version(
+                    manifest.source.path, settings
+                ):
+                    raise ValueError(_STALE)
                 session.add(
                     ReviewDecisionModel(
                         id=manifest.decision_id,

@@ -4591,7 +4591,12 @@ def create_api_app(
 
     @app.post("/v1/library/tags/release/preview", tags=["library"], dependencies=[secured])
     def library_tags_release_preview(request: ReleasePreviewRequest) -> dict[str, Any]:
-        """Preview missing disc titles and sort names from saved research on finished songs."""
+        """Preview missing disc titles, sort names and artist lists on finished songs.
+
+        Separate artists need the approved credit and matching IDs already in the file.
+        MP3 and MP2 lists use TXXX:ARTISTS in ID3v2.4. In ID3v2.3 Fill skips collaborations.
+        Solo credits need no list and count as unchanged.
+        """
         return _refusals_as_400(
             lambda: service.invoke(RELEASE_FILL_PREVIEW, request.model_dump(mode="json"))
         )

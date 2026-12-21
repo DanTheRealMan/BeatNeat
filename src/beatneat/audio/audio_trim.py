@@ -84,6 +84,7 @@ class TrimPlan:
     method: dict[str, Any]
     tag_changes: tuple[TagChange, ...]
     notes: tuple[str, ...]
+    keep_artist_list_version: bool = False
 
     @property
     def kept_seconds(self) -> float:
@@ -102,6 +103,7 @@ class TrimPlan:
             "estimated_bytes": self.estimated_bytes,
             "cut": dict(self.method),
             "tag_changes": [change.document() for change in self.tag_changes],
+            **({"keep_artist_list_version": True} if self.keep_artist_list_version else {}),
             "notes": list(self.notes),
         }
 
@@ -123,13 +125,17 @@ class _Source:
     notes: tuple[str, ...] = ()
 
 
-def plan_trim(path: Path, request: TrimRequest) -> TrimPlan:
+def plan_trim(
+    path: Path, request: TrimRequest, *, keep_artist_list_version: bool = False
+) -> TrimPlan:
     """What the cut does to ``path``, or :class:`AudioTrimError` with the plain reason."""
 
-    return _plan(path, request)[1]
+    return _plan(path, request, keep_artist_list_version)[1]
 
 
-def _plan(path: Path, request: TrimRequest) -> tuple[_Source, TrimPlan]:
+def _plan(
+    path: Path, request: TrimRequest, keep_artist_list_version: bool
+) -> tuple[_Source, TrimPlan]:
     kind = TRIM_FORMATS.get(path.suffix.casefold())
     if kind is None:
         name = path.suffix.lstrip(".").upper() or "This kind of file"
@@ -151,7 +157,13 @@ def _plan(path: Path, request: TrimRequest) -> tuple[_Source, TrimPlan]:
                 snapshot, cuts_start=request.cuts_start, kept_seconds=seconds
             )
         changes = trim_tags.plan_changes(items, round(seconds * 1000))
-        trim_tags.rehearse(path, path.suffix.casefold(), changes, round(seconds * 1000))
+        trim_tags.rehearse(
+            path,
+            path.suffix.casefold(),
+            changes,
+            round(seconds * 1000),
+            keep_artist_list_version=keep_artist_list_version,
+        )
     except TimedTagError as error:
         raise AudioTrimError(str(error), code=error.code) from error
     except OSError:
@@ -176,6 +188,7 @@ def _plan(path: Path, request: TrimRequest) -> tuple[_Source, TrimPlan]:
         estimated_bytes=source.estimated_bytes,
         method=source.method,
         tag_changes=(*changes, *source.extra_changes),
+        keep_artist_list_version=keep_artist_list_version,
         notes=tuple(dict.fromkeys((*notes, *source.notes))),
     )
 
@@ -277,13 +290,14 @@ def write_trimmed(
     ffmpeg: str,
     compression_level: int = 8,
     is_cancelled: Callable[[], bool] | None = None,
+    keep_artist_list_version: bool = False,
 ) -> dict[str, Any]:
     """Write the cut file to ``staged`` (which must not exist) and prove it (see the module)."""
 
     if staged.exists():
         raise AudioTrimError("The staging name is taken.", code="staging_exists")
     try:
-        source, plan = _plan(path, request)
+        source, plan = _plan(path, request, keep_artist_list_version)
         reference = _decode(path, source, ffmpeg, request, is_cancelled)
         _require_clean_source(source, reference)
         _write(path, staged, source, request, plan, ffmpeg, compression_level, is_cancelled)
@@ -357,7 +371,11 @@ def _write(
             is_cancelled=is_cancelled,
         )
     trim_tags.apply_changes(
-        staged, path.suffix.casefold(), plan.tag_changes, plan.kept_milliseconds
+        staged,
+        path.suffix.casefold(),
+        plan.tag_changes,
+        plan.kept_milliseconds,
+        keep_artist_list_version=plan.keep_artist_list_version,
     )
     if audio is not None:
         _require_frames(staged, audio)

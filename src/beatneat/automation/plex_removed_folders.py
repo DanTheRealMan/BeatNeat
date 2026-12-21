@@ -43,7 +43,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal
 from uuid import uuid4
 
 from beatneat.application.plex_integration import PlexIntegrationError, normalize_plex_path
-from beatneat.db.repositories import RootRepository
+from beatneat.db.repositories import RootRepository, normalize_path
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 
 if TYPE_CHECKING:
@@ -323,7 +323,12 @@ class PlexFolderRescan:
 
         def check(chunk: list[Path]) -> set[str]:
             listed = self._listed(client, library_key, chunk, mapper=mapper)
-            return {_key(path) for path in chunk if (_key(path) in listed) == (kind == "restored")}
+            # The probe tracks local paths, independently of the Plex listing keys.
+            return {
+                normalize_path(path)
+                for path in chunk
+                if (_key(path) in listed) == (kind == "restored")
+            }
 
         self._service._wait_for_plex_scan(
             client,

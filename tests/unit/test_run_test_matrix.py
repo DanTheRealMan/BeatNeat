@@ -609,9 +609,9 @@ def test_the_shard_plugin_counts_collected_tests_without_a_result_by_file() -> N
     assert never == ["tests/b.py"]
 
 
-@pytest.mark.parametrize("ends", [False, True])
+@pytest.mark.parametrize(("ends", "restarts"), [(False, 0), (True, 0), (True, 1)])
 def test_a_worker_that_ends_leaves_the_files_it_never_ran_in_the_summary(
-    tmp_path: Path, ends: bool
+    tmp_path: Path, ends: bool, restarts: int
 ) -> None:
     """0.9.2: workers are not replaced (--max-worker-restart=0). On Linux an automation worker
     killed for memory stopped the run, and 27 files that never ran hid behind "8,197 passed"."""
@@ -640,7 +640,7 @@ def test_a_worker_that_ends_leaves_the_files_it_never_ran_in_the_summary(
             "scripts.ci_shard_plugin",
             "-n",
             "1",
-            "--max-worker-restart=0",
+            f"--max-worker-restart={restarts}",
             "-q",
             "-p",
             "no:cacheprovider",
@@ -660,6 +660,13 @@ def test_a_worker_that_ends_leaves_the_files_it_never_ran_in_the_summary(
         assert run_test_matrix.never_ran(log) == ""
         return
     assert completed.returncode == 1, output
+    if restarts:
+        assert run_test_matrix.never_ran(log) == (
+            "Never ran: 0 files, and 0 more in part (0 of 5 collected tests have no result); "
+            "worker gw0 ended and was replaced"
+        ), output
+        assert "4 passed" in output
+        return
     assert run_test_matrix.never_ran(log) == (
         "Never ran: 2 files, and 1 more in part (3 of 5 collected tests have no result); "
         "worker gw0 ended and was not replaced"

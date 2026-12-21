@@ -54,6 +54,10 @@ menus](the-desktop-app.md#right-click-menus)).
 The confirmation lists the lyrics and images that will enter recovery with the audio.
 Each listed companion gets a verified backup. Undo restores those backups to their original paths.
 
+Check the full names in the removal preview. If `Straße.mp3` and `Strasse.mp3` are copies
+of the same recording, you can choose either one to keep. Changing only the capitalization
+of a Windows filename still refers to the same file.
+
 Libraries collected from several computers and device backups hold the same song many times: the
 same file in two folders, "X.mp3" next to "X-Copy(1).mp3", "The B-52's - Love Shack.mp3" next to
 "The B‐52’s - Love Shack.mp3", or an album in your main library and again under a device backup.

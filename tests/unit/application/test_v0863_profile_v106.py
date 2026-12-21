@@ -34,6 +34,7 @@ from beatneat.application.settings_profile import (
     V0910_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
+    V0950_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -106,6 +107,7 @@ def test_v106_joins_every_topic_of_0863() -> None:
         - V0910_PROFILE_FIELDS
         - V0920_PROFILE_FIELDS
         - V0940_PROFILE_FIELDS
+        - V0950_PROFILE_FIELDS
     )
     assert set(settings_profile._V105_PORTABLE_FIELDS) == v106 - V0863_PROFILE_FIELDS
 
@@ -132,6 +134,7 @@ def _older_document(schema: str, settings: UserSettings) -> dict[str, object]:
         V0910_PROFILE_FIELDS
         | V0920_PROFILE_FIELDS
         | V0940_PROFILE_FIELDS
+        | V0950_PROFILE_FIELDS
         | V0865_PLEX_FOLLOWUP_PROFILE_FIELDS
         | V0864_PROFILE_FIELDS
         | V0863_PROFILE_FIELDS
@@ -176,6 +179,7 @@ def test_a_v105_profile_cannot_name_a_0863_choice_and_the_current_must() -> None
         | V0910_PROFILE_FIELDS
         | V0920_PROFILE_FIELDS
         | V0940_PROFILE_FIELDS
+        | V0950_PROFILE_FIELDS
     ):
         current_values.pop(field)
     with pytest.raises(SettingsProfileError, match="field set"):

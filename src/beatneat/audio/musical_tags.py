@@ -11,7 +11,7 @@ from typing import Any, cast
 
 from mutagen import MutagenError
 
-from beatneat.audio import tag_preservation
+from beatneat.audio import song_artists, tag_preservation
 from beatneat.audio.formats import MediaFormat, media_backend, media_format_for_path
 from beatneat.audio.id3_writer import (
     ID3WriteError,
@@ -130,11 +130,16 @@ def mood_tag_is_empty(snapshot: TagSnapshot) -> bool:
 
 
 def _write_id3(
-    path: Path, values: Mapping[str, str], scope: WriteScope, trailer: bytes | None
+    path: Path,
+    values: Mapping[str, str],
+    scope: WriteScope,
+    trailer: bytes | None,
+    keep_artist_list_version: bool,
 ) -> None:
     from mutagen.id3 import TBPM, TKEY, TMOO, TXXX
 
     tags = _load_tags_for_rewrite(path)
+    song_artists.keep_id3_version(tags, keep_artist_list_version)
     stored = _stored_tag_bytes(path)
     keep_unparsed_frames(tags, stored, scope)
     keep_empty_text_frames(tags, stored, scope)
@@ -214,6 +219,7 @@ def stage_musical_tag_copy(
     initial_key: str | None = None,
     mood: Mood | None = None,
     source_snapshot: TagSnapshot | None = None,
+    keep_artist_list_version: bool = False,
 ) -> Path:
     """Copy and verify musical tags for the supplied fields, leaving the source untouched."""
 
@@ -257,7 +263,7 @@ def stage_musical_tag_copy(
         ):
             raise ID3WriteError("The file already has a mood or the existing mood is unreadable.")
         if id3:
-            _write_id3(destination, values, scope, trailer)
+            _write_id3(destination, values, scope, trailer, keep_artist_list_version)
         else:
             _write_container(destination, media_format.key, values)
         if payload_digest(destination) != digest:

@@ -29,6 +29,7 @@ from sqlalchemy import (
     or_,
     select,
     text,
+    true,
     tuple_,
     update,
 )
@@ -1350,6 +1351,59 @@ class InventoryRepository:
             return None
         record = _inventory_record(model)
         return _with_applied(self._session, [record])[0] if with_applied else record
+
+    def rename_destination_with_previous_albums(
+        self, path: Path, folder: Path
+    ) -> tuple[InventoryRecord | None, set[tuple[str | None, str | None, str | None]]]:
+        """Read a destination and the albums that left a cover's folder in one statement.
+
+        The range uses ix_inventory_path_history_path, as in left_folder. Only direct
+        neighbours count. A rename in place and a song that came back both tell us
+        nothing new. The history is a hint for the preview, never a reason to refuse.
+        """
+        from beatneat.db.inventory_path_history import inventory_path_history
+
+        start = normalize_path(folder).rstrip(os.sep) + os.sep
+        stop = start[:-1] + chr(ord(os.sep) + 1)
+        old = inventory_path_history.c
+        song = aliased(InventoryRecordModel)
+        previous = (
+            select(song.album_artist, song.artist, song.album)
+            .select_from(inventory_path_history)
+            .join(song, song.id == old.inventory_record_id)
+            .where(
+                old.normalized_path >= start,
+                old.normalized_path < stop,
+                func.instr(func.substr(old.normalized_path, len(start) + 1), os.sep) == 0,
+                song.status != "unavailable",
+                or_(
+                    song.normalized_path < start,
+                    song.normalized_path >= stop,
+                    func.instr(func.substr(song.normalized_path, len(start) + 1), os.sep) > 0,
+                ),
+            )
+            .distinct()
+            .subquery()
+        )
+        # A vacant target must still return the previous albums. A folder without
+        # previous songs must still return the occupant.
+        target = select(literal(normalize_path(path)).label("path")).subquery()
+        rows = self._session.execute(
+            select(
+                InventoryRecordModel, previous.c.album_artist, previous.c.artist, previous.c.album
+            )
+            .select_from(target)
+            .outerjoin(InventoryRecordModel, InventoryRecordModel.normalized_path == target.c.path)
+            .outerjoin(previous, true())
+        )
+        record = None
+        albums = set()
+        for model, album_artist, artist, album in rows:
+            if model is not None and record is None:
+                record = _inventory_record(model)
+            if album:
+                albums.add((album_artist, artist, album))
+        return record, albums
 
     def _retire_unavailable_occupant(self, occupied: InventoryRecordModel) -> bool:
         """Free a path an unavailable record holds, keeping the record (0.7.73).

@@ -205,6 +205,8 @@ class MusicBrainzArtistIdentity:
     canonical_name: str | None = None
     sort_name: str | None = None
     aliases: tuple[str, ...] = ()
+    # None marks an older flattened credit. An empty join is meaningful in a joint credit.
+    join_phrase: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2799,6 +2801,9 @@ def _artist_credit_details(
             raw_name = artist.get("name") if isinstance(artist, Mapping) else None
         name = _required_bounded_text(raw_name, label="artist name", max_length=500)
         parts.append(name)
+        join_phrase = item.get("joinphrase")
+        if join_phrase is not None and (not isinstance(join_phrase, str) or len(join_phrase) > 100):
+            raise ProviderResponseError("MusicBrainz artist-credit join phrase is invalid.")
         if isinstance(artist, Mapping):
             raw_artist_id = artist.get("id")
             artist_id = (
@@ -2827,12 +2832,10 @@ def _artist_credit_details(
                     canonical_name=canonical_name,
                     sort_name=sort_name,
                     aliases=aliases,
+                    join_phrase=(join_phrase or "") if len(raw_credit) > 1 else None,
                 )
             )
-        join_phrase = item.get("joinphrase")
         if join_phrase is not None:
-            if not isinstance(join_phrase, str) or len(join_phrase) > 100:
-                raise ProviderResponseError("MusicBrainz artist-credit join phrase is invalid.")
             parts.append(join_phrase)
     combined = "".join(parts).strip()
     if len(combined) > 500:
@@ -2865,6 +2868,7 @@ def _artist_identities_payload(
             "canonical_name": identity.canonical_name,
             "sort_name": identity.sort_name,
             "aliases": list(identity.aliases),
+            **({"join_phrase": identity.join_phrase} if identity.join_phrase is not None else {}),
         }
         for identity in identities
     ]
@@ -2891,6 +2895,9 @@ def _parse_cached_artist_identities(
             )
         )
         raw_aliases = raw.get("aliases", [])
+        join_phrase = raw.get("join_phrase")
+        if join_phrase is not None and (not isinstance(join_phrase, str) or len(join_phrase) > 100):
+            raise ProviderResponseError("Cached MusicBrainz artist join phrase is invalid.")
         if not isinstance(raw_aliases, list) or len(raw_aliases) > 256:
             raise ProviderResponseError("Cached MusicBrainz artist aliases are invalid.")
         aliases = tuple(
@@ -2912,6 +2919,7 @@ def _parse_cached_artist_identities(
                     raw.get("sort_name"), label="artist sort name", max_length=500
                 ),
                 aliases=aliases,
+                join_phrase=join_phrase,
             )
         )
     return tuple(identities)

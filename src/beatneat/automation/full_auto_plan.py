@@ -41,23 +41,35 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from beatneat.application import move_warnings
-from beatneat.application.album_name_parts import release_notes
+from beatneat.application.album_name_parts import (
+    full_auto_selection,
+    release_notes,
+    remember_planned_release,
+)
 from beatneat.application.cue_sheets import CueSheetPlan
 from beatneat.application.metadata_comparison import metadata_write_differs
 from beatneat.application.write_readiness import identity_write_refusal
+from beatneat.automation.full_auto_folders import FullAutoFolders
 from beatneat.db.rehearsal import is_busy_error, rehearse
 from beatneat.db.repositories import InventoryRepository, normalize_path
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.domain.naming_parts import RELEASE_PARTS, parse_naming_pattern
 
 if TYPE_CHECKING:
-    from beatneat.automation.service import AutomationService, _FullAutoTrackDecision
+    from beatneat.application.metadata_mutation import CollisionSafeMutationManifest
+    from beatneat.automation.service import (
+        AutomationService,
+        _FullAutoPlanScope,
+        _FullAutoTrackDecision,
+    )
+    from beatneat.config import UserSettings
 
 PLAN_MAXIMUM = 1_000
 TIERS = ("strong", "moderate", "hidden", "none")
@@ -121,6 +133,66 @@ class _PlanContext:
     allow_web_artwork: bool
     store_graphic_cover: str
     counts: Counter[str] = field(default_factory=Counter)
+    folders: FullAutoFolders = field(default_factory=FullAutoFolders)
+
+
+@contextmanager
+def _rehearse_decision(
+    service: AutomationService, *, emby_check: Path | None = None, immediate: bool = False
+) -> Iterator[_FullAutoPlanScope]:
+    """Rehearse the choice in isolation without publishing decisions or starting discovery."""
+    from beatneat.automation import service as service_module
+
+    scope = service_module._FullAutoPlanScope()
+    scope_token = service_module._FULL_AUTO_PLAN_SCOPE.set(scope)
+    gate_token = service_module._FULL_AUTO_STORE_GRAPHIC_GATE.set(None)
+    emby_token = service_module._EMBY_REVIEW.set(emby_check)
+    try:
+        with rehearse(service.engine, immediate=immediate):
+            yield scope
+    finally:
+        service_module._EMBY_REVIEW.reset(emby_token)
+        service_module._FULL_AUTO_STORE_GRAPHIC_GATE.reset(gate_token)
+        service_module._FULL_AUTO_PLAN_SCOPE.reset(scope_token)
+
+
+def planned_companion_move(
+    service: AutomationService, source: Path, template: str, settings: UserSettings
+) -> CollisionSafeMutationManifest:
+    """The exact destination that today's saved proposal would give a companion.
+
+    Only the target and companion identities enter the confirmation. The actual
+    write still needs its own current approval and a separately built manifest.
+    """
+    with _rehearse_decision(service):
+        decision = service._full_auto_decide_track(
+            source,
+            item={"warnings": []},
+            index=1,
+            absolute_paths=[source],
+            event_callback=None,
+            artwork_choice_by_path={},
+            reviewed_cover_choice=None,
+            effective_path_update_mode="standardized",
+            effective_naming_template=template,
+            effective_include_disc=settings.include_disc_when_single,
+            current_settings=settings,
+        )
+        manifest = service._build_file_manifest(
+            path=source,
+            candidate_id=decision.candidate_id,
+            lock_title=False,
+            lock_artist=False,
+            lock_album=False,
+            naming_template=template,
+            path_update_mode="standardized",
+            carry_companions=True,
+            defer_album_copies=True,
+            preview_intake_album=True,
+            tags_first=False,
+        )
+        remember_planned_release(source)
+        return manifest
 
 
 class FullAutoPlanner:
@@ -177,6 +249,11 @@ class FullAutoPlanner:
         absolute_paths = [Path(record.path).expanduser().absolute() for record in records]
         by_path = {Path(record.path).expanduser().absolute(): record for record in records}
         preflight, history = self._preflight(absolute_paths, by_path, settings, mode, template)
+        if mode == "standardized":
+            for path, review in full_auto_selection(
+                absolute_paths, service.session_factory, template, settings
+            ).items():
+                preflight.setdefault(path, review)
         context = _PlanContext(
             paths=absolute_paths,
             records=by_path,
@@ -258,10 +335,25 @@ class FullAutoPlanner:
                 planned["filename"] = {"rename": False, "reason": reason}
                 planned["requires_attention"] = True
                 planned.setdefault("notes", []).append(reason)
+            elif planned["expected_outcome"] == "no_changes" and (
+                planned.get("filename") or {}
+            ).get("rename"):
+                planned["expected_outcome"] = "applied"
+            if planned["expected_outcome"] == "applied" and (planned.get("filename") or {}).get(
+                "target_path"
+            ):
+                remember_planned_release(source)
             planned["index"] = position - 1
             items.append(planned)
         if progress is not None and not cancelled:
             progress(len(absolute_paths), len(absolute_paths), None)
+        if not cancelled:
+            context.folders.check_plan(
+                items,
+                service.session_factory,
+                settings.intake_folders,
+                intake_full_auto=settings.intake_full_auto,
+            )
         document = self._document(
             items,
             context,
@@ -271,6 +363,8 @@ class FullAutoPlanner:
             decided_errors=decided_errors,
         )
         document.update(move_warnings.combined_preview((history, replacements)))
+        if context.folders.notes:
+            document["folder_image_notes"] = list(context.folders.notes)
         if notes := release_notes():
             document["album_years"] = notes
         return document
@@ -441,20 +535,14 @@ class FullAutoPlanner:
     def _plan_track_with_retries(
         self, source: Path, position: int, context: _PlanContext
     ) -> dict[str, Any]:
-        from beatneat.automation import service as service_module
-
         last_error: BaseException | None = None
         for attempt in range(_BUSY_ATTEMPTS):
-            scope = service_module._FullAutoPlanScope()
-            scope_token = service_module._FULL_AUTO_PLAN_SCOPE.set(scope)
-            # The store-graphic gate's discovery is a provider request: never in a plan (a
-            # remembered discovery still decides the hold below).
-            gate_token = service_module._FULL_AUTO_STORE_GRAPHIC_GATE.set(None)
-            emby_token = service_module._EMBY_REVIEW.set(
-                source if str(source) in context.emby_checks else None
-            )
             try:
-                with rehearse(self._service.engine, immediate=attempt == _BUSY_ATTEMPTS - 1):
+                with _rehearse_decision(
+                    self._service,
+                    emby_check=source if str(source) in context.emby_checks else None,
+                    immediate=attempt == _BUSY_ATTEMPTS - 1,
+                ) as scope:
                     return self._plan_track(source, position, context, scope)
             except Exception as error:
                 if is_busy_error(error) and attempt < _BUSY_ATTEMPTS - 1:
@@ -462,10 +550,6 @@ class FullAutoPlanner:
                     time.sleep(0.05 * (attempt + 1))
                     continue
                 return self._failed(source, error, context)
-            finally:
-                service_module._EMBY_REVIEW.reset(emby_token)
-                service_module._FULL_AUTO_STORE_GRAPHIC_GATE.reset(gate_token)
-                service_module._FULL_AUTO_PLAN_SCOPE.reset(scope_token)
         return self._failed(source, last_error or RuntimeError("busy"), context)
 
     def _failed(self, source: Path, error: BaseException, context: _PlanContext) -> dict[str, Any]:
@@ -569,10 +653,20 @@ class FullAutoPlanner:
                 current=decision.current_values,
                 proposed=decision.proposed_values,
             )
-            if changes_tags and context.settings.fill_missing_sort_names:
-                item["sort_names"] = service._planned_sort_names(
+            if changes_tags and (
+                context.settings.fill_missing_sort_names
+                or context.settings.fill_missing_song_artists
+            ):
+                sorts, artists = service._planned_artist_tags(
                     source, decision.candidate_id, context.settings
                 )
+                if sorts:
+                    item["sort_names"] = sorts
+                if artists:
+                    from beatneat.application.song_artists import song_artist_preview
+
+                    item["song_artists"] = song_artist_preview(artists)
+                    item["artist_changes"] = artists.changes()
             outcome = (
                 "applied"
                 if changes_tags or cover.get("action") in {"embed", "discover"}
@@ -713,6 +807,7 @@ class FullAutoPlanner:
             "hold": hold,
             "settle": settled,
         }
+        warnings = [str(warning) for warning in item.get("warnings") or []]
         if decision is not None:
             review_item = decision.review_item
             planned["candidate"] = self._candidate(source, review_item)
@@ -739,6 +834,9 @@ class FullAutoPlanner:
                             "planned": disc_title.title,
                         }
             write.update(item.get("sort_names") or {})
+            if "song_artists" in item:
+                planned["song_artists"] = item["song_artists"]
+                write.update(item["artist_changes"])
             planned["fields"] = {
                 "write": write,
                 "lock": list(decision.locked_fields),
@@ -749,9 +847,18 @@ class FullAutoPlanner:
                 ),
             }
             planned["album_artist"] = decision.planned_album_artist
-            planned["filename"] = self._filename(source, decision, context, outcome)
-        elif "candidate_id" in item:
-            planned["candidate"] = {"id": item.get("candidate_id")}
+            planned["filename"] = self._filename(
+                source, decision, context, outcome, changes_tags=changes_tags, warnings=warnings
+            )
+        else:
+            if "candidate_id" in item:
+                planned["candidate"] = {"id": item.get("candidate_id")}
+            if outcome == "no_changes":
+                # A previously applied song can have no current proposal but
+                # still need the same filename-only step execution will run.
+                planned["filename"] = self._filename(
+                    source, None, context, outcome, changes_tags=False, warnings=warnings
+                )
         if cover is not None:
             planned["cover"] = cover
         elif decision is None:
@@ -762,7 +869,6 @@ class FullAutoPlanner:
             planned["reviewer_decision"] = reviewer
         if item.get("written_twin") is not None:
             planned["written_twin"] = item["written_twin"]
-        warnings = [str(warning) for warning in item.get("warnings") or []]
         if warnings:
             planned["warnings"] = warnings
         if item.get("reason"):
@@ -811,15 +917,18 @@ class FullAutoPlanner:
     def _filename(
         self,
         source: Path,
-        decision: _FullAutoTrackDecision,
+        decision: _FullAutoTrackDecision | None,
         context: _PlanContext,
         outcome: str,
+        *,
+        changes_tags: bool,
+        warnings: list[str],
     ) -> dict[str, Any]:
         kept_reason = (
             "keep_current_paths"
             if context.path_update_mode == "keep_current"
             else "filename_locked"
-            if decision.filename_locked
+            if decision is not None and decision.filename_locked
             else None
         )
         if kept_reason is not None:
@@ -836,7 +945,36 @@ class FullAutoPlanner:
         if outcome not in {"applied", "no_changes"}:
             return {"rename": False, "reason": "track_held"}
         try:
-            manifest = self._service._build_file_manifest(
+            if not changes_tags or decision is None:
+                preview = self._service._build_filename_rename_preview(
+                    [source],
+                    naming_template=context.naming_template,
+                    path_update_mode=context.path_update_mode,
+                    defer_album_copies=True,
+                    full_auto_intake=True,
+                )
+                warnings.extend(preview.folder_warnings)
+                if preview.skipped:
+                    context.folders.collision(
+                        (source,),
+                        preview.skipped[0].reason,
+                        preview.skipped[0].image_conflict,
+                        metadata=decision is not None,
+                    )
+                    return {"rename": False, "reason": preview.skipped[0].reason}
+                members = preview.plan.members
+                if members:
+                    context.folders.propose(
+                        members[0].source,
+                        members[0].target_path,
+                        preview.plan.companion_moves,
+                        matching_pictures=members[0].matching_pictures,
+                    )
+                return {
+                    "rename": bool(members),
+                    "target_path": str(members[0].target_path if members else source),
+                }
+            resolved = self._service._build_file_manifest(
                 path=source,
                 candidate_id=decision.candidate_id,
                 lock_title=False,
@@ -846,8 +984,20 @@ class FullAutoPlanner:
                 path_update_mode=context.path_update_mode,
                 carry_companions=True,
                 defer_album_copies=True,
+                preview_intake_album=True,
                 tags_first=False,
-            ).manifest
+            )
+            context.folders.collision(
+                (source,), resolved.path_change_hold, resolved.image_conflict, metadata=True
+            )
+            manifest = resolved.manifest
+            context.folders.propose(
+                manifest.source,
+                manifest.target_path,
+                manifest.companions,
+                manifest.managed_values,
+                matching_pictures=manifest.matching_pictures,
+            )
         except Exception as error:
             return {"rename": None, "reason": f"{type(error).__name__}: {error}"[:300]}
         target = Path(manifest.target_path)

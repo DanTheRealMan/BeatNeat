@@ -3,6 +3,7 @@
 from copy import deepcopy
 
 import pytest
+from tests.unit.automation.plex_path_cases import plex_path_cases
 
 from beatneat.automation import service
 
@@ -97,15 +98,19 @@ def test_combined_merge_count_requires_unique_complete_operation_evidence(lanes,
         (None, None, "no_changes_plex_synchronized"),
     ],
 )
-def test_no_change_outcome_distinguishes_scope_from_full_snapshot(scope, full_status, outcome):
-    entry = {"source_path": "c:/music/ONE.mp3", "status": "synchronized"}
+@plex_path_cases
+def test_no_change_outcome_distinguishes_scope_from_full_snapshot(
+    scope, full_status, outcome, case_variant
+):
+    path = "C:/Music/One.mp3"
+    entry = {"source_path": "c:/music/ONE.mp3" if case_variant else path, "status": "synchronized"}
     if scope is not None:
         entry["verification_field_scope"] = scope
     if full_status is not None:
         entry["full_comparison_status"] = full_status
     items = [
         {
-            "path": "C:/Music/One.mp3",
+            "path": path,
             "outcome": "no_changes",
             "warnings": [],
             "requires_attention": False,

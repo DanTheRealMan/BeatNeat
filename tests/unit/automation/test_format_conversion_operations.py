@@ -4,6 +4,9 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from mutagen.flac import FLAC
+from mutagen.id3 import TPE1, TXXX
+from mutagen.wave import WAVE
 from tests.unit.application.lossless_conversion_support import write_wav
 
 from beatneat.application.uat_seed import seed_synthetic_uat
@@ -40,6 +43,12 @@ def test_format_conversion_is_a_confirmed_operation_run(tmp_path: Path) -> None:
     seeded = seed_synthetic_uat(tmp_path / "mp3-cleaner-uat-conversion")
     source = seeded.media_directory / "Synthetic.wav"
     write_wav(source, info={"INAM": "Synthetic title"})
+    # Another editor's list can exist without MusicBrainz IDs or a BeatNeat approval.
+    media = WAVE(source)
+    media.add_tags()
+    media.tags.add(TPE1(encoding=3, text=["The Pines & The Alders"]))
+    media.tags.add(TXXX(encoding=3, desc="ARTISTS", text=["The Pines", "The Alders"]))
+    media.save()
     before = source.read_bytes()
     with closing(AutomationService.open(seeded.app_paths)) as service:
         arguments = {"request": {"scope": {"paths": [str(source)]}, "target": "flac"}}
@@ -47,6 +56,8 @@ def test_format_conversion_is_a_confirmed_operation_run(tmp_path: Path) -> None:
         assert count["total"] == 1
         preview = service.invoke("library.convert_formats.preview", arguments)
         assert preview["ready_count"] == 1
+        assert "ARTISTS" in preview["items"][0]["unmapped_fields"]
+        assert "separate artist list" in preview["items"][0]["song_artists_note"]
         assert source.read_bytes() == before
         assert not source.with_suffix(".flac").exists()
 
@@ -58,6 +69,9 @@ def test_format_conversion_is_a_confirmed_operation_run(tmp_path: Path) -> None:
         result = completed["result"]
         assert result["items"][0]["state"] == "COMMITTED", result["items"][0]["message"]
         assert source.with_suffix(".flac").is_file()
+        converted = FLAC(source.with_suffix(".flac"))
+        assert converted["ARTIST"] == ["The Pines & The Alders"]
+        assert "ARTISTS" not in converted
         assert source.read_bytes() == before
         with pytest.raises(ValueError, match="already"):
             service.invoke(

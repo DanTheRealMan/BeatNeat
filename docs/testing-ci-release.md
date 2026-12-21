@@ -92,6 +92,22 @@ test reaches the operation under review. Assert the resulting row order, callbac
 ownership. Use timeouts to diagnose missing results. The measurement scripts still record
 elapsed time for performance checks.
 
+### Check directory order once per release
+
+Run the unit tests once with the [reverse scan plugin](../scripts/reversed_scan.py) from
+the repository root. It makes `os.scandir` and `os.listdir` return entries in descending
+filename order for this pytest session. This also exercises `Path.iterdir()` and
+`Path.glob()`. Ordinary runs keep the filesystem's own order.
+
+```bash
+uv run --frozen --extra plugins python -m pytest -p scripts.reversed_scan -p no:cacheprovider -q tests/unit
+```
+
+For a failure, repeat the affected test with and without `-p scripts.reversed_scan`.
+If the operation returns songs in library order, sort the fixture by `inventory_id`
+before checking positions. A filename or the order in which a test creates files cannot
+predict that number.
+
 ## Environment isolation
 
 Agent hosts and IDEs may inject `PYTHONPATH`, `PYTHONHOME`, an unrelated `VIRTUAL_ENV` or
@@ -222,6 +238,9 @@ timer needs the GIL, so a test blocked in C++ with the GIL held still needs the 
   faulthandler's exit hangs a Windows process whose GIL is held.
 - Each pytest process of a matrix shard records the test it runs in
   `current-test-<shard>-<worker>.txt` beside the JUnit file (`--ci-current-test-file`).
+- If a worker crashes, the summary counts files with no results and files with partial
+  results. It names the worker and says whether pytest replaced it. The shard still fails
+  when a replacement finishes all remaining tests. Before collection the count is unknown.
 - After a dump, the runner stops a shard once a current test has exceeded both its own timeout
   and the 600 s watchdog budget, with an extra 120 s grace period. The 90-minute shard limit
   still applies. The runner kills the process tree and records the active tests in the log.

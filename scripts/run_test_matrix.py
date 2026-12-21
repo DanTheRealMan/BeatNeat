@@ -147,7 +147,7 @@ def running_tests(base: Path, *, overdue_at: float | None = None) -> list[str]:
 
 
 def never_ran(log: Path) -> str:
-    """The shard plugin's line about collected tests without a result, or "" (0.9.2).
+    """The shard plugin's line about a lost worker or unreported tests, or "" (0.9.2).
 
     Workers run with ``--max-worker-restart=0``, so one that ends (killed for memory or past
     ``--timeout``) stops the run: its queue never starts, while the summary still counts only
@@ -374,7 +374,7 @@ def main() -> int:
             for future in done:
                 name, returncode, log = future.result()
                 lost = never_ran(log)
-                # Tests that never ran fail the shard even if pytest's exit code says otherwise.
+                # A lost worker or unreported tests fail the shard even on a clean pytest exit.
                 returncode = returncode or int(bool(lost))
                 print(
                     f"{name}: {'passed' if returncode == 0 else f'failed ({returncode})'}"

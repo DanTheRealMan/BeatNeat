@@ -14,6 +14,7 @@ from uuid import uuid4
 import pytest
 from mutagen.id3 import ID3, TIT2, TPE1
 
+from beatneat.application.filesystem_safety import IN_USE_WINERRORS
 from beatneat.audio.synthetic_media import mpeg_frames
 from beatneat.automation import tag_editor_batches
 from beatneat.automation.service import AutomationService
@@ -402,7 +403,16 @@ def test_unavailable_song_only_blocks_its_own_transaction(library, index, change
     after = [Path(track["path"]).read_bytes() for track in tracks]
     path = Path(tracks[index]["path"])
     parked = path.with_suffix(".parked")
-    path.rename(parked)
+    # A Windows scanner may briefly hold the newly tagged song. Match wait_for_tag_access.
+    for delay in (0.05, 0.10, 0.20, 0.40, 0.60, 0.65, None):
+        try:
+            path.rename(parked)
+        except OSError as error:
+            if delay is None or getattr(error, "winerror", None) not in IN_USE_WINERRORS:
+                raise
+            time.sleep(delay)
+        else:
+            break
     if changed:
         path.write_bytes(parked.read_bytes())
         tags = ID3(path)

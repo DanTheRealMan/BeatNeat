@@ -39,6 +39,7 @@ from beatneat.application.recovery_capacity import (
 from beatneat.audio.lossless_codec import LosslessCodecError, read_wav_info_tags
 from beatneat.audio.media import inspect_media
 from beatneat.audio.wavpack_media import wavpack_path_change_refusal
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.domain.format_conversion import (
     ConversionAudioPlan,
     ConversionOptions,
@@ -197,7 +198,7 @@ def _require_absolute(path: Path) -> None:
 
 
 def _key(path: Path) -> str:
-    return unicodedata.normalize("NFC", os.fspath(path)).casefold()
+    return normalize_path(unicodedata.normalize("NFC", os.fspath(path)))
 
 
 def _target_for(

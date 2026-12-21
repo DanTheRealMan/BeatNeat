@@ -135,10 +135,19 @@ operation runs with one confirmation and one Undo:
 The confirmation lasts as long as `operation_run_retention_days` keeps the preview run.
 
 <a id="artist-names-0746"></a>
-## Fill missing disc titles and sort names
+## Fill missing disc titles, sort names and artist lists
 
-For finished songs, enable `fill_missing_disc_titles`, `fill_missing_sort_names` or both.
-Each starts off. The Tag editor setting and its selection limit are independent.
+For finished songs, enable any combination of `fill_missing_disc_titles`,
+`fill_missing_sort_names` and `fill_missing_song_artists`. Each starts off. The Tag editor
+setting and its selection limit are independent. Check each `song_artists` preview for
+the ordered names or a reason. Fill can add a list only when the saved recording credit
+matches the Artist and ordered artist IDs in the file. It never changes those IDs.
+On unchanged rows, `guest_title` means the guest setting kept the guest out of Artist,
+`missing_id` means a credited artist lacks a MusicBrainz ID, and `changed` means a
+credit conflicts with the approval. On MP3 and MP2 files with ID3v2.3, a solo artist
+gets `single`. That leaves the row unchanged if no other field needs attention. Only
+collaborations get the `id3v23` reason. Servers cannot reliably read a list in that tag
+version. These reasons alone do not raise `needs_research_count`.
 
 Use `library.tags.release.preview` with `{"whole_library":true}` or send `tracks` with the
 exact Library IDs and paths as in a large tag edit. The dedicated HTTP route is

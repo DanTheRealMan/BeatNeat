@@ -283,6 +283,7 @@ class ArtworkMutationExecutor:
         operation_id: str | None = None,
         expected_source: SourceIdentity | None = None,
         trim_final_frame: bool = False,
+        keep_artist_list_version: bool = False,
     ) -> ArtworkMutationReceipt:
         """Write ``artwork`` into ``source`` through a backed-up, staged, verified transaction.
 
@@ -410,6 +411,7 @@ class ArtworkMutationExecutor:
                 staged_path,
                 artwork,
                 expected_media_suffix=source.suffix,
+                keep_artist_list_version=keep_artist_list_version,
             )
             _fsync_file(staged_path)
             with ExitStack() as checks:

@@ -84,6 +84,7 @@ class BundledArtworkIntent:
     payload: ArtworkImageBytes
     provenance: ArtworkProvenance
     backup_directory: Path
+    keep_artist_list_version: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +134,7 @@ class FileApplyPreflight:
     unread_moves: tuple[Path, ...] = ()
     navidrome_write_now: bool = False
     reduced_group: bool = False
+    folder_image_notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +169,7 @@ class BulkApplyPreflight:
     unread_moves: tuple[Path, ...] = ()
     navidrome_write_now: bool = False
     reduced_group: bool = False
+    folder_image_notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +198,7 @@ class ArtworkApplyPreflight:
     source_identities: tuple[SourceIdentity, ...] = ()
     retained_cover: PreservedCover | None = None
     companion_images: tuple[CoverCompanion, ...] = ()
+    keep_artist_list_version: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +214,7 @@ class BundledArtworkApply:
     confirmed_sources: tuple[Path, ...] | None = None
     confirmed_siblings: tuple[SourceIdentity, ...] = ()
     backup_retained: bool = True
+    keep_artist_list_version: bool = False
 
 
 @dataclass(frozen=True, slots=True)

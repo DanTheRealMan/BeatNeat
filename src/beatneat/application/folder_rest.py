@@ -175,6 +175,7 @@ class FolderRestService:
         companions: Sequence[Move],
         *,
         last_song: bool = False,
+        kept_pictures: Iterable[Path] = (),
     ) -> Iterator[None]:
         """Run a write of the album's last song, or a Rename, and then move the reviewed files.
 
@@ -186,7 +187,15 @@ class FolderRestService:
         operation = uuid4().hex
         # Nothing else may close the list while the songs move: they settle older writes first.
         with availability.running(operation):
-            planned = self._plan(operation, parent, ref, songs, companions, last_song=last_song)
+            planned = self._plan(
+                operation,
+                parent,
+                ref,
+                songs,
+                companions,
+                last_song=last_song,
+                kept_pictures=kept_pictures,
+            )
             try:
                 yield
             except Exception:
@@ -290,11 +299,17 @@ class FolderRestService:
         companions: Sequence[Move],
         *,
         last_song: bool,
+        kept_pictures: Iterable[Path],
     ) -> bool:
         """Record the reviewed list before a song moves. False: the folder holds something else."""
 
         plan = plan_folder_rests(
-            songs, companions, self._factory, reviewed=last_song, doubtful=ref.doubtful
+            songs,
+            companions,
+            self._factory,
+            reviewed=last_song,
+            doubtful=ref.doubtful,
+            kept_pictures=kept_pictures,
         ).plan
         if plan is None or replace(plan.ref, doubtful=ref.doubtful) != ref:
             self._store.append(operation, parent, "KEPT", details={"reason": NEW_LIST})

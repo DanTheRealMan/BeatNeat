@@ -46,6 +46,7 @@ from beatneat.automation.service import (
     _FullAutoExpectedOutcome,
 )
 from beatneat.db.artwork_transaction_repository import ArtworkTransactionEventStore
+from beatneat.db.inventory_scope import normalize_path
 from beatneat.db.review_repository import IdentificationReviewRepository
 from beatneat.db.workflow_activity_repository import WorkflowActivityEventStore
 
@@ -173,7 +174,7 @@ def test_a_held_track_gets_its_reviewed_cover_and_keeps_its_tags(
     # Plex gets the cover only: the hold has no metadata decision to publish.
     (plex,) = run["plex"]
     assert seeded.source_path in plex["stable_paths"]
-    assert plex["restricted_fields_by_path"] == {str(seeded.source_path).casefold(): {"artwork"}}
+    assert plex["restricted_fields_by_path"] == {normalize_path(seeded.source_path): {"artwork"}}
 
 
 def test_a_track_settled_as_verified_correct_as_is_gets_its_reviewed_cover(

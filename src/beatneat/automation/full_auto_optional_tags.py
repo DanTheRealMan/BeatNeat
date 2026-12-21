@@ -33,6 +33,14 @@ def full_auto_tag_notes(
             "MusicBrainz release has a matching artist ID for that credit. When an artist "
             "changes, their old sort name is cleared even if no new one is known."
         )
+    if getattr(settings, "fill_missing_song_artists", False):
+        bound["fill_missing_song_artists"] = True
+        notes["song_artists_note"] = (
+            "When writing other tags, Full Auto can add the separate artists of an approved "
+            "song credit. If the credit changes, a list matching the previous names and IDs "
+            "can be replaced or removed. The original file is kept in either case. "
+            "Other existing artist lists stay as they are."
+        )
     if notes:
         bound["backup_strategy"] = settings.backup_strategy
         held = {row["path"] for row in write_refusals}
@@ -43,4 +51,10 @@ def full_auto_tag_notes(
             Path(settings.backup_directory or ""),
             retained=settings.backup_strategy == "full_file",
         )
+        if "song_artists_note" in notes and settings.backup_strategy == "database_history":
+            notes["backup_note"] = (
+                "With your backup setting, additions alone cannot be undone. "
+                "If Full Auto replaces or removes a list of artists, it keeps the original "
+                "file for Undo."
+            )
     return notes

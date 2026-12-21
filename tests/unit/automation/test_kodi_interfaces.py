@@ -318,7 +318,7 @@ def _home_rows(health: MediaServerHealth) -> list[Any]:
 
 
 @pytest.mark.parametrize("server", ["jriver", "kodi"])
-@pytest.mark.parametrize("when", ["last_entry", "paused", "second_client", "cut_off"])
+@pytest.mark.parametrize("when", ["last_entry", "paused", "second_client", "rollback", "cut_off"])
 def test_send_run_cancel_keeps_only_the_sent_changes(
     programs: tuple[FakeKodi, FakeMCWS, MediaServerOperations, dict[str, Any], Path],
     monkeypatch: pytest.MonkeyPatch,
@@ -382,6 +382,17 @@ def test_send_run_cancel_keeps_only_the_sent_changes(
     actor.media_server_operations = flow
     observer.media_server_operations = flow
     actor.operation_runs.serve()
+    cancelling = threading.Event()
+    commit = threading.Event()
+    update = OperationRunRepository.update
+
+    def hold_cancel(repository: OperationRunRepository, key: str, **fields: Any) -> None:
+        update(repository, key, **fields)
+        if fields.get("status") == "cancelled":
+            cancelling.set()
+            assert commit.wait(10), "The test did not release the cancellation."
+            if when == "rollback":
+                raise RuntimeError("simulated cancellation commit failure")
 
     def wait_for(status: str) -> dict[str, Any]:
         deadline = time.monotonic() + 10
@@ -431,10 +442,31 @@ def test_send_run_cancel_keeps_only_the_sent_changes(
                 release.set()
                 paused = wait_for("paused")
                 observer.cancel_operation_run(run_id, paused_segment=paused["segment"])
-            elif when == "second_client":
+            elif when in {"second_client", "rollback"}:
+                monkeypatch.setattr(OperationRunRepository, "update", hold_cancel)
                 actor.pause_operation_run(run_id)
                 observer.cancel_operation_run(run_id)
                 release.set()
+                assert cancelling.wait(10)
+                # The send and its waiting list share a transaction. Until it commits,
+                # neither client can publish a cancellation or its Undo receipt.
+                assert flow.programs.waiting()["servers"][server]["items"]
+                for client in (observer, actor):
+                    pending = client.get_operation_run(run_id)
+                    assert pending["status"] == "running"
+                    assert pending["control"] == "cancel"
+                    assert pending["result"] is None and pending["finished_at"] is None
+                    assert not pending["segments"]
+                    (listed,) = client.list_operation_runs(operation=operation)["runs"]
+                    assert listed["status"] == "running"
+                assert not actor.operation_runs.wait_live(run_id, 0)
+                commit.set()
+                if when == "rollback":
+                    failed = wait_for("failed")
+                    assert failed["result"] is None
+                    assert [s["status"] for s in failed["segments"]] == ["failed"]
+                    assert flow.programs.waiting()["servers"][server]["items"]
+                    return
             else:
                 actor.cancel_operation_run(run_id)
                 release.set()
@@ -458,6 +490,7 @@ def test_send_run_cancel_keeps_only_the_sent_changes(
             assert history_of(kodi.library.by_file(f"{SERVER_ROOT}/B/01.mp3")) == (0, 0, "")
     finally:
         release.set()
+        commit.set()
         actor.operation_runs.stop()
         observer.close()
         actor.close()

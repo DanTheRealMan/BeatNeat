@@ -19,6 +19,7 @@ from beatneat.application.settings_profile import (
     V0910_PROFILE_FIELDS,
     V0920_PROFILE_FIELDS,
     V0940_PROFILE_FIELDS,
+    V0950_PROFILE_FIELDS,
     SettingsProfileError,
     SettingsProfileService,
 )
@@ -34,7 +35,7 @@ def test_previous_profile_import_preserves_v99_choices_on_the_receiving_machine(
         mood_review_low_confidence=True,
     )
     document = service.portable_document(source)
-    assert document["schema"] == "mp3-cleaner-settings-profile-v111"
+    assert document["schema"] == "mp3-cleaner-settings-profile-v112"
     machine_local = {
         "plex_playlist_refresh_existing",
         "artwork_allow_artist_images_without_licence",
@@ -61,6 +62,7 @@ def test_previous_profile_import_preserves_v99_choices_on_the_receiving_machine(
         | V0910_PROFILE_FIELDS
         | V0920_PROFILE_FIELDS
         | V0940_PROFILE_FIELDS
+        | V0950_PROFILE_FIELDS
     ):
         cast("dict[str, object]", old["settings"]).pop(field)
     for field in machine_local:

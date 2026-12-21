@@ -4,7 +4,7 @@ BeatNeat te ayuda a organizar tu biblioteca de música. Compara el borrador con 
 
 BeatNeat sustituye los marcadores como `{count}` por valores. Los números que preceden a las variantes indican cuándo aparece cada forma.
 
-## 1. Avisos y confirmaciones (1817)
+## 1. Avisos y confirmaciones (1845)
 
 ### Lee primero · riesgo de perder datos (447)
 
@@ -500,7 +500,7 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 397 | If the sound differs or cannot be compared after an outside edit, listen to the song and approve it again if the proposal fits. | Si la canción suena distinta tras un cambio externo o no se puede comparar el sonido, escúchala y vuelve a aprobarla si la propuesta es correcta. |
 | 2102 | This library was last used by a newer BeatNeat. Open it with that version, or go back with the backup from before the update. | La última vez que se usó esta biblioteca fue con una versión más reciente de BeatNeat. Ábrela con esa versión o vuelve a la versión anterior con la copia de seguridad que hiciste antes de actualizar. |
 
-### Otros avisos y confirmaciones (1370)
+### Otros avisos y confirmaciones (1398)
 
 #### Inicio
 
@@ -528,10 +528,10 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 2111 | Tag edit undone | Edición de etiquetas deshecha |
 | 2112 | Repairing garbled letters | Corrigiendo caracteres ilegibles |
 | 2113 | Garbled letters repaired | Caracteres ilegibles corregidos |
-| 2114 | Checking disc titles and sort names | Comprobando los títulos de disco y los nombres de ordenación |
-| 2115 | Disc titles and sort names preview | Vista previa de los títulos de disco y los nombres de ordenación |
-| 2116 | Filling disc titles and sort names | Completando los títulos de disco y los nombres de ordenación |
-| 2117 | Disc titles and sort names filled | Títulos de disco y nombres de ordenación completados |
+| 2114 | Checking disc titles, sort names and artist lists | Comprobando títulos de disco, nombres de ordenación y listas de artistas |
+| 2115 | Disc titles, sort names and artist lists preview | Vista previa de títulos de disco, nombres de ordenación y listas de artistas |
+| 2116 | Filling disc titles, sort names and artist lists | Completando títulos de disco, nombres de ordenación y listas de artistas |
+| 2117 | Disc titles, sort names and artist lists filled | Títulos de disco, nombres de ordenación y listas de artistas completados |
 | 2118 | Songs | Canciones |
 
 #### Revisión
@@ -802,6 +802,31 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 1974 | Garbled letters repaired | Caracteres ilegibles corregidos |
 | 1975 | Garbled letter repair undone | Corrección de caracteres ilegibles deshecha |
 | 1976 | Wait for Fix garbled letters to finish. | Espere a que termine la corrección de caracteres ilegibles. |
+| 2122 | Separate artists | Artistas por separado |
+| 2123 | From the approved MusicBrainz recording. | De la grabación de MusicBrainz aprobada. |
+| 2124 | The separate artists belong to the previous credit. | Los artistas por separado corresponden al crédito anterior. |
+| 2125 | The existing list of artists is kept. | Se conserva la lista de artistas existente. |
+| 2126 | Already filled. | Ya se ha completado. |
+| 2127 | Needs research first. The complete recording credit is missing. | Primero hay que buscar información. Falta el crédito completo de la grabación. |
+| 2128 | Separate artists are not supported for this file. | Este archivo no admite artistas por separado. |
+| 2129 | The artist credit or IDs do not match the approved recording. | El crédito de los artistas o sus identificadores no coinciden con la grabación aprobada. |
+| 2130 | Only collaborations need a separate list. | Solo las colaboraciones necesitan una lista aparte. |
+| 2131 | This file's tag version can't hold a list that servers read. Nothing was added. | La versión de las etiquetas de este archivo no admite listas que puedan leer los servidores. No se ha añadido nada. |
+| 2132 | An older tag or several possible credits are kept. | Se conserva una etiqueta antigua o varios créditos posibles. |
+| 2133 | Replace the previous credit's separate artists. | Se sustituyen los artistas por separado del crédito anterior. |
+| 2134 | {main} is credited as {name}. | {main} aparece en los créditos como {name}. |
+| 2135 | MusicBrainz artist IDs | Identificadores de artista de MusicBrainz |
+| 2136 | Separate artists · Lists changed {changed} · Left as they are {kept} | Artistas por separado · Listas modificadas {changed} · Sin cambios {kept} |
+| 2137 | When writing other tags, Full Auto can add the separate artists of an approved song credit. If the credit changes, a list matching the previous names and IDs can be replaced or removed. The original file is kept in either case. Other existing artist lists stay as they are. | Al escribir otras etiquetas, Full Auto puede añadir por separado a los artistas del crédito aprobado. Si cambia el crédito, puede sustituir o eliminar una lista que coincida con los nombres e identificadores anteriores. En ambos casos conserva el archivo original. Las demás listas de artistas se mantienen. |
+| 2138 | With database history only, additions cannot be undone unless the original is kept for another change. | Con solo el historial en la base de datos, las adiciones no se pueden deshacer salvo que se conserve el original por otro cambio. |
+| 2139 | Separate artists stay as they are: {names} | Se conservan los artistas por separado: {names} |
+| 2143 | The credit changed since your approval. | El crédito ha cambiado desde que lo aprobaste. |
+| 2144 | The guest is in the title, by your setting. | Según tus ajustes, el artista invitado figura en el título. |
+| 2145 | The artist credit cannot be stored as a separate list. | No se puede guardar el crédito de los artistas en una lista aparte. |
+| 2146 | You kept the artist, so the list stays as it is. | Elegiste conservar el artista. La lista queda como está. |
+| 2147 | MusicBrainz has no ID for one of the artists. | Falta el identificador de MusicBrainz de uno de los artistas. |
+| 2148 | Another tag in the file also holds the artist. | Otra etiqueta del archivo también contiene el nombre del artista. |
+| 2149 | The old list was removed. This file's tag version can't hold a new one. | Se ha quitado la lista anterior. La versión de las etiquetas de este archivo no admite una lista nueva. |
 
 #### Biblioteca
 
@@ -883,8 +908,8 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 672 | Wait for the conflicting active task to finish. | Espera a que termine la tarea en conflicto. |
 | 673 | 1 · A cover chosen in Review could not be fetched when {n} track was written, so it keeps the previous cover.<br>2 · A cover chosen in Review could not be fetched when {n} tracks were written, so they keep the previous cover.<br>1 000 000 · A cover chosen in Review could not be fetched when {n} tracks were written, so they keep the previous cover. | 1 · No se pudo obtener la carátula elegida en Revisión al escribir {n} canción. Conserva la carátula anterior.<br>2 · No se pudo obtener la carátula elegida en Revisión al escribir {n} canciones. Conservan la carátula anterior.<br>1 000 000 · No se pudo obtener la carátula elegida en Revisión al escribir {n} de canciones. Conservan la carátula anterior. |
 | 674 | Review and write front covers for selected tracks without a Review candidate: an image file, an image URL with its SHA-256, a reviewed-cover store pin or a discovered image. Preview, confirm, write; Undo is available. | Revisar y escribir carátulas frontales de canciones sin propuesta en Revisión. Usa una imagen local, una URL con su SHA-256, una carátula revisada fijada o una imagen encontrada. Hay vista previa, confirmación y escritura. Puedes deshacer el cambio. |
-| 1900 | Fill missing disc titles and sort names | Completar los títulos de disco y los nombres de ordenación que faltan |
-| 1902 | In Settings, turn on Fill missing disc titles or Fill missing sort names first. | En Ajustes, activa primero la opción de completar los títulos de disco o los nombres de ordenación que faltan. |
+| 1900 | Fill missing disc titles, sort names and artist lists | Completar los títulos de disco, los nombres de ordenación y las listas de artistas que faltan |
+| 1902 | In Settings, turn on Fill missing disc titles, Fill missing sort names or Save each song artist separately first. | En Ajustes, activa primero «Títulos de disco», «Completar los nombres de ordenación que falten» o «Guardar por separado a cada artista de la canción». |
 | 1903 | Selected songs ({n}) | Canciones seleccionadas ({n}) |
 | 1904 | Whole library | Toda la biblioteca |
 | 1905 | Songs to check | Canciones que se van a comprobar |
@@ -1866,6 +1891,7 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 1708 | The page is still reading the saved results. | La página sigue leyendo los resultados guardados. |
 | 2100 | Add your music folder first. | Añade primero tu carpeta de música. |
 | 2101 | Connect Plex first to use this page. | Conecta Plex primero para usar esta página. |
+| 2142 | The converted file will leave out the separate artist list (ARTISTS). | El archivo convertido no incluirá la lista de artistas por separado (ARTISTS). |
 
 #### Ajustes
 
@@ -1892,6 +1918,8 @@ BeatNeat sustituye los marcadores como `{count}` por valores. Los números que p
 | 1851 | Add missing sort names for the artist and album artist in Apply and Full Auto. | Añadir los nombres de ordenación que falten del artista y del artista del álbum al aplicar cambios y en el proceso automático completo. |
 | 1852 | A player can list The Alders under A. Only empty fields with a matching MusicBrainz artist ID are filled. | Un reproductor puede ordenar The Alders por la A. Solo se rellenan los campos vacíos si el identificador del artista en MusicBrainz coincide. |
 | 1968 | Garbled letters | Caracteres ilegibles |
+| 2120 | Save each song artist separately | Guardar por separado a cada artista de la canción |
+| 2121 | Navidrome, Kodi, Music Assistant and Emby read this list. Jellyfin reads it when its library option Prefer non-standard artists tag is on. | Navidrome, Kodi, Music Assistant y Emby leen esta lista. Jellyfin la lee si activas la opción «Prefer non-standard artists tag» de la biblioteca. |
 
 #### Configuración inicial
 

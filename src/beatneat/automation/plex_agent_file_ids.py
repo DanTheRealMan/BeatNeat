@@ -58,6 +58,7 @@ from sqlalchemy.orm import Session
 from beatneat.application.bulk_metadata_mutation import BulkMetadataMutationError
 from beatneat.application.library_boundaries import containing_mutation_root
 from beatneat.application.metadata_mutation import MetadataMutationError
+from beatneat.application.mutation_plan import keep_artist_list_version
 from beatneat.application.over_long_paths import (
     KeptPathRefused,
     fit_summary,
@@ -159,7 +160,7 @@ class FileIdsPlan:
             "musicbrainz": musicbrainz.document(),
             "values": {
                 name: getattr(self.values, name)
-                for name in ManagedID3Values.__dataclass_fields__
+                for name in self.values.confirmation_fields()
                 if name != "musicbrainz"
             },
             "target": str(self.target_path),
@@ -706,6 +707,7 @@ def identifier_write_plan(
     try:
         values = ManagedID3Values(
             title=metadata.title,
+            keep_artist_list_version=keep_artist_list_version(path, settings),
             artist=artist,
             album_artist=metadata.album_artist,
             album=metadata.album,
