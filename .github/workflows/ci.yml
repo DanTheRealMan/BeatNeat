@@ -652,7 +652,11 @@ jobs:
         run: |
           $auditRequirements = Join-Path $env:RUNNER_TEMP "audit-requirements.txt"
           uv export --frozen --no-dev --no-emit-project --format requirements-txt --output-file $auditRequirements
-          uv run pip-audit -r $auditRequirements
+          # GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940): Pillow ImageMath integer divide and modulo trap on
+          # INT32_MIN / -1; no fixed Pillow yet. BeatNeat never uses ImageMath, and the check below
+          # keeps that true. Drop the ignore once a fixed Pillow is released and locked.
+          if (git grep -n "ImageMath" -- src) { throw "src uses ImageMath: update Pillow instead of ignoring GHSA-rr9w-vmjp-9cg9." }
+          uv run pip-audit -r $auditRequirements --ignore-vuln GHSA-rr9w-vmjp-9cg9 --ignore-vuln CVE-2026-137940
         shell: pwsh
       - name: Bandit source scan
         run: uv run bandit -q -r src
